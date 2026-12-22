@@ -100,6 +100,7 @@ import { showsContents, type ObjectPicture } from '../render/object-picture';
 import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
 import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
+import { cellsForDocument } from '../document/pasted-cells';
 import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
 import type { TableData } from '../model';
@@ -241,7 +242,7 @@ export interface DocPaste {
   drawingNote?: string;
   /** The drawing is the last one copied here, read back: that copy's number (see DocHost.lastCopyStamp). */
   own?: number;
-  picture?: { bytes: Uint8Array; mime: string };
+  picture?: { bytes: Uint8Array; mime: string; /** The size in points it was copied at here. */ size?: { w: number; h: number } };
   html?: string;
   /** The HTML asked for (readPaste's `html`) where a paste of text otherwise has none: to know this window's own copy by its mark, not to paste. */
   mark?: string;
@@ -2631,7 +2632,7 @@ export class DocumentMode {
       // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V
       // finds it; a copy made in a box is known by the mark in its HTML, when the clipboard gives the
       // HTML, as another copy of the same text is not this one)
-      if (!own && !e && !plain && this.clip && (read?.text || read?.html || read?.mark)) own = this.isClip(this.clip, read.text ?? '', read.html ?? read.mark) ? this.clip : null;
+      if (!own && !e && !plain && this.clip && (read?.text || read?.html || read?.mark)) own = this.isClip(this.clip, read.text ?? '', read.mark ?? read.html) ? this.clip : null;
       // this window's own copy with figures or fields in it, copied in a box of this kind (a header's
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
@@ -2660,7 +2661,7 @@ export class DocumentMode {
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && !refused && this.clip && got.text && this.isClip(this.clip, got.text, got.html ?? got.mark)) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && !refused && this.clip && got.text && this.isClip(this.clip, got.text, got.mark ?? got.html)) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;
@@ -2685,7 +2686,7 @@ export class DocumentMode {
       if (got.drawingNote) this.host.flash(got.drawingNote, 8000);
       return;
     }
-    if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime); this.caretAfterPaste(); return; }
+    if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime, got.picture.size); this.caretAfterPaste(); return; }
     const h = plain ? '' : html || got.html || '';
     // cells (from a sheet, a slide's table, Excel or Word) become a table in the text
     // (HTML of several tables and nothing else: each of them, one after another, as one paste)
@@ -2695,7 +2696,11 @@ export class DocumentMode {
       const room = f.layout().textW;
       let last = -1;
       for (const [i, cells] of grids.entries()) {
-        const t0 = tableFromCells(cells!, this.host.measure, N.size, { head: 0 });
+        // (a structure in cells copied from a spreadsheet here goes in its cell as the drawing)
+        const own = nextObjectId(f.t);
+        const drawn = cellsForDocument(cells!, own + 1, f.t.drawingStyle, (c, s) => figures.size(c, s));
+        const t0 = tableFromCells(drawn.rows, this.host.measure, N.size, { head: 0 });
+        for (const [k, w] of drawn.width) t0.cols[k] = Math.max(t0.cols[k], w);
         // as wide as its text needs, up to the width of the text
         const wide = t0.cols.reduce((a, b) => a + b, 0);
         const k = wide > room ? room / wide : 1;
@@ -2705,7 +2710,7 @@ export class DocumentMode {
           if (at !== undefined) { f.ed.replace(at + 1, at + 1, [{ ...f.ed.typingStyle(), text: '\n' }], undefined, null); f.ed.setCaret(at + 2, false); }
         }
         last = nextObjectId(f.t);
-        if (!this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false)) return;
+        if (!this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false, drawn.objects)) return;
       }
       // (rows left out to stay within the paste's limits are said; review of PR #1085)
       const cut = grids.map((g) => rowsLeftOutNote(g!)).filter(Boolean);
@@ -5011,12 +5016,12 @@ export class DocumentMode {
   }
 
   /** A picture dropped on the pages: it goes in the text at the caret. */
-  dropPicture(bytes: Uint8Array, mime: string): void {
+  dropPicture(bytes: Uint8Array, mime: string, /** The size in points it was copied at here (a chart); unset: 96 of its pixels to the inch. */ size?: { w: number; h: number }): void {
     const f = this.file;
     if (!f) return;
     const src = dataUrl(bytes, mime);
     const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
-    this.insertObject({ kind: 'picture', src, w: px.w * 0.75, h: px.h * 0.75, px }, 'Insert Picture');
+    this.insertObject({ kind: 'picture', src, w: size?.w ?? px.w * 0.75, h: size?.h ?? px.h * 0.75, px }, 'Insert Picture');
     this.focus();
   }
 
@@ -6086,7 +6091,7 @@ export class DocumentMode {
   }
 
   /** Put a table in the text as a paragraph of its own (after the caret's paragraph text), and type into its first cell. False when a protected document turned it away. */
-  private insertTableObject(table: TableData, kind: string | null = 'Insert Table', type = true): boolean {
+  private insertTableObject(table: TableData, kind: string | null = 'Insert Table', type = true, inside: DocText['objects'] = {}): boolean {
     const f = this.file!;
     const ed = f.ed;
     const id = nextObjectId(f.t);
@@ -6096,7 +6101,7 @@ export class DocumentMode {
     const style = ed.typingStyle();
     // a table is a paragraph of its own: after this one (unless it is empty), with an empty paragraph to carry on typing in
     const runs = r.end === r.start ? [objectRun(id, style)] : [{ ...style, text: '\n' }, objectRun(id, style)];
-    if (!this.pasteWith({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'table', table } } } as DocText, () => ed.replace(r.end, r.end, runs, undefined, null), kind)) return false;
+    if (!this.pasteWith({ ...f.t, objects: { ...f.t.objects, ...inside, [id]: { kind: 'table', table } } } as DocText, () => ed.replace(r.end, r.end, runs, undefined, null), kind)) return false;
     if (!rt.plainText(f.t.runs).slice(objectOffsets(f.t.runs).get(id)! + 1).startsWith('\n')) {
       const at = objectOffsets(f.t.runs).get(id)! + 1;
       ed.replace(at, at, [{ ...style, text: '\n' }], undefined, null);
