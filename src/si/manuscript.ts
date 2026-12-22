@@ -19,6 +19,7 @@ import { partText } from './fields';
 import * as C from './ms-check';
 import { isQuant, isRacemic } from './ms-parse';
 import { notAfter } from '../regex-behind';
+import { letterId } from '../chem/compound-numbers';
 
 /** What the manuscript needs from the SI: its targets (compounds and labels) and the page each is on. */
 export interface SiView {
@@ -372,15 +373,18 @@ export function compoundNumbers(t: DocText): { seq: number; number: string; si: 
   return out.sort((a, b) => Number(a.number) - Number(b.number));
 }
 
-/** The next free letter of a compound number (a, b, … after those linked or mentioned). */
+/** The next free letter of a compound number (a, b, … z, aa, ab … after those linked or mentioned). */
 export function nextLetter(t: DocText, seq: number, view: SiView): string {
   const used = new Set<string>();
   const o = t.objects[seq];
   if (o?.kind === 'seq') for (const l of Object.keys(o.si ?? {})) used.add(l);
   const c = ctxOf(t, view);
   for (const m of allMentions(t, c)) if (m.seq === seq && m.letters) used.add(m.letters);
-  for (let i = 0; i < 26; i++) { const l = String.fromCharCode(97 + i); if (!used.has(l)) return l; }
-  return 'aa';
+  // (past z, aa, ab … as Number Compounds counts letters: never one already used)
+  // (one more letter than there are used always has a free one among them)
+  let l = letterId(1);
+  for (let i = 2; i <= used.size + 1 && used.has(l); i++) l = letterId(i);
+  return l;
 }
 
 // ---------------------------------------------------------------- the check

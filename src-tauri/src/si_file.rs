@@ -1503,6 +1503,27 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_plainly_written_project_json_of_two() {
+        let base = tmp("plain-project");
+        let file = base.join("SI.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in ["./project.json", "sections/a.md", "project.json"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        for (to, windows) in [("win", true), ("unix", false)] {
+            let (root, renamed) = unpack(&file, &base.join(to), windows).unwrap();
+            assert_eq!(std::fs::read(root.join("project.json")).unwrap(), b"project.json");
+            assert_eq!(std::fs::read(root.join("_project.json")).unwrap(), b"./project.json");
+            assert_eq!(renamed, vec!["project.json → _project.json".to_string()]);
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn refuses_a_zip_nested_too_deep_or_with_no_name_left() {
         let base = tmp("refuse-deep");
         let deep = base.join("deep.chemsi");
