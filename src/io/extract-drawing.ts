@@ -90,8 +90,16 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
   out.reserveIds(maxId);
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
   // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
-  // only those naming something copied (ids stay the same in the copy)
-  out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some((r) => holdsRef(out, r))) : doc.kept);
+  // only those naming something copied (ids stay the same in the copy), or, naming nothing, the ones of a
+  // ChemDraw object from PowerPoint that something copied is part of
+  const owners = new Set<number>();
+  if (sel && doc.kept.some((k) => k.ole !== undefined)) {
+    for (const list of [out.atoms, out.captions, out.arrows, out.shapes]) {
+      for (const x of list.values()) if (x.ole) owners.add(x.ole.id);
+    }
+  }
+  out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some((r) => holdsRef(out, r))
+    || (k.ole !== undefined && owners.has(k.ole) && !Object.keys(k.refs).length)) : doc.kept);
   // (the R/S and E/Z labels the chemistry engine worked out for what is copied, as they are now, and
   // whether only highlights are drawn: a picture made from the copy shows what the drawing shows.
   // Ids are the same in the copy)

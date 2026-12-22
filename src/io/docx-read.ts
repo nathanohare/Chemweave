@@ -34,6 +34,8 @@ import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { placedSrc } from '../render/upright';
+import { rasterSize } from '../render/image-header';
 import { drawingInEmf } from '../render/emf';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, splitParagraphs, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
@@ -62,13 +64,13 @@ import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zo
 import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
-import { linkFromTarget, officeTarget } from '../links';
+import { linkFromTarget, linkOnceSaved, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, themeColorHex } from './dml-color';
+import { chartLostWarning, readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
+import { applyColorMods, dmlFraction, systemColorHex, themeColorHex } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -296,16 +298,23 @@ function sameLinks(a: TextRun[], b: TextRun[]): boolean {
 function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
   // (the saved links as the file gives them back: a character a relationship target can't hold is not an edit)
   // (each run's link once, not once per character; a link that is not text, from a damaged model, is no link)
-  const done = new Map<string, string>();
+  const done = new Map<string, string>(), before = new Map<string, string>();
   const back = (l: unknown): string | undefined => {
     if (typeof l !== 'string') return undefined;
     if (l.startsWith('#')) return l;
     let t = done.get(l);
-    if (t === undefined) done.set(l, t = linkFromTarget(officeTarget(l)));
+    if (t === undefined) {
+      done.set(l, t = linkFromTarget(officeTarget(l)));
+      const once = linkOnceSaved(l);
+      if (once !== undefined && once !== t) before.set(once, t);
+    }
     return t;
   };
+  const mine = model.map((r) => ({ ...r, link: back(r.link) }));
+  // (a place in another file as earlier versions saved it, as part of the file's name, is not an edit either)
+  if (before.size) theirs = theirs.map((r) => (r.link && before.has(r.link) ? { ...r, link: before.get(r.link)! } : r));
   const want = linkChars(theirs);
-  if (sameLinks(model.map((r) => ({ ...r, link: back(r.link) })), theirs)) return null;
+  if (sameLinks(mine, theirs)) return null;
   const out: TextRun[] = [];
   let at = 0;
   for (const r of model) {
@@ -2603,7 +2612,7 @@ class DocxReader {
     const anchor = this.a(el, 'anchor');
     const id = rAttr(el, 'id');
     const rel = id ? this.pkg.rels(this.part).get(id) : undefined;
-    if (rel) return linkFromTarget(rel.target) + (anchor ? `#${anchor}` : '');
+    if (rel) return linkFromTarget(rel.target, anchor ?? '');
     return anchor ? `#${anchor}` : undefined;
   }
 
@@ -3505,7 +3514,7 @@ class DocxReader {
     // an older Word's link: HYPERLINK "address" (or \l "bookmark"); the text it shows is the link's
     const hl = hyperlinkParts(ins);
     if (/^HYPERLINK\b/i.test(ins)) {
-      const link = hl ? (hl.file ? linkFromTarget(hl.file) : '') + (hl.mark ? `#${hl.mark}` : '') : undefined;
+      const link = hl ? (hl.file ? linkFromTarget(hl.file, hl.mark) : hl.mark ? `#${hl.mark}` : '') : undefined;
       if (link) { f.before = { link: this.link }; this.link = link; }
       return;
     }
@@ -3765,7 +3774,7 @@ class DocxReader {
     if (c.localName === 'srgbClr') hex = ok(c.getAttribute('val'));
     // (a system color without the color it last was: the window's is white, the rest black; a preset color by its name,
     // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
-    else if (c.localName === 'sysClr') hex = c.hasAttribute('lastClr') ? ok(c.getAttribute('lastClr')) : c.getAttribute('val') === 'window' ? 'ffffff' : '000000';
+    else if (c.localName === 'sysClr') hex = systemColorHex(c);
     else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();
@@ -3822,13 +3831,14 @@ class DocxReader {
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
       // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const ours = !!kept && !got.cut && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
+      const ours = !!kept && !got.cut && sameBoxData(kept, got.box, true) && (typeof print !== 'string' || chartPrintMatches(print, got));
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
       const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
       if (ours) rethemed(chosen.chart, this.themeColors());
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
       if (!ours && got.cut) this.warn('chartCut');
+      for (const l of got.lost ?? []) this.warnings.add(chartLostWarning(l));
       if (got.bookTooBig) this.warn('chartBook');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w, shown.h) : null;
       this.emitObject(ctx, { kind: 'picture', src: chartBoxPng(chosen, shown.w, shown.h), w: round(shown.w), h: round(shown.h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(float ? { float } : {}), ...wordPr, ...alt }, r);
@@ -4307,8 +4317,9 @@ class DocxReader {
     const turn = { ...(more.rot ? { rot: more.rot } : {}), ...(more.flipH ? { flipH: true } : {}), ...(more.flipV ? { flipV: true } : {}) };
     const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
     if (inside && this.drawingAt(this.drawingInside(inside), shown, r, ctx, look, float, undefined, turn, keep)) return;
-    const px = imageSize(bytes, mime) ?? undefined;
-    this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
+    const own = dataUrl(bytes, mime), placed = placedSrc(own, more.rot);
+    const px = (placed ? rasterSize(bytes, mime) : imageSize(bytes, mime)) ?? undefined;
+    this.emitObject(ctx, { kind: 'picture', src: placed ?? own, w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
 
   /** The drawing a picture from Chemweave carries, or null when it is damaged (the picture is then kept as a picture). */

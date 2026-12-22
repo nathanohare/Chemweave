@@ -24,7 +24,10 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   if (!xs.length) return { labels: [], counts: [], width: 0 };
   const min = xs.reduce((a, b) => (b < a ? b : a), Infinity), max = xs.reduce((a, b) => (b > a ? b : a), -Infinity);
   const under = bins.underflow !== undefined && bins.underflow > min ? bins.underflow : undefined;
-  const over = bins.overflow !== undefined && bins.overflow < max ? bins.overflow : undefined;
+  // (an overflow value below the underflow one, or the same but for rounding, leaves nothing between them: every
+  // number not in the underflow bin is then past the underflow value)
+  const past = bins.overflow !== undefined && under !== undefined && bins.overflow - under <= 1e-9 * Math.max(Math.abs(under), Math.abs(bins.overflow)) ? under : bins.overflow;
+  const over = past !== undefined && past < max ? past : undefined;
   const lo = under ?? min, hi = over ?? max;
   let width = bins.width && bins.width > 0 ? bins.width : 0;
   // (Excel's number of bins counts the overflow and underflow bins too: Microsoft Support, "Create a histogram", Number of bins)
@@ -42,7 +45,9 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   const MAX_BINS = 1000;
   const widened = (hi - lo) / width - 1e-9 > MAX_BINS;
   if (widened) width = (hi - lo) / MAX_BINS;
-  const n = Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
+  // (no bin between an underflow and an overflow value that leave nothing between them, or past an
+  // underflow or overflow value that takes in every number)
+  const n = hi < lo || (hi === lo && under !== undefined) ? 0 : Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
   const counts = new Array<number>(n).fill(0);
   let below = 0, above = 0;
   for (const v of xs) {

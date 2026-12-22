@@ -11,12 +11,12 @@ import { cellName, parseRange, quoteSheet, rangeName, type Range } from '../shee
 import { refersTo, nameTarget } from '../sheet/names';
 import { isoSerial } from '../sheet/dates';
 import type { Value } from '../sheet/values';
-import { isError, maxOf, minOf } from '../sheet/values';
+import { CellError, isError, maxOf, minOf } from '../sheet/values';
 import type { DataTable } from '../sheet/what-if';
 import { newDataTableId } from '../sheet/what-if';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
-  fieldItems, itemText, newPivotId, valueCaption, valueNames,
+  fieldItems, hiddenList, hidesItem, itemKey, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
 import { reportOf, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
@@ -84,31 +84,6 @@ function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; 
   return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>`, ...(isName ? {} : { end: R.r2 }) };
 }
 
-/** A cache item's key: its label and its kind (a number, text, TRUE/FALSE, an error or a blank). */
-function cacheKey(v: Value): string {
-  const kind = v === null || v === '' ? 'm' : typeof v === 'number' ? 'n' : typeof v === 'boolean' ? 'b' : isError(v) ? 'e' : 's';
-  return `${kind}:${itemText(v)}`;
-}
-
-/**
- * A field's cache items: the report's items (`shown`, in its order), each followed by any other
- * value with the same label but of another kind (the text "1" after the number 1).
- */
-function cacheItems(src: PivotSource, field: number, shown: { text: string; value: Value }[]): { text: string; value: Value }[] {
-  const more = new Map<string, Value[]>();
-  const seen = new Set(shown.map((it) => cacheKey(it.value)));
-  for (const r of src.records) {
-    const v = r[field] ?? null;
-    const k = cacheKey(v);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const t = itemText(v);
-    const l = more.get(t);
-    if (l) l.push(v); else more.set(t, [v]);
-  }
-  return shown.flatMap((it) => [it, ...(more.get(it.text) ?? []).map((value) => ({ text: it.text, value }))]);
-}
-
 /** One shared item, as the cache lists it. */
 function itemXml(v: Value): string {
   if (v === null || v === '') return '<m/>';
@@ -144,13 +119,13 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
   const { src } = got;
   // (the cache keeps the number 1 and the text "1" apart, as Excel's does: each item is known by its
   // kind as well as its label, and the records point at the right one)
-  const items = src.fields.map((f, i) => cacheItems(src, i, fieldItems(src, f)));
-  const index = items.map((list) => new Map(list.map((it, i) => [cacheKey(it.value), i])));
+  const items = src.fields.map((f) => fieldItems(src, f));
+  const index = items.map((list) => new Map(list.map((it, i) => [it.key, i])));
   const cacheFields = src.fields.map((f, i) => `<cacheField name="${xmlAttr(f)}" numFmtId="0">${sharedItemsXml(items[i])}</cacheField>`).join('');
   const cache = (rid: string) => `<pivotCacheDefinition xmlns="${MAIN}" xmlns:r="${RNS}" r:id="${rid}" refreshOnLoad="1" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${src.records.length}">` +
     `${got.xml}<cacheFields count="${src.fields.length}">${cacheFields}</cacheFields></pivotCacheDefinition>`;
   const records = `<pivotCacheRecords xmlns="${MAIN}" xmlns:r="${RNS}" count="${src.records.length}">` +
-    src.records.map((r) => `<r>${src.fields.map((_, i) => `<x v="${index[i].get(cacheKey(r[i] ?? null)) ?? 0}"/>`).join('')}</r>`).join('') +
+    src.records.map((r) => `<r>${src.fields.map((_, i) => `<x v="${index[i].get(itemKey(r[i] ?? null)) ?? 0}"/>`).join('')}</r>`).join('') +
     '</pivotCacheRecords>';
 
   // where the report sits: Excel's location leaves out the filters above it
@@ -177,7 +152,7 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
     ];
     if (!axis) return `<pivotField ${attrs.join(' ')}/>`;
     const hid = new Set(hiddenItems(pt, f));
-    const list = items[i].map((it, k) => `<item${hid.has(it.text) ? ' h="1"' : ''} x="${k}"/>`);
+    const list = items[i].map((it, k) => `<item${hidesItem(hid, it.key) ? ' h="1"' : ''} x="${k}"/>`);
     if (pt.subtotals) list.push('<item t="default"/>');
     return `<pivotField ${attrs.join(' ')}><items count="${list.length}">${list.join('')}</items></pivotField>`;
   }).join('');
@@ -188,10 +163,11 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
   const fieldsXml = (tag: string, list: number[]) => (list.length ? `<${tag} count="${list.length}">${list.map((x) => `<field x="${x}"/>`).join('')}</${tag}>` : '');
   const pageXml = nf ? `<pageFields count="${nf}">${pt.filters.map((f) => {
     // one item shown: the filter names it
-    // (counted by label: the number 1 and the text "1" are two cache items but one item of the filter)
-    const shown = items[fx(f)].map((it, k) => ({ it, k })).filter(({ it }) => !hiddenItems(pt, f).includes(it.text));
-    const one = shown.length > 0 && shown.every(({ it }) => it.text === shown[0].it.text);
-    return `<pageField fld="${fx(f)}"${one && hiddenItems(pt, f).length > 0 ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
+    // (the number 1 and the text "1" are two items: a filter showing both has no one item to name, or Excel
+    // would show the first alone)
+    const hid = new Set(hiddenItems(pt, f));
+    const shown = items[fx(f)].map((it, k) => ({ it, k })).filter(({ it }) => !hidesItem(hid, it.key));
+    return `<pageField fld="${fx(f)}"${shown.length === 1 && hid.size ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
   }).join('')}</pageFields>` : '';
   // (each value's name its own: Excel won't take two the same, or one a source column has)
   const dataNames = valueNames(pt.values, src.fields);
@@ -223,24 +199,25 @@ export function linkedName(target: string): string {
   try { return decodeURIComponent(name); } catch { return name; }
 }
 
-/** A shared item's label. */
-function readItem(el: Element): string {
+/** A shared item's value. */
+function readItem(el: Element): Value {
   const v = el.getAttribute('v');
   switch (el.localName) {
-    case 'm': return '(blank)';
-    case 'b': return v === '1' || v === 'true' ? 'TRUE' : 'FALSE';
-    case 'n': return itemText(Number(v));
+    case 'm': return null;
+    case 'b': return v === '1' || v === 'true';
+    case 'n': return Number(v);
+    case 'e': return new CellError(v ?? '');
     // a date (18.10.1.24 d, an xsd:dateTime): the day number its cells hold here, so a hidden date matches them. (Cells
     // count from 1900 here in a workbook that counts from 1904 too, and an ISO date is the same date in both)
-    case 'd': { const n = isoSerial(v ?? ''); return Number.isFinite(n) ? itemText(n) : v ?? ''; }
+    case 'd': { const n = isoSerial(v ?? ''); return Number.isFinite(n) ? n : v ?? ''; }
     default: return v ?? '';
   }
 }
 
-/** A cache field's items: its groups (Jan, Feb, ...) when it is grouped (18.10.1.38 groupItems), else its shared items. */
+/** The keys (itemKey) of a cache field's items: its groups (Jan, Feb, ...) when it is grouped (18.10.1.38 groupItems), else its shared items. */
 function itemsOf(f: Element): string[] {
   const grouped = kid(f, 'fieldGroup', 'groupItems');
-  return [...((grouped ?? kid(f, 'sharedItems'))?.children ?? [])].map(readItem);
+  return [...((grouped ?? kid(f, 'sharedItems'))?.children ?? [])].map((x) => itemKey(readItem(x)));
 }
 
 /**
@@ -279,8 +256,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     const name = names[i];
     if (!name || !f.getAttribute('axis')) return;
     const hid = kids(kid(f, 'items'), 'item').filter((it) => on(it.getAttribute('h'), false) && it.getAttribute('x') !== null).map((it) => shared[i]?.[Number(it.getAttribute('x'))]).filter((x): x is string => x !== undefined);
-    // (each label once: a label can have two cache items, the number 1 and the text "1")
-    if (hid.length) hidden[name] = [...new Set(hid)];
+    if (hid.length) { const set = new Set(hid); hidden[name] = hiddenList(shared[i], (k) => set.has(k)); }
     if (f.getAttribute('sortType') === 'descending') descending.push(name);
     if (!on(f.getAttribute('defaultSubtotal'), true)) subtotals = false;
     if (!on(f.getAttribute('compact'), true)) compact = false;
@@ -293,6 +269,9 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     const fi = Number(p.getAttribute('fld')), item = p.getAttribute('item');
     if (item === null || !shared[fi] || !/^\d+$/.test(item)) continue;
     const own = kids(kid(fields[fi], 'items'), 'item');
+    // (with several items allowed, the ones not hidden are shown, whichever is named: an earlier version of this
+    // program named the number 1 of a filter showing it and the text "1")
+    if (fields[fi] && on(fields[fi].getAttribute('multipleItemSelectionAllowed'), false) && own[Number(item)] && !on(own[Number(item)].getAttribute('h'), false) && hiddenItems({ hidden }, names[fi]).length) continue;
     let x = Number(item);
     if (own.length) {
       const it = own[x];
@@ -300,7 +279,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
       if (!it || (kind !== null && kind !== 'data') || !/^\d+$/.test(it.getAttribute('x') ?? '')) continue;
       x = Number(it.getAttribute('x'));
     }
-    if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = [...new Set(shared[fi].filter((t) => t !== shared[fi][x]))];
+    if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = hiddenList(shared[fi], (k) => k !== shared[fi][x]);
   }
   // (a value of a field past the cache's fields, in a damaged file, is left out)
   const dataEls = kids(kid(t, 'dataFields'), 'dataField').filter((d) => typeof names[Number(d.getAttribute('fld'))] === 'string');
@@ -352,8 +331,8 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * taken as the writer puts it in the file and Excel reads it back: a block source (on `home`, the
  * PivotTable's sheet, when it names none) is written cut down to the rows its records reach, so
  * Excel's block may end above ours; a name stays a name. Hidden items count only on fields placed
- * on an axis, and only items the file's cache still lists (`items`: each field's shared items, as
- * read): the writer leaves the others out. Anything else Excel changed makes them differ.
+ * on an axis, and only items the file's cache still lists (`items`: each field's shared items, by
+ * key): the writer leaves the others out. Anything else Excel changed makes them differ.
  * `wroteEnd`: the last row of the block as written (the model keeps it), when known.
  */
 export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, string[]>, wroteEnd?: number): boolean {
@@ -380,13 +359,13 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
   } else if (x || y || a.source.trim().replace(/^=/, '').toLowerCase() !== b.source.trim().replace(/^=/, '').toLowerCase()) return false;
   // the hidden items, in any order
   const axis = new Set([...a.rows, ...a.cols, ...a.filters]);
-  const hidden = (p: PivotTable, cut: boolean) => Object.keys(p.hidden).filter((f) => axis.has(f)).sort()
-    .map((f) => [f, [...(p.hidden[f] ?? [])].filter((v) => !cut || !items?.[f] || items[f].includes(v)).sort()] as const)
+  const hidden = (p: PivotTable) => Object.keys(p.hidden).filter((f) => axis.has(f)).sort()
+    .map((f) => { const set = new Set(p.hidden[f] ?? []); return [f, (items?.[f] ? [...new Set(items[f])].filter((k) => hidesItem(set, k)) : [...set]).sort()] as const; })
     .filter(([, v]) => v.length);
-  return JSON.stringify(hidden(a, true)) === JSON.stringify(hidden(b, false));
+  return JSON.stringify(hidden(a)) === JSON.stringify(hidden(b));
 }
 
-/** Each cache field's shared items as text, by field name (what samePivot checks hidden items against). */
+/** The keys of each cache field's shared items, by field name (what samePivot checks hidden items against). */
 export function pivotCacheItems(cache: Document | null): Record<string, string[]> {
   const out: Record<string, string[]> = Object.create(null);
   if (!cache) return out;

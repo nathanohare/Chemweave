@@ -1380,7 +1380,8 @@ export class SiPreview {
       switch (e.key) {
         case 'Enter': return run(() => { this.offAnchor(); ed.enter(shift); });
         case 'Backspace': return run(() => ed.backspace(false));
-        case 'Delete': return run(() => ed.deleteForward(false));
+        // (Shift+Delete with text selected is Cut on Windows and Linux: left to the text field, whose cut event does it)
+        case 'Delete': if (shift && !/mac/i.test(navigator.platform) && !ed.collapsed) { e.stopPropagation(); return; } return run(() => ed.deleteForward(false));
         case 'Tab': return;
         case 'Escape': return run(() => this.ta.blur());
       }

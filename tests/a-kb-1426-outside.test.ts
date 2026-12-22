@@ -64,7 +64,7 @@ describe('records that held another structure', () => {
     RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
   }, 60000);
   // Abridged standard atomic weights, IUPAC (CIAAW, 2021)
-  const WEIGHT: Record<string, number> = { H: 1.008, D: 2.014, Li: 6.94, B: 10.81, C: 12.011, N: 14.007, O: 15.999, F: 18.998, Na: 22.990, Si: 28.085, P: 30.974, S: 32.06, Cl: 35.45, K: 39.098, Cr: 51.996, Fe: 55.845, Co: 58.933, Ni: 58.693, Cu: 63.546, Zn: 65.38, As: 74.922, Mo: 95.95, I: 126.90, Pb: 207.2 };
+  const WEIGHT: Record<string, number> = { H: 1.008, D: 2.014, Li: 6.94, B: 10.81, C: 12.011, N: 14.007, O: 15.999, F: 18.998, Na: 22.990, Si: 28.085, P: 30.974, S: 32.06, Cl: 35.45, K: 39.098, Cr: 51.996, Fe: 55.845, Co: 58.933, Ni: 58.693, Cu: 63.546, Zn: 65.38, As: 74.922, Mo: 95.95, I: 126.90, Pb: 207.2, Al: 26.982, Ca: 40.078, Zr: 91.224, Hg: 200.59, Br: 79.904, Sb: 121.76, Os: 190.23 };
   const mass = (f: string) => [...f.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((s, [, el, n]) => s + WEIGHT[el] * Number(n || 1), 0);
   it('methylcyclohexanol and the others have their own formula and molar mass', () => {
     // NIOSH Pocket Guide, Methylcyclohexanol: CH3C6H10OH, 114.2, freezing point −58 °F

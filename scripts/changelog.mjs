@@ -25,6 +25,7 @@ import { readFileSync, writeFileSync, readdirSync, existsSync, realpathSync } fr
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { BANNED } from './ui-text-banned.mjs';
 
 export const REPO = 'nathanohare/Chemweave';
 export const DIR = 'changes';
@@ -86,7 +87,8 @@ export const APP_NAMES = [[/\benergy arrows?\b/i, 'Energy Axis'], [/\bside ?bar\
 /**
  * Wording problems in one entry, the ones the same week's reviews kept finding by hand: a hyphen
  * for a minus sign, a sentence that starts with a small letter, a speed-up filed as a fix, a word
- * from the code, and a name the app doesn't use. What is quoted ("...", `...`) is the file's or the
+ * from the code, a name the app doesn't use, and the style guide's banned words (S26, S64, S70: caret, look,
+ * work out, menu paths with >). What is quoted ("...", `...`) is the file's or the
  * app's own text and is left alone. Checked for the change files a pull request adds or changes.
  */
 export function wordingProblems(text, type = '') {
@@ -104,6 +106,8 @@ export function wordingProblems(text, type = '') {
   const word = /^under the hood$/i.test(type) ? undefined : CODE_WORDS.find((w) => words.has(w));
   if (word) out.push(`"${word}" is a word from the code; say what people see`);
   for (const [re, name] of APP_NAMES) if (re.test(said)) out.push(`call it "${name}", as the app does`);
+  // (the style guide's banned words, as the UI text lint finds them in the app: these lines are shown in Help ▸ What's New)
+  if (!/^under the hood$/i.test(type)) for (const b of BANNED) { const m = said.match(b.re); if (m) out.push(`"${m[0]}": use ${b.use} (${b.rule}, docs/ui-style.md)`); }
   return out;
 }
 
