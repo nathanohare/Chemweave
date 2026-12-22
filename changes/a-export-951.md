@@ -8,7 +8,7 @@ Fixed: Files: a cropped chart picture is exported whole at its size, as it is sh
 Fixed: Spreadsheet: a stacked area chart on a logarithmic axis in reverse order fills its first series from the axis' lowest value at the top, not from the bottom of the plot.
 Fixed: Spreadsheet: a chart drawn as sticks on a logarithmic axis draws no stick for a zero or negative value.
 Fixed: Canvas: the journal figure check looks only at the part of a cropped or clipped object that shows, so what is cut off no longer makes a figure look too wide, and text cut away whole is no longer reported as too small.
-Fixed: Canvas: a conformer whose energy could not be worked out shows no energy in the 3D window, its exports and its Gaussian or ORCA title, never "NaN".
+Fixed: Canvas: a conformer whose energy could not be calculated shows no energy in the 3D window, its exports and its Gaussian or ORCA title, never "NaN".
 Fixed: Canvas: Save MP4 in Animate Reaction no longer fails when no picture of the first frame can be made, and Insert on Slide then says so before making the whole video, not after.
 Fixed: Files: when a CDXML reaction step names two arrows, both arrows get its starting materials, products and conditions, and changing one arrow's roles or saving leaves the other arrow's as they were.
 Fixed: Canvas: a metal hydride drawn as PtH, PtHCl, RuH2 or ZnH with its ligands as labels (PPh3) keeps its hydrogens in the formula, mass and SMILES.

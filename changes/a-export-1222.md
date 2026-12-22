@@ -17,7 +17,7 @@ Fixed: Pictures: when the browser can't make a picture (one too large for it), a
 Fixed: Files: an SVG picture is placed at its right size when a comment before its contents mentions another SVG or is very long, or its title or label holds a ">".
 Fixed: Pictures: a drawing or equation whose text holds a control character (as text copied from some programs does) shows again instead of a missing picture.
 Fixed: Help ▸ Check for Updates: a newer version found while an update downloads is said on that update's card, and can be had from there if the download fails.
-Fixed: Templates: a label in your own templates is read as it is typed when the structure saved with it can't be read (a branch left open, say), such as in a settings file edited by hand.
+Fixed: Templates: a label in custom templates is read as it is typed when the structure saved with it can't be read (a branch left open, say), such as in a settings file edited by hand.
 Fixed: Document, Styles pane: after Home ▸ Clear Formatting takes a character style off, Delete and Modify no longer act on that style.
 Fixed: Export: every kind of bracket in Hebrew and Arabic text faces the right way in pictures and PDFs.
 Fixed: Files: a part of an Office file whose name has accented letters written in escaped form (such as %C3%A9) keeps its type when the file is saved again.
