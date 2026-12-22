@@ -9,6 +9,7 @@
 
 import { citeFormat, preferredStyle, type CiteFormat } from '../document/cite-styles';
 import { bibLabel, cleanRef, findDuplicate, formatReference, newRefId, normaliseDoi, type CiteStyle, type Piece, type Reference } from '../document/references';
+import { widePieces } from '../text/layout';
 
 /** How each reference is written on a slide: the short form, the first author and the short form, or the style's full entry. */
 export type RefForm = 'short' | 'author' | 'full';
@@ -336,7 +337,11 @@ export function layoutEntries(entries: RefEntry[], width: number, size: number, 
     let word: Piece[] = [];
     for (const p of e.pieces) for (const text of p.text.split(/(\s+)/)) {
       if (!text) continue;
-      if (text.trim()) { word.push({ ...p, text }); continue; }
+      if (text.trim()) {
+        // (Chinese and Japanese text breaks between its characters too)
+        widePieces(text).forEach((t, k) => { if (k) { push(word); word = []; } word.push({ ...p, text: t }); });
+        continue;
+      }
       if (word.length) push(word);
       word = [];
       push([{ ...p, text }]);

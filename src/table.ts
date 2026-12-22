@@ -11,6 +11,7 @@ import type { Justify, RowHeight, TableCell, TableData, TextRun } from './model'
 import { layoutText, type Measure, type TextLayout } from './text/layout';
 import { drawLayout } from './text/draw';
 import type { Rect, Vec } from './geom';
+import * as rt from './richtext';
 import { slideCellLook, styledRuns, type CellLine, type Side } from './deck/table-styles';
 
 /** Some text of the table and where its origin (the left end of the first baseline) is. */
@@ -566,6 +567,17 @@ export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0
   return shifted({ ...t, cols, rows, align }, t, { axis: 'col', at, delta: 1 });
 }
 
+/**
+ * The columns of a table that got more of them, from its columns before (`was`) and the room it has:
+ * as they are while they fit, or else all narrower together, so the table is as wide as it was.
+ */
+export function keepWidth(cols: number[], was: number[], room: number): number[] {
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const now = sum(cols), old = sum(was);
+  // (a hair over is the rounding of widths read from a file)
+  return now <= room + 0.5 || !(now > 0) ? cols : cols.map((w) => (w * old) / now);
+}
+
 export function deleteColumn(t: TableData, c: number, rest: Justify = 'center'): TableData {
   if (t.cols.length <= 1) return t;
   const rows = t.rows.map((row) => {
@@ -612,7 +624,8 @@ const hasText = (x: TableCell): boolean => x.runs.some((y) => y.text);
 function joinText(cell: TableCell, next: TableCell, how: 'paragraph' | 'space'): Pick<TableCell, 'runs' | 'paras'> {
   if (!hasText(next)) return { runs: cell.runs, paras: cell.paras };
   if (!hasText(cell)) return { runs: next.runs, paras: next.paras };
-  const runs = [...cell.runs, { ...cell.runs[cell.runs.length - 1], obj: undefined, text: how === 'space' ? ' ' : '\n' }, ...next.runs];
+  // (the separator has the look of the text before it, not that text's link, comment or tracked change)
+  const runs = [...cell.runs, { ...rt.lookOnly(rt.styleOf(cell.runs[cell.runs.length - 1])), text: how === 'space' ? ' ' : '\n' }, ...next.runs];
   if (!cell.paras && !next.paras) return { runs };
   const lines = (x: TableCell) => x.runs.reduce((a, y) => a + (y.text.match(/\n/g)?.length ?? 0), 0) + 1;
   const own = (x: TableCell) => Array.from({ length: lines(x) }, (_, i) => x.paras?.[i] ?? {});
@@ -660,18 +673,25 @@ export function canMerge(t: TableData, r: number, c: number, dir: 'right' | 'dow
   return k < t.rows.length && !isCovered(t, k, c) && spanOf(t, k, c) === span;
 }
 
+/** A cell with other text in it. */
+function withText(x: TableCell, text: Pick<TableCell, 'runs' | 'paras'>): TableCell {
+  const out: TableCell = { ...x, runs: text.runs };
+  if (text.paras) out.paras = text.paras; else delete out.paras;
+  return out;
+}
+
 /** Join a cell with the one below it (documents): its text goes after the first's, as a new paragraph. */
 export function mergeDown(t: TableData, r: number, c: number): TableData {
   if (!canMerge(t, r, c, 'down')) return t;
   const down = rowSpanOf(t, r, c);
   const k = r + down;
   const cell = t.rows[r][c], next = t.rows[k][c];
-  const { runs, paras } = joinText(cell, next, 'paragraph');
+  const text = joinText(cell, next, 'paragraph');
   const joined = setRowSpan(t, r, c, down + rowSpanOf(t, k, c));
   return {
     ...joined,
     rows: joined.rows.map((row, rr) => row.map((x, cc) => {
-      if (rr === r && cc === c) { const out: TableCell = { ...x, runs }; if (paras) out.paras = paras; else delete out.paras; return out; }
+      if (rr === r && cc === c) return withText(x, text);
       return rr === k && cc === c ? { runs: [] } : x;
     })),
   };
@@ -765,9 +785,9 @@ export function mergeRight(t: TableData, r: number, c: number): TableData {
   if (!next) return t;
   const nextSpan = spanOf(t, r, c + span);
   const cell = t.rows[r][c];
-  const runs = next.runs.length && cell.runs.length ? [...cell.runs, { ...cell.runs[cell.runs.length - 1], obj: undefined, text: ' ' }, ...next.runs] : [...cell.runs, ...next.runs];
+  const text = joinText(cell, next, 'space');
   const joined = setSpan(t, r, c, span + nextSpan);
-  return { ...joined, rows: joined.rows.map((row, rr) => row.map((x, cc) => (rr === r && cc === c ? { ...x, runs } : rr === r && cc === c + span ? { runs: [] } : x))) };
+  return { ...joined, rows: joined.rows.map((row, rr) => row.map((x, cc) => (rr === r && cc === c ? withText(x, text) : rr === r && cc === c + span ? { runs: [] } : x))) };
 }
 
 /** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
