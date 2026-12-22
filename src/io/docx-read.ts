@@ -3752,7 +3752,7 @@ class DocxReader {
     // ink drawn in Word: each of its lines, where it is
     const part = kid(data, 'contentPart'), ink = part && this.wordInk(part);
     if (ink) {
-      const base = this.floatOf(box, null, shown.w), { align: _, ...float } = base ?? { wrap: 'front' as const, x: 0, y: 0 };
+      const base = this.floatOf(box, null, shown.w, shown.h), { align: _, ...float } = base ?? { wrap: 'front' as const, x: 0, y: 0 };
       // (each line takes the ink's place in the stack, in their order, not the ink itself)
       const own = base && this.stack[this.stack.length - 1]?.fl === base ? this.stack.pop()! : null;
       // (Word's own name for it is not one given in the Selection Pane)
