@@ -877,7 +877,7 @@ function conflictsOf(s: State): Conflict[] {
     if (s.versions(d.key).some((v) => v.ord > d.ord && v.group?.contested && replaces(v, d) && s.view(v.entry!.who).shown(d.key) === v)) continue;
     const form = d.value !== null && d.reg.type !== 'in';
     const stays = (v: Ver): Put => { const x = all.shown(v.key); return x ? put(x) : [v.key, null, null]; };
-    const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, g.of)), ...g.of.flatMap((v) => namesOf(s, v))])].sort();
+    const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, g.of)), ...g.of.flatMap((v) => namesOf(v))])].sort();
     push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...g.of, ...g.with].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...g.of, ...g.with].map(stays) }, g.ord);
   }
   for (const all2 of s.aliases.values()) {
@@ -923,7 +923,7 @@ function lineText(view: View, r: Reg): string {
   return JSON.stringify(listFrom(p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return v === null || v === '-' ? [] : [v]; })));
 }
 /** What lists and texts call something that was deleted: a folder's ID, or a file's name without its ending. */
-function namesOf(s: State, v: Ver): string[] {
+function namesOf(v: Ver): string[] {
   const { reg } = v;
   if (reg.type === 'in') return [reg.owner];
   if (reg.type !== 'file') return [];
