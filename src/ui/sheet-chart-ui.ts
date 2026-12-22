@@ -6,6 +6,7 @@ import { addInfo, withInfo } from './info-tip';
 import { askAltText } from './accessibility-pane';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
+import { pickedCells } from './picked-cells';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, rangesOverlap, type Range } from '../sheet/refs';
@@ -82,7 +83,7 @@ export class SheetCharts {
   insert(kind: ChartKind): void {
     const v = this.view;
     const s = this.sheet;
-    let R = v.sel.range;
+    let R = pickedCells(s, v.sel.range);
     if (R.r1 === R.r2 && R.c1 === R.c2) {
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
@@ -201,7 +202,7 @@ export class SheetCharts {
     const c = this.chart;
     if (!c) return;
     popupMenu(x, y, [
-      ...Object.entries(CHART_PALETTES).map(([k, p]) => [`${(c.palette ?? (c.themePalette ? '' : 'office')) === k ? '✓ ' : ''}${p.name}`, () => this.patch((x2) => ({ ...x2, palette: k === 'office' ? undefined : k, themePalette: undefined, series: x2.series.map((s) => ({ ...s, color: undefined, scheme: undefined, themeColor: undefined })) }), 'Chart Colors')] as MenuItem),
+      ...Object.entries(CHART_PALETTES).map(([k, p]) => [`${(c.palette ?? (c.themePalette ? '' : 'office')) === k ? '✓ ' : ''}${p.name}`, () => this.patch((x2) => withPalette(x2, k), 'Chart Colors')] as MenuItem),
       null,
       ['Each Series Its Own Color…', () => this.focusPanel()],
     ]);
@@ -241,7 +242,8 @@ export class SheetCharts {
       ...x,
       series: x.series.map((s, i) => {
         const p = this.asRef(got[`p${i}`]);
-        if (!p) return { ...s, errors: undefined };
+        // (a blank box takes off bars from cells only: the window doesn't show a series' other bars)
+        if (!p) return s.errors?.kind === 'cells' ? { ...s, errors: undefined } : s;
         return { ...s, errors: withDir({ kind: 'cells', plus: p, ...(this.asRef(got[`m${i}`]) ? { minus: this.asRef(got[`m${i}`]) } : {}) }, s.errors) };
       }),
     }), 'Error Bars');
@@ -283,6 +285,7 @@ export class SheetCharts {
   async axes(): Promise<void> {
     const c = this.chart;
     if (!c) return;
+    if (!hasAxes(c.kind)) { this.host.flash('This type of chart has no axes.'); return; }
     const f = (p: 'x' | 'y' | 'y2', label: string): Field[] => [
       { name: `${p}min`, label: `${label}: minimum`, value: c[p]?.min?.toString() ?? '', placeholder: 'auto' },
       { name: `${p}max`, label: `${label}: maximum`, value: c[p]?.max?.toString() ?? '', placeholder: 'auto' },
@@ -450,18 +453,18 @@ export class SheetCharts {
     this.view.select(range);
   }
 
-  /** Delete, and the right-click menu's chart items. */
-  menuItems(): MenuItem[] {
+  /** Delete, and the right-click menu's chart items; the lists they open go where the menu is. */
+  menuItems(x: number, y: number): MenuItem[] {
     const c = this.chart;
     if (!c) return [];
     return [
-      ['Change Chart Type ▸', () => this.typeMenu(lastX, lastY)],
-      ['Fit Line ▸', () => this.fitMenu(lastX, lastY), FITTED.has(c.kind)],
+      ['Change Chart Type ▸', () => this.typeMenu(x, y)],
+      ['Fit Line ▸', () => this.fitMenu(x, y), FITTED.has(c.kind)],
       ['Titles…', () => void this.titles()],
-      ['Axes…', () => void this.axes(), c.kind !== 'pie'],
-      ['Legend ▸', () => this.legendMenu(lastX, lastY)],
-      ['Colors ▸', () => this.paletteMenu(lastX, lastY)],
-      ['Error Bars ▸', () => this.errorsMenu(lastX, lastY), FITTED.has(c.kind)],
+      ['Axes…', () => void this.axes(), hasAxes(c.kind)],
+      ['Legend ▸', () => this.legendMenu(x, y)],
+      ['Colors ▸', () => this.paletteMenu(x, y)],
+      ['Error Bars ▸', () => this.errorsMenu(x, y), FITTED.has(c.kind)],
       ['Add Series…', () => void this.addSeries()],
       [`${c.series.every((s) => s.labels) ? '✓ ' : ''}Data Labels`, () => this.toggleLabels()],
       null,
@@ -489,8 +492,7 @@ export class SheetCharts {
   }
 
   contextMenu(x: number, y: number): void {
-    lastX = x; lastY = y;
-    popupMenu(x, y, this.menuItems());
+    popupMenu(x, y, this.menuItems(x, y));
   }
 
   private restack(dir: 1 | -1): void {
@@ -517,7 +519,7 @@ export class SheetCharts {
     out.push(row('Type', select(KINDS.map((k) => [k, CHART_NAMES[k]]), c.kind, (v) => this.setKind(v as ChartKind))));
     out.push(row('Title', text(c.title ?? '', (v) => this.patch((x) => clean({ ...x, title: v || undefined }), 'Chart Title'), 'none')));
     out.push(row('Legend', select([['right', 'Right'], ['bottom', 'Bottom'], ['top', 'Top'], ['none', 'None']], c.legend, (v) => this.patch((x) => ({ ...x, legend: v as Chart['legend'] }), 'Legend'))));
-    out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => clean({ ...x, palette: v === 'office' ? undefined : v, themePalette: undefined, series: x.series.map((s) => ({ ...s, scheme: undefined, themeColor: undefined })) }), 'Chart Colors'))));
+    out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => withPalette(x, v), 'Chart Colors'))));
     if (canStack(c.kind)) {
       // (as the chart menu's choices: 100% off leaves the chart stacked, stackedChoice)
       out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => withStacking(x, v, !!x.percent), 'Stacked'))));
@@ -567,7 +569,7 @@ export class SheetCharts {
 
     // charts of levels have no axes, and their series are the levels
     const levels = hasLevels(c.kind);
-    if (c.kind !== 'pie' && !levels) {
+    if (hasAxes(c.kind)) {
       const axis = (p: 'x' | 'y' | 'y2', name: string) => {
         const a = c[p] ?? {};
         const set = (q: Partial<ChartAxis>, label = 'Axis') => this.patch((x) => ({ ...x, [p]: clean({ ...x[p], ...q }) }), label);
@@ -686,8 +688,6 @@ export class SheetCharts {
   }
 }
 
-let lastX = 0, lastY = 0;
-
 /** What to select for each newer kind of chart, said when one is made. */
 const HINTS: Partial<Record<ChartKind, string>> = {
   combo: 'The first series is drawn as columns and the others as lines on a second axis, on the right; the panel changes each series.',
@@ -699,7 +699,14 @@ const HINTS: Partial<Record<ChartKind, string>> = {
 
 const seriesLabel = (c: Chart, i: number) => c.series[i].name && !nameIsRef(c.series[i]) ? c.series[i].name! : `Series ${i + 1}`;
 
-/** Drop unset fields, so saved charts stay small and "unset" means automatic. */
+/** Does a chart of this kind have axes (a pie and the charts of levels have none)? */
+export const hasAxes = (k: ChartKind): boolean => k !== 'pie' && !hasLevels(k);
+
+/** A chart in a palette's colors: the colors its series were given one by one go. */
+export function withPalette(c: Chart, palette: string): Chart {
+  return clean({ ...c, palette: palette === 'office' ? undefined : palette, themePalette: undefined, series: c.series.map((s) => clean({ ...s, color: undefined, scheme: undefined, themeColor: undefined })) });
+}
+
 /** Can a chart of this kind be stacked (columns, bars, areas and lines)? */
 export const canStack = (k: ChartKind): boolean => k === 'column' || k === 'bar' || k === 'area' || k === 'line';
 
@@ -719,16 +726,30 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
 /**
  * A chart made another kind, stacked and 100% stacked only where the new kind stacks (columns, bars, areas and lines). A 100% stacked chart's value axis is set again (withStacking) where
  * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
- * the other axis (bars made columns, or columns bars).
+ * the other axis (bars made columns, or columns bars). The titles, limits and gridlines go with the values and the categories (turnedAxes).
  */
-export function withKind(was: Chart, k: ChartKind): Chart {
-  // (a bar chart's values run along its x axis: the values' and the categories' number formats change places with the axes)
-  const turned = (was.kind === 'bar') !== (k === 'bar') && was.x.numFmt !== was.y.numFmt;
-  const c: Chart = turned ? { ...was, x: clean({ ...was.x, numFmt: was.y.numFmt }), y: clean({ ...was.y, numFmt: was.x.numFmt }) } : was;
-  if (!canStack(k)) return { ...withStacking(c, false, false), kind: k };
-  const pct = !!c.stacked && !!c.percent;
-  if (!pct || (was.kind === 'bar') === (k === 'bar')) return { ...c, kind: k };
-  return withStacking({ ...withStacking(c, true, false), kind: k }, true, true);
+export function withKind(c: Chart, k: ChartKind): Chart {
+  if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
+    // (a 100% chart's limits are set again: they go before the axes change places)
+    const pct = !!c.stacked && !!c.percent;
+    const turned = turnedAxes(pct ? withStacking(c, true, false) : c, k);
+    return canStack(k) ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
+  }
+  return canStack(k) ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
+}
+
+/**
+ * A chart made bars, or bars made another kind. A bar chart's values run along its x axis and its
+ * categories down its y axis, so the two axes change places. What only an axis of values has (its
+ * limits, unit and log scale) stays off the axis that now has the categories.
+ */
+function turnedAxes(c: Chart, k: ChartKind): Chart {
+  const bars = k === 'bar';
+  const { min: _min, max: _max, step: _step, log: _log, ...categories } = bars ? c.x : c.y;
+  const was = bars ? c.y : c.x;
+  // (gridlines nobody set: drawn across the values, not between the categories)
+  const values = { ...was, grid: was.grid !== false }, names = { ...categories, grid: !!categories.grid };
+  return { ...c, kind: k, x: bars ? values : names, y: bars ? names : values };
 }
 
 /**
@@ -742,6 +763,7 @@ export function stackedChoice(c: Chart, which: 'stacked' | 'percent'): Chart {
   return withStacking(c, true, !pct);
 }
 
+/** Drop unset fields, so saved charts stay small and "unset" means automatic. */
 function clean<T extends object>(o: T): T {
   const out = { ...o } as Record<string, unknown>;
   for (const k of Object.keys(out)) if (out[k] === undefined || out[k] === '') delete out[k];

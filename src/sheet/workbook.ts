@@ -35,7 +35,7 @@ import { MolProps, molIdentity } from './properties';
 import { formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
-import { TableDef, tableCellLook } from './table-styles';
+import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
@@ -755,6 +755,11 @@ export class Sheet {
     return row > first ? below(row) - below(first) : 0;
   }
 
+  /** The look a table gives one of its cells, its stripes counted over the rows showing. */
+  tableLookAt(t: TableDef, row: number, col: number): TableCellLook | null {
+    return tableCellLook(t, row, col, this.hiddenRows.size ? (first, r) => this.hiddenBetween(first, r) : undefined);
+  }
+
   /**
    * The formatting a cell shows: its table's look, then its own formatting, then conditional
    * formatting on top. (Saving uses styleAt: tables and rules are saved as themselves.)
@@ -763,7 +768,7 @@ export class Sheet {
     let st = this.styleAt(row, col);
     const t = this.tables.length ? this.tableAt(row, col) : undefined;
     if (t) {
-      const look = tableCellLook(t, row, col, this.hiddenRows.size ? (first, r) => this.hiddenBetween(first, r) : undefined);
+      const look = this.tableLookAt(t, row, col);
       if (look) st = mergeStyle(look as CellStyle, st);
     }
     const cf = this.condLook(row, col);
