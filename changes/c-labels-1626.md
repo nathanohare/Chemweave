@@ -2,5 +2,4 @@ Fixed: Canvas: a perfluoroalkyl or perchloroalkyl label such as C2F5, C3F7 or OC
 Fixed: Canvas: PhSO3, pTolSO3, MeSO3 and CF3SO3 typed on a bond are read as sulfonates joined by an O, not as a chain of three O atoms.
 Fixed: Canvas: CuSO4, PdSO4, Ag2SO4 and Na2SO4 typed as a label have the formula they say, with no hydrogens added.
 Fixed: Canvas: PdCl2(NCPh)2 is read with benzonitrile, and nitrile complexes such as PdCl2(NCMe)2 are no longer marked as having too many bonds on N.
-Fixed: Canvas: in a complex label with two PCy3, PMe3, PnBu3 or the like, such as NiCl2(PCy3)2, each phosphine is bonded to the metal, not one to the other, and the formula no longer has an extra hydrogen.
 Fixed: Canvas: a complex label with its ligands written first, such as (MeCN)2PdCl2 or (PnBu3)2Pd, is read as a metal, as (PPh3)2PdCl2 is.
