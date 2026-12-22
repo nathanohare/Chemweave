@@ -162,7 +162,7 @@ describe('main-only workflows are tried on their pull request without publishing
 
   it('a fix\'s tests are run on the code before it, on every pull request but staging into main', () => {
     const src = text('fix-tests.yml');
-    expect(src).toContain('types: [opened, synchronize, reopened, labeled, unlabeled, edited]');
+    expect(src).toContain('types: [opened, synchronize, reopened, labeled, unlabeled, edited, ready_for_review]');
     // an edit runs it again only when the description changed
     expect(src).toContain("github.event.action != 'edited' || github.event.changes.body != null");
     // a changed base branch runs it again too
@@ -470,5 +470,119 @@ describe('scripts/retry.mjs', () => {
     expect(run(['no-such-command-here'], [5, 5], { say: (t: string) => said.push(t), pause: (s: number) => pauses.push(s) })).toBe(127);
     expect(pauses).toEqual([]);
     expect(said.join('\n')).toMatch(/could not start "no-such-command-here"/);
+  });
+});
+
+// Draft pull requests (2026-12-21): about 300 runs of draft pull requests filled the queue and held
+// up every merge, so the pull-request workflows skip their jobs on a draft and run when it is
+// marked ready (ready_for_review). A skipped required check counts as passed, so the jobs behind
+// the required checks are named differently on a draft: those checks stay missing, and a draft
+// marked ready with auto-merge on can't merge before its real run reports.
+describe('draft pull requests', () => {
+  // the checks the staging ruleset requires (GET repos/{owner}/{repo}/rules/branches/staging, 2026-12-21)
+  const REQUIRED = ['changelog', 'tests (1/2)', 'tests (2/2)', 'build', 'commit identities'];
+  const GATED = ['ci.yml', 'changelog.yml', 'fix-tests.yml', 'linux-desktop.yml', 'chemdraw-library.yml', 'rust.yml'];
+
+  type Job = { id: string; name?: string; cond?: string; matrix: Record<string, unknown[]> };
+  /** The jobs of a workflow with their name, if and matrix lines (only what this check needs). */
+  function jobs(src: string): Job[] {
+    const lines = src.split('\n');
+    const out: Job[] = [];
+    let inJobs = false;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (/^jobs:\s*$/.test(l)) { inJobs = true; continue; }
+      if (!inJobs) continue;
+      const start = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(l);
+      if (start) { out.push({ id: start[1], matrix: {} }); continue; }
+      const job = out[out.length - 1];
+      if (!job) continue;
+      const name = /^ {4}name: (.*)$/.exec(l);
+      if (name) job.name = name[1].trim().replace(/^'(.*)'$/, '$1');
+      const cond = /^ {4}if: (.*)$/.exec(l);
+      if (cond) {
+        if (cond[1].trim() === '>-') {
+          const parts: string[] = [];
+          while (i + 1 < lines.length && /^ {6}/.test(lines[i + 1])) parts.push(lines[++i].trim());
+          job.cond = parts.join(' ');
+        } else job.cond = cond[1].trim();
+      }
+      const m = /^ {8}([a-z]+): \[(.*)\]\s*$/.exec(l);
+      if (m && /^ {6}matrix:/.test(lines[i - 1] ?? '')) job.matrix[m[1]] = m[2].split(',').map((x) => Number(x.trim()));
+    }
+    return out;
+  }
+
+  type Ctx = { event: string; draft: boolean | null; base: string; head: string; action: string; matrix: Record<string, unknown> };
+  /** A GitHub Actions expression of the kinds these workflows use, worked out for one event. */
+  function evaluate(expr: string, c: Ctx): unknown {
+    const js = expr
+      .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
+      .replace(/github\.event\.pull_request\.draft/g, 'c.draft')
+      .replace(/github\.event\.pull_request\.head\.repo\.full_name/g, '"nathanohare/Chemweave"')
+      .replace(/github\.repository/g, '"nathanohare/Chemweave"')
+      .replace(/github\.event_name/g, 'c.event')
+      .replace(/github\.base_ref/g, 'c.base')
+      .replace(/github\.head_ref/g, 'c.head')
+      .replace(/github\.event\.action/g, 'c.action')
+      .replace(/github\.event\.label\.name/g, 'null')
+      .replace(/github\.event\.changes\.(body|base)/g, 'null')
+      .replace(/matrix\.([a-z]+)/g, 'c.matrix.$1')
+      .replace(/always\(\)/g, 'true')
+      .replace(/format\(/g, 'fmt(')
+      .replace(/!=/g, '!==').replace(/([^=!])==([^=])/g, '$1===$2');
+    const fmt = (f: string, ...a: unknown[]) => f.replace(/\{(\d+)\}/g, (_, k) => String(a[Number(k)]));
+    return Function('c', 'fmt', `return (${js});`)(c, fmt);
+  }
+  /** The checks a workflow's jobs report for one event: each job's name, and whether it runs. */
+  function checks(file: string, c: Omit<Ctx, 'matrix'>): { name: string; runs: boolean }[] {
+    const out: { name: string; runs: boolean }[] = [];
+    for (const job of jobs(text(file))) {
+      const keys = Object.keys(job.matrix);
+      const combos: Record<string, unknown>[] = keys.length ? (job.matrix[keys[0]] as unknown[]).map((v) => ({ [keys[0]]: v })) : [{}];
+      for (const matrix of combos) {
+        const ctx = { ...c, matrix };
+        const raw = job.name ?? job.id;
+        const name = raw.includes('${{') && raw.trim().startsWith('${{') && raw.trim().endsWith('}}') ? String(evaluate(raw, ctx))
+          : raw.replace(/\$\{\{\s*matrix\.([a-z]+)\s*\}\}/g, (_, k) => String(matrix[k]));
+        out.push({ name, runs: job.cond === undefined ? true : Boolean(evaluate(job.cond, ctx)) });
+      }
+    }
+    return out;
+  }
+  const pr = (draft: boolean, action = 'synchronize') => ({ event: 'pull_request', draft, base: 'staging', head: 'claude/some-fix', action });
+
+  it('starts every gated workflow when a draft is marked ready, and runs none of its jobs on a draft', () => {
+    for (const f of GATED) {
+      expect(text(f), f).toMatch(/pull_request:[^]*?types: \[[^\]]*\bready_for_review\b/);
+      for (const action of ['opened', 'synchronize', 'reopened']) {
+        expect(checks(f, pr(true, action)).filter((x) => x.runs).map((x) => x.name), `${f} ${action}`).toEqual([]);
+      }
+    }
+  });
+
+  it('starts no if: with a bare "!", which YAML reads as a tag (GitHub then refuses the whole file)', () => {
+    for (const f of workflows) expect(text(f).match(/^\s*(?:- )?if:\s*!.*$/gm) ?? [], f).toEqual([]);
+  });
+
+  it('leaves every required check missing on a draft, so a skipped job is never read as passed', () => {
+    const names = GATED.flatMap((f) => checks(f, pr(true)).map((x) => x.name));
+    for (const r of REQUIRED) expect(names, r).not.toContain(r);
+  });
+
+  it('runs every required check under its own name once the draft is marked ready, and on each push after', () => {
+    for (const action of ['ready_for_review', 'synchronize', 'opened']) {
+      const ran = GATED.flatMap((f) => checks(f, pr(false, action)).filter((x) => x.runs).map((x) => x.name));
+      for (const r of REQUIRED) expect(ran, `${r} on ${action}`).toContain(r);
+    }
+  });
+
+  it('still runs the tests and build when started by hand on a draft\'s branch', () => {
+    const ran = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).filter((x) => x.runs).map((x) => x.name);
+    expect(ran).toEqual(expect.arrayContaining(['tests (1/4)', 'tests (4/4)', 'tests (1/2)', 'tests (2/2)', 'build']));
+    // (commit identities needs a pull request's commits: by hand it is skipped under another name,
+    // so a run by hand never stands in for it)
+    expect(ran).not.toContain('commit identities');
+    expect(checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).map((x) => x.name)).not.toContain('commit identities');
   });
 });

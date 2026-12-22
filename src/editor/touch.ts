@@ -1,9 +1,11 @@
 // Pen and touch on the drawing, for tablets (an iPad with Apple Pencil, a Surface pen):
 //
 // - Two fingers pan and pinch-zoom the drawing, whatever the tool.
-// - Once a pen has touched the drawing, a single finger pans instead of drawing, so a palm or
-//   a resting finger never leaves a bond behind (as in Notes and GoodNotes). Before that, a
-//   finger draws, for touchscreens with no pen.
+// - Once a pen has touched or hovered over the drawing, a single finger pans instead of drawing,
+//   so a palm or a resting finger never leaves a bond behind (as in Notes and GoodNotes). Before
+//   that, a finger draws, for touchscreens with no pen.
+// - While the pen is down or hovering just above the screen, touches are a resting palm: they
+//   neither pan nor pinch.
 //
 // The pen itself already works as a mouse: the editor takes pointer events, so this only takes
 // the touches away from it before they reach its own listeners. A long press is a right-click
@@ -31,6 +33,9 @@ export interface TouchHost {
   abandonPress(): void;
 }
 
+/** How long after the pen was last seen hovering (in ms) a touch is still taken for the palm resting by it. */
+export const PEN_NEAR_MS = 400;
+
 export function installPenAndTouch(h: TouchHost): void {
   const el = h.overlay;
   // no text selection, magnifier or callout from a long press on the canvas (iPadOS)
@@ -47,6 +52,11 @@ export function installPenAndTouch(h: TouchHost): void {
   el.addEventListener('touchmove', stylus, { passive: false });
 
   let penSeen = false;
+  /** Whether the pen is down, and when it was last seen hovering over the drawing (until it leaves). */
+  let penDown = false, hoverAt = -Infinity;
+  const penNear = (t: number) => penDown || t - hoverAt < PEN_NEAR_MS;
+  /** Touches taken for a palm resting by the pen: taken from the editor, and they neither pan nor pinch. */
+  const palms = new Set<number>();
   /** Touches taken from the editor, where they are now (screen px, relative to the canvas). */
   const fingers = new Map<number, Vec>();
   /** A touch the editor was given (before a pen was seen), taken back if a second finger lands. */
@@ -59,6 +69,29 @@ export function installPenAndTouch(h: TouchHost): void {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
   const take = (e: PointerEvent) => { e.stopImmediatePropagation(); e.preventDefault(); };
+  // a palm already given to the editor as the first touch (before any pen) is taken back as the
+  // pen comes: its press is dropped, and its moves and release no longer reach the editor to
+  // drive the pen's stroke (coordinators #797, from #905)
+  const takeBackGiven = () => {
+    if (given === null) return;
+    const g = given;
+    given = null;
+    h.abandonPress();
+    fingers.set(g.id, g.at);
+    // (the editor had captured the palm: the loss of that capture, when the palm lifts, must
+    // not end the pen's stroke; #797 review)
+    takenBack.add(g.id);
+  };
+  // the pen is down or hovering: touches there already, one taken back from the editor among them,
+  // are a palm come to rest. They stop panning or pinching, and stay a palm till they lift, so they
+  // never start a pinch with a later finger
+  const restFingers = () => {
+    takeBackGiven();
+    for (const id of fingers.keys()) palms.add(id);
+    fingers.clear();
+    gesture = null;
+    pan = null;
+  };
   const startGesture = () => {
     const [ia, ib] = [...fingers.keys()];
     gesture = { v0: { ...h.view }, a0: fingers.get(ia)!, b0: fingers.get(ib)!, ids: [ia, ib] };
@@ -67,15 +100,13 @@ export function installPenAndTouch(h: TouchHost): void {
 
   // touches taken back from the editor: their lost pointer capture is theirs, not the pen's
   const takenBack = new Set<number>();
-  // the pen on the screen now, and the touches that came or were there while it was: the hand
-  // that holds it, which neither draws nor moves the page, even after the pen lifts
-  let penDown: number | null = null;
-  const palms = new Set<number>();
-  el.ownerDocument.addEventListener('pointerup', (e) => { if (e.pointerId === penDown) penDown = null; }, true);
-  el.ownerDocument.addEventListener('pointercancel', (e) => { if (e.pointerId === penDown && e.isTrusted) penDown = null; }, true);
   el.addEventListener('lostpointercapture', (e) => {
+    // (a pen whose capture is lost is up, even when its pointerup never came)
+    if (e.pointerType === 'pen') penDown = false;
     if (takenBack.delete(e.pointerId)) take(e);
   }, true);
+  // (the window put away mid-stroke: the pen is neither down nor hovering when it comes back)
+  window.addEventListener('blur', () => { penDown = false; hoverAt = -Infinity; });
 
   // capture phase, so these run before the editor's own listeners on the same element
   el.addEventListener('pointerdown', (e) => {
@@ -83,26 +114,21 @@ export function installPenAndTouch(h: TouchHost): void {
     takenBack.delete(e.pointerId);
     if (e.pointerType === 'pen') {
       penSeen = true;
-      penDown = e.pointerId;
-      // a palm already given to the editor as the first touch (before any pen) is taken back as
-      // the pen lands: its press is dropped, and its moves and release no longer reach the editor
-      // to drive the pen's stroke (coordinators #797, from #905)
-      if (given !== null) {
-        const g = given;
-        given = null;
-        h.abandonPress();
-        fingers.set(g.id, g.at);
-        // (the editor had captured the palm: the loss of that capture, when the palm lifts, must
-        // not end the pen's stroke; #797 review)
-        takenBack.add(g.id);
-      }
-      for (const id of fingers.keys()) palms.add(id);
-      fingers.clear();
-      gesture = pan = null;
+      penDown = true;
+      restFingers();
       return;
     }
     if (e.pointerType !== 'touch') return;
     const p = local(e);
+    if (penNear(e.timeStamp)) {
+      // a palm landing while the pen draws or hovers (two contacts or more, often): taken from the
+      // editor, and it neither pans nor pinches (coordinators #1151)
+      take(e);
+      el.setPointerCapture?.(e.pointerId);
+      takenBack.add(e.pointerId);
+      palms.add(e.pointerId);
+      return;
+    }
     if (!penSeen && fingers.size === 0 && given === null) {
       // the first finger on a screen with no pen draws, like a mouse
       given = { id: e.pointerId, at: p };
@@ -121,15 +147,23 @@ export function installPenAndTouch(h: TouchHost): void {
       // (its lost capture, when it lifts, is not the end of a later pen stroke either; #797 review)
       takenBack.add(g.id);
     }
-    if (penDown !== null) { palms.add(e.pointerId); return; }
     fingers.set(e.pointerId, p);
     if (fingers.size >= 2) startGesture();
     else pan = { v0: { ...h.view }, p0: p, id: e.pointerId };
   }, true);
 
   el.addEventListener('pointermove', (e) => {
-    // (a pen moving with nothing pressed has lifted, wherever it did)
-    if (e.pointerId === penDown && !e.buttons) penDown = null;
+    if (e.pointerType === 'pen') {
+      // a pen hovering over the drawing (Apple Pencil hover, a Surface pen) is a pen there too: a
+      // palm given to the editor before it is taken back, and a pan or pinch stops, as when the pen lands (coordinators #1151)
+      penSeen = true;
+      // (a pen moving with no button down is off the screen: its lift was missed, as when the
+      // window lost it mid-stroke)
+      if (penDown && e.buttons === 0) penDown = false;
+      if (!penDown) hoverAt = e.timeStamp;
+      restFingers();
+      return;
+    }
     if (e.pointerType !== 'touch') return;
     if (palms.has(e.pointerId)) { take(e); return; }
     if (e.pointerId === given?.id) { given.at = local(e); return; }
@@ -150,6 +184,7 @@ export function installPenAndTouch(h: TouchHost): void {
   }, true);
 
   const up = (e: PointerEvent) => {
+    if (e.pointerType === 'pen') { penDown = false; return; }
     if (e.pointerType !== 'touch') return;
     if (palms.delete(e.pointerId)) { take(e); return; }
     if (e.pointerId === given?.id) { given = null; return; }
@@ -158,7 +193,9 @@ export function installPenAndTouch(h: TouchHost): void {
     fingers.delete(e.pointerId);
     gesture = null;
     // two or more fingers still down (a third touched and lifted): they go on pinching from where they are
-    if (fingers.size >= 2) startGesture();
+    // (not while the pen draws: they are resting there)
+    if (penDown) pan = null;
+    else if (fingers.size >= 2) startGesture();
     else {
       // the finger left behind after a pinch carries on panning from where it is
       const [rest] = [...fingers.entries()];
@@ -167,6 +204,10 @@ export function installPenAndTouch(h: TouchHost): void {
     h.requestScene(e.timeStamp);
   };
   el.addEventListener('pointerup', up, true);
+  // (a pen gone out of range, or off the drawing, hovers there no longer)
+  const gone = (e: PointerEvent) => { if (e.pointerType === 'pen') hoverAt = -Infinity; };
+  el.addEventListener('pointerleave', gone, true);
+  el.addEventListener('pointerout', gone, true);
   // a long press (ui/touch-ui.ts) ends the finger's pan; its cancel of the editor's press passes by
-  el.addEventListener('pointercancel', (e) => { if (e.isTrusted || fingers.has(e.pointerId) || palms.has(e.pointerId)) up(e); else if (e.pointerId === given?.id) given = null; }, true);
+  el.addEventListener('pointercancel', (e) => { if (e.isTrusted || fingers.has(e.pointerId) || palms.has(e.pointerId) || e.pointerType === 'pen') up(e); else if (e.pointerId === given?.id) given = null; }, true);
 }
