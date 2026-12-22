@@ -203,6 +203,62 @@ describe('a label keeps its abbreviation\'s R/S and E/Z in files and for the eng
     }
   });
 
+  it('a file\'s group that doesn\'t say its R/S or E/Z, or says it another way, is not given the label\'s', () => {
+    const open = (text: string, name: string) => {
+      const back = sceneToDoc(readScene('mol', text)!, ACS_1996, null, { fromFile: true }).doc;
+      return [[...back.atoms.values()].some((a) => a.label === name), engine(back)];
+    };
+    /** The file with the label meaning `was`, opened where it means `now`. */
+    const reopened = (was: string, now: string) => {
+      addNicknames({ Xh: was });
+      const { text } = writeMolFile(onCl('Xh').doc);
+      removeNickname('Xh');
+      addNicknames({ Xh: now });
+      try { return open(text, 'Xh'); } finally { removeNickname('Xh'); }
+    };
+    // (no source needed: each group's own SMILES on the Cl)
+    expect(reopened('C(C)c1ccccc1', STEREO.Xpa)).toEqual([false, canon('ClC(C)c1ccccc1')]);
+    // (a double bond written as cis or trans: BIOVIA CTfile Formats, bond stereo 3)
+    expect(reopened('C=CC', STEREO.Xva)).toEqual([false, canon('ClC=CC')]);
+    // (the same group untouched is the label)
+    expect(reopened(STEREO.Xpa, STEREO.Xpa)).toEqual([true, canon(`Cl${STEREO.Xpa}`)]);
+  });
+
+  it('a group whose wedge is on a hydrogen, or whose atoms come in another order, keeps the file\'s R/S and E/Z', () => {
+    /** A V2000 molfile (BIOVIA CTfile Formats) with a superatom group: atoms [symbol, x, y], bonds [from, to, order, stereo], all atoms but the first `out` in the group. */
+    const file = (atoms: [string, number, number][], bonds: number[][], out: number[], label: string) => {
+      const n = (x: number, w = 3) => String(x).padStart(w), f = (x: number) => x.toFixed(4).padStart(10);
+      const inside = atoms.map((_, i) => i + 1).filter((i) => !out.includes(i));
+      const cross = bonds.findIndex(([a, b]) => out.includes(a) !== out.includes(b)) + 1;
+      return ['', '  other', '', `${n(atoms.length)}${n(bonds.length)}  0  0  0  0  0  0  0  0999 V2000`,
+        ...atoms.map(([sym, x, y]) => `${f(x)}${f(y)}${f(0)} ${sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+        ...bonds.map((b) => b.map((x) => n(x)).join('')),
+        'M  STY  1   1 SUP', `M  SAL   1${n(inside.length)}${inside.map((i) => n(i, 4)).join('')}`, `M  SBL   1  1${n(cross, 4)}`, `M  SMT   1 ${label}`, 'M  END', ''].join('\n');
+    };
+    const open = (text: string) => { const back = sceneToDoc(readScene('mol', text)!, ACS_1996).doc; return engine(back); };
+    // 1-phenylethyl with its wedge or hash to a drawn hydrogen: opened as the molecule the engine reads in the file
+    const ring: [string, number, number][] = Array.from({ length: 6 }, (_, k) => ['C', 2.6 - Math.cos(k * Math.PI / 3), -Math.sin(k * Math.PI / 3)]);
+    for (const up of [1, 6]) {
+      const text = file([['Cl', -1, 0], ['C', 0, 0], ['C', 0, 1], ...ring.map(([s, x, y]): [string, number, number] => [s, x, y - 0.6]), ['H', 0, -1]],
+        [[1, 2, 1, 0], [2, 3, 1, 0], [2, 4, 1, 0], [4, 5, 2, 0], [5, 6, 1, 0], [6, 7, 2, 0], [7, 8, 1, 0], [8, 9, 2, 0], [9, 4, 1, 0], [2, 10, 1, up]], [1], 'Xpa');
+      expect(canon(text)).toMatch(/@/);
+      expect([up, open(text)]).toEqual([up, canon(text)]);
+    }
+    // (E)- and (Z)-prop-1-enyl with the methyl listed first
+    for (const y of [0.87, -0.87]) {
+      const text = file([['Cl', -1.5, 0.87], ['C', 1, y], ['C', 0.5, 0], ['C', -1, 0]].map(([s, x, v]) => [s, x, v]) as [string, number, number][],
+        [[2, 3, 1, 0], [3, 4, 2, 0], [4, 1, 1, 0]], [1], 'Xvb');
+      expect([y, open(text)]).toEqual([y, canon(text)]);
+    }
+  });
+
+  it('a racemic centre inside a label stays racemic when the file is opened and saved again', () => {
+    const { doc, lab, cl } = onCl('CH2Xpa');
+    doc.edit('flag', () => { addChiralFlag(doc, [cl, lab], 'Racemic'); });
+    const back = sceneToDoc(readScene('mol', writeMolFile(doc).text)!, ACS_1996).doc;
+    expect(writeMolFile(back).text).toMatch(/MDLV30\/STERAC1 ATOMS=\(1 \d+\)/);
+  });
+
   it('a Rac flag beside the structure makes a label\'s centre racemic in a V3000 file', () => {
     const { doc, lab, cl } = onCl('CH2Xpa');
     doc.edit('flag', () => { addChiralFlag(doc, [cl, lab], 'Racemic'); });
@@ -295,7 +351,7 @@ describe('labels on a metal by lines that can\'t be read one at a time', () => {
     });
     const lx = (m: number) => { const c = countElectrons(doc, m).find((x) => x.metal === m)!; return [c.l, c.x]; };
     const a = doc.atoms.get(lab)!;
-    return { doc, count: lx(pt), count2: lx(pd), file: canon(writeMolFile(doc).text), engine: engine(doc), warn: atomWarnings(doc, a), tip: labelTip(label, labelTipBonds(doc, a), undefined, labelTipJoins(doc, a))?.smiles };
+    return { doc, lab, count: lx(pt), count2: lx(pd), file: canon(writeMolFile(doc).text), engine: engine(doc), warn: atomWarnings(doc, a), tip: labelTip(label, labelTipBonds(doc, a), undefined, labelTipJoins(doc, a))?.smiles };
   };
 
   // 2-aminoethyl as a C,N-chelate, or bridging: the carbon's own bond (X) and the N's lone pair (L)
@@ -334,9 +390,59 @@ describe('labels on a metal by lines that can\'t be read one at a time', () => {
       expect([label, at, got.file, got.engine, got.count, got.warn]).toEqual([label, at, canon(want), canon(want), [1, 0], []]);
       expect([label, canon(got.tip!)]).toEqual([label, canon(want.replace('[Pt]', '*'))]);
     }
+    // Acetone, an amide and a nitrile bind by the O or N of the C=O or C≡N (Crabtree, as above)
+    for (const [label, at, want] of [
+      ['CH3COCH3', undefined, '[Pt]<-O=C(C)C'], ['HCONMe2', undefined, '[Pt]<-O=CN(C)C'], ['CH3CO2H', 1, '[Pt]<-O=C(C)O'], ['PhCH2CN', undefined, '[Pt]<-N#CCc1ccccc1'],
+    ] as const) expect([label, onMetals(label, [at]).file, onMetals(label, [at]).count]).toEqual([label, canon(want), [1, 0]]);
     // (a group, not a molecule, keeps its own bond: hydroxymethyl and methoxy are X ligands)
     expect(onMetals('HOCH2', [undefined]).count).toEqual([0, 1]);
     expect(onMetals('OMe', [undefined]).count).toEqual([0, 1]);
+  });
+
+  // Carboxylates, acyls, alkynyls, alkenyls and sulfonyls written carbon first are X ligands
+  // with a bond of their own (Crabtree, as above, sections 2.2 and 3.1; acetato, IUPAC Red Book 2005,
+  // IR-9.2.2.3), never the acid, aldehyde, alkyne or alcohol by a lone pair. Each SMILES written by hand.
+  it('leaves a group written carbon first its own bond, on any metal', () => {
+    for (const [label, at, g] of [
+      ['CH3CO2', undefined, 'OC(C)=O'], ['CH3COO', undefined, 'OC(C)=O'], ['CH3C(O)O', undefined, 'OC(C)=O'], ['CF3CO2', undefined, 'OC(=O)C(F)(F)F'],
+      ['tBuCO2', undefined, 'OC(=O)C(C)(C)C'], ['CH3CH2CO2', 1, 'OC(=O)CC'], ['HCO2', undefined, 'OC=O'], ['HCOO', undefined, 'OC=O'],
+      ['PhCO2', undefined, 'OC(=O)c1ccccc1'], ['PhCOO', undefined, 'OC(=O)c1ccccc1'], ['C6H5CO2', undefined, 'OC(=O)c1ccccc1'],
+      ['PhCO', undefined, 'C(=O)c1ccccc1'], ['CH3CO', 3, 'C(C)=O'], ['CH3SO2', 3, 'S(=O)(=O)C'],
+      ['HOCH2C#C', 7, 'C#CCO'], ['HOC(Me)2C#C', 10, 'C#CC(C)(C)O'], ['H2NCH2C#C', 8, 'C#CCN'], ['HOCH2CH=C', 8, undefined],
+      ['OAc', undefined, 'OC(C)=O'], ['MeCO2', undefined, 'OC(C)=O'], ['HOCH2', undefined, 'CO'], ['CH2=CH', 4, 'C=C'], ['SiMe3', undefined, '[Si](C)(C)C'],
+    ] as const) for (const [z, m] of [[78, 'Pt'], [46, 'Pd'], [26, 'Fe'], [29, 'Cu'], [22, 'Ti'], [50, 'Sn']] as const) {
+      const doc = new Doc();
+      let metal = 0;
+      doc.edit('d', () => {
+        metal = doc.addAtom(0, 0, z).id;
+        const l = doc.addAtom(20, 0, 6, { label });
+        doc.addBond(metal, l.id, 1, 'solid', at === undefined ? {} : { endAttach: at });
+      });
+      const c = countElectrons(doc, metal).find((x) => x.metal === metal)!;
+      expect([label, m, c.l, c.x]).toEqual([label, m, 0, 1]);
+      // (a tin atom with one bond has hydrogens of its own, by the app's rule)
+      if (g && z !== 50) expect([label, m, canon(writeMolFile(doc).text)]).toEqual([label, m, canon(`[${m}]${g}`)]);
+    }
+  });
+
+  it('leaves two metals on the N of N(CN)2, or on the two carbons of CH2CHCN, where they are drawn', () => {
+    // (no source needed: the bonds as drawn; a bridging amido N shares one bond and gives one pair)
+    expect(onMetals('N(CN)2', [undefined, undefined], true).file).toBe(canon('[Pd]N(C#N)(C#N)->[Pt]'));
+    expect(onMetals('CH2CHCN', [undefined, 3], true).file).toBe(canon('[Pt]CC([Pd])C#N'));
+  });
+
+  it('Expand Label draws a whole-molecule label out from the atom that gives the pair', () => {
+    for (const [label, at, want] of [['PhCH2OH', undefined, '[Pt]<-[OH]Cc1ccccc1'], ['H2NCH2Ph', 3, '[Pt]<-[NH2]Cc1ccccc1'], ['PhCH2SMe', undefined, '[Pt]<-S(C)Cc1ccccc1'], ['CH3COCH3', undefined, '[Pt]<-O=C(C)C']] as const) {
+      const { doc, lab } = onMetals(label, [at]);
+      const m = RDKit.get_mol(expandSmiles(doc, lab, oneBondSmiles(doc, doc.atoms.get(lab)!)!));
+      const mb = m.get_molblock();
+      m.delete();
+      doc.edit('Expand Label', () => { expandWithMolblock(doc, lab, mb); });
+      expect([label, canon(writeMolFile(doc).text)]).toEqual([label, canon(want)]);
+    }
+    // (a label bridging two metals by two of its atoms is left as it is, not drawn with both on its first)
+    const { doc, lab } = onMetals('CN', [undefined, 1], true);
+    expect(inPlaceSmiles(doc, doc.atoms.get(lab)!)).toBeNull();
   });
 });
 

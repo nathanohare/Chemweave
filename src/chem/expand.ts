@@ -10,6 +10,7 @@ import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, diatomicOrder, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
+import { metalEnds } from './later-joins';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
@@ -134,15 +135,17 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // (the label read for the valence the bond really gives it, as the writer reads it: none for a
   // dative bond, or for a metal's line to a later donor atom, so CH2O on a metal at its O is
   // formaldehyde's C=O)
-  const j = at && !a.group ? labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)) : null;
+  // (and a whole molecule on a metal from its donor atom wherever the line is drawn, as the writer joins it: metalEnds)
+  const end = metalEnds(doc, a.id).get(b.id);
+  const j = end ?? (at && !a.group ? labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)) : null);
   const own = j?.gives ? 0 : joinValence(b);
   // (from its first atom, too: a dative CH2O is formaldehyde wherever it joins)
   const read = own === 0 ? labelSmiles(a, 0) : smi;
-  if (!at || !read) return read;
+  if ((!at && !end) || !read) return read;
   // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
   const g = atomLabelGraph(a, own);
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
-  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
+  const k = j || !at ? j?.k ?? null : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
   if (k === null || k === 0) return read;
   // A contracted label, or one with its own charge, isotope or radical (which the writer keeps on its
   // first atom), joined at a later atom can't be drawn out from there here: left as it is, not drawn
@@ -156,12 +159,13 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   return miniSmiles({ atoms, bonds: lg.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) });
 }
 
-/** Does a label's one bond give a metal the lone pair of a later atom of it (labelJoinAt), the N of CH2NH2 on Pt? */
+/** Does a label's one bond give a metal the lone pair of a later atom of it (labelJoinAt, metalEnds), the N of CH2NH2 on Pt? */
 export function oneBondGives(doc: Doc, labelId: number): boolean {
   const a = doc.atoms.get(labelId);
   const bonds = doc.adj.get(labelId) ?? [];
   const b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
   if (!a?.label || a.group || !b || outsideValence(b)) return false;
+  if (metalEnds(doc, labelId).get(b.id)?.gives) return true;
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
   return !!at && labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)).gives;
 }
@@ -646,6 +650,8 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
+  // (nor one whose lines to metals meet two atoms of it, a bridging CN)
+  if (metalEnds(doc, a.id).size) return null;
   const smi = labelSmiles(a, deg);
   // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
   // free atoms would be placed on the head, review)

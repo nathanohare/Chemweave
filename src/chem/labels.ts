@@ -191,6 +191,26 @@ function shortLater(g: MiniGraph, written: Set<number> | undefined): boolean {
   });
 }
 
+/**
+ * A label's graph read with `ext` bonds to the structure (0 or 1), when that leaves no atom written in it
+ * short of bonds or over them: with none, the label is a whole molecule (H2NCH2Ph, PhCH2OH, CH3COCH3);
+ * with one, a group joined by its first atom alone (CN, H2NCH2CH2). Null for any other, so the O of
+ * CH3CO2, the C of PhCO, the last C of HOCH2C#C and the S of CH3SO2 say the label is no whole molecule,
+ * and for an ion or a label with a group that could be anything. An abbreviation's atoms aren't looked at.
+ */
+export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
+  const { g, written, over } = buildLabel(label, ext);
+  if (!g || !written || over.length || g.atoms.length < 2) return null;
+  const whole = g.atoms.every((a, k) => {
+    if (a.dummy || a.charge || a.rad) return false;
+    if (!written.has(k) || a.aromatic) return true;
+    const low = lowestValence(a.z);
+    const used = valenceOfBonds([...g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), ...(k === 0 && ext ? [1] : [])], a.z) + (a.hCount ?? 0);
+    return low === undefined || (used >= low && metalBondRoom(a.z, used) === 0);
+  });
+  return whole ? g : null;
+}
+
 /** Labels that stand for "any group" and are left out of formula and mass. */
 export const GENERIC = new Set(['R', "R'", "R''", 'R1', 'R2', 'R3', 'R4', 'R5', 'X', 'Z', 'A', 'Q', 'M', 'G', 'E', 'Nu', 'LG', 'PG', 'EWG', 'EDG', 'L', 'Ln']);
 /** Numbered or primed R, Ar and Het groups (R6, R12, Ar1, R1', Ar', Het2) stand for any group too. */

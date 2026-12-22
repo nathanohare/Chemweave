@@ -1,6 +1,6 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
-import { NICKNAMES, isCarbonylLabel, labelGraph, labelJoinAt, labelOverValent, type MiniGraph } from './labels';
+import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, wholeLabel, type MiniGraph } from './labels';
 import { lowestValence, valenceOfBonds } from './elements';
 
 /**
@@ -29,18 +29,24 @@ const DONORS = new Set([7, 8, 15, 16]);
 const filled = (g: MiniGraph, k: number): number =>
   valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), g.atoms[k].z) + (g.atoms[k].hCount ?? 0);
 
+/** A label's bonds as the elements and order of each, to tell two readings of it apart (HSO4 as a sulfate or as a chain of O). */
+const skeleton = (g: MiniGraph): string =>
+  g.bonds.map((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort((x, y) => x - y).join('-') + ':' + b.order).sort().join();
+
 /**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
- * can't be right together: by bond id, the label's atom (`k`) and whether the line gives the metal that
- * atom's lone pair. The molfile writer, the electron count, the tooltip and the valence check all ask
- * this. Only for a label with no other bond; empty where one line at a time is right. Three cases:
- * - every line drawn at the one atom that gives its pair, both at the N of H2NCH2CH2, leaving the
+ * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
+ * lone pair. The molfile writer, the electron count, the tooltip, the valence check and Expand Label all
+ * ask this. Only for a label with no other bond; empty where one line at a time is right. Three cases:
+ * - two lines drawn at the one atom that gives its pair, both at the N of H2NCH2CH2, leaving the
  *   label's own carbon a bond short: the last line is that carbon's (2-aminoethyl, a C,N-chelate);
- * - two lines to a label ending in C≡N (CN, NC, NCCH2): one is the bond of the atom the label joins by,
- *   the other the N's lone pair, as in a bridging cyanide M–C≡N→M′ (μ-cyanido-κC:κN, IUPAC Red
- *   Book 2005, IR-9.2.5), never a bond to an N that would take a hydrogen;
- * - one line to a label that is a whole molecule (H2NCH2Ph, PhCH2OH), wherever on it the line is
- *   drawn: its N, O, P or S gives the lone pair, never a carbon with no pair to give.
+ * - lines from two metals to a carbon group ending in C≡N (CN, NC, NCCH2): one is the bond of the carbon
+ *   the label joins by, the other the N's lone pair, as in a bridging cyanide M–C≡N→M′
+ *   (μ-cyanido-κC:κN, IUPAC Red Book 2005, IR-9.2.5). Not a group joined by its N, O or S (N(CN)2, OCN,
+ *   SCN), whose own atom may bridge the two;
+ * - one line to a label that is a whole molecule (H2NCH2Ph, PhCH2OH, CH3COCH3), wherever on it the line
+ *   is drawn: its N, O, P or S gives the lone pair, never a carbon with no pair to give. A group with a
+ *   bond of its own to make (CH3CO2, PhCO, HOCH2C#C) keeps it.
  */
 export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
@@ -52,31 +58,36 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
   if (lines.length === 1) {
-    if (NICKNAMES[label] || labelOverValent(label, 0).length) return out;
-    const g = labelGraph(label, 0);
-    // (nor an ion, CH3CO2−: its O⁻ gives the pair, as it is read already)
-    if (!g || g.atoms.length < 2 || g.atoms.some((x) => x.charge)) return out;
-    const full = (k: number) => { const x = g.atoms[k]; return !x.dummy && filled(g, k) >= (lowestValence(x.z) ?? Infinity); };
-    // (a whole molecule: right with no bond of its own, over-full with one, as is a carbon with its four)
-    if (!labelOverValent(label, 1).length && !(g.atoms[0].z === 6 && full(0))) return out;
-    if (!g.atoms.every((x, k) => x.hCount === undefined || x.dummy || lowestValence(x.z) === undefined || full(k))) return out;
-    const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && full(k));
+    // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
+    const g = NICKNAMES[label] ? null : wholeLabel(label, 0);
+    if (!g) return out;
+    const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
+    // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
+    const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
     const at = charAt(lines[0]);
     const drawn = at ? labelJoinAt(label, 0, at, 0, true).k ?? 0 : 0;
-    const k = donors.includes(drawn) ? drawn : donors.includes(0) ? 0 : donors.length === 1 ? donors[0] : undefined;
-    if (k !== undefined) out.set(lines[0].id, { k, gives: true });
+    // (a line drawn at a C=C or C≡C may be its π-bond: left as it was)
+    if (g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
+    // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
+    const best = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
+    const k = donors.includes(drawn) ? drawn : best.includes(0) ? 0 : best.length === 1 ? best[0] : undefined;
+    // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3)
+    const alone = at ? labelJoinAt(label, 1, at, 1, true) : { k: 0, gives: false };
+    const already = alone.gives ? alone.k : !alone.k && labelDonates(label) ? drawn : undefined;
+    if (k !== undefined && k !== already) out.set(lines[0].id, { k, gives: true });
     return out;
   }
-  // (read as on one bond: right so, and with room for no other)
-  const g = labelGraph(label, 1);
-  if (!g || g.atoms.length < 2 || labelOverValent(label, 1).length) return out;
+  // (read as on one bond: its first atom has that one to make, and no other atom any)
+  const g = lines.length === 2 ? wholeLabel(label, 1) : null, alone = labelGraph(label, 0);
+  if (!g || !alone) return out;
   const js = lines.map((b) => { const at = charAt(b); return at ? labelJoinAt(label, lines.length, at, 1, true) : { k: 0, gives: false }; });
   if (js.every((j) => j.gives && j.k === js[0].k)) {
-    lines.forEach((b, i) => out.set(b.id, i < lines.length - 1 ? { k: js[i].k!, gives: true } : { k: 0, gives: false }));
+    if (wholeLabel(label, 0) || skeleton(alone) !== skeleton(g)) return out;
+    lines.forEach((b, i) => out.set(b.id, i ? { k: 0, gives: false } : { k: js[0].k!, gives: true }));
     return out;
   }
   const n = g.atoms.findIndex((x, k) => x.z === 7 && !x.charge && !x.hCount && g.bonds.filter((b) => b.a === k || b.b === k).every((b) => b.order === 3));
-  if (lines.length !== 2 || n <= 0 || js.filter((j) => j.gives).length === 1) return out;
+  if (g.atoms[0].z !== 6 || metal(lines[0]) === metal(lines[1]) || n <= 0 || js.filter((j) => j.gives).length === 1) return out;
   // the line drawn at the N; else, for a label that joins by another atom, at the nitrile's C; else, with
   // nothing to tell them apart, the metal drawn last (as the electron count shares them)
   const c = g.bonds.find((b) => b.a === n || b.b === n)!;

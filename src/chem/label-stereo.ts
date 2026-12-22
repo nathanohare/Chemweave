@@ -96,6 +96,20 @@ function centreRefs(label: LabelAtoms, k: number, chiral: NonNullable<MiniAtom['
 }
 
 /**
+ * The atoms of a label (`base` on, `n` of them) on `from`'s end of the bond to `not`, to turn that end over,
+ * or null when they hold the label's joining atom, or go round to `not` (a ring).
+ */
+function endAtoms(nbrs: number[][], base: number, n: number, from: number, not: number): number[] | null {
+  const seen = new Set([from]);
+  for (const i of seen) for (const j of nbrs[i]) {
+    if (i === from && j === not) continue;
+    if (j === not || j < base || j >= base + n) return null;
+    seen.add(j);
+  }
+  return [...seen];
+}
+
+/**
  * Put the stereo of labels' groups on a molfile's atoms and bonds, laid out already: a chain double
  * bond that has an E or Z laid out so (one end turned over) and written plain, each centre with a
  * wedge or hash on one of its bonds inside the label. What can't be shown is left as it was: the
@@ -104,30 +118,23 @@ function centreRefs(label: LabelAtoms, k: number, chiral: NonNullable<MiniAtom['
 export function writeLabelStereo(labels: readonly LabelAtoms[], atoms: Place[], bonds: FlatBond[]): void {
   if (!labels.length) return;
   const nbrs = neighbours(atoms.length, bonds);
+  // (each atom's bonds, so a drawing of many labels isn't searched whole for every centre)
+  const bondsAt = atoms.map(() => [] as FlatBond[]);
+  for (const b of bonds) { bondsAt[b.a]?.push(b); bondsAt[b.b]?.push(b); }
   for (const label of labels) {
     const { base, g } = label, n = g.atoms.length;
     const named = namedAtoms(label, nbrs);
     const inside = (i: number) => i >= base && i < base + n;
-    /** The label's atoms on `from`'s end of the bond to `not`, or null when they hold the label's joining atom, or go round to `not`. */
-    const branch = (from: number, not: number): number[] | null => {
-      const seen = new Set([from]);
-      for (const i of seen) for (const j of nbrs[i]) {
-        if (i === from && j === not) continue;
-        if (j === not || !inside(j)) return null;
-        seen.add(j);
-      }
-      return [...seen];
-    };
     g.atoms.forEach((atom, k) => atom.dbl?.forEach((d) => {
       const a = base + k, b = nbrs[a].find((i) => inside(i) && g.atoms[i - base].sid === d.to);
-      const bond = b === undefined ? undefined : bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a));
+      const bond = b === undefined ? undefined : bondsAt[a].find((x) => x.a === b || x.b === b);
       if (b === undefined || bond?.order !== 2) return;
       const x = named(k, d.mine), y = named(b - base, d.theirs);
       if (x === undefined || y === undefined) return;
       const sx = sideOfLine(atoms[a], atoms[b], atoms[x]), sy = sideOfLine(atoms[a], atoms[b], atoms[y]);
       if (!sx || !sy) return;
       if ((sx === sy) !== d.same) {
-        const turn = branch(b, a) ?? branch(a, b);
+        const turn = endAtoms(nbrs, base, n, b, a) ?? endAtoms(nbrs, base, n, a, b);
         // (neither end can be turned, a trans double bond in a ring laid out cis: cis or trans, not the wrong one)
         if (!turn) { bond.stereo = 3; return; }
         const p = atoms[a], ux = atoms[b].x - p.x, uy = atoms[b].y - p.y, l = ux * ux + uy * uy;
@@ -148,8 +155,8 @@ export function writeLabelStereo(labels: readonly LabelAtoms[], atoms: Place[], 
     g.atoms.forEach((atom, k) => {
       const i = base + k;
       const refs = atom.chiral ? centreRefs(label, k, atom.chiral, nbrs) : null;
-      if (!refs || bonds.some((b) => b.a === i && b.order === 1 && b.stereo)) return;
-      const may = bonds.filter((b) => (b.a === i || b.b === i) && b.order === 1 && !b.stereo && inside(b.a) && inside(b.b)).map((b) => {
+      if (!refs || bondsAt[i].some((b) => b.a === i && b.order === 1 && b.stereo)) return;
+      const may = bondsAt[i].filter((b) => b.order === 1 && !b.stereo && inside(b.a) && inside(b.b)).map((b) => {
         const to = b.a === i ? b.b : b.a;
         return { b, to, cost: (inRing(i, to) ? 2 : 0) + (g.atoms[to - base].chiral ? 4 : 0) + (nbrs[to].length > 1 ? 1 : 0) };
       }).sort((p, q) => p.cost - q.cost);
@@ -168,9 +175,9 @@ export function writeLabelStereo(labels: readonly LabelAtoms[], atoms: Place[], 
 /**
  * Whether the atoms of a file's group, in its label's own order (`base` 0 on), have the stereo of the
  * label: each centre's wedge or hash (`bonds`: 1 wedge, 6 hash from atom `a`, else 0 or 4) the way the
- * label's mark says, none at any other atom, and each double bond not marked cis or trans (3) on the
- * label's side. A group with no wedge at all is taken as the label's (files written before labels'
- * stereo was).
+ * label's mark says, none at any other atom, and each double bond on the label's side. A centre with no
+ * wedge, or a double bond marked cis or trans (3), isn't the label's, whose next save would claim an R/S
+ * or E/Z the file never gave: only one writeLabelStereo itself can't show passes.
  */
 export function hasLabelStereo(g: MiniGraph, atoms: readonly Place[], bonds: readonly FlatBond[]): boolean {
   const label = { base: 0, g }, n = g.atoms.length;
@@ -179,21 +186,25 @@ export function hasLabelStereo(g: MiniGraph, atoms: readonly Place[], bonds: rea
   const wedges = bonds.filter((b) => b.order === 1 && b.stereo && b.a < n && b.b < n);
   if (wedges.some((b) => (b.stereo !== 1 && b.stereo !== 6) || !g.atoms[b.a].chiral)) return false;
   return g.atoms.every((atom, k) => {
-    if (atom.chiral && wedges.length) {
+    if (atom.chiral) {
       const refs = centreRefs(label, k, atom.chiral, nbrs);
       const mine = wedges.filter((b) => b.a === k);
-      // (a centre the writer had no bond to show at, two of a bridged ring's drawn one over the other, says nothing)
+      // (a centre the writer had no bond to show at, two of a bridged ring's drawn one over the other, says
+      // nothing, nor does one whose mark names a bond that isn't there, a label on its own)
+      if (!refs && !mine.length) return true;
       if (refs && !mine.length && !bonds.some((b) => b.order === 1 && !b.stereo && (b.a === k || b.b === k) && b.a < n && b.b < n && markOf(atoms[k], refs, (j) => atoms[j], b.a === k ? b.b : b.a, true))) return true;
       if (!refs || !mine.length || mine.some((b) => markOf(atoms[k], refs, (j) => atoms[j], b.b, b.stereo === 1) !== atom.chiral!.at)) return false;
     }
     return (atom.dbl ?? []).every((d) => {
       const b = nbrs[k].find((i) => i < n && g.atoms[i].sid === d.to);
       const bond = b === undefined ? undefined : bonds.find((x) => (x.a === k && x.b === b) || (x.a === b && x.b === k));
-      if (b === undefined || !bond || bond.stereo === 3) return true;
+      if (b === undefined || !bond) return true;
       const x = named(k, d.mine), y = named(b, d.theirs);
       if (x === undefined || y === undefined) return true;
       const sx = sideOfLine(atoms[k], atoms[b], atoms[x]), sy = sideOfLine(atoms[k], atoms[b], atoms[y]);
-      return !sx || !sy || (sx === sy) === d.same;
+      if (!sx || !sy) return true;
+      if (bond.stereo !== 3) return (sx === sy) === d.same;
+      return (sx === sy) !== d.same && !endAtoms(nbrs, 0, n, b, k) && !endAtoms(nbrs, 0, n, k, b);
     });
   });
 }

@@ -1035,24 +1035,28 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
   }
   const forms = getForms().map((f) => [...strip(f), ...coordAt]);
   return sameGroupGraph(label, { atoms, bonds }, head === undefined ? undefined : indices.get(head), forms)
-    && (!marked || sameStereo({ atoms: g.atoms.filter((_, k) => keep[k]), bonds: label.bonds }, bonds, mol, kept, near));
+    && (!marked || sameStereo({ atoms: g.atoms.filter((_, k) => keep[k]), bonds: label.bonds }, bonds, mol, kept, head, near));
 }
 
 /**
  * Whether a file's group has the R/S and E/Z of the label it matches: its atoms (`kept`) in the
- * label's order, as the molfile writer writes them. In another order (another program's file) it is
- * the label only with no wedges to compare.
+ * label's order, as the molfile writer writes them. In another order (another program's file) the two
+ * can't be compared, nor where the file shows a centre by a wedge to a hydrogen, and a Racemic or
+ * Relative group on an atom inside is one the label can't keep: the group is then drawn out as it is.
  */
-function sameStereo(g: MiniGraph, bonds: MiniGraph['bonds'], mol: FMol, kept: number[], near: readonly FBond[]): boolean {
+function sameStereo(g: MiniGraph, bonds: MiniGraph['bonds'], mol: FMol, kept: number[], head: number | undefined, near: readonly FBond[]): boolean {
   const pair = (b: { a: number; b: number }) => `${Math.min(b.a, b.b)}-${Math.max(b.a, b.b)}`;
-  const theirs = new Set(bonds.map(pair));
+  const theirs = new Map(bonds.map((b) => [pair(b), b.order]));
   const index = new Map(kept.map((k, i) => [k, i]));
-  const inOrder = g.bonds.every((b) => theirs.has(pair(b))) && g.atoms.every((a, i) => a.dummy || SYMBOLS[a.z] === mol.atoms[kept[i]].sym);
-  if (!inOrder) return !near.some((b) => b.order === 1 && b.stereo && index.has(b.a) && index.has(b.b));
+  // (a double bond at the same place, an aromatic ring's either way round)
+  const inOrder = g.bonds.every((b) => { const o = theirs.get(pair(b)); return o !== undefined && (o === b.order || (g.atoms[b.a].aromatic && g.atoms[b.b].aromatic)); })
+    && g.atoms.every((a, i) => a.dummy || SYMBOLS[a.z] === mol.atoms[kept[i]].sym);
+  if (!inOrder || kept.some((k) => k !== head && mol.atoms[k].enh && mol.atoms[k].enh!.type !== 'abs')) return false;
   // (then the atoms it is bonded to, for a mark that names the bond it joins by)
   const places = kept.map((k) => mol.atoms[k]);
   const at = (k: number) => { let i = index.get(k); if (i === undefined) { i = places.push(mol.atoms[k]) - 1; index.set(k, i); } return i; };
   const plainH = (k: number) => mol.atoms[k]?.sym === 'H' && !mol.atoms[k]?.iso && !index.has(k);
+  if (near.some((b) => b.order === 1 && b.stereo && (index.has(b.a) || index.has(b.b)) && (plainH(b.a) || plainH(b.b)))) return false;
   return hasLabelStereo(g, places, near.filter((b) => (index.has(b.a) || index.has(b.b)) && mol.atoms[b.a] && mol.atoms[b.b] && !plainH(b.a) && !plainH(b.b))
     .map((b) => ({ a: at(b.a), b: at(b.b), order: b.order, stereo: b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.stereo === 'wavy' ? (b.order === 2 ? 3 : 4) : 0 })));
 }
