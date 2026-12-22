@@ -111,6 +111,12 @@ const lines = new WeakMap<object, { geo: string; key: string; line: { width: num
  */
 export const plainInk = (s: Shape): boolean => isInk(s) && !!s.filled && !INK_NOT.some((k) => s[k]);
 
+/** The Office ink object a line of ink was read from, and which of its lines it is (from an id that ends in them: `ink:<width>:<points>:<object>/<line>`; io/inkml.ts). */
+export function inkTag(geo: string): { key: string; k: number } | null {
+  const at = geo.lastIndexOf(':'), cut = geo.lastIndexOf('/');
+  return cut > at && at > 0 ? { key: geo.slice(at + 1, cut), k: Number(geo.slice(cut + 1)) } : null;
+}
+
 /** A line of ink's path (a dot as the shortest of lines, which its round ends make a dot). */
 export function inkSteps(pts: Vec[]): GeoStep[] {
   if (!pts.length) return [];

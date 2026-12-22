@@ -53,7 +53,7 @@ Pen ink goes in front of everything there. Highlighter ink goes in front of pict
 
 In a document, ink is drawn in Print Layout view and stays where you drew it on its page when the text around it moves, as in Word. It goes to another page only when the paragraph beside it does. To mark words so that the mark goes with them, turn on **Snap to Text**, or use the **ab** button on the Home tab. In a spreadsheet, ink goes with the cell under its top left corner when rows and columns are added, removed or resized.
 
-Each stroke is one step of Undo. Ink is saved with the file, prints, and is in every picture and PDF. Word, Excel and PowerPoint show it as lines; OpenDocument files keep it too, and RTF files leave it out. The same commands are in **Insert ▸ Ink**.
+Each stroke is one step of Undo. Ink is saved with the file, prints, and is in every picture and PDF. Word, Excel and PowerPoint show it as lines, and ink made there is ink here, saved back as Office's own until you change it or save it in another kind of file; OpenDocument files keep it too, and RTF files leave it out. The same commands are in **Insert ▸ Ink**.
 
 ### Bonds and chains
 
