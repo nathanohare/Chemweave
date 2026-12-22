@@ -17,6 +17,7 @@ import { anyMarks, readMark, writeMark } from '../chem/label-marks';
 import { normalizeRuns, plainText, styleOf, type RunStyle } from '../richtext';
 
 /** The looks a hand can set on a label's characters (not what the text is, or where it links). */
+// duplicate-ok: richtext.ts RUN_LOOK_KEYS also has a document's character style and kerning, which a drawing's labels don't have
 const LOOKS = ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'smallCaps', 'allCaps', 'spacing', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
 type Look = (typeof LOOKS)[number];
 /** Where a character sits: one of these at most. */
