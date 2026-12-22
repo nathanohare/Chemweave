@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+//
+// SI Project lows (coordination batch 1675): Import SI (a dr after its ratio, negative EI, a renamed
+// section, an adduct typed in the review window), Manuscript Check, HRMS reports, saves that fail,
+// the Spectra page's scope, and pictures that can't be printed.
+//
+// The projects are the example in tests/fixtures/si-example, made by hand for the tests. The values
+// are made up for the readers; nothing here checks a chemistry value the program works out.
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+let answers: Record<string, string> | null = {};
+vi.mock('../src/ui/ask', async (load) => ({ ...(await load<object>()), ask: vi.fn(async () => answers), askChoice: vi.fn(async () => 'go') }));
+
+import { compileSi } from '../src/si/compile-doc';
+import * as images from '../src/render/images';
+import * as I from '../src/si/si-import';
+import * as T from '../src/si/si-import-text';
+import * as Rd from '../src/si/si-import-read';
+import { parseMarkup } from '../src/si/markup';
+import { askImport } from '../src/ui/si-import-dialog';
+import { headerField, rowFields } from '../src/si/ms-parse';
+import { readDocx } from '../src/si/ms-read';
+import { splitRows, tableValues } from '../src/si/ms-reports';
+import { projectWarnings } from '../src/si/project-warnings';
+import { SiProjectError, type Json } from '../src/si/project';
+import { spectrumItems } from '../src/si/spectra';
+import { SiSpectraPage } from '../src/ui/si-spectra';
+import { flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
+import { strToU8, zipSync } from 'fflate';
+
+type Loose = Record<string, unknown> & Record<string, (...a: unknown[]) => Promise<unknown>>;
+beforeAll(modalWindows);
+beforeEach(() => { document.body.innerHTML = ''; flashes.length = 0; answers = {}; });
+
+const para = (markup: string): Rd.Para => ({ ...Rd.newPara(Rd.mergeRuns(parseMarkup(markup)[0]?.runs ?? [])) });
+const readData = (text: string): I.ImportedCompound => { const c = I.newCompound('2a', ''); I.parseData(text, c); return c; };
+
+describe('Import SI', () => {
+  it('reads a dr written after its ratio', () => {
+    expect(I.parseDr('10:1 dr')).toEqual({ value: '10:1' });
+    expect(I.parseDr('>20:1 d.r.').value).toBe('>20:1');
+    expect(I.parseDr('dr 90:5:5').value).toBe('90:5:5');
+    expect(readData('Colorless oil (45 mg, 90%, 10:1 dr).').values).toMatchObject({ dr: { value: '10:1' }, yield: { percent: '90' } });
+    expect(readData('Yield: 45 mg, 90%, 90:5:5 dr.').values).toMatchObject({ dr: { value: '90:5:5' } });
+    const c = readData('Colorless oil (45 mg, 90%). >20:1 dr. 97:3 er.');
+    expect(c.values).toMatchObject({ dr: { value: '>20:1' }, ee: { value: '97:3 er' } });
+    expect(c.unrecognised).toEqual([]);
+    // (a time before a dr that has its own ratio after it is none)
+    expect(I.parseDr('at 12:30:45 dr 5:1').value).toBe('5:1');
+  });
+
+  it('keeps the sign of negative EI, however it is spelled', () => {
+    const ion = (head: string): unknown => I.parseHrms(`${head} calcd for C6F6 185.9904, found 185.9901.`)[0].ionization;
+    // (no source needed: the text is only read, no mass is worked out)
+    expect(ion('HRMS EI (−) m/z')).toBe('EI (−)');
+    expect(ion('HREIMS− m/z')).toBe('EI−');
+    expect(ion('HRMS EI− m/z')).toBe('EI−');
+    expect(ion('HREIMS m/z')).toBe('EI');
+    expect(ion('HRMS EI-70 eV, m/z')).toBe('EI');
+    const c = readData('HREIMS− m/z calcd for C6F6 185.9904, found 185.9901.');
+    expect(c.values.hrms).toMatchObject({ ionization: 'EI−', adduct: '[M]−•' });
+  });
+
+  it('keeps the name typed for a section with no heading when a heading’s level changes', () => {
+    const plan = I.analyse([para('Solvents were dried as reported.'), para('**Methods**'), para('Reactions were run under argon.'), para('**Notes**'), para('Nothing else.')]);
+    T.outline(plan, 10);
+    const sections = (): T.ImportedSection[] => plan.sections as T.ImportedSection[];
+    const s = sections().find((x) => !x.heading)!;
+    s.name = 'My notes';
+    s.keep = false;
+    T.outline(plan, 10);
+    T.outline(plan, 10);
+    const again = sections().find((x) => !x.heading)!;
+    expect(again).not.toBe(s);
+    expect([again.name, again.keep]).toEqual(['My notes', false]);
+  });
+
+  it('marks an adduct typed in the review window as typed', async () => {
+    const plan = I.analyse([para('**Phenol (2).** Colorless oil (1 mg, 1%).')]);
+    const hrms: Json = { ionization: 'ESI', adduct: '[M+H]+', found: '95.0' };
+    plan.compounds[0].values.hrms = hrms as never;
+    const read = { file_name: 'si.pdf', kind: 'pdf', paras: [], pages: 1, spectrum_pages: [], notes: [], error: '', stopped: false } as Rd.ReadResult;
+    const asked = askImport(plan, read, { pictureOf: () => null, analyze: async () => null, dataSections: [], canMakeProject: false } as never);
+    const d = document.querySelector('dialog.si-import')!;
+    [...d.querySelectorAll<HTMLButtonElement>('button.si-imp-label')].find((b) => b.textContent!.includes('Phenol'))!.click();
+    const type = (label: string, v: string): void => {
+      const box = d.querySelector<HTMLInputElement>(`input[aria-label="HRMS: ${label}"]`)!;
+      box.value = v;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    type('Ionization', 'ESI+');
+    expect(hrms.adduct_typed).toBeUndefined();
+    type('Adduct', '[M+Na]+');
+    expect(hrms).toMatchObject({ adduct: '[M+Na]+', adduct_typed: true });
+    [...d.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
+    await asked;
+  });
+});
+
+describe('Manuscript Check', () => {
+  const cell = (t: string): string => `<w:tc><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`;
+  const p = (t: string): string => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`;
+  const table = `<w:tbl>${[['Entry', 'Product', 'Yield (%)'], ['1', '3a', '94']].map((r) => `<w:tr>${r.map(cell).join('')}</w:tr>`).join('')}</w:tbl>`;
+  const whereOf = (body: string): string => {
+    const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`;
+    return JSON.stringify(readDocx('ms.docx', zipSync({ 'word/document.xml': strToU8(xml) })).records);
+  };
+  it('takes a sentence about a table for no caption', () => {
+    expect(whereOf(p('Table S2. Scope of the reaction') + table)).toContain('Table S2');
+    expect(whereOf(p('Table S2 shows the scope of the reaction.') + table)).not.toContain('Table S2');
+    // (the caption is found past the sentence)
+    expect(whereOf(p('Table 1. Scope') + p('Table 2 lists the conditions.') + table)).toContain('Table 1');
+  });
+  it('reads columns headed % er and % dr', () => {
+    expect([headerField('% er'), headerField('% dr'), headerField('(%) er')]).toEqual(['er', 'dr', 'er']);
+    expect(rowFields({ Product: '3a', '% er': '97:3', '% dr': '90:10' })).toMatchObject({ er: '97:3', dr: '90:10' });
+  });
+});
+
+describe('HRMS reports', () => {
+  it('read a table headed “m/z exp.” and “m/z calcd”', () => {
+    // (no source needed: made-up numbers for the reader)
+    const read = (head: string) => { const [rows, comma] = splitRows(`${head}\n181.0502,181.0495,3.9\n195.0650,195.0652,-1.0\n`); return tableValues(rows, comma); };
+    for (const head of ['m/z exp.,m/z calcd,ppm', 'm/z found,m/z calcd,ppm']) {
+      const v = read(head);
+      expect([...(v?.measured ?? [])].map((x) => (Array.isArray(x) ? x[0] : x))).toEqual([181.0502, 195.065]);
+      expect(v?.calculated).toEqual([181.0495, 195.0652]);
+    }
+  });
+});
+
+describe('A change that can’t be saved', () => {
+  it('leaves the dashboard’s view and the status colors as they were', async () => {
+    const { p } = await openProject();
+    const mode = makeMode();
+    show(mode, tabOf(p));
+    const m = mode as unknown as Loose;
+    (m as unknown as { pick: unknown }).pick = { kind: 'dashboard' };
+    const was = JSON.stringify(p.settings);
+    const save = vi.spyOn(p, 'saveSettings').mockImplementation(async () => { throw new SiProjectError('It could not be saved.'); });
+    await m.dashCommand('compact');
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(p.settings)).toBe(was);
+    await m.dashCommand('colors');
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(p.settings)).toBe(was);
+    expect(flashes.join(' ')).toContain('It could not be saved.');
+  });
+
+  it('of one compound doesn’t stop Apply Defaults to All Spectra for the others', async () => {
+    const { p } = await openProject();
+    const with2 = p.compounds.filter((c) => spectrumItems(c).length).slice(0, 2);
+    expect(with2).toHaveLength(2);
+    for (const c of with2) spectrumItems(c)[0][1].layout = { id_size: 14 };
+    const save = p.saveCompound.bind(p);
+    vi.spyOn(p, 'saveCompound').mockImplementation(async (c) => { if (c === with2[0]) throw new SiProjectError('It could not be saved.'); await save(c); });
+    const mode = makeMode();
+    show(mode, tabOf(p));
+    const out = document.createElement('div');
+    const m = mode as unknown as Loose;
+    m.spectraCard.call(mode, out, p.sections.find((s) => s.type === 'spectra') ?? null);
+    [...out.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Apply Defaults to All Spectra'))!.click();
+    await vi.waitFor(() => expect(flashes.join(' ')).toContain('It could not be saved.'));
+    expect(spectrumItems(with2[1])[0][1].layout).toBeUndefined();
+    expect(spectrumItems(with2[0])[0][1].layout).toEqual({ id_size: 14 });
+  });
+});
+
+describe('The Spectra page', () => {
+  it('saves what is typed for the scope it was typed in when the keyboard changes the scope', async () => {
+    const { p } = await openProject();
+    const c = p.compounds.find((k) => spectrumItems(k).length)!;
+    const page = { src: 'data:image/png;base64,AAAA', w: 792, h: 612 };
+    const x = new SiSpectraPage({
+      project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+      pdfPages: async () => [page, page], contentBox: async () => null, inkMap: async () => null,
+      act: async (g: () => Promise<unknown>) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
+    } as never);
+    document.body.replaceChildren(x.el);
+    await vi.waitFor(() => expect(x.el.querySelector('[data-key="id_size"]')).toBeTruthy(), { timeout: 3000 });
+    const item = x.current!.item;
+    const box = x.el.querySelector<HTMLInputElement>('input[data-key="id_size"]')!;
+    x.setScope(false);
+    const now = x.el.querySelector<HTMLInputElement>('input[data-key="id_size"]') ?? box;
+    now.focus();
+    now.value = '15';
+    await x.command('scope-file');
+    await tick(20);
+    expect((item.pages as Json)?.['1']).toEqual({ id_size: 15 });
+    expect(item.layout).toBeUndefined();
+  });
+});
+
+describe('Pictures that can’t be printed', () => {
+  const be = (v: number): number[] => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
+  const chunk = (type: string, data: number[]): number[] => [...be(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
+  /** A 200 × 100 PNG's chunks (PNG 1.2, 3.2); CRCs left 0, which the readers don't check. */
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', [...be(200), ...be(100), 8, 6, 0, 0, 0]), ...chunk('IDAT', new Array(40).fill(1)), ...chunk('IEND', [])]);
+  const host = { drawingFiles: () => null, contentsOf: () => null, facts: async (m: string[]) => m.map(() => null), pdfPages: async () => null } as never;
+
+  it('a TIFF figure, and an older picture paragraph’s missing file, are named in the project’s checks', async () => {
+    const { p, f } = await openProject();
+    await p.addTextFigure('general', Uint8Array.from([0x49, 0x49, 42, 0]), 'tif', { stem: 'plate' });
+    const id = Object.keys(await p.ownerFigures('general')).pop()!;
+    f.files.set('front/images/there.png', png);
+    await p.writeFrontText('general', `Text.\n!figure{${id}} One\n!image{images/gone.png} Two\n!image{images/there.png} Three`);
+    const said = (await projectWarnings(p)).map((w) => w.text ?? (w as unknown as Json).message).join('\n');
+    expect(said).toMatch(/\.tif is a kind of picture that can't be printed/);
+    expect(said.match(/a figure's picture is missing/g)).toHaveLength(1);
+  });
+
+  it('a PNG whose file ends too soon is said in the compile notes', async () => {
+    const cut = images.pngCutShort;
+    expect([cut(png), cut(png.slice(0, -4)), cut(png.slice(0, 60)), cut(strToU8('GIF89a'))]).toEqual([false, true, true, false]);
+    const { p, f } = await openProject();
+    f.files.set('front/images/whole.png', png);
+    f.files.set('front/images/part.png', png.slice(0, 60));
+    await p.writeFrontText('general', 'Text.\n!image{images/whole.png} One\n!image{images/part.png} Two');
+    const { notes } = await compileSi(p, host);
+    expect(notes.filter((n) => n.includes('is incomplete'))).toHaveLength(1);
+    expect(notes.join('\n')).toContain('part.png is incomplete');
+  });
+});

@@ -66,6 +66,13 @@ export interface ReadOptions {
 }
 
 const CAPTION = /^(Scheme|Table|Figure|Fig\.|Chart)\s*(S?\d+)\b/i;
+/** What follows the number in a sentence about a figure or table ("Figure S2 shows the…", "Table 1, entry 3, gave"), not in its caption. */
+const ABOUT_ONE = /^(?:\s+(?:shows?|lists?|gives?|summari[sz]es|illustrates|depicts|presents|displays|contains|compares|indicates|reveals|demonstrates|reports|describes|provides|outlines|includes|suggests|confirms|and|is|was|are|were|has)|,\s*entr(?:y|ies))\s/;
+/** A caption's label at the start of a paragraph or line, or null (none, or a sentence about the figure). */
+const captionStart = (text: string): RegExpExecArray | null => {
+  const m = CAPTION.exec(text);
+  return m && !ABOUT_ONE.test(text.slice(m[0].length)) ? m : null;
+};
 const BOLD_FONT = /(bold|black|heavy|semibold|demi|-bd\b|,bold)/i;
 const ITALIC_FONT = /(italic|oblique|-it\b|,italic|-bdit\b|-boldit)/i;
 
@@ -273,7 +280,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       frames.forEach((spans, k) => {
         P.markScripts(spans);
         const lines = P.groupLines(spans);
-        const captions: [number, string][] = lines.flatMap((L) => { const m = CAPTION.exec(L.text); return m ? [[L.bbox[1], trimEndChars(m[0], '.:')] as [number, string]] : []; });
+        const captions: [number, string][] = lines.flatMap((L) => { const m = captionStart(L.text); return m ? [[L.bbox[1], trimEndChars(m[0], '.:')] as [number, string]] : []; });
         const entries = P.footnoteEntries(lines);
         for (const table of P.findTables(lines)) {
           const where = placeOf(nearestCaption(captions, table.bbox[1]), number, `a table on p. ${number}`);
@@ -587,7 +594,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
       let j: number | null = null;
       for (let k = i - 1; k >= 0; k--) { const x = blocks[k]; if (x.kind === 'tbl' || x.text || x.images.length) { j = k; break; } }
       const prev = j !== null ? blocks[j] : null;
-      const plain = prev !== null && (prev.kind === 'tbl' || prev.images.length > 0 || CAPTION.test(prev.text) || noteBlocks.has(j!));
+      const plain = prev !== null && (prev.kind === 'tbl' || prev.images.length > 0 || captionStart(prev.text) !== null || noteBlocks.has(j!));
       const found = P.footnoteLines([fakeLine(b.text)], plain);
       for (const [marker, text] of Object.entries(found)) footAt.push([i, marker, text]);
       if (Object.keys(found).length) noteBlocks.add(i);
@@ -607,7 +614,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
     for (const j of order) {
       const b = blocks[j];
       if (b.kind !== 'p') continue;
-      const m = CAPTION.exec(b.text);
+      const m = captionStart(b.text);
       if (m && (!kind || m[1].toLowerCase().startsWith(kind))) return m[0];
     }
     return '';

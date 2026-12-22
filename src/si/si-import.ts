@@ -23,7 +23,7 @@ import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matching
 import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
-import { drPattern } from './dr';
+import { drBeforeLabel, drPattern } from './dr';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -224,6 +224,8 @@ const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
 // printing reads a heading, blocks.ts NMR_HEADING: "13C{1H, 19F} NMR", "13C{H} NMR", "1H–NMR"; a long dash
 // between spaces only before the heading's brackets, as "compound 3B – NMR data match" names a compound)
 export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?(?:\\s*,\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?)*\\s*\\})?(?:\\s*(?:[-‐‑−]\\s*)?|[–—]\\s?|\\s[–—]\\s?(?=NMR\\s?[(:]))NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
+/** Whether a ratio before "dr" is that dr's, whole: not the end of a longer number, nor a time or a compound's number taken with it. */
+const ownDr = (m: RegExpExecArray, t: string): boolean => notFollowing(WORD_POINT)(m, t) && !/\d\s?:\s?$/.test(t.slice(Math.max(0, m.index - 4), m.index)) && drBeforeLabel(t, m.index, m.index + m[0].length, m.groups!.v!);
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -236,7 +238,9 @@ export const KEYS: [string, RegExp][] = [
     // (a percentage ee, or a ratio before er, does not go on from a word or a point)
     (m, t) => !/^[\d<≤>≥]/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
-  ['dr', rx('(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()', '', notFollowing(WORD))],
+  // (the ratio first, "10:1 dr", or after it, "dr 10:1")
+  ['dr', rx('(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b|d\\.\\s?r\\.)', '',
+    (m, t) => (/^\D*r/.test(m[0]) ? notFollowing(WORD)(m, t) : ownDr(m, t)), false)],
   ['xray', rx('\\bCCDC\\b')],
   ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+agreement)|agree|corresponded|correspond)')],
 ];
@@ -380,7 +384,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const rest = head ? text.slice(head.end) : text;
   // (a dash before a voltage is no charge: "HRMS-EI-70 eV")
   // ("HRMS-ESI (m/z)", "HRMS (m/z)", "HRMS (ESI, m/z)": the method after the hyphen, and m/z says none)
-  const after = match(rx('\\s*[-–]\\s*(?P<method>(?:ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)(?:[-/](?:Q-?TOF|TOF|FT|Orbitrap))?(?:\\+|[−-](?!\\s?\\d{1,3}\\s?eV))?)(?![A-Za-z])'), rest);
+  const after = match(rx('(?:\\s*[-–]\\s*|\\s+)(?P<method>(?:ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)(?:[-/](?:Q-?TOF|TOF|FT|Orbitrap))?(?:\\+|[−-](?!\\s?\\d{1,3}\\s?eV))?)(?![A-Za-z])'), rest);
   // (nor do the adduct and a mass written there, "(m/z, [M+H]+)"; after "(m/z)" alone, the next brackets can: "(m/z) (ESI)")
   let brackets = '';
   for (let left = after ? rest.slice(after.end) : rest, k = 0; !brackets && k < 3; k++) {
@@ -399,7 +403,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (head && eiIonization(head[0]) && !eiIonization(value.ionization)) value.ionization = /^[+⁺\-−–⁻]$/.test(brackets) ? `EI (${brackets})` : `EI, ${value.ionization}`;
   } else if (head) {
     const inline = search(rx('(ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)'), head[0]);
-    if (inline) value.ionization = inline.group(1);
+    // (a sign right after the name is the ion's: "HREIMS− m/z"; a dash apart from it, or before a word, is the sentence's)
+    if (inline) value.ionization = inline.group(1)! + (/^[-−–⁻](?=\s*(?:$|[,;:([]|m\s?\/|calc|found))/i.test(rest) ? '−' : '');
   }
   const a = search(ADDUCT, text);
   if (a) value.adduct = adductIn(a[0]);
@@ -745,10 +750,18 @@ export function parseEa(textIn: string): Values {
 /** A dr with its label before it, all its parts ("dr 90:5:5"). */
 const DR_LABELLED = rx(`(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*${drPattern('\\d+(?:\\.\\d+)?')})`);
 
+/** A dr with its label after it ("10:1 dr", "90:5:5 d.r."). */
+const DR_AFTER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b|d\\.\\s?r\\.)', '', ownDr, false);
+/** The dr a text gives, its label before the ratio or after it; the first of them. */
+const drIn = (text: string): ReturnType<typeof search> => {
+  const after = search(DR_AFTER, text), before = search(DR_LABELLED, text);
+  return after && (!before || after.index < before.index) ? after : before;
+};
+
 export function parseDr(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   const text = noLongDigits(oneSpace(textIn));
-  const m = search(DR_LABELLED, text);
+  const m = drIn(text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
   const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
@@ -959,7 +972,7 @@ function setState(values: Values, state: string, inside: string): void {
   }
   const ee = parseEe(inside).value;
   if (ee && !('ee' in values)) values.ee = { value: ee };
-  const dr = search(DR_LABELLED, inside);
+  const dr = drIn(oneSpace(inside));
   if (dr && !('dr' in values)) values.dr = { value: dr.group('v')!.replace(/\s+/g, '') };
 }
 
@@ -982,6 +995,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (the ee or er printed with it: "Yield: 45 mg (90%, 97:3 er)")
     const ee = parseEe(piece).value;
     if (ee && !('ee' in values)) values.ee = { value: ee };
+    const dr = drIn(oneSpace(piece));
+    if (dr && !('dr' in values)) values.dr = { value: dr.group('v')!.replace(/\s+/g, '') };
     if (more || (ee && eeDiffer(piece))) into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');   // (kept, to print by hand)
     return true;
   }

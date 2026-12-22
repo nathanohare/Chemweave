@@ -5,7 +5,7 @@
 // sections, cover page, references), on the right the page of the selected item, below how the
 // compounds print and where they go.
 
-import { ALL_FIELDS, SPECTRUM_TYPES, nucleusLabel, type FieldDef } from '../si/fields';
+import { markAdductTyped, ALL_FIELDS, SPECTRUM_TYPES, nucleusLabel, type FieldDef } from '../si/fields';
 import { parseMarkup } from '../si/markup';
 import { fetchDoi } from '../document/references';
 import type { ImportedCompound, ImportedGP, ImportPlan } from '../si/si-import';
@@ -375,7 +375,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     function partsRow(def: FieldDef, value: Record<string, unknown>): HTMLElement {
       const r = el('span', 'si-imp-parts');
       for (const part of def.parts ?? []) {
-        const box = lineBox(String(value[part.key] ?? ''), (v) => { value[part.key] = v; }, `${def.label}: ${part.label || part.key}`, part.label || part.key);
+        const box = lineBox(String(value[part.key] ?? ''), (v) => { value[part.key] = v; if (def.key === 'hrms' && part.key === 'adduct') markAdductTyped(value); }, `${def.label}: ${part.label || part.key}`, part.label || part.key);
         box.title = part.label || part.key;
         if (part.label) r.append(el('span', 'si-imp-part-name', part.label));
         r.append(box);

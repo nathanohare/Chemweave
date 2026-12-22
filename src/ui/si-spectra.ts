@@ -370,7 +370,12 @@ export class SiSpectraPage {
     this.render();
   }
 
-  setScope(file: boolean): void { this.wholeFile = file; this.render(); }
+  setScope(file: boolean): void {
+    // (what is being typed is saved for the scope it was typed in: the keyboard changes this without leaving the box)
+    this.commit();
+    this.wholeFile = file;
+    this.render();
+  }
 
   /** The ribbon's Spectrum tab. */
   async command(cmd: string): Promise<void> {

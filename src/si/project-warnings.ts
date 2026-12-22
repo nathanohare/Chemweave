@@ -165,6 +165,9 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
 /** What is quoted from a text, cut to about 60 characters. */
 const short = (s: string): string => (s.length > 60 ? `${[...s.slice(0, 118)].slice(0, 59).join('').trimEnd()}…` : s);
 
+/** Pictures the compile can't place (compile-doc.ts pictureObject). */
+const NOT_PRINTED = /\.(?:tiff?|emf|wmf)$/i;
+
 /** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
@@ -182,13 +185,16 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
       out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place));
     }
     for (const obj of textObjects(body)) {
-      if (obj.kind === 'figure') {
-        figures ??= await p.ownerFigures(o.section ?? 'general');
-        const file = text(dict(ownValue(figures, obj.id)).file);
+      if (obj.kind !== 'table') {
+        // (an older picture paragraph, !image{images/x.png}, names its file itself)
+        if (obj.kind === 'figure') figures ??= await p.ownerFigures(o.section ?? 'general');
+        const file = obj.kind === 'image' ? obj.id : text(dict(ownValue(figures ?? {}, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
           out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
+        } else if (NOT_PRINTED.test(file)) {
+          out.push(pw('object', `${o.name}: ${short(file.slice(file.lastIndexOf('/') + 1))} is a kind of picture that can't be printed, so the SI prints “Picture missing” over its caption. Replace it with a PNG, JPEG, SVG or PDF (right-click it).`, place));
         }
-      } else if (obj.kind === 'table' && !(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
+      } else if (!(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
         out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place));
       }
     }

@@ -472,3 +472,17 @@ export function croppedPixels(W: number, H: number, crop?: { l: number; t: numbe
   const x2 = Math.max(x + 1, Math.round((1 - f(crop.r)) * W)), y2 = Math.max(y + 1, Math.round((1 - f(crop.b)) * H));
   return { x, y, w: Math.min(W, x2) - x, h: Math.min(H, y2) - y };
 }
+
+/** Whether a PNG's file ends before its last chunk, IEND, does (PNG 1.2, 3.2 and 4.1.4), as one half copied does; false for any other file. */
+export function pngCutShort(b: Uint8Array): boolean {
+  if (b[0] !== 0x89 || b[1] !== 0x50 || b[2] !== 0x4e || b[3] !== 0x47) return false;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let at = 8;
+  while (at + 12 <= b.length) {   // bounded: each round goes on by a chunk, 12 bytes or more
+    const end = at + 12 + dv.getUint32(at);
+    if (end > b.length) return true;
+    if (dv.getUint32(at + 4) === 0x49454e44) return false;
+    at = end;
+  }
+  return true;
+}
