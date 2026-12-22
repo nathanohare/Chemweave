@@ -9,7 +9,7 @@
 // CDX specification (https://chemapps.stolaf.edu/iupac/cdx/sdk/TLCPlate.htm, TLCSpot.htm,
 // Spectrum.htm).
 
-import { kids } from './xml';
+import { kids, xmlChars } from './xml';
 import { arialWidth } from '../text-metrics';
 
 /** A ChemDraw object kept as it was read, shown as its picture. */
@@ -40,7 +40,7 @@ const pt = (el: Element, name: string): V | null => {
   return n.length >= 2 && Number.isFinite(n[0]) && Number.isFinite(n[1]) ? { x: n[0], y: n[1] } : null;
 };
 const f = (n: number) => String(+n.toFixed(3));
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const yes = (el: Element, name: string) => el.getAttribute(name) === 'yes' || el.getAttribute(name) === 'true';
 const hidden = (el: Element) => el.getAttribute('Visible') === 'no';
 

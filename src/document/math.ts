@@ -8,6 +8,7 @@
 // Only a subset of LaTeX is understood: what equations in chemistry papers use. Anything else is
 // shown as it was typed, so nothing is lost.
 
+import { xmlChars } from '../io/xml';
 import type { Measure } from '../text/layout';
 import { pushAll } from '../io/min-max';
 
@@ -881,7 +882,7 @@ export function mathSvg(b: MathBox, family: string, color = '#000', fit?: { w: n
 
 // ---------------------------------------------------------------- Word's equations (OMML)
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', under: '̲', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃' };
 
 function ommlRun(s: string, style: 'it' | 'up' | 'op' | 'text'): string {

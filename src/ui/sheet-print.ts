@@ -13,7 +13,7 @@ import type { SheetSizes } from '../sheet/page-setup';
 import { objectSvg, objectLook, isLine, pictureCrop, pictureClip, cropDrawRect, type SheetObject } from '../sheet/sheet-objects';
 import { shapeDef } from '../render/picture-fx';
 import { flatten } from '../design/geo';
-import { placed } from '../render/emf';
+import { keepLastPart, ownPixels, placed, type ReadPixels } from '../render/emf';
 import { rgbaToPng } from '../render/emf-read';
 import { cropPicturesForSvg } from '../render/svg';
 import { cropFraction } from '../render/crop';
@@ -21,12 +21,13 @@ import type { EmfPixels } from '../render/emf';
 import type { ImageItem } from '../render/vector';
 import { chartData } from '../sheet/chart';
 import { chartCanvas } from '../render/chart-draw';
+import { canvasPngUrl } from '../render/canvas-url';
 import { defaultPaper } from '../print-layout';
 import { cssFamily, safeColor } from '../render/css-string';
 
 export interface SheetPrintDeps {
-  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed; `look`: the text's own look, as CSS escaped for an attribute. */
-  cellHtml(s: Sheet, r: number, c: number): { attrs: string; body: string; look?: string };
+  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed (`w`: how wide the part of a merged block on the page is, in pixels); `look`: the text's own look, as CSS escaped for an attribute. */
+  cellHtml(s: Sheet, r: number, c: number, w?: number): { attrs: string; body: string; look?: string };
   /** Heights of rows grown to fit structures and wrapped text, as the grid shows them. */
   rowHeight(r: number): number;
   /** How wide a cell's text is on one line (text runs on over the empty cells beside it when given). */
@@ -121,7 +122,7 @@ function onBlock(f: Floating, p: PrintPage, colPos: Positions, rowPos: Positions
  * `printed` says whether a piece placed on its own is on a page printed (onPrintedPage): a turned
  * part kept that lands off every page is not drawn, so it is counted in `missed` too.
  */
-export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void, printed?: (o: SheetObject) => boolean): Promise<CutObjects> {
+export async function cropSheetPictures(objects: SheetObject[], pixels: ReadPixels, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void, printed?: (o: SheetObject) => boolean): Promise<CutObjects> {
   let missed = 0;
   const out: SheetObject[] = [];
   const hides = (o: SheetObject) => {
@@ -139,6 +140,8 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     if (left > 0) read.set(src, got); else read.delete(src);
     return got;
   };
+  // (the part last read of a photo too large to read whole: copies cropped alike read it once)
+  const partOnce = keepLastPart(pixels);
   const total = progress ? objects.filter(hides).length : 0;
   let done = 0;
   for (const o of objects) {
@@ -151,7 +154,7 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     // the part kept, at the size objectSvg draws it (the whole picture is o.w / cropFraction(l, r) across)
     const W = o.w / cropFraction(c.l, c.r), H = o.h / cropFraction(c.t, c.b);
     const item: ImageItem = { kind: 'image', x: 0, y: 0, w: W * fx, h: H * fy, src: o.src!, ...(cut.l || cut.t || cut.r || cut.b ? { crop: cut } : {}) };
-    const src = await cutPicture(item, await pixelsOnce(o.src!).catch(() => null), pictureClip(o), c, o.w, o.h);
+    const src = await cutPicture(item, await pixelsOnce(o.src!).catch(() => null), pictureClip(o), c, o.w, o.h, partOnce);
     if (!src) { missed++; continue; }
     // an inset, as a fraction of the cut picture
     const inset = { l: Math.min(0, c.l) / fx, t: Math.min(0, c.t) / fy, r: Math.min(0, c.r) / fx, b: Math.min(0, c.b) / fy };
@@ -209,15 +212,16 @@ export interface CutObjects { sheet: Sheet | null; objects: SheetObject[]; misse
  * is cut to (`prst`, in its `w` × `h` box, where the part sits as `c` says) made clear; null when it
  * can't be read or made.
  */
-async function cutPicture(it: ImageItem, px: EmfPixels | null, prst: string | null, c: { l: number; t: number; r: number; b: number }, w: number, h: number): Promise<string | null> {
+async function cutPicture(it: ImageItem, px: EmfPixels | null, prst: string | null, c: { l: number; t: number; r: number; b: number }, w: number, h: number, pixels: ReadPixels): Promise<string | null> {
   if (!px) return null;
   if (!prst) {
-    const got = await cropPicturesForSvg([it], async () => px);
+    const got = await cropPicturesForSvg([it], async (src, part) => (part ? pixels(src, part) : px));
     const pic = got.items[0];
     return !got.missed && pic?.kind === 'image' ? pic.src : null;
   }
   try {
-    const got = placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity);
+    const own = await ownPixels(it, px, pixels);
+    const got = placed({ ...own.it, rot: 0, flipH: false, flipV: false, radius: 0 }, own.px, Infinity);
     const def = shapeDef(prst);
     if (!got || !def) return null;
     const { w: PW, h: PH } = got.pixels;
@@ -333,7 +337,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         const span = `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}`;
         // (its contents print once, at the first of its cells that shows: a hidden first row or column doesn't take them away)
         const top = range(m.r1, m.r2).find((x) => sizes.rowH(x) > 0), left = range(m.c1, m.c2).find((x) => sizes.colW(x) > 0);
-        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1) : { attrs: '', body: '' };
+        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1, mc.reduce((a, x) => a + sizes.colW(x), 0)) : { attrs: '', body: '' };
         tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
         continue;
       }
@@ -365,7 +369,9 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
     const at = place(ch);
     if (!at) continue;
     try {
-      const png = chartCanvas(ch, chartData(wb, s, ch), 3).toDataURL('image/png');
+      // (tried again at its own size when the sharp one is past what the browser can write; left off if that fails too)
+      const png = canvasPngUrl(chartCanvas(ch, chartData(wb, s, ch), 3)) ?? canvasPngUrl(chartCanvas(ch, chartData(wb, s, ch), 1));
+      if (!png) continue;
       floats.push(`<img src="${png}" alt="" style="position:absolute;left:${at.x}px;top:${at.y}px;width:${ch.w}px;height:${ch.h}px">`);
     } catch { /* a chart that can't be drawn is left off */ }
   }

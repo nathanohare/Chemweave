@@ -260,7 +260,7 @@ describe('an equation on a slide, exported', () => {
     const s = doc.edit('e', () => doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 200, y2: 50, src: shapeMathPicture(math, measure as never), px: { w: 100, h: 25 }, math, crop: { l: 0.5, t: 0, r: 0, b: 0 } } as never));
     const [scene, overlay] = [0, 1].map(() => document.createElement('canvas')), r = new Renderer(scene, overlay);
     let got: { src?: string; crop?: object } | null = null;
-    const ctx = new Proxy({ picture: (p: never) => { got = p; } } as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : k === 'measureText' ? (x: string) => ({ width: x.length * 6 }) : () => undefined), set: () => true });
+    const ctx = new Proxy({ items: [], cutRound: () => false, picture: (p: never) => { got = p; } } as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : k === 'measureText' ? (x: string) => ({ width: x.length * 6 }) : () => undefined), set: () => true });
     (r as unknown as { drawPicture(...a: unknown[]): void }).drawPicture(ctx, s, 0, 0, 200, 50);
     const [, , w, h] = /viewBox="([^"]+)"/.exec(svgOf(got!.src!))![1].split(' ').map(Number);
     // (400 by 50 points with nothing cropped off)
