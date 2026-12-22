@@ -21,6 +21,8 @@ export interface Block {
   at?: { r: number; c: number };
   /** Read from cells on another sheet: its name (unset: the formula's own sheet). */
   sheet?: string;
+  /** Worked out from whole columns or rows: the value of a cell past the ones `block` holds (unset: empty). */
+  beyond?: (i: number, j: number) => Value;
 }
 export type Arg = Value | Block;
 
@@ -86,28 +88,36 @@ export const MAX_ARRAY = 4_000_000;
  * Work `f` out for each value of the arrays among `args`, as Excel does when an array is given
  * where one value is wanted (=A1:A5*2, =LEN(B2:B9)): an array of one row or column stretches
  * to fit the others, and past the end of a smaller one the answer is #N/A.
+ *
+ * Whole columns (or rows) are worked out over the rows in use, but the answer keeps their full
+ * size, so A:A="Pd" still matches B:B in SUMPRODUCT and XLOOKUP; a value past those rows is
+ * worked out only when it is asked for (beside a longer column of another sheet, say).
  */
 export function lift(args: Arg[], f: (vals: Value[]) => Value): Arg {
   const ext = args.map((a) => (isBlock(a) ? extent(a) : null));
   let H = 1, W = 1;
   ext.forEach((e) => { if (e) { H = Math.max(H, e.h); W = Math.max(W, e.w); } });
   if (H * W > MAX_ARRAY) return ERR.num('The array would be too large');
+  // each block's own full size
+  const full = args.map((a) => (isBlock(a) ? { h: a.h, w: a.w } : null));
   const rows: Value[][] = [];
   const vals = new Array<Value>(args.length);
+  const one = (i: number, j: number): Value => {
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k], e = full[k];
+      if (!e) { vals[k] = a as Value; continue; }
+      const ii = e.h === 1 ? 0 : i, jj = e.w === 1 ? 0 : j;
+      vals[k] = ii < e.h && jj < e.w ? at(a as Block, ii, jj) : ERR.na('Outside the smaller array');
+    }
+    return f(vals);
+  };
   for (let i = 0; i < H; i++) {
     const row: Value[] = new Array<Value>(W);
-    for (let j = 0; j < W; j++) {
-      for (let k = 0; k < args.length; k++) {
-        const a = args[k], e = ext[k];
-        if (!e) { vals[k] = a as Value; continue; }
-        const ii = e.h === 1 ? 0 : i, jj = e.w === 1 ? 0 : j;
-        vals[k] = ii < e.h && jj < e.w ? at(a as Block, ii, jj) : ERR.na('Outside the smaller array');
-      }
-      row[j] = f(vals);
-    }
+    for (let j = 0; j < W; j++) row[j] = one(i, j);
     rows.push(row);
   }
-  return array(rows);
+  const tall = full.some((e) => e && e.h >= MAX_ROWS), wide = full.some((e) => e && e.w >= MAX_COLS);
+  return tall || wide ? { block: rows, h: tall ? MAX_ROWS : H, w: wide ? MAX_COLS : W, array: true, beyond: one } : array(rows);
 }
 
 /** An array worked out by a function, from its rows. */
@@ -117,7 +127,11 @@ export const array = (rows: Value[][]): Block => ({ block: rows, h: rows.length,
 export const asBlock = (a: Arg): Block => (isBlock(a) ? a : { block: [[a]], h: 1, w: 1 });
 
 /** The value at row i, column j of a block (empty past the cells it holds). */
-export const at = (b: Block, i: number, j: number): Value => b.block[i]?.[j] ?? null;
+export function at(b: Block, i: number, j: number): Value {
+  const row = b.block[i];
+  if (b.beyond && (!row || j >= row.length)) return b.beyond(i, j);
+  return row?.[j] ?? null;
+}
 
 /** A block used where one value is wanted: a single cell gives its value, a worked-out array its first, a larger block of cells #VALUE!. */
 export function scalar(a: Arg): Value {
@@ -127,11 +141,24 @@ export function scalar(a: Arg): Value {
 }
 
 /** One row or column of values: its length, how many of them are held, and each value. Null for a block of more than one row and column. */
-export interface Vec { n: number; held: number; get: (i: number) => Value }
+export interface Vec {
+  n: number;
+  held: number;
+  get: (i: number) => Value;
+  /** The rows it is read from, and which column (or row) of them it is. */
+  from: { block: Value[][]; line: number; byRow: boolean };
+}
+/** Row `i` (`byRow`) or column `i` of a block. */
+export const lineOf = (b: Block, line: number, byRow: boolean): Vec => ({
+  n: byRow ? b.w : b.h,
+  held: byRow ? Math.min(b.w, b.block[line]?.length ?? 0) : Math.min(b.h, b.block.length),
+  get: byRow ? (j) => at(b, line, j) : (i) => at(b, i, line),
+  from: { block: b.block, line, byRow },
+});
 export function vector(a: Arg): Vec | null {
   const b = asBlock(a);
-  if (b.h === 1) return { n: b.w, held: Math.min(b.w, b.block[0]?.length ?? 0), get: (i) => at(b, 0, i) };
-  if (b.w === 1) return { n: b.h, held: Math.min(b.h, b.block.length), get: (i) => at(b, i, 0) };
+  if (b.h === 1) return lineOf(b, 0, true);
+  if (b.w === 1) return lineOf(b, 0, false);
   return null;
 }
 

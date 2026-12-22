@@ -162,7 +162,7 @@ export class SheetPivots {
       if (!text) return 'Enter the source table or cell range.';
       const at = sourceRange(this.wb, text, home);
       if (typeof at === 'string') return 'Invalid reference: enter a cell range with a header row, or a table name.';
-      const source = /^[A-Za-z_\\][\w.]*$/.test(text) && !readRef(this.wb, text, home) ? text : sourceText(at.sheet, at.range);
+      const source = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*$/u.test(text) && !readRef(this.wb, text, home) ? text : sourceText(at.sheet, at.range);
       const used = this.wb.sheets.flatMap((x) => x.pivots.map((p) => p.name));
       const fresh: PivotTable = {
         id: newPivotId(), name: newPivotName(used), source, at: { row: 2, col: 0 },

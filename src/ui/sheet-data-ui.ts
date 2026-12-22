@@ -495,7 +495,10 @@ export class SheetData {
       if (typeof s.value(R.r1, R.c1) !== 'number' && o.type !== 'auto') return `The series starts from ${cellName(R.r1, R.c1)}: type a number (or a date) there first.`;
       let n = 0;
       this.host.edit('Series', (sh) => { n = fillSeries(sh, R, o); });
-      this.host.flash(n ? `Filled ${n} cell${n === 1 ? '' : 's'}.` : 'Nothing to fill: the next value would pass the stop value.');
+      const edge = R.r1 === R.r2 && R.c1 === R.c2 && n > 0 && n === (o.by === 'rows' ? MAX_COLS - 1 - R.c1 : MAX_ROWS - 1 - R.r1);
+      this.host.flash(n ? `Filled ${n} cell${n === 1 ? '' : 's'}${edge ? `, up to the last ${o.by === 'rows' ? 'column' : 'row'} of the sheet` : ''}.`
+        : o.type === 'auto' ? 'Nothing to fill: type the first values, then select them with the empty cells after them.'
+          : 'Nothing to fill: the next value would pass the stop value.');
       return undefined;
     });
     open(w, step);

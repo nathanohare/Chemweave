@@ -216,7 +216,7 @@ const FILE_ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!',
  * alone. `kept` are the prefixes the workbook's file had on functions this program doesn't know.
  */
 export function excelFunctionNames(f: string, kept?: ReadonlyMap<string, string>): string {
-  return mapPlain(f, (part) => part.replace(/(^|[^A-Za-z0-9_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/g, (m, before: string, name: string) => {
+  return mapPlain(f, (part) => part.replace(/(^|[^\p{L}\p{M}\p{Nd}_.])([A-Za-z][A-Za-z0-9.]*)(?=\()/gu, (m, before: string, name: string) => {
     const up = name.toUpperCase();
     const prefix = XLWS.has(up) ? '_xlfn._xlws.' : XLFN.has(up) ? '_xlfn.' : kept?.get(up);
     return prefix ? `${before}${prefix}${name}` : m;
@@ -245,7 +245,7 @@ export function usesUnknownFunction(text: string, names: ReadonlySet<string>): b
   const plain = formulaParts(text).map((p, i) => (i % 2 ? '""' : p)).join('');
   for (const m of plain.matchAll(/_xlfn\.(?:_xlws\.)?([A-Za-z0-9.]+)\(/g)) if (!KNOWN.has(m[1].toUpperCase())) return true;
   // other names before a bracket, leaving out _xlfn./_xlpm. ones
-  for (const m of plain.matchAll(notAfter(/([A-Za-z][A-Za-z0-9_.]*)\(/g, /[A-Za-z0-9_.]/))) {
+  for (const m of plain.matchAll(notAfter(/(\p{L}[\p{L}\p{M}\p{Nd}_.]*)\(/gu, /[\p{L}\p{M}\p{Nd}_.]/u))) {
     const up = m[1].toUpperCase();
     if (!KNOWN.has(up) && !names.has(up)) return true;
   }
@@ -310,7 +310,7 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
   } catch {
     // a formula this program can't read (a name with its sheet, Data!Loc): every word outside its
     // text strings, so a chemistry name in it is still found
-    return { names: (formula.replace(/"(?:[^"]|"")*"/g, '').match(/[A-Za-z_\\][\w.]*/g) ?? []).map((w) => w.toUpperCase()), loose: true };
+    return { names: (formula.replace(/"(?:[^"]|"")*"/g, '').match(/[\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*/gu) ?? []).map((w) => w.toUpperCase()), loose: true };
   }
 }
 

@@ -12,7 +12,7 @@ import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
-import { wildcardFinder, wildcardSource } from './fn-criteria';
+import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
 
 // ---------------------------------------------------------------- areas
@@ -133,9 +133,12 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
   const input = s.effectiveInput(r, c);
   const v = s.values.get(keyOf(r, c));
   if (!input && !cell?.structure && (v === undefined || v === null)) return null;
-  if (lookIn === 'formulas' && input) return input;
+  if (lookIn === 'formulas' && input) return typedPart(input);
   return s.shownText(r, c);
 }
+
+/** What was typed in a cell without the ' that only marks it as text (00123 in a cell formatted as Text is kept as '00123). */
+const typedPart = (input: string): string => (input.startsWith("'") ? input.slice(1) : input);
 
 /** The cells that hold the words looked for, in the order Find Next visits them. */
 export function findCells(s: Sheet, o: FindOptions, within: Range | null = null): { r: number; c: number }[] {
@@ -168,10 +171,12 @@ export function replaceIn(text: string, o: FindOptions, by: string): string {
 export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string, m: FindMatcher = findMatcher(o)): boolean {
   const cell = s.cell(r, c);
   if (!cell?.input || cell.structure) return false;
-  if (!m.test(cell.input)) return false;
-  const next = m.replace(cell.input, by);
-  if (next === cell.input) return false;
-  s.setInput(r, c, next);
+  // (text marked with a leading ' is matched without it, and stays text)
+  const typed = typedPart(cell.input);
+  if (!m.test(typed)) return false;
+  const next = m.replace(typed, by);
+  if (next === typed) return false;
+  s.setInput(r, c, next && typed !== cell.input ? `'${next}` : next);
   return true;
 }
 
@@ -349,13 +354,7 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
         }
         frontier = next;
       }
-      // overlapping blocks (=SUM(A1:A10)+A5) as blocks that don't overlap, so no cell counts twice
-      const apart: Range[] = [];
-      for (const b of blocks) {
-        let pieces = [b];
-        for (const o of apart) pieces = pieces.flatMap((p) => cut(p, o));
-        apart.push(...pieces);
-      }
+      const apart = blocksApart(blocks);
       return apart.length ? apart : null;
     }
     case 'dependents': {
@@ -418,6 +417,43 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
   return cellsToAreas(keys);
 }
 
+/**
+ * Overlapping blocks (=SUM(A1:A10)+A5) as blocks that don't overlap, so no cell counts twice.
+ * Blocks that line up are joined first and small ones taken cell by cell, so the thousands of
+ * references of a formula filled down a long column don't each have to be cut against the others.
+ */
+function blocksApart(blocks: Range[]): Range[] {
+  // blocks over the same columns that touch or overlap, joined down; then those over the same rows, joined across
+  const joined = joinLined(joinLined(blocks, 'r1', 'r2', 'c1', 'c2'), 'c1', 'c2', 'r1', 'r2');
+  const SMALL = 64;
+  const size = (b: Range) => (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1);
+  const large: Range[] = [];
+  for (const b of joined) {
+    if (size(b) <= SMALL) continue;
+    let pieces = [b];
+    for (const o of large) pieces = pieces.flatMap((p) => cut(p, o));
+    large.push(...pieces);
+  }
+  const cells: number[] = [];
+  for (const b of joined) {
+    if (size(b) > SMALL) continue;
+    const near = large.filter((o) => rangesOverlap(o, b));
+    for (let r = b.r1; r <= b.r2; r++) for (let c = b.c1; c <= b.c2; c++) if (!near.some((o) => inRange(o, r, c))) cells.push(keyOf(r, c));
+  }
+  return [...large, ...cellsToAreas(cells)].sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1);
+}
+
+/** Blocks with the same `lo` and `hi` sides (c1 and c2, say) that touch or overlap along the other axis (`from` to `to`), joined into one. */
+function joinLined(blocks: Range[], from: 'r1' | 'c1', to: 'r2' | 'c2', lo: 'r1' | 'c1', hi: 'r2' | 'c2'): Range[] {
+  const out: Range[] = [];
+  let last: Range | undefined;
+  for (const b of [...blocks].sort((x, y) => x[lo] - y[lo] || x[hi] - y[hi] || x[from] - y[from])) {
+    if (last && last[lo] === b[lo] && last[hi] === b[hi] && b[from] <= last[to] + 1) last[to] = Math.max(last[to], b[to]);
+    else out.push((last = { ...b }));
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- the Series window
 
 export interface SeriesOptions {
@@ -476,10 +512,11 @@ function fitLine(ys: number[]): { a: number; b: number } {
 export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
   const along = o.by === 'rows';
   const lineCount = along ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
-  let len = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
-  // a single cell with a stop value: the series runs on until it passes it
+  const selected = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
+  let len = selected;
+  // a single cell with a stop value: the series runs on until it passes it, or to the edge of the sheet
   const openEnded = len === 1 && o.stop !== undefined && o.type !== 'auto';
-  if (openEnded) len = Math.min(along ? MAX_COLS - R.c1 : MAX_ROWS - R.r1, 10000);
+  if (openEnded) len = along ? MAX_COLS - R.c1 : MAX_ROWS - R.r1;
   let filled = 0;
   for (let l = 0; l < lineCount; l++) {
     const at = (i: number): [number, number] => (along ? [R.r1 + l, R.c1 + i] : [R.r1 + i, R.c1 + l]);
@@ -489,8 +526,14 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
       return typeof v === 'number' ? v : null;
     };
     // the values at the start (Trend fits through all of them; otherwise the first is the start)
+    // (AutoFill goes on from whatever is there, text and structures too, as the fill handle does)
+    const holds = (i: number): boolean => {
+      const [r, c] = at(i);
+      const cell = s.cell(r, c);
+      return !!cell?.structure || !!cell?.compound || (s.values.get(keyOf(r, c)) ?? null) !== null;
+    };
     let known = 0;
-    while (known < len && num(known) !== null) known++;
+    while (known < selected && (o.type === 'auto' ? holds(known) : num(known) !== null)) known++;
     if (!known) continue;
     const [r0, c0] = at(0);
     const style: CellStyle | undefined = s.cell(r0, c0)?.style;
@@ -517,17 +560,23 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
       const start = ys[0];
       value = o.type === 'growth' ? (i) => start * o.step ** i : o.type === 'date' ? (i) => addDate(start, o.step * i, o.unit) : (i) => start + o.step * i;
     }
-    // an open-ended series whose step never moves away from the start would otherwise repeat 10,000 identical cells
-    if (openEnded && (o.type === 'growth' ? (o.step === 1 || o.step === 0 || ys[0] === 0) : o.step === 0)) continue;
-    const up = o.type === 'growth' ? (o.step >= 1) === (ys[0] >= 0) : o.step >= 0;
+    // an open-ended series whose step never moves away from the start would otherwise fill the sheet to its edge
+    if (openEnded && (o.type === 'growth' ? (Math.abs(o.step) === 1 || o.step === 0 || ys[0] === 0) : o.step === 0)) continue;
+    // (a trend goes the way its own line does: its step comes from the values, not from the Step box)
+    const up = from === 0 ? value(1) >= value(0) : o.type === 'growth' ? (o.step >= 1) === (ys[0] >= 0) : o.step >= 0;
+    let last = ys[0];
     for (let i = from; i < len; i++) {
       const v = sigFigs15(value(i));
       if (!Number.isFinite(v)) break;
       if (o.stop !== undefined && (up ? v > o.stop + 1e-12 : v < o.stop - 1e-12)) break;
+      // (nor one that can get no nearer: steps too small to show, halving down to 0, dates past the last there is)
+      if (openEnded && i > 0 && (o.type === 'date' ? (up ? v < last : v > last) : v === last)) break;
+      last = v;
       const [r, c] = at(i);
       if (r >= MAX_ROWS || c >= MAX_COLS) break;
       const old = s.cell(r, c);
-      s.setCell(r, c, { ...old, input: String(v), structure: undefined, style: old?.style ?? style });
+      // (a new value, as typing one: the old one's Compound card, structure and text looks go with it)
+      s.setCell(r, c, { input: String(v), style: old?.style ?? style, link: old?.link });
       filled++;
     }
   }
@@ -1135,7 +1184,8 @@ export function criterionTest(crit: string | number | boolean): (v: Value, shown
   const m = /^(<=|>=|<>|<|>|=)?(.*)$/s.exec(crit)!;
   const op = m[1] ?? '';
   const rest = m[2];
-  const num = rest.trim() !== '' && Number.isFinite(Number(rest)) ? Number(rest) : null;
+  // (a date, a percentage or a number with thousands commas too, as COUNTIF reads them)
+  const num = criteriaNumber(rest);
   if (!op) {
     // plain text: cells beginning with it (with wildcards); a number: equal to it
     if (num !== null) return (v) => typeof v === 'number' && sigFigs15(v) === sigFigs15(num);
