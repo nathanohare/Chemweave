@@ -28,7 +28,7 @@ export type Counts = Map<string, number>;
 const isoKey = (sym: string, iso: number): string => (iso ? `${iso}${sym}` : sym);
 /** [symbol, mass number (0: natural)] of a counts key. */
 export function splitKey(key: string): [string, number] {
-  const m = /^(\d+)(.+)$/.exec(key);
+  const m = /^(\d+)(\D.*)$/.exec(key);
   return m ? [m[2], Number(m[1])] : [key, 0];
 }
 
@@ -204,7 +204,7 @@ function groupedFormula(text: string): Counts {
   const out: Counts = new Map();
   const addTo = (c: Counts, k: number): void => { for (const [key, n] of c) out.set(key, (out.get(key) ?? 0) + n * k); };
   for (const part of text.split(/[·•.*](?=\d*[A-Z([])/)) {
-    const m = /^(\d*)(.*)$/.exec(part)!;
+    const m = /^(\d*)([^]*)/.exec(part)!;
     if (!m[2]) throw new GroupError(`“${text}” has an empty part after a dot.`);
     if (m[1] && Number(m[1]) === 0) throw new GroupError(`“${text}” has a part with the count 0 after a dot.`);
     addTo(groupBody(m[2], text), m[1] ? Number(m[1]) : 1);

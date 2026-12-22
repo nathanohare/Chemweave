@@ -61,8 +61,8 @@ export const LOOK_LIMIT_MS = 30_000;
 /**
  * Look at a file every couple of seconds and hand each save to `changed` once the file has stopped
  * changing (the program may still be writing). The watch ends by itself after a working day, and
- * as soon as `alive` says the document it belongs to is gone (its tab was closed). Returns what
- * ends it.
+ * as soon as `alive` says the document it belongs to is gone (its tab was closed): `gone` is called
+ * then, once, even past the working day. Returns what ends it.
  */
 export function watchObjectFile(o: {
   stamp: () => Promise<string>;
@@ -71,6 +71,8 @@ export function watchObjectFile(o: {
   alive: () => boolean;
   /** An empty file is a save too (a text file emptied in its editor). */
   emptyOk?: boolean;
+  /** The document is gone: nobody is left to hand the file's changes to (its temporary copy can go). */
+  gone?: () => void;
 }, seen: string): () => void {
   let pending = '';
   // (how many looks in a row have found the stamp `pending`)
@@ -81,8 +83,11 @@ export function watchObjectFile(o: {
   let since: number | null = null;
   const until = Date.now() + WATCH_FOR_MS;
   const stop = () => clearInterval(timer);
+  let ended = false;
+  const end = () => { stop(); if (!ended) { ended = true; o.gone?.(); } };
   const timer = setInterval(() => {
-    if (Date.now() > until || !o.alive()) { stop(); return; }
+    if (!o.alive()) { end(); return; }
+    if (Date.now() > until) { if (!o.gone) stop(); return; }
     if (since !== null && Date.now() - since < LOOK_LIMIT_MS) return;
     since = Date.now();
     const mine = ++look;
@@ -95,7 +100,7 @@ export function watchObjectFile(o: {
       const bytes = await o.read();
       if (mine !== look) return;
       if (!bytes || (!bytes.length && (!o.emptyOk || looks < EMPTY_LOOKS))) return;
-      if (!o.alive()) { stop(); return; }
+      if (!o.alive()) { end(); return; }
       seen = now;
       pending = '';
       o.changed(bytes);

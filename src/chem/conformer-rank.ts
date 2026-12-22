@@ -19,6 +19,12 @@ export interface SearchOptions {
 
 export const DEFAULT_SEARCH: SearchOptions = { starts: 200, window: 10, rmsd: 0.5 };
 
+/**
+ * A model's method when none of its shapes could be relaxed (MMFF94s+ has no parameters for boron,
+ * selenium, lithium and most metals): the conformer generator's own geometries, with no energies.
+ */
+export const NOT_RELAXED = 'OpenChemLib torsion library, not relaxed';
+
 /** kcal/mol per kelvin (the gas constant), for Boltzmann populations. */
 const R_KCAL = 0.0019872043;
 

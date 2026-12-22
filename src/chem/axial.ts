@@ -375,20 +375,39 @@ function chiralAlleneEnd(m: Mol, end: number): boolean {
   });
 }
 
+/** Whether an atom is the end of an alkylidenecycloalkane that is a chiral axis itself: its two groups unlike, and those of the ring atom across too, with both ways round the ring the same (else the double bond is E or Z, as in axialTags). */
+function chiralAlkylideneEnd(m: Mol, end: number): boolean {
+  const isRing = (k: number) => ringBond(m, m.bonds[k].a, m.bonds[k].b, k);
+  return m.nbrs[end].some(({ to: ringAtom, order, bond }) => {
+    if (order !== 2 || isRing(bond)) return false;
+    const across = acrossRing(m, ringAtom, isRing);
+    if (across === null) return false;
+    const ways = twoGroups(m, ringAtom, [end]);
+    if (!ways || rankPair(m, ringAtom, ways[0], ways[1]) !== 0) return false;
+    const beside = m.nbrs[across].filter((n) => isRing(n.bond)).map((n) => n.to);
+    const near = twoGroups(m, end, [ringAtom]), far = beside.length === 2 ? twoGroups(m, across, beside) : null;
+    return !!near && !!far && rankPair(m, end, near[0], near[1]) !== 0 && rankPair(m, across, far[0], far[1]) !== 0;
+  });
+}
+
+/** Whether a wedge from this atom shows the axis of the double bonds it ends, not that of a single bond beside it. */
+const ownAxisEnd = (m: Mol, end: number): boolean => chiralAlleneEnd(m, end) || chiralAlkylideneEnd(m, end);
+
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
   if (g < 0) return 0;
   const sense = (b: MBond) => (b.stereo === 1 ? 1 : b.stereo === 6 ? -1 : 0);
-  // (a wedge from the end of an allene shows the allene's axis, not that of a single bond beside it, to an acyl group)
+  // (a wedge from the end of an allene or an alkylidenecycloalkane shows that axis, not that of a single bond beside it, to an acyl group)
   for (const nb of m.nbrs[end]) {
     const b = m.bonds[nb.bond];
-    if (nb.to === g && b.a === end && sense(b) && !(viaGroup && chiralAlleneEnd(m, end))) return sense(b);
+    if (nb.to === g && b.a === end && sense(b) && !(viaGroup && ownAxisEnd(m, end))) return sense(b);
   }
   // (a wedge further out tilts the end only from a flat group, a ring atom next to the axis (sp2, or
   // a pyrrole-type N, furan O or thiophene S beside one): on a tetrahedral atom it is that atom's own stereocentre)
   if (!viaGroup || !flat(m, g, end)) return 0;
   for (const nb of m.nbrs[g]) {
     const b = m.bonds[nb.bond];
-    if (nb.to !== end && b.a === g && sense(b)) return sense(b);
+    // (nor does one from an allene's end that is itself the group beside the axis)
+    if (nb.to !== end && b.a === g && sense(b) && !ownAxisEnd(m, g)) return sense(b);
   }
   return 0;
 }
@@ -725,7 +744,7 @@ function tiltBonds(m: Mol, end: number, g: number, viaGroup: boolean): number[] 
   if (g < 0 || !tilt(m, end, g, viaGroup)) return [];
   const from = (a: number, to: (k: number) => boolean) => m.nbrs[a].filter((n) => { const b = m.bonds[n.bond]; return to(n.to) && b.a === a && (b.stereo === 1 || b.stereo === 6); }).map((n) => n.bond);
   const own = from(end, (k) => k === g);
-  return own.length ? own : from(g, (k) => k !== end);
+  return own.length && !(viaGroup && ownAxisEnd(m, end)) ? own : from(g, (k) => k !== end);
 }
 
 /**

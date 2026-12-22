@@ -4,6 +4,7 @@
 // can't be written in the settings, stays here under its id. The browser asks the person once
 // before such a file is opened again.
 
+import { idbOpener } from './idb-open';
 import type { FileHandle } from './io/files';
 
 type Handle = FileHandle & {
@@ -26,29 +27,7 @@ export function handleEntry(entry: string): { id: string; name: string } | null 
 /** Can this browser keep file handles? */
 export const canKeepHandles = (): boolean => typeof indexedDB !== 'undefined' && 'showOpenFilePicker' in globalThis;
 
-let db: Promise<IDBDatabase> | null = null;
-/** The store, opened once and kept; a failed or lost opening is forgotten, so the next call tries again. */
-const open = (): Promise<IDBDatabase> => {
-  if (db) return db;
-  const p = new Promise<IDBDatabase>((resolve, reject) => {
-    let failed = false;
-    const r = indexedDB.open('chem-illustrator-recent', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('handles');
-    r.onsuccess = () => {
-      const d = r.result;
-      // (a late answer to an opening that was given up on is let go, and so is the store when another tab needs to upgrade it)
-      if (failed) { d.close(); return; }
-      d.onversionchange = () => { d.close(); if (db === p) db = null; };
-      d.onclose = () => { if (db === p) db = null; };
-      resolve(d);
-    };
-    r.onerror = () => { failed = true; reject(r.error ?? new Error('The recent files store could not be opened.')); };
-    r.onblocked = () => { failed = true; reject(new Error('The recent files store is in use by another tab.')); };
-  });
-  db = p;
-  p.catch(() => { if (db === p) db = null; });
-  return p;
-};
+const open = idbOpener('chem-illustrator-recent', 1, 'The recent files store', (r) => { r.result.createObjectStore('handles'); });
 const run = async <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
   const s = (await open()).transaction('handles', mode).objectStore('handles');
   return new Promise((resolve, reject) => {
