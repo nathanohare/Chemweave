@@ -440,6 +440,9 @@ function isAtomText(text: string): boolean {
   return (elementNumber(text) ?? 0) > 0 || labelGraph(text, 1) !== null;
 }
 
+/** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
+const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
+
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 /** Captions that can be picked (hidden ones are kept and saved, but not drawn or picked; nor the text of a hidden or locked figure, figureHeld). */
 const visibleCaptions = (doc: Doc): number[] => { const held = figureHeld(doc).locked.captions; return [...doc.captions.values()].filter((c) => !c.hidden && !c.ole?.hidden && !held.has(c.id)).map((c) => c.id); };
@@ -853,7 +856,7 @@ export class Editor {
    * A curved arrow being drawn through clicked points: what it starts on, the points so far (the
    * first where it starts), and the direction dragged out at each (null: the usual smooth turn).
    */
-  route: { from: PushEnd; at: Vec[]; dirs: (Vec | null)[]; /** The undo step that drew the hydrogen it starts from, which the arrow joins. */ drew?: object } | null = null;
+  route: { from: PushEnd; at: Vec[]; dirs: (Vec | null)[]; /** The undrawn hydrogen whose bond it starts from, drawn with the arrow once it is ended (`from` is that bond in routeOn). */ fromH?: UndrawnH } | null = null;
   /** A freeform being drawn with the pen: its points so far, and the way it runs through each one dragged out. */
   pen: { at: Vec[]; dirs: (Vec | null)[] } | null = null;
   /** The join or place on a curved arrow that was right-clicked. */
@@ -3939,7 +3942,7 @@ export class Editor {
    * The side the pointer swung out to on its way from a to b, if it clearly did, as the sign of
    * the sweep of an arc that bulges out that way (arcCenter): −1 for the side perp(b − a) points to.
    */
-  private swing(d: Drag, a: Vec, b: Vec): number | undefined {
+  private swing(d: Pick<Drag, 'path'>, a: Vec, b: Vec): number | undefined {
     const n = perp(norm(sub(b, a)));
     let most = 0;
     for (const q of d.path ?? []) { const o = dot(sub(q, a), n); if (Math.abs(o) > Math.abs(most)) most = o; }
@@ -3995,8 +3998,10 @@ export class Editor {
     // p, as the path's ends here, on the side of the line it bends from, its tail to what it points
     // at, in its one search; coordinators #1174)
     // (nor does going round by the carbon to rest there for its hydrogens)
-    const swung = h2 && this.rested === toH?.atom ? undefined : this.swing(d, a, p);
-    return pushArrow(on.doc, on.m, from, to, { ...(swung !== undefined && d.path?.length ? { swungPath: [a, ...d.path, p] } : {}), s: !!t.style.s, addPair: true, fishhook });
+    // (only as far as the carbon then: what it swung out to on its way there still counts)
+    const there = h2 && toH && this.rested === toH.atom ? originOf(doc, m, toH.atom) : p, path = there === p ? d.path : d.path?.slice(0, this.restedAt);
+    const swung = this.swing({ path }, a, there);
+    return pushArrow(on.doc, on.m, from, to, { ...(swung === undefined || !path?.length ? {} : there === p ? { swungPath: [a, ...path, p] } : { side: -swung }), s: !!t.style.s, addPair: true, fishhook });
   }
 
   /** Says why a curved arrow just drawn from `start` to `end` isn't stuck to the atom or bond there. */
@@ -4089,7 +4094,7 @@ export class Editor {
     const at = d?.hit ?? null;
     const route = d ? null : this.liveRoute();
     // (lit where it will end: a bond its electrons aren't next to stands for its nearer atom)
-    const lit = (from: PushEnd, p: Vec | undefined): Hit => { const to = endAt(doc, from, here, p); return to && (to.kind === 'atom' || to.kind === 'bond') ? { kind: to.kind, id: to.id } : null; };
+    const lit = (from: PushEnd, p: Vec | undefined): Hit => { const to = endAt(route ? this.routeOn(route).doc : doc, from, here, p); return to && (to.kind === 'atom' || to.kind === 'bond') ? { kind: to.kind, id: to.id } : null; };
     if (!d) return route ? lit(route.from, this.pointer) : startAt(doc, here, k) ? h : null;
     const from: PushEnd | null = at && (at.kind === 'atom' || at.kind === 'bond') ? startAt(doc, { kind: at.kind, id: at.id }, k)
       : at?.kind !== 'shape' ? null : isAtomSymbol(doc.shapes.get(at.id)) ? startAt(doc, { kind: 'pair', id: at.id }, k)
@@ -4108,6 +4113,8 @@ export class Editor {
   static readonly REST_MS = 900;
   /** The atom it has rested on, and the one it is waiting on. */
   private rested: number | null = null;
+  /** How much of the way the pointer was dragged (Drag.path) led to where it rested. */
+  private restedAt = 0;
   private resting: { id: number; timer: ReturnType<typeof setTimeout> } | null = null;
 
   /** The pointer is on this atom (or its hydrogens) with a curved arrow tool, or on none: once it has stayed there a moment, its hydrogens are offered. */
@@ -4116,7 +4123,8 @@ export class Editor {
     if (this.resting) { clearTimeout(this.resting.timer); this.resting = null; }
     this.rested = null;
     if (id === null || !this.curvedTool() || !undrawnCount(this.doc, id)) return;
-    this.resting = { id, timer: setTimeout(() => { this.resting = null; this.rested = id; this.requestOverlay(); }, Editor.REST_MS) };
+    const came = this.drag?.path?.length ?? 0;
+    this.resting = { id, timer: setTimeout(() => { this.resting = null; this.rested = id; this.restedAt = came; this.requestOverlay(); }, Editor.REST_MS) };
   }
 
   private hydrogenAtom: number | null = null;
@@ -4444,18 +4452,12 @@ export class Editor {
   private startRoute(p: Vec, free = false, ghost?: PushEnd & { kind: 'atom' }, fromH?: UndrawnH): void {
     const doc = this.doc;
     if ((ghost && !doc.atoms.has(ghost.id)) || (fromH && !doc.atoms.has(fromH.atom))) return;
-    let drew: object | undefined;
-    // (from a bond to an undrawn hydrogen: drawn now, one undo with the arrow that follows)
-    if (fromH) {
-      const made = doc.edit('Arrow', () => drawUndrawnH(doc, this.measure(), fromH));
-      drew = doc.topStep;
-      if (made) p = endCentre(doc, { kind: 'bond', id: made.bond });
-      this.changed();
-    }
+    // (from a bond to an undrawn hydrogen: shown in gray, and drawn with the arrow once it is ended)
+    const on = fromH && this.withHydrogens([fromH]), bond = on?.made[0]?.bond;
     const k = this.tool.kind === 'arrow' && halfHead(this.tool.style) ? 1 : 2;
-    const found = ghost ?? (free ? { kind: 'point' as const, p } : startAt(doc, tailEnd(doc, this.pushSpot(p), p), k));
+    const found = ghost ?? (bond !== undefined ? { kind: 'bond' as const, id: bond } : free ? { kind: 'point' as const, p } : startAt(doc, tailEnd(doc, this.pushSpot(p), p), k));
     const here = found ?? { kind: 'point' as const, p };
-    this.route = { from: here, at: [here.kind === 'point' ? p : ghost?.way ? symbolAt(doc, this.measure(), ghost.id, ghost.way, PAIR_SIZE) : endCentre(doc, here)], dirs: [null], ...(drew ? { drew } : {}) };
+    this.route = { from: here, at: [here.kind === 'point' ? p : ghost?.way ? symbolAt(doc, this.measure(), ghost.id, ghost.way, PAIR_SIZE) : endCentre(on?.doc ?? doc, here)], dirs: [null], ...(bond !== undefined ? { fromH } : {}) };
     this.onHint('Click each point the arrow passes through, then click the target atom or bond (or double-click or press Enter to end). Drag a point to set the arrow\'s direction there. Backspace removes a point; Esc cancels.');
     if (!found) this.tellNoElectrons(p, p);
     this.requestOverlay();
@@ -4463,12 +4465,25 @@ export class Editor {
 
   /** The arrow being drawn through points, given up where what it starts from is gone (undone, deleted or cut). */
   private liveRoute(): Editor['route'] {
-    const from = this.route?.from, doc = this.doc;
+    const from = this.route?.from, fromH = this.route?.fromH, doc = this.doc;
     if (!from || from.kind === 'point') return this.route;
-    const there = from.kind === 'gap' ? doc.atoms.has(from.a1) && doc.atoms.has(from.a2)
+    const there = fromH ? undrawnCount(doc, fromH.atom) > 0 : from.kind === 'gap' ? doc.atoms.has(from.a1) && doc.atoms.has(from.a2)
       : (from.kind === 'atom' ? doc.atoms : from.kind === 'bond' ? doc.bonds : doc.shapes).has(from.id);
-    if (!there) { this.route = null; this.onHint(''); }
+    if (!there) { this.route = null; this.onHint(''); return null; }
+    // (the drawing has changed since: the bond as the copy made of it now has it)
+    if (fromH) {
+      const r = this.route!, a = doc.atoms.get(fromH.atom)!, off = (w: Vec) => dot(norm(w), norm(fromH.way));
+      // (and a bond drawn since where the hydrogen would go: it goes the nearest free way)
+      if (doc.neighbors(a.id).some((n) => off(sub(n, a)) > Math.cos(40 * DEG))) r.fromH = { atom: a.id, way: undrawnWays(doc, this.measure(), a.id).reduce((x, y) => (off(y) > off(x) ? y : x), mul(fromH.way, -1)) };
+      const on = this.withHydrogens([r.fromH!]), made = on.made[0];
+      if (made) { r.from = { kind: 'bond', id: made.bond }; r.at[0] = endCentre(on.doc, r.from); }
+    }
     return this.route;
+  }
+
+  /** The drawing the arrow being drawn through points starts in: this one, or a copy with the hydrogen drawn whose bond it starts from. */
+  private routeOn(r: NonNullable<Editor['route']>): HydrogenCopy {
+    return r.fromH ? this.withHydrogens([r.fromH]) : { doc: this.doc, m: this.measure(), made: [] };
   }
 
   /** The next point of the arrow being drawn through points, `dir` the way it runs through it. */
@@ -4485,8 +4500,9 @@ export class Editor {
   private routeClick(p: Vec, free = false): void {
     const r = this.liveRoute();
     if (!r) return;
-    const doc = this.doc;
-    const here = free ? null : endAt(doc, r.from, headEnd(doc, this.pushSpot(p), p), p);
+    // (its hydrogen, shown in gray, and the gap beside that can be pointed at too)
+    const { doc: on, m } = this.routeOn(r), there = r.fromH ? pushEndAt(on, m, p) : null;
+    const here = free ? null : endAt(on, r.from, headEnd(on, there && there.kind !== 'point' ? there : this.pushSpot(p), p), p);
     if (here && here.kind !== 'point') { this.finishRoute(here); return; }
     this.routePoint(p, null);
   }
@@ -4501,35 +4517,46 @@ export class Editor {
     this.route = null;
     this.onHint('');
     const t = this.tool;
-    const step = (fn: () => void) => { if (r.drew) this.doc.amend('Arrow', fn, r.drew); else this.doc.edit('Arrow', fn); };
     if (t.kind !== 'arrow') return false;
-    const doc = this.doc, m = this.measure();
+    const doc = this.doc, { doc: on, m, made: shown } = this.routeOn(r);
+    // (its hydrogen is drawn first, in the same step, and the arrow starts from the bond made)
+    let from = r.from, end: PushEnd | undefined = to;
+    const step = (fn: () => void) => doc.edit('Arrow', () => {
+      const made = r.fromH && drawUndrawnH(doc, this.measure(), r.fromH);
+      if (made) {
+        const was = shown[0], real = (id: number) => (id === was?.h ? made.h : id);
+        from = { kind: 'bond', id: made.bond };
+        if (end?.kind === 'atom') end = { ...end, id: real(end.id) };
+        else if (end?.kind === 'gap') end = { ...end, a1: real(end.a1), a2: real(end.a2) };
+      }
+      fn();
+    });
     const at = r.at.slice(), dirs = r.dirs.slice();
-    if (to) { at.push(endCentre(doc, to)); dirs.push(null); }
+    if (to) { at.push(endCentre(on, to)); dirs.push(null); }
     if (at.length < 2) {
       const L = doc.style.bondLength;
       step(() => {
-        const go = { x: 2 * L, y: 0 }, toward = add(at[0], go);
+        const m = this.measure(), go = { x: 2 * L, y: 0 }, toward = add(at[0], go);
         // (from an atom or bond, from its electrons, as with more points)
-        const drawn = r.from.kind === 'point' ? null : handStart(doc, m, r.from, toward, halfHead(t.style));
-        const tail = r.from.kind === 'point' ? at[0] : drawn?.tail ?? endPointToward(doc, m, r.from, toward, 'start'), head = add(tail, go);
-        const made = r.from.kind === 'point' || t.style.s ? this.addArrow({ x: tail.x, y: tail.y }, head, t.style)
-          : this.addPushArrow({ tail, head, sweep: t.style.sweep ?? 0, start: drawn?.start ?? r.from, end: { kind: 'point', p: head }, ...(drawn?.pair ? { pair: drawn.pair } : {}) }, t.style);
+        const drawn = from.kind === 'point' ? null : handStart(doc, m, from, toward, halfHead(t.style));
+        const tail = from.kind === 'point' ? at[0] : drawn?.tail ?? endPointToward(doc, m, from, toward, 'start'), head = add(tail, go);
+        const made = from.kind === 'point' ? this.addArrow({ x: tail.x, y: tail.y }, head, t.style)
+          : this.addPushArrow({ tail, head, sweep: t.style.sweep ?? 0, ...(t.style.s ? { bez: freeS(1) } : {}), start: drawn?.start ?? from, end: { kind: 'point', p: head }, ...(drawn?.pair ? { pair: drawn.pair } : {}) }, t.style);
         this.selectOnly({ kind: 'arrow', id: made.id });
       });
       this.changed();
       return true;
     }
-    const end: PushEnd = to ?? { kind: 'point', p: at[at.length - 1] };
+    const last: PushEnd = { kind: 'point', p: at[at.length - 1] };
     // the ends sit just off what they are on, facing the next (or last) point
-    const drawn = handStart(doc, m, r.from, at[1], halfHead(t.style));
-    at[0] = drawn?.tail ?? endPointToward(doc, m, r.from, at[1], 'start');
-    at[at.length - 1] = endPointToward(doc, m, end, at[at.length - 2], 'end');
+    const drawn = handStart(on, m, r.from, at[1], halfHead(t.style));
+    at[0] = drawn?.tail ?? endPointToward(on, m, r.from, at[1], 'start');
+    at[at.length - 1] = endPointToward(on, m, to ?? last, at[at.length - 2], 'end');
     const pts = throughPoints(at, dirs);
     const tail = pts[0], head = pts[pts.length - 1];
     if (dist(tail, head) < 1e-3) return false;
     step(() => {
-      const a = this.addPushArrow({ tail, head, sweep: 0, bez: bezFrom(tail, head, pts), start: drawn?.start ?? r.from, end, ...(drawn?.pair ? { pair: drawn.pair } : {}) }, t.style);
+      const a = this.addPushArrow({ tail, head, sweep: 0, bez: bezFrom(tail, head, pts), start: drawn?.start ?? from, end: end ?? last, ...(drawn?.pair ? { pair: drawn.pair } : {}) }, t.style);
       // drawn by hand: it keeps this way round the structure
       if (a.pin) doc.updateArrow(a.id, { bent: true });
       this.selectOnly({ kind: 'arrow', id: a.id });
@@ -4592,13 +4619,12 @@ export class Editor {
     this.dropRoute();
   }
 
-  /** The arrow being drawn through points is given up, with the hydrogen drawn for it to start from. */
+  /** The arrow being drawn through points is given up. */
   private dropRoute(): void {
     const r = this.route;
     if (!r) return;
     this.route = null;
     this.onHint('');
-    if (r.drew && this.doc.dropStep(r.drew)) this.changed();
     this.requestOverlay();
   }
 
@@ -5177,7 +5203,7 @@ export class Editor {
     const doc = this.doc, id = atom.id;
     let over = false;
     doc.edit('Lone Pair', () => {
-      const known = !!electronsOf(doc, id);
+      const known = !!electronsOf(doc, id, true);
       // (which of its pairs make room, asked before a hydrogen or π bond goes and their places change)
       const loose = loosePairs(doc, this.measure(), id);
       if (known && !pairsMissing(doc, id)) over = !makeRoomForPair(doc, id, (at, to) => this.setCharge(at, to));
@@ -6507,7 +6533,7 @@ export class Editor {
       ...(own.width !== null ? { lineWidth: own.width } : {}), ...rest,
     };
     // an S drawn freely: its first bend to the side the pointer swung out to
-    if (sShape && !a.bez) { a.bez = [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }]; a.sweep = 0; }
+    if (sShape && !a.bez) { a.bez = freeS(side); a.sweep = 0; }
     if (a.bez) {
       a.sweep = 0;
       // a half head's barb goes on the outside of the last bend
@@ -12222,7 +12248,7 @@ export class Editor {
       ctx.restore();
     }
     // the hydrogens an atom has that aren't drawn, offered in gray (under the arrow being drawn)
-    const fromH = this.drag?.mode === 'draw' ? this.drag.fromH : undefined;
+    const fromH = this.drag?.mode === 'draw' ? this.drag.fromH : this.liveRoute()?.fromH;
     if (fromH && !this.drag?.alt && doc.atoms.has(fromH.atom)) this.drawHydrogenGhosts(ctx, { atom: fromH.atom, ways: [fromH.way], hot: fromH.way });
     if (hs && !this.captionEd?.isOpen) this.drawHydrogenGhosts(ctx, hs);
     // previews of what a drag will draw
