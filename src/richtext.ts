@@ -228,6 +228,7 @@ export function toggleStyle(runs: TextRun[], start: number, end: number, key: To
 }
 
 /** What of a run is its look, not its words, figures, links, comments or tracked changes: what Clear Formatting takes off and Format Painter paints. */
+// duplicate-ok: KEYS above is every field of a run; which of them are look is said only here
 export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
 
 /** Clear Formatting: the text between two offsets back to plain text in the text's own font and size. */
