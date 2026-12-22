@@ -109,6 +109,8 @@ function colourIn(el: Element | null): string | null {
 export interface ReadPictureFx {
   /** What Office applies as it shows the picture, and the shape it is cut to. */
   fx?: PictureFx;
+  /** The settings on the picture itself, without those of its layer, which are worked into the picture shown already: for one shown without its layer. */
+  live?: PictureFx;
   /** The layer: the original picture, when the blip has effects worked in (its relationship id). */
   layer?: string;
   /** The effects listed with the layer: the blip's picture has them worked in already, so they are settings only for the original (withLayerFx). */

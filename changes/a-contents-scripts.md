@@ -1,0 +1,3 @@
+Fixed: Document: superscripts and subscripts in headings and captions are shown in the table of contents and the table of figures, and saved with them in Word, RTF and OpenDocument (.odt) files.
+Fixed: Files: a table of contents in a Word document that lists only some of the headings (levels 2 to 3, or the headings of chosen styles), or has no page numbers, keeps its lines, instead of growing to every heading.
+Fixed: Files: a list of titles in a Word document made from a style whose name begins with Caption, or from captions without numbers, keeps its lines, instead of becoming an empty table of figures.
