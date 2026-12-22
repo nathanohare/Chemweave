@@ -165,7 +165,7 @@ describe('the attachment point tools', () => {
   });
 });
 
-describe('the plain charge signs and the lone pair bar', () => {
+describe('the plain charge signs', () => {
   const shapes = (doc: Doc) => [...doc.shapes.values()].map((s: Shape) => s.symbol);
   it('a plain sign charges its atom as a circled one does, and one of each cancels', () => {
     const { doc, click } = setup();
@@ -227,7 +227,7 @@ describe('what Canvas can draw', () => {
 
   it('has a tool for each symbol, attachment point and hydrogen mark a ChemDraw file can hold', () => {
     const cdx = readFileSync(join(__dirname, '..', 'src', 'io', 'cdx.ts'), 'utf8');
-    const values = (prop: string) => [...new RegExp(`${prop}: \\{[^}]*list\\(([^)]*)\\)`).exec(cdx)![1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
+    const values = (prop: string) => [...cdx.slice(cdx.indexOf(`  ${prop}: {`)).split('list(')[1].split(')')[0].matchAll(/'(\w+)'/g)].map((m) => m[1]);
     const kinds = values('ExternalConnectionType'), symbols = values('SymbolType');
     expect(kinds.length).toBe(5);
     expect(symbols.length).toBeGreaterThan(12);
