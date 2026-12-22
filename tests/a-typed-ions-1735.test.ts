@@ -67,10 +67,29 @@ describe('an ion typed with its charge straight after a count', () => {
     }
   });
 
+  it('has no hydrogens its label doesn\'t write: a dianion with its oxygens first, oxalates, nitrates, halides', () => {
+    // oxalate, adipate and maleate; the oxalato, nitrato, carbonato and thiosulfato complexes and trans-[PtCl2(NH3)4]2+ of
+    // Greenwood and Earnshaw, ch. 25 to 30, and the cations PCl4+ and SCl3+ of ch. 12 and 15
+    for (const [label, formula, charge] of [['O2CCO22-', 'C2O4', -2], ['O2C(CH2)4CO22-', 'C6H8O4', -2], ['O2CCH=CHCO22-', 'C4H2O4', -2],
+      ['Fe(C2O4)33-', 'C6FeO12', -3], ['Fe(ox)33-', 'C6FeO12', -3], ['Pt(ox)22-', 'C4O8Pt', -2], ['Ce(NO3)62-', 'CeN6O18', -2], ['Co(NO3)42-', 'CoN4O12', -2],
+      ['Co(CO3)33-', 'C3CoO9', -3], ['Ag(S2O3)23-', 'AgO6S4', -3], ['Cu(NO3)2', 'CuN2O6', 0], ['Fe2(SO4)3', 'Fe2O12S3', 0], ['B(ox)2-', 'C4BO8', -1],
+      ['Pt(NH3)4Cl22+', 'Cl2H12N4Pt', 2], ['Cp2TiCl22+', 'C10H10Cl2Ti', 2], ['Co(NH3)4Cl2+', 'Cl2CoH12N4', 1], ['PCl4+', 'Cl4P', 1], ['SCl3+', 'Cl3S', 1]] as const) {
+      expect([label, ...read(label)]).toEqual([label, formula, charge, []]);
+    }
+  });
+
+  it('is said to be unread where its atoms would need hydrogens it doesn\'t write', () => {
+    for (const label of ['N2O22-', 'C2O42-', 'P2O74-', 'S2O82-']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
+    // on a structure too: a carboxylate has one charge
+    const doc = new Doc();
+    const x = doc.edit('Draw', () => { const c = doc.addAtom(0, 0), l = doc.addAtom(20, 0, 6, { label: 'CO22-' }); doc.addBond(c.id, l.id, 1); return l; });
+    expect(atomWarnings(doc, x).length).toBeGreaterThan(0);
+  });
+
   it('puts the charge on an atom that can have it: no halogen or oxygen has 2−', () => {
-    for (const label of ['SiF62-', 'BeF42-', 'SiO44-', 'SiO32-', 'SeO42-']) {
+    for (const label of ['SiF62-', 'BeF42-', 'SiO44-', 'SiO32-', 'SeO42-', 'Pt(NH3)4Cl22+']) {
       // no source needed: fluorine and oxygen in one bond, of 7 and 6 electrons, take at most one more
-      for (const a of labelGraph(label)!.atoms) if (a.z === 8 || a.z === 9) expect([label, a.charge >= -1]).toEqual([label, true]);
+      for (const a of labelGraph(label)!.atoms) if (a.z === 8 || a.z === 9 || a.z === 17) expect([label, a.charge >= -1 && a.charge <= 0]).toEqual([label, true]);
     }
   });
 
@@ -100,6 +119,15 @@ describe('digits before a sign that count atoms', () => {
       expect([label, last.count, last.charge]).toEqual([label, count, charge]);
     }
     expect(tokenize('Fe3+')).toMatchObject([{ text: 'Fe', count: 1, charge: '3+' }]);
+  });
+
+  it('stay the links of a chain, after a group whose letters start like a metal\'s too', () => {
+    // no source needed: Ac, Pr, Np and Fmoc are acetyl, propyl, naphthyl and fluorenylmethoxycarbonyl here, and 22 links are 22
+    for (const label of ['AcO(CH2CH2O)22+', 'AcO(CH2CH2S)22-', 'PrO(CH2CH2O)22+', 'iPrO(CH2CH2O)22+', 'NpO(CH2CH2O)22+', 'FmocO(CH2CH2O)22+', 'P(CH2CH2O)22+', 'B(CH2)22-', 'Zn(CH2)22+']) {
+      expect([label, tokenize(label).at(-1)!.count, splitCharge(label)?.charge ?? 1]).toEqual([label, 22, label.endsWith('+') ? 1 : -1]);
+    }
+    // 22 C2H4O (44.053) and an acetate's C2H3O2 with two H: C46H93O24, by hand
+    expect(read('AcO(CH2CH2O)22+').slice(0, 2)).toEqual(['C46H93O24', 1]);
   });
 
   it('stay the fluorines of the BArF anion', () => {

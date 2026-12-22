@@ -5,7 +5,7 @@
 // only changes how text someone selected looks, so it also raises a digit this leaves in the count
 // (ReH92−, Sn94−), whose structure can't be read either way.
 
-import { elementNumber, isMetal } from './elements';
+import { GROUP_LIKE, elementNumber, isMetal } from './elements';
 
 /**
  * Where the charge starts in a formula that ends in digits and one sign ("SO42-": 3), when its last
@@ -28,9 +28,12 @@ export function chargeDigitAt(formula: string): number | undefined {
   if (last === head) return loneIon(z, count, charge, formula.endsWith('+')) ? at : undefined;
   // (an aryl group, not argon: BArF24−, an anion of 24 fluorines)
   if (symbols.includes('Ar')) return undefined;
-  const metal = elements.some((e) => e !== undefined && isMetal(e));
+  // (a metal's symbol, not the start of a group's name: the Ac of AcO, the Pr of iPr, the Fm of Fmoc, the P with
+  // a tBu of PtBu, the N with an iPr of NiPr, as startsAsGroup has them)
+  const metal = (head.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
   // a count of ligands: Fe(CN)63−, Co(NH3)63+, PtMe62−; without a metal only round a central atom
-  // that isn't an organic one (Si(OH)62−), as (CH2)22 is a chain
+  // that isn't an organic one (Si(OH)62−), and never of a chain's links, (CH2)22 or (CH2CH2O)22
+  if (z === undefined && /\(CH2(?!=)[^()]*\)$/.test(head)) return undefined;
   if (z === undefined) return metal || /^(?:B|Si|P|Ge|As|Se|Te|I)\(/.test(head) ? at : undefined;
   // hydrogens and carbons can be many, and so can any atoms of an organic formula: there only a
   // number that no such compound has is split (C2O42−, C4H4O62−, not C10H22+ or C30H52O26−)

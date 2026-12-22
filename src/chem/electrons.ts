@@ -686,6 +686,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }
+      if (parts?.ligands.includes('S2O3')) notes.get(m)!.push('Thiosulfate is counted as bonded by an S and an O. One bonded by its S alone gives two electrons fewer: set its type by hand.');
     }
     const g = groupNumber(z);
     if (g !== null) groups.set(m, g);
