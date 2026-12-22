@@ -211,10 +211,12 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     hits.push({ at, end: normal ? end + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
-  // at normal pressure first, then one with no pressure given, then the one at the highest pressure
+  // at normal pressure first, then one with no pressure given, then the one at the pressure nearest it
+  // (as the Analysis panel's readBoilingPoint takes it: 380 mmHg before 10 atm)
+  const off = (x: Hit) => (x.mmHg ? Math.abs(Math.log(x.mmHg / 760)) : Infinity);
   let h = boiling
     ? hits.find((x) => x.mmHg !== null && nearNormal(x.mmHg)) ?? hits.find((x) => x.mmHg === null && !x.unread)
-      ?? hits.reduce((x, y) => ((y.mmHg ?? 0) > (x.mmHg ?? 0) ? y : x))
+      ?? hits.reduce((x, y) => (off(y) < off(x) ? y : x))
     : kind === 'flash' ? hits.find((x) => x.closed) ?? hits[0] : hits[0];
   if (h.unread) return { value: null, note: noteText(t) };
   // the qualifier goes with the reading, even when the source's own °C is taken below

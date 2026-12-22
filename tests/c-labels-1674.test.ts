@@ -12,6 +12,8 @@ import { toMolfile } from '../src/chem/molfile';
 import { hammettSites } from '../src/chem/hammett-match';
 import { readSpecies } from '../src/chem/species';
 import { saltWarning, unbalancedIons } from '../src/chem/counterion';
+import { readBoilingPoint } from '../src/chem/boiling-point';
+import { tempCell } from '../src/kb/compounds';
 import { attachRefs, refAtoms, refLabel } from '../src/sheet/hammett-refs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -119,5 +121,17 @@ describe('a label typed over a mass number an older version left on a hydrogen',
     expect(typed('SnH3', 'H3SnCH2')).toBe(119);
     expect(typed('CH3', 'H3SnCH2')).toBe(0);
     expect(typed('Me2N', 'H2N', 15)).toBe(15);
+  });
+});
+
+describe('a boiling point given at pressures below and above 1 atm', () => {
+  it('is worked out from the one nearest 1 atm in Physical Constants, as in the Analysis panel', () => {
+    // (no source needed: made-up readings; what is checked is which of them is used)
+    const near = '100 °C at 380 mm Hg', far = '190 °C at 7600 mm Hg';
+    for (const text of [`${near}; ${far}`, `${far}; ${near}`]) {
+      expect(tempCell(text, 'bp')!.value, text).toBe(tempCell(near, 'bp')!.value);
+      expect(tempCell(text, 'bp')!.value, text).toBe(Math.round(readBoilingPoint([text])!.c));
+    }
+    expect(tempCell('60 °C at 10 mm Hg; 80 °C at 30 mm Hg', 'bp')!.value).toBe(tempCell('80 °C at 30 mm Hg', 'bp')!.value);
   });
 });
