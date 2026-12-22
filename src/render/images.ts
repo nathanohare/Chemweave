@@ -4,7 +4,7 @@
 // Office) are kept as they are, and shown through an SVG copy so they stay sharp.
 
 import { emfToSvg, emfSize } from './emf-read';
-import { startsAsSvg } from '../io/cdxml-sniff';
+import { startsAsSvg, svgStartTag } from '../io/cdxml-sniff';
 import { dibAsBmp, rasterSize, shownJpegSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
@@ -398,7 +398,8 @@ const PX_PER: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 
  * percentages, which need a page to mean anything).
  */
 export function svgSize(t: string): { w: number; h: number } | null {
-  const tag = /<svg\b[^>]*>/i.exec(t)?.[0] ?? t;
+  const root = svgStartTag(t);
+  const tag = root ? t.slice(root.start, root.end) : t;
   const length = (m: RegExpExecArray | null): number | null => {
     if (!m) return null;
     const k = PX_PER[m[2].toLowerCase()];

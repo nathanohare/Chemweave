@@ -111,8 +111,15 @@ export function readTyped(input: string): Typed {
   return { value: input };
 }
 
-/** Whether a number format shows a percentage (its %, not one in quotes). */
-const isPercent = (numFmt: string | undefined): boolean => !!numFmt && /%/.test(numFmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
+/**
+ * Whether a number format shows numbers as percentages: a % that is not in quotes, a space as wide as one
+ * (_%) or a fill (*%), in the parts for positive and for negative numbers.
+ */
+export function isPercent(numFmt: string | undefined): boolean {
+  if (!numFmt?.includes('%')) return false;
+  const parts = numFmt.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, '').split(';').slice(0, 2);
+  return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || !/[0#?]/.test(parts[1]));
+}
 
 /** What a number in a cell formatted as a percentage is edited as, as in Excel's formula bar: 0.95 is 95%. Null for any other cell. */
 export function percentToEdit(input: string, numFmt: string | undefined): string | null {

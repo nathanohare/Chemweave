@@ -10,6 +10,8 @@ import { expandParas, newAnim, readTiming, timingXml, type Anim } from '../src/d
 import { Workbook } from '../src/sheet/workbook';
 import { readOds } from '../src/io/ods';
 import { placed } from '../src/render/emf';
+import { svgSize } from '../src/render/images';
+import { replaceCell } from '../src/sheet/data-tools';
 import { drawingInSvg, svgWithDrawing } from '../src/io/picture-drawing';
 
 describe('Presentation ▸ Undo of a setting made on several slides', () => {
@@ -19,6 +21,11 @@ describe('Presentation ▸ Undo of a setting made on several slides', () => {
     ['Rehearse Timings', (d) => d.setTimings(new Map([[1, 2], [2, 3]]))],
     ['Format Background', (d) => d.setBackground({ kind: 'solid', color: '#ff0000' } as never, [1, 2])],
   ];
+  steps.push(
+    ['timings recorded with narration, one step', (d) => { const n = d.historyLength; d.setTimings(new Map([[1, 2], [2, 3]])); d.setHidden(true, [1, 2]); d.joinSince(n, 'Record Slide Show Timings'); }],
+    ['Accept All', (d) => d.group('Accept All Changes', () => { d.setTimings(new Map([[1, 2], [2, 3]])); d.setHidden(true, [1, 2]); })],
+    ['References on Slide', (d) => d.setSlideRefs([1, 2], ['x'])],
+  );
   const deck = () => { const d = Deck.blank(new Doc()); for (let i = 0; i < 3; i++) d.addSlide('blank'); return d; };
   it('goes to one of them from another slide, and stays on one of them that shows', () => {
     for (const [name, run] of steps) {
@@ -58,7 +65,43 @@ describe('PowerPoint ▸ Reverse Order of a text animation', () => {
   });
 });
 
+describe('PowerPoint ▸ two text animations of one box, one of them in Reverse Order', () => {
+  it('does not make the other one reversed', () => {
+    const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+    const target = { kind: 'caption', id: 1 } as const, of = () => [{ at: [0], text: true }];
+    const anims: Anim[] = [{ ...newAnim(target, 'fade'), byPara: true, lastFirst: true }, { ...newAnim(target, 'wipe'), byPara: true }];
+    const xml = timingXml(expandParas(anims, () => ['One'], (_id, k) => k), () => [5], [], () => undefined, of);
+    const sld = new DOMParser().parseFromString(`<p:sld xmlns:p="${P}">${xml}</p:sld>`, 'application/xml').documentElement;
+    const back = readTiming(sld, () => target, () => undefined, of);
+    expect(back.map((a) => [a.effect, a.byPara, a.lastFirst])).toEqual([['fade', true, undefined], ['wipe', true, undefined]]);
+  });
+});
+
 describe('Spreadsheet ▸ the formula bar in a percent cell', () => {
+  const cell = (input: string, numFmt: string) => {
+    const wb = new Workbook(['S']), s = wb.sheet;
+    wb.edit('Fill', () => { s.setInput(0, 0, input); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { numFmt }); });
+    return { wb, s };
+  };
+  it('leaves a number alone whose format has a % that shows no percentage', () => {
+    // (_% is a space as wide as a %, *% fills with it; a % for negative numbers or text only)
+    for (const f of ['0_%', '#,##0_%;(#,##0_%)', '0*%', '0;0%', '0.00;-0.00%', '0%;0', '0;-0;0;@"%"']) expect(cell('5', f).s.editInput(0, 0), f).toBe('5');
+    for (const f of ['0%', '0.0%;-0.0%', '0%;[Red]-0%;"none"', '0%;', '_(0%_);(0%)']) expect(cell('5', f).s.editInput(0, 0), f).toBe('500%');
+  });
+  it('keeps a percentage a percentage in Replace', () => {
+    const replaced = (input: string, text: string, by: string, f = '0%') => {
+      const { wb, s } = cell(input, f);
+      wb.edit('Replace', () => replaceCell(s, 0, 0, { text }, by));
+      return s.value(0, 0);
+    };
+    expect(replaced('0.95', '95%', '90')).toBe(0.9);
+    expect(replaced('0.95', '%', '')).toBe(0.95);
+    expect(replaced('95%', '%', '')).toBe(0.95);
+    expect(replaced('0.005', '%', '')).toBe(0.005);
+    expect(replaced('0.95', '95%', '90%')).toBe(0.9);
+    expect(replaced('0.95', '95%', 'none')).toBe('none');
+    expect(replaced('95', '95', '90', '0')).toBe(90);
+  });
   it('shows the percentage, and the value stays when it is typed again', () => {
     const wb = new Workbook(['S']), s = wb.sheet;
     const put = (r: number, input: string, numFmt: string | undefined) => { s.setInput(r, 0, input); s.patchStyle({ r1: r, c1: 0, r2: r, c2: 0 }, { numFmt }); };
@@ -74,13 +117,13 @@ describe('OpenDocument ▸ a formula that reads another file', () => {
   it('names the file and its sheet', () => {
     const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2"';
     const cell = (f: string) => `<table:table-row><table:table-cell table:formula="of:=${f}" office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell></table:table-row>`;
-    const rows = ["['file:///data/runs.ods'#$Sheet1.A1]", "SUM(['file:///data/a b.ods'#$'My runs'.$B$2:.B4])", '[$Sheet1.C1]'].map(cell).join('');
+    const rows = ["SUM(['file:///data/runs.ods'#$Sheet1.A1:$Sheet1.B2])", "SUM(['file:///data/runs.ods'#$Sheet1.A1:'file:///data/runs.ods'#$Sheet3.B2])", "['file:///data/runs.ods'#$Sheet1.A1]", "SUM(['file:///data/a b.ods'#$'My runs'.$B$2:.B4])", '[$Sheet1.C1]'].map(cell).join('');
     const bytes = zipSync({
       mimetype: strToU8('application/vnd.oasis.opendocument.spreadsheet'),
       'content.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:body><office:spreadsheet><table:table table:name="Sheet1">${rows}</table:table></office:spreadsheet></office:body></office:document-content>`),
     });
     const s = readOds(bytes).book.sheets[0];
-    expect([0, 1, 2].map((r) => s.cell(r, 0)?.input)).toEqual(["='file:///data/[runs.ods]Sheet1'!A1", "=SUM('file:///data/[a b.ods]My runs'!$B$2:B4)", '=Sheet1!C1']);
+    expect([0, 1, 2, 3, 4].map((r) => s.cell(r, 0)?.input)).toEqual(["=SUM('file:///data/[runs.ods]Sheet1'!A1:B2)", "=SUM('file:///data/[runs.ods]Sheet1:Sheet3'!A1:B2)", "='file:///data/[runs.ods]Sheet1'!A1", "=SUM('file:///data/[a b.ods]My runs'!$B$2:B4)", '=Sheet1!C1']);
   });
 });
 
@@ -96,18 +139,31 @@ describe('EMF ▸ a photo made much smaller', () => {
     expect(Math.max(...reds) - Math.min(...reds)).toBeLessThan(8);
     expect(Math.abs(reds[0] - 127.5)).toBeLessThan(8);
   });
+  it('keeps the see-through part, the colors and the last, narrower pixels', () => {
+    // (left half red, right half see-through; 1601 wide, so the last block of pixels is not whole)
+    const w = 1601, h = 33, rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) rgba.set(i % w < 800 ? [200, 10, 20, 255] : [0, 255, 0, 0], i * 4);
+    const { w: W, h: H, rgba: px } = placed({ kind: 'image', x: 0, y: 0, w: 48.03, h: 0.99, src: '' } as never, { w, h, rgba } as never)!.pixels;
+    expect([W, H]).toEqual([200, 4]);
+    for (let y = 0; y < H; y++) {
+      expect([...px.subarray((y * W + 5) * 4, (y * W + 5) * 4 + 4)]).toEqual([200, 10, 20, 255]);
+      expect(px[(y * W + 150) * 4 + 3]).toBe(0);
+      expect(px[(y * W + W - 1) * 4 + 3]).toBe(0);
+    }
+  });
 });
 
 describe('SVG ▸ a "<svg" written in a comment before the picture', () => {
   it('is not taken for the picture: the drawing is saved in the picture itself', () => {
     const cdxml = '<CDXML><page/></CDXML>', body = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect/></svg>';
-    for (const before of ['', '<!-- made from <svg width="2"> --> ', '<!-- <svg> --><!-- <svg/> -->']) {
+    for (const before of ['', '<!-- made from <svg width="2"> --> ', '<!-- <svg> --><!-- <svg/> -->', '<?note <!-- <svg> ?>', '<!DOCTYPE svg [<!ENTITY c "<!--"><!ENTITY d "<svg>">]>']) {
       const out = svgWithDrawing(before + body, cdxml);
       expect(out.startsWith(before)).toBe(true);
       const root = new DOMParser().parseFromString(out, 'image/svg+xml').documentElement;
       expect(root.getElementsByTagName('metadata').length, before).toBe(1);
       expect(drawingInSvg(out)).toBe(cdxml);
     }
+    expect(svgSize('<!-- made from <svg width="2" height="3"> --><svg width="100" height="50"/>')).toEqual({ w: 100, h: 50 });
     // (a comment with no end holds no picture after it)
     expect(svgWithDrawing('<!-- ' + body, cdxml)).toBe('<!-- ' + body);
   });

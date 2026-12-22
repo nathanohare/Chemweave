@@ -125,16 +125,23 @@ function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefin
   if (check && bare.includes('#')) check.external = true;
   const parts = splitRef(ref);
   const sheets: string[] = [];
+  // (the sheet's own name when the first part names another file: a second part, with or without the file, is in it too)
+  let inFile: string | null = null;
   const cells = parts.map((p) => {
     const dot = lastDot(p);
     const s = dot > 0 ? p.slice(0, dot).replace(/^\$/, '') : '';
     // (another file's sheet: 'file:///data/runs.ods'#$Sheet1, as Excel names one: file:///data/[runs.ods]Sheet1)
-    const file = /^'((?:[^']|'')*)'#\$?(.+)$/.exec(s);
-    if (file) {
+    const file = /^'((?:[^']|'')*)'#\$?([^$].*)$/.exec(s);
+    const plain = (n: string) => (n.startsWith("'") ? n.slice(1, -1).replace(/''/g, "'") : n);
+    if (inFile !== null) {
+      const name = plain(file ? file[2] : s);
+      if (name && name !== inFile) sheets.push(name);
+    } else if (file) {
       const path = file[1].replace(/''/g, "'"), at = path.lastIndexOf('/') + 1;
-      sheets.push(`${path.slice(0, at)}[${path.slice(at)}]${file[2].startsWith("'") ? file[2].slice(1, -1).replace(/''/g, "'") : file[2]}`);
+      inFile = plain(file[2]);
+      sheets.push(`${path.slice(0, at)}[${path.slice(at)}]${inFile}`);
     } else if (s) {
-      const name = s.startsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : s;
+      const name = plain(s);
       // (a sheet this program had to rename keeps its references, under the name it was given)
       sheets.push(renamed?.get(name) ?? name);
     }

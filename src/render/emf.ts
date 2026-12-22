@@ -354,10 +354,35 @@ export async function itemsToEmfWithPictures(items: Item[], box: EmfBox, pixels:
 
 /** Pictures in an EMF are made no sharper than this where they are drawn (print quality). */
 export const PICTURE_DPI = 300;
-/** At most this many samples of a picture are averaged for the one made for the EMF (3 × 3 for each of its pixels at least). */
-const MOST_SAMPLES = 64e6;
 /** At most this many pixels in one picture made for the EMF. */
 const MOST_PIXELS = 16e6;
+
+/** A picture made a whole number of times smaller: each pixel the average of the f × f of the picture's own it stands for. */
+function reduced(px: EmfPixels, f: number): EmfPixels {
+  const w = Math.ceil(px.w / f), h = Math.ceil(px.h / f), from = px.rgba, rgba = new Uint8Array(w * h * 4);
+  const sums = new Float64Array(w * 4);
+  for (let y = 0; y < h; y++) {
+    sums.fill(0);
+    const y1 = Math.min(px.h, (y + 1) * f);
+    for (let sy = y * f; sy < y1; sy++) {
+      let i = sy * px.w * 4;
+      for (let x = 0; x < w; x++) {
+        const o = x * 4;
+        for (const end = (sy * px.w + Math.min(px.w, (x + 1) * f)) * 4; i < end; i += 4) {
+          const al = from[i + 3];
+          sums[o] += from[i] * al; sums[o + 1] += from[i + 1] * al; sums[o + 2] += from[i + 2] * al; sums[o + 3] += al;
+        }
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      const o = x * 4, A = sums[o + 3], to = (y * w + x) * 4;
+      if (!A) continue;
+      rgba[to] = Math.round(sums[o] / A); rgba[to + 1] = Math.round(sums[o + 1] / A); rgba[to + 2] = Math.round(sums[o + 2] / A);
+      rgba[to + 3] = Math.round(A / ((y1 - y * f) * (Math.min(px.w, (x + 1) * f) - x * f)));
+    }
+  }
+  return { ...px, w, h, rgba };
+}
 
 /**
  * The pixels to draw for a picture, and where (in points): as they are when the picture shows
@@ -379,10 +404,10 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
   const W = Math.max(1, Math.round(bw * k)), H = Math.max(1, Math.round(bh * k));
   const rgba = new Uint8Array(W * H * 4);
   const r = Math.min(it.radius ?? 0, it.w / 2, it.h / 2);
-  // made smaller: each pixel the average of the picture's own pixels it covers, one sample for each (a fine pattern
-  // would show stripes that aren't in it from fewer), as far as the whole takes no more samples than MOST_SAMPLES
-  const most = Math.max(3, Math.floor(Math.sqrt(MOST_SAMPLES / (W * H))));
-  const ss = Math.max(1, Math.min(most, Math.ceil(own / k - 1e-9)));
+  // made smaller: each pixel the average of up to 3 × 3 samples, of the picture made a whole number of times
+  // smaller first when it is over 3 times finer (samples alone would miss most of it, and show stripes from a fine pattern)
+  const f = own / k > 3 + 1e-9 ? Math.floor(own / k + 1e-9) : 1, src = f > 1 ? reduced(px, f) : px;
+  const ss = Math.max(1, Math.min(3, Math.ceil(own / k - 1e-9)));
   const n = ss * ss;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
@@ -405,8 +430,8 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
           const fx = c.l + (u / it.w) * fw, fy = c.t + (v / it.h) * fh;
           if (fx < 0 || fy < 0 || fx > 1 || fy > 1) continue;
           const sx = Math.min(px.w - 1, Math.floor(fx * px.w)), sy = Math.min(px.h - 1, Math.floor(fy * px.h));
-          const from = (sy * px.w + sx) * 4, al = px.rgba[from + 3];
-          R += px.rgba[from] * al; G += px.rgba[from + 1] * al; B += px.rgba[from + 2] * al; A += al;
+          const from = (Math.floor(sy / f) * src.w + Math.floor(sx / f)) * 4, al = src.rgba[from + 3];
+          R += src.rgba[from] * al; G += src.rgba[from + 1] * al; B += src.rgba[from + 2] * al; A += al;
         }
       }
       if (!A) continue;

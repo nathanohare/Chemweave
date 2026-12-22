@@ -391,7 +391,7 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
     }
     if (a.lastFirst) full.reverse();
     // (written to a file, each says it came from Reverse Order: the order can't, with one paragraph)
-    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: lineOf && a.lastFirst, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
+    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: lineOf && a.lastFirst ? true : undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
   });
 }
 
@@ -1032,8 +1032,9 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
   }).join('');
   const spids = [...new Set(live.flatMap((a) => spidsOf(a)))].filter((s) => !partly.has(s));
   const byPara = new Set(live.filter((a) => a.target.para !== undefined).flatMap((a) => spidsOf(a)));
-  // (Reverse Order: ECMA-376 Part 1, 19.5.13 bldP, rev)
-  const reversed = new Set(live.filter((a) => a.target.para !== undefined && a.lastFirst).flatMap((a) => spidsOf(a)));
+  // (Reverse Order: ECMA-376 Part 1, 19.5.13 bldP, rev. It is said once for the text box, so only when each of its animations has it)
+  const reversed = new Set(byPara);
+  for (const a of live) if (a.target.para !== undefined && !a.lastFirst) for (const s of spidsOf(a)) reversed.delete(s);
   const xml = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>` +
     `${mainSeq}${triggered}${clicked}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst>${spids.length ? `<p:bldLst>${spids.map((s) => `<p:bldP spid="${s}" grpId="0"${byPara.has(s) ? ' build="p"' : ''}${reversed.has(s) ? ' rev="1"' : ''}/>`).join('')}</p:bldLst>` : ''}</p:timing>`;
   // number the timing nodes in the order they are written, as PowerPoint does

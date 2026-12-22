@@ -57,3 +57,30 @@ export function startsAsSvg(text: string): boolean {
   const at = xmlRootAt(text);
   return at >= 0 && /^<(?:[A-Za-z_][\w.-]*:)?svg[\s>/]/i.test(text.slice(at, at + 80));
 }
+
+/** How many "<svg" with no end are passed over in looking for the root's start tag. */
+const MOST_STARTS = 16;
+
+/**
+ * Where an SVG's root start tag starts and ends (past its ">"), any ">" inside quoted attribute values
+ * skipped, and a "<svg" written before the root (in a comment, a DOCTYPE or a processing instruction)
+ * not taken for it; null when there is none.
+ */
+export function svgStartTag(svg: string): { start: number; end: number } | null {
+  const root = xmlRootAt(svg);
+  if (root < 0) return null;
+  const start = /<svg\b/g;
+  start.lastIndex = root;
+  for (let n = 0; n < MOST_STARTS; n++) {
+    const m = start.exec(svg);
+    if (!m) return null;
+    for (let i = start.lastIndex; i < svg.length; i++) {
+      const c = svg[i];
+      if (c === '>') return { start: m.index, end: i + 1 };
+      if (c !== '"' && c !== "'") continue;
+      i = svg.indexOf(c, i + 1);
+      if (i < 0) break;
+    }
+  }
+  return null;
+}

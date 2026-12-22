@@ -3362,7 +3362,9 @@ export class SheetView {
         if (allSelected) {
           // the same typing in every selected cell, in every block (formulas move with each cell)
           // (a date left as it was goes in whole, with the part of a second its text leaves out)
-          const raw = changed ? text : s.effectiveInput(e.r, e.c) ?? '', fmt = raw !== text ? s.styleAt(e.r, e.c)?.numFmt : undefined;
+          // (and a percentage as the box shows it: the 1.5 a percent cell holds would be 1.5% in another)
+          const held = changed ? text : s.effectiveInput(e.r, e.c) ?? '';
+          const raw = text.endsWith('%') ? text : held, fmt = held !== text ? s.styleAt(e.r, e.c)?.numFmt : undefined;
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           // (records the filter hides are left as they are, as in Excel)
           const out = s.filteredOut();

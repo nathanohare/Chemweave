@@ -1883,6 +1883,7 @@ export class Deck {
       undo: () => { for (let k = steps.length - 1; k >= 0; k--) steps[k].undo(); },
       redo: () => { for (const e of steps) e.redo(); },
       slide: steps[steps.length - 1].slide,
+      slides: steps[steps.length - 1].slides,
     });
     this.edits -= made.length - 1;
   }
@@ -1902,11 +1903,14 @@ export class Deck {
     if (deck.length !== parts.length) return;
     this.undoList.length = length;
     const slides = new Set(deck.map((e) => e.slide));
+    // (the slides they changed, when each says which: Undo goes to one of them)
+    const several = deck.every((e) => e.slide || e.slides) ? [...new Set(deck.flatMap((e) => e.slides ?? [e.slide!]))] : undefined;
     this.undoList.push({
       kind: 'deck', label,
       undo: () => { for (const e of [...deck].reverse()) e.undo(); },
       redo: () => { for (const e of deck) e.redo(); },
       slide: slides.size === 1 ? deck[0].slide : undefined,
+      slides: slides.size === 1 && deck[0].slide ? undefined : several,
     });
   }
 
@@ -3197,7 +3201,7 @@ export class Deck {
       this.onSwitch();
     };
     put(master, after);
-    this.record(picked ? 'Header and Footer' : 'Header and Footer on Every Slide', () => put(beforeMaster, before), () => put(master, after));
+    this.record(picked ? 'Header and Footer' : 'Header and Footer on Every Slide', () => put(beforeMaster, before), () => put(master, after), undefined, picked?.size ? [...picked] : undefined);
   }
 
   /** Change the deck's own settings (Set Up Show, custom shows). One undo step. */
@@ -3370,7 +3374,7 @@ export class Deck {
       this.onSwitch();
     };
     put(after, afterRefs);
-    this.record(label, () => put(before, beforeRefs), () => put(after, afterRefs), picked.size === 1 && !deckLook ? [...picked][0] : undefined);
+    this.record(label, () => put(before, beforeRefs), () => put(after, afterRefs), picked.size === 1 && !deckLook ? [...picked][0] : undefined, picked.size > 1 && !deckLook ? [...picked] : undefined);
   }
 
   /**

@@ -671,10 +671,10 @@ export class Sheet {
    */
   editInput(row: number, col: number): string | undefined {
     const input = this.effectiveInput(row, col);
-    const percent = input ? percentToEdit(input, this.styleAt(row, col)?.numFmt) : null;
-    if (percent !== null) return percent;
-    if (!input || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim())) return input;
-    return dateToEdit(Number(input), this.styleAt(row, col)?.numFmt) ?? input;
+    if (!input) return input;
+    const fmt = this.styleAt(row, col)?.numFmt;
+    const date = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim()) ? dateToEdit(Number(input), fmt) : null;
+    return date ?? percentToEdit(input, fmt) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */
