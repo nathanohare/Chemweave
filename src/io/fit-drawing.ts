@@ -1,10 +1,11 @@
 // Resizing a drawing read from elsewhere (the clipboard, a ChemDraw object in a PowerPoint file)
 // for the document it goes into.
 
-import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
+import { Doc, type Bond, type Contents, type ParaStyle, type Pin, type TableData, type TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
+import { scaleShapeData } from '../deck/deck';
 
 /** The usual bond length in a drawing (the median), or null when it has no bonds of any length. */
 export function typicalBondLength(doc: Doc): number | null {
@@ -25,6 +26,12 @@ export function typicalBondLength(doc: Doc): number | null {
  * arrowheads grow or shrink with it. Changes `src`, a drawing just read from the clipboard.
  */
 export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
+  const L = typicalBondLength(src);
+  fitBy(src, to, bondLength && L ? bondLength / L : 1);
+}
+
+/** fitPasted, resized `k` times. */
+function fitBy(src: Doc, to: DocStyle, k: number): void {
   const from = src.style;
   // labels keep their own look (ChemDraw's bold labels stay bold in a drawing whose labels are
   // plain), and bonds their wedge, hash and margin widths where the drawing's own differ
@@ -48,8 +55,6 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
       if (Object.keys(mine).length) src.updateBond(b.id, mine);
     }
   });
-  const L = typicalBondLength(src);
-  const k = bondLength && L ? bondLength / L : 1;
   const ka = (k * from.labelSize) / to.labelSize, kb = (k * from.lineWidth) / to.lineWidth;
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
   if (near(k, 1) && near(ka, 1) && near(kb, 1) && near(from.captionSize, to.captionSize)) return;
@@ -102,6 +107,14 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
     if (own === undefined) delete out.size; else out.size = own;
     return out;
   };
+  // (the structures an energy diagram keeps, as they are on the page, so they are found there again)
+  const kept = (c: Contents): Contents => {
+    const t = new Doc();
+    t.restoreContents(c);
+    t.style = { ...from };
+    fitBy(t, to, k);
+    return t.contents();
+  };
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);
   src.bulk(() => {
     for (const a of [...src.atoms.values()]) {
@@ -148,6 +161,8 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
         ...(s.reflection ? { reflection: { ...s.reflection, dist: s.reflection.dist * k, blur: len(s.reflection.blur) } } : {}),
         // a frame's room round what it holds
         ...(s.frame ? { frame: { ...s.frame, padX: s.frame.padX * k, padY: s.frame.padY * k } } : {}),
+        // what it keeps of its drawing: a diagram's, plate's or chart's plot and margins
+        ...scaleShapeData(s, k, kept),
         ...(s.table ? { table: scaleTable(s.table) } : {}),
       });
     }

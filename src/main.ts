@@ -1656,6 +1656,8 @@ async function cut(): Promise<void> {
   // that wasn't copied; coordinators #796, from #350; editor.cutTargets)
   // (the selection as it is now: a Shift+click while the copy is made changes editor.sel in place)
   const now = editor.sel, picked = { atoms: new Set(now.atoms), bonds: new Set(now.bonds), captions: new Set(now.captions), arrows: new Set(now.arrows), shapes: new Set(now.shapes) };
+  // (species Lock Structures holds stay, so nothing is copied as cut)
+  if (editor.speciesHeld()) { editor.onSmartLocked(); return; }
   const { took: s, smart } = editor.cutTargets();
   // (Smart Scheme species none of which can go: Delete says why)
   if (smart && !s.atoms.size && !s.captions.size && !s.shapes.size && !s.arrows.size) { editor.deleteSelection(); return; }
@@ -1688,7 +1690,7 @@ async function cut(): Promise<void> {
     // (only when Remove Species now takes nothing that wasn't copied: the scheme can change while the copy is made)
     const again = editor.cutTargets();
     const within = (['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const).every((k) => [...again.took[k]].every((id) => took[k].has(id)));
-    if (!again.smart || !within) { flash(CUT_KEPT_TEXT.changed, 6000); return; }
+    if (!again.smart || !within || editor.speciesHeld()) { flash(CUT_KEPT_TEXT.changed, 6000); return; }
     // (with why a species stayed, said after what was cut rather than replaced by it)
     const why = editor.cutSpecies();
     flash(msg.replace(/^Copied/, 'Cut') + kept + (why ? ` ${why}` : ''), why ? 6000 : undefined);
@@ -1829,6 +1831,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 /** A structure pasted into a Smart Scheme's dashed species box: a drawing, a SMILES string or a molfile. */
 /** 'filled' when the box took the structure, 'cancelled' when the person cancelled it (or another tab came to the front), 'refused' when there was nothing it could take. */
 async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled' | 'cancelled' | 'refused'> {
+  // (the scheme would be laid out again round it: held by Lock Structures, with the reason; nothing is pasted elsewhere instead)
+  if (editor.boxHeld(holder)) { editor.onSmartLocked(); return 'cancelled'; }
   let drawing: Doc | null = null, leftOutNote = '';
   // (a ChemDraw copy's element lists are said, as a paste elsewhere on the page says them)
   if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { leftOutNote = pastedElementListNote(got.doc); fitPasted(got.doc, doc.style); drawing = got.doc; }
@@ -14357,6 +14361,7 @@ function lockedCommand(name: string): boolean {
   if (name === 'clean-up-cycle') { const id = editor.selectedSmart(); return id !== null && editor.smartHoldsStructures(id); }
   // (a reaction of text alone has none either; Clean Up and Orient turns every structure on the page, so it is always held)
   if (name === 'clean-up-reaction') return editor.reactionHoldsStructures();
+  if (name === 'arrange-scheme') return editor.arrangeHoldsStructures();
   if (name === 'clean-up-reaction-orient') return true;
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection();

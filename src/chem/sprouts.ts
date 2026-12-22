@@ -156,7 +156,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
         s = grow(id, 1, 'solid', 16);
         next = grow(s.id).id;
       } else {
-        doc.updateAtom(id, { z: 16, label: null, fileLabel: false, charge: 0 });
+        doc.updateAtom(id, { z: 16, label: null, fileLabel: false, charge: 0, isotope: a.z === 16 ? a.isotope : 0, attach: undefined, attachNum: undefined });
         if (deg === 1) next = grow(id).id;
       }
       const [d1, d2] = sproutPair(doc, s.id);

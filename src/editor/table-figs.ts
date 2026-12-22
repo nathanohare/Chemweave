@@ -5,10 +5,10 @@
 // finishes, so nothing but the room kept needs saving.
 
 import type { Doc, Entity, Shape, TableData } from '../model';
-import type { Rect, Vec } from '../geom';
-import { cellMovedTo, forgetShifts, partAt, spanOf, type TableLayout } from '../table';
+import { add, sub, type Rect, type Vec } from '../geom';
+import { cellMovedTo, forgetShifts, partAt, rowSpanOf, spanOf, type TableLayout } from '../table';
 import { selectionBox, type Measure, type Selection } from './arrange';
-import { followPins, hasPins } from '../chem/pins';
+import { followPins, hasPins, mapArrowPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
 import { structureMover } from '../chem/move-structure';
 
@@ -41,32 +41,68 @@ function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<n
   return out;
 }
 
+/** The structures sitting in a table's cells now (to move with it). */
+export function tableContents(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): number[] {
+  return [...tableCells(doc, s, layoutOf).values()].flatMap((f) => [...f]);
+}
+
 /** The structures in each of a table's cells now, as `r,c` → atoms. */
-export function tableCellStructures(doc: Doc, s: Shape, lay: TableLayout): Map<string, Set<number>> {
-  return s.table ? inCells(doc, s.table, lay, { x: s.x1, y: s.y1 }, doc.fragments(), () => true) : new Map();
+export function tableCells(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): Map<string, Set<number>> {
+  return s.kind === 'table' && s.table ? inCells(doc, s.table, layoutOf(s.table), { x: s.x1, y: s.y1 }, doc.fragments(), () => true) : new Map();
+}
+
+/** What else lies in a table's cells: text and arrows, each with its cell, and the middles of those cells. */
+export interface CellExtras { captions: Map<number, string>; arrows: Map<number, string>; mids: Map<string, Vec> }
+
+/** The text and arrows among these whose middles lie in a table's body cells, by cell, and the middle of each such cell. */
+export function cellExtras(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout, captions: Iterable<number>, arrows: Iterable<number>, m: Measure): CellExtras {
+  const out: CellExtras = { captions: new Map(), arrows: new Map(), mids: new Map() };
+  const t = s.table;
+  if (!t) return out;
+  const lay = layoutOf(t);
+  const put = (into: Map<number, string>, id: number, p: Vec) => {
+    const part = partAt(t, lay, { x: p.x - s.x1, y: p.y - s.y1 });
+    if (!part || typeof part === 'string') return;
+    const k = `${part.r},${part.c}`;
+    into.set(id, k);
+    out.mids.set(k, cellMiddle(s, t, lay, k));
+  };
+  for (const id of captions) { const c = doc.captions.get(id); if (c) put(out.captions, id, mid(m.captionBox(c))); }
+  for (const id of arrows) { const r = doc.arrows.get(id); if (r) put(out.arrows, id, { x: (r.tail.x + r.head.x) / 2, y: (r.tail.y + r.head.y) / 2 }); }
+  return out;
+}
+
+function cellMiddle(s: Shape, t: TableData, lay: TableLayout, k: string): Vec {
+  const [r, c] = k.split(',').map(Number);
+  return { x: s.x1 + (lay.xs[c] + lay.xs[c + spanOf(t, r, c)]) / 2, y: s.y1 + (lay.ys[r] + lay.ys[r + rowSpanOf(t, r, c)]) / 2 };
 }
 
 /**
- * Put structures back in the middles of the room their cells have, inside an edit: after the table and its
- * structures were sized, when its rows don't end where the page's scale puts them (its text keeps its size).
+ * Put structures (`cells`, as tableCells gave them) back in their cells of the table as it is now, scaled since, and the
+ * text and arrows beside them (`extras`; `at` is how a point was scaled, `was` where the atoms were before) as far as
+ * their cell's structures go. Call inside the edit.
  */
-export function seatStructures(doc: Doc, s: Shape, lay: TableLayout, held: ReadonlyMap<string, Set<number>>): void {
-  for (const fig of lay.figs) {
-    const f = held.get(`${fig.r},${fig.c}`);
-    if (!f) continue;
-    const now = atomsMiddle(doc, f), b = fig.box;
-    const dx = s.x1 + (b.x1 + b.x2) / 2 - now.x, dy = s.y1 + (b.y1 + b.y2) / 2 - now.y;
-    if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) structureMover(doc)(f, { x: dx, y: dy });
-  }
-}
-
-/** The structures sitting in a table's cells now (to move with it). */
-export function tableContents(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): number[] {
-  if (s.kind !== 'table' || !s.table) return [];
+export function putInCells(doc: Doc, s: Shape, cells: ReadonlyMap<string, Set<number>>, extras: CellExtras, was: ReadonlyMap<number, Vec>, at: (p: Vec) => Vec, m: Measure, layoutOf: (t: TableData) => TableLayout): void {
+  if (!s.table) return;
   const lay = layoutOf(s.table);
-  const out: number[] = [];
-  for (const f of inCells(doc, s.table, lay, { x: s.x1, y: s.y1 }, doc.fragments(), () => true).values()) out.push(...f);
-  return out;
+  const before = new Map<string, Entity | null>(), move = structureMover(doc);
+  for (const [k, f] of cells) {
+    for (const id of f) before.set('a' + id, { ...doc.atoms.get(id)! });
+    move(f, sub(cellMiddle(s, s.table, lay, k), atomsMiddle(doc, f)));
+  }
+  if (!extras.mids.size) return;
+  // (where each structure ends up in its cell, as it does when the change finishes: the text beside it goes there too)
+  if (cells.size) refitTableFigures(doc, before, m, layoutOf);
+  const now = doc.shapes.get(s.id)!, fin = layoutOf(now.table!);
+  const shift = (k: string): Vec => {
+    const id = [...(cells.get(k) ?? [])][0], a = id === undefined ? undefined : doc.atoms.get(id);
+    return a ? sub(a, at(was.get(id)!)) : sub(cellMiddle(now, now.table!, fin, k), at(extras.mids.get(k)!));
+  };
+  for (const [id, k] of extras.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, add(c, shift(k))); }
+  for (const [id, k] of extras.arrows) {
+    const r = doc.arrows.get(id)!, d = shift(k), go = (p: Vec) => add(p, d);
+    doc.updateArrow(id, { tail: go(r.tail), head: go(r.head), ...(r.pin ? { pin: mapArrowPins(r.pin, go) } : {}) });
+  }
 }
 
 /**

@@ -204,7 +204,7 @@ describe('Clean Up Cycle ▸ a cycle of text alone is cleaned up under Lock Stru
   });
   it('is not a locked command for a cycle of text alone, though structures are drawn elsewhere on the page', () => {
     const lockedCommand = (holds: boolean, selected: number | null = 7) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => selected, smartHoldsStructures: () => holds, reactionHoldsStructures: () => holds },
+      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => selected, smartHoldsStructures: () => holds, reactionHoldsStructures: () => holds, arrangeHoldsStructures: () => holds },
       doc: { atoms: { size: 6 } },
     });
     expect(lockedCommand(false)('clean-up-cycle')).toBe(false);
@@ -215,6 +215,25 @@ describe('Clean Up Cycle ▸ a cycle of text alone is cleaned up under Lock Stru
     expect(lockedCommand(false)('clean-up-reaction')).toBe(false);
     expect(lockedCommand(true)('clean-up-reaction')).toBe(true);
     expect(lockedCommand(false)('clean-up-reaction-orient')).toBe(true);
+    // (Arrange Scheme too: held where the scheme has a structure, with the reason, before its window opens)
+    expect(lockedCommand(false)('arrange-scheme')).toBe(false);
+    expect(lockedCommand(true)('arrange-scheme')).toBe(true);
+  });
+  it('copies and pastes nothing when Lock Structures holds the species cut or the box pasted into', async () => {
+    const said: string[] = [];
+    const cut = runnable<() => Promise<void>>(mainBody('async function cut('), 'cut', {
+      WHY: {}, flash: (m: string) => said.push(m), doc: {},
+      editor: { hasSelection: () => true, sel: {}, speciesHeld: () => true, onSmartLocked: () => said.push('locked'), cutTargets: () => { throw new Error('copied'); } },
+    });
+    await cut().catch(() => said.push('copied'));
+    expect(said).toEqual(['locked']);
+    const pasteInto = runnable<(id: number, got: unknown) => Promise<string>>(mainBody('async function pasteIntoSpeciesBox('), 'pasteIntoSpeciesBox', {
+      flash: (m: string) => said.push(m), isEmpty: () => true,
+      editor: { boxHeld: () => true, onSmartLocked: () => said.push('locked') },
+    });
+    // ('cancelled', so a picture's caller does not place the picture on the page instead)
+    expect(await pasteInto(3, { kind: 'none' })).toBe('cancelled');
+    expect(said).toEqual(['locked', 'locked']);
   });
   it('cleans up the conditions of an arrow with no structure beside it under the lock, and leaves a step with structures as it is', () => {
     const build = () => {
