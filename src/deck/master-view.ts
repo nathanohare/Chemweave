@@ -145,6 +145,19 @@ export function boxOf(c: Caption, base: TextBase | undefined, size: SlideSize): 
 const unmoved = (b: PlaceholderBox, was: PlaceholderBox | undefined): PlaceholderBox =>
   (was && ['x', 'y', 'w', 'h'].every((k) => Math.abs(b[k as 'x'] - was[k as 'x']) < 1e-6) ? { ...b, x: was.x, y: was.y, w: was.w, h: was.h } : b);
 
+/** Which of the layout's boxes each placeholder on its page was made from: the one it still stands in, or else the next of its kind (the page has them in the layout's order). */
+function pagedBoxes(caps: Caption[], boxes: PlaceholderBox[], base: Record<Placeholder, TextBase>, size: SlideSize): Map<Caption, PlaceholderBox> {
+  const out = new Map<Caption, PlaceholderBox>(), left = new Set(boxes);
+  const made = [...caps].sort((a, b) => a.id - b.id);
+  for (const still of [true, false]) for (const c of made) {
+    if (out.has(c)) continue;
+    const at = boxOf(c, base[c.ph!], size);
+    const b = [...left].find((x) => x.ph === c.ph && (!still || unmoved(at, x) !== at));
+    if (b) { out.set(c, b); left.delete(b); }
+  }
+  return out;
+}
+
 /** Everything on a page but its placeholders (none when there is nothing). */
 export function pageItems(d: Doc): Contents | undefined {
   const c = d.contents();
@@ -206,10 +219,11 @@ export function readLayoutPage(d: Doc, meta: LayoutDef, m: Master, wrote: Partia
   const mm = withLayout(m, meta);
   const base = textStyles(mm, meta.id, false);
   const caps = pagePlaceholders(d);
-  const seen: Partial<Record<Placeholder, number>> = {};
-  const boxes = caps.map((c) => {
-    const k = seen[c.ph!] = (seen[c.ph!] ?? 0) + 1;
-    const was = meta.boxes.filter((b) => b.ph === c.ph)[k - 1];
+  // (in the layout's own order, new ones last: slides' boxes are paired with them by it)
+  const from = pagedBoxes(caps, meta.boxes, base, size);
+  const order = (c: Caption) => { const k = meta.boxes.indexOf(from.get(c)!); return k < 0 ? meta.boxes.length : k; };
+  const boxes = [...caps].sort((a, b) => order(a) - order(b) || a.id - b.id).map((c) => {
+    const was = from.get(c);
     return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}) };
   });
   const fmt: NonNullable<LayoutDef['fmt']> = {};

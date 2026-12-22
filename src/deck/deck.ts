@@ -883,6 +883,19 @@ export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pi
   return { ...at, x: f.x + l, y: f.y + dy, wrap, inBox: { ...f.text, dy } };
 }
 
+/** A text box's own margins and alignment in its box, without where its text is. */
+const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
+
+/** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
+function frameFor(c: Caption, from: Frame, to: Frame): Frame {
+  const own = boxTextOf(c);
+  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text };
+}
+
+/** A placeholder put in a frame, as Doc.updateCaption takes it: only what isn't so already. */
+const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
+  Object.fromEntries(Object.entries(patch).filter(([key, v]) => !sameData(c[key as keyof Caption], v)));
+
 /** Is a placeholder where a layout's box puts it (within a point, as its place is read from a file)? */
 function inFrame(c: Caption, f: Frame, base: TextBase): boolean {
   if (c.rot) return false;
@@ -1185,8 +1198,10 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     const copies: Shape[] = [];
     for (const x of m.items.shapes) { const y = copyOf(own.values(), x); if (y) { own.delete(y.id); copies.push(y); } }
     const n = lists.reduce((k, c) => k + c.shapes.length, 0);
-    const down = Math.max(0, ...copies.map((x) => x.z ?? 0)) - (lowestZ(own.values()) - n - 1);
-    if (copies.length && down > 0) for (const x of copies) d.updateShape(x.id, { z: (x.z ?? 0) - down });
+    // (one brought in front of something of the slide's own stays there)
+    const floor = lowestZ(own.values()), behind = copies.filter((x) => (x.z ?? 0) < floor);
+    const down = behind.reduce((z, x) => Math.max(z, x.z ?? 0), -Infinity) - (floor - n - 1);
+    if (down > 0) for (const x of behind) d.updateShape(x.id, { z: (x.z ?? 0) - down });
     copyContents(d, lists, lowestZ(own.values()));
     return;
   }
@@ -1456,6 +1471,7 @@ function artAt(c: Contents, kx: number, ky: number): Contents {
     ...c,
     captions: c.captions.map((x) => ({
       ...x, ...p(x), ...(x.wrap !== undefined ? { wrap: x.wrap * kx } : {}), ...(x.boxH !== undefined ? { boxH: x.boxH * ky } : {}),
+      ...(x.inBox ? { inBox: { ...x.inBox, l: x.inBox.l * kx, r: x.inBox.r * kx, t: x.inBox.t * ky, b: x.inBox.b * ky, dy: x.inBox.dy * ky } } : {}),
       runs: x.runs.map((r) => ({ ...r, size: (r.size ?? st.captionSize) * k, font: r.font ?? st.captionFont })),
     })),
     arrows: same ? c.arrows : c.arrows.map((x) => ({ ...x, tail: p(x.tail), head: p(x.head), headLength: x.headLength * k, headWidth: x.headWidth * k, ...(x.lineWidth !== undefined ? { lineWidth: x.lineWidth * k } : {}) })),
@@ -1487,14 +1503,19 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
     const sized = (f: Frame) => f.ph === ph && !used.has(f) && c.boxH !== undefined && close(c.boxH, f.h, 0.5);
     const exact = from.find((f) => sized(f) && close(r.x1, f.x, 0.5) && close(r.x2, f.x + f.w, 0.5) && close(r.y1, f.y, 0.5));
     // (text read from a PowerPoint file starts inside its box's margins, and as far down it as it is anchored)
-    const f = exact ?? from.find((q) => sized(q) && close(r.x1, q.x, 15) && close(r.x2, q.x + q.w, 15) && r.x1 >= q.x - 0.5 && r.x2 <= q.x + q.w + 0.5 && r.y1 >= q.y - 2 && r.y1 < q.y + q.h);
+    // (one whose box is known, or that has the box's very sides, is where it was put)
+    const loose = (q: Frame) => !c.inBox && !(close(r.x1, q.x, 0.5) && close(r.x2, q.x + q.w, 0.5));
+    const f = exact ?? from.find((q) => sized(q) && loose(q) && close(r.x1, q.x, 15) && close(r.x2, q.x + q.w, 15) && r.x1 >= q.x - 0.5 && r.x2 <= q.x + q.w + 0.5 && r.y1 >= q.y - 2 && r.y1 < q.y + q.h);
     if (f) {
       used.add(f);
       const g = to.filter((q) => q.ph === ph)[from.filter((q) => q.ph === ph).indexOf(f)];
       const same = !!g && close(g.x, f.x, 0.01) && close(g.y, f.y, 0.01) && close(g.w, f.w, 0.01) && close(g.h, f.h, 0.01);
-      if (g && (exact || !same)) Object.assign(patch, frameFields({ ...g, justify: c.justify === f.justify ? g.justify : c.justify }, nowStyles));
+      // (the same box and text: exactly where it was)
+      const alike = same && g.justify === f.justify && sameData(g.text, f.text) && wasStyles[ph].size === nowStyles[ph].size;
+      if (g && !alike && (exact || !same)) Object.assign(patch, frameFields(frameFor(c, f, g), nowStyles));
     }
-    if (Object.keys(patch).length) d.updateCaption(c.id, patch);
+    const news = newFields(c, patch);
+    if (Object.keys(news).length) d.updateCaption(c.id, news);
   }
 }
 
@@ -2363,14 +2384,22 @@ export class Deck {
     const styles = textStyles(master, layout);
     const frames = layoutFrames(layout, this.size, master);
     const have = [...d.captions.values()].filter((c) => c.ph);
-    const used = new Set<Caption>();
-    for (const f of frames) {
+    const used = new Set<Caption>(), placed = new Map<Frame, Caption | undefined>();
+    const first = (f: Frame) => (f.ph === 'title' ? 0 : 1);
+    for (const f of [...frames].sort((a, b) => first(a) - first(b) || a.x - b.x || a.y - b.y)) {
       // the same kind of placeholder, in reading order (two text boxes: left, then right)
       const c = have.filter((x) => x.ph === f.ph && !used.has(x)).sort((a, b) => a.x - b.x || a.y - b.y)[0]
         ?? (f.ph === 'subtitle' || f.ph === 'body' ? have.filter((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)).sort((a, b) => a.x - b.x || a.y - b.y)[0] : undefined);
-      const fields = frameFields(f, styles);
+      if (c) used.add(c);
+      placed.set(f, c);
+    }
+    // (its own margins and alignment in its box stay, where the slide gave it any)
+    const texts = was ? layoutFrames(was.layout, this.size, was.master) : [];
+    for (const f of frames) {
+      const c = placed.get(f);
+      const own = c && c.ph === f.ph && was ? boxTextOf(c) : undefined;
+      const fields = frameFields(own && !texts.some((x) => x.ph === f.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
       if (c) {
-        used.add(c);
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
         const look = was ? refitParas(c, phFmt(was.master, was.layout, c.ph!), phFmt(master, layout, f.ph)) : {};
@@ -2398,12 +2427,11 @@ export class Deck {
       if (k >= 0) {
         used.add(k);
         const f = to[k];
-        // (text lined up otherwise on the slide stays so)
-        Object.assign(patch, frameFields({ ...f, justify: c.justify === from[k].justify ? f.justify : c.justify }, now));
+        Object.assign(patch, frameFields(frameFor(c, from[k], f), now));
         // (a box that hasn't moved: the text exactly where it was)
         if (sameData({ ...f, justify: '' }, { ...from[k], justify: '' }) && old[c.ph].size === now[c.ph].size) { delete patch.x; delete patch.y; delete patch.wrap; delete patch.boxH; delete patch.inBox; }
       } else if (!c.inBox) patch.y = c.y + ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18));
-      const next = Object.fromEntries(Object.entries(patch).filter(([key, v]) => !sameData(c[key as keyof Caption], v)));
+      const next = newFields(c, patch);
       if (Object.keys(next).length) d.updateCaption(c.id, next);
     }
     if (titleOnBand(was) !== titleOnBand(master)) this.titlesOnBand(d, layout, master);
@@ -2453,7 +2481,8 @@ export class Deck {
     const own = (next.layouts ?? []).filter((l) => !isBuiltinLayout(l.id) || !sameData(l, builtinLayout(l.id))).map(copyLayout);
     const after: Master = { ...next, layouts: own };
     if (!own.length) delete after.layouts;
-    if (sameData(before, after)) return;
+    // (nor is the order a file's layouts were read in)
+    if (sameData({ ...before, layouts: deckLayouts(before) }, { ...after, layouts: deckLayouts(after) })) return;
     const slides = this.slides.slice();
     const laysBefore = slides.map((s) => s.layout);
     const laysAfter = slides.map((s) => (hasLayout(after, s.layout) ? s.layout : 'title-content'));
@@ -2669,7 +2698,7 @@ export class Deck {
         const d = this.docOf(i);
         d.bulk(() => {
           scaleContents(d, old, size, k);
-          this.fitPlaceholders(d, this.slides[i].layout);
+          this.fitPlaceholders(d, this.slides[i].layout, this.master, { master: masterBefore, layout: this.slides[i].layout });
         });
       }
     }, () => { this.size = old; this.master = masterBefore; putView(viewBefore); putKeys(keysBefore); putMarks(marksBefore); }, () => { this.size = { ...size }; this.master = masterAfter; putView(viewAfter); putKeys(keysAfter); putMarks(marksAfter); });

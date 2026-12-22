@@ -94,6 +94,16 @@ describe('Unlock Layout Items', () => {
     d.undo();
     expect(srcs(d.host)).toEqual([pic(1), pic(2), pic(9)]);
   });
+
+  it('a logo brought to the front of an unlocked slide stays there with Change Layout', () => {
+    const d = deck();
+    d.useMaster({ ...d.master, items: contentsOf((t) => { t.addShape(picture(pic(1))); t.addShape(picture(pic(2))); }) });
+    d.host.edit('Insert', () => { d.host.addShape(picture(pic(9), 100, 100, 300, 250)); });
+    d.setOwnItems([0], true);
+    d.host.edit('Bring to Front', () => { const s = [...d.host.shapes.values()].find((x) => x.src === pic(2))!; d.host.updateShape(s.id, { z: 10 }); });
+    d.setLayout('title-only');
+    expect(srcs(d.host)).toEqual([pic(1), pic(9), pic(2)]);
+  });
 });
 
 describe('Outline View keeps each line\'s formatting', () => {
@@ -314,6 +324,14 @@ describe('Slides pasted from another deck of the same size', () => {
     expect(box(to, 'title')).toEqual(was);
     to.pasteSlides(from.copySlides([0]), true);
     expect(cap(to.host, 'body').paras).toEqual([{ list: 'bullet' }, { list: 'bullet' }]);
+  });
+
+  it('a title or text moved straight down, its size and sides as they were, stays too', () => {
+    const from = source(), to = deck('title-content', { layouts: [moved] });
+    from.host.edit('Move', () => { for (const [ph, by] of [['title', 20], ['body', 80]] as const) { const c = cap(from.host, ph); from.host.updateCaption(c.id, { y: c.y + by }); } });
+    const was = [box(from, 'title'), box(from, 'body')];
+    to.pasteSlides(from.copySlides([0]));
+    expect([box(to, 'title'), box(to, 'body')]).toEqual(was);
   });
 
   it('with Keep Source Formatting bring the source\'s template artwork and master drawings', async () => {

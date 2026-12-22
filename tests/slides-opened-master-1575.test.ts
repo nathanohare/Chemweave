@@ -291,3 +291,56 @@ describe('text in a PowerPoint shape that opens as a box', () => {
     expect(ends(d.host.captions.get(c.id)!)[1]).toBeCloseTo(was, 1);
   });
 });
+
+describe('text placed otherwise on a slide, and layouts in the file\'s own order', () => {
+  // PowerPoint's Content with Caption: the content on the right comes before the caption on the left
+  const CAPTION_LEFT: Box = [457200, 1435100, 3008313, 4691063], CONTENT_RIGHT: Box = [3575050, 273050, 5111750, 5853113];
+  const rightFirst: MasterSpec = { ...OFFICE, layouts: [...OFFICE.layouts, { type: 'objTx', name: 'Content with Caption', xml: ph(2, TITLE, [457200, 273050, 3008313, 1162050]) + ph(3, '<p:ph idx="1"/>', CONTENT_RIGHT) + ph(4, '<p:ph type="body" sz="half" idx="2"/>', CAPTION_LEFT) }] };
+  const captioned = () => open(file([{ layout: 6, xml: ph(2, TITLE, null, 'Yield') + ph(3, '<p:ph idx="1"/>', null, 'Content') + ph(4, '<p:ph type="body" sz="half" idx="2"/>', null, 'Caption') }], [rightFirst]));
+  const own = () => open(file([content('Plain'), { layout: 1, xml: ph(2, TITLE, null, 'Own Title', { body: '<a:bodyPr anchor="b"/>' }) + ph(3, '<p:ph idx="1"/>', null, 'Own text', { body: '<a:bodyPr anchor="ctr" lIns="182880"/>' }) }]));
+  const inBox = (d: Deck, i: number) => (['title', 'body'] as const).map((k) => [cap(d, i, k).inBox?.anchor, cap(d, i, k).inBox?.l.toFixed(1)]);
+
+  it('Slide Master view leaves the columns of a layout whose right one comes first', () => {
+    const d = captioned();
+    const before = places(d);
+    d.openMasterView();
+    d.closeMasterView();
+    expect(places(d)).toEqual(before);
+    italicTitles(d);
+    expect(places(d)).toEqual(before);
+    expect(cap(d, 0, 'body', 0).runs[0].text).toBe('Caption');
+  });
+
+  it('opening and closing the view is no step to undo, whichever layout the slides use first', () => {
+    const d = open(file([content('One'), { layout: 0, xml: ph(2, '<p:ph type="ctrTitle"/>', null, 'Two') }]));
+    d.openMasterView();
+    d.closeMasterView();
+    expect(d.canUndo()).toBe(false);
+  });
+
+  it('a slide pasted beside itself keeps its own margins and alignment, exactly where they were', () => {
+    const d = own();
+    const [, was] = places(d);
+    d.pasteSlides(d.copySlides([1]), false, 1);
+    expect(d.slides).toHaveLength(3);
+    expect(places(d)[2]).toEqual(was);
+    expect(inBox(d, 2)).toEqual(inBox(d, 1));
+  });
+
+  it('they stay when the master title changes size, and with Change Layout and Slide Size', () => {
+    const d = own();
+    const was = inBox(d, 1);
+    expect(was).toEqual([['b', '7.2'], ['ctr', '14.4']]);
+    d.openMasterView(MASTER_PAGE);
+    const c = [...d.host.captions.values()].find((x) => x.ph === 'title')!;
+    d.host.edit('Size', () => d.host.updateCaption(c.id, { runs: c.runs.map((r) => ({ ...r, size: 32 })) }));
+    d.closeMasterView();
+    expect(inBox(d, 1)).toEqual(was);
+    d.setLayout('two-content', 1);
+    expect(inBox(d, 1)).toEqual(was);
+    d.setSize({ w: 960, h: 540 });
+    expect(inBox(d, 1)).toEqual(was);
+    // (and a slide with nothing of its own takes the layout's)
+    expect(cap(d, 0, 'title').inBox?.anchor).toBe('ctr');
+  });
+});

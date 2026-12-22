@@ -10948,6 +10948,7 @@ async function printNow(): Promise<void> {
   const tab = focusTab();
   if (!sheetActive()) {
     await fxPicturesReady(tabPictures(tab));
+    if (tab.deck) await zoomsReady(tab.deck);
     if (focusTab() !== tab) return;
   }
   const src = printSource(tab);
