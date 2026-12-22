@@ -133,13 +133,15 @@ export function readCml(text: string): Contents | null {
   return root && isCml(root) ? readRoot(root) : null;
 }
 
-/** What readRoot tells beside the drawing: each atom and bond element's id, and the plain bonds of a chair or boat with the wedges its shape shows, noted beside them or written by an earlier version (writeCml), by bond id; and each atom's depth noted the same way. */
-interface ReadNotes { ids: Map<Element, number>; wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>; depths?: Map<number, number> }
+/** What readRoot tells beside the drawing: each atom and bond element's id, and the plain bonds of a chair or boat with the wedges its shape shows, noted beside them or written by an earlier version (writeCml), by bond id; and each atom's depth (and 3-D place) noted the same way. */
+interface ReadNotes { ids: Map<Element, number>; wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>; places?: Map<number, Placed> }
+/** An atom's depth noted in the file, and, for one turned in 3-D, its place there. */
+type Placed = Pick<Atom, 'depth' | 'xyz'>;
 
 /** readCml's reading of a parsed document. */
 function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: new Map() }): Contents | null {
   const { ids, wedges } = notes;
-  const depths = notes.depths ?? new Map<number, number>();
+  const places = notes.places ?? new Map<number, Placed>();
   const atoms: Atom[] = [];
   const bonds: Bond[] = [];
   // atom ids are looked up in the bond's own molecule: two molecules can both have an a1. Each
@@ -201,7 +203,10 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
       ...(enhIn(a.getAttribute('mrvStereoGroup')) ? { enhStereo: enhIn(a.getAttribute('mrvStereoGroup'))! } : {}),
     });
     const dz = a.getAttributeNS(C4W_NS, 'depth') ?? a.getAttribute('c4w:depth');
-    if (dz?.trim() && Number.isFinite(Number(dz))) depths.set(id, Number(dz));
+    if (dz?.trim() && Number.isFinite(Number(dz))) {
+      const at = (a.getAttributeNS(C4W_NS, 'xyz') ?? a.getAttribute('c4w:xyz') ?? '').trim().split(/\s+/).map(Number);
+      places.set(id, { depth: Number(dz), ...(at.length === 3 && at.every(Number.isFinite) ? { xyz: at as [number, number, number] } : {}) });
+    }
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);
     if (a.getAttribute('spinMultiplicity')?.trim() === '1') { singletMark.add(id); molOf.set(id, mol); }
@@ -264,7 +269,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     if (label) a.label = label;
   }
   const c: Contents = { atoms, bonds, captions: [], arrows: [], shapes: [] };
-  if (wedges.size) shapeWedgesRead(c, wedges, depths);
+  if (wedges.size) shapeWedgesRead(c, wedges, places);
   return c;
 }
 
@@ -284,26 +289,33 @@ function shapeDoc(c: Contents): Doc {
 /**
  * The plain bonds of a ring drawn in perspective whose wedges are noted or written in the file
  * (`wedges`) stay plain only where the ring still shows the same configuration: by the depths noted
- * for its atoms (`depths`), or else by its shape on the page, with the depths the wedges show where a
+ * for its atoms (`places`), or else by its shape on the page, with the depths the wedges show where a
  * chair reads as its mirror image. Others (the structure changed in another program, or a fused ring
  * saved by an earlier version, which noted no depths) are drawn as the file's wedges, so the
  * configuration isn't lost (keepShapeWedges, as CDXML files are read).
  */
-function shapeWedgesRead(c: Contents, wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>, depths: ReadonlyMap<number, number>): void {
+function shapeWedgesRead(c: Contents, wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>, places: ReadonlyMap<number, Placed>): void {
   let left: typeof wedges = wedges;
   const d = shapeDoc(c);
-  if (depths.size) {
-    const kept = new Set<number>();
-    for (const [id] of wedges) for (const x of d.fragmentOf(d.bonds.get(id)!.a1)) kept.add(x);
-    for (const id of kept) { const z = depths.get(id); if (z !== undefined) d.atoms.get(id)!.depth = z; }
+  if (places.size) {
+    // (each structure once, by any of its atoms)
+    const home = new Map<number, Set<number>>();
+    for (const [id] of wedges) { const a = d.bonds.get(id)!.a1; if (!home.has(a)) { const f = d.fragmentOf(a); for (const x of f) home.set(x, f); } }
+    for (const id of home.keys()) { const p = places.get(id); if (p) Object.assign(d.atoms.get(id)!, p); }
     // (each structure whose depths no longer show its wedges is read again without them)
     const e = shapeDoc(d.contents());
     e.bulk(() => keepShapeWedges(e, wedges));
-    left = new Map([...wedges].filter(([id]) => [...d.fragmentOf(d.bonds.get(id)!.a1)].some((x) => (e.adj.get(x) ?? []).some((b) => wedges.has(b) && e.bonds.get(b)!.display !== 'solid'))));
-    for (const [id] of left) for (const x of d.fragmentOf(d.bonds.get(id)!.a1)) delete d.atoms.get(x)!.depth;
+    const lost = new Set([...wedges.keys()].filter((id) => e.bonds.get(id)!.display !== 'solid').map((id) => home.get(d.bonds.get(id)!.a1)!));
+    left = new Map([...wedges].filter(([id]) => lost.has(home.get(d.bonds.get(id)!.a1)!)));
+    for (const [id, f] of home) {
+      const a = d.atoms.get(id)!;
+      if (lost.has(f)) { delete a.depth; delete a.xyz; }
+      // (a chair with no depths noted, beside a structure with them, has the ones its wedges show)
+      else { const z = e.atoms.get(id)!.depth; if (z !== undefined) a.depth = z; }
+    }
   }
   if (left.size) d.bulk(() => keepShapeWedges(d, left));
-  for (const a of c.atoms) { const z = d.atoms.get(a.id)?.depth; if (z !== undefined) a.depth = z; }
+  for (const a of c.atoms) { const p = d.atoms.get(a.id); if (p?.depth !== undefined) a.depth = p.depth; if (p?.xyz) a.xyz = p.xyz; }
   for (const b of c.bonds) { const w = d.bonds.get(b.id); if (w && wedges.has(b.id)) { b.display = w.display; b.a1 = w.a1; b.a2 = w.a2; } }
 }
 
@@ -843,7 +855,8 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   for (const { atoms, bonds } of groups.values()) {
     m++;
     // (CML has no depths: those of a structure drawn in perspective are noted for this program, as a
-    // fused ring's shape can't be read from the page alone)
+    // fused ring's shape can't be read from the page alone; with the 3-D place of an atom turned in 3-D,
+    // whose depth may be a conformer's guess and then says nothing of its configuration)
     const deep = bonds.some((b) => shapeWedgeOf(b));
     const atomXml = atoms.map((a) => {
       const id = `a${atomId.size + 1}`;
@@ -857,7 +870,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const n = hydrogenCount(a, stats);
       const hc = n !== null ? ` hydrogenCount="${n}"` : '';
       const enh = a.enhStereo ? ` mrvStereoGroup="${enhOut(a.enhStereo)}"` : '';
-      return `<cml:atom id="${id}" elementType="${xml(sym)}" x2="${num(a.x)}" y2="${num(a.y)}"${charge}${iso}${spin}${hc}${enh}${deep && a.depth !== undefined ? ` c4w:depth="${num(a.depth)}"` : ''}/>`;
+      return `<cml:atom id="${id}" elementType="${xml(sym)}" x2="${num(a.x)}" y2="${num(a.y)}"${charge}${iso}${spin}${hc}${enh}${deep && a.depth !== undefined ? ` c4w:depth="${num(a.depth)}"${a.xyz ? ` c4w:xyz="${a.xyz.map(num).join(' ')}"` : ''}` : ''}/>`;
     });
     const bondXml = bonds.map((b, i) => {
       const order = orderOut(b.order);

@@ -54,11 +54,13 @@ import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
-import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn } from '../chem/ring-views';
+import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn, unreadShapedRing } from '../chem/ring-views';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
+/** Said of a file whose fused or bridged rings are drawn in perspective with nothing to tell their stereochemistry (unreadShapedRing). */
+export const UNREAD_SHAPE_NOTE = 'Fused or bridged rings are drawn in perspective with nothing in the file to tell front from back, so their stereochemistry can\'t be read. Add wedges, or draw them again from a template, if you need it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { maxOf, minOf, pushAll } from './min-max';
 import { addCount, CDX_OBJECT, cdxObjectName, skippedText } from './chemdraw-names';
@@ -2156,6 +2158,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         for (const [id, w] of wedges) if (!plain.has(id)) doc.updateBond(id, { display: w.display });
       }
       if (disagrees) other(CHAIR_WEDGE_NOTE);
+    }
+    // (said rather than guessed: the depths are gone, as when another program left out our settings)
+    {
+      const seen = new Set<number>();
+      for (const id of doc.atoms.keys()) {
+        if (seen.has(id)) continue;
+        const f = doc.fragmentOf(id);
+        for (const x of f) seen.add(x);
+        if (f.size >= 7 && unreadShapedRing(doc, f)) { other(UNREAD_SHAPE_NOTE); break; }
+      }
     }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)

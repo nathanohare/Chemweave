@@ -242,7 +242,15 @@ function fitPoints(model: Vec[], drawn: Vec[]): { misfit: number; turn: number; 
 const ORDERS: number[][] = [];
 for (const dir of [1, -1]) for (let k = 0; k < 6; k++) ORDERS.push([0, 1, 2, 3, 4, 5].map((i) => (((k + dir * i) % 6) + 6) % 6));
 
-const score = (f: { misfit: number; turn: number }) => f.misfit + 0.05 * Math.abs(f.turn) / Math.PI;
+/**
+ * How far a reading turns its shape. Near a quarter turn the negative way counts for 15° more: a chair
+ * turned a quarter turn is as far from upright as its mirror image turned the other way, so the
+ * rounding of a file's coordinates or of a scaled drawing, a thousandth of a degree, must not choose
+ * between the two (#321 on #1550). The reading changes at 97.5° instead, which turning by steps never stops at.
+ */
+const NEAR_QUARTER = Math.PI / 24;
+const turnCost = (turn: number) => Math.abs(turn) + (turn < 0 && Math.abs(-turn - Math.PI / 2) < NEAR_QUARTER ? 2 * NEAR_QUARTER : 0);
+const score = (f: { misfit: number; turn: number }) => f.misfit + 0.05 * turnCost(f.turn) / Math.PI;
 /**
  * Whether fit f reads the drawing better than fit b: by score, and where the two score the same (a
  * chair turned exactly a quarter turn, which its mirror image turned a quarter turn the other way
@@ -1325,6 +1333,26 @@ export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
   const st = flatStandIn(doc, atoms);
   if (st) for (const b of st.bonds.values()) if (b.display === 'wedge' || b.display === 'hashWedge') out.add(b.a1);
   return out;
+}
+
+/**
+ * Whether these atoms have a fused or bridged ring drawn in perspective with a stereocentre nothing in
+ * the drawing shows: no depths (another program left them out) and no wedge at it. A single ring is
+ * read from its shape on the page; fused ones can't be, so a file with them is noted when it opens
+ * (#321 on #1550).
+ */
+export function unreadShapedRing(doc: Doc, atoms: Set<number>): boolean {
+  if (onHexGrid(doc, atoms)) return false;
+  let centres: Set<number> | null = null;
+  for (const r of perspectiveRings(doc, atoms)) {
+    if (r.some((id) => doc.atoms.get(id)!.depth !== undefined)) continue;
+    // (fused or bridged: a bond leaving the ring is in a small ring too)
+    const own = new Set(ringBonds(doc, r));
+    if (!r.some((id) => (doc.adj.get(id) ?? []).some((bid) => !own.has(bid) && !outsideValence(doc.bonds.get(bid)!) && ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e)).length > 0))) continue;
+    centres ??= new Set(possibleStereocentres(doc, atoms));
+    if (r.some((id) => centres!.has(id) && !doc.atoms.get(id)!.hDot && !(doc.adj.get(id) ?? []).some((b) => stereoAnchor(doc, doc.bonds.get(b)!) === id))) return true;
+  }
+  return false;
 }
 
 /** The six-membered rings of single bonds among these atoms drawn as a chair or boat. */
