@@ -28,7 +28,6 @@ const BASELINE: Record<string, number> = {
   'src/design/dsplit.ts': 5,
   'src/document/index-toa.ts': 1,
   'src/io/cdx.ts': 2,
-  'src/io/cdxml.ts': 1,
   'src/io/docx-read.ts': 10,
   'src/io/docx-write.ts': 1,
   'src/io/pptx-keep.ts': 1,
