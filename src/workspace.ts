@@ -29,6 +29,7 @@ import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
 import { networkPath } from './io/path-name';
+import { askOpen, shownPath } from './ui/confirm';
 import { isXls, isOds, excelLimitNote, ODF_PASSWORD_NOTE } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { hasChangesAnywhere } from './document/revisions';
@@ -1565,7 +1566,7 @@ export class Workspace {
   async copyOf(tab: Tab): Promise<{ name: string; data: Uint8Array }> {
     // (a workbook with macros as .xlsm, which keeps them)
     const name = withExtension(tab.name, tab.mode === 'sheet' && tab.book?.macros ? XLSM.extension : SAVE_TYPES[tab.mode][0].extension);
-    const { data } = await this.encode(tab, name);
+    const { data } = await this.encode(tab, name, false, true);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
 
@@ -1575,7 +1576,7 @@ export class Workspace {
     if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
   }
 
-  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -1615,9 +1616,10 @@ export class Workspace {
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
     if (saving) this.notLent(tab);
-    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
-    if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
     const told: string[] = [];
+    // (a copy kept for recovery or a restart has what only a CDX file holds too: the drawing may go back to one)
+    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told }));
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: told.length ? ` (${told.join('; ')})` : '' };
     const data = cdxmlToCdx(text, told);
     return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
   }
@@ -1886,7 +1888,8 @@ export class Workspace {
     // (opened from a link: files on another computer are asked about once, and left closed on No)
     const far = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)))] : [];
     const farSet = new Set(far);
-    const farOk = !far.length || window.confirm(`${baseName(path)} lists files on another computer on the network:\n\n${far.slice(0, 5).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
+    const one = far.length === 1;
+    const farOk = !far.length || await askOpen(one ? 'Open This File?' : 'Open These Files?', `${shownPath(baseName(path))} lists ${one ? 'a file' : 'files'} on another computer on the network:\n\n${far.slice(0, 5).map(shownPath).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen ${one ? 'it' : 'them'}? Only open files you trust, from computers you trust.`);
     const leftClosed: string[] = [];
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);
