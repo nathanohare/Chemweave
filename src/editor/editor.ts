@@ -7455,14 +7455,20 @@ export class Editor {
     }
   }
 
-  /** Remove a bond and any bare carbon left on its own. */
+  /**
+   * Remove a bond and any bare carbon left on its own. The bond to a multicentre point selected
+   * alone, as a Variable Attachment drag leaves it, takes the point and keeps the atom it was
+   * dragged from, as the Delete key does (goesWithSelection; coordinators #1628).
+   */
   private removeBondAndOrphans(id: number): void {
     const doc = this.doc;
     const b = doc.bonds.get(id);
     if (!b) return;
+    const point = this.goesWithSelection({ kind: 'bond', id });
     doc.removeBond(id);
     for (const aid of [b.a1, b.a2]) {
       const a = doc.atoms.get(aid);
+      if (point && !a?.multi) continue;
       if (a && doc.degree(aid) === 0 && !a.label && a.z === 6) doc.removeAtom(aid);
     }
   }

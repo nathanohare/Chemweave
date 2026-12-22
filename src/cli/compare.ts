@@ -14,6 +14,8 @@ import { flagsByAtom } from '../chem/chiral-flag';
 import { TWO_POINT } from '../chem/pins';
 import { chartTitles } from '../render/chart-draw';
 import { titleRunsOf, type ChartAxis } from '../sheet/chart';
+import { cellAlign, isCovered, tableSize } from '../table';
+import { savedBorders, sharedBorders, tableBorders } from '../io/cdxml-table';
 import { withHeadlessMeasure } from './figures';
 import { figureAtoms, figureKind, structureSets } from './figure-kind';
 import { factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
@@ -54,19 +56,41 @@ const runsText = (runs: TextRun[] | undefined) => runs?.map((r) => r.text).join(
 const capText = (doc: Doc, id: number) => runsText(doc.captions.get(id)?.runs);
 const shapeText = (s: Shape) => runsText(s.text?.runs);
 
+/** A cell's text as listed between the bars: in quotes when it has a bar, a quote or a slash of its own that would read as the end of the cell or row. */
+const cellText = (runs: TextRun[] | undefined) => { const s = runsText(runs); return /[|"]|(?:^|\s)\/(?:\s|$)/.test(s) ? JSON.stringify(s) : s; };
 /** A table's cells as one text: row by row, the cells of a row apart by bars. */
-const tableText = (t: TableData) => t.rows.map((r) => r.map((c) => runsText(c.runs)).join(' | ')).join(' / ');
+const tableText = (t: TableData) => t.rows.map((r) => r.map((c) => cellText(c.runs)).join(' | ')).join(' / ');
 
-/** A table's size, joined cells, title and notes (its cells' text is the object's text). */
-function tableDetails(t: TableData): Record<string, unknown> {
+/** Something said of every cell, row by row: said once when it is the same for each row. */
+const byRow = (rows: string[]) => (new Set(rows).size === 1 ? rows[0] : rows);
+
+/**
+ * The lines round a table's cells: their one width, or, where the cells have borders of their own (as
+ * a PowerPoint file gives them), each cell's (left, top, right and bottom, in points), row by row.
+ */
+function tableLines(t: TableData, lineWidth: number): Record<string, unknown> {
+  const own = sharedBorders(savedBorders(t, lineWidth)), plain = sharedBorders(tableBorders(t, t.lineW ?? lineWidth));
+  // (a table in a PowerPoint style has the style's lines)
+  if (same(own, plain)) return t.lines === 'none' || t.style ? {} : { lineWidth: r2(t.lineW ?? lineWidth) };
+  return { borders: byRow(own.map((row) => row.map((b) => [b.left, b.top, b.right, b.bottom].map(r2).join(' ')).join(', '))) };
+}
+
+/** A table's size, joined cells, alignment, lines, title and notes (its cells' text is the object's text). */
+function tableDetails(t: TableData, style: Doc['style']): Record<string, unknown> {
   const merged = t.rows.flatMap((r, i) => r.flatMap((c, k) => ((c.span ?? 1) > 1 || (c.rowSpan ?? 1) > 1 ? [`row ${i + 1}, column ${k + 1}: ${c.rowSpan ?? 1} × ${c.span ?? 1}`] : [])));
   const title = runsText(t.title), note = runsText(t.notes);
   // (each cell's look that is not plain: a formula's subscripts lost, a fill gone)
   const looks = t.rows.flatMap((r, i) => r.flatMap((c, k) => {
-    const look = [...runLook(c.runs), ...(col(c.fill) ? [`fill ${col(c.fill)}`] : []), ...(c.align ? [`align ${c.align}`] : [])].join(', ');
+    const look = [...runLook(c.runs), ...(col(c.fill) ? [`fill ${col(c.fill)}`] : [])].join(', ');
     return look ? [`row ${i + 1}, column ${k + 1}: ${look}`] : [];
   }));
-  return { rows: t.rows.length, columns: t.cols.length, headings: t.head, lines: t.lines, ...(t.style ? { style: t.style } : {}), ...(looks.length ? { format: looks } : {}), ...(merged.length ? { merged } : {}), ...(title ? { title } : {}), ...(note ? { notes: note } : {}) };
+  const titleLook = runLook(t.title), noteLook = runLook(t.notes);
+  return {
+    rows: t.rows.length, columns: t.cols.length, headings: t.head, lines: t.lines, ...tableLines(t, style.lineWidth), textSize: r2(tableSize(t, style.captionSize)),
+    // (as each cell lines up, whether the file says so for the cell or for its column)
+    align: byRow(t.rows.map((r, i) => r.map((_, k) => (isCovered(t, i, k) ? '-' : cellAlign(t, i, k))).join(', '))),
+    ...(t.style ? { style: t.style } : {}), ...(looks.length ? { format: looks } : {}), ...(merged.length ? { merged } : {}), ...(title ? { title } : {}), ...(titleLook.length ? { titleFormat: titleLook } : {}), ...(note ? { notes: note } : {}), ...(noteLook.length ? { notesFormat: noteLook } : {}),
+  };
 }
 const col = (c: string | undefined) => (c ? c.trim().toLowerCase() : undefined);
 const turned = (rot: number | undefined) => { const r = ((Math.round((rot ?? 0) * 10) / 10) % 360 + 360) % 360; return r ? { rot: r } : {}; };
@@ -104,7 +128,7 @@ function axisDetails(a: ChartAxis | undefined, gridDefault = false) {
 }
 
 /** A figure's settings that say what it shows and how, to tell whether a copy kept them. */
-function figureDetails(s: Shape): Record<string, unknown> {
+function figureDetails(s: Shape, style: Doc['style']): Record<string, unknown> {
   const p = s.plate;
   if (p?.kind === 'tlc') return { lanes: p.lanes.map((l) => `${l.label}: ${l.marks}`), note: p.note, stain: p.look, showRf: p.rf, lines: p.lines, labels: p.labels };
   if (p?.kind === 'gel') return { lanes: p.lanes.map((l) => `${l.label}${l.ladder ? ' (marker)' : ''}: ${l.marks}`), note: p.note, dye: p.look, unit: p.unit, showSizes: p.sizes, labels: p.labels };
@@ -142,7 +166,7 @@ function figureDetails(s: Shape): Record<string, unknown> {
     };
   }
   if (s.math) return { tex: s.math.tex };
-  if (s.table) return tableDetails(s.table);
+  if (s.table) return tableDetails(s.table, style);
   return {};
 }
 
@@ -197,6 +221,24 @@ function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
     ...(a.equilibrium ? { equilibrium: true } : {}), ...(a.noGo ? { noGo: a.noGoKind ?? 'cross' } : {}), ...(a.dipole ? { dipole: true } : {}),
     ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(a.hidden ? { hidden: true } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
   };
+}
+
+/** The side an arrow's line bends to, going the way it points (a two-way one along its line's angle): '' for a straight one, however it is stored. */
+function bendSide(a: Arrow): string {
+  const pts = arrowPoints(a, 24), raw = Math.atan2(a.head.y - a.tail.y, a.head.x - a.tail.x);
+  if (twoWay(a) ? raw < 0 || raw === Math.PI : pointsBack(a)) pts.reverse();
+  const p = pts[0], q = pts[pts.length - 1], long = p && q ? Math.hypot(q.x - p.x, q.y - p.y) : 0;
+  if (!(long > 0)) return 'curved';
+  const off = pts.map((v) => ((q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x)) / (long * long));
+  // (down the page is positive, so off to the right of the way it points)
+  const right = off.some((v) => v > 0.02), left = off.some((v) => v < -0.02);
+  return right && left ? 'curved both ways' : right ? 'curved right' : left ? 'curved left' : '';
+}
+
+/** An arrow's look in a few words, without where its line runs: what tells a frame's arrows apart besides their directions. */
+function arrowLook(a: Arrow): string {
+  const { elbow, ...d } = arrowDetails(a, { x1: 0, y1: 0, x2: 0, y2: 0 });
+  return [`${d.head}/${d.tail}`, d.headType, d.line, d.equilibrium && 'equilibrium', d.noGo && `no-go ${d.noGo}`, d.dipole && 'dipole', elbow ? 'elbow' : bendSide(a), d.shafts && 'two shafts', d.color].filter(Boolean).join(' ');
 }
 
 /** A line, and a lone pair or its bar, look the same taken from either end. */
@@ -260,8 +302,8 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
       const texts = f ? f.captions.map((c) => capText(doc, c)).filter(Boolean) : s.table ? [tableText(s.table)] : [];
       const arrows = !kind && f ? f.arrows.map((id) => doc.arrows.get(id))
         .filter((a): a is Arrow => !!a && (a.headStyle !== 'none' || a.tailStyle !== 'none'))
-        .map((a) => turned(arrowDirection(a)).rot ?? 0).sort((x, y) => x - y) : [];
-      const details = { ...(kind ? figureDetails(s) : {}), ...flipDetails(s), ...(arrows.length ? { arrowDirections: arrows } : {}) };
+        .map((a) => ({ at: turned(arrowDirection(a)).rot ?? 0, look: arrowLook(a) })).sort((x, y) => x.at - y.at || (x.look < y.look ? -1 : x.look > y.look ? 1 : 0)) : [];
+      const details = { ...(kind ? figureDetails(s, doc.style) : {}), ...flipDetails(s), ...(arrows.length ? { arrowDirections: arrows.map((a) => a.at), arrowLooks: arrows.map((a) => a.look) } : {}) };
       out.push({
         kind: kind ?? 'frame', box: roundBox(shapeBox(s)), ...turned(s.rot),
         ...(texts.length ? { text: texts.join(' | ') } : {}),
