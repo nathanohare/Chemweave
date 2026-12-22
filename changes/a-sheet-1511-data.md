@@ -1,7 +1,6 @@
 Fixed: Spreadsheet: Subtotal and Remove All take a moment on a table with a thousand groups, where they froze the window for half a minute or more.
 Fixed: Spreadsheet: a PivotTable with Σ Values on Rows gives each group a subtotal line for every value, named, after the group's items; only the first value's subtotal was shown.
 Fixed: Spreadsheet: a PivotTable on a date or percentage field shows 2024-01-05 or 5% as its source does, in the report, Filter Items and Show Details, not numbers such as 45296.
-Fixed: Spreadsheet: dates filtered out of a PivotTable in Excel stay filtered out when the file is opened.
 Fixed: Spreadsheet: Replace Values in the Query Editor finds dates, percentages and True/False as the editor shows them.
 Fixed: Spreadsheet: a filter in the Query Editor on whole numbers (or dates) compares with the number or time typed, so "is greater than 89.5" keeps 90.
 Fixed: Spreadsheet: running Auto Outline again makes the same groups over, and no longer puts a second copy inside each one.
