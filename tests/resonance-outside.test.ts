@@ -163,6 +163,7 @@ describe('commands on a drawn hybrid', () => {
       'editor/editor.ts', // a click with a bond tool, a label typed on a charged atom
       'io/cdxml-write.ts',
       'io/cdxml.ts',
+      'io/extract-drawing.ts', // a copy without its brackets shows the charge
       'io/pdf-attached.ts', // (a hybrid PDF, no structure)
       'model.ts', // the look goes when the order is set
       'morph/scene.ts',
