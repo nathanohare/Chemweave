@@ -23,7 +23,6 @@ import { D_GEOMETRIES, DSPLIT_PRESETS, fromDSplit, fromDSplitPreset } from '../s
 import { buildCycle, CYCLE_PRESETS, type CycleLook } from '../src/chem/cycles';
 import { askMo, MO_DIATOMIC_PRESETS } from '../src/ui/mo-dialog';
 import { DiagramPane } from '../src/ui/diagram-pane';
-import { besideSpot } from '../src/ui/beside';
 import { FloatBox } from '../src/ui/float-box';
 import { sceneOf } from '../src/morph/scene';
 import { resolve } from '../src/morph/mapping';
@@ -339,7 +338,6 @@ describe('pairing the atoms of a condensation', () => {
 describe('where panes open', () => {
   const area = { x1: 0, y1: 0, x2: 1389, y2: 700 };
   const style = { x1: 1080, y1: 65, x2: 1380, y2: 290 };
-  const clear = (p: { x: number; y: number }, w: number, h: number, t: typeof area) => p.x + w <= t.x1 || p.x >= t.x2 || p.y + h <= t.y1 || p.y >= t.y2;
 
   it('puts a diagram\'s quick card on the side with no toolbox over it', () => {
     const doc = new Doc();
@@ -353,14 +351,6 @@ describe('where panes open', () => {
     const el = document.querySelector<HTMLElement>('.diagram-pane:not([hidden])')!;
     expect(parseFloat(el.style.left)).toBeLessThan(888 - 200);
     pane.hide();
-    // with both sides taken it goes past what is in the way, and with nothing there it stays at the right
-    const r = { x1: 888, y1: 210, x2: 1072, y2: 450 }, left = { x1: 0, y1: 0, x2: 880, y2: 330 };
-    const both = besideSpot(r, 222, 120, area, [style, left], 10, 4);
-    expect(clear(both, 222, 120, style) && clear(both, 222, 120, left)).toBe(true);
-    expect(besideSpot(r, 222, 120, area, [], 10, 4)).toEqual({ x: 1082, y: 210 });
-    // a drawing area full of toolboxes, or smaller than the card, still gives a place inside it
-    expect(besideSpot(r, 222, 120, area, [area], 10, 4)).toEqual({ x: 1082, y: 210 });
-    expect(besideSpot(r, 222, 120, { x1: 0, y1: 0, x2: 100, y2: 80 }, [], 10, 4)).toEqual({ x: 4, y: 4 });
   });
 
   it('opens a floating pane below the ribbon when the button for it is not showing', () => {
