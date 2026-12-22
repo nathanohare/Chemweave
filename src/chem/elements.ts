@@ -403,3 +403,10 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
 export function ateAtom(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[]): number {
   return atoms.findIndex((x, i) => (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === 4);
 }
+
+/** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */
+export function groupNumber(z: number): number | null {
+  const p = tablePosition(z);
+  if (!p || p.row > 7) return null;
+  return p.col;
+}
