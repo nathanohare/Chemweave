@@ -340,6 +340,12 @@ export interface Selection {
   captions: Set<number>;
   arrows: Set<number>;
   shapes: Set<number>;
+  /**
+   * Bonds taken out of the selection by Shift+click though both their atoms are still selected:
+   * a copy leaves them out, as Delete leaves them in the drawing (copiedIds). Only on a selection
+   * made for a copy (Editor.copySelection); the editor's own selection keeps them in its notes.
+   */
+  leftOut?: Set<number>;
 }
 
 /** Text that is only an atom or a group label: Br, OMe, CO2Me, NHBoc (no spaces, not a number). */
@@ -1792,7 +1798,8 @@ export class Editor {
         if (d.ctrl) {
           // (a table copied with the structures in its cells, which go with it as it moves; the originals
           // stay in the table left behind, not pulled into the copy lying over them as it starts to move)
-          const doc = this.doc, what: Selection = { ...this.sel, atoms: new Set(this.sel.atoms) };
+          const doc = this.doc, what: Selection = this.copySelection();
+          // (a bond Shift+clicked out of the selection is left behind, as Copy leaves it)
           for (const id of this.sel.shapes) {
             const sh = doc.shapes.get(id);
             if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) what.atoms.add(a);
@@ -3380,7 +3387,7 @@ export class Editor {
       }
       const start = this.branchStart(d);
       const end = this.arrowEnd(start, p, d.alt);
-      doc.edit('Arrow', () => this.selectOnly({ kind: 'arrow', id: this.addArrow(start, end, t.style, this.bendSide(d, end)).id }));
+      doc.edit('Arrow', () => this.selectOnly({ kind: 'arrow', id: this.addArrow(start, end, t.style, this.bendSide(d, start, end, p)).id }));
       this.offerArrowText();
     } else if (t.kind === 'shape') {
       const g = this.shapeGeometry(t, d.start, p, d.shift, d.alt);
@@ -3420,10 +3427,19 @@ export class Editor {
     return spots.reduce((a, b) => (dist(b, d.start) < dist(a, d.start) ? b : a));
   }
 
-  /** Which way a curved arrow bends: towards the side the pointer swung out to, else to the left. */
-  private bendSide(d: Drag, end: Vec): number {
-    // (from where the arrow starts: a Shift-drag from an arrow branches from its nearest end or middle; #797 review)
-    return this.swing(d, this.branchStart(d), end) ?? 1;
+  /**
+   * Which way a curved arrow from `start` to `end` bends: towards the side the pointer (now at `p`)
+   * swung out to, else to the left.
+   */
+  private bendSide(d: Drag, start: Vec, end: Vec, p: Vec): number {
+    // (whether it swung, and to which side, is measured against the pointer's own line, from where it
+    // was pressed: a Shift-drag from an arrow branches from that arrow's nearest end or middle, which
+    // can be far from the press, so a straight drag would count as a swing against the branch's
+    // line. The side is then the same side of the arrow's own line, which runs the same way, or the
+    // other where it runs back; coordinators #1174)
+    const s = this.swing(d, d.start, p);
+    if (s === undefined) return 1;
+    return dot(sub(p, d.start), sub(end, start)) < 0 ? -s : s;
   }
 
   /**
@@ -3435,14 +3451,6 @@ export class Editor {
     let most = 0;
     for (const q of d.path ?? []) { const o = dot(sub(q, a), n); if (Math.abs(o) > Math.abs(most)) most = o; }
     return Math.abs(most) > this.tol(4) ? (most > 0 ? -1 : 1) : undefined;
-  }
-
-  /** The point of the pointer's path farthest from the line from a to b (where it swung out to). */
-  private swingPoint(d: Drag, a: Vec, b: Vec): Vec | null {
-    const n = perp(norm(sub(b, a)));
-    let most = 0, at: Vec | null = null;
-    for (const q of d.path ?? []) { const o = Math.abs(dot(sub(q, a), n)); if (o > most) { most = o; at = q; } }
-    return at;
   }
 
   /**
@@ -3472,16 +3480,11 @@ export class Editor {
     // (whether it swung is measured against the pointer's own line, so a straight drag never counts;
     // which side, against the line the arrow will take, from its snapped tail to its snapped head, since
     // the pointer stops anywhere on the target; coordinators #797, from #606, and its review)
-    let swung = this.swing(d, a, p);
-    if (swung !== undefined) {
-      const line = pushArrow(doc, m, from, to, { s: !!t.style.s });
-      const far = this.swingPoint(d, a, p);
-      if (line && far) {
-        const o = dot(sub(far, line.tail), perp(norm(sub(line.head, line.tail))));
-        if (Number.isFinite(o) && o !== 0) swung = o > 0 ? -1 : 1;
-      }
-    }
-    return pushArrow(doc, m, from, to, { side: swung === undefined ? undefined : -swung, s: !!t.style.s });
+    // (pushArrow takes the side from the path, its point farthest from the pointer's own line, a to
+    // p, as the path's ends here, on the side of the line it bends from, its tail to what it points
+    // at, in its one search; coordinators #1174)
+    const swung = this.swing(d, a, p);
+    return pushArrow(doc, m, from, to, { ...(swung !== undefined && d.path?.length ? { swungPath: [a, ...d.path, p] } : {}), s: !!t.style.s });
   }
 
   /** Add an electron-pushing arrow as pushArrow worked it out, in the tool's style, its ends pinned to what they are on. */
@@ -5616,10 +5619,51 @@ export class Editor {
     return n && n.sel === this.sel ? { own: new Set(n.own), out: new Set(n.out) } : null;
   }
 
+  /**
+   * The selection as Copy takes it: a copy of it, with the bonds Shift+clicked out of it
+   * (Selection.leftOut), which the copy leaves out as Delete leaves them in place.
+   */
+  copySelection(): Selection {
+    const s = this.sel;
+    const out: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
+    const left = this.leftOutOf(s);
+    if (left.size) out.leftOut = left;
+    return out;
+  }
+
+  /**
+   * The bonds Shift+clicked out of the selection that Delete leaves in the drawing when it takes
+   * `s` (the selection, or it with its compound parts): those whose two atoms it keeps
+   * (keptByNotes). One with an atom picked on its own goes with that atom, so it is copied too.
+   */
+  leftOutOf(s: Selection): Set<number> {
+    const n = this.selectionNotes(), left = new Set<number>();
+    if (!n?.out.size) return left;
+    const kept = this.keptByNotes(this.sel, s);
+    for (const id of n.out) {
+      const b = this.doc.bonds.get(id);
+      if (b && !s.bonds.has(id) && kept.has(b.a1) && kept.has(b.a2)) left.add(id);
+    }
+    return left;
+  }
+
   /** Select `sel`, a rebuilt copy of a selection, with what clicks said about that one (Cut's delete keeps a Shift+click's bond). */
   selectWithNotes(sel: Selection, notes: { own: Set<number>; out: Set<number> } | null): void {
     this.sel = sel;
     this.selNotes = notes ? { sel, own: new Set(notes.own), out: new Set(notes.out) } : null;
+  }
+
+  /**
+   * Whether Delete takes `h` with the selection though it isn't selected: a bond to a multicentre
+   * point (a variable attachment's, a ring middle's) that is selected alone, as a Variable
+   * Attachment drag leaves it. With more selected, a ring and its middle say, the pointer's bond
+   * is its own Delete, as before.
+   */
+  private goesWithSelection(h: NonNullable<Hit>): boolean {
+    const s = this.sel;
+    if (h.kind !== 'bond' || s.atoms.size !== 1 || s.bonds.size || s.captions.size || s.arrows.size || s.shapes.size) return false;
+    const b = this.doc.bonds.get(h.id);
+    return !!b && [b.a1, b.a2].some((a) => s.atoms.has(a) && !!this.doc.atoms.get(a)?.multi);
   }
 
   /** Whether no selected bond but `bond` holds atom `a`. */
@@ -8220,7 +8264,8 @@ export class Editor {
     const tail = add(c, mul(v, reach + GAP));
     const head = add(tail, mul(v, LENGTH));
     const shift = sub(add(head, mul(v, GAP + reach)), c);
-    const part = extractDrawing(this.doc, this.sel);
+    // (a bond Shift+clicked out of the selection is not copied past the arrow, as Copy leaves it)
+    const part = extractDrawing(this.doc, this.copySelection());
     const pb = part.bounds();
     this.doc.edit('Reaction Step', () => {
       this.addArrow(tail, head);
@@ -8399,7 +8444,10 @@ export class Editor {
       return;
     }
     // Delete with a selection removes the selection, unless pointing at something outside it
-    if ((chord === 'Delete' || chord === 'Backspace') && this.hasSelection() && (!hs || this.isSelected(hs))) {
+    // (or at the bond to a selected variable attachment point or ring middle, which goes with it:
+    // straight after a Variable Attachment drag the pointer is on that bond, and the bond's own
+    // Delete would take a group atom left with no bonds as well)
+    if ((chord === 'Delete' || chord === 'Backspace') && this.hasSelection() && (!hs || this.isSelected(hs) || this.goesWithSelection(hs))) {
       e.preventDefault();
       this.deleteSelection();
       return;
@@ -11004,7 +11052,7 @@ export class Editor {
       if (c) { poly(arrowPoints({ tail: c.tail, head: c.head, sweep: 0, elbow: t.style.elbow, ...c.glue }), false); return; }
       const start = this.branchStart(d);
       const end = this.arrowEnd(start, d.last, d.alt);
-      const side = this.bendSide(d, end);
+      const side = this.bendSide(d, start, end, d.last);
       const sweep = (t.style.sweep ?? 0) * side;
       poly(arrowPoints({ tail: start, head: end, sweep, ...(t.style.s ? { bez: [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }] } : {}) }), false);
     } else if (t.kind === 'shape') {
@@ -11494,22 +11542,56 @@ export function ringsWereFilled(msg: string): boolean {
  */
 function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
   const turned: number[] = [];
-  for (const id of ids) {
+  const list = [...ids];
+  const mids = depthMiddles(doc, list);
+  for (const id of list) {
     const a = doc.atoms.get(id);
+    const mid = mids.get(id) ?? 0;
     // a ring-fusion H-Dot (toward you) is an H-Dash (away) in the mirror image, and back
     if (a?.hDot) doc.updateAtom(id, { hDot: turnedHDot(a.hDot) });
     if (!a) continue;
     // (an atom with a 3-D place but no depth, which the flip mirrored side to side, is turned over
     // too, or its handedness would be the mirror image's; coordinators #1133, from #1094)
     if (a.depth === undefined) {
-      if (a.xyz) doc.updateAtom(id, { xyz: [a.xyz[0], a.xyz[1], a.xyz[2] ? -a.xyz[2] : 0] });
+      if (a.xyz) doc.updateAtom(id, { xyz: [a.xyz[0], a.xyz[1], 2 * mid - a.xyz[2] || 0] });
+      // (a flat atom, on the page at depth 0, is turned over with the rest: away from the page's
+      // plane when that isn't the middle, or the part would come back in front of it, a mirror image)
+      else if (mid) {
+        doc.updateAtom(id, { depth: -2 * mid || 0 });
+        turned.push(id);
+      }
       continue;
     }
-    const depth = -a.depth;
+    const depth = -(2 * mid + (Number.isFinite(a.depth) ? a.depth : 0)) || 0;
     doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });
     turned.push(id);
   }
   if (turned.length) layerByDepth(doc, turned);
+}
+
+/**
+ * The middle depth each atom of `ids` is turned over about, as z (z = −depth): 0, the page, for a
+ * structure turned over whole; for part of one, the mean of its selected atoms' z, a flat atom
+ * counted at 0, so the part is mirrored about its own middle depth and stays on the side of the
+ * page it was on beside the atoms bonded to it that stay, not sent through the page (coordinators
+ * #1158). A depth that is not a number counts as 0.
+ */
+function depthMiddles(doc: Doc, ids: number[]): Map<number, number> {
+  const all = new Set(ids), out = new Map<number, number>(), seen = new Set<number>();
+  const zOf = (id: number): number => {
+    const a = doc.atoms.get(id);
+    const z = a?.depth !== undefined ? -a.depth : a?.xyz ? a.xyz[2] : 0;
+    return Number.isFinite(z) ? z : 0;
+  };
+  for (const id of ids) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const f = doc.fragmentOf(id);
+    const part = [...f].filter((x) => all.has(x));
+    for (const x of part) seen.add(x);
+    const mid = part.length === f.size ? 0 : part.reduce((t, x) => t + zOf(x), 0) / part.length;
+    for (const x of part) out.set(x, mid);
+  }
+  return out;
 }
 
 /** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */

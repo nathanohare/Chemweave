@@ -252,9 +252,9 @@ export function objectSvg(o: SheetObject): string {
   if (o.kind !== 'picture' || look.line !== 'none') {
     const d = clip ?? shapePath(shape, o.w, o.h, o.flipV);
     const lineish = isLine(o);
-    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"/>`);
+    parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"${lineish ? ' data-ink="1"' : ''}/>`);
     const head = arrowHead(o, o.w, o.h, lw);
-    if (head) parts.push(`<path d="${head}" fill="${line}"/>`);
+    if (head) parts.push(`<path d="${head}" fill="${line}" data-ink="1"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
   // a flipped picture is mirrored whole, its clip shape too (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6: about the

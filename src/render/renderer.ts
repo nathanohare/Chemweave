@@ -187,6 +187,17 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
 }
 
+/** The width a design shape's outline is drawn at (0: none). */
+const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
+
+/** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
+function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
+  if (!('ink' in ctx)) return false;
+  const c = ctx as { ink: boolean }, was = c.ink;
+  c.ink = on;
+  return was;
+}
+
 export class Renderer {
   view: View = { scale: 2, ox: 40, oy: 40 };
   dpr = 1;
@@ -984,7 +995,10 @@ export class Renderer {
       const mapLook = docMapLook(doc.style);
       // (the box is measured at the weight the number is drawn in: the number's own bold face, or the bold of your own box format)
       const bold = !!(own?.face && own.face & 1) || (mapLook.look === 'custom' && mapLook.custom.bold);
+      // (its box is a background, for the number on it)
+      const inkWas = markInk(ctx, false);
       const look = paintMapBox(ctx, mapBox(p, measureText(a.atomNumber!, p.size, FONT_STACK, bold ? 'bold' : '')), a.mapNo!, doc.style.lineWidth, mapLook.look, mapLook.custom);
+      markInk(ctx, inkWas);
       ink = look.ink;
       // (not twice: a font with the weight written twice is no font, and the canvas keeps the one before)
       if (look.bold && !(own?.face && own.face & 1)) f = `bold ${f}`;
@@ -1130,7 +1144,11 @@ export class Renderer {
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
       const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s);
       if (b.x2 < vis.x1 || b.x1 > vis.x2 || b.y2 < vis.y1 || b.y1 > vis.y2) continue;
+      // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
+      const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
+      if (ink) markInk(ctx, true);
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
+      if (ink) markInk(ctx, false);
     }
   }
 
@@ -1148,6 +1166,7 @@ export class Renderer {
     // Highlights behind the structures: broad bands under bonds and discs under atoms
     this.drawHighlights(ctx, doc, atoms, bondSet, layer);
     if (doc.onlyHighlights) return false;
+    markInk(ctx, true);
 
     // Bonds, batched by how they are stroked (and by size, for resized structures).
     const batches = new Map<number, BondBatch>();
@@ -1230,6 +1249,7 @@ export class Renderer {
     }
     curFont = this.drawStereoLabels(ctx, doc, atoms, bondSet, curFont);
     ctx.fillStyle = '#000';
+    markInk(ctx, false);
 
     return true;
   }
@@ -1238,6 +1258,7 @@ export class Renderer {
     const st = doc.style;
     // (an arrow of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
     const held = figureHeld(doc).hidden.arrows;
+    markInk(ctx, true);
     for (const r of list) {
       if (r.ole?.hidden || held.has(r.id)) continue;
       const lo = Math.min(r.tail.x, r.head.x), hi = Math.max(r.tail.x, r.head.x);
@@ -1262,6 +1283,7 @@ export class Renderer {
       }
       this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
     }
+    markInk(ctx, false);
   }
 
   private drawCaptionList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
@@ -2015,13 +2037,14 @@ export class Renderer {
     ctx.miterLimit = 10;
     const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
     const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
-    // (a box or oval from a PowerPoint file: its outline's own width)
-    const own = (s.kind === 'rect' || s.kind === 'oval') && s.lineWidth !== undefined ? s.lineWidth : undefined;
+    // (a design shape's outline, and a box or oval's from a PowerPoint file: its own width)
+    const own = s.kind === 'geo' ? geoLineWidth(s, lw) : (s.kind === 'rect' || s.kind === 'oval') && s.lineWidth !== undefined ? s.lineWidth : undefined;
     ctx.lineWidth = own ?? (s.bold ? lw * 2.5 : lw);
     ctx.strokeStyle = s.color ?? '#000';
     ctx.fillStyle = s.color ?? '#000';
     const dw = own ?? lw;
-    ctx.setLineDash(s.dotted ? [0.01, dw * 2.6] : s.dashed ? (s.hashSpacing ? hashDash(s.hashSpacing) : [dw * 3, dw * 3]) : []);
+    // (dots are as wide as the line drawn, bold or not, or they would run together)
+    ctx.setLineDash(s.dotted ? [0.01, ctx.lineWidth * 2.6] : s.dashed ? (s.hashSpacing ? hashDash(s.hashSpacing) : [dw * 3, dw * 3]) : []);
     if (s.dotted) ctx.lineCap = 'round';
     ctx.beginPath();
     switch (s.kind) {
@@ -3109,7 +3132,7 @@ export class Renderer {
     const def = geoDef(s.geo);
     const out = shapeOutline(s, w, h);
     const body = moveSteps(out.body, x, y);
-    const width = s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
+    const width = geoLineWidth(s, lw);
     if (s.shadow) {
       const d = s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h));
       const look = shadowLook(s, d);
