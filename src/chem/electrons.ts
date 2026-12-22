@@ -23,7 +23,7 @@ import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetal
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
-import { lineLigands } from './hapto-kekule';
+import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -689,11 +689,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const n = atoms.length;
     // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
     const allene = hapticAllene(doc, atoms);
-    const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (atoms.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
-    for (const m of to) add(m, { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
+    // (thiophene, furan, pyrrole: the heteroatom's lone pair makes three pairs, no X)
+    const neutral = allene || neutralHeteroring(doc, atoms);
+    const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (atoms.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? neutral ? 'heteroarene' : 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
+    for (const m of to) add(m, { name, l: allene ? 2 : neutral ? 3 : Math.floor(n / 2), x: neutral ? 0 : n % 2, z: 0, hapto: n });
     // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
     const charged = atoms.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
-    if (charged !== undefined && n % 2 && !allene) credit(charged, to.length);
+    if (charged !== undefined && n % 2 && !neutral) credit(charged, to.length);
     // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
     // gives the metal nothing, as in ferrocenecarboxylate)
     for (const r of atoms) ownCounted.add(r);
@@ -702,7 +704,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const onLines = new Set<number>();
   for (const l of lineLigands(doc, metals, frag)) {
     const spokes = doc.haptoWritten(l.atoms[0])?.spokes;
-    if (![...l.lines.values()].some((b) => spokes?.has(b.id))) continue;
+    if (![...l.lines.values()].every((b) => spokes?.has(b.id))) continue;
     eta(l.atoms, [l.metal]);
     for (const b of l.lines.values()) onLines.add(b.id);
   }

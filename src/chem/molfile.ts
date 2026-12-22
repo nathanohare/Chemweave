@@ -1044,7 +1044,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (files) continue;
     // as many as the atom's hydrogens were worked out with stay ordinary (see Doc.valenceSum)
     let own = 0;
-    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b)) own += b.order; }
+    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b) && !spokes.has(bid)) own += b.order; }
     let keep = doc.valenceSum(id) - own - radicalElectrons(a);
     // (a bridging atom's bond to boron, aluminum and the like is the one it gives, written below as
     // an ate complex, whichever order the bonds were drawn in: the Tebbe reagent's Cl keeps its

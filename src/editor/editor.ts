@@ -3595,7 +3595,7 @@ export class Editor {
       return;
     }
     if (!metal || !pi) return;
-    bondHapto(doc, metal.id, pi.atoms);
+    joinHapto(doc, metal.id, pi.atoms);
     this.lastEdited = metal.id;
     this.setKeyHot({ kind: 'atom', id: metal.id });
   }
@@ -3663,7 +3663,7 @@ export class Editor {
     }
     if (h?.kind === 'atom') {
       const picked = [...this.sel.atoms].filter((id) => id !== h.id && !doc.atoms.get(id)?.multi);
-      if (picked.length >= 2) {
+      if (picked.length >= 2 && isMetalAtom(doc.atoms.get(h.id))) {
         doc.edit('Add Hapto Bond', () => joinHapto(doc, h.id, picked));
         this.sel = emptySel();
         this.changed();

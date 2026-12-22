@@ -32,6 +32,27 @@ function ligandElement(a: Atom): number {
   return z || a.z;
 }
 
+/**
+ * Whether a ring bonded to a metal has an atom that brings its own lone pair (the O of furan, the S of thiophene, an N
+ * with three bonds or a label, as in N-methylpyrrole or NH), a neutral six-electron ring, not an anion. (A two-bonded N or
+ * P with no H, the pyrrolyl of azaferrocene, is part of an anion.) `bonds`: how many an atom has besides the metal's.
+ */
+function hasLonePair(doc: Doc, atoms: readonly number[], bonds: (id: number) => number): boolean {
+  return atoms.some((m) => {
+    const a = doc.atoms.get(m)!, z = ligandElement(a);
+    if ([8, 16, 34, 52].includes(z)) return true;
+    // (a label is a group on it, NH or NMe; the bare symbol "N", as an imported file may have,
+    // brings no group and is the anion's N)
+    return (z === 7 || z === 15) && ((!!a.label && a.label !== SYMBOLS[z]) || bonds(m) >= 3);
+  });
+}
+
+/** Whether these atoms are a five-membered ring that is neutral on a metal, thiophene or pyrrole: a ligand of three pairs, not an anion. */
+export function neutralHeteroring(doc: Doc, atoms: readonly number[]): boolean {
+  return atoms.length === 5 && atoms.every((id) => !doc.atoms.get(id)!.charge) && [...degrees(doc, atoms).values()].every((d) => d === 2)
+    && hasLonePair(doc, atoms, (id) => (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!, o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1); return !outsideValence(b) && !isMetalAtom(o); }).length);
+}
+
 /** How many of these atoms each is joined to. */
 function degrees(doc: Doc, atoms: readonly number[]): Map<number, number> {
   const among = new Set(atoms);
@@ -257,18 +278,8 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
     const plain = (m: number) => ends.length
       ? inner(m).every((b) => b.order !== 2)
       : all(m).every((b) => b.order !== 2 && (b.order !== 1.5 || members.has(b.a1 === m ? b.a2 : b.a1) || !aromaticBondInRing(doc, b.id)));
-    // A ring with an atom that brings its own lone pair (the O of furan, the S of thiophene, an N
-    // with three bonds or a label, as in N-methylpyrrole or NH) is a neutral six-electron ring on the metal,
-    // not an anion: it is left as drawn. (A two-bonded N or P with no H, the pyrrolyl of
-    // azaferrocene, is part of an anion.)
-    const lonePair = (m: number) => {
-      const x = ligandAtom(m);
-      if ([8, 16, 34, 52].includes(x.z)) return true;
-      // (a label is a group on it, NH or NMe; the bare symbol "N", as an imported file may have,
-      // brings no group and is the anion's N)
-      return (x.z === 7 || x.z === 15) && ((!!x.label && x.label !== SYMBOLS[x.z]) || all(m).length >= 3);
-    };
-    if (!ends.length && c.multi.some(lonePair)) continue;
+    // (a ring with an atom that brings its own lone pair, thiophene or pyrrole, is left as drawn)
+    if (!ends.length && hasLonePair(doc, c.multi, (m) => all(m).length)) continue;
     // (a cumulated C=C=C drawn on the metal, an η³-allene, is a neutral ligand: left as drawn, not
     // rewritten as an allyl anion with a hydrogen more)
     if (ends.length && c.multi.some((m) => inner(m).filter((b) => b.order === 2).length >= 2)) continue;

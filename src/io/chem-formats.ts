@@ -297,9 +297,20 @@ function statedLabel(m: FMol, i: number, z: number | undefined, sums: Map<number
  */
 function plainOnLines(doc: Doc, m: FMol, ids: readonly number[]): void {
   for (const [i, a] of m.atoms.entries()) {
-    if (a.hCount === undefined || a.label || a.showH) continue;
+    if (a.label || a.showH) continue;
     const atom = doc.atoms.get(ids[i]);
-    if (!atom?.label || atom.multi) continue;
+    if (!atom || atom.multi) continue;
+    if (a.hCount === undefined) {
+      // (a pyrrole's N on coordination bonds, with nothing stated, has the hydrogen its two ring bonds leave: shown as NH, as
+      // the drawing has it, since a bare N there is a pyrrolyl's)
+      if (atom.label || atom.charge || atom.radical || (atom.z !== 7 && atom.z !== 15)) continue;
+      const own = (doc.adj.get(atom.id) ?? []).filter((bid) => doc.bonds.get(bid)!.display !== 'dative' && !m.bonds.some((b) => b.dative && doc.bondBetween(ids[b.a], ids[b.b])?.id === bid)).map((bid) => doc.bonds.get(bid)!.order);
+      if (own.length === 2 && own[0] === 1 && own[1] === 1 && doc.haptoWritten(atom.id)?.spokes && doc.adj.get(atom.id)!.some((bid) => doc.haptoWritten(atom.id)!.spokes.has(bid))) doc.updateAtom(atom.id, { label: hLabel(atom.z, 1) });
+      continue;
+    }
+    if (!atom.label) continue;
+    // (the NH of a pyrrole says the ring is neutral: without it the ring would be a pyrrolyl)
+    if (a.hCount > 0 && (atom.z === 7 || atom.z === 15)) continue;
     const spokes = doc.haptoWritten(atom.id)?.spokes;
     if (!spokes || !doc.adj.get(atom.id)?.some((bid) => spokes.has(bid))) continue;
     if (implicitHydrogens(atom.z, doc.valenceSum(atom.id), atom.charge) === a.hCount) doc.updateAtom(atom.id, { label: null });

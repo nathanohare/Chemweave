@@ -25,7 +25,7 @@ beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdk
 
 // Masses of the most abundant isotopes: NIST, Atomic Weights and Isotopic Compositions
 // (physics.nist.gov/cgi-bin/Compositions/stand_alone.pl; Wang et al., Chin. Phys. C 2017, 41, 030003).
-const ISOTOPE: Record<string, number> = { H: 1.00782503, C: 12, N: 14.003074, O: 15.99491462, Si: 27.97692653, Cl: 34.96885268, Cr: 51.94050623, Fe: 55.93493633, Ru: 101.9043441 };
+const ISOTOPE: Record<string, number> = { H: 1.00782503, C: 12, N: 14.003074, O: 15.99491462, Si: 27.97692653, Cl: 34.96885268, Cr: 51.94050623, Fe: 55.93493633, Ru: 101.9043441, Al: 26.98153853, Pd: 105.9034804, W: 183.95093092 };
 const massOf = (formula: string) => [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((t, [, el, n]) => t + ISOTOPE[el] * Number(n || 1), 0);
 
 function exactMass(doc: Doc, files = false): number {
@@ -192,6 +192,72 @@ describe('Split Hapto Bond', () => {
     }
     // (the metal still has their pair: the covalent bond classification's L; M. L. H. Green, J. Organomet. Chem. 1995, 500, 127)
     for (const [doc] of cases) expect(electrons(doc)).toEqual([expect.objectContaining({ l: 1, x: 0 })]);
+  });
+  it('keeps the formula of a ring that is on a second metal too, by a bond of one of its carbons', () => {
+    // no source needed: a phenyl C6H5 and a cyclopentadienyl C5H4 less the hydrogen the second metal replaces
+    for (const [o, z, formula] of [[{ n: 6, orders: ARENE, metal: 24 }, 46, 'C6H5CrPd'], [{ n: 5, orders: CP }, 46, 'C5H4FePd'], [{ n: 5, orders: CP }, 13, 'C5H4AlFe']] as const) {
+      const { doc, ids, metal } = ligand({ ...o, orders: [...o.orders] });
+      doc.edit('Draw', () => { bondHapto(doc, metal, ids); doc.addBond(ids[0], doc.addAtom(260, 100, z).id, 1); });
+      const was = exactMass(doc);
+      expect([formula, was.toFixed(2)]).toEqual([formula, massOf(formula).toFixed(2)]);
+      split(doc);
+      expect([formula, exactMass(doc).toFixed(2)]).toEqual([formula, was.toFixed(2)]);
+    }
+  });
+  it('gives the metal the electrons it had, split at a C–H on a full carbon, an H2 or an Si–H', () => {
+    const cases = [
+      ligand({ n: 2, orders: [1], open: true, metal: 74, atoms: { 0: { z: 1 }, 1: { z: 1 } } }),
+      ligand({ n: 2, orders: [1], open: true, metal: 74, atoms: { 0: { z: 14 }, 1: { z: 1 } }, on: { 0: [6, 1] } }),
+      ligand({ n: 2, orders: [1], open: true, metal: 22, atoms: { 1: { z: 1 } }, on: { 0: [6, 1] } }),
+    ];
+    // (three groups on the Si and the C, so neither has a hydrogen left to lose)
+    for (const c of cases.slice(1)) c.doc.edit('Groups', () => { for (const x of [320, 340]) c.doc.addBond(c.ids[0], c.doc.addAtom(x, 90).id, 1); });
+    for (const { doc, ids, metal } of cases) {
+      doc.edit('Draw', () => bondHapto(doc, metal, ids));
+      const was = electrons(doc);
+      split(doc);
+      expect(electrons(doc)).toEqual(was);
+    }
+  });
+  it('is taken back by a drag with the Hapto Bond tool from the metal to the bond\'s middle', () => {
+    const { doc, ids, metal } = ligand({ n: 2, orders: [2], open: true, metal: 78 });
+    doc.edit('Draw', () => bondHapto(doc, metal, ids));
+    const was = electrons(doc);
+    split(doc);
+    const ed = new Editor(doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), document.createElement('div'));
+    ed.paused = true;
+    const at = (id: number) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y }; }, p = at(ids[0]), q = at(ids[1]);
+    doc.edit('Drag', () => (ed as unknown as { dragHapto(d: object, p: object): void }).dragHapto({ start: at(metal) }, { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }));
+    expect([hapto(doc).length, doc.bondBetween(ids[0], ids[1])!.order, doc.bondBetween(metal, ids[0])]).toEqual([1, 2, undefined]);
+    expect(electrons(doc)).toEqual(was);
+  });
+  it('Add Hapto Bond on two atoms of a ring on lines raises no bond, whichever way the lines were drawn', () => {
+    for (const reverse of [false, true]) {
+      const doc = onLines({ n: 6, orders: ARENE, metal: 24 }, 'solid', 1, reverse), metal = [...doc.atoms.values()].find((a) => isMetalAtom(a))!.id, ids = [...doc.atoms.keys()].filter((id) => id !== metal);
+      doc.edit('Add Hapto Bond', () => joinHapto(doc, metal, [ids[1], ids[2]]));
+      expect([reverse, doc.bondBetween(ids[1], ids[2])!.order]).toEqual([reverse, 1]);
+    }
+  });
+});
+
+describe('a five-membered ring with a lone pair on its heteroatom', () => {
+  const rings: [string, Partial<Atom>, string][] = [['thiophene', { z: 16 }, 'C4H4SCr'], ['furan', { z: 8 }, 'C4H4OCr'], ['pyrrole', { z: 7, label: 'NH' }, 'C4H5NCr']];
+  it('gives the metal three pairs, as an arene does, through its middle and on lines', () => {
+    // (covalent bond classification: a neutral six-electron ligand is L3; M. L. H. Green, J. Organomet. Chem. 1995, 500, 127)
+    for (const [name, atom] of rings) for (const make of [onMiddle, onLines]) {
+      expect([name, electrons(make({ n: 5, orders: [1, 2, 1, 2, 1], atoms: { 0: atom }, metal: 24 }))]).toEqual([name, [expect.objectContaining({ l: 3, x: 0 })]]);
+    }
+  });
+  it('is still pyrrole once saved on lines and opened again', () => {
+    const doc = onLines({ n: 5, orders: [1, 2, 1, 2, 1], atoms: { 0: { z: 7, label: 'NH' } }, metal: 24 });
+    for (const [format, text] of [['mol', writeMolFile(doc).text], ['cml', writeCmlFile(doc).text]] as const) {
+      expect([format, exactMass(sceneToDoc(readScene(format, text)!, doc.style).doc).toFixed(2)]).toEqual([format, massOf('C4H5NCr').toFixed(2)]);
+    }
+    // (and a pyrrolyl a pyrrolyl)
+    const anion = onLines({ n: 5, orders: [1, 2, 1, 2, 1], atoms: { 0: { z: 7 } } });
+    for (const [format, text] of [['mol', writeMolFile(anion).text], ['cml', writeCmlFile(anion).text]] as const) {
+      expect([format, exactMass(sceneToDoc(readScene(format, text)!, anion.style).doc).toFixed(2)]).toEqual([format, massOf('C4H4NFe').toFixed(2)]);
+    }
   });
 });
 

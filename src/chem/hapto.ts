@@ -331,8 +331,9 @@ export function splitHapto(doc: Doc, bondId: number): number[] {
   const out = free.map((id) => doc.addBond(metal, id, 1, display, b.s ? { s: b.s } : {}).id);
   // The lines to a ring, an allyl or a diene take none of its atoms' valence (lineLigands). Where they would
   // take a hydrogen's place (an agostic C–H, two atoms of a benzene ring, an alkyne beside a carbon with a bond
-  // of its own to the metal) they are partial bonds, which don't.
-  if (counts(doc, near) !== was) {
+  // of its own to the metal) they are partial bonds, which don't. So are those to two atoms on a single bond (an H₂, an
+  // Si–H, a C–H of a full carbon): they share its one pair, where two bonds would give the metal two.
+  if (order === 1 || counts(doc, near) !== was) {
     if (pi && order !== undefined) doc.updateBond(pi.id, { order });
     for (const id of out) doc.updateBond(id, { order: PARTIAL });
   }
@@ -346,7 +347,7 @@ export function splitHapto(doc: Doc, bondId: number): number[] {
  */
 export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): void {
   const own = atoms.map((id) => doc.bondBetween(metal, id));
-  const pi = atoms.length === 2 && own.every((b) => b?.order === 1 && !outsideValence(b) && !doc.haptoWritten(b.a1)?.spokes.has(b.id)) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
+  const pi = atoms.length === 2 && own.every((b) => b?.order === 1 && !outsideValence(b) && !doc.haptoWritten(b.a1 === metal ? b.a2 : b.a1)?.spokes.has(b.id)) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
   // (only where both atoms have room for the double bond: not between the nitrogens of a hydrazine or a pyrazolate)
   const room = (id: number) => {
     const a = doc.atoms.get(id)!;
