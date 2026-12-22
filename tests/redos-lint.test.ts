@@ -31,7 +31,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/sd-text.ts': 2,
   'src/io/table-clip.ts': 1,
   'src/io/xlsx-ole.ts': 1,
-  'src/io/xlsx-relocate.ts': 1,
   'src/kb/compounds.ts': 6,
   'src/kb/tables.ts': 1,
   'src/library/online.ts': 1,
