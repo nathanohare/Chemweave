@@ -4,6 +4,7 @@
 
 import type { Caption, Doc, ParaStyle, TextRun } from '../model';
 import { fieldOf, movedText, normalizeRuns, plainText, retextRuns, styleOf } from '../richtext';
+import { carriedPara } from '../text/paragraphs';
 
 export interface OutlineLine { text: string; level: number }
 export interface SlideOutline {
@@ -181,6 +182,27 @@ function looksAsWritten(doc: Doc, title: string | null, body: OutlineLine[] | nu
 }
 
 /**
+ * The paragraphs of a body whose lines changed from `was` to `now`: the lines the same at its start
+ * and end keep their own formatting, those changed between them take it one by one, and each line
+ * added has that of the line before it, as Enter gives it (the first, that of the line it went in
+ * front of). A body with no lines yet starts from its empty line's formatting.
+ */
+function linesParas(paras: ParaStyle[] | undefined, was: string[], now: OutlineLine[]): ParaStyle[] {
+  const m = was.length, n = now.length, max = Math.min(m, n);
+  let p = 0, q = 0;
+  while (p < max && was[p] === now[p].text) p++;
+  while (q < max - p && was[m - 1 - q] === now[n - 1 - q].text) q++;
+  const out: ParaStyle[] = [];
+  now.forEach((l, i) => {
+    const old = i >= n - q ? i - n + m : i < m - q ? i : -1;
+    const from: ParaStyle = old >= 0 ? { ...(paras?.[old] ?? {}) } : carriedPara(out[i - 1] ?? paras?.[0] ?? {});
+    if (l.level) from.level = l.level; else delete from.level;
+    out.push(from);
+  });
+  return out;
+}
+
+/**
  * Write a title and body lines into a slide's placeholders (inside an edit of `doc`). Only what
  * changed is written, so a placeholder's own formatting stays when its text did not change.
  * `looks` (from Outline View) gives each character's bold, italic, underline and position, by
@@ -206,14 +228,10 @@ export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[]
     let runs = !retexted ? b.runs : text ? (b.runs.length ? retextRuns(b.runs, text, style) : [{ ...style, text }]) : [];
     if (looks?.body) runs = withLooks(runs, looks.body.flatMap((l, i) => [...l, ...(i < looks.body!.length - 1 ? [undefined] : [])]));
     if (retexted) {
-      // each line keeps its old paragraph's look (a bullet, for body text), at its new level
-      const paras: ParaStyle[] = body.map((l, i) => {
-        const old = b.paras?.[i] ?? b.paras?.[b.paras.length - 1] ?? (b.ph === 'body' ? { list: 'bullet' as const } : {});
-        const p: ParaStyle = { ...old };
-        if (l.level) p.level = l.level; else delete p.level;
-        return p;
-      });
-      doc.updateCaption(b.id, { runs, paras: paras.length ? paras : b.ph === 'body' ? [{ list: 'bullet' }] : undefined });
+      // each line keeps its own paragraph's look (a bullet, or none), at its new level; a body left
+      // with no text keeps its first line's for what is typed next
+      const paras = linesParas(b.paras, (was.body ?? []).map((l) => l.text), body.length ? body : [{ text: '', level: 0 }]);
+      doc.updateCaption(b.id, { runs, paras: paras.some((p) => Object.keys(p).length) ? paras : undefined });
       changed = true;
     } else if (!sameRuns(runs, b.runs)) { doc.updateCaption(b.id, { runs }); changed = true; }
   }
