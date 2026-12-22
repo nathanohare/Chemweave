@@ -75,6 +75,17 @@ export function besideIn<T>(pair: SplitPair<T> | null, t: T): T | null {
 }
 
 /**
+ * How a tab shows in the row of tabs: highlighted when it is the one being worked on (`focus`: the
+ * canvas beside a document or sheet, while it has the keys), shaded when it is on the other side of
+ * the split showing.
+ */
+export function tabMark<T>(t: T | undefined, focus: T, active: T, besideActive: T | null): { on: boolean; beside: boolean } {
+  const on = t !== undefined && t === focus;
+  const other = besideActive === null ? null : focus === active ? besideActive : active;
+  return { on, beside: t !== undefined && !on && t === other };
+}
+
+/**
  * Both sides stay live (a drawing beside a document or sheet: they don't use the drawing area, so
  * the drawing can be worked on at the same time). Any other pair shows the side not being worked
  * on as a picture until it is clicked.

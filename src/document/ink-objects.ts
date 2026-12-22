@@ -5,7 +5,7 @@
 import type { Rect, Vec } from '../geom';
 import type { Shape } from '../model';
 import * as rt from '../richtext';
-import { inkColor, inkLine, inkShape, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
+import { inkColor, inkLine, inkShape, inkTag, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { isInkId } from '../design/geo';
 import { lastStart } from '../text/paragraphs';
 import { floatOf, nextObjectId, objectOffsets, objectRun, type DocObject, type DocText, type Float } from './document';
@@ -122,9 +122,16 @@ function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject; bo
   const own = new Map([...objectOffsets(t.runs)].map(([k, v]) => [v, k]));
   const at = new Map<number, number[]>();
   let added = false;
+  const pageOf = (box: Rect) => pageAt(lay, (box.y1 + box.y2) / 2);
+  // (the lines of one ink object of Word's go in one place in the text while they are on one page, so they stay that object)
+  const together = new Map<string, { page: PageBox; top: number } | null>();
+  for (const { o, box } of items) {
+    const key = inkTag(o.geo)?.key, page = pageOf(box), had = key === undefined ? null : together.get(key);
+    if (key !== undefined && had !== null) together.set(key, had && had.page !== page ? null : { page, top: Math.min(had?.top ?? Infinity, box.y1) });
+  }
   for (const { id, o, box, float } of items) {
-    const w = rd(box.x2 - box.x1), h = rd(box.y2 - box.y1), page = pageAt(lay, (box.y1 + box.y2) / 2);
-    let { at: place, page: on } = anchorOf(page.index, box.y1), y = box.y1 - page.top;
+    const w = rd(box.x2 - box.x1), h = rd(box.y2 - box.y1), page = pageOf(box);
+    let { at: place, page: on } = anchorOf(page.index, together.get(inkTag(o.geo)?.key ?? '')?.top ?? box.y1), y = box.y1 - page.top;
     if (on < 0) {
       // (nothing but tables: an empty paragraph after them)
       if (!added) t = { ...t, runs: [...t.runs, { text: '\n' }], paras: [...t.paras, {}] };

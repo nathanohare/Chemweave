@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { applyRibbon, readRibbons } from '../src/ui/ribbon-custom';
+import { applyRibbon, readRibbons, ribbonMenuWanted } from '../src/ui/ribbon-custom';
 import { fitRow } from '../src/ui/ribbon-fit';
 
 describe('a folded group after the ribbon is rearranged', () => {
@@ -86,7 +86,13 @@ describe('Presentation Home at a laptop width (1366 × 768)', () => {
 
 describe('a folded group button', () => {
   it('opens the ribbon right-click menu, as the group name it stands for does', () => {
-    const main = readFileSync(resolve('src/main.ts'), 'utf8');
-    expect(main).toContain("closest('.rb-tabs, .rb-label, .rb-fold-btn')");
+    const fold = document.createElement('button');
+    fold.className = 'rb-fold-btn';
+    document.body.append(fold);
+    const wanted: boolean[] = [];
+    document.body.addEventListener('contextmenu', (e) => wanted.push(ribbonMenuWanted(e)), { once: true });
+    fold.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    fold.remove();
+    expect(wanted).toEqual([true]);
   });
 });

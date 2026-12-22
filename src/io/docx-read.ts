@@ -13,6 +13,7 @@
 // typed into here, and a table of figures (a TOC field for captions) as one worked out here.
 
 import { readInkXml } from './ink-xml';
+import { contentPartInk, inkChoice, type OfficeInk } from './inkml';
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
 import { readDefaultTab, readKeptSettings } from './docx-settings';
 import { Doc } from '../model';
@@ -1937,6 +1938,10 @@ class DocxReader {
 
   /** The part of a choice of contents (mc:AlternateContent) to read: the plain one meant for older programs. */
   private alternate(el: Element): Element | null {
+    // ink drawn in Word: its lines (their fallback is a picture of them)
+    const ink = inkChoice(el);
+    // (in a table's cell, which holds no ink here, the picture is what shows)
+    if (ink && !el.closest('tc') && this.wordInk(ink)) return ink.closest('Choice');
     // Word 2010's text boxes (wps) are read from the choice itself; their fallback is an older shape
     const choice = kid(el, 'Choice');
     // (so are its shapes without text: their fallback is a VML rect, line or oval, never read)
@@ -1949,6 +1954,13 @@ class DocxReader {
     // Word 2016's newer charts (histograms, box charts): their fallback is only a picture
     if (choice && /(^|\s)cx\d*(\s|$)/.test(choice.getAttribute('Requires') ?? '') && Array.from(choice.getElementsByTagNameNS('*', 'graphicData')).some((g) => /chartex/.test(g.getAttribute('uri') ?? ''))) return choice;
     return kid(el, 'Fallback') ?? choice;
+  }
+
+  /** The ink object a w14:contentPart shows; null for one that isn't ink floating over the page (one in line with the text is its picture). */
+  private wordInk(part: Element): OfficeInk | null {
+    const box = part.closest('anchor'), xfrm = kid(part, 'xfrm'), ext = kid(xfrm, 'ext') ?? kid(box, 'extent'), pr = kid(box, 'docPr');
+    const said = { ...(pr?.getAttribute('descr') ? { descr: pr.getAttribute('descr')! } : {}), ...(pr?.getAttribute('title') ? { title: pr.getAttribute('title')! } : {}) };
+    return box ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
   }
 
   /**
@@ -3737,6 +3749,21 @@ class DocxReader {
     const data = kid(box, 'graphic', 'graphicData');
     const pic = kid(data, 'pic');
     const wsp = kid(data, 'wsp');
+    // ink drawn in Word: each of its lines, where it is
+    const part = kid(data, 'contentPart'), ink = part && this.wordInk(part);
+    if (ink) {
+      const base = this.floatOf(box, null, shown.w), { align: _, ...float } = base ?? { wrap: 'front' as const, x: 0, y: 0 };
+      // (each line takes the ink's place in the stack, in their order, not the ink itself)
+      const own = base && this.stack[this.stack.length - 1]?.fl === base ? this.stack.pop()! : null;
+      // (Word's own name for it is not one given in the Selection Pane)
+      if (/^Ink \d+$/.test(float.name ?? '')) delete float.name;
+      ink.pieces.forEach((p, k) => {
+        const fl: Float = { ...float, x: round(float.x + p.x), y: round(float.y + p.y) };
+        if (own) this.stack.push({ ...own, fl, sub: k });
+        this.emitObject(ctx, { kind: 'textbox', geo: p.geo, runs: [], w: round(p.w), h: round(p.h), float: fl, fill: p.color, ...(p.transparency ? { clear: p.transparency } : {}) }, r);
+      });
+      return;
+    }
     // a text box, or a shape with no text in it (Word's Insert > Shapes)
     if (wsp && this.wordShape(wsp, name, shown, (look) => (box.localName === 'anchor' ? this.floatOf(box, look, shown.w, shown.h) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) }, r, ctx)) return;
     const chartEl = kid(data, 'chart');

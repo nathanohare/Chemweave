@@ -19,7 +19,7 @@
 // Excel's theme are kept the same way: as the file had them, brought up to date where saving
 // changes them, as Office does.
 
-import { REL, partKey, kids, xml, type Package, type PackageReader } from './ooxml';
+import { NS, REL, partKey, kids, xml, type Package, type PackageReader } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
@@ -150,16 +150,19 @@ export interface KeptReadOptions {
 export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptParts | undefined {
   const out: KeptParts = {};
   // custom XML parts, in the order the main part lists them (any it doesn't list after)
-  const items: string[] = [];
-  for (const r of pkg.rels(opts.main).values()) if (r.type === KEPT_REL.customXml && !r.external) items.push(r.target);
-  for (const name of pkg.names()) if (/^customXml\/item\d+\.xml$/i.test(name) && !items.includes(name)) items.push(name);
+  // (each part once, however its name is written)
+  const items = new Map<string, string>();
+  const add = (path: string) => { const key = partKey(path); if (!items.has(key)) items.set(key, path); };
+  for (const r of pkg.rels(opts.main).values()) if (r.type === KEPT_REL.customXml && !r.external) add(r.target);
+  for (const name of pkg.names()) if (/^customXml\/item\d+\.xml$/i.test(name)) add(name);
   const xmlParts: KeptXml[] = [];
-  for (const path of items) {
+  for (const path of items.values()) {
     const text = pkg.text(path);
     if (text === null) continue;
     let root: Element | null = null;
     try { root = pkg.xml(path)?.documentElement ?? null; } catch { root = null; }
-    if (!root || opts.ours?.(root)) continue;
+    // (ink's parts hang by the same relationship as custom XML: kept with it, a line of ink erased here would stay in the file)
+    if (!root || root.namespaceURI === NS.inkml || opts.ours?.(root)) continue;
     const propsPath = pkg.relOfType(path, KEPT_REL.customXmlProps);
     const props = propsPath ? pkg.text(propsPath) : null;
     xmlParts.push({ xml: text, ...(props ? { props } : {}) });
