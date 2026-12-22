@@ -29,6 +29,7 @@ function keep(f: HTMLElement, workTop: number, workBottom: number): void {
   work.getBoundingClientRect = () => ({ top: workTop, bottom: workBottom, left: 0, right: 390, width: 390, height: workBottom - workTop, x: 0, y: workTop, toJSON() {} }) as DOMRect;
   const self = {
     watchRows() {},
+    clearFound() {},
     hooks: { get: () => ({ places: { main: { corner: 'right' } } }), work: () => work },
     frames: new Map([['main', f]]),
     toCorner(g: HTMLElement) { g.style.top = `${workTop + 6}px`; },

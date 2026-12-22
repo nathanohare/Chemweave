@@ -233,7 +233,7 @@ export class SheetMode {
     // the shared Font group in the ribbon (done once for the page; main.ts usually has already)
     installFontGroups();
     this.chem = chem;
-    this.pictures = new StructurePictures(() => this.book?.drawingStyle ?? ({} as DocStyle));
+    this.pictures = new StructurePictures(() => this.book?.drawingStyle);
     const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
     this.nameBox = $('#sh-name');
     this.bar = $('#sh-formula');
@@ -360,7 +360,7 @@ export class SheetMode {
   private inkOn(pens: InkPens): PageInk {
     const v = this.view, PT = 0.75;
     // (a line is measured in the pane it starts in, frozen or scrolled, all the way)
-    let pane: { row: number; col: number } | undefined;
+    let pane: { row: number; col: number } | undefined, drawnIn = pane;
     const inks = (ids: number[], label: string, change: (o: SheetInk) => SheetObject | null) => {
       const which = new Set(ids);
       v.setObjects(label, (list) => list.flatMap((o) => { if (!which.has(o.id) || !isSheetInk(o)) return [o]; const got = change(o); return got ? [got] : []; }));
@@ -383,11 +383,16 @@ export class SheetMode {
         if (got.length) v.setObjects(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (list) => [...list, ...got]);
         return got.map((o) => o.id);
       },
+      snap: (stroke, look) => {
+        const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => { const q = { x: p.x / PT, y: p.y / PT }; return drawnIn ? v.pointSeen(q, drawnIn) : q; })) : [];
+        if (cells.length) this.edit('Fill Color', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
+        return cells.length > 0;
+      },
       remove: (ids) => inks(ids, 'Erase Ink', () => null),
       move: (ids, dx, dy) => inks(ids, 'Move', (o) => ({ ...o, at: v.anchorMoved(o, dx / PT, dy / PT) })),
       recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch, (dx, dy) => v.anchorMoved(o, dx, dy))),
       lookOf: (id) => { const o = v.sheet?.objects.find((x) => x.id === id); return isSheetInk(o) ? sheetInkLook(o) : null; },
-      preview: (p) => { if (!p) pane = undefined; v.inkPreview = p; v.render(); },
+      preview: (p) => { if (!p) { drawnIn = pane; pane = undefined; } v.inkPreview = p; v.render(); },
       zoom: (k) => v.setZoom(v.zoom * k),
     }, pens);
   }

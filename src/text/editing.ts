@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
-import { parseRev, revText, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
+import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
@@ -32,6 +32,9 @@ export const INDENT_STEP = 18;
 
 /** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
 interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean }
+
+/** What TextEditing.mark keeps, for goBack. */
+export interface EditMark extends Snap { upstream: boolean; pending: Partial<rt.RunStyle> | null; held: Snap | null; lastKind: { kind: string; time: number; at: number }; joined: boolean; undo: Snap[]; redo: Snap[] }
 
 export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' | 'lineStart' | 'lineEnd' | 'textStart' | 'textEnd';
 
@@ -810,21 +813,54 @@ export class TextEditing {
    */
   fix(edits: FixEdit[], kind = 'format'): void {
     if (!edits.length) return;
-    let runs = this.t.runs;
     let paras = this.t.paras;
+    const styled: { start: number; end: number; patch: Partial<rt.RunStyle> }[] = [];
     for (const e of edits) {
       const patch: Partial<rt.RunStyle> = {};
       if (e.pos) Object.assign(patch, { sub: e.pos === 'sub' || undefined, sup: e.pos === 'sup' || undefined, formula: undefined });
       if (e.italic !== undefined) patch.italic = e.italic || undefined;
       if (e.bold !== undefined) patch.bold = e.bold || undefined;
-      if (Object.keys(patch).length) runs = rt.applyStyle(runs, e.start, e.end, patch);
+      if (Object.keys(patch).length && e.end > e.start) styled.push({ start: e.start, end: e.end, patch });
     }
+    let runs = rt.applyStyles(this.t.runs, styled);
     // (nothing changed, the look was already there: no step of Undo that does nothing)
     if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return;
     let anchor = this.anchor, focus = this.focus;
     const moved = (at: number, e: FixEdit, len: number) => (at >= e.end ? at + len - (e.end - e.start) : at > e.start ? e.start + len : at);
     const who = this.track?.();
-    for (const e of [...edits].filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start)) {
+    if (who && trackingFormatting() && styled.length) {
+      // (tracked like formatting by hand: the places in order and apart, as trackFormattingIn takes them)
+      const places: [number, number][] = [];
+      for (const e of [...styled].sort((a, b) => a.start - b.start)) {
+        const last = places[places.length - 1];
+        if (last && e.start <= last[1]) last[1] = Math.max(last[1], e.end);
+        else places.push([e.start, e.end]);
+      }
+      runs = trackFormattingIn(this.t.runs, runs, places, who);
+    }
+    let words = edits.filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start);
+    // (many words changed with changes tracked, as Change All does: in one pass, not one over the whole text for each)
+    if (who && words.length > 1) {
+      const text = rt.plainText(runs);
+      const asc = [...words].reverse();
+      if (asc.every((e, i) => e.start >= 0 && e.end > e.start && e.end <= text.length && (!i || asc[i - 1].end <= e.start) && !e.text!.includes('\n') && !text.slice(e.start, e.end).includes('\n'))) {
+        const got = trackedReplaceAll(runs, asc.map((e) => ({ start: e.start, end: e.end, text: (was) => [{ ...rt.typingStyle(was, 0, e.end - e.start, this.defaults), text: e.text! }] })), who);
+        const shift = (at: number): number => {
+          // (the last place that starts before it)
+          let lo = 0, hi = asc.length;
+          while (lo < hi) { const m = (lo + hi) >> 1; if (asc[m].start < at) lo = m + 1; else hi = m; }
+          if (!lo) return at;
+          const e = asc[lo - 1];
+          return got.carets[lo - 1] + Math.max(0, at - e.end);
+        };
+        anchor = shift(anchor);
+        focus = shift(focus);
+        runs = got.runs;
+        paras = fitParas(paras, paraCount(text));
+        words = [];
+      }
+    }
+    for (const e of words) {
       const text = rt.plainText(runs);
       const style = rt.typingStyle(runs, e.start, e.end, this.defaults);
       if (who) {
@@ -869,6 +905,42 @@ export class TextEditing {
     this.lastKind = { kind: '', time: 0, at: -1 };
     if (redo) this.redoStack.push({ t: redo, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
     return true;
+  }
+
+  /** The text, the selection and the steps of Undo and Redo as they are now, for goBack. */
+  mark(): EditMark {
+    return { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream, pending: this.pending, held: this.held, lastKind: { ...this.lastKind }, joined: !!this.joined?.done, undo: [...this.undoStack], redo: [...this.redoStack] };
+  }
+
+  /**
+   * Back to how all was at `m`, as if nothing had been done since: for a change of several parts
+   * turned away partway, whose first parts must not stay. The guard isn't asked: nothing new is made.
+   */
+  goBack(m: EditMark): void {
+    this.t = m.t;
+    this.anchor = m.anchor;
+    this.focus = m.focus;
+    this.upstream = m.upstream;
+    this.pending = m.pending;
+    this.held = m.held;
+    this.lastKind = { ...m.lastKind };
+    if (this.joined) this.joined.done = m.joined;
+    this.undoStack = [...m.undo];
+    this.redoStack = [...m.redo];
+    this.goalX = null;
+    this.lay = null;
+    this.onChange('text');
+  }
+
+  /**
+   * Undo here goes back to `t` (the text before the last change) and no further: what was done
+   * before it is taken back another way (a document's box, whose document has a step in between).
+   */
+  undoOnlyTo(t: RichText): void {
+    const last = this.undoStack[this.undoStack.length - 1];
+    const n = rt.plainText(t.runs).length;
+    const at = Math.max(0, Math.min(n, this.focus - (this.text.length - n)));
+    this.undoStack = [last?.t === t ? last : { t, anchor: at, focus: at, upstream: false }];
   }
 
   /** The furthest text Redo would bring back (before any of it is redone), if any. */

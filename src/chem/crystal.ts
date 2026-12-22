@@ -540,10 +540,17 @@ export function spaceGroupMarked(text: string): string {
   // so is every underscore of a symbol written with them for spaces from its lattice letter on,
   // "P_4_2_2" or "P_43_21_2")
   const plain = cifPlain(text);
-  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? n + m + (more ? ' ' : '') : all));
+  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? `${n}\u2060${m}` + (more ? ' ' : '') : all));
   let parts = screws.replace(/_/g, ' ').split(/\s+/).filter(Boolean);
   if (parts.length === 4 && parts.filter((p) => p === '1').length === 2) parts = [parts[0], ...parts.slice(1).filter((p) => p !== '1')];
-  return parts.map((p) => p.replace(/-(\d)/g, '$1̅').replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), '$1_{$2}').replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
+  // (with its screw axes written with underscores, two other digits together are two rotation axes: the 22 of "P6_522",
+  // the 32 of "P4_332"; with none, two digits are a screw axis only where one n_m has m less than n: "P 65 2 2", not "F23")
+  // (nor on an R lattice, whose "R32" is R 3 2, also in its hexagonal setting, "H32"; nor the 31 of "P31m" and "P31c", P 3 1 m
+  // and P 3 1 c: no space group has a 3_1 axis with a mirror or glide after it. International Tables, vol. A, nos. 155, 157, 159)
+  // (a 21 beside an axis with an underscore, "P 4_3 21 2", is still 2_1: a fourfold axis has no 2 1 after it, as a threefold one has, "P3_121")
+  const marked = screws.includes('\u2060'), trigonal = /31\s*[mc]/i.test(plain), tetragonal = /4\u2060/.test(screws), rhombohedral = /^\s*[RH]/i.test(plain);
+  const axes = (p: string) => (marked ? p.replace(/(\d)\u2060(\d)/g, '$1_{$2}').replace(/^21(?=2?$)/, (axis) => (tetragonal ? '2_{1}' : axis)) : p.replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), (all, n: string, m: string) => (!rhombohedral && Number(m) < Number(n) && !(trigonal && n + m === '31') ? `${n}_{${m}}` : all)));
+  return parts.map((p) => axes(p.replace(/-(\d)/g, '$1̅')).replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
 }
 
 /**
