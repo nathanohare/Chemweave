@@ -2,6 +2,7 @@
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
 import { trimEndChars } from '../text/space-runs';
+import { chargeDigitAt } from './typed-charge';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
@@ -453,7 +454,8 @@ const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'I3-', 'Br3-']);
 
 /** Do the digits before the sign of a lone element (`tail`: "3+", "2-") count atoms, as in N2+ and Br3−, not its charge, as in Fe3+? */
 export function digitsCountAtoms(el: string, tail: string): boolean {
-  return COUNTED_IONS.has(el + tail.replace('−', '-'));
+  // (no ion has a charge of ten: C60− has 60 atoms)
+  return COUNTED_IONS.has(el + tail.replace('−', '-')) || /^\d\d/.test(tail);
 }
 
 export function tokenize(label: string): Token[] {
@@ -539,6 +541,15 @@ export function tokenize(label: string): Token[] {
       if (prev && /\d/.test(label[i]) && (prev.kind !== 'other' || /^[)\]]$/.test(prev.text))) {
         let j = i;
         while (j < label.length && /\d/.test(label[j])) j++;
+        // SO42−, Hg22+, Fe(CN)63−: the last digit is the charge, the ones before it count
+        const chargeAt = j + 1 === label.length ? chargeDigitAt(label) : undefined;
+        if (chargeAt !== undefined && chargeAt >= i) {
+          if (chargeAt > i) Object.assign(prev, { count: Number(label.slice(i, chargeAt)), explicit: true, countAt: i });
+          prev.charge = label.slice(chargeAt);
+          prev.chargeAt = chargeAt;
+          i = label.length;
+          continue;
+        }
         if (/[+\-−]/.test(label[j] ?? '') && (j + 1 === label.length) && out.length === 1 && prev.kind === 'el' && i === prev.text.length && !digitsCountAtoms(prev.text, label.slice(i))) {
           // a lone element: Fe3+ is iron(III); otherwise digits count atoms, as in NH3+ and SO3−
           // (and in N2+, the diazonium group, N3−, azide, and I3−, triiodide: digitsCountAtoms)
@@ -2415,7 +2426,7 @@ class LabelBuilder {
         return free <= 1;
       });
     };
-    const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2 && !it.charge
+    const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2
       && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
     const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || whole());
     const chain = !it.hang && !onMetal && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
@@ -2433,7 +2444,8 @@ class LabelBuilder {
       if (it.group.length === 1 && 'tok' in it.group[0]) this.closeDiol(this.backbone, it.group[0].tok.text, off, it.charge);
       if (chain) this.backbone = off + end;
     }
-    this.setCharge(this.backbone, it.charge);
+    // (a metal carbonyl's charge is the metal's, Fe(CO)4 2−, not a carbonyl carbon's)
+    this.setCharge(onMetal && co ? b : this.backbone, it.charge);
   }
 
   /**
@@ -2462,6 +2474,7 @@ class LabelBuilder {
       this.setCharge(h, q);
     }
     this.halidesCharge();
+    this.sharedCharge();
     return this.g.atoms.length ? this.g : null;
   }
 
@@ -2479,6 +2492,28 @@ class LabelBuilder {
       if (this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
       a.charge = 0;
       c.charge = -1;
+    });
+  }
+
+  /**
+   * A charge of 2− or more typed after the last halogen or oxygen of an ion, which one such atom can't
+   * have: the atom they are on takes a halide's (SiF6 2−, BeF4 2−, TeCl6 2−), and the oxygens on it take an
+   * oxyanion's, one each, as many of its oxo groups opened as that needs (SiO4 4−, SiO3 2−).
+   */
+  private sharedCharge(): void {
+    this.g.atoms.forEach((a, i) => {
+      if (a.charge > -2 || a.dummy || !(HALIDES.has(a.z) || a.z === 8)) return;
+      const at = (j: number) => this.g.bonds.filter((b) => b.a === j || b.b === j);
+      const own = at(i), to = own.length === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
+      if (!c || c.dummy || c.charge || this.body.has(to) || this.body.has(i)) return;
+      if (a.z !== 8) { [c.charge, a.charge] = [a.charge, 0]; return; }
+      const oxygens = at(to).map((b) => ({ b, o: b.a === to ? b.b : b.a }))
+        .filter(({ o }) => this.g.atoms[o].z === 8 && !this.body.has(o) && !this.g.atoms[o].hCount && at(o).length === 1 && (o === i || !this.g.atoms[o].charge))
+        .sort((x, y) => x.b.order - y.b.order);
+      if (oxygens.length < -a.charge) return;
+      const q = -a.charge;
+      a.charge = 0;
+      for (const { b, o } of oxygens.slice(0, q)) { this.g.atoms[o].charge = -1; b.order = 1; }
     });
   }
 }
@@ -3574,12 +3609,14 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
 /**
  * Whether a label with a charge, typed or beside it, that takes no bond is an ion with no structure of ordinary bonds:
  * a dihalogen's, Cl2 −, whose two atoms share three electrons, or Cl2 +. Left unread, not read as HCl beside Cl⁻.
- * So too a metal's oxo ion that can't have its charge (oxoMetalate), CrO4 −: not read as hydroxides.
+ * So too a metal's oxo ion that can't have its charge (oxoMetalate), CrO4 −: not read as hydroxides. And
+ * a cluster typed with its charge on the line, Sn94−: neither 94 atoms nor nine with hydrogens.
  */
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
   if (ext !== 0) return false;
+  if (/^(?!C\d)[A-Z][a-z]?\d\d+[-−+]$/.test(label.trim()) && chargeDigitAt(label.trim()) === undefined && elementNumber(label.trim().replace(/\d.*/, '')) !== undefined) return true;
   const text = label.trim(), typed = charge ? null : /^(.*?)([-−]+|\++)$/.exec(text);
   return oxoMetalate(typed ? typed[1] : text, typed ? (typed[2][0] === '+' ? 1 : -1) * typed[2].length : charge) === null;
 };

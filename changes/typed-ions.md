@@ -1,0 +1,1 @@
+Fixed: An ion typed as plain text with its charge straight after a count is read as that ion: SO42- is sulfate, PtCl42- tetrachloroplatinate, Fe(CN)63- hexacyanoferrate and Hg22+ mercury(I), in labels, text and the electron count. Before, the digits were read as one count, 42 oxygens, and the formula and mass were wrong.
