@@ -2496,7 +2496,7 @@ class LabelBuilder {
 
   /**
    * A charge of 2− or more typed after the last halogen or oxygen of an ion, which one such atom can't
-   * have: the atom they are on takes a halide's (SiF6 2−, BeF4 2−, TeCl6 2−), and the oxygens on it take an
+   * have: the atom they are on takes a halide's (SiF6 2−, BeF4 2−), and the oxygens on it take an
    * oxyanion's, one each, as many of its oxo groups opened as that needs (SiO4 4−, SiO3 2−).
    */
   private sharedCharge(): void {
@@ -2507,7 +2507,8 @@ class LabelBuilder {
       if (!c || c.dummy || c.charge || this.body.has(to) || this.body.has(i)) return;
       if (a.z !== 8) { [c.charge, a.charge] = [a.charge, 0]; return; }
       const oxygens = at(to).map((b) => ({ b, o: b.a === to ? b.b : b.a }))
-        .filter(({ o }) => this.g.atoms[o].z === 8 && !this.body.has(o) && !this.g.atoms[o].hCount && at(o).length === 1 && (o === i || !this.g.atoms[o].charge))
+        // (not the oxygen the structure is bonded by, R–OPO3 2−)
+        .filter(({ o }) => (o !== 0 || !this.ext) && this.g.atoms[o].z === 8 && !this.body.has(o) && !this.g.atoms[o].hCount && at(o).length === 1 && (o === i || !this.g.atoms[o].charge))
         .sort((x, y) => x.b.order - y.b.order);
       if (oxygens.length < -a.charge) return;
       const q = -a.charge;
@@ -3357,12 +3358,15 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   }
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
+  let ion: MiniGraph | undefined;
   const whole = nick ? undefined : WHOLE_FORMULAS[label.replace('−', '-')];
   if (whole) {
     r.g = parseSmiles(whole);
     // (none of them has a bond to give: joined to a structure it is shown flagged, as before)
     if (ext > 0) r.over = [{ atom: 0, z: r.g.atoms[0].z, used: ext + valenceOfBonds(r.g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), r.g.atoms[0].z), max: maxValence(r.g.atoms[0].z) ?? 0, h: 0 }];
   }
+  // (S4 2−, Hg2 2+ and the like typed on the line: the ion itself, not a chain that takes hydrogens)
+  else if (!nick && !charge && (ion = typedChainIon(label, ext))) r.g = ion;
   else if (!nick && (isGenericLabel(label) || isElementList(label))) r.g = { atoms: [{ z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [] };
   else if (!nick && ext === 0 && (items = groupItems(formulaGroups(tokenize(label)))) && items.length > 1 && 'tok' in items[0] && ALKALI.has(items[0].tok.text) && items[0].tok.count <= 1 && !items[0].tok.charge && !items.slice(1).every(isH)) {
     // a salt written as one label (NaBH4, KOtBu, LiAlH4): the metal cation and the anion, not bonded
@@ -3605,17 +3609,25 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   return { atoms, bonds: [{ a: 0, b: 1, order: charge < 0 ? order - 1 : order }] };
 }
 
+/** The ion chargedDiatomic reads a label of one element with its charge typed on the line as (Se22−, Hg22+), or undefined. */
+function typedChainIon(label: string, ext: number): MiniGraph | undefined {
+  const at = /^[A-Z][a-z]?\d\d[-−+]$/.test(label) ? chargeDigitAt(label) : undefined;
+  return at === undefined ? undefined : chargedDiatomic(label.slice(0, at), ext, (label.endsWith('+') ? 1 : -1) * Number(label[at]));
+}
+
 /**
  * Whether a label with a charge, typed or beside it, that takes no bond is an ion with no structure of ordinary bonds:
  * a dihalogen's, Cl2 −, whose two atoms share three electrons, or Cl2 +. Left unread, not read as HCl beside Cl⁻.
  * So too a metal's oxo ion that can't have its charge (oxoMetalate), CrO4 −: not read as hydroxides. And
- * a cluster typed with its charge on the line, Sn94−: neither 94 atoms nor nine with hydrogens.
+ * a cluster or a metal's hydride typed with its charge on the line, Sn94−, C602− or ReH92−, bonded or not:
+ * neither 94 atoms nor nine with hydrogens.
  */
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
+  const count = /^([A-Z][a-z]?)(H?)\d\d+[-−+]$/.exec(label.trim());
+  if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
   if (ext !== 0) return false;
-  if (/^(?!C\d)[A-Z][a-z]?\d\d+[-−+]$/.test(label.trim()) && chargeDigitAt(label.trim()) === undefined && elementNumber(label.trim().replace(/\d.*/, '')) !== undefined) return true;
   const text = label.trim(), typed = charge ? null : /^(.*?)([-−]+|\++)$/.exec(text);
   return oxoMetalate(typed ? typed[1] : text, typed ? (typed[2][0] === '+' ? 1 : -1) * typed[2].length : charge) === null;
 };

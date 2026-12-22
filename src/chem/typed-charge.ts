@@ -1,7 +1,9 @@
 // The charge of an ion typed as plain text, its digits run together: SO42- is SO₄²⁻, not S with
 // 42 oxygens, and Fe(CN)63- is Fe(CN)₆³⁻ (IUPAC Red Book 2005, IR-4.3: a charge is a superscript,
 // the number before the sign, so on one line it follows the last count). The one place that
-// decides it: labels, text and the hydrogen count of a label all ask here.
+// decides how a label or a species in text is read. The Raise Charge Digits command (text/charge-digits.ts)
+// only changes how text someone selected looks, so it also raises a digit this leaves in the count
+// (ReH92−, Sn94−), whose structure can't be read either way.
 
 import { elementNumber, isMetal } from './elements';
 
@@ -24,6 +26,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   const last = /[A-Z][a-z]?$/.exec(head)?.[0];
   const z = last ? elementNumber(last) : undefined;
   if (last === head) return loneIon(z, count, charge, formula.endsWith('+')) ? at : undefined;
+  // (an aryl group, not argon: BArF24−, an anion of 24 fluorines)
+  if (symbols.includes('Ar')) return undefined;
   const metal = elements.some((e) => e !== undefined && isMetal(e));
   // a count of ligands: Fe(CN)63−, Co(NH3)63+, PtMe62−; without a metal only round a central atom
   // that isn't an organic one (Si(OH)62−), as (CH2)22 is a chain
