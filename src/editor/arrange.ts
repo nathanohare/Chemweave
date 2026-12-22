@@ -6,7 +6,7 @@ import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
 import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
-import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
+import { arrowPoints, boxOf, flipEllipse, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
 // (design/diagrams imports this file too: only its functions are used here, when called, so the
@@ -536,6 +536,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     if (mirror) {
       patch.sweep = -r.sweep || 0;
       if (r.bez) patch.bez = r.bez.map((q) => ({ x: q.x, y: -q.y }));
+      if (r.ellipse) patch.ellipse = flipEllipse(r.ellipse);
       if (!r.equilibrium) { patch.headStyle = half(r.headStyle); patch.tailStyle = half(r.tailStyle); }
     }
     // an end stuck to atoms turned, turned over or resized with it goes with them where it was put

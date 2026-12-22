@@ -110,7 +110,7 @@ import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, la
 import {
   Handle, type HandleId, arcSpan, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
-  shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
+  shapeOrder, portNear, shapePorts, isCurved, flipEllipse, headBend, swapHalf, bezPoints,
   isElbow,
 } from '../objects';
 import { drawThings, type InkThing } from '../ai/ink-draw';
@@ -1944,9 +1944,9 @@ export class Editor {
     // a tilt handle of the selection box: a drag tips or swings the structures in perspective
     const tilt = e.button === 0 && !painting && !rotating ? this.tiltAt(p) : null;
     // Shift+drag from an arrow with an arrow tool branches a new arrow off it (not its handles)
-    // (a curved arrow tool's Shift bends in steps on the selected arrow's middle dot and diamonds)
+    // (a curved arrow tool's Shift bends in steps on the selected arrow's middle dot)
     const grip = e.button === 0 && !rotating && !tilt && !painting ? this.handleAt(p) : null;
-    const reshapes = this.curvedTool() && grip?.kind === 'arrow' && grip.which !== 'tail' && grip.which !== 'head';
+    const reshapes = this.curvedTool() && grip?.kind === 'arrow' && grip.which === 'mid';
     const branching = e.shiftKey && this.tool.kind === 'arrow' && !reshapes;
     const handle = branching ? null : grip;
     const hit = handle || rotating || tilt ? null : this.hitTest(p);
@@ -4244,7 +4244,7 @@ export class Editor {
         const tail = r.head, head = r.tail;
         const pin = r.pin ? { ...(r.pin.head ? { tail: r.pin.head } : {}), ...(r.pin.tail ? { head: r.pin.tail } : {}) } : undefined;
         const patch: Partial<Arrow> = bezPoints(r)
-          ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)) }
+          ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)), ...(r.ellipse ? { ellipse: flipEllipse(r.ellipse, true) } : {}) }
           : { tail, head, sweep: -r.sweep };
         if (pin) patch.pin = pin;
         // the shapes its ends are stuck to change ends with them
@@ -11086,7 +11086,9 @@ export class Editor {
     const drag: HintState['drag'] = d?.mode === 'pan' ? 'pan' : !d || d.button !== 0 ? 'none'
       : d.mode === 'draw' || (d.mode === 'none' && !d.moved) ? 'draw'
       : d.mode === 'move' || d.mode === 'rotate' || d.mode === 'handle' || d.mode === 'marquee' ? d.mode : 'other';
-    const over = (d ? d.hit : this.liveHover())?.kind;
+    // (Shift bends from the picked arrow's middle dot with a curved arrow tool, rather than branch)
+    const dot = !d && this.curvedTool() ? this.lastHover?.handle : null, bends = dot?.kind === 'arrow' && dot.which === 'mid';
+    const over = bends ? undefined : (d ? d.hit : this.liveHover())?.kind;
     const h = d?.mode === 'handle' ? d.handle : undefined;
     return {
       tool: t.kind,

@@ -6,6 +6,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { angleOfRatio, arcRatio, arcSpan, arrowEllipse, arrowHandles, arrowMid, dragArrowHandle, ellipseArrow, spanArrow } from '../src/objects';
+import { mirrorBend } from '../src/chem/pins';
 import { modifierHints, type HintState } from '../src/editor/cursor-aids';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -139,6 +140,48 @@ describe('curved arrow handles', () => {
     p.lastHover = { onRotate: false, tilt: null, handle: { kind: 'arrow', id, which: 'ea', at: { x: 0, y: 0 } }, h: null };
     doc.edit('Delete', () => doc.removeArrow(id));
     expect(() => p.showPointer(true)).not.toThrow();
+  });
+
+  it('a deep arc\'s width handle doesn\'t stick to a circle over a long way', () => {
+    for (const deg of [270, 300]) {
+      const r = arc(deg), h = at(r, 'ea');
+      expect(dragArrowHandle(r, 'ea', { x: h.x - 2, y: h.y }, false).bez).toBeDefined();
+      expect(dragArrowHandle(r, 'ea', { x: h.x - 1, y: h.y }, false).bez).toBeUndefined();
+    }
+  });
+
+  it('an ellipse stays one when its arrow is flipped, mirrored or reversed', () => {
+    // (from a file, off the middle of the line between its ends)
+    const e = change(arc(90), ellipseArrow({ x: 100, y: 100 }, { x: 40, y: 5 }, { x: -2.5, y: 20 }, 0.3, 2.2));
+    expect(arrowEllipse(e)).not.toBeNull();
+    const mirrored = change(e, mirrorBend(e));
+    expect(arrowEllipse(mirrored)).not.toBeNull();
+    expect(arcRatio(arcSpan(mirrored)!)).toBeCloseTo(arcRatio(arcSpan(e)!), 6);
+    for (const how of ['reverse', 'flip'] as const) {
+      const { doc, id, p, now } = picked({ kind: 'select' }, { ...e, id: undefined, headStyle: 'full' }), was = arrowMid(now());
+      if (how === 'reverse') { p.reverseArrows(); expect(arrowMid(now())).toEqual({ x: expect.closeTo(was.x, 6), y: expect.closeTo(was.y, 6) }); }
+      else { p.sel.arrows.add(id); p.flip('h'); }
+      expect(arrowEllipse(now())).not.toBeNull();
+      expect(arrowHandles(now()).map((x) => x.which)).toContain('ea');
+      doc.undo();
+      expect(arrowEllipse(now())).not.toBeNull();
+    }
+  });
+
+  it('exactly half an ellipse in a file goes anticlockwise for a positive angle', () => {
+    // (the sign rule of ChemDraw's own arc in tests/chemdraw-arc-ellipse.test.ts: AngularSize 200 from the right end goes over the top)
+    for (const [deg, side] of [[180, -1], [-180, 1]] as const) {
+      const one = `<arrow id="5" ArrowheadHead="Full" ArrowheadType="Solid" Head3D="25 60 0" Tail3D="95 60 0" Center3D="60 60 0" MajorAxisEnd3D="95 60 0" MinorAxisEnd3D="60 85.4 0" AngularSize="${deg}"/>`;
+      const r = [...readCdxml(`<?xml version="1.0"?><CDXML><page id="1">${one}</page></CDXML>`).doc.arrows.values()][0];
+      expect(Math.sign(arrowMid(r).y - r.tail.y)).toBe(side);
+    }
+  });
+
+  it('Shift over the picked arrow\'s middle dot doesn\'t offer to branch from it', () => {
+    const { id, p, now } = picked({ kind: 'arrow', style: { sweep: 2 } });
+    const over = (which: string) => { p.lastHover = { onRotate: false, tilt: null, handle: { kind: 'arrow', id, which, at: arrowMid(now()) }, h: { kind: 'arrow', id } }; p.hover = { kind: 'arrow', id }; return p.hintState().over; };
+    expect(over('mid')).toBeNull();
+    expect(over('ea')).toBe('arrow');
   });
 
   it('the middle dot\'s key hints say what each key does for a straight and a curved arrow', () => {

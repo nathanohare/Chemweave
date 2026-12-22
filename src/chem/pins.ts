@@ -10,6 +10,7 @@ import { CHIRAL_FLAGS, type Arrow, type Doc, type Entity, type Pin, type Shape }
 import type { Vec } from '../geom';
 import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
 import { atomPickable } from '../editor/frames';
+import { flipEllipse } from '../objects';
 
 /** How far (in bond lengths) from what it is stuck to a pinned point may be moved by hand and stay stuck. */
 const REACH = 0.9;
@@ -186,6 +187,7 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
   return {
     sweep: -r.sweep || 0,
     ...(r.bez ? { bez: r.bez.map((p) => ({ x: p.x, y: -p.y })) } : {}),
+    ...(r.ellipse ? { ellipse: flipEllipse(r.ellipse) } : {}),
     ...(r.equilibrium ? {} : { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) }),
   };
 }

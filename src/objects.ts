@@ -92,6 +92,13 @@ export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, a
   return out;
 }
 
+/** An arrow's ellipse seen in a mirror along the line between its ends, or `turned` round with its ends changed over. */
+export function flipEllipse(e: Arrow['ellipse'], turned = false): Arrow['ellipse'] {
+  if (!e) return undefined;
+  const f = (q: Vec): Vec => ({ x: turned ? 1 - q.x : q.x, y: -q.y });
+  return { ...e, center: f(e.center), major: f(e.major), minor: f(e.minor) };
+}
+
 /** Which way round (1: as u turns toward v, with `det` their cross product) an AngularSize goes: positive is anticlockwise, on a page whose y runs down. */
 const wayOf = (angularSize: number, det: number): 1 | -1 => (angularSize > 0) === (det < 0) ? 1 : -1;
 
@@ -852,7 +859,9 @@ export function dragArrowHandle(r: Arrow, which: HandleId, p: Vec, free: boolean
       angle = inArc(a, Math.acos(Math.max(-1, Math.min(1, cos))));
       const round = angleOfRatio(a, 1);
       // (by the width it makes: a shallow arc's handle hardly moves for a much wider ellipse)
-      if (!free && !leans(a) && Math.abs(Math.tan(angle / 2) / Math.tan(round / 2) - 1) < ROUND_SNAP_WIDE) angle = round;
+      // (nor over a long way on a deep one, whose handle moves far)
+      const off = w * Math.abs(Math.abs(out) - shoulderOf(round));
+      if (!free && !leans(a) && off < 1.5 && Math.abs(Math.tan(angle / 2) / Math.tan(round / 2) - 1) < ROUND_SNAP_WIDE) angle = round;
     }
     const patch: Partial<Arrow> = spanArrow(r, { ...a, top, angle });
     // turned over: a half head keeps its barb on the outside of the curve
