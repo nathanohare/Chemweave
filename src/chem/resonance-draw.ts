@@ -2,7 +2,7 @@
 // resonance hybrid, and the whole set laid out beside the drawn structure with double-headed
 // arrows between and square brackets round it, made of ordinary objects that can be edited.
 
-import type { Arrow, Bond, Doc, Shape } from '../model';
+import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing } from '../model';
 import type { Rect, Vec } from '../geom';
 import { angleOf, DEG, fromAngle, normAngle, passParam, sub } from '../geom';
@@ -63,25 +63,39 @@ export function contributorDrawing(r: Resonance, c: Lewis, next?: Lewis | null, 
   return d;
 }
 
-/** Write δ+, δ− or δ• beside an atom: the nearest place clear of its bonds, the labels and the signs already there, in its most open direction. */
+/** How large a hybrid's δ signs are beside the drawing's text. */
+const DELTA_SIZE = 0.8;
+
+/**
+ * Write δ+, δ− or δ• beside an atom: close to it, clear of its bonds, the labels and the signs already there,
+ * and plainly nearer to it than to any other atom, whose sign it could be read as.
+ */
 function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
-  const a = d.atoms.get(id)!, L = d.style.bondLength;
-  const c = d.addCaption({ x: a.x, y: a.y, runs: [{ text: 'δ' }, { text, sup: true }], justify: 'left' });
-  const b = m.captionBox(c), w = (b.x2 - b.x1) / 2, h = (b.y2 - b.y1) / 2, cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
+  const a = d.atoms.get(id)!, L = d.style.bondLength, size = Math.round(DELTA_SIZE * d.style.captionSize * 10) / 10;
+  const c = d.addCaption({ x: a.x, y: a.y, runs: [{ text: 'δ', size }, { text, sup: true, size }], justify: 'left' });
+  // (a text box has room above and below its letters)
+  const inked = (b: Rect): Rect => { const h = b.y2 - b.y1; return { ...b, y1: b.y1 + 0.12 * h, y2: b.y2 - 0.2 * h }; };
+  const b = inked(m.captionBox(c)), w = (b.x2 - b.x1) / 2, h = (b.y2 - b.y1) / 2, cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
   const near = d.atomsNear(a, 3 * L), boxes = near.flatMap((o) => m.atomBoxes(o));
-  for (const o of d.captions.values()) if (o.id !== c.id) boxes.push(m.captionBox(o));
+  for (const o of d.captions.values()) if (o.id !== c.id) boxes.push(inked(m.captionBox(o)));
+  const apart = (p: Rect, q: Rect) => Math.hypot(Math.max(0, p.x1 - q.x2, q.x1 - p.x2), Math.max(0, p.y1 - q.y2, q.y1 - p.y2));
+  /** How far a box is from an atom as drawn: its own letter, or the corner of a carbon without one. */
+  const from = (o: Atom, box: Rect) => { const own = m.atomBoxes(o).filter((x) => x.x1 <= o.x && x.x2 >= o.x && x.y1 <= o.y && x.y2 >= o.y); return Math.min(...(own.length ? own : [{ x1: o.x, y1: o.y, x2: o.x, y2: o.y }]).map((x) => apart(x, box))); };
   // (a double bond's second line is beside it)
-  const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = d.bonds.get(x)!; return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.28 * L : 0.06 * L }; });
+  const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = d.bonds.get(x)!; return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.28 * L : 0.1 * L }; });
   const bonds = d.neighbors(id).map((n) => angleOf(sub(n, a)));
   let best = { x: a.x, y: a.y - L }, least = Infinity;
-  for (let k = 0; k < 24; k++) for (const r of [0.35, 0.45, 0.55, 0.65, 0.75, 0.9, 1.05]) {
-    const u = fromAngle(k * 15 * DEG), at = { x: a.x + u.x * (r * L + 0.5 * w), y: a.y + u.y * (r * L + 0.3 * h) };
+  for (let k = 0; k < 24; k++) for (let r = 0.3; r < 1.5; r += 0.06) {
+    const u = fromAngle(k * 15 * DEG), at = { x: a.x + u.x * r * L, y: a.y + u.y * r * L };
     const box = { x1: at.x - w, y1: at.y - h, x2: at.x + w, y2: at.y + h };
     const open = Math.min(Math.PI, ...bonds.map((t) => { const g = normAngle(t - k * 15 * DEG); return Math.min(g, 2 * Math.PI - g); }));
-    let bad = r + 0.5 * Math.max(0, 1 - open / (110 * DEG)) + (u.y > 0.1 ? 0.15 : 0);
-    for (const o of boxes) if (Math.min(o.x2, box.x2) - Math.max(o.x1, box.x1) > -0.03 * L && Math.min(o.y2, box.y2) - Math.max(o.y1, box.y1) > -0.03 * L) bad += 3;
-    // (the text box has room above and below its letters)
-    for (const l of lines) if (passParam(l.p, l.q, { x1: box.x1 - l.room, y1: box.y1 + 0.2 * h - l.room, x2: box.x2 + l.room, y2: box.y2 - 0.2 * h + l.room }) > 0) bad += 2;
+    const gap = from(a, box) / L;
+    let bad = 1.5 * gap + 0.5 * Math.max(0, 1 - open / (110 * DEG)) + (u.y > 0.1 ? 0.15 : 0) + 0.1 * r;
+    // (not on its atom: a carbon's corner needs some room too)
+    if (gap < 0.12) bad += 2;
+    for (const o of near) if (o.id !== id) bad += 0.8 * Math.max(0, 2.2 - from(o, box) / Math.max(gap * L, 0.12 * L));
+    for (const o of boxes) if (Math.min(o.x2, box.x2) - Math.max(o.x1, box.x1) > -0.06 * L && Math.min(o.y2, box.y2) - Math.max(o.y1, box.y1) > -0.06 * L) bad += 3;
+    for (const l of lines) if (passParam(l.p, l.q, { x1: box.x1 - l.room, y1: box.y1 - l.room, x2: box.x2 + l.room, y2: box.y2 + l.room }) > 0) bad += 2;
     if (bad < least - 1e-9) { least = bad; best = at; }
   }
   d.updateCaption(c.id, { x: c.x + best.x - cx, y: c.y + best.y - cy });

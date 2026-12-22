@@ -663,22 +663,55 @@ interface ArrowStart { at: Vec; out: Vec | null; cost: number; end?: PushEnd; pa
 /** An atom's unpaired electrons: a doublet's one, a triplet's two (a singlet's two are a lone pair). */
 export const unpairedOn = (doc: Doc, id: number): number => ({ doublet: 1, triplet: 2, singlet: 0 })[doc.atoms.get(id)?.radical ?? 'singlet'];
 
-/** Places round an atom to draw the lone pair an arrow to `c1` starts from: open ones, those facing it first. */
+/**
+ * Places round an atom to draw the lone pair an arrow to `c1` starts from, those facing it first, in standard
+ * orientation (lone-pairs.ts): square to a letter on a side that is open, or at 90° to its own bond where the arrow
+ * goes to that bond; else in the middle of the space between two bonds, astride the point of a
+ * carbon's corner. At the end of a chain a carbon's may be where another bond would go too. Never inside a corner or
+ * a ring when there is room outside it.
+ */
 function pairStarts(doc: Doc, m: Measure, id: number, c1: Vec): ArrowStart[] {
   const a = doc.atoms.get(id)!;
   const L = doc.style.bondLength;
   const taken = [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && !s.hidden && !s.ole?.hidden && dist(shapeCentre(s), a) < 0.8 * L && pairOwner(doc, s) === id).map(shapeCentre);
-  const around = [...bondDirs(doc, id), ...labelParts(doc, m, id), ...taken.map((p) => norm(sub(p, a)))];
+  const around = [...bondDirs(doc, id), ...labelParts(doc, withoutCharge(m), id), ...taken.map((p) => norm(sub(p, a)))];
   const want = norm(sub(c1, a));
-  const ways = Array.from({ length: 24 }, (_, k) => fromAngle(k * 15 * DEG))
-    .map((d) => ({ d, open: around.length ? Math.min(...around.map((x) => angleBetween(d, x))) : Math.PI, off: angleBetween(d, want) }));
+  const way = (d: Vec) => ({ d, open: around.length ? Math.min(...around.map((x) => angleBetween(d, x))) : Math.PI, off: angleBetween(d, want) });
+  const walls = around.map((d) => normAngle(angleOf(d))).sort((x, y) => x - y);
+  const spaces = walls.map((from, i) => ({ from, width: walls.length === 1 ? 2 * Math.PI : normAngle(walls[(i + 1) % walls.length] - from) }));
+  const bonds = bondDirs(doc, id), wide = Math.max(0, ...spaces.map((x) => x.width));
+  const inside = (d: Vec) => bonds.length === 2 && angleBetween(d, bonds[0]) + angleBetween(d, bonds[1]) < 160 * DEG;
+  // (`more`: how much less good a place is than the first choice)
+  let sides: { d: Vec; more: number }[] = [], own = false;
+  if (m.atomBoxes(a).length || !walls.length) {
+    const to = bonds.length ? bonds.reduce((x, y) => (angleBetween(y, want) < angleBetween(x, want) ? y : x)) : null;
+    const square = [-90, 0, 90, 180].map((d) => fromAngle(d * DEG)).filter((d) => way(d).open > 55 * DEG);
+    const across = to && bonds.length < 3 ? [90, -90].map((d) => fromAngle(angleOf(to) + d * DEG)).filter((d) => way(d).open > 70 * DEG) : [];
+    // (onto its own bond: at 90° to it on either side, square to the letter where the rest of its label is in the way there)
+    const side = (d: Vec) => Math.sign(Math.round(dot(d, perp(to!)) * 10));
+    own = !!to && across.length > 0 && angleBetween(to, want) < 25 * DEG && dist(c1, a) < L;
+    const used = own ? [...across.map((d) => ({ d, more: 0 })), ...square.filter((d) => side(d) && !across.some((x) => side(x) === side(d))).map((d) => ({ d, more: 0.45 }))]
+      : square.map((d) => ({ d, more: 0 }));
+    // (a ring N–H has no other room on one side)
+    sides = used.map((x) => ({ d: x.d, more: x.more + (inside(x.d) ? 0.6 : 0) }));
+    if (bonds.length === 2 && labelParts(doc, withoutCharge(m), id).length) sides.push(...spaces.map((x) => fromAngle(x.from + x.width / 2)).filter((d) => inside(d)).map((d) => ({ d, more: 0 })));
+    // (to another atom: tilted toward it where an arrow from a side would have to go a long way round)
+    if (!own) sides.push(...Array.from({ length: 24 }, (_, k) => fromAngle(k * 15 * DEG)).filter((d) => !sides.some((x) => angleBetween(d, x.d) < 10 * DEG) && !inside(d) && way(d).open > 60 * DEG).map((d) => ({ d, more: 0.35 })));
+  }
+  const middles = sides.length ? [] : spaces.filter((x) => x.width > wide - 30 * DEG).map((x) => ({ d: fromAngle(x.from + x.width / 2), more: 0 }));
+  const ends = !sides.length && walls.length === 1 ? [90, 120, 240, 270].map((d) => ({ d: fromAngle(walls[0] + d * DEG), more: 0 })) : [];
+  const standard = [...sides, ...middles, ...ends].map((x) => ({ ...way(x.d), more: x.more })).filter((w) => w.open > 44 * DEG);
+  // (crowded all round: the most open way there is)
+  const ways = standard.length ? standard : Array.from({ length: 24 }, (_, k) => way(fromAngle(k * 15 * DEG))).map((w) => ({ ...w, more: 0 }));
   const clear = ways.filter((w) => w.open > 44 * DEG);
   return (clear.length ? clear : ways.sort((x, y) => y.open - x.open).slice(0, 1))
-    .sort((x, y) => x.off - y.off).slice(0, 9)
-    .map(({ d, open }) => {
-      const at = symbolAt(doc, m, id, d, PAIR_SIZE);
-      return { at: add(at, mul(d, pairGap(doc, 2 * PAIR_HALF))), out: d, // (past the end of a wide label it would look like no pair of the atom's)
-        cost: 0.3 * Math.max(0, 1 - open / (75 * DEG)) + 0.6 * Math.max(0, dist(at, a) / L - 0.65), pair: { at, dir: d } };
+    .sort((x, y) => x.off - y.off).slice(0, 12)
+    .flatMap(({ d, open, more, off }) => {
+      const at = symbolAt(doc, m, id, d, PAIR_SIZE), turn = Math.sign(d.x * want.y - d.y * want.x);
+      // (past the end of a wide label it would look like no pair of the atom's)
+      const cost = more + 0.3 * Math.max(0, 1 - open / (75 * DEG)) + 0.6 * Math.max(0, dist(at, a) / L - 0.65);
+      // (from one well round from where it goes the arrow may set off a little toward that, for a rounder curve)
+      return (own && off > 80 * DEG && off < 100 * DEG ? [0, 25, 45] : [0]).map((t) => { const out = fromAngle(angleOf(d) + turn * t * DEG); return { at: add(at, mul(out, pairGap(doc, 2 * PAIR_HALF))), out, cost, pair: { at, dir: d } }; });
     });
 }
 
