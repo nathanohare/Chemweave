@@ -7,6 +7,7 @@ import type { OrbitalLook } from '../chem/orbitals';
 import {
   D_GEOMETRIES,
   DSPLIT_PRESETS,
+  sampleOf,
   deltaMarkup,
   dGeometry,
   dReadout,
@@ -188,10 +189,9 @@ function dsplitLevelsModified(spec: MoSpec): boolean {
 function matchingDSplitPreset(spec: MoSpec): string {
   const ds = spec.dsplit;
   if (!ds) return '';
-  const hit = DSPLIT_PRESETS.find(
-    (p) => p.geometry === ds.geometry && p.ion === ds.ion && p.d === ds.d && p.spin === ds.spin && spec.titles[1] === p.title,
-  );
-  return hit?.id ?? '';
+  // (by the mark that the title is the sample's, or, on a diagram saved before there was one, by all its choices)
+  const hit = sampleOf(spec);
+  return hit && hit.geometry === ds.geometry && hit.ion === ds.ion && hit.d === ds.d && hit.spin === ds.spin ? hit.id : '';
 }
 
 function openModal(d: HTMLDialogElement): void {

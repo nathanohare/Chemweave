@@ -67,6 +67,9 @@ export class ShowInk {
     o.addEventListener('pointermove', (e) => this.move(e));
     o.addEventListener('pointerup', (e) => this.up(e));
     o.addEventListener('pointercancel', (e) => this.up(e));
+    // (a pointer whose capture goes without a pointerup, as when the window loses it, ends its stroke too:
+    // otherwise the stroke would stay open and no other pointer could draw until that one came back)
+    o.addEventListener('lostpointercapture', (e) => this.up(e));
     // a click that drew doesn't go on through the show
     o.addEventListener('click', (e) => e.stopPropagation());
     o.addEventListener('pointerleave', () => { if (this.tool === 'laser') this.setLaser(null); });

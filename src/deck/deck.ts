@@ -1057,7 +1057,7 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
 
 /**
  * An energy diagram scaled by k, as its frame and what it drew are: its plot's size and margins,
- * and the structures drawn for its species (kept as drawn, so they are found again on the diagram
+ * its own line widths, and the structures drawn for its species (kept as drawn, so they are found again on the diagram
  * when it is next drawn, not drawn a second time beside the scaled ones).
  */
 function scaleEnergy(e: EnergyData, k: number): EnergyData {
@@ -1071,8 +1071,14 @@ function scaleEnergy(e: EnergyData, k: number): EnergyData {
     return t.contents();
   };
   const mg = e.margins;
+  // (its own line widths, set in its window's Format part, go with it as a shape's do; its text keeps its size)
+  const lk = e.look;
+  const look = lk && (['levelWidth', 'joinWidth', 'axisWidth', 'borderWidth'] as const).some((w) => lk[w] !== undefined)
+    ? { ...lk, ...Object.fromEntries((['levelWidth', 'joinWidth', 'axisWidth', 'borderWidth'] as const).filter((w) => lk[w] !== undefined).map((w) => [w, lk[w]! * k])) }
+    : lk;
   return {
     ...e, w: e.w * k, h: e.h * k,
+    ...(look ? { look } : {}),
     ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}),
     paths: e.paths.map((pa) => ({ ...pa, points: pa.points.map((q) => (q.drawn ? { ...q, drawn: scaled(q.drawn) } : q)) })),
   };
