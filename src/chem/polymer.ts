@@ -58,7 +58,35 @@ export function lipDirection(s: Shape): Vec {
   return { x: -d.y, y: d.x };
 }
 
-/** The bracket facing this one: the nearest bracket on its lips' side whose lips face back. */
+/** Whether two brackets face each other: each on the side the other's lips point to, and side by side for some of their height. */
+function faceEachOther(a: Shape, b: Shape): boolean {
+  const la = lipDirection(a), lb = lipDirection(b);
+  const x = (b.x1 + b.x2 - a.x1 - a.x2) / 2, y = (b.y1 + b.y2 - a.y1 - a.y2) / 2;
+  const reach = (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) + Math.hypot(b.x2 - b.x1, b.y2 - b.y1)) / 2;
+  return la.x * lb.x + la.y * lb.y <= -0.7 && x * la.x + y * la.y > 0 && x * lb.x + y * lb.y < 0 && Math.abs(x * la.y - y * la.x) < reach;
+}
+
+/** The brackets drawn as a pair (Shape.bracketPair), each with its other half, where both halves are there, once each, and still face each other. */
+function drawnPairs(doc: Doc): Map<number, Shape> {
+  const byNumber = new Map<number, Shape[]>();
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'bracket' || s.pair || s.bracketPair === undefined) continue;
+    const at = byNumber.get(s.bracketPair);
+    if (at) at.push(s); else byNumber.set(s.bracketPair, [s]);
+  }
+  const out = new Map<number, Shape>();
+  for (const [a, b, more] of byNumber.values()) {
+    if (!b || more || !faceEachOther(a, b)) continue;
+    out.set(a.id, b);
+    out.set(b.id, a);
+  }
+  return out;
+}
+
+/**
+ * The bracket that pairs with this one: the other half it was drawn with, while the two still face
+ * each other; for one with no other half, the nearest bracket on its lips' side whose lips face back.
+ */
 function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null {
   const [p, q] = spineOf(s);
   if (s.pair) {
@@ -66,6 +94,8 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
     const n = perp(norm(sub(q, p)));
     return { other: s, spine: [add(q, mul(n, l * 0.6)), add(p, mul(n, l * 0.6))] };
   }
+  const drawn = drawnPairs(doc), half = drawn.get(s.id);
+  if (half) return { other: half, spine: spineOf(half) };
   const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   const lip = lipDirection(s);
   // Brackets facing each other along this one's line, as candidates, and the others in that line
@@ -77,7 +107,8 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   const inLine: { o: Shape; at: number; opens: boolean }[] = [];
   const facing: { o: Shape; at: number }[] = [];
   for (const o of doc.shapes.values()) {
-    if (o.kind !== 'bracket' || o.id === s.id) continue;
+    // (a bracket with its own other half is neither this one's partner nor one to count between)
+    if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id)) continue;
     const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
     const back = lipDirection(o);
     const turn = back.x * lip.x + back.y * lip.y;

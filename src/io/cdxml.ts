@@ -11,6 +11,7 @@ import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
 import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
+import { newBracketPair } from '../editor/groups';
 import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
@@ -297,6 +298,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   const pieces: [Kind, number, number][] = [];
   /** Bracket pairs' shared numbers, by shape id. */
   const bracketPairs: [number, number][] = [];
+  /** The two brackets each polymer or repeat group in the file names as its own. */
+  const groupBrackets: [Shape, Shape][] = [];
   /** Atoms by their ids in the file, and what the file says about each tied caption (fillAttachments). */
   const atomOfNode = new Map<string, number>();
   const attachNodes = new Map<number, { node?: string; by?: Vec; box?: { x1: number; y1: number; x2: number; y2: number } }>();
@@ -1675,6 +1678,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const withText = brackets.find((b) => usageTag(b.e));
         const labelled = (withText ?? brackets.find((b) => lipDirection(b.sh).x < -0.5) ?? brackets[brackets.length - 1]).sh;
         labelBracket(labelled, text, withText?.e);
+        if (brackets.length === 2) groupBrackets.push([brackets[0].sh, brackets[1].sh]);
       }
     }
     // a bracket labelled on its own, round nothing (its repeat group has no atoms to name): the label
@@ -2216,6 +2220,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   const things: Partial<Record<Kind, Map<number, { piece?: number }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
   for (const [kind, id, piece] of pieces) { const e = things[kind]?.get(id); if (e) e.piece = piece; }
   for (const [id, pair] of bracketPairs) { const s = doc.shapes.get(id); if (s?.kind === 'bracket') s.bracketPair = pair; }
+  // (two brackets a repeat group in the file names are a pair too, as in a file ChemDraw made)
+  let pairNo = newBracketPair(doc);
+  for (const [a, b] of groupBrackets) if (a !== b && (a.bracketPair === undefined || b.bracketPair === undefined)) a.bracketPair = b.bracketPair = pairNo++;
   // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
   renameOldTorsionCharts([...doc.shapes.values()].filter((s) => !namedCharts.has(s.id)));
   const orig = new Map<string, Entity>();

@@ -404,7 +404,8 @@ function tilts(m: Mol, e: End, viaGroup: boolean): [number, number] | null {
 /**
  * Where an end's groups are in space. With `stand` false they lie in the page as drawn; with
  * `stand` true the end's plane is turned to stand across the page, each group keeping how far
- * along the axis it is and going up or down by its distance from the axis.
+ * along the axis it is and going up or down by its distance from the axis, or by a tenth of its
+ * bond's length when it lies along the axis: a wedge there puts it up or down all the same.
  */
 function place(m: Mol, e: End, axis: V3, stand: boolean, t: [number, number]): [V3, V3] {
   const at = (i: number): V3 => [m.atoms[i].x, m.atoms[i].y, 0];
@@ -423,7 +424,7 @@ function place(m: Mol, e: End, axis: V3, stand: boolean, t: [number, number]): [
     const v = sub(q, o);
     const along = dot(v, axis);
     const perp = Math.hypot(v[0] - axis[0] * along, v[1] - axis[1] * along);
-    return [o[0] + axis[0] * along, o[1] + axis[1] * along, t[k] * perp] as V3;
+    return [o[0] + axis[0] * along, o[1] + axis[1] * along, t[k] * Math.max(perp, 0.1 * Math.hypot(v[0], v[1]))] as V3;
   }) as [V3, V3];
 }
 
@@ -454,9 +455,15 @@ function axisTurn(m: Mol, a: End, b: End, ta: [number, number], tb: [number, num
   const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
   if (len < 1e-6) return null;
   const axis: V3 = [(pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len, 0];
+  // (an end's two groups on the same line along the axis: lying in the page, neither is on a side of it)
+  const inLine = ([p, q]: [V3, V3]): boolean => {
+    const v = sub(p, q);
+    return Math.abs(v[0] * axis[1] - v[1] * axis[0]) < 0.01 * len;
+  };
   const at = (standing: 'a' | 'b'): AxialLabel | null => {
     const ga = place(m, a, axis, standing === 'a', ta);
     const gb = place(m, b, axis, standing === 'b', tb);
+    if (inLine(standing === 'a' ? gb : ga)) return null;
     const near1 = ra > 0 ? ga[0] : ga[1], near2 = ra > 0 ? ga[1] : ga[0];
     const far1 = rb > 0 ? gb[0] : gb[1], far2 = rb > 0 ? gb[1] : gb[0];
     const near = sub(near2, near1), far = sub(far1, far2);
@@ -467,9 +474,9 @@ function axisTurn(m: Mol, a: End, b: End, ta: [number, number], tb: [number, num
     if (Math.abs(turn) < 1e-9) return null;
     return turn > 0 ? 'Ra' : 'Sa';
   };
-  // the end with wedges is the one standing across the page; with wedges on both, both readings must agree
+  // the end with wedges is the one standing across the page; with wedges on both, both readings must be there and agree
   const fromA = shownA ? at('a') : null, fromB = shownB ? at('b') : null;
-  if (fromA && fromB) return fromA === fromB ? fromA : null;
+  if (shownA && shownB) return fromA === fromB ? fromA : null;
   return fromA ?? fromB;
 }
 

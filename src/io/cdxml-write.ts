@@ -4074,6 +4074,8 @@ class CdxmlWriter {
   private writePieces(): void {
     const doc = this.doc;
     const ided = this.idedFinder();
+    const grouped = new Set([...this.page.getElementsByTagName('bracketedgroup')].map((g) => [...g.getElementsByTagName('bracketattachment')])
+      .filter((halves) => halves.length === 2).flat().map((h) => h.getAttribute('GraphicID')));
     const put = (kind: Kind, id: number, names: string[], piece: number | undefined, tag = PIECE_TAG, key: 'piece' | 'bracketPair' = 'piece') => {
       const was = this.orig<{ piece?: number; bracketPair?: number } & Entity>(kind, id)?.[key];
       if (piece === undefined && was === undefined) return;
@@ -4081,6 +4083,8 @@ class CdxmlWriter {
       if (!e || !names.includes(e.nodeName)) return;
       const old = kids(e).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === tag);
       const want = piece !== undefined ? String(piece) : null;
+      // (brackets that are a pair because the file's repeat group names the two: it still says so)
+      if (key === 'bracketPair' && !old && piece === was && grouped.has(e.getAttribute('id') ?? '')) return;
       if ((old?.getAttribute('Value') ?? null) === want) return;
       if (old) e.removeChild(old);
       if (want !== null) e.appendChild(this.el('objecttag', { TagType: 'String', Name: tag, Value: want, Visible: 'no' }));
