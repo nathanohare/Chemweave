@@ -61,11 +61,18 @@ fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 /// Save a file the user chose. The text goes to a temporary file next to it first, so a
 /// failed save (full disk, lost network drive) never leaves a half-written drawing.
 #[tauri::command(async)]
-fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Result<(), String> {
+fn write_text_file(app: tauri::AppHandle, path: String, contents: String, root: Option<String>) -> Result<(), String> {
     test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
-    folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_bytes(&path, contents.as_bytes())
+    save_file(&path, contents.as_bytes(), root.as_deref())
+}
+
+/// What the two saves (write_text_file, write_binary_file) do once the keys file is ruled out.
+/// `root` is the SI project's folder when the file is one of its own, else None.
+fn save_file(path: &str, bytes: &[u8], root: Option<&str>) -> Result<(), String> {
+    folders::not_through_project_link(std::path::Path::new(path))?;
+    folders::not_over_project_link(root.map(std::path::Path::new), std::path::Path::new(path))?;
+    write_bytes(path, bytes)
 }
 
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
@@ -276,8 +283,9 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
     let path = percent_decode(raw)?;
     test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
-    folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_bytes(&path, bytes)
+    // (an SI project's folder, when the file is one of its own)
+    let root = request.headers().get("root").map(|v| v.to_str().map_err(|_| "the project folder's name can't be read".to_string()).and_then(percent_decode)).transpose()?;
+    save_file(&path, bytes, root.as_deref())
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -815,6 +823,33 @@ mod tests {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         super::si_file::pack(&project, &file, &[]).unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_a_linked_file_of_an_si_project_and_an_ordinary_save_is_as_before() {
+        let dir = std::env::temp_dir().join(format!("ci-save-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let project = dir.join("project");
+        std::fs::create_dir_all(project.join("notes")).unwrap();
+        std::fs::write(project.join("project.json"), "{}").unwrap();
+        std::fs::write(dir.join("elsewhere.txt"), "elsewhere").unwrap();
+        let linked = project.join("notes").join("linked.txt");
+        std::os::unix::fs::symlink(dir.join("elsewhere.txt"), &linked).unwrap();
+        let (path, root) = (linked.to_string_lossy().into_owned(), project.to_string_lossy().into_owned());
+        // the project's own file: refused, with the link, and what it leads to, as they were
+        for p in [path.clone(), format!("{path}/")] {
+            assert!(super::save_file(&p, b"new", Some(&root)).unwrap_err().contains("is a link to another file"));
+        }
+        assert!(std::fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(dir.join("elsewhere.txt")).unwrap(), "elsewhere");
+        assert_eq!(std::fs::read_dir(project.join("notes")).unwrap().count(), 1);
+        super::save_file(&project.join("notes").join("own.txt").to_string_lossy(), b"own", Some(&root)).unwrap();
+        // a save that names no project (a drawing in another program's folder, which may have a
+        // project.json of its own) is not refused
+        super::save_file(&path, b"new", None).unwrap();
+        assert_eq!(std::fs::read_to_string(&linked).unwrap(), "new");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
