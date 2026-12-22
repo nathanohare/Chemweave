@@ -21,7 +21,7 @@ export function chargeDigitAt(formula: string): number | undefined {
   // (no one writes a charge of 1 with its number, or a count of 1: C5H12+, C60−)
   if (charge < 2 || charge > 8 || count < 2 || digits[0] === '0') return undefined;
   const head = formula.slice(0, m.index + 1), at = formula.length - 2;
-  const symbols = head.match(/[A-Z][a-z]?/g) ?? [];
+  const symbols: string[] = head.match(/[A-Z][a-z]?/g) ?? [];
   const elements = symbols.map((s) => elementNumber(s));
   const last = /[A-Z][a-z]?$/.exec(head)?.[0];
   const z = last ? elementNumber(last) : undefined;
