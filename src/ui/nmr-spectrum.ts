@@ -382,6 +382,8 @@ export async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
 export interface SpectrumWindowHost {
   /** The data for the current structure at this field and quality (null when nothing is shown). */
   data(sf: number, quality: NmrQuality): SpectrumData | null;
+  /** What to say when there is no data, in place of "Select a structure…" (null: that); optional. */
+  emptyNote?(): string | null;
   hover(row: number | null): void;
   copyPicture(png: Uint8Array): Promise<void>;
   putOnCanvas(png: Uint8Array): void;
@@ -757,7 +759,7 @@ export class SpectrumWindow {
   private drawNow(): void {
     if (this.el.hidden) return;
     const box = this.svgBox, plot = this.plot;
-    if (!this.d) { box.innerHTML = '<p class="muted small">Select a structure to see its predicted spectrum.</p>'; return; }
+    if (!this.d) { box.innerHTML = `<p class="muted small">${esc(this.host.emptyNote?.() ?? 'Select a structure to see its predicted spectrum.')}</p>`; return; }
     const w = Math.max(200, plot.clientWidth), h = Math.max(120, plot.clientHeight);
     const g = this.gesture, vo = this.viewOpts();
     const band = g?.kind === 'select' && Math.abs(g.x - g.x0) >= CLICK_PX ? { hi: ppmAt(Math.min(g.x0, g.x), w, vo), lo: ppmAt(Math.max(g.x0, g.x), w, vo) } : null;

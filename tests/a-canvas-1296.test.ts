@@ -731,7 +731,7 @@ describe('outside review: what a reading says', () => {
     const src = `${mainBody('function addNamed(')}\nconst nameCallback = ${cb};`;
     const run = runnable<(name: string, closed: () => boolean) => Promise<unknown>>(src, 'nameCallback', {
       doc: d, Doc, addMolfile, queryNoteText, molfileOrSmiles, sameDrawing: () => ({ left: () => false }),
-      chem: { ready: true, smilesToMol: async () => null }, cxLeftOutNote: () => '', ownMolfile, nameToMolfile: async () => ({ error: 'no' }),
+      chem: { ready: true, smilesToMol: async () => null }, cxLeftOutNote: () => '', ownMolfile, is3D: () => false, nameToMolfile: async () => ({ error: 'no' }),
       pasteCentre: () => ({ x: 0, y: 0 }), editor: { sel: null, placeClear: () => {} }, placingPage: () => null, selectNewAtoms: () => {},
       flash: (m: string) => flashes.push(m),
     });

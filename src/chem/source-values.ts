@@ -4,7 +4,7 @@
 // both need to know, kept here so that the two never read one record differently.
 
 import { oneSpace } from '../text/space-runs';
-import { notAfter } from '../regex-behind';
+import { guardedAt } from '../regex-behind';
 
 export const num = (s: string): number => Number(s.replace('−', '-').replace(/[\s,]/g, ''));
 /** Up to `d` decimals, without trailing zeros. */
@@ -46,12 +46,15 @@ export function qualifier(before: string): string {
 
 // ---------------------------------------------------------------- vapor pressure
 
-// (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits and commas at most
-// 40, as a run of "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000.
-// Never read from inside a longer number: the last 40 digits of 1 and 40 zeros are no reading
-// (notAfter: old WebKit can't read a lookbehind))
+// (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits at most 40, as a run of
+// "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000. Never read from
+// inside a longer number: the last 40 digits of 1 and 40 zeros are no reading (guardedAt: old WebKit
+// can't read a lookbehind), nor a number's decimals, the 5 of a "17.5" it can't read whole, or what
+// follows a comma inside a number; a comma after a word or a unit, "at 20 °C,17.5 mm Hg", is only
+// punctuation. A comma is part of a number only before each three digits: "25,17.5 mmHg" is no 2517.5)
 // redos-ok: a run of spaces is one space by then (oneSpace), and the digits are at most 40
-const VP_PATTERN = notAfter(/(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi)\b/gi, /[\d,]/);
+const VP_PATTERN = guardedAt(/((?:\d{1,3}(?:,\d{3}){1,12}|\d{1,40})(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi)\b/gi,
+  (at, t) => !/\d/.test(t[at - 1] ?? '') && !/\d[.,]$/.test(t.slice(Math.max(0, at - 2), at)));
 /** The unit written in square brackets, "118 [mm Hg] @20 °C", as many records have it. */
 const BRACKETED_UNIT = /\[ ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi) ?\]/gi;
 /** A number and a dash or ^ right before a reading: a range's first number, or a power of ten that lost its raised digits. */
