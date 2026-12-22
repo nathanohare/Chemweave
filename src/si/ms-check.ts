@@ -250,6 +250,17 @@ async function currentStamps(p: SiProject, names: string[]): Promise<{ stamps: R
   return { stamps, bytes };
 }
 
+/** What was read last time, with the files that can't be opened now (they have no stamp then or now, and aren't written down) said to be so. */
+async function withUnopened(sources: Source[], names: string[], stamps: Record<string, unknown>): Promise<Source[]> {
+  const known = new Map(sources.map((s) => [s.file, s]));
+  const out: Source[] = [];
+  for (const n of names) {
+    const s = known.get(n) ?? (stamps[n] ? undefined : await readFile(n, null));
+    if (s) out.push(s);
+  }
+  return out;
+}
+
 /** What was read last time, if the files haven't changed since (else null). */
 export async function cachedSources(p: SiProject): Promise<Source[] | null> {
   const names = await manuscriptFiles(p);
@@ -258,8 +269,9 @@ export async function cachedSources(p: SiProject): Promise<Source[] | null> {
   if (hit && sameStamp(hit.stamps, stamps)) return hit.sources;
   const st = await stored(p);
   if (!st || !sameStamp(st.stamps, stamps)) return null;
-  memory.set(p, { stamps, sources: st.sources });
-  return st.sources;
+  const sources = await withUnopened(st.sources, names, stamps);
+  memory.set(p, { stamps, sources });
+  return sources;
 }
 
 export interface ReadAllOptions { force?: boolean; progress?: Progress; smiles?: (molblock: string) => Promise<string | null> }
@@ -272,7 +284,7 @@ export async function readAll(p: SiProject, opts: ReadAllOptions = {}): Promise<
   const names = await manuscriptFiles(p);
   const { stamps: now, bytes } = await currentStamps(p, names);
   const hit = memory.get(p) ?? (await stored(p));
-  if (!opts.force && hit && sameStamp(hit.stamps, now) && !hit.sources.some((s) => s.transient)) {
+  if (!opts.force && hit && sameStamp(hit.stamps, now) && !hit.sources.some((s) => s.transient) && names.every((n) => now[n])) {
     memory.set(p, { stamps: now, sources: hit.sources });
     return hit.sources;
   }

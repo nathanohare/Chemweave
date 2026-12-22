@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+// Manuscript Check, instrument reports, Word snapshots and the Trash: forms that were skipped or
+// misread. The compounds are placeholders; numbers only have to be read as they stand.
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import { annotateText, columnBlocks, findTables, headerField, reactionPart, sentenceRecords, tableRecords, type Line } from '../src/si/ms-parse';
+import { readFile, wordTable } from '../src/si/ms-read';
+import { addManuscriptFile, cachedSources, forget, readAll, MANUSCRIPT_DIR } from '../src/si/ms-check';
+import { readTableText, splitRows } from '../src/si/ms-reports';
+import { MemoryFolder } from '../src/si/folder';
+import { SiProject } from '../src/si/project';
+import { listTrash, restoreFromTrash } from '../src/si/trash';
+import { SnapshotKeeper, setSnapshotFolder } from '../src/si/snapshot-docx';
+import { cdxmlToCdx } from '../src/io/cdx';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+afterEach(() => { vi.useRealTimers(); });
+const smiles = async (mb: string): Promise<string | null> => { const m = RDKit.get_mol(mb); try { return m?.is_valid() ? m.get_smiles() : null; } finally { m?.delete(); } };
+const utf8 = (t: string): Uint8Array => new TextEncoder().encode(t);
+
+describe('Manuscript Check: tables', () => {
+  it('reads an ee column headed "% ee"', () => {
+    for (const t of ['% ee', '%ee', '(%) ee', '% eeb']) expect(headerField(t), t).toBe('ee');
+    const table = wordTable([['Entry', 'Product', 'Yield (%)', '% ee'], ['1', '3a', '92', '95']])!;
+    expect(tableRecords(table)[0]).toMatchObject({ ids: ['3a'], ee: '95' });
+  });
+
+  const halves = [['Entry', 'Product', 'Yield (%)', 'Entry', 'Product', 'Yield (%)'], ['1', '3a', '92', '5', '3e', '81'], ['2', '3b', '88', '', '', '']];
+  it('reads both halves of a Word table set side by side', () => {
+    expect(tableRecords(wordTable(halves)!).map((r) => [r.ids[0], r.yield])).toEqual([['3a', '92'], ['3b', '88'], ['3e', '81']]);
+  });
+  it('reads both halves of a PDF table set side by side', () => {
+    const lines = halves.flatMap((row, i) => row.flatMap((text, k): Line[] => (text ? [{ text, bbox: [60 + 70 * k, 100 + 15 * i, 60 + 70 * k + 5 * text.length, 110 + 15 * i], size: 10 } as unknown as Line] : [])));
+    const [table] = findTables(lines);
+    expect(tableRecords(table).map((r) => [r.ids[0], r.yield]).sort()).toEqual([['3a', '92'], ['3b', '88'], ['3e', '81']]);
+  });
+  it('columns that only share a title are one table', () => {
+    expect(columnBlocks(['Entry', 'Product', 'Yield (%)', 'Yield (%)'])).toEqual([[0, 1, 2, 3]]);
+    expect(columnBlocks(['Entry', 'Yield', 'Entry', 'ee'])).toEqual([[0, 1, 2, 3]]);
+    expect(columnBlocks(['', '', ''])).toEqual([[0, 1, 2]]);
+    expect(columnBlocks(['Aryl', 'Amine', 'Product', 'Yield (%)'])).toEqual([[0, 1, 2, 3]]);
+  });
+  it('halves with a footnote letter, a column fewer or a column before them are still halves', () => {
+    const E = ['Entry', 'Product', 'Yield (%)'];
+    expect(columnBlocks(['Entry', 'Product', 'Yield (%)a', 'Entry', 'Product', 'Yield (%)b'])).toEqual([[0, 1, 2], [3, 4, 5]]);
+    expect(columnBlocks([...E, 'ee (%)', ...E])).toEqual([[0, 1, 2, 3], [4, 5, 6]]);
+    expect(columnBlocks(['Cmpd', ...E, ...E])).toEqual([[0, 1, 2, 3], [4, 5, 6]]);
+  });
+});
+
+describe('Manuscript Check: text', () => {
+  it('a reaction in dried glassware, or cooled before a reagent is added, is no work-up', () => {
+    const reaction = ['To an oven-dried vial was added the ketone, catalyst (10 mol %) and toluene.', 'A flame-dried 25 mL flask was charged with the ketone (1.0 equiv).', 'The solution was cooled to −78 °C and n-BuLi (1.5 equiv) was added.',
+      'The flask was dried in an oven and charged with ketone (1.0 equiv).', 'A dried 50 mL three-necked flask was charged with ketone (1.0 equiv).', 'Dried THF (2 mL) was added and the mixture stirred at 60 °C for 3 h.',
+      'To an ice-cooled solution of the amine in CH2Cl2 was added acetyl chloride dropwise.', 'The solution was cooled in an ice bath and benzoyl chloride was added dropwise.',
+      'The solution was cooled to −78 °C (dry ice/acetone) and n-BuLi (2.5 M in hexanes, 0.44 mL) was added.', 'The solution was cooled to 0 °C and HCl in dioxane (4 M, 2 mL) was added.'];
+    for (const s of reaction) expect(reactionPart(s), s).not.toBe('');
+    for (const s of ['The organic layer was dried over MgSO4.', 'The mixture was cooled to room temperature.', 'The mixture was cooled to 0 °C and water (10 mL) was added.', 'The flask was dried and the residue was washed with brine.',
+      'The mixture was cooled to room temperature and CH2Cl2 (10 mL) was added.', 'After cooling to rt, MeOH (5 mL) was added.', 'The mixture was cooled to 0 °C and treated with NaOH (1 M, 5 mL).',
+      'After cooling to room temperature, trimethoxybenzene (0.1 mmol) was added as internal standard.', 'The product was vacuum-dried at 60 °C for 24 h.', 'The crystals were oven-dried at 60 °C for 12 h.']) expect(reactionPart(s), s).toBe('');
+  });
+
+  it('a purity is not noted as the yield', () => {
+    expect(sentenceRecords('Compound 3a was 98% pure.')).toEqual([]);
+    expect(sentenceRecords('Compound 3a was obtained in 98% yield.')[0]).toMatchObject({ ids: ['3a'], yield: '98' });
+    for (const t of ['The yield of 3a was 85%.', 'Compound 3a was obtained in 85% overall yield.']) expect(sentenceRecords(t)[0], t).toMatchObject({ ids: ['3a'], yield: '85' });
+    expect(sentenceRecords('Compound 3a had 98% HPLC purity.')).toEqual([]);
+  });
+
+  it('a label that is also a number of its ratio is kept', () => {
+    expect(annotateText('1, 85%, 10:1 dr')).toMatchObject({ ids: ['1'], dr: '10:1' });
+    expect(annotateText('5, 72%, 5:1 dr').ids).toEqual(['5']);
+    // (a number only in the values is no label)
+    expect(annotateText('85%, 95:5 er').ids).toEqual([]);
+    expect(annotateText('92%, 95:5 er (5 examples)').ids).toEqual([]);
+    expect(annotateText('3a, 92%, 20:1 dr, 1 equiv').ids).toEqual(['3a']);
+  });
+});
+
+describe('Manuscript Check: files', () => {
+  const CDXML = `<CDXML><page id="1"><fragment id="2"><n id="3" p="100 100"/><n id="4" p="114.4 100"/><n id="5" p="121.6 112.5" Element="8" NumHydrogens="1"/><b id="6" B="3" E="4"/><b id="7" B="4" E="5"/></fragment><t id="8" p="100 140" BoundingBox="100 130 135 142"><s>1a, 85%</s></t></page></CDXML>`;
+  it('reads a .cdx file as the .cdxml it holds', async () => {
+    const cdxml = await readFile('scheme.cdxml', utf8(CDXML), { smiles });
+    const cdx = await readFile('scheme.cdx', cdxmlToCdx(CDXML), { smiles });
+    expect(cdx.error).toBe('');
+    expect(cdx.records.map((r) => [r.ids, r.yield, r.smiles])).toEqual(cdxml.records.map((r) => [r.ids, r.yield, r.smiles]));
+    expect(cdx.records).toHaveLength(1);
+    // (each kind with the other's extension)
+    expect((await readFile('text.cdx', utf8(CDXML), { smiles })).records).toHaveLength(1);
+    expect((await readFile('binary.cdxml', cdxmlToCdx(CDXML), { smiles })).records).toHaveLength(1);
+    expect((await readFile('bad.cdx', utf8('not a drawing'))).error).toContain('could not be read');
+  });
+
+  it('a file that still can’t be opened is said so after the project is opened again', async () => {
+    const f = new MemoryFolder('P');
+    const p = await SiProject.create(f, 'P');
+    await addManuscriptFile(p, 'scheme.cdxml', utf8(CDXML));
+    await addManuscriptFile(p, 'paper.pdf', utf8('%PDF-1.4'));
+    // (an online-only file while offline: listed, but it can't be read)
+    const read = f.readBytes.bind(f);
+    vi.spyOn(f, 'readBytes').mockImplementation(async (path: string) => { if (path.endsWith('paper.pdf')) throw new Error('offline'); return read(path); });
+    const said = (sources: { file: string; error: string }[] | null): string => sources?.find((s) => s.file === 'paper.pdf')?.error ?? 'not said';
+    expect(said(await readAll(p, { smiles }))).toContain('could not be opened just now');
+    expect(f.files.has(`${MANUSCRIPT_DIR}/check.json`)).toBe(true);
+    forget(p);
+    expect(said(await cachedSources(p))).toContain('could not be opened just now');
+    forget(p);
+    expect(said(await readAll(p, { smiles }))).toContain('could not be opened just now');
+  });
+});
+
+describe('Mass spectrometry reports', () => {
+  it('reads a CSV of name,value lines, and a value right after a colon', () => {
+    // (no source needed: made-up readings that only have to be read as they stand)
+    expect(readTableText('Compound,1a\nFormula,C8H8O2\nFound m/z,137.0599\n').mz).toEqual([137.0599]);
+    expect(readTableText('Compound: 1a\nFound m/z:137.0599\n').mz).toEqual([137.0599]);
+    const both = readTableText('Compound,1a\nCalculated m/z,137.0597\nFound [M+H]+,137.0599\n');
+    expect([both.calculated, both.mz]).toEqual([[137.0597], [137.0599]]);
+    // (no source needed: a decimal comma, and numbers that are no masses)
+    expect(readTableText('Compound;1a\nFound m/z;137,0599\nFormula;C8H8O2\n').mz).toEqual([137.0599]);
+    expect(readTableText('Capillary Temperature:275.000\nFound m/z:137.0599\n').mz).toEqual([137.0599]);
+    expect(readTableText('Sample,Area\nfoo,245.3456\nbar,300.1234\n').mz).toEqual([]);
+  });
+  it('a quoted cell with a comma is one cell', () => {
+    // (no source needed: made-up readings that only have to be read as they stand)
+    expect(splitRows('a\tb\tc\nx\t"p\tq" \t1\ny\tr\t2\n')[0][1]).toEqual(['x', 'p\tq', '1']);
+    const csv = 'Compound,Found m/z,Intensity\n"benzoic acid, methyl ester",137.0597,1200\n"5"" tube",138.1000,900\n5" tube,139.1000,800\n';
+    expect(splitRows(csv)[0].map((r) => r[0])).toEqual(['Compound', 'benzoic acid, methyl ester', '5" tube', '5" tube']);
+    expect(readTableText(csv).mz).toEqual([137.0597, 138.1, 139.1]);
+  });
+});
+
+describe('SI projects that share a folder', () => {
+  it('a snapshot left behind is made again for its own project, whichever opens first', async () => {
+    const beside = new MemoryFolder('Projects');
+    const open = async (name: string): Promise<SiProject> => {
+      const p = await SiProject.create(new MemoryFolder(name), name);
+      p.file = `Projects/${name}.chemsi`;
+      setSnapshotFolder(p, beside);
+      await beside.writeBytes(`${name} (Snapshot).docx`, new Uint8Array([1]));
+      return p;
+    };
+    const keeper = new SnapshotKeeper({ compileHost: () => { throw new Error('not compiled here'); }, docx: async () => { throw new Error('not made here'); }, saved: async () => {}, flash: () => {} } as unknown as ConstructorParameters<typeof SnapshotKeeper>[0], 1000);
+    vi.useFakeTimers();
+    const a = await open('A');
+    keeper.changed(a);
+    await keeper.closing(a, false);
+    const b = await open('B'), again = await open('A');
+    await keeper.opened(b);
+    await keeper.opened(again);
+    expect([keeper.isChanged(b), keeper.isChanged(again)]).toEqual([false, true]);
+  });
+});
+
+describe('the Trash: a compound whose scheme page is gone', () => {
+  it('goes to the end of its section, and the message says why', async () => {
+    const p = await SiProject.create(new MemoryFolder('P'), 'P');
+    const s = await p.addSection('data', 'Compounds');
+    await p.addCompound(s.id, undefined, 'first');
+    await p.addCompound(s.id, undefined, 'second');
+    const k = await p.addScheme(s.id, 2, 'Route');
+    const c = await p.addSchemeCompound(k, 0, 'ketone');
+    await p.deleteCompound(c.id);
+    await p.deleteScheme(k.id);
+    const entry = (await listTrash(p)).find((e) => e.kind === 'compound')!;
+    expect(await restoreFromTrash(p, entry.id)).toMatch(/Its scheme page is gone, so it is at the end of the section\.$/);
+    expect(p.section(s.id).items.at(-1)!.id).toBe(c.id);
+  });
+});

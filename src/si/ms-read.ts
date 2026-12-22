@@ -72,22 +72,27 @@ export const errName = (e: unknown): string => (e instanceof Error ? (e.name && 
 /** Read one file of the manuscript folder (by its extension). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
   const ext = suffix(name);
-  if (['.pdf', '.docx', '.cdxml'].includes(ext)) {
+  const kind = ext === '.cdx' ? 'cdxml' : ext.slice(1);
+  if (['.pdf', '.docx', '.cdxml', '.cdx'].includes(ext)) {
     if (bytes === null) {
-      return newSource(name, ext.slice(1), { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
+      return newSource(name, kind, { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
     }
     try {
       if (ext === '.pdf') return await readPdf(name, bytes, opts.progress ?? null);
       if (ext === '.docx') return readDocx(name, bytes, opts.progress ?? null);
+      // (by what the file holds: either kind can have the other's extension)
+      const { cdxToCdxml, isCdx } = await import('../io/cdx');
+      if (isCdx(bytes) || (ext === '.cdx' && !/^\s*</.test(new TextDecoder().decode(bytes.subarray(0, 64))))) {
+        return await readCdxml(name, new TextEncoder().encode(cdxToCdxml(bytes)), opts.smiles);
+      }
       return await readCdxml(name, bytes, opts.smiles);
     } catch (e) {
       if (e instanceof Stopped) throw e;
-      return newSource(name, ext.slice(1), { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
+      return newSource(name, kind, { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
     }
   }
-  if (ext === '.cdx') return newSource(name, 'other', { error: `“${name}” is a ChemDraw .cdx file, which Chemweave can't read. In ChemDraw, use File ▸ Save As… and choose “CDXML” as the type, then add that file instead.` });
   if (ext === '.doc') return newSource(name, 'other', { error: `“${name}” is an old-style Word file (.doc). Open it in Word and save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.` });
-  return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml file, so it was not read.` });
+  return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml or .cdx file, so it was not read.` });
 }
 
 function tick(progress: Progress, message: string): void {
@@ -300,7 +305,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       src.figure_text = false;
     } else if (figureLabels === 0) {
       src.figure_text = false;
-      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
     }
     return src;
   } finally {
@@ -474,10 +479,11 @@ export function wordTable(rows: string[][]): P.Table | null {
       }
     }
     const outRows: P.TableRow[] = [];
-    for (const row of rows.slice(h + 1)) {
-      if (!row.some((c) => c.trim())) continue;
+    // (each half of a table set in two halves side by side has rows of its own)
+    for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + 1)) {
+      if (!cols.some((k) => row[k]?.trim())) continue;
       const cells: Record<string, string> = {};
-      for (let k = 0; k < Math.min(titles.length, row.length); k++) if (row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
+      for (const k of cols) if (k < row.length && row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
       outRows.push({ cells, fields: P.rowFields(cells), bbox: [] as unknown as P.TableRow['bbox'] });
     }
     return { columns: titles, rows: outRows, bbox: [] as unknown as P.Table['bbox'] };
@@ -660,7 +666,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
   src.tokens = [...tokens].sort();
   if (figures && !emfWithLabels) {
     src.figure_text = false;
-    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
   }
   return src;
 }
