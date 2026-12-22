@@ -134,7 +134,8 @@ export function describeLink(link: string, places?: (place: string) => string | 
   if (/^mailto:/i.test(link)) return link.slice(7);
   if (link.startsWith('#')) return places?.(link) ?? link.slice(1);
   if (/^file:/i.test(link)) return filePath(link);
-  return link;
+  const { file, place } = splitPlace(link);
+  return place ? `${file}#${place}` : file;
 }
 
 /**
@@ -450,25 +451,91 @@ export function wellFormed(text: string): string {
   return from === 0 ? text : out + text.slice(from);
 }
 
+/** Endings after a # that say it is part of a file's name (notes.old#2.docx), not the start of a place in the file. */
+const NAME_END = /\.(?:doc[xm]?|xls[xmb]?|ppt[xm]?|od[tsp]|rtf|pdf|csv|txt|md|html?|xml|json|zip|png|jpe?g|gif|tiff?|svg|cdxml?|mol|sdf|mnova|cif)$/i;
+
+/** The kinds of file that have places to link to: documents, workbooks, slides, PDF and web pages. Any other file's # is part of its name (1.0eq#2.spc, v2.1a#3). */
+const HAS_PLACES = /\.(?:do[ct][xm]?|rtf|od[tspg]|ot[tsp]|xl[st][xmb]?|p[po][ts][xm]?|vsd[xm]?|pdf|x?html?|mhtml?|mht|md|epub|chemsi|cdxml)$/i;
+
+/** Where the place starts in a file link with one (Book2.xlsx#Sheet1!A1): the # after the file's name, or -1. */
+function placeAt(path: string): number {
+  // (from the last #: a name may have one too. A name with a great many is no real one: the last few are enough)
+  for (let at = path.lastIndexOf('#'), tries = 0; at > 0 && tries < 16; at = path.lastIndexOf('#', at - 1), tries++) {
+    const after = path.slice(at + 1);
+    if (!after || /[\\/]/.test(after)) return -1;
+    // (Sheet1!A1 is a place whatever the file is called)
+    if (cellOfLink(`#${after}`)?.sheet) return at;
+    if (NAME_END.test(after)) continue;
+    if (HAS_PLACES.test(path.slice(Math.max(0, at - 12), at))) return at;
+  }
+  return -1;
+}
+
+const HASH_ESCAPES = /%23/gi;
+
 /** An address with a scheme (file:, zotero:, onenote:), of two letters or more: one letter is a drive (C:). */
 const OTHER_SCHEME = /^[a-z][\w+.-]+:/i;
 
 /**
- * A link as an Office file's relationship target: web and e-mail addresses as they are, a file
- * as a file: address (a path on its own stays relative to the file, with forward slashes).
+ * The file a file link goes to and the place in it: Book2.xlsx#Sheet1!A1, report.docx#Results. The
+ * place starts at the # after the ending of a kind of file that has places (HAS_PLACES); any other #
+ * is part of the file's name (run #4.pdf, a#b.docx, 1.0eq#2.spc). A name whose own # would be read as the start of a place has it as %23 (joinPlace).
+ * Any other link is all in `file`.
  */
-export function officeTarget(link: string): string {
+export function splitPlace(link: string): { file: string; place: string } {
+  // (another program's address, zotero: or onenote:, is all its own)
+  if (linkKind(link) !== 'file' || (OTHER_SCHEME.test(link) && !/^file:/i.test(link))) return { file: link, place: '' };
+  if (/^file:/i.test(link)) {
+    // (a # typed in the name itself, file:///C:/a#b.pdf, is the name's)
+    const at = placeAt(link);
+    if (at < 0) return { file: link, place: '' };
+    const place = link.slice(at + 1);
+    try { return { file: link.slice(0, at), place: decodeURIComponent(place) }; } catch { return { file: link.slice(0, at), place }; }
+  }
+  const at = placeAt(link);
+  const part = at < 0 ? link : link.slice(0, at), place = at < 0 ? '' : link.slice(at + 1);
+  // (%23 is a # only where joinPlace needed it: a file may really be called run%234.pdf)
+  const file = part.replace(HASH_ESCAPES, '#');
+  return { file: file !== part && placeAt(file) >= 0 ? file : part, place };
+}
+
+/** A link to a place in a file (splitPlace gives the two back); to the file alone with no place. */
+export function joinPlace(file: string, place: string): string {
+  if (!file) return place ? `#${place}` : '';
+  const whole = place ? `${file}#${place}` : file;
+  if (linkKind(file) !== 'file' || /^file:/i.test(file) || !file.includes('#')) return whole;
+  const right = (link: string) => { const got = splitPlace(link); return got.file === file && got.place === place; };
+  const kept = file.replace(/#/g, '%23') + (place ? `#${place}` : '');
+  // (neither for a place in a file whose name has a # and no ending: no way to tell the two apart)
+  return right(whole) || !right(kept) ? whole : kept;
+}
+
+/**
+ * A link's address and the place in it as Office files keep them apart (Excel's location, Word's
+ * w:anchor, a HYPERLINK field's \\l): the address as a relationship target, web and e-mail addresses
+ * as they are and with their place, a file as a file: address (a path on its own stays relative to
+ * the file, with forward slashes).
+ */
+export function officeLink(link: string): { target: string; place: string } {
   // (a web or e-mail address as the file gives it back: the characters XML can't hold are left out when it is written, and a tab or line break in an attribute is read as a space)
-  // (another program's address, zotero: or onenote:, too: linkFromTarget gives it back as written, so encoding it here would encode it again at every save; one letter is a drive)
-  if (linkKind(link) !== 'file') return asReadBack(link);
-  // (a space, which no address has, as one is written)
-  if (OTHER_SCHEME.test(link)) return asReadBack(link).replace(/ /g, '%20');
-  // (a lone surrogate half, from a damaged file, has no UTF-8 form: encodeURI throws on it, so it is read as the replacement character)
-  const enc = (p: string) => encodeURI(wellFormed(p.replace(/\\/g, '/'))).replace(/#/g, '%23');
-  if (/^[a-z]:[\\/]/i.test(link)) return `file:///${enc(link)}`;
-  if (/^\\\\/.test(link)) return `file:${enc(link)}`;
-  if (link.startsWith('/')) return `file://${enc(link)}`;
-  return enc(link);
+  if (linkKind(link) !== 'file') return { target: asReadBack(link), place: '' };
+  const { file, place } = splitPlace(link);
+  // (another program's address, zotero: or onenote:, too: linkFromTarget gives it back as written, so encoding it here would encode it again at every save; one letter is a drive.
+  // A space, which no address has, as one is written)
+  if (OTHER_SCHEME.test(file)) return { target: asReadBack(file).replace(/ /g, '%20'), place: asReadBack(place) };
+  const path = encoded(file.replace(/\\/g, '/'));
+  const target = /^[a-z]:[\\/]/i.test(file) ? `file:///${path}` : /^\\\\/.test(file) ? `file:${path}` : file.startsWith('/') ? `file://${path}` : path;
+  return { target, place: asReadBack(place) };
+}
+
+/** Text in an address: spaces and the like, and #, as %20 and so on. */
+// (a lone surrogate half, from a damaged file, has no UTF-8 form: encodeURI throws on it, so it is read as the replacement character)
+const encoded = (text: string): string => encodeURI(wellFormed(text)).replace(/#/g, '%23');
+
+/** A link as one relationship target, a place in a file after a # (officeLink keeps the two apart). */
+export function officeTarget(link: string): string {
+  const { target, place } = officeLink(link);
+  return place ? `${target}#${encoded(place)}` : target;
 }
 
 /** Text as an XML attribute gives it back after it is written: no lone surrogate halves (the zip's text has the replacement character), none of the characters XML can't hold, and a tab or line break a space. */
@@ -476,9 +543,45 @@ function asReadBack(text: string): string {
   return wellFormed(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/\r\n?|[\n\t]/g, ' ');
 }
 
-/** A link from an Office file's relationship target (the other way from officeTarget). */
-export function linkFromTarget(target: string): string {
+/** A link from an Office file's relationship target (the other way from officeTarget), with the place the file gives apart from it (Excel's location, Word's w:anchor). */
+export function linkFromTarget(target: string, place = ''): string {
   const t = target.trim();
-  if (OTHER_SCHEME.test(t)) return t;
-  try { return decodeURI(t).replace(/%23/gi, '#'); } catch { return t; }
+  const url = OTHER_SCHEME.test(t);
+  if (url && !/^file:/i.test(t)) return place ? `${t}#${place}` : t;
+  const at = t.indexOf('#');
+  const inside = at < 0 ? '' : decodedHash(t.slice(at + 1));
+  const file = at < 0 ? t : t.slice(0, at);
+  const to = [inside, place].filter((x) => x).join('#');
+  // (a file: address is kept as it is written, with only its %23 read)
+  const name = url ? file.replace(HASH_ESCAPES, '#') : decodedHash(file);
+  // (a link as earlier versions saved it, its # taken for part of the name: Book2.xlsx%23Sheet1!A1,
+  // report.docx%23Results. A file really called that is far rarer)
+  const lost = to ? -1 : placeAt(name);
+  if (lost >= 0) {
+    const was = name.slice(lost + 1);
+    if (cellOfLink(`#${was}`)?.sheet || !endsAsFile(was)) return joinPlace(url ? name.slice(0, lost).replace(/#/g, '%23') : name.slice(0, lost), url ? decodedHash(was) : was);
+  }
+  return joinPlace(url ? file : name, to);
+}
+
+/** Whether text ends as a file's name does: a point, then up to eight letters and digits with a letter among them. */
+function endsAsFile(text: string): boolean {
+  const end = /\.([a-z\d]{1,8})$/i.exec(text)?.[1];
+  return !!end && /[a-z]/i.test(end);
+}
+
+/** Text of an address decoded, %23 too (which decodeURI leaves); as it is when it can't be. */
+function decodedHash(text: string): string {
+  try { return text.split(HASH_ESCAPES).map((x) => decodeURI(x)).join('#'); } catch { return text; }
+}
+
+/**
+ * How a link saved before places in files were kept apart comes back from the file: with its place
+ * as part of the file's name (Book2.docx%23Results); undefined for a link that was saved right.
+ */
+export function linkOnceSaved(link: string): string | undefined {
+  const { file, place } = splitPlace(link);
+  if (!place || /^file:/i.test(link)) return undefined;
+  const { target } = officeLink(file);
+  return linkFromTarget(`${target}%23${encoded(place)}`);
 }

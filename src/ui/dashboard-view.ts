@@ -6,13 +6,14 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, slicerButtons, columnOf, slicerText, GALLERY_CARDS, sourceName, tileChartData,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, slicerButtons, columnOf, slicerText, GALLERY_CARDS, TABLE_ROWS, tableRowLimit, sourceName, tileChartData,
 } from '../sheet/dashboard';
 import type { RowMask } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
+import { cardWidth, textSize, tileGap } from '../sheet/tile-sizes';
 import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
@@ -116,7 +117,7 @@ export class DashboardView {
   /** The grid's measures at the width showing. */
   private grid(d: Dashboard): { colW: number; rowH: number; gap: number } {
     const z = this.host.zoom;
-    const gap = d.gap * z;
+    const gap = tileGap(d.gap) * z;
     const width = Math.max(320, this.el.clientWidth - 2);
     return { colW: (width - gap * (d.cols + 1)) / d.cols, rowH: d.rowH * z, gap };
   }
@@ -328,7 +329,7 @@ export class DashboardView {
       });
       rows = keyed.map((x) => x.r);
     }
-    const max = t.maxRows ?? 200;
+    const max = tableRowLimit(t) ?? TABLE_ROWS;
     const table = document.createElement('table');
     table.className = 'dash-table';
     const thead = table.createTHead().insertRow();
@@ -354,7 +355,7 @@ export class DashboardView {
       }
     }
     body.append(table);
-    if (rows.length > max) this.missing(body, `${rows.length - max} more rows not shown (the tile's settings set how many).`);
+    if (rows.length > max) this.missing(body, `${rows.length - max} more row${rows.length - max === 1 ? '' : 's'} not shown (the tile's settings set how many).`);
   }
 
   private slicerTile(t: SlicerTile, head: HTMLElement, body: HTMLElement, wb: Workbook): void {
@@ -397,7 +398,7 @@ export class DashboardView {
     const sc = res ? columnOf(res, t.structure) : null;
     if (!res || sc === null) { this.missing(body, `No column ${t.structure} in ${sourceName(t.source)}.`); return; }
     const z = this.host.zoom;
-    const size = (t.size ?? 120) * z;
+    const size = cardWidth(t.size) * z;
     const box = document.createElement('div');
     box.className = 'dash-gallery';
     box.style.gridTemplateColumns = `repeat(auto-fill, minmax(${size}px, 1fr))`;
@@ -428,7 +429,7 @@ export class DashboardView {
     const p = document.createElement('div');
     p.className = 'dash-text';
     p.textContent = t.text;
-    p.style.fontSize = `${(t.size ?? 16) * this.host.zoom}px`;
+    p.style.fontSize = `${textSize(t.size) * this.host.zoom}px`;
     p.style.fontWeight = t.bold ? '700' : '400';
     p.style.textAlign = t.align ?? 'left';
     const color = safeColor(t.color);
