@@ -42,6 +42,7 @@ import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, grou
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine } from './sheet-lines';
+import { widePieces } from '../text/layout';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -1666,12 +1667,12 @@ export class SheetView {
     return m.measureText(text).width;
   }
 
-  /** Text broken into lines that fit a width. */
+  /** Text broken into lines that fit a width (Chinese and Japanese between their characters). */
   private wrapLines(text: string, font: string, width: number): string[] {
     const out: string[] = [];
     for (const para of text.split('\n')) {
       let line = '';
-      for (const word of (para.match(/\S*\s|\S+$/g) ?? [para])) {
+      for (const word of (para.match(/\S*\s|\S+$/g) ?? [para]).flatMap(widePieces)) {
         if (line && this.textWidth(line + word, font) > width) { out.push(line.trimEnd()); line = word; }
         else line += word;
       }

@@ -32,7 +32,7 @@ import type { Rect } from '../geom';
 import { hasOwnText, htmlToRich, richToHtml, richToPlain } from '../text/html';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
-import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
+import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
@@ -825,7 +825,7 @@ export class DocumentMode {
   private startCell(id: number, r: number, c: number, at: { x: number; y: number } | 'start' | 'end' = 'end'): boolean {
     const f = this.file;
     if (!f) return false;
-    if (f.box && (f.box.id !== id || f.box.cell?.r !== r || f.box.cell?.c !== c)) { finishWord(f.box.ed); f.endBox(); }
+    if (f.box && (f.box.id !== id || f.box.cell?.r !== r || f.box.cell?.c !== c)) { finishTyped(f.box.ed); f.endBox(); }
     const ed = f.editCell(id, r, c);
     if (!ed) return false;
     ed.onTyped = (typed) => afterTyping(ed, typed);
@@ -1312,7 +1312,7 @@ export class DocumentMode {
     if (!f.box) return;
     const id = f.box.id;
     // (the word being typed is finished as if a space had been typed)
-    finishWord(f.box.ed);
+    finishTyped(f.box.ed);
     f.endBox();
     if (pick) {
       const at = objectOffsets(f.t.runs).get(id);
@@ -6765,7 +6765,9 @@ export class DocumentMode {
     const [a, b] = ed.selectedParas();
     const para = ed.currentPara();
     const atStart = ed.collapsed && ed.start === paraRange(ed.text, a).start;
-    if (shift || a !== b || (para.list && (atStart || !ed.collapsed))) ed.indent(shift ? -1 : 1);
+    // (a line selected with its line break indents, as several paragraphs do: a tab would take its place)
+    const lines = a !== b || ed.text.slice(ed.start, ed.end).includes('\n');
+    if (shift || lines || (para.list && (atStart || !ed.collapsed))) ed.indent(shift ? -1 : 1);
     else ed.type('\t');
   }
 
@@ -6778,16 +6780,14 @@ export class DocumentMode {
       else if (['sentence', 'lower', 'upper', 'title', 'toggle'].includes(v)) ed.changeCase(v as rt.CaseMode);
     } else if (what === 'bulletlib') {
       const bullet = v === 'default' ? undefined : BULLET_LIBRARY[Number(v)];
-      ed.setSelectedParas({ list: 'bullet', bullet, cont: undefined }, 'list');
+      ed.setItems({ list: 'bullet', bullet, cont: undefined });
     } else if (what === 'multilevel') {
       const scheme = LIST_SCHEMES.find((x) => x.id === v)?.id;
       // a scheme is for the whole list: every item of the numbered lists picked takes it
       const [a, b] = ed.selectedParas();
       const paras = fitParas(f.t.paras, paraCount(ed.text));
       const [first, last] = numberedListRange(paras, a, b);
-      const box = !!f.box;
-      if (box) ed.setSelectedParas({ list: 'number', scheme: scheme || undefined, cont: undefined }, 'list');
-      else ed.setParas(first, last, { list: 'number', scheme: scheme || undefined }, 'list');
+      ed.setItems({ list: 'number', scheme: scheme || undefined, cont: undefined }, f.box ? undefined : [first, last]);
     } else if (what === 'watermark') {
       if (v === 'remove') this.setPageLook({ watermark: undefined }, 'Remove Watermark');
       else if (v === 'custom') void this.customWatermark();
