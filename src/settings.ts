@@ -3,6 +3,7 @@
 // %APPDATA%\io.github.nathanohare.chemillustrator); in a browser, the browser's storage for
 // this page. Drawings never go here.
 
+import { defaultInkLooks, parseInkLooks, type InkLooks } from './design/ink';
 import { DEFAULT_FOCAL_PREFS, parseFocalPrefs, type FocalPrefs } from './chem/focal';
 import { parseKbLayouts, type KbLayout } from './kb/tables';
 import { type OrientPrefs, DEFAULT_ORIENT, parseOrient } from './orientation-prefs';
@@ -176,8 +177,10 @@ export interface Settings {
   toolTips: boolean;
   /** View > Window and Colours > Touch Mode: bigger buttons, the atom keypad and long-press menus. Automatic turns it on once a pen or finger is used. */
   touchMode: 'auto' | 'on' | 'off';
-  /** The pen always sketches (whatever tool is picked): strokes become bonds and rings, letters atom labels, a scribble erases. */
-  penSketch: boolean;
+  /** Draw > Pen Always Draws Ink: a stylus draws ink whatever tool is picked. */
+  penInk: boolean;
+  /** How the Pen and the Highlighter draw: color, thickness and transparency, as last set. */
+  inkLooks: InkLooks;
   /** The reference style new documents use (References > Manage References > Style options > Use for new documents). */
   citeStyle: string;
   /** That style's details changed. */
@@ -192,6 +195,9 @@ export interface Settings {
   axialStyle: 'RaSa' | 'PM';
   /** The + and − keys put charges in circles (⊕, ⊖) rather than plain signs. */
   circledCharges: boolean;
+  /** Settings ▸ Structure Drawing: a label's charge moves out of a bond's way, and one on a ring goes outside it (chargePrefs). */
+  chargesClear: boolean;
+  chargesOutside: boolean;
   /** A common counterion typed as text without its charge gets it (BF4 → BF4⁻) (Settings ▸ Structure Drawing). */
   ionCharges: boolean;
   /** What wedges on a structure with no chiral flag mean in saved files: racemic (chiral flag 0, ChemDraw's reading) or one enantiomer (1) (Settings ▸ Preferences; chiralPrefs). */
@@ -367,8 +373,8 @@ function webDefaults(): boolean {
 export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, snapAngleStep: 15, devTools: false, showRoles: true, showAllRoles: false,
   chemTyping: true, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, chemCheck: true, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_TYPING.replacements, dictionary: [],
-  modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, groupTips: true, toolTips: true, touchMode: 'auto', penSketch: false,
-  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', circledCharges: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
+  modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(),
+  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
   myStyles: [], modeStyles: {}, darkPage: false, darkPalette: 'Graphite', darkPalettes: [],
   guides: { slides: true, design: true },
   orient: { ...DEFAULT_ORIENT },
@@ -420,7 +426,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (!raw || typeof raw !== 'object') return s;
   const r = raw as Record<string, unknown>;
   if (r.hotkeys && typeof r.hotkeys === 'object' && !Array.isArray(r.hotkeys)) s.hotkeys = r.hotkeys as KeyOverrides;
-  for (const k of ['keepHotspotOnBond', 'stickyHotspot', 'fixedLength', 'fixedAngles', 'devTools', 'showRoles', 'showAllRoles', 'chemTyping', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'scrollBars', 'ribbonCollapsed', 'ribbonAutoFold', 'tabsInMenu', 'menusInFile', 'welcomed', 'welcomeOff', 'groupTips', 'toolTips', 'penSketch', 'askWholeDrawing', 'darkPage', 'circledCharges', 'ionCharges', 'saltGroups', 'groupOutline', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'superscriptR', 'superscriptRText', 'updateCheck', 'pubchemNames', 'convertChemDraw', 'pictureDrawing', 'matchStructure', 'fileTypesOffered', 'wordObjectsOffered'] as const) if (typeof r[k] === 'boolean') s[k] = r[k] as boolean;
+  for (const k of ['keepHotspotOnBond', 'stickyHotspot', 'fixedLength', 'fixedAngles', 'devTools', 'showRoles', 'showAllRoles', 'chemTyping', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'scrollBars', 'ribbonCollapsed', 'ribbonAutoFold', 'tabsInMenu', 'menusInFile', 'welcomed', 'welcomeOff', 'groupTips', 'toolTips', 'penInk', 'askWholeDrawing', 'darkPage', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'groupOutline', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'superscriptR', 'superscriptRText', 'updateCheck', 'pubchemNames', 'convertChemDraw', 'pictureDrawing', 'matchStructure', 'fileTypesOffered', 'wordObjectsOffered'] as const) if (typeof r[k] === 'boolean') s[k] = r[k] as boolean;
   if (typeof r.chemCheck === 'boolean') s.chemCheck = r.chemCheck;
   else if (typeof r.spellCheck === 'boolean') s.chemCheck = r.spellCheck;
   if (r.chemCheckRules && typeof r.chemCheckRules === 'object') {
@@ -442,6 +448,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (r.mapBox !== undefined) s.mapBox = mapBoxStyle(r.mapBox);
   if (r.depthShade) s.depthShade = readDepthShade(r.depthShade);
   if (r.focal !== undefined) s.focal = parseFocalPrefs(r.focal);
+  s.inkLooks = parseInkLooks(r.inkLooks);
   if (r.touchMode === 'auto' || r.touchMode === 'on' || r.touchMode === 'off') s.touchMode = r.touchMode;
   s.orient = parseOrient(r.orient);
   s.pageLook = parsePageLook(r.pageLook);

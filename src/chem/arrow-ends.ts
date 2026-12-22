@@ -11,8 +11,8 @@ import { isMetalAtom, outsideValence } from '../model';
 import type { Vec } from '../geom';
 import { dist } from '../geom';
 import { electronsOf, OCTET } from './atom-electrons';
-import { groupNumber } from './electrons';
-import { arrowRules, isLonePair, pairOwner, sameEnd, type PushEnd } from './mechanism';
+import { groupNumber } from './elements';
+import { arrowRules, isLonePair, pairOwner, sameEnd, unpairedOn, type PushEnd } from './mechanism';
 
 /** The atoms an end is on: an atom, a pair's or sign's atom, a bond's or gap's two. */
 function atomsOf(doc: Doc, e: PushEnd): number[] {
@@ -50,10 +50,12 @@ export function startAt(doc: Doc, e: PushEnd, k: 1 | 2): PushEnd | null {
     return o === null ? (symbol === 'CirclePlus' ? null : e) : startAt(doc, { kind: 'atom', id: o }, k);
   }
   const x = electronsOf(doc, e.id), a = doc.atoms.get(e.id);
-  if (x) return x.nb >= k ? e : null;
+  // (gone: undone while the arrow was being drawn)
+  if (!a) return null;
+  if (x) return x.nb - (k === 2 ? unpairedOn(doc, e.id) : 0) >= k ? e : null;
   // (its electrons can't be told: a label or metal is taken to have some, but not with a plus charge, unless it is a
   // transition metal, whose d electrons it may give)
-  return a && a.charge > 0 && !(isMetalAtom(a) && (groupNumber(a.z) ?? 0) >= 3 && (groupNumber(a.z) ?? 0) <= 11) ? null : e;
+  return a.charge > 0 && !(isMetalAtom(a) && (groupNumber(a.z) ?? 0) >= 3 && (groupNumber(a.z) ?? 0) <= 11) ? null : e;
 }
 
 /** Can an atom take part in a new bond: it has room in its shell, or a bond that can give way? */
@@ -83,7 +85,11 @@ export function endAt(doc: Doc, from: PushEnd, to: PushEnd, at?: Vec): PushEnd |
     if (src.includes(to.id)) return from.kind === 'bond' ? to : null;
     return takesBond(doc, to.id) ? to : null;
   }
-  if (to.kind === 'gap') return src.includes(to.a1) || src.includes(to.a2) ? to : null;
+  if (to.kind === 'gap') {
+    // (a bond forms there: the atom it is made to needs room, as when pointed at itself)
+    if (!src.includes(to.a1) && !src.includes(to.a2)) return null;
+    return [to.a1, to.a2].every((id) => src.includes(id) || takesBond(doc, id)) ? to : null;
+  }
   if (to.kind !== 'bond') return null;
   const b = doc.bonds.get(to.id);
   if (!b) return null;

@@ -5,7 +5,8 @@
 import type { Arrow, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, norm, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
-import { flatten, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
+import { inkLine, lineNear } from './design/ink';
+import { flatten, isInkId, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 import { cropFraction } from './render/crop';
 
 // ------------------------------------------------------------------ arrows
@@ -51,10 +52,11 @@ const ROUND = 0.004;
 /**
  * ChemDraw's arc of an ellipse as Bézier pieces (the controls and joins between the ends, as an
  * arrow's `bez` has them, on the page): centre c, half-axes u (major) and v (minor) from it, going
- * |angularSize| degrees round from the tail, the way that ends nearer the head. Null when it is
+ * |angularSize| degrees round from the tail, the way that ends nearer the head, or `way` (+1 from u toward v; half
+ * an ellipse ends there both ways). Null when it is
  * a circle (an arc arrow draws that itself) or not an ellipse at all.
  */
-export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, angularSize: number): Vec[] | null {
+export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, angularSize: number, way?: 1 | -1): Vec[] | null {
   const ru = Math.hypot(u.x, u.y), rv = Math.hypot(v.x, v.y);
   if (!angularSize || !Number.isFinite(angularSize) || !ru || !rv || Math.abs(ru - rv) / Math.max(ru, rv) < ROUND) return null;
   const det = u.x * v.y - u.y * v.x;
@@ -67,7 +69,7 @@ export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, a
   // (no more than a whole turn: a file's huge or endless angle would otherwise make endless pieces)
   const span = Math.min(2 * Math.PI, (Math.abs(angularSize) * Math.PI) / 180);
   const off = (sg: number) => dist(E(t0 + sg * span), head);
-  const sweep = (off(1) <= off(-1) ? 1 : -1) * span;
+  const sweep = (way ?? (off(1) <= off(-1) ? 1 : -1)) * span;
   const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)));
   const out: Vec[] = [];
   for (let i = 0; i < n; i++) {
@@ -83,17 +85,22 @@ export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, a
 /**
  * An arrow's ChemDraw ellipse on the page (its centre, the ends of its half-axes and its
  * AngularSize), for writing it back as ChemDraw's arc arrow; null once its curve is no longer
- * that arc (reshaped, or flipped), when it is drawn and saved as the curve it is.
+ * that arc (reshaped, or flipped), when it is drawn and saved as the curve it is. `way`: +1 when it goes from its
+ * major axis toward its minor one.
  */
-export function arrowEllipse(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'ellipse'>): { center: Vec; major: Vec; minor: Vec; angularSize: number } | null {
+export function arrowEllipse(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'ellipse'>): { center: Vec; major: Vec; minor: Vec; angularSize: number; way: 1 | -1 } | null {
   const e = r.ellipse;
-  if (!e || !r.bez?.length) return null;
+  // (one from a damaged file or clipboard may lack a point)
+  if (!e?.center || !e.major || !e.minor || !r.bez?.length) return null;
   const P = (q: Vec) => chordPoint(r.tail, r.head, q);
   const center = P(e.center), major = P(e.major), minor = P(e.minor);
-  const pts = ellipseArcPoints(center, sub(major, center), sub(minor, center), r.tail, r.head, e.angular);
   const tol = 1e-3 * Math.max(1, dist(r.tail, r.head));
-  if (!pts || pts.length !== r.bez.length || pts.some((p, i) => dist(p, P(r.bez![i])) > tol)) return null;
-  return { center, major, minor, angularSize: e.angular };
+  // (whichever way round its curve goes: half an ellipse ends at the head both ways)
+  for (const way of [1, -1] as const) {
+    const pts = ellipseArcPoints(center, sub(major, center), sub(minor, center), r.tail, r.head, e.angular, way);
+    if (pts && pts.length === r.bez.length && pts.every((p, i) => dist(p, P(r.bez![i])) <= tol)) return { center, major, minor, angularSize: e.angular, way };
+  }
+  return null;
 }
 
 /**
@@ -111,13 +118,10 @@ export function arrowEllipseFrame(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'elli
   const e = arrowEllipse(r);
   if (e) {
     const c = e.center, u = sub(e.major, c), v = sub(e.minor, c);
-    const t0 = local(c, u, v, r.tail), t1 = local(c, u, v, r.head);
+    const t0 = local(c, u, v, r.tail);
     // (no more than a whole turn, as its curve was made: an angle kept from a file past a turn)
     const span = Math.min(2 * Math.PI, (Math.abs(e.angularSize) * Math.PI) / 180);
-    // the way round that ends at the head (signed differences: a hair below zero is near zero, not near a full turn)
-    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-    const fwd = wrap(t1 - t0 - span), back = wrap(t1 - t0 + span);
-    return { c, u, v, t0, sweep: Math.abs(fwd) <= Math.abs(back) ? span : -span };
+    return { c, u, v, t0, sweep: e.way * span };
   }
   if (!r.sweep || r.bez?.length) return null;
   const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
@@ -136,8 +140,8 @@ export function ellipseArrow(c: Vec, u: Vec, v: Vec, t0: number, sweep: number):
   const tail = E(t0), head = E(t0 + sweep);
   const deg = (Math.abs(sweep) * 180) / Math.PI;
   // the longer half-axis is the major one, as ChemDraw keeps them
-  const [a, b] = len(u) >= len(v) ? [u, v] : [v, u];
-  const pts = ellipseArcPoints(c, a, b, tail, head, deg);
+  const long = len(u) >= len(v), [a, b] = long ? [u, v] : [v, u];
+  const pts = ellipseArcPoints(c, a, b, tail, head, deg, (sweep >= 0) === long ? 1 : -1);
   if (!pts) {
     // a circle: an arc, turning the way u turns toward v
     const turn = u.x * v.y - u.y * v.x >= 0 ? 1 : -1;
@@ -313,9 +317,9 @@ export function polylineAt(pts: Vec[], t: number): { at: Vec; dir: Vec } {
 /** Which way out of a shape each connection point faces (top, right, bottom, left). */
 export const PORT_OUT: Vec[] = [{ x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }];
 
-/** A shape's connection points (the middles of its sides), or null for lines and brackets. */
+/** A shape's connection points (the middles of its sides), or null for lines, brackets and ink. */
 export function shapePorts(s: Shape): Vec[] | null {
-  if (s.kind === 'line' || s.kind === 'bracket' || s.kind === 'symbol') return null;
+  if (s.kind === 'line' || s.kind === 'bracket' || s.kind === 'symbol' || (s.kind === 'geo' && isInkId(s.geo))) return null;
   const rot = shapeTurn(s);
   // the shape's own sides (not its shadow or frame, which bounds and repainting count)
   const ps = ports(Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2));
@@ -520,6 +524,15 @@ export function shapeCorners(s: Shape): Vec[] {
   return turnedCorners(r, shapeMid(s), shapeTurn(s));
 }
 
+/**
+ * A shape's own box (its corners, without a bracket's lips, a shadow or a frame) as it shows on
+ * the page: turned with it, so a turned picture or table takes the room it shows in. The same as
+ * its corners for one not turned.
+ */
+export function shapeRect(s: Shape): Rect {
+  return shapeTurn(s) ? boxOf(shapeCorners(s)) : { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
+}
+
 export function shapeBox(s: Shape): Rect {
   const rot = shapeTurn(s);
   const r = flatBox(s);
@@ -587,6 +600,12 @@ export function shapeHit(s: Shape, p: Vec, tol: number): boolean {
       return near && (!inside || edge <= tol);
     }
     case 'geo': {
+      // (a page of handwriting is hundreds of lines of ink: only those by the point are worked out)
+      if (isInkId(s.geo)) {
+        if (p.x < x1 - tol || p.x > x2 + tol || p.y < y1 - tol || p.y > y2 + tol) return false;
+        const line = inkLine(s)!;
+        return lineNear(line.pts, line.width, p, tol);
+      }
       // the outline itself, and inside it when filled (or when it has text)
       const out = shapeOutline(s, x2 - x1, y2 - y1);
       const polys = flatten(moveSteps(out.body, x1, y1));

@@ -3,8 +3,7 @@
 
 import type { Doc } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
-import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, valenceOfBonds } from './elements';
-import { groupNumber } from './electrons';
+import { groupNumber, hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, valenceOfBonds } from './elements';
 
 /** Valence electrons of a main-group element (null for the rest). */
 export function valenceElectrons(z: number): number | null {

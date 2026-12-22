@@ -7,6 +7,7 @@ import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
+import { INK_WIDTH_MAX, INK_WIDTH_MIN, inkLine, inkWidthPatch, isInk } from '../design/ink';
 import type { HighlightLookPreset } from './highlight-looks';
 
 export { tidyStyle };
@@ -309,7 +310,7 @@ export class StylePanel {
       const c = selectedComplex(this.doc, s.atoms);
       if (c) this.electronControls(c);
     }
-    const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || x.kind === 'geo');
+    const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || (x.kind === 'geo' && !isInk(x)));
     if (diagram) { /* the diagram keeps its own frame fitted */ }
     else if (boxes.length === 1 && all.length === 1 && !caps.length && !arrows.length && !s.atoms.size) this.frameControls(boxes[0]);
     else if (!empty && this.frames) {
@@ -383,9 +384,10 @@ export class StylePanel {
       b.addEventListener('click', () => set('Detach', () => ({ pin: undefined })));
       this.body.append(b);
     }
-    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r) && !(r.ellipse && arcSpan(r))) {
+    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r)) {
       // a ready-made shape between the same two ends (or the arrow's own path, drawn or built up bend by bend)
-      const now = shapeOf(r);
+      // (along an ellipse, as a short mechanism arrow is, it is still one curve)
+      const now = r.ellipse && arcSpan(r) ? 'single' : shapeOf(r);
       const opts: Opt<string>[] = [['single', 'Single curve'], ['s', 'S (two bends)'], ['u', 'U-turn'], ['loop', 'Loop']];
       if (!now) opts.push(['path', `Own path (${(r.bez!.length + 1) / 3} curves)`]);
       this.select('Shape', opts, now ?? 'path', (v) => {
@@ -543,8 +545,17 @@ export class StylePanel {
     const names: Record<Shape['kind'], string> = { line: 'Line', rect: 'Rectangle', oval: 'Oval', symbol: 'Symbol', bracket: 'Bracket', picture: 'Picture', table: 'Table', geo: 'Shape', ring: 'Ring fill' };
     if (title !== null) this.heading(title ?? (shapes.length > 1 ? `${shapes.length} shapes` : isCircle(s) ? 'Circle' : s.kind === 'geo' ? geoDef(s.geo).name : names[s.kind]));
     this.rotation(shapes);
-    const geo = any((x) => x.kind === 'geo');
-    const isGeo = (x: Shape) => x.kind === 'geo';
+    // ink: one color, a thickness and a transparency (no outline, pattern or words of its own)
+    const line = inkLine(s);
+    if (line && shapes.every((x) => isInk(x))) {
+      const all = () => true;
+      this.color('Color', s.fillColor, (v) => set('Ink Color', all, () => ({ fillColor: v ?? '#000000' })), 'Black', '#000000');
+      this.number('Thickness (pt)', round(line.width), 0.25, INK_WIDTH_MIN, INK_WIDTH_MAX, (v) => set('Ink Thickness', all, (x) => inkWidthPatch(x, v)));
+      this.number('Transparency (%)', Math.round((s.transparency ?? 0) * 100), 5, 0, 95, (v) => set('Ink Transparency', all, () => ({ transparency: v ? v / 100 : undefined })));
+      return;
+    }
+    const isGeo = (x: Shape) => x.kind === 'geo' && !isInk(x);
+    const geo = any(isGeo);
     if (geo) {
       // another shape from the library, keeping the size, colours and text
       // (an icon is listed too, so it can be swapped for a shape and back)
@@ -653,8 +664,18 @@ export class StylePanel {
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
     if (l) {
-      this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
-      if (l.kind === 'line') this.check('Dotted', !!l.dotted, (v) => set('Dotted', (x) => x.kind === 'line', () => ({ dotted: v, dashed: v })));
+      const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
+      // (whichever shape was selected first: a box before a line doesn't hide the line's setting)
+      const dots = (x: Shape) => x.kind === 'line' || x.kind === 'geo';
+      const d = any(dots);
+      if (d) {
+        const dotted = this.check('Dotted', !!d.dotted, (v) => set('Dotted', dots, () => ({ dotted: v, dashed: v })));
+        // (side by side: no row more than Dashed alone)
+        const row = document.createElement('div');
+        row.className = 'style-checks';
+        row.append(dashed, dotted);
+        this.body.append(row);
+      }
       if (!geo) this.check('Bold', !!l.bold, (v) => set('Bold', lined, () => ({ bold: v, lineWidth: undefined })));
     }
     if (box) {
@@ -2252,7 +2273,7 @@ export class StylePanel {
     this.row(label, sel);
   }
 
-  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): void {
+  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): HTMLElement {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = value;
@@ -2264,7 +2285,7 @@ export class StylePanel {
     else span.textContent = label;
     l.append(box, span);
     if (help) l.title = help;
-    this.body.appendChild(l);
+    return this.body.appendChild(l);
   }
 
   private number(label: string, value: number, step: number, min: number, max: number, on: (v: number) => void, help?: string): void {

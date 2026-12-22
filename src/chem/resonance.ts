@@ -131,7 +131,7 @@ function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: numb
 }
 
 /** A label that hides a multiple bond (NO2, CO2Et, CN), which could join in if it were expanded. */
-function foldsPi(doc: Doc, a: Atom): boolean {
+function foldsPi(a: Atom): boolean {
   const g = a.label ? atomLabelGraph(a, 1) : null;
   return !!g && g.bonds.some((b) => (b.a === 0 || b.b === 0) && b.order !== 1);
 }
@@ -509,7 +509,7 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>): Resonance | NoRe
   const drawn = out.find((c) => keyOf(c) === keyOf(f.drawn))!;
   const rest = out.filter((c) => keyOf(c) !== keyOf(f.drawn));
   if (!rest.length) return 'none';
-  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(base, a) && base.neighbors(a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && all.some((s) => s.has(i)); }));
+  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && base.neighbors(a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && all.some((s) => s.has(i)); }));
   if (folded.length) notes.push(`Expand ${list([...new Set(folded.map((a) => a.label!))])} to let ${folded.length > 1 ? 'them' : 'it'} take part.`);
   return { base, frame: f, list: inOrder(f, { ...drawn, drawn: true }, rest), notes };
 }

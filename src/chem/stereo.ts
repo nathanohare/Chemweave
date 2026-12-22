@@ -6,14 +6,16 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
-import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
-import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
+import { Vec, Rect, norm, sub, len, lerp, distToSegment, inPolygon } from '../geom';
+import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJoinAt, labelSpec, layoutLabel, labelLook, NICKNAMES, readAsWritten, type MiniGraph } from './labels';
+import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
+import { labelCharge } from '../label-charge';
 import { doubleBondGap, wedgeWidth } from '../style';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
@@ -55,9 +57,9 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * whose groups all differ, or whose two ring branches are alike (C1 and C4 of a
  * 1,4-disubstituted cyclohexane, a decalin's ring fusion) when another such atom shares its ring
  * system, so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
- * apart by refining each atom's element, label, charge, isotope, bonds and hydrogens by its
- * neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a methyl, the two branches of an
- * adamantane bridgehead or quinuclidine's three arms count as alike. An atom labelled as one atom
+ * apart by refining each atom's element, label, charge, isotope, unpaired electrons, bonds and
+ * hydrogens (drawn or not) by its neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a
+ * methyl, the two branches of an adamantane bridgehead or quinuclidine's three arms count as alike. An atom labelled as one atom
  * with its hydrogens (CH, N+) is read as that atom, as the molfile writer exports it; abbreviations
  * are never centres.
  */
@@ -81,34 +83,76 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     const a = doc.atoms.get(id)!;
     // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H; a
     // damaged file's fractional or huge charge rounded and bounded, not a RangeError on save, #321 on #1148)
-    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
     const g = atomLabelGraph(a, nb[i].length);
     const head = g?.atoms[0];
     const hydrogens = g ? g.atoms.slice(1) : [];
     // (one atom and the hydrogens bonded to it, nothing else: CHD, not CH2OH)
     const oneAtom = !!head && !head.dummy && hydrogens.every((h) => h.z === 1 && !h.dummy && !h.charge)
       && g!.bonds.length === hydrogens.length && g!.bonds.every((b) => b.order === 1 && (b.a === 0 || b.b === 0));
-    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: null, label: a.label };
-    const charge = (head!.charge ?? 0) + (a.charge ?? 0);
+    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
+    // (the atom's own charge beside a label that writes it too, NH3+, is that same charge)
+    const charge = (head!.charge ?? 0) + (labelCharge(a.label) ? 0 : a.charge ?? 0);
+    const marks = labelMarksGoTo(a.z, head!.z);
     const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
     // (a typed count no atom can hold, CH4294967296: read as the label it is, not as that many hydrogens)
-    if (!Number.isSafeInteger(own) || own > 8) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: null, label: a.label };
-    return { z: head!.z, charge, iso: a.isotope || head!.iso || 0, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
+    if (!Number.isSafeInteger(own) || own > 8) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
+    // (fewer hydrogens typed than the valence rule gives, CH2 at a chain's end, are unpaired electrons, as
+    // the molfile writer says with the atom's valence, so it is like the radical drawn out)
+    const missing = head!.hCount === undefined ? 0 : Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge) - own);
+    return { z: head!.z, charge, iso: head!.iso || (marks && a.isotope) || 0, rad: (marks ? radicalElectrons(a) : 0) + missing, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
   // (the hydrogens of each atom as one count, -1 for an abbreviation)
   const hs = read.map((r) => r.hIso?.length ?? -1);
+  // An abbreviation hanging off by one bond (Et, Ph, OMe, CO2Me) is told from other groups by what
+  // it stands for, not its text: its atoms are added after the drawn ones, its first atom in its
+  // place, so Et and a drawn CH2CH3 (or Ph and a drawn phenyl) on one carbon count as alike. Its
+  // own atom is still never a centre (hs stays -1). One with an R group in it (OR, CO2R), or whose
+  // bond meets another of its characters, is told by its text as before.
+  const nodes: { z: number; label: string; charge: number; iso: number; rad: number; hIso: number[] | null }[] = [...read];
+  ids.forEach((id, i) => {
+    if (!read[i].label) return;
+    const a = doc.atoms.get(id)!;
+    const g = labelReadAsGroup(doc, id, (n) => index.has(n));
+    if (!g) return;
+    // (a phenyl written with 1.5 bonds made alternating, as a drawn one is)
+    const bonds = labelKekule(g);
+    const ext = nb[i][0][1];
+    const used = g.atoms.map((_, k) => (k === 0 ? ext : 0));
+    for (const b of bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+    // (the label's own charge, mass number and unpaired electrons on the atoms the molfile writer
+    // and Expand Label give them to; the hydrogens counted with that charge)
+    const own = g.atoms.map((m) => ({ ...m }));
+    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0);
+    // (a charged first atom's hydrogens, NHMe with a +, are the valence rule's, as Expand Label
+    // draws them, not the text's; an abbreviation's SMILES fixes its own)
+    const fixed = !!(a.group || NICKNAMES[a.label!]);
+    if (site === 0 && !fixed) own[0].hCount = undefined;
+    const marks = labelMarksGoTo(a.z, own[0].z);
+    const base = nodes.length;
+    const at = (k: number) => (k === 0 ? i : base + k - 1);
+    own.forEach((m, k) => {
+      const mine = k === 0 && marks;
+      const rad = mine ? radicalElectrons(a) : 0;
+      const rule = Math.max(0, Math.round(implicitHydrogens(m.z, Math.ceil(used[k] - 1e-6), m.charge ?? 0, rad)) || 0);
+      const h = m.hCount ?? rule;
+      // (hydrogens an abbreviation's SMILES leaves out, [CH2] with one bond, are unpaired electrons)
+      const node = { z: m.z, label: '', charge: m.charge ?? 0, iso: m.iso || (mine && a.isotope) || 0, rad: rad + (fixed ? Math.max(0, rule - h) : 0), hIso: Array<number>(Math.min(8, h)).fill(0) };
+      if (k === 0) nodes[i] = node; else { nodes.push(node); nb.push([]); }
+    });
+    for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
+  });
+  // A hydrogen drawn as an atom of its own on one ordinary bond (or a D in a label, OCD3) is one of
+  // its neighbour's hydrogens, with its mass number, so CH2CH3 drawn with some of its H is Et. One on
+  // a label told by its text stays a neighbour of it.
+  const loneH = nodes.map((n, i) => n.z === 1 && !n.label && !n.charge && !n.rad && n.hIso?.length === 0
+    && nb[i].length === 1 && nb[i][0][1] === 1 && !!nodes[nb[i][0][0]].hIso && nodes[nb[i][0][0]].z !== 1);
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(ids.map((_, i) => { const r = read[i]; return `${r.z}|${r.label}|${r.charge}|${r.iso}|${nb[i].length}|${r.hIso?.join(',') ?? -1}`; }));
-  for (;;) {
-    const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
-    if (new Set(next).size === new Set(cls).size) break;
-    cls = next;
-  }
   // ring bonds: all but the bridges (Tarjan), and each atom's ring system
-  const order = new Array<number>(ids.length).fill(-1), low = new Array<number>(ids.length).fill(0);
+  const order = new Array<number>(nb.length).fill(-1), low = new Array<number>(nb.length).fill(0);
   const bridge = new Set<string>();
   let t = 0;
-  for (let root = 0; root < ids.length; root++) {
+  for (let root = 0; root < nb.length; root++) {
     if (order[root] >= 0) continue;
     order[root] = low[root] = t++;
     const stack: { v: number; from: number; k: number }[] = [{ v: root, from: -1, k: 0 }];
@@ -130,7 +174,22 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     }
   }
   const inRing = (i: number, j: number) => !bridge.has(`${i},${j}`);
-  const system = ids.map((_, i) => i);
+  // (a single, double or aromatic bond in a ring is one kind: it may be either in another Kekulé
+  // form, so a phenyl drawn with aromatic bonds and one with alternating bonds, or a naphthyl in
+  // any of its three Kekulé forms, are alike; the atoms' own hydrogens and bond counts still tell
+  // a CH=CH arm from a CH2CH2 one, as groupForm in labels.ts does)
+  const bondKey = (i: number, j: number, o: number) => ((o === 1 || o === 2 || o === 1.5) && inRing(i, j) ? 'r' : String(o));
+  const heavy = nb.map((l) => l.filter(([j]) => !loneH[j]));
+  let cls = relabel(nodes.map((n, i) => {
+    const h = n.hIso && [...n.hIso, ...nb[i].flatMap(([j]) => (loneH[j] ? [nodes[j].iso] : []))].sort((p, q) => p - q);
+    return `${n.z}|${n.label}|${n.charge}|${n.iso}|${n.rad}|${h?.join(',') ?? -1}|${heavy[i].length}`;
+  }));
+  for (;;) {
+    const next = relabel(cls.map((c, i) => `${c}|${heavy[i].map(([j, o]) => `${bondKey(i, j, o)}:${cls[j]}`).sort().join(';')}`));
+    if (new Set(next).size === new Set(cls).size) break;
+    cls = next;
+  }
+  const system = nb.map((_, i) => i);
   const find = (i: number): number => { while (system[i] !== i) { system[i] = system[system[i]]; i = system[i]; } return i; };
   nb.forEach((list, i) => { for (const [j] of list) if (inRing(i, j)) system[find(i)] = find(j); });
   // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single
@@ -178,6 +237,33 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     out.add(ids[i]);
   }
   return out;
+}
+
+/** The most atoms of an abbreviation labelReadAsGroup opens up: telling long chains apart takes a pass for each step along them. */
+const MOST_GROUP_ATOMS = 200;
+
+/**
+ * The atoms an abbreviation stands for, as possibleStereocentres reads it to tell it from other
+ * groups: a label on one bond to the atoms `inside` (Et, Ph, OMe, CO2Me), joined at its first atom.
+ * Null for a label it tells by its text: one with an R group in it (OR, CO2R), a coordination bond,
+ * stereo marks of its own (@ or / in its SMILES: two that differ only in them are not alike), more
+ * than MOST_GROUP_ATOMS atoms, a bond that meets a later atom of it, or more than one bond.
+ */
+export function labelReadAsGroup(doc: Doc, id: number, inside: (atom: number) => boolean): MiniGraph | null {
+  const a = doc.atoms.get(id);
+  if (!a?.label) return null;
+  const joins = (doc.adj.get(id) ?? []).filter((k) => { const b = doc.bonds.get(k)!; return !outsideValence(b) && inside(b.a1 === id ? b.a2 : b.a1); });
+  if (joins.length !== 1) return null;
+  const join = doc.bonds.get(joins[0])!;
+  // (the bond's order tells how some labels read: NC is an isocyanide on a single bond only)
+  const ext = joinValence(join);
+  const g = atomLabelGraph(a, ext);
+  if (!g || g.atoms.length > MOST_GROUP_ATOMS || g.atoms.some((m) => m.dummy || m.chiral || m.dbl) || g.bonds.some((b) => b.order === 9)) return null;
+  // (a character of an abbreviation, or of a group kept from a file that isn't the label as written,
+  // tells no atom: the bond joins the first, as the molfile writer joins it)
+  const at = join.a1 === id ? join.beginAttach : join.endAttach;
+  if (at && (!a.group || readAsWritten(labelGraph(a.label, ext), g)) && labelJoinAt(a.label, ext, at, ext, otherIsMetal(doc, join, id)).k) return null;
+  return g;
 }
 
 /**
@@ -789,15 +875,6 @@ function segmentHitsRect(p: Vec, q: Vec, b: Rect): boolean {
   return true;
 }
 
-function insidePolygon(p: Vec, pts: Vec[]): boolean {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[i], b = pts[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
-}
-
 /** Distance between two boxes (negative = overlapping, by how far they reach into each other). */
 function boxDistance(a: Rect, b: Rect): number {
   const dx = Math.max(b.x1 - a.x2, a.x1 - b.x2), dy = Math.max(b.y1 - a.y2, a.y1 - b.y2);
@@ -959,7 +1036,7 @@ export class StereoPlacer {
       if (room < -1e-6) continue;
       const open = dirs.length ? Math.min(...dirs.map((d) => apart(d, slot.dir))) : 180;
       const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
-      const inRing = rings.some((r) => insidePolygon(c, r.pts));
+      const inRing = rings.some((r) => inPolygon(c, r.pts));
       const score = open - (inRing ? 20 : 0) - 0.01 * apart(slot.dir, 120);
       if (!best || score > best.score) best = { p: slot.p, score };
     }
@@ -981,7 +1058,7 @@ export class StereoPlacer {
       const c = { x: a.x + ring * L * Math.cos(ang), y: a.y + ring * L * Math.sin(ang) };
       const p = centred(c, w, size);
       const room = this.room(labelBox(p, w), obs, 0.2 * size);
-      const inRing = rings.find((r) => insidePolygon(c, r.pts));
+      const inRing = rings.find((r) => inPolygon(c, r.pts));
       const bonus = inRing ? (inRing.saturated ? 0.06 : -0.06) * L : 0;
       return { p, room, score: room + bonus - 0.03 * L * Math.sin(ang) - 1e-3 * L * Math.cos(ang) };
     };

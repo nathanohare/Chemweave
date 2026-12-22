@@ -9,12 +9,13 @@
 import { applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
-import { arrowBox, boxOf } from '../objects';
+import { arrowBox, boxOf, shapeRect } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
 import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
+import { labelLetters } from './label-ink';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
 import { SCHEME_LIMITS } from '../style';
@@ -57,7 +58,8 @@ export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = 
   }
   for (const s of doc.shapes.values()) {
     if ((s.kind === 'picture' || s.kind === 'table' || s.holder) && (all || !isHidden(s))) {
-      out.push({ ref: 's' + s.id, box: { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, plus: false, atoms: [], shape: s.id });
+      // (a turned picture by its box as it shows; coordinators #1151)
+      out.push({ ref: 's' + s.id, box: shapeRect(s), plus: false, atoms: [], shape: s.id });
     }
   }
   return out;
@@ -520,15 +522,20 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
  * no text styles yet), else from the drawing's own.
  */
 export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
+  const layoutOf = (a: Atom) => {
+    const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    if (!spec) return null;
+    // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
+    Object.assign(spec, labelLook(a));
+    const k = a.s ?? 1;
+    return layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
+  };
   return {
+    atomInk: (a: Atom) => labelLetters({ layout: layoutOf(a), allInk: [] }, a),
     atomBoxes(a: Atom): Rect[] {
-      const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
-      if (!spec) return [];
-      // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
-      Object.assign(spec, labelLook(a));
-      const k = a.s ?? 1;
-      const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
-      const m = doc.style.marginWidth * k;
+      const lay = layoutOf(a);
+      if (!lay) return [];
+      const m = doc.style.marginWidth * (a.s ?? 1);
       return lay.boxes.map((b) => ({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m }));
     },
     captionBox(c: Caption): Rect {

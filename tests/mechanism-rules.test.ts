@@ -15,6 +15,10 @@ import { arrowClash, arrowPath, cleanUpArrow, handStart, arrowRules, pairOwner, 
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { dist, dot, norm, sub, type Vec } from '../src/geom';
+import { arrowEllipse } from '../src/objects';
+import { atomMargin } from '../src/style';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 window.requestAnimationFrame = () => 0;
@@ -50,6 +54,11 @@ const acetone = () => build((at, join) => {
   return { c, o, n, a, co: join(c, o, 2), ca: join(c, a), cb: join(c, b) };
 });
 const allPts = (r: PushArrow): Vec[] => arrowPath(r as never);
+/** How far an arrow turns in all, from the way it sets off to the way it comes in (degrees). */
+const turnOf = (r: Parameters<typeof arrowPath>[0]): number => {
+  const pts = arrowPath(r, 60), way = pts.slice(1).map((p, i) => Math.atan2(p.y - pts[i].y, p.x - pts[i].x));
+  return Math.abs(way.slice(1).reduce((t, a, i) => t + Math.atan2(Math.sin(a - way[i]), Math.cos(a - way[i])), 0)) * 180 / Math.PI;
+};
 
 describe('where a curved arrow may start', () => {
   it('starts at an atom with a lone pair and at a bond', () => {
@@ -112,7 +121,10 @@ describe('where a curved arrow may end', () => {
   it('puts a bond\'s electrons on either of its own atoms, in the gap beside it, but not in a gap elsewhere', () => {
     const { doc, co, c, o, n, a } = acetone();
     expect(endAt(doc, bond(co), atom(o))).toEqual(atom(o));
-    expect(endAt(doc, bond(co), { kind: 'gap', a1: c, a2: n })).toEqual({ kind: 'gap', a1: c, a2: n });
+    // (a proton has room for the pair, a hydroxide ion's full shell has not)
+    const h = doc.edit('H', () => doc.addAtom(200, 200 + 2 * L, 1, { charge: 1 }).id);
+    expect(endAt(doc, bond(co), { kind: 'gap', a1: c, a2: h })).toEqual({ kind: 'gap', a1: c, a2: h });
+    expect(endAt(doc, bond(co), { kind: 'gap', a1: c, a2: n })).toBeNull();
     expect(endAt(doc, bond(co), { kind: 'gap', a1: a, a2: n })).toBeNull();
   });
 
@@ -168,7 +180,8 @@ describe('the lone pair an arrow starts from', () => {
     const drag = { start: { x: N.x, y: N.y }, last: { x: C.x, y: C.y }, path: [{ x: N.x, y: N.y }, { x: C.x, y: C.y }], hit: { kind: 'atom', id: n }, alt: false };
     const push = p.pushFor(drag, C)!;
     doc.edit('Arrow', () => p.addPushArrow(push, style));
-    const pair = [...doc.shapes.values()];
+    // (its charge may be drawn beside it, clear of the arrow: Plus or Minus)
+    const pair = [...doc.shapes.values()].filter((s) => s.symbol !== 'Minus');
     expect(pair).toHaveLength(1);
     expect(pair[0].symbol).toBe('LonePair');
     expect(pairOwner(doc, pair[0])).toBe(n);
@@ -199,12 +212,13 @@ describe('how textbook arrows are placed', () => {
     expect(r.tail.y).toBeCloseTo((C.y + low) / 2, 0);
     expect(Math.abs(r.tail.x - C.x)).toBeLessThan(0.3 * L);
     const { off } = ways(r);
-    // within 35° of square to the (upright) bond
-    expect(Math.abs(off.x)).toBeGreaterThan(Math.cos((35 * Math.PI) / 180));
-    // its head beside the O, clear of the label, turned toward it
-    for (const b of label) expect(r.head.x > b.x2 || r.head.x < b.x1 || r.head.y > b.y2 || r.head.y < b.y1).toBe(true);
+    // within 45° of square to the (upright) bond: it turns in to point right at the O
+    expect(Math.abs(off.x)).toBeGreaterThan(Math.cos((45 * Math.PI) / 180));
+    // its head beside the O, clear of its letter (its box less the margin round it), turned toward it
+    const g = atomMargin(doc.style, O);
+    for (const b of label) expect(r.head.x > b.x2 - g || r.head.x < b.x1 + g || r.head.y > b.y2 - g || r.head.y < b.y1 + g).toBe(true);
     expect(dist(r.head, O)).toBeLessThan(0.75 * L);
-    expect(dot(ways(r).into, norm(sub(O, r.head)))).toBeGreaterThan(0.3);
+    expect(dot(ways(r).into, norm(sub(O, r.head)))).toBeGreaterThan(Math.cos((15 * Math.PI) / 180));
   });
 
   it('hydroxide to C=O: the head points at the carbon\'s middle and the curve keeps off the other bonds', () => {
@@ -235,7 +249,36 @@ describe('how textbook arrows are placed', () => {
   it('short arrows curl more than long ones', () => {
     const { doc, m, co, o, n, c } = acetone();
     const short = pushArrow(doc, m, bond(co), atom(o))!, long = pushArrow(doc, m, atom(n), atom(c))!;
-    expect(Math.abs(short.sweep)).toBeGreaterThan(Math.abs(long.sweep));
+    expect(turnOf(short)).toBeGreaterThan(turnOf(long) + 30);
+  });
+
+  it('a short arrow is a U: it turns about halfway round, and its head is nearly straight, clear of its line', () => {
+    const { doc, m, co, o, cn, n } = build((at, join) => {
+      const c = at(0, 0), o = at(0, 1, 8), n = at(6.87, 0.5, 8, { charge: 1 }), h = at(6, 0, 1);
+      join(c, at(-0.87, -0.5)); join(c, at(0.87, -0.5)); join(n, at(7.74, 0)); join(n, at(6.87, 1.5));
+      return { co: join(c, o, 2), o, cn: join(h, n), n };
+    });
+    for (const r of [pushArrow(doc, m, bond(co), atom(o))!, pushArrow(doc, m, bond(cn), atom(n))!]) {
+      expect(r.ellipse).toBeDefined();
+      expect(turnOf(r)).toBeGreaterThan(110);
+      expect(turnOf(r)).toBeLessThan(216);
+      // over the length of its head, its line leaves the head's middle by less than half the head's width
+      const head = 0.32 * L, pts = arrowPath(r, 200), into = norm(sub(r.head, pts[pts.length - 3]));
+      for (const p of pts.filter((q) => dist(q, r.head) < head).slice(-60)) {
+        const d = sub(p, r.head);
+        expect(Math.abs(d.x * into.y - d.y * into.x)).toBeLessThan(0.1 * L);
+      }
+    }
+  });
+
+  it('a U-shaped arrow comes back from a ChemDraw file the same', () => {
+    const { doc, m, co, o } = acetone();
+    const r = pushArrow(doc, m, bond(co), atom(o))!;
+    doc.edit('arrow', () => doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5, tail: r.tail, head: r.head, sweep: r.sweep, bez: r.bez, ellipse: r.ellipse, pin: pushPins(doc, r) } as never));
+    const back = readCdxml(writeCdxml(doc)).doc, now = [...back.arrows.values()][0];
+    expect(now.ellipse).toBeDefined();
+    const shift = sub(now.tail, r.tail), was = arrowPath(r, 12), is = arrowPath(now, 12);
+    for (const p of was) expect(Math.min(...is.map((q) => dist(q, { x: p.x + shift.x, y: p.y + shift.y })))).toBeLessThan(0.05 * L);
   });
 
   it('two fishhooks into a new bond meet there, and neither counts as running into the other', () => {
@@ -292,7 +335,7 @@ describe('the rules hold however an arrow is drawn or changed', () => {
     p.finishRoute(atom(c));
     const r = [...doc.arrows.values()][0];
     expect(dist(r.tail, { x: 200 - 3 * L, y: 200 + 0.65 * L })).toBeLessThan(0.3 * L);
-    expect(doc.shapes.size).toBe(1);
+    expect([...doc.shapes.values()].filter((s) => s.symbol === 'LonePair')).toHaveLength(1);
   });
 
   it('uses a drawn lone pair facing away rather than the minus charge or a second pair', () => {
@@ -337,7 +380,7 @@ describe('the rules hold however an arrow is drawn or changed', () => {
     const p = editor(doc);
     for (const id of ids) p.sel.arrows.add(id);
     expect(p.cleanUpArrows()).toBe(2);
-    expect([...doc.shapes.values()].map((s) => s.symbol)).toEqual(['LonePair']);
+    expect([...doc.shapes.values()].map((s) => s.symbol).filter((s) => s === 'LonePair')).toEqual(['LonePair']);
     doc.undo();
     expect(doc.shapes.size).toBe(0);
   });
@@ -349,6 +392,46 @@ describe('the rules hold however an arrow is drawn or changed', () => {
     const got = editor(doc).snapPushEnd(doc.arrows.get(id)!, 'tail', { x: N.x, y: N.y });
     expect(got.push.pair).toBeDefined();
     expect(got.patch.tail).toEqual(got.push.tail);
+  });
+
+  it('keeps a U-shaped arrow that was shaped by hand when its end is dragged, and draws a new U for one that was not', () => {
+    for (const bent of [true, false]) {
+      const { doc, m, co, o, c } = acetone();
+      const r = pushArrow(doc, m, bond(co), atom(o))!;
+      const bez = r.bez!.map((q) => ({ x: q.x, y: bent ? q.y * 1.3 : q.y }));
+      const id = draw(doc, r, { bez, ...(r.ellipse && !bent ? { ellipse: r.ellipse } : {}), ...(bent ? { bent: true } : {}) });
+      const C = doc.atoms.get(c)!, N = doc.atoms.get(o)!;
+      const got = editor(doc).snapPushEnd(doc.arrows.get(id)!, 'head', { x: N.x, y: N.y });
+      expect(got.patch.bez).toBeDefined();
+      // (kept, but for its last bend turned to come in at the atom)
+      if (bent) { expect(got.patch.bez).toHaveLength(bez.length); expect(got.patch.ellipse).toBeUndefined(); expect(Math.abs(turnOf(got.patch) - turnOf(doc.arrows.get(id)!))).toBeLessThan(30); } else expect(got.patch.ellipse).toBeDefined();
+      expect(dist(got.patch.head, N)).toBeLessThan(dist(got.patch.head, C));
+    }
+  });
+
+  it('Clean Up Arrow, Flip Arrow Bend, Reverse Direction and turning the drawing over keep a short arrow a U', () => {
+    const { doc, m, co, o } = acetone();
+    const id = draw(doc, pushArrow(doc, m, bond(co), atom(o))!, { bez: undefined, sweep: 3.4 });
+    const p = editor(doc);
+    p.sel.arrows.add(id);
+    expect(p.cleanUpArrows()).toBe(1);
+    const u = doc.arrows.get(id)!;
+    expect(u.ellipse).toBeDefined();
+    expect(p.flipArrowBend()).toBe(1);
+    const flipped = doc.arrows.get(id)!;
+    const top = (r: typeof u) => { const q = arrowPath(r, 20); return q[q.length >> 1].x - r.tail.x; };
+    expect(top(flipped) * top(u)).toBeLessThan(0);
+    expect(turnOf(flipped)).toBeCloseTo(turnOf(u), 3);
+    // (the diamond handles read the ellipse, so it must be the flipped arrow's)
+    expect(arrowEllipse(flipped)).toBeTruthy();
+    expect(p.reverseArrows()).toBe(1);
+    const back = doc.arrows.get(id)!;
+    expect(turnOf(back)).toBeCloseTo(turnOf(u), 3);
+    expect(arrowEllipse(back)).toBeTruthy();
+    p.sel.atoms = new Set(doc.atoms.keys());
+    p.flip('h');
+    expect(doc.arrows.get(id)!.head.x).not.toBeCloseTo(back.head.x, 3);
+    expect(arrowEllipse(doc.arrows.get(id)!)).toBeTruthy();
   });
 
   it('gives up an arrow drawn through points when what it starts from is deleted', () => {
@@ -372,5 +455,48 @@ describe('the rules hold however an arrow is drawn or changed', () => {
     expect(push.start).toEqual(atom(n));
     expect(push.pair).toBeDefined();
     expect(p.arrowSpot({ kind: 'shape', id: plus })).toBeNull();
+  });
+
+  it('treats the plain curved and S-shaped arrow tools, whose style says nothing of a head, as moving two electrons', () => {
+    // a methyl radical has one electron no pair; a fishhook may start at it, a full arrow may not
+    const { doc, rad, c } = build((at) => ({ rad: at(0, 0, 6, { radical: 'doublet' }), c: at(3, 0, 6, { charge: 1 }) }));
+    const R = doc.atoms.get(rad)!, C = doc.atoms.get(c)!;
+    const drag = { start: { x: R.x, y: R.y }, last: { x: C.x, y: C.y }, path: [{ x: R.x, y: R.y }, { x: C.x, y: C.y }], hit: { kind: 'atom', id: rad }, alt: false };
+    for (const s of [false, true]) {
+      const kind = (style: object) => editor(doc, { sweep: 2, ...(s ? { s } : {}), ...style }).pushFor(drag, C)?.start?.kind;
+      expect(kind({})).toBe('point');
+      expect(kind({ headStyle: 'halfLeft' })).toBe('atom');
+    }
+  });
+
+  it('gives a triplet carbene no lone pair, and a singlet one its pair', () => {
+    // CH2: two unpaired electrons as a triplet, one pair as a singlet (Gold Book, "carbenes")
+    const { doc, m, t, s, c } = build((at) => ({ t: at(0, 0, 6, { radical: 'triplet' }), s: at(0, 4, 6, { radical: 'singlet' }), c: at(3, 2, 6, { charge: 1 }) }));
+    expect(startAt(doc, atom(t), 2)).toBeNull();
+    expect(startAt(doc, atom(t), 1)).toEqual(atom(t));
+    expect(startAt(doc, atom(s), 2)).toEqual(atom(s));
+    expect(pushArrow(doc, m, atom(t), atom(c), { addPair: true, fishhook: true })?.pair).toBeUndefined();
+    expect(pushArrow(doc, m, atom(s), atom(c), { addPair: true })?.pair).toBeDefined();
+  });
+
+  it('draws the lone pair an S-shaped arrow starts from, and does not end a pair in a gap beside a full atom', () => {
+    const { doc, m, n, c, cl } = build((at) => ({ n: at(0, 0, 8, { charge: -1 }), c: at(3, 0, 6, { charge: 1 }), cl: at(0, 3, 17, { charge: -1 }) }));
+    const p = pushArrow(doc, m, atom(n), atom(c), { s: true, addPair: true })!;
+    expect(p.bez).toBeDefined();
+    expect(p.pair).toBeDefined();
+    expect(dist(p.pair!.at, p.tail)).toBeLessThan(0.4 * L);
+    expect(endAt(doc, atom(n), { kind: 'gap', a1: n, a2: c })).toEqual({ kind: 'gap', a1: n, a2: c });
+    expect(endAt(doc, atom(n), { kind: 'gap', a1: n, a2: cl })).toBeNull();
+  });
+
+  it('Clean Up Arrow adds no lone pair for a curved arrow made plain', () => {
+    for (const kind of ['plain', 'mechanism'] as const) {
+      const { doc, m, n, c } = build((at) => ({ n: at(0, 0, 8, { charge: -1 }), c: at(3, 0, 6, { charge: 1 }) }));
+      const id = draw(doc, pushArrow(doc, m, atom(n), atom(c))!, { kind });
+      const ed = editor(doc);
+      ed.sel.arrows.add(id);
+      ed.cleanUpArrows();
+      expect([...doc.shapes.values()].filter((s) => s.symbol === 'LonePair')).toHaveLength(kind === 'plain' ? 0 : 1);
+    }
   });
 });

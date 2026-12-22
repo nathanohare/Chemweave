@@ -5,6 +5,7 @@
 // Crystal Structure tab chooses the CIF, opens the window, and copies or saves the picture.
 
 import type { Json, SiProject, SiSection } from '../si/project';
+import { copyFloats } from '../si/pyjson';
 import type { CifBlock } from '../chem/cif';
 import type { CrystalSpec } from '../design/xray';
 import { SiRichBox } from './si-rich';
@@ -85,15 +86,20 @@ export class SiXrayPage {
     // (what is saved of each key, kept while saves overlap: a failed save goes back to it, not to
     // a value an earlier save still being written set, which may fail too)
     for (const k of keys) if (!this.saved.has(k)) this.saved.set(k, now(k));
-    this.saving++;
+    this.waiting.push(change);
     const set = (to: Json): void => { for (const [k, v] of Object.entries(to)) { if (v === undefined) delete data[k]; else data[k] = v; } };
     set(change);
     const s = this.s;
     const write = async (): Promise<void> => {
-      // (the section is written as it is when the save starts: saveSection reads it at once)
-      const wrote = keys.map((k) => [k, now(k)] as const);
-      await this.host.project.saveSection(s);
-      for (const [k, v] of wrote) this.saved.set(k, v);
+      // (this change alone: one made since, waiting for its own save, isn't written with it, so each is a step of Undo)
+      const later = new Set(this.waiting.slice(this.waiting.indexOf(change) + 1).flatMap((c) => Object.keys(c)));
+      const to: Json = { ...data };
+      copyFloats(data, to);
+      const put = (k: string, v: unknown): void => { if (v === undefined) delete to[k]; else to[k] = v; };
+      for (const k of later) put(k, this.saved.get(k));
+      for (const k of keys) put(k, change[k]);
+      await this.host.project.saveSection(s, to);
+      for (const k of keys) this.saved.set(k, change[k]);
     };
     let ok = true;
     try { await (this.host.change ? this.host.change(write) : write()); } catch (e) {
@@ -103,13 +109,14 @@ export class SiXrayPage {
       set(Object.fromEntries(keys.filter((k) => data[k] === change[k]).map((k) => [k, this.saved.get(k)])));
       this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
     } finally {
-      if (--this.saving === 0) this.saved.clear();
+      this.waiting.splice(this.waiting.indexOf(change), 1);
+      if (!this.waiting.length) this.saved.clear();
     }
     if (redraw === true || (!ok && redraw !== 'kept')) this.host.redraw();
     return ok;
   }
-  /** Saves still being written, and what is saved of the keys they change (see save). */
-  private saving = 0;
+  /** Changes still being saved, in order, and what is saved of the keys they change (see save). */
+  private readonly waiting: Json[] = [];
   private readonly saved = new Map<string, unknown>();
 
   /** Whether the project is open read-only (said to the person when it is). */

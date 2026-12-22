@@ -424,6 +424,7 @@ describe('Settings that change how labels are drawn', () => {
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
+    'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
     'arrowGaps', 'arrowRules', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
     'docPagePrefs', 'docRead', 'docRulerPrefs', 'electronPrefs', 'favoriteStrips', 'formulaBarPrefs', 'guidesOn',
@@ -451,7 +452,7 @@ describe('Settings that change how labels are drawn', () => {
     const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
       renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
-      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, depthShadePrefs: { on: false }, chemText: {},
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
     }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
     answer.haptoDeloc = 'false';
@@ -491,7 +492,7 @@ describe('Settings that change how labels are drawn', () => {
     const doc = new Doc();
     const mapLookPrefs = { look: 'plain', custom: {} };
     const run = runWithStandIns<(s: unknown) => void>(mainBody('function applySettings('), 'applySettings', {
-      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, depthShadePrefs: {}, focalPrefs: {},
+      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, chargePrefs: {}, depthShadePrefs: {}, focalPrefs: {},
     }, APPLY_STAND_INS);
     doc.allDirty = false;
     // (every other setting is whatever the stand-in gives)

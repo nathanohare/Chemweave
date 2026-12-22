@@ -5,7 +5,7 @@
 import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from '../model';
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
-import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
+import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
@@ -13,6 +13,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 // cycle is harmless)
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
+import type { Ink } from '../chem/label-ink';
 
 export interface Selection {
   atoms: Set<number>;
@@ -25,6 +26,8 @@ export interface Selection {
 /** How big things are on the page: label boxes round atoms, and caption boxes. */
 export interface Measure {
   atomBoxes(a: Atom): Rect[];
+  /** The outlines of an atom's label's letters as drawn, in the order of its boxes (without them, they are taken to fill the boxes). */
+  atomInk?(a: Atom): Ink[];
   /** Which side a double bond's second line is drawn on (+1 right of a1→a2 on screen, −1 left, 0 centred), as drawn. */
   bondSide?(b: Bond): number;
   captionBox(c: Caption): Rect;
@@ -46,6 +49,7 @@ export function rememberingMeasure(m: Measure): Measure {
       if (!got) atoms.set(a, (got = m.atomBoxes(a)));
       return got;
     },
+    ...(m.atomInk ? { atomInk: (a: Atom) => m.atomInk!(a) } : {}),
     ...(m.bondSide ? { bondSide: (b: Bond) => m.bondSide!(b) } : {}),
     captionBox(c) {
       let got = caps.get(c);
@@ -473,7 +477,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     const patch: Partial<Arrow> = { tail: f(r.tail), head: f(r.head) };
     if (mirror) {
       patch.sweep = -r.sweep || 0;
-      if (r.bez) patch.bez = r.bez.map((q) => ({ x: q.x, y: -q.y }));
+      Object.assign(patch, mapCurve(r, (q) => ({ x: q.x, y: -q.y })));
       if (!r.equilibrium) { patch.headStyle = half(r.headStyle); patch.tailStyle = half(r.tailStyle); }
     }
     // an end stuck to atoms turned, turned over or resized with it goes with them where it was put

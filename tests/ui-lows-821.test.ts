@@ -19,7 +19,6 @@ import { drawnSignature } from '../src/chem/template-choices';
 import { StructureChecks } from '../src/chem/warnings';
 import { mapAtoms } from '../src/morph/atom-map';
 import { SequenceDialog } from '../src/ui/sequence-dialog';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { writeMark } from '../src/chem/label-marks';
 
 window.requestAnimationFrame = () => 0;
@@ -141,18 +140,6 @@ describe('Lock Structures', () => {
     doc.edit('Add Variable Attachment', () => (ed as unknown as { dragVariable(d: unknown, p: { x: number; y: number }): void }).dragVariable(drag, { x: 200, y: 200 }));
     expect(doc.atoms.size).toBe(before);
     expect([...doc.atoms.values()].some((a) => a.variable)).toBe(false);
-  });
-
-  it('a circle written by hand inside a ring of a locked structure leaves the ring as it is', () => {
-    const circleIn = (locked: boolean) => {
-      const { doc, L, ring } = lockedRing();
-      const h: SketchHost = { doc, label: noop, atomKey: noop, setHot: noop, done: noop, repaint: noop, say: noop, locked: () => locked };
-      new Sketcher(h).stroke(Array.from({ length: 61 }, (_, i) => ({ x: 200 + 0.5 * L * Math.cos(i * Math.PI / 30), y: 200 + 0.5 * L * Math.sin(i * Math.PI / 30) })));
-      return [...doc.bonds.values()].filter((b) => ring.includes(b.a1) && ring.includes(b.a2)).map((b) => b.order);
-    };
-    expect(circleIn(true).every((o) => o === 1)).toBe(true);
-    // (unlocked, the same circle makes it aromatic)
-    expect(circleIn(false).some((o) => o !== 1)).toBe(true);
   });
 
 });

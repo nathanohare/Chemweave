@@ -22,6 +22,12 @@ function acetone() {
   return { doc, ...ids };
 }
 
+/** How far an arrow turns in all, from the way it sets off to the way it comes in (degrees), and which way: + clockwise on the page. */
+const turnOf = (r: Parameters<typeof arrowPath>[0]) => {
+  const pts = arrowPath(r, 60), way = pts.slice(1).map((p, i) => Math.atan2(p.y - pts[i].y, p.x - pts[i].x));
+  return way.slice(1).reduce((t, a, i) => t + Math.atan2(Math.sin(a - way[i]), Math.cos(a - way[i])), 0) * 180 / Math.PI;
+};
+
 /** Is a point on the arc, between its ends? */
 const onArc = (r: { tail: { x: number; y: number }; head: { x: number; y: number }; sweep: number }, p: { x: number; y: number }) => {
   const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
@@ -54,7 +60,9 @@ describe('electron-pushing arrows', () => {
     const L = doc.style.bondLength;
     const r = pushArrow(doc, plainMeasure(doc), { kind: 'bond', id: co }, { kind: 'atom', id: o })!;
     expect(r.small).toBe(true);
-    expect(Math.abs(r.sweep)).toBeGreaterThan(Math.PI * 0.75);
+    // (a U: it turns about halfway round, so its head stands clear of its line)
+    expect(Math.abs(turnOf(r))).toBeGreaterThan(110);
+    expect(Math.abs(turnOf(r))).toBeLessThan(216);
     // from just beside the middle of the part of the C=O that shows (its O's label covers the other end), to beside the O
     const label = plainMeasure(doc).atomBoxes(doc.atoms.get(o)!);
     expect(r.tail.y).toBeCloseTo((100 + Math.max(...label.map((b) => b.y2))) / 2, 1);
@@ -107,9 +115,8 @@ describe('electron-pushing arrows', () => {
       return { cc: doc.addBond(c.id, c2.id).id, ch: doc.addBond(c.id, h.id).id, c: c.id };
     });
     const r = pushArrow(doc, plainMeasure(doc), { kind: 'bond', id: ch }, { kind: 'bond', id: cc })!;
-    const { center } = arcCenter(r.tail, r.head, r.sweep);
     const mid = { x: (r.tail.x + r.head.x) / 2, y: (r.tail.y + r.head.y) / 2 };
-    const bulge = sub(mid, center);
+    const pts = arrowPath(r, 40), bulge = sub(pts[pts.length >> 1], mid);
     // the arc bulges up, away from the shared carbon below
     expect(dot(bulge, sub(doc.atoms.get(c)!, mid))).toBeLessThan(0);
   });
