@@ -5,9 +5,13 @@ name: Changelog
 # won't notice can carry the "no changelog" label instead; adding or removing the label runs this
 # again. The release of each build of main turns the change files into its notes and CHANGELOG.md
 # (desktop.yml, scripts/changelog.mjs), so this also tries those two steps on the pull request.
+# A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
+# marked ready for review, which starts the real run (ready_for_review). Why (2026-12-21): about 300 runs of draft
+# pull requests filled the queue and held up every merge; builders run `npm run precheck` before
+# each push anyway. See tests/ci-workflows.test.ts, "draft pull requests".
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -18,8 +22,11 @@ concurrency:
 
 jobs:
   changelog:
+    # (a draft: skipped under another name, so the required check stays missing until it is marked
+    # ready; a skipped check counts as passed)
+    name: ${{ github.event.pull_request.draft && 'changelog (draft, runs when marked ready)' || 'changelog' }}
     # staging into main carries change files already checked on their own pull requests
-    if: github.head_ref != 'staging'
+    if: github.head_ref != 'staging' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
