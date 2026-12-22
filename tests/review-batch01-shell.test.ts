@@ -111,7 +111,7 @@ describe('F025, F026: Batch Convert', () => {
     expect(b).toContain('const taken = (name: string) => pathExists(inFolder(name));');
     // (each file is named and written as it is made, so a big batch is never all in memory: review of 2026-11-30)
     // (and only as a new file, the file system's own test, the next name tried when one is there already)
-    expect(b).toContain('await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { createNew: true }), fileThereAlready);');
+    expect(b).toContain('await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready);');
     expect(b).toContain("smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { createNew: true }), fileThereAlready);");
     expect(b).not.toContain('`${folder}/converted.smi`');
   });
