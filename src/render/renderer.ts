@@ -12,7 +12,6 @@ import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionO
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { FADE, tint } from '../colours';
 import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygon, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
@@ -31,7 +30,7 @@ import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, fillShade, flatInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -185,7 +184,17 @@ export function withMeasure<T>(m: TextMeasure, fn: () => T): T {
 const shadowAreas = new WeakMap<object, { sig: string; paints: FxPaint[] }>();
 const patternPaths = new WeakMap<Shape, { kind: unknown; sig: string; path: Path2D }>();
 /** Design shapes' effects, worked out once for each shape as it is. */
-const geoFx = new WeakMap<Shape, ShapeFxPaints>();
+const geoFx = new WeakMap<Shape, { width: number; fx: ShapeFxPaints }>();
+
+/** A canvas's own gradient for a fill that shades from one colour to another, over the shape's box (`ink`: each colour as it is to be painted). */
+function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, box: GradientBox): CanvasGradient {
+  let g: CanvasGradient;
+  if (radial) { const r = radialSpan(box, shaded); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
+  else { const l = linearSpan(box, angle); g = ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1); }
+  g.addColorStop(0, ink(from));
+  g.addColorStop(1, ink(to));
+  return g;
+}
 
 /**
  * Where a carbon drawn without a label shows its charge: its text and size, and the sign's middle. Away
@@ -3053,25 +3062,17 @@ export class Renderer {
    */
   /** `key` is the shape as it is in the drawing (`s` may be a copy with a setting changed for drawing), which its pattern is kept by. */
   private paintFill(ctx: CanvasRenderingContext2D, s: Shape, x: number, y: number, w: number, h: number, polys?: Vec[][], key: Shape = s): void {
-    const c = fillInk(s);
     const outline = () => (polys ??= shapePolygons(s));
     if (s.filled) {
       const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
       const alpha = (col: string) => (clear ? withAlpha(col, 1 - clear) : col);
-      if (s.fill === 'shaded' || s.fill === 'gradient') {
-        const shaded = s.fill === 'shaded';
-        const from = shaded ? tint(c, 0.85) : c, to = shaded ? c : s.fill2 ?? '#ffffff';
-        const radial = shaded ? s.kind === 'oval' : !!s.gradRadial;
-        const angle = shaded ? 45 : s.gradAngle ?? 90;
+      const shade = fillShade(s);
+      if (shade) {
+        const { shaded, from, to, radial, angle } = shade;
         // (where it runs, the same for the screen's gradient and for the bands that stand in for it)
         const box: GradientBox = { x, y, w, h };
         if (typeof ctx.createLinearGradient === 'function') {
-          let g: CanvasGradient;
-          if (radial) { const r = radialSpan(box, shaded); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
-          else { const l = linearSpan(box, angle); g = ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1); }
-          g.addColorStop(0, alpha(from));
-          g.addColorStop(1, alpha(to));
-          ctx.fillStyle = g;
+          ctx.fillStyle = shadeGradient(ctx, shade, alpha, box);
           ctx.fill();
         } else {
           // pictures and copies: bands of colour, which every format can hold
@@ -3090,7 +3091,7 @@ export class Renderer {
           }
         }
       } else {
-        ctx.fillStyle = alpha(s.fill === 'faded' ? tint(c, FADE) : c);
+        ctx.fillStyle = alpha(flatInk(s));
         ctx.fill();
       }
     }
@@ -3137,6 +3138,41 @@ export class Renderer {
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  /**
+   * Parts of a design shape's fill that shades from one colour to another, each at its share of the fill's own
+   * strength (the rings of a soft edge, the strips of a reflection).
+   */
+  private paintShares(ctx: CanvasRenderingContext2D, s: Shape, shade: NonNullable<ReturnType<typeof fillShade>>, paints: FxPaint[], x: number, y: number, w: number, h: number): void {
+    const solid = 1 - Math.max(0, Math.min(1, s.transparency ?? 0));
+    const screen = typeof ctx.createLinearGradient === 'function', box: GradientBox = { x, y, w, h };
+    ctx.save();
+    if (screen) ctx.fillStyle = shadeGradient(ctx, shade, (c) => c, box);
+    const a0 = ctx.globalAlpha;
+    for (const p of paints) {
+      const a = solid * (p.share ?? 1);
+      if (screen) {
+        ctx.globalAlpha = a0 * a;
+        ctx.beginPath();
+        traceRegion(ctx, p.region);
+        ctx.fill();
+      } else this.paintRegions(ctx, shadedPieces(p.region, box, shade, a >= 1).map((b) => ({ region: b.region, colour: a < 1 ? withAlpha(b.color, a) : b.color })));
+    }
+    ctx.restore();
+  }
+
+  /** Parts of a design shape's picture fill, each at its share (on screen only: a picture or copy has no clipping to an outline). */
+  private paintPicShares(ctx: CanvasRenderingContext2D, s: Shape, paints: FxPaint[], body: GeoStep[], x: number, y: number, w: number, h: number): void {
+    for (const p of paints) {
+      ctx.save();
+      ctx.beginPath();
+      traceRegion(ctx, p.region);
+      ctx.clip();
+      ctx.globalAlpha *= p.share ?? 1;
+      this.paintPicFill(ctx, s, body, x, y, w, h);
+      ctx.restore();
+    }
   }
 
   /**
@@ -3222,8 +3258,22 @@ export class Renderer {
     // Shape Effects: the reflection and glow under the shape, a soft-edged fill, a bevel over it
     let fx: ShapeFxPaints | null = null;
     if (hasShapeFx(s)) {
-      fx = geoFx.get(s) ?? null;
-      if (!fx) geoFx.set(s, (fx = shapeFx(s, shapePolygons(s), fillInk(s))));
+      const kept = geoFx.get(s);
+      fx = kept?.width === width ? kept.fx : shapeFx(s, shapePolygons(s), flatInk(s), width);
+      if (fx !== kept?.fx) geoFx.set(s, { width, fx });
+      if (fx.mirror) {
+        // the reflection of a gradient or a picture: the fill itself, upside down
+        const { y: turn, paints } = fx.mirror, shade = fillShade(s);
+        if (s.picFill && 'picture' in ctx) this.paintRegions(ctx, paints.map((p) => ({ region: p.region.map((r) => r.map((v) => ({ x: v.x, y: turn - v.y }))), colour: p.colour })));
+        else {
+          ctx.save();
+          ctx.translate(0, turn);
+          ctx.scale(1, -1);
+          if (s.picFill) this.paintPicShares(ctx, s, paints, body, x, y, w, h);
+          else if (shade) this.paintShares(ctx, s, shade, paints, x, y, w, h);
+          ctx.restore();
+        }
+      }
       this.paintRegions(ctx, fx.under);
       ctx.beginPath();
     }
@@ -3231,20 +3281,15 @@ export class Renderer {
     if (s.picFill) {
       if (fx?.fill && !('picture' in ctx)) {
         // soft edges fade a picture fill too: the picture drawn in each ring of the fade, as see-through as the ring
-        for (const p of fx.fill) {
-          ctx.save();
-          ctx.beginPath();
-          traceRegion(ctx, p.region);
-          ctx.clip();
-          ctx.globalAlpha *= p.share ?? 1;
-          this.paintPicFill(ctx, s, body, x, y, w, h);
-          ctx.restore();
-        }
+        this.paintPicShares(ctx, s, fx.fill, body, x, y, w, h);
       } else this.paintPicFill(ctx, s, body, x, y, w, h);
       ctx.beginPath();
       traceSteps(ctx, body);
     } else if (fx?.fill) {
-      this.paintRegions(ctx, fx.fill);
+      // (each ring of a fill that shades from one colour to another has its own part of the shading)
+      const shade = fillShade(s);
+      if (shade) this.paintShares(ctx, s, shade, fx.fill, x, y, w, h);
+      else this.paintRegions(ctx, fx.fill);
       ctx.beginPath();
       traceSteps(ctx, body);
     } else if (s.filled) {

@@ -57,6 +57,31 @@ export function withGroups(doc: Doc, sel: Selection, ok: MemberFilter = () => tr
 }
 
 /**
+ * A structure is grouped whole: atoms this change joined to a grouped structure (drawn on, a ring or a template put on, a
+ * structure outside the group bonded to it) go in its group, so sizing or moving the group takes them along. A piece
+ * that is in a group of its own stays in that. Runs inside the edit, before frames refit.
+ */
+export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>): void {
+  for (const [key, was] of before) {
+    // (only for a bond made by this change)
+    if (key[0] !== 'b' || was) continue;
+    const b = doc.bonds.get(Number(key.slice(1)));
+    if (!b) continue;
+    for (const [from, to] of [[b.a1, b.a2], [b.a2, b.a1]]) {
+      const a = doc.atoms.get(from), o = doc.atoms.get(to);
+      // (a structure pasted or read is as it came: its atoms are new too)
+      if (a?.grp === undefined || !o || o.grp !== undefined || before.get('a' + from) === null) continue;
+      const { grp, grpName, grpPath } = a, next = [to], seen = new Set([from, to]);
+      while (next.length) {
+        const id = next.pop()!;
+        doc.updateAtom(id, { grp, grpName, grpPath });
+        for (const n of doc.neighbors(id)) if (!seen.has(n.id) && n.grp === undefined) { seen.add(n.id); next.push(n.id); }
+      }
+    }
+  }
+}
+
+/**
  * Group the selection (inside an edit): its structures whole, its captions, arrows and shapes,
  * and everything in groups it touches. Returns the new group's number, or null when there are
  * fewer than two things to group.

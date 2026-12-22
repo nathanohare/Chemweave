@@ -5,6 +5,7 @@
 
 import type { Pattern, Shape } from '../model';
 import type { Vec } from '../geom';
+import { FADE, tint } from '../colours';
 import { flatten, moveSteps, shapeOutline } from '../design/geo';
 
 export const PATTERNS: [Pattern, string][] = [
@@ -351,6 +352,60 @@ export function gradientBands(polys: Vec[][], angle: number, from: string, to: s
   return out;
 }
 
+/**
+ * How a shape's fill goes from one colour to another: evenly along `angle`, or out from the middle
+ * (`radial`; `shaded`: the light of the Shaded look). Null for a fill of one colour, or none.
+ */
+export function fillShade(s: Shape): { shaded: boolean; from: string; to: string; radial: boolean; angle: number } | null {
+  if (!s.filled || (s.fill !== 'shaded' && s.fill !== 'gradient')) return null;
+  const c = fillInk(s), shaded = s.fill === 'shaded';
+  return {
+    shaded, from: shaded ? tint(c, 0.85) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
+    radial: shaded ? s.kind === 'oval' : !!s.gradRadial, angle: shaded ? 45 : s.gradAngle ?? 90,
+  };
+}
+
+/** The colour of a shape's fill that is all one colour (a faded one's light tint). */
+export const flatInk = (s: Shape): string => (s.fill === 'faded' ? tint(fillInk(s), FADE) : fillInk(s));
+
+/**
+ * Part of a shape's fill that shades from one colour to another (`region`: outlines, holes running the other
+ * way round) as pieces of one colour each, side by side, so they can be see-through; `solid` ones reach a
+ * hair's breadth over each other, which leaves no pale line between them. The colours run across the shape's
+ * `box`, whichever part of it this is, as the screen's do; what lies past their ends has the end colours.
+ */
+export function shadedPieces(region: Vec[][], box: GradientBox, shade: { shaded: boolean; from: string; to: string; radial: boolean; angle: number }, solid = false, steps = 32): { region: Vec[][]; color: string }[] {
+  const out: { region: Vec[][]; color: string }[] = [];
+  const lap = solid ? 0.002 : 0;
+  const add = (r: Vec[][], i: number) => { const kept = r.filter((p) => p.length > 2); if (kept.length) out.push({ region: kept, color: mix(shade.from, shade.to, i / (steps - 1)) }); };
+  if (shade.radial) {
+    // (each ring: what is in its outer circle, and what is in its inner one the other way round, which leaves that empty)
+    const span = radialSpan(box, shade.shaded);
+    if (!(span.r > 0)) return [{ region, color: shade.from }];
+    for (let i = 0; i < steps; i++) {
+      const hole = i ? region.map((p) => clipConvex(p, gradientCircle(span, i / steps - lap)).reverse()) : [];
+      add([...(i < steps - 1 ? region.map((p) => clipConvex(p, gradientCircle(span, (i + 1) / steps))) : region), ...hole], i);
+    }
+    return out;
+  }
+  const a = (shade.angle * Math.PI) / 180, d = { x: Math.cos(a), y: Math.sin(a) };
+  const ends = linearSpan(box, shade.angle);
+  const lo = ends.x0 * d.x + ends.y0 * d.y, span = ends.x1 * d.x + ends.y1 * d.y - lo;
+  if (!(span > 0)) return [{ region, color: shade.from }];
+  for (let i = 0; i < steps; i++) {
+    const k1 = lo + (span * i) / steps, k2 = lo + (span * (i + 1)) / steps + span * lap;
+    add(region.map((p) => {
+      const past = i > 0 ? clipHalf(p, d, k1) : p;
+      return i < steps - 1 ? clipHalf(past, { x: -d.x, y: -d.y }, -k2) : past;
+    }), i);
+  }
+  return out;
+}
+
+/** The circle a radial gradient has reached `f` of the way out: its middle moves from the point to the end circle's as it grows, as a canvas's radial gradient between two circles. */
+const gradientCircle = ({ fx, fy, cx, cy, r }: ReturnType<typeof radialSpan>, f: number): Vec[] =>
+  Array.from({ length: 48 }, (_, j) => ({ x: fx + (cx - fx) * f + r * f * Math.cos((2 * Math.PI * j) / 48), y: fy + (cy - fy) * f + r * f * Math.sin((2 * Math.PI * j) / 48) }));
+
 /** Cut a polygon to the inside of a convex polygon (each edge in turn). */
 function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
   // which way round the convex polygon goes decides which side of each edge is inside
@@ -374,11 +429,9 @@ function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
  */
 export function radialBands(polys: Vec[][], from: string, to: string, steps = 32, rings = false, span = radialSpan(boxAround(polys))): { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] {
   if (!polys.length) return [];
-  const { fx, fy, cx, cy, r } = span;
-  if (!(r > 0)) return [];
+  if (!(span.r > 0)) return [];
   const out: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = [];
-  // (each circle's middle moves from the point to the end circle's as it grows, as a canvas's radial gradient between two circles)
-  const circle = (f: number) => Array.from({ length: 48 }, (_, j) => ({ x: fx + (cx - fx) * f + r * f * Math.cos((2 * Math.PI * j) / 48), y: fy + (cy - fy) * f + r * f * Math.sin((2 * Math.PI * j) / 48) }));
+  const circle = (f: number) => gradientCircle(span, f);
   const area = signedArea;
   for (let i = steps - 1; i >= 0; i--) {
     const outer = i < steps - 1 ? circle((i + 1) / steps) : null, inner = rings && i > 0 ? circle(i / steps) : null;

@@ -2,13 +2,14 @@
 // The five export branches joined: Windows metafiles with a background but no letters to draw, damaged letters in
 // them, sharp corners at a picture's edge, and an unknown label that looks like deuterium once it is written.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Doc } from '../src/model';
+import { Doc, type Shape } from '../src/model';
 import { readCmlFile, readMrv, writeCmlFile, writeMrvFile } from '../src/io/chem-formats';
 import { documentPictureSvgToShare } from '../src/io/clipboard';
 import { emfToSvg } from '../src/render/emf-read';
 import { svgSize } from '../src/render/images';
 import { recordPicture } from '../src/render/picture';
-import { mitersInside, type Item, type Seg } from '../src/render/vector';
+import { Renderer } from '../src/render/renderer';
+import { mitersInside, readColor, VecPath, VectorContext, type Item, type Seg } from '../src/render/vector';
 import { newChartBox } from '../src/sheet/chart-box';
 import { forcedRtlText } from '../src/text/bidi';
 
@@ -171,5 +172,37 @@ describe('Copy as SVG of a chart picked in a document', () => {
     expect(got!.missed).toBe(0);
     expect(got!.svg).toContain(png('new'));
     expect(got!.svg).not.toContain(png('old'));
+  });
+});
+
+describe('A soft-edged shape in an exported picture', () => {
+  /** What a picture of the shape is made from. */
+  const recorded = (s: Partial<Shape>): Item[] => {
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const r = new Renderer(noCanvas, noCanvas);
+    r.makePath = () => new VecPath() as unknown as Path2D;
+    const ctx = new VectorContext();
+    (r as unknown as { drawShape(ctx: unknown, s: Shape, lw: number): void }).drawShape(ctx, { id: 1, kind: 'geo', geo: 'ellipse', x1: 0, y1: 0, x2: 200, y2: 100, filled: true, fillColor: '#000000', color: '#000000', lineWidth: 0, ...s } as Shape, 1);
+    return ctx.items;
+  };
+  /** The gray the filled areas give a point on white paper, by how often each area's outlines wind round it. */
+  const grayAt = (items: Item[], x: number, y: number): number => {
+    let c = 255;
+    for (const it of items) {
+      if (it.kind !== 'path' || !it.fill) continue;
+      let n = 0, from = { x: 0, y: 0 }, a = from;
+      const edge = (b: { x: number; y: number }) => { if (a.y <= y !== b.y <= y && x < a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x)) n += b.y > a.y ? 1 : -1; a = b; };
+      for (const g of it.segs) { if (g.k === 'M') { edge(from); a = from = g; } else if (g.k === 'Z') edge(from); else edge(g); }
+      edge(from);
+      const k = readColor(it.fill)!;
+      if (n) c += (k.r - c) * k.a;
+    }
+    return c;
+  };
+  it('shades as the same shape without soft edges does', () => {
+    for (const fill of [{ fill: 'gradient', gradRadial: true, fill2: '#ffffff' }, { fill: 'gradient', gradAngle: 45, fill2: '#ffffff' }] as Partial<Shape>[]) {
+      const plain = recorded(fill), soft = recorded({ ...fill, softEdge: 6 });
+      for (const [x, y] of [[100, 50], [70, 30], [100, 85], [160, 50], [40, 60]]) expect(Math.abs(grayAt(soft, x, y) - grayAt(plain, x, y)), `${x}, ${y}`).toBeLessThan(10);
+    }
   });
 });

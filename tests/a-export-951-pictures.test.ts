@@ -215,8 +215,8 @@ describe('Animate Reaction when no picture of the first frame can be made', () =
     const said: string[] = [], put = vi.fn();
     const fake = {
       clip: { box: { x1: 0, x2: 100 }, size: () => ({ w: 100, h: 50 }), rate: 30, length: 2, draw: () => undefined },
-      timing: { width: 100 }, pause: () => undefined, say: (t: string) => said.push(t), close: () => undefined, hooks: { putOnSlide: put, flash: () => undefined },
-      video: (needStill?: boolean) => (AnimateDialog.prototype as unknown as { video(needStill?: boolean): Promise<unknown> }).video.call(fake, needStill),
+      timing: { width: 100 }, pause: () => undefined, say: (t: string) => said.push(t), close: () => undefined, hooks: { slide: () => 1, putOnSlide: put, flash: () => undefined },
+      video: (...how: unknown[]) => (AnimateDialog.prototype as unknown as { video(...how: unknown[]): Promise<unknown> }).video.apply(fake, how),
     };
     const got = await (AnimateDialog.prototype as unknown as Record<string, () => Promise<unknown>>)[what].call(fake);
     vi.doUnmock('../src/morph/mp4');
