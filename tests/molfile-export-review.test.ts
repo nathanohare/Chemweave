@@ -143,6 +143,11 @@ describe('a SMILES list with CXSMILES', () => {
     expect(splitSmilesList('C[C@H](N)C(=O)O |&1:1|')).toEqual([{ smiles: 'C[C@H](N)C(=O)O |&1:1|', name: '' }]);
   });
 
+  it('with old Mac line ends, is read line by line by the command line too (coordinators #1546)', async () => {
+    const { drawings, total } = await readDrawings('x.smi', new TextEncoder().encode('CCO first\r# note\rCCC second\r'));
+    expect([drawings.map((d) => d.name), total]).toEqual([['first', 'second'], 2]);
+  });
+
   it('written by the command line, reads back with the and group and the name', async () => {
     const text = 'C[C@H](N)C(=O)O |&1:1|\tDL-alanine\n';
     const { drawings } = await readDrawings('x.smi', new TextEncoder().encode(text));

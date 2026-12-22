@@ -3,7 +3,7 @@
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { diatomicBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
@@ -21,30 +21,61 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
  * file (`files`), not a line drawn with a wedge, hash or wavy line either, which is written as drawn
  * (a coordination bond goes from its donor and has no stereo of its own), except a CO's: M–C≡O as an
  * ordinary bond is a file no reader takes. `look`: the bond as the file writes it (a chair drawn flat).
+ * `kekule`: the orders the 1½ bonds are written with, by which a pyrrole's N typed N has none to give and a pyridine's has.
  */
-export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond } = {}): boolean {
+export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond; kekule?: ReadonlyMap<number, number> } = {}): boolean {
   if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
   if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R: diatomicBridge)
   if (diatomicBridge(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
-    .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + o.order, 0);
+    .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
   return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+}
+
+/** Phosphorus, sulfur, arsenic and selenium, which have a higher valence the engine would fill with hydrogens. */
+const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34]);
+
+/**
+ * Of the single lines `lines` from a label's first atom to metals, those along which it gives a lone pair because its
+ * lowest valence is already full: the second of an SPh, OH or PPh2 bridging two metals (Crabtree, The Organometallic
+ * Chemistry of the Transition Metals, 6th ed., section 2.1: a bridging halide, thiolate or phosphido is an X ligand to
+ * one metal and an L ligand to the other). OMe and NMe2 are left as drawn: the engine gives the pair itself, as O and N
+ * have no higher valence. A line drawn with a wedge keeps its bond (a dative one has no stereo) while there is a
+ * plain one to give along, as does one to aluminum or the like beside a transition metal. `took` counts the pairs each metal has been given, to spread them.
+ */
+export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>): Bond[] {
+  if (!a.label || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
+  const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) && !lines.includes(b));
+  // (one that already gives a metal a pair, or meets a metal at a later atom, is left to those rules)
+  if (others.some((b) => otherIsMetal(doc, b, a.id))) return [];
+  const drawn = others.reduce((s, b) => s + b.order, 0);
+  const g = atomLabelGraph(a, drawn + 1), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.charge || head.aromatic || !((head.z === 7 || head.z === 8) && head.hCount || HIGHER_VALENCE.has(head.z))) return [];
+  const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
+  const room = (lowestValence(head.z) ?? 0) - used;
+  if (room < 1) return [];
+  const metal = (b: Bond) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
+  const ordinary = (b: Bond) => { const m = metal(b); return Number(!!stereoSense(look(b))) * 2 + Number([13, 31, 49, 81].includes((m.label ? leadingMetal(m.label) : null) ?? m.z)); };
+  const given = (b: Bond) => took?.get(metal(b).id) ?? 0;
+  return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x)).slice(room);
 }
 
 /**
  * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
- * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file).
+ * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file, and bridgingPairs).
  */
 export function headDonations(doc: Doc, a: Atom): Set<number> {
-  const out = new Set<number>();
+  const out = new Set<number>(), plain: Bond[] = [];
   if (!a.label) return out;
   for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!;
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
     if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
+    else if (!at && otherIsMetal(doc, b, a.id) && !outsideValence(b)) plain.push(b);
   }
+  for (const b of bridgingPairs(doc, a, plain)) out.add(b.id);
   return out;
 }
 

@@ -184,10 +184,11 @@ describe('what the reviews found', () => {
     ['Esc', (s) => { (s.ed as unknown as { routeKey(c: string): boolean }).routeKey('Escape'); }],
     ['Backspace', (s) => { (s.ed as unknown as { routeKey(c: string): boolean }).routeKey('Backspace'); }],
     ['another tool', (s) => s.ed.setTool('select')], ['another tab', (s) => s.ed.finishUnfinished()],
-  ])('%s after a click on BH4− takes back the hydrogen drawn for the arrow', (_n, stop) => {
+  ])('%s after a click on BH4− leaves no hydrogen drawn', (_n, stop) => {
     const s = scene(5, null, -1, [], [6, 1]);
     click(s, s.at(s.a));
-    expect(theH(s.doc)).toBeDefined();
+    // (the arrow starts at its B–H bond, which is drawn with the arrow once that is ended)
+    expect(s.ed.route?.from.kind).toBe('bond');
     stop(s);
     expect([!!theH(s.doc), s.doc.arrows.size, s.doc.atoms.size, s.doc.canUndo()]).toEqual([false, 0, 2, true]);
     s.doc.undo();

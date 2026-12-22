@@ -1977,6 +1977,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             moved: false,
             baseTfm: tfm,
           };
+          finishTyped();
           takeKeyboard(`[data-span-kind="${sk}"]`);
           try { svgOverlay.setPointerCapture?.(e.pointerId); } catch { /* synthetic event in tests */ }
           renderOverlay();
@@ -2009,6 +2010,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
               moved: false,
               baseTfm: tfm,
             };
+            finishTyped();
             takeKeyboard(`[data-span-kind="${sp.kind}"]`);
             try { svgOverlay.setPointerCapture?.(e.pointerId); } catch { /* synthetic event in tests */ }
             renderOverlay();

@@ -174,8 +174,8 @@ function themeTile(font: string, c: { heading: string; accents: string[] }): str
 
 /** "Normal (1 in)" → the name, and its details in lighter type. */
 function label(text: string): string {
-  const m = /^(.*?)\s*\((.+)\)$/.exec(text);
-  return m ? `<span class="gal-name">${esc(m[1])}</span><span class="gal-sub">${esc(m[2])}</span>` : `<span class="gal-name">${esc(text)}</span>`;
+  const m = /^([^(]*)\((.+)\)$/.exec(text);
+  return m ? `<span class="gal-name">${esc(m[1].trimEnd())}</span><span class="gal-sub">${esc(m[2])}</span>` : `<span class="gal-name">${esc(text)}</span>`;
 }
 
 function fill(menu: HTMLElement, sel: HTMLSelectElement, pic: ((v: string) => string) | undefined): void {
