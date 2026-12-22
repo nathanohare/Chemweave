@@ -15,6 +15,7 @@ import { asDrawn } from './hybrid';
 import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
+import { pushAll } from '../io/min-max';
 import { arrowsBetween, chargeOf, drawLewis, structureCopy, systems, type Contributor, type Flow, type Lewis, type Resonance } from './resonance';
 import { carbonCharge } from '../render/carbon-charge';
 import { prefsOf, spacing } from './scheme-layout';
@@ -89,7 +90,7 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
   const b = inked(m.captionBox(c)), w = (b.x2 - b.x1) / 2, h = (b.y2 - b.y1) / 2, cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
   const near = d.atomsNear(a, 3 * L), boxes = near.flatMap((o) => m.atomBoxes(o));
   const deltas = [...d.captions.values()].filter((o) => o.id !== c.id).map((o) => inked(m.captionBox(o)));
-  boxes.push(...deltas);
+  pushAll(boxes, deltas);
   const apart = (p: Rect, q: Rect) => Math.hypot(Math.max(0, p.x1 - q.x2, q.x1 - p.x2), Math.max(0, p.y1 - q.y2, q.y1 - p.y2));
   /** How far a box is from an atom as drawn: its own letter, or the corner of a carbon without one. */
   const from = (o: Atom, box: Rect) => { const own = m.atomBoxes(o).filter((x) => x.x1 <= o.x && x.x2 >= o.x && x.y1 <= o.y && x.y2 >= o.y); return Math.min(...(own.length ? own : [{ x1: o.x, y1: o.y, x2: o.x, y2: o.y }]).map((x) => apart(x, box))); };

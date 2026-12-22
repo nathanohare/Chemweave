@@ -20,6 +20,7 @@ import { repeatBracketsOf } from './move-structure';
 import { atomLabelGraph } from './labels';
 import { isAtomSymbol, symbolAtom, type PushEnd } from './mechanism';
 import { productDrawing, type PushReading } from './push-electrons';
+import { pushAll } from '../io/min-max';
 
 /** An atom that can take part. Its charge follows from its electrons: v − nb − bonds − hydrogens. */
 interface Site {
@@ -692,7 +693,7 @@ function choose(f: Frame, found: Lewis[], full: boolean, notes: string[]): Lewis
     if (own) {
       // the nearest first, and of those the ones with the most whole benzene rings
       const near = [...g].sort((a, b) => bondsMoved(a, f.drawn) - bondsMoved(b, f.drawn) || compare(scoreOf(f, a), scoreOf(f, b)));
-      out.push(...near.slice(0, MAX_KEKULE));
+      pushAll(out, near.slice(0, MAX_KEKULE));
       if (g.length > MAX_KEKULE) notes.push(`The rings’ double bonds can alternate in ${full ? 'many' : g.length} ways; ${MAX_KEKULE} are shown.`);
       continue;
     }
@@ -750,7 +751,7 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
     return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
   const octets = plain.map((s) => ({ s, score: scoreOf(f, s) })).sort((a, b) => compare(a.score, b.score));
-  graded.push(...octets.map(({ s, score }): Contributor => compare(score, octets[0].score) ? { ...s, grade: 'minor', why: whyMinor(f, s, octets[0].s) }
+  pushAll(graded, octets.map(({ s, score }): Contributor => compare(score, octets[0].score) ? { ...s, grade: 'minor', why: whyMinor(f, s, octets[0].s) }
     : { ...s, grade: 'either', why: 'Every atom keeps an octet. Calculations favor this structure over one with an expanded octet.' }));
   return graded;
 }
