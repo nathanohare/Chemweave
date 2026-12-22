@@ -26,6 +26,7 @@
 //   O²⁻ or superoxide O₂⁻, I3- triiodide I₃⁻), so it leaves it and says why (chargeNote);
 // - one digit and a + after a metal and one O: it can't tell either (VO2+ is vanadyl VO²⁺ or
 //   dioxovanadium VO₂⁺, TiO2+), so the same (an anion such as MnO4- keeps its count).
+// - one digit after one group in brackets on its own: the same ((SO4)2-: two of it, or its charge).
 // Nothing else in the text changes. A sign counts as final when no letter or digit follows it
 // (Red-Al and the ranges of C8-12 are left alone).
 
@@ -83,6 +84,8 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       }
       // (a metal and one O with a lone digit and a + sign: an oxo cation, VO²⁺ or VO₂⁺, TiO²⁺ or TiO₂⁺)
       else if (m[2] === '+' && symbols.length === 2 && formula === symbols.join('') && symbols[1] === 'O' && !NON_METALS.has(symbols[0])) { unsure.push(formula + digits + m[2]); continue; }
+      // (one group in brackets and nothing else, (SO4)2-: two of it, or its charge)
+      else if (/^\([^()]*\)$/.test(formula) && symbols.length > 1) { unsure.push(formula + digits + m[2]); continue; }
       else if (prev === ')' || symbols.length > 1 || formula !== symbols[0]) n = 0;
       // (nor a group alone, Boc2+ or Ph2+: no ion of one group has a charge of two, so the digit may count them)
       else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { unsure.push(formula + digits + m[2]); continue; }

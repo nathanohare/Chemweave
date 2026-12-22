@@ -30,7 +30,7 @@ import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook,
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
-import { inkSteps } from '../design/ink';
+import { inkFileName, inkSteps, pagePenField, penOfFileName } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
@@ -1333,7 +1333,9 @@ class OdtReader {
   private ink(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): boolean {
     const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
     const view = (attr(c, 'svg', 'viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
-    if (!/^Ink \d+( \d+)?$/.test(attr(c, 'draw', 'name') ?? '') || attr(c, 'draw', 'transform') || !w || !h || w <= 0 || h <= 0 || view.length !== 4 || !view.every(Number.isFinite) || !(view[2] > 0) || !(view[3] > 0)) return false;
+    // (a name already taken has a number after it: ownName)
+    const said = penOfFileName((attr(c, 'draw', 'name') ?? '').replace(/^(.* \d+) \d+$/, '$1'));
+    if (said === null || attr(c, 'draw', 'transform') || !w || !h || w <= 0 || h <= 0 || view.length !== 4 || !view.every(Number.isFinite) || !(view[2] > 0) || !(view[3] > 0)) return false;
     const g = this.graphicProps(attr(c, 'draw', 'style-name'));
     const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
     const color = get('svg', 'stroke-color') ?? '', wide = points(get('svg', 'stroke-width'));
@@ -1350,7 +1352,7 @@ class OdtReader {
     const clear = Number.isFinite(part) ? Math.round((1 - Math.max(0, Math.min(1, part))) * 100) / 100 : 0;
     const hRel = get('style', 'horizontal-rel'), vRel = get('style', 'vertical-rel');
     const o: InkObject = {
-      kind: 'textbox', geo: inkId(width, pts, { x1: 0, y1: 0, x2: bw, y2: bh }), runs: [], w: bw, h: bh, fill: color.toLowerCase(), ...(clear ? { clear } : {}),
+      kind: 'textbox', geo: inkId(width, pts, { x1: 0, y1: 0, x2: bw, y2: bh }), runs: [], w: bw, h: bh, fill: color.toLowerCase(), ...(clear ? { clear } : {}), ...(said ? pagePenField(said, clear) : {}),
       float: {
         wrap: get('style', 'run-through') === 'background' ? 'behind' : 'front', x: boxLen(points(attr(c, 'svg', 'x')), -BOX_MAX, 0), y: boxLen(points(attr(c, 'svg', 'y')), -BOX_MAX, 0),
         ...(hRel === 'page' ? { xFrom: 'page' as const } : {}), ...(vRel === 'page' ? { yFrom: 'page' as const } : vRel === 'page-content' ? { yFrom: 'margin' as const } : {}),
@@ -2440,7 +2442,7 @@ class OdtWriter {
     // (the points in hundredths of a point: draw:points and svg:viewBox are whole numbers, 19.202 and 19.570)
     const line = inkSteps(pts).map((s) => `${Math.round((s[1] as number) * 100)},${Math.round((s[2] as number) * 100)}`).join(' ');
     const n = ++this.frame;
-    return `<draw:polyline draw:style-name="${style}" draw:name="${esc(this.ownName(`Ink ${n}`))}" text:anchor-type="paragraph" svg:x="${pt(boxLen(o.float.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(o.float.y, -BOX_MAX, 0))}" svg:width="${pt(w)}" svg:height="${pt(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" draw:points="${line}" draw:z-index="${z ?? n}"/>`;
+    return `<draw:polyline draw:style-name="${style}" draw:name="${esc(this.ownName(inkFileName(o, n)))}" text:anchor-type="paragraph" svg:x="${pt(boxLen(o.float.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(o.float.y, -BOX_MAX, 0))}" svg:width="${pt(w)}" svg:height="${pt(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" draw:points="${line}" draw:z-index="${z ?? n}"/>`;
   }
 
   /** A frame's name not yet used (draw:name, each its own: ODF 1.3 Part 3, 19.197): the name wanted, else it with a number after it. */

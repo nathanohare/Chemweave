@@ -14,7 +14,7 @@
 import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
-import { closedSmiles, cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
+import { afterSmiles, closedSmiles, cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
 import { queryNoteText, type QueryCounts } from '../io/chem-formats';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
@@ -109,18 +109,18 @@ const CX_EXTRAS = /^[A-Za-z0-9_$^:,.;()&*+\-/ [\]{}=#@%~]*$/;
  * table, a count, a list of reagents or of samples with a type each) is an answer, not a proposal,
  * and stays in the words.
  */
-function proposalIn(v: unknown): AssistantAction[] | null {
+function proposalIn(v: unknown): { actions: AssistantAction[]; left: string[] } | null {
   const bare = Array.isArray(v);
   const list: unknown = bare ? v : v && typeof v === 'object' ? (v as { actions?: unknown }).actions : undefined;
   if (!Array.isArray(list)) return null;
-  if (!list.length) return bare ? null : [];
+  if (!list.length) return bare ? null : { actions: [], left: [] };
   if (bare && !list.every((x) => x && typeof x === 'object' && typeof (x as { type?: unknown }).type === 'string')) return null;
-  const actions = actionsIn(list);
-  return actions.length ? actions : null;
+  const left: string[] = [], actions = actionsIn(list, left);
+  return actions.length || left.length ? { actions, left } : null;
 }
 
 /** The last fenced block that holds a proposal, where it is in the text, and its actions. */
-function findProposal(text: string): { start: number; end: number; actions: AssistantAction[] } | null {
+function findProposal(text: string): { start: number; end: number; actions: AssistantAction[]; left: string[] } | null {
   // Every ``` in the answer (the last 80). A block opens with ``` and a tag (none, json, json5 or
   // jsonc, any case) up to a line end; it closes at the nearest later ``` after which what it holds
   // reads as a proposal. A ``` inside a JSON string (a code block in a text action) is therefore
@@ -136,25 +136,31 @@ function findProposal(text: string): { start: number; end: number; actions: Assi
       if (marks[j] < from) continue;
       let v: unknown;
       try { v = JSON.parse(text.slice(from, marks[j])); } catch { continue; }
-      const actions = proposalIn(v);
-      if (actions) return { start: marks[i], end: marks[j] + 3, actions };
+      const got = proposalIn(v);
+      if (got) return { start: marks[i], end: marks[j] + 3, ...got };
     }
   }
   return null;
 }
 
-/** The answer's words, and the actions it proposes (anything that isn't a well-formed action is left out). */
+/** The answer's words, and the actions it proposes (anything that isn't a well-formed action is left out; for a structure, the words say so). */
 export function parseAnswer(text: string): { prose: string; actions: AssistantAction[] } {
   // an answer may show a SMILES, a scheme or other JSON in blocks of its own: only a block holding
   // an actions list is the proposal, and only it is taken out of the words
   const found = findProposal(text);
   if (!found) return { prose: text.trim(), actions: [] };
   const prose = (text.slice(0, found.start) + text.slice(found.end)).trim();
-  return { prose, actions: found.actions };
+  return { prose: [prose, ...found.left].filter(Boolean).join('\n\n'), actions: found.actions };
+}
+
+/** Why a proposed structure is not among the actions. */
+function leftOut(smiles: string): string {
+  const after = afterSmiles(smiles), short = (t: string) => cutAt(t, 80);
+  return after ? `A proposed structure was left out: its SMILES has a space in it, with other text after it (${short(after)}).` : `A proposed structure was left out: it isn't written as a SMILES this app can use (${short(smiles)}).`;
 }
 
 /** The whole actions in a list, in order (anything that isn't a well-formed action is left out). */
-function actionsIn(list: unknown[]): AssistantAction[] {
+function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
   const actions: AssistantAction[] = [];
   for (const a of list.slice(0, 10)) {
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
@@ -165,7 +171,10 @@ function actionsIn(list: unknown[]): AssistantAction[] {
       // (a dative bond, N->[Cu] or [Cu]<-N, is a bond RDKit reads, so its arrow is no markup)
       const plain = SMILES_CHARS.test(smiles.replace(/->|<-/g, '-'));
       const cx = plain ? null : cxSmiles(smiles);
-      if (!smiles || smiles.length > 2000 || !(plain || (cx && CX_EXTRAS.test(cx.extras)))) continue;
+      if (!smiles || smiles.length > 2000 || !(plain || (cx && CX_EXTRAS.test(cx.extras)))) {
+        if (smiles) left.push(leftOut(smiles));
+        continue;
+      }
       actions.push({ type: 'structure', smiles, ...(typeof r.name === 'string' && r.name.trim() ? { name: cutAt(r.name.trim(), 300) } : {}), replace: r.replace === true });
     } else if (r.type === 'check' && Array.isArray(r.findings)) {
       const findings: Finding[] = [];

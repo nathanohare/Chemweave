@@ -1227,7 +1227,8 @@ export class Editor {
 
   /** The handwriting selected (not highlighter lines), each line where it is on the page: what Convert Ink with AI reads. */
   handwriting(): InkLine[] {
-    return this.selectedInk().filter(isHandwriting).map((s) => {
+    const parts = this.drawnParts();
+    return this.selectedInk().filter((s) => isHandwriting(s) && !parts.has(s.id)).map((s) => {
       const { width, pts } = inkLine(s)!, turn = shapeTurn(s), mid = shapeMid(s);
       return { id: s.id, width, pts: turn ? pts.map((p) => turnAbout(p, mid, turn)) : pts };
     });

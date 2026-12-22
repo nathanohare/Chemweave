@@ -61,6 +61,7 @@ import { arialWidth } from '../text-metrics';
 import { NOTE_SCALE, PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
 import { connectorSpPr, flipAttrs, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
 import { geoDef } from '../design/geo';
+import { inkFileName } from '../design/ink';
 import { shapeOrder } from '../objects';
 import { applyColorMods } from './dml-color';
 import { addChart, keptCopy, C_NS } from './office-chart';
@@ -1975,7 +1976,7 @@ class DocxWriter {
 
   private inkDrawing(id: number, o: InkObject): string {
     const h = o.h ?? 0, cx = emu(o.w), cy = emu(h), line = inkObjectLine(o, { x: 0, y: 0, w: o.w, h });
-    const shape = `<wp:docPr id="${this.docPr++}" name="Ink ${id}"/><wp:cNvGraphicFramePr/>` +
+    const shape = `<wp:docPr id="${this.docPr++}" name="${inkFileName(o, id)}"/><wp:cNvGraphicFramePr/>` +
       `<a:graphic><a:graphicData uri="${WPS_NS}"><wps:wsp><wps:cNvSpPr/>` +
       `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>${inkGeomXml(line.pts, o.w, h)}<a:noFill/>` +
       `${inkLnXml(line.width, o.clear ?? 0, (inside) => `<a:srgbClr val="${hex6(o.fill ?? '#000000')}">${inside}</a:srgbClr>`)}</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>`;
