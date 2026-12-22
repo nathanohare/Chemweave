@@ -2,7 +2,8 @@
 // HTML table or as tab-separated text) become a table when pasted on a drawing or slide; and a
 // table copied from a drawing goes out the same two ways, so Excel and Word get its cells.
 
-import type { TableData, TextRun } from '../model';
+import type { Contents, TableData, TextRun } from '../model';
+import type { DocStyle } from '../style';
 import { htmlToRich, runsHtml } from '../text/html';
 import { fitParas, lineGroups, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
@@ -12,9 +13,43 @@ import { safeColor } from '../render/css-string';
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
  * how many rows it is merged down over. `covered`: a cell another cell's merge reaches into (across
- * or down), which shows nothing of its own.
+ * or down), which shows nothing of its own. `drawing`: the structure in a cell copied from a
+ * spreadsheet here, whose text is its SMILES.
  */
-export interface PastedCell { runs: TextRun[]; span?: number; rowSpan?: number; covered?: true }
+export interface PastedCell { runs: TextRun[]; span?: number; rowSpan?: number; covered?: true; drawing?: CopiedDrawing }
+
+/** A drawing and the style it is drawn in. */
+export interface CopiedDrawing { contents: Contents; style: DocStyle }
+
+/**
+ * The spreadsheet cells copied here last: the mark in their HTML table (COPY_MARK), what went on the
+ * clipboard, and the drawings of the cells with structures, by row and column of the table (`text`:
+ * what the cell says to other programs).
+ */
+export interface CopiedCells { id: string; text: string; html: string; drawings: Map<string, CopiedDrawing & { text: string }> }
+
+let copiedCells: CopiedCells | null = null;
+
+/** Keep the drawings of the cells just copied, for a paste into a document or on a slide (the clipboard holds only their SMILES). */
+export function rememberCopiedCells(c: CopiedCells | null): void { copiedCells = c; }
+
+const oneSpace = (t: string) => t.replace(/\s+/g, ' ').trim();
+
+/** The HTML of the cells copied here last, when the clipboard's text is theirs (a browser gives a Paste command the text alone). */
+export function copiedCellsHtml(text: string): string | null {
+  return copiedCells && text && text.replace(/\r\n?/g, '\n') === copiedCells.text.replace(/\r\n?/g, '\n') ? copiedCells.html : null;
+}
+
+/** The structures of cells copied here put with a table read back from the clipboard: where the table has the copy's mark and the cell still says what it did. */
+function withDrawings(rows: PastedRows, mark: string | null): void {
+  if (!copiedCells || !mark || mark !== copiedCells.id) return;
+  for (const [k, d] of copiedCells.drawings) {
+    const [r, c] = k.split(',').map(Number);
+    const cell = rows[r]?.[c];
+    if (!cell || cell.covered || oneSpace(cell.runs.map((x) => x.text).join('')) !== oneSpace(d.text)) continue;
+    cell.drawing = { contents: d.contents, style: d.style };
+  }
+}
 
 /** The most columns and rows a pasted table keeps: an Excel sheet's (XFD, row 1,048,576). */
 const MAX_PASTE_COLS = 16384, MAX_PASTE_ROWS = 1048576;
@@ -121,7 +156,8 @@ export function parseHtmlTable(html: string): PastedRows | null {
   // (rows never read, past the limits, are said to have been left out)
   const unread = allTrs.length - rows.length;
   // Excel ends some rows early; rows of nothing at the end are dropped
-  while (rows.length && rows[rows.length - 1].every((x) => !x.runs.some((t) => t.text.trim()))) rows.pop();
+  withDrawings(rows, table.getAttribute(COPY_MARK));
+  while (rows.length && rows[rows.length - 1].every((x) => !x.drawing && !x.runs.some((t) => t.text.trim()))) rows.pop();
   if (!rows.length) return null;
   // (a merge down ends at the last row kept, counted once the rows are held to the cell limit)
   const kept = withinCells(rows);

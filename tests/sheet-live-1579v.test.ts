@@ -10,6 +10,11 @@ import { PROPERTIES } from '../src/sheet/properties';
 import { chartFromRange } from '../src/sheet/chart';
 import { CellError } from '../src/sheet/values';
 import { Workbook } from '../src/sheet/workbook';
+import { Doc, type Entity, type TableData } from '../src/model';
+import { plainMeasure } from '../src/chem/reaction';
+import { layoutTable } from '../src/table';
+import { refitTableFigures, tableContents } from '../src/editor/table-figs';
+import { arialWidth } from '../src/text-metrics';
 import type { Tab } from '../src/workspace';
 import { rig, settleFrames, stubBrowser, type Rig } from './review-batch12-harness';
 
@@ -52,7 +57,7 @@ function drawNow(r: Rig): void {
   r.mode.view.draw();
 }
 
-beforeEach(() => { stubBrowser(); vi.stubGlobal('Path2D', class {}); recordDrawing(); });
+beforeEach(() => { stubBrowser(); vi.stubGlobal('Path2D', class { moveTo() {} lineTo() {} closePath() {} rect() {} arc() {} ellipse() {} quadraticCurveTo() {} bezierCurveTo() {} addPath() {} }); recordDrawing(); });
 afterEach(() => { settleFrames(); vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 describe('1579 ▸ the window with templates over a new file', () => {
@@ -373,4 +378,115 @@ describe('1579 ▸ the formula bar beside a drawn structure', () => {
     // (the side panel, drawn after this, needs every property: back to waiting for them)
     answer = null;
   });
+});
+
+describe('1579 ▸ cells with a structure copied into a document or onto a slide', () => {
+  /** Ethanol drawn with a compound number under it. */
+  const ethanol = () => {
+    const d = new Doc();
+    d.edit('Draw', () => {
+      const L = d.style.bondLength;
+      const a = d.addAtom(0, 0, 6), b = d.addAtom(L, 0, 6), o = d.addAtom(1.5 * L, 0.8 * L, 8);
+      d.addBond(a.id, b.id, 1); d.addBond(b.id, o.id, 1);
+      d.addCaption({ x: L, y: 2.5 * L, runs: [{ text: '1a', bold: true }], justify: 'left' });
+    });
+    return d.contents();
+  };
+  const SMILES = 'CCO';
+
+  /** A1:B2 copied, with ethanol in A1 (`hide`: under a hidden row, which the copy leaves out): what went on the clipboard. */
+  async function copied(hide = false): Promise<{ own: string; text: string; html: string; r: Rig }> {
+    let put = { own: '', text: '', html: '' };
+    const r = rig(['Sheet1'], { writeCells: async (own, text, html) => { put = { own, text, html }; } }), s = r.wb.sheet;
+    r.priv.chem.structure = () => ({ smiles: SMILES });
+    r.wb.edit('Type', () => {
+      const at = hide ? 1 : 0;
+      if (hide) { s.setInput(0, 0, 'hidden'); s.setRowHidden(0, true); }
+      s.setStructure(at, 0, ethanol());
+      s.setInput(at, 1, 'Ethanol'); s.setInput(at + 1, 0, 'Water'); s.setInput(at + 1, 1, '18');
+    });
+    const R = { r1: 0, c1: 0, r2: hide ? 2 : 1, c2: 1 };
+    r.mode.view.select(R, { r: 0, c: 0 });
+    await r.mode.copy();
+    r.priv.chem.structure = () => new CellError('#BUSY!');
+    return { ...put, r };
+  }
+  const words = (runs: { text: string }[]) => runs.map((x) => x.text).join('');
+
+  async function pasteInDocument(got: { text: string; html?: string }) {
+    const { docMode } = await import('./doc-mode-harness');
+    const { dm, f } = await docMode({ runs: [], paras: [{}] });
+    const d = dm as unknown as { host: object };
+    const was = d.host as Record<string | symbol, unknown>;
+    d.host = new Proxy({}, { get: (_t, k) => (k === 'readPaste' ? async () => got : was[k]) });
+    await dm.paste(null);
+    const table = Object.values(f.t.objects).find((o) => o.kind === 'table') as { table: TableData } | undefined;
+    return { f, table: table?.table };
+  }
+
+  it('gives other programs the SMILES as before', async () => {
+    const c = await copied();
+    expect(c.text).toBe('CCO\tEthanol\r\nWater\t18\r\n');
+    expect(c.html).toContain('>CCO</td>');
+    expect(c.html).not.toContain('<img');
+  });
+
+  it('puts the drawing in the cell of a document\'s table, in one step', async () => {
+    const { text, html } = await copied();
+    const { f, table } = await pasteInDocument({ text, html });
+    const run = table!.rows[0][0].runs;
+    expect(run).toHaveLength(1);
+    const o = f.t.objects[run[0].obj!];
+    expect(o?.kind === 'drawing' && o.contents.atoms.length).toBe(3);
+    expect(words(table!.rows[0][1].runs)).toBe('Ethanol');
+    expect(words(table!.rows[1][0].runs)).toBe('Water');
+    f.ed.undo();
+    expect(Object.keys(f.t.objects)).toHaveLength(0);
+  }, 60000);
+
+  it('finds the cell when a hidden row was left out of the copy', async () => {
+    const { text, html } = await copied(true);
+    const { f, table } = await pasteInDocument({ text, html });
+    expect(table!.rows).toHaveLength(2);
+    expect(f.t.objects[table!.rows[0][0].runs[0].obj!]?.kind).toBe('drawing');
+  }, 60000);
+
+  it('keeps the words of a table that is not that copy, or was changed since', async () => {
+    const { text, html } = await copied();
+    const none = await pasteInDocument({ text, html: html.replace(/ data-cw-copy="[^"]*"/, '') });
+    expect(words(none.table!.rows[0][0].runs)).toBe(SMILES);
+    const changed = await pasteInDocument({ text, html: html.replace('>CCO<', '>CCN<') });
+    expect(words(changed.table!.rows[0][0].runs)).toBe('CCN');
+    expect(Object.values(changed.f.t.objects).some((o) => o.kind === 'drawing')).toBe(false);
+  }, 60000);
+
+  it('draws the structure in the cell of a slide\'s table, its number under it', async () => {
+    const { text, html } = await copied();
+    const { pastedTable } = await import('../src/io/table-clip');
+    const { tableWithStructures } = await import('../src/ui/pasted-cell-drawings');
+    const rows = pastedTable(html, text)!;
+    const doc = new Doc();
+    const width = (t: string, size: number) => arialWidth(t, size);
+    const layoutOf = (t: TableData) => layoutTable(t, doc.style.captionSize, width);
+    const o = { text: width, measure: plainMeasure, layoutOf };
+    const { table, place } = tableWithStructures(rows, doc.style, o);
+    expect(words(table.rows[0][0].runs)).toBe('1a');
+    let id = 0;
+    doc.edit('Paste Table', () => {
+      const lay = layoutOf(table);
+      id = doc.addShape({ kind: 'table', x1: 50, y1: 80, x2: 50 + lay.width, y2: 80 + lay.height, table }).id;
+      place(doc, { x: 50, y: 80 });
+      const before = new Map<string, Entity | null>((doc as unknown as { tx: { before: Map<string, Entity | null> } }).tx.before);
+      refitTableFigures(doc, before, plainMeasure(doc), layoutOf);
+    });
+    const s = doc.shapes.get(id)!;
+    expect(doc.atoms.size).toBe(3);
+    expect(tableContents(doc, s, layoutOf)).toHaveLength(3);
+    expect(s.table!.rows[0][0].fig).toEqual(table.rows[0][0].fig);
+    doc.undo();
+    expect(doc.atoms.size + doc.shapes.size).toBe(0);
+    // a table too tall for the slide has its structures drawn smaller
+    const small = tableWithStructures(rows, doc.style, { ...o, area: { x1: 0, y1: 0, x2: 400, y2: layoutOf(table).height - 4 } });
+    expect(layoutOf(small.table).height).toBeLessThan(layoutOf(table).height - 4);
+  }, 60000);
 });

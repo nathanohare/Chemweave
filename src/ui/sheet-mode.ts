@@ -91,7 +91,7 @@ import { NOTHING_TO_COPY } from '../editor/can-run';
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
-import { COPY_MARK } from '../io/table-clip';
+import { COPY_MARK, rememberCopiedCells, type CopiedCells } from '../io/table-clip';
 import { trimEndNewlines } from '../text/space-runs';
 
 
@@ -2473,9 +2473,17 @@ export class SheetMode {
     this.clip = { text, own, id, block, sheet: s, range: R, cut };
     v.copied = { sheet: s, range: R };
     v.refresh();
+    // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
+    const html = this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `);
+    // (the structures, for a paste into a document or on a slide here: other programs get their SMILES)
+    const drawings: CopiedCells['drawings'] = new Map();
+    rowList.forEach((r, i) => colList.forEach((c, j) => {
+      const st = s.cell(r, c)?.structure;
+      if (st) drawings.set(`${i},${j}`, { contents: st.contents, style: s.wb.drawingStyle, text: rows[i][j] });
+    }));
+    rememberCopiedCells({ id, text, html, drawings });
     try {
-      // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
-      await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `));
+      await this.host.writeCells(own, text, html);
       const n = rowList.length * colList.length;
       this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
     } catch (e) {

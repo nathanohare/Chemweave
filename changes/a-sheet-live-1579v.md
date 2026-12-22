@@ -8,3 +8,4 @@ Fixed: Spreadsheet: the Insert Property Columns window uses its whole width for 
 Fixed: Spreadsheet: with Wrap on, a word longer than its column goes on to the next line instead of being cut off, on screen and in print.
 Fixed: Spreadsheet: Totals Row is no longer left checked when there is no room for the row.
 Fixed: Spreadsheet: the formula bar shows the SMILES of a structure just pasted, drawn or changed without selecting the cell again.
+Fixed: Spreadsheet cells with structures, copied into a document or onto a slide, keep the drawn structures in the table instead of turning them into SMILES text.
