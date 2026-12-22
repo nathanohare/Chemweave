@@ -28,7 +28,7 @@ import { hasPins, followPins } from '../chem/pins';
 import { moveStructure, repeatBracketsOf, structureMover, structureRemover } from '../chem/move-structure';
 import { arrowPoints, boxOf, gluePoint, shapeBox } from '../objects';
 import { HEX_CELL, geoDef, sectorBox, sectorId, sliceId, textArea } from './geo';
-import { findIcons, iconsLoaded, isIconId, ICON_PREFIX } from './icons';
+import { findIcons, iconsLoaded, isIconId, leadingIcon, ICON_PREFIX } from './icons';
 import { earlierTaskLine, markedAxis, parseTaskLine, placeOnAxis, type TimeSpan } from './timescale';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -155,8 +155,6 @@ export interface DiagramItem {
 
 const LEAD = /^[\t ]*/;
 const BULLET = /^[•\-*–·▪◦]\s+/;
-/** An icon's name in brackets. A metal or a formula there ([Pd], [M], [PdCl2]: a capital with at most one more letter, or a capital after a small one) is words. */
-const ICON = /^\[(?![A-Z].?\]|[^\]]*[a-z][A-Z])([A-Za-z0-9-]+)\]\s*/;
 
 /** Whether a layout reads "[name]" in front of a line as its icon (only the icon list draws icons). */
 export const readsIcons = (layout: string | undefined): boolean => layout === undefined || layout === 'icon-list';
@@ -172,8 +170,8 @@ export function lineParts(line: string, icons = true): { level: number; text: st
   for (const ch of lead) level += ch === '\t' ? 1 : 0.5;
   let text = line.slice(lead.length).trim().replace(BULLET, '');
   let icon: string | undefined;
-  const m = icons ? ICON.exec(text) : null;
-  if (m) { icon = ICON_PREFIX + m[1].toLowerCase(); text = text.slice(m[0].length); }
+  const tag = icons ? leadingIcon(text) : null;
+  if (tag) { icon = ICON_PREFIX + tag.name; text = text.slice(tag.length); }
   // a line of just "[]" is an item without words: room for a structure and nothing else
   if (/^\[\s*\]$/.test(text)) text = '';
   return { level: Math.floor(level + 1e-9), text, ...(icon ? { icon } : {}) };
@@ -211,7 +209,7 @@ export function setItemText(text: string, n: number, words: string, icons = true
     if (!line.trim() || ++k !== n) return line;
     const lead = LEAD.exec(line)![0];
     const rest = line.slice(lead.length);
-    const icon = icons ? ICON.exec(rest.replace(BULLET, ''))?.[0] ?? '' : '';
+    const own = rest.replace(BULLET, ''), icon = icons ? own.slice(0, leadingIcon(own)?.length ?? 0) : '';
     return lead + icon + words;
   }).join('\n');
 }

@@ -2252,8 +2252,8 @@ export class Renderer {
       }
       // a chart or an equation drawn from its data at the size it has now, not its saved picture
       // stretched (that one is only made again when it is edited in its dialog: coordinators #874)
-      // (rounded corners can't clip shapes in a vector picture: such a chart keeps its picture, cut round)
-      const live = (s.chart || s.math) && !r;
+      // (rounded corners, and an equation's crop, can't clip shapes in a vector picture: it keeps its picture, cut)
+      const live = (s.chart || (s.math && !s.crop)) && !r;
       if (live && look?.shadow) {
         // as on screen: a white box over the shadow, so it doesn't show through
         ctx.fillStyle = '#ffffff';
@@ -2300,7 +2300,10 @@ export class Renderer {
       paintChartBox(ctx, s.chart, x, y, w, h);
     } else if (s.math) {
       // so is an equation, from its LaTeX
-      paintShapeMath(ctx, s.math, x, y, w, h, measureText);
+      // (a cropped one at its whole size, cut to the box)
+      const c = s.crop ?? { l: 0, t: 0, r: 0, b: 0 }, fw = w / Math.max(1e-3, 1 - c.l - c.r), fh = h / Math.max(1e-3, 1 - c.t - c.b);
+      if (s.crop) { ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); }
+      paintShapeMath(ctx, s.math, x - c.l * fw, y - c.t * fh, fw, fh, measureText);
     } else if (!img) {
       ctx.fillStyle = '#eef1f5';
       outline();

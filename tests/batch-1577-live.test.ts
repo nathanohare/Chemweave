@@ -6,7 +6,7 @@ import { Resources } from 'openchemlib';
 import { buildModel, searchModel, type Model3d } from '../src/chem/model3d-build';
 import { bondRotamers } from '../src/chem/torsion-scan';
 import { withBondRotamers } from '../src/chem/bond-rotamers';
-import { equivalentForm, fittedRmsd, formsMoved, mergeConformers } from '../src/chem/conformer-rank';
+import { equivalentForm, fittedRmsd, formsMoved, mergeConformers, symmetryOps } from '../src/chem/conformer-rank';
 import { newmanConformers, torsion } from '../src/chem/newman';
 import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
 import { readFileSync } from 'node:fs';
@@ -27,6 +27,10 @@ import { FloatBox } from '../src/ui/float-box';
 import { sceneOf } from '../src/morph/scene';
 import { resolve } from '../src/morph/mapping';
 import { chemRuns } from '../src/text/chemtext';
+import { lineParts, setItemText } from '../src/design/diagrams';
+import { readRow } from '../src/design/diagram-rows';
+import { loadIcons } from '../src/design/icons';
+import { isHeader } from '../src/ui/rgroup-grid';
 import { moOverlaps } from './mo-overlaps';
 import { cycleOverlaps } from './cycle-overlaps';
 
@@ -155,6 +159,28 @@ describe('conformer shares in the Newman Projection window', () => {
     // with no wedge drawn, both are listed
     const { conformers } = searchModel(lines.join('\n'), { starts: 40, window: 6, rmsd: 0.3 })!;
     expect(new Set(conformers.flatMap((c) => c.forms ?? [c.xyz]).map((x) => Math.sign(torsion(x, 5, 7, 8, 9)))).size).toBe(2);
+  }, 60000);
+
+  it('keeps to the atropisomer drawn when rotamers about its axis are added', () => {
+    // 2-bromo-6-methylbiphenyl's axis with a chlorine and a fluorine on the other ring, one shape on each side of the plane:
+    // the second is a mirror image of the first, the other atropisomer, and is a conformer only when no axis is drawn
+    const mol = RDKit.get_mol('Cc1cccc(Br)c1-c1c(Cl)cccc1F'), block = mol.get_molblock();
+    mol.delete();
+    const m = searchModel(block, { starts: 40, window: 6, rmsd: 0.3 })!;
+    const one = { ...m.conformers[0], forms: undefined, degeneracy: undefined }, other = { xyz: one.xyz.map((v, i) => (i % 3 === 2 ? -v : v)), energy: one.energy! };
+    const forms = (axes?: [number, number][]) => mergeConformers(m.atoms, [one], [other], 8, m.bonds, axes).flatMap((c) => c.forms ?? [c.xyz]).length;
+    expect(forms()).toBe(2);
+    expect(forms([[7, 8]])).toBe(1);
+  }, 60000);
+
+  it('gives cyclooctatetraene no form with its single and double bonds exchanged', async () => {
+    // tub-shaped, with fixed single and double bonds (Eliel and Wilen, section 11-5): turning the ring by one atom is no symmetry
+    const { model } = await rows('C1=CC=CC=CC=C1', 0, 1);
+    const ops = symmetryOps(model, model.conformers[0].xyz)!;
+    const order = (i: number, j: number) => model.bonds.find((b) => (b.a === i && b.b === j) || (b.a === j && b.b === i))?.order;
+    const swaps = ops.filter((op) => model.bonds.some((b) => op.perm[b.a] >= 0 && op.perm[b.b] >= 0 && order(op.perm[b.a], op.perm[b.b]) !== b.order));
+    expect(ops.length).toBeGreaterThan(1);
+    expect(swaps).toEqual([]);
   }, 60000);
 
   it('keeps the hand of a carbon with H and D in every form, also after the shapes are optimized again', async () => {
@@ -339,7 +365,7 @@ describe('pairing the atoms of a condensation', () => {
         const l = lines[4 + i], el = l.slice(31, 34).trim();
         ids.push(doc.addAtom(x + parseFloat(l.slice(0, 10)) * L, -parseFloat(l.slice(10, 20)) * L, el === 'O' ? 8 : el === 'N' ? 7 : el === 'P' ? 15 : 6).id);
       }
-      for (let i = 0; i < nb; i++) { const l = lines[4 + na + i]; doc.addBond(ids[parseInt(l.slice(0, 3)) - 1], ids[parseInt(l.slice(3, 6)) - 1], { order: parseInt(l.slice(6, 9)) as 1 | 2 | 3 }); }
+      for (let i = 0; i < nb; i++) { const l = lines[4 + na + i]; doc.addBond(ids[parseInt(l.slice(0, 3)) - 1], ids[parseInt(l.slice(3, 6)) - 1], parseInt(l.slice(6, 9)) as 1 | 2 | 3); }
       x += 150;
       return ids;
     });
@@ -364,6 +390,15 @@ describe('pairing the atoms of a condensation', () => {
     a[1].forEach((id, i) => expect(to(id)).toBe(b[0][i]));
     // the acid's OH leaves as water
     expect([to(a[0][0]), to(a[0][2])]).toContain(b[1][0]);
+  });
+
+  it('breaks the acid\'s C–O bond, not the alcohol\'s, when the water is not drawn', () => {
+    const { a, b, to, size } = pair(['OC(=O)c1ccccc1', 'CO'], ['COC(=O)c1ccccc1']);
+    a[1].forEach((id, i) => expect(to(id)).toBe(b[0][i]));
+    expect(size).toBe(10);
+    // (a phenol keeps its oxygen: anisole from phenol and methanol)
+    const phenol = pair(['Oc1ccccc1', 'CO'], ['COc1ccccc1']);
+    expect(phenol.to(phenol.a[0][0])).toBe(phenol.b[0][1]);
   });
 
   it('gives the phosphine oxide the alcohol\'s oxygen in a Mitsunobu reaction', () => {
@@ -423,5 +458,44 @@ describe('the look of two controls', () => {
     // (a fieldset is by default at least as wide as its widest row: the column cut that off)
     expect(/\.crystal-side fieldset \{([^}]*)\}/.exec(css)?.[1]).toContain('min-width: 0');
     expect(Number(/\.crystal-side \{ width: (\d+)px/.exec(css)?.[1])).toBeGreaterThanOrEqual(248);
+  });
+});
+
+describe('the icon list and a cropped equation', () => {
+  it('keeps a formula, abbreviation or isotope in brackets as words, before and after the icons are loaded', async () => {
+    const words = ['[THF] Solvent', '[CO2] Gas', '[DMSO] Solvent', '[18F]FDG', '[NH4] salt', '[Pd] catalyst', '[PdCl2] catalyst'];
+    const check = () => {
+      for (const t of words) {
+        expect(lineParts(t), t).toEqual({ level: 0, text: t });
+        expect(readRow({ level: 0, label: t }, 'icon-list'), t).toMatchObject({ icon: null, words: t });
+        expect(setItemText(t, 1, 'New'), t).toBe('New');
+      }
+      expect(lineParts('[flask] Synthesis')).toEqual({ level: 0, text: 'Synthesis', icon: 'icon:flask' });
+      expect(readRow({ level: 0, label: '[Flask] Synthesis' }, 'icon-list')).toMatchObject({ icon: 'flask', words: 'Synthesis' });
+    };
+    check();
+    await loadIcons();
+    check();
+    expect(lineParts('[nosuchicon] Synthesis').text).toBe('[nosuchicon] Synthesis');
+  });
+
+  it('draws a cropped equation at its whole size, cut to the box', () => {
+    const calls: [string, number[]][] = [];
+    const rec = new Proxy({ canvas: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : k === 'measureText' ? (x: string) => ({ width: x.length * 5 }) : k === 'getTransform' ? () => ({ a: 1, b: 0 }) : (...a: number[]) => { calls.push([k, a]); }), has: (_t, k) => k !== 'picture', set: () => true });
+    const r = new Renderer(document.createElement('canvas'), document.createElement('canvas')) as unknown as { drawPicture(c: unknown, s: unknown, x: number, y: number, w: number, h: number): void };
+    const math = { tex: 'E=mc^2', size: 12 };
+    const scale = (crop: object | undefined, w: number) => { calls.length = 0; r.drawPicture(rec, { kind: 'picture', x1: 0, y1: 0, x2: w, y2: 40, math, ...(crop ? { crop } : {}) }, 0, 0, w, 40); return { k: calls.find((c) => c[0] === 'scale')![1], clip: calls.some((c) => c[0] === 'clip') }; };
+    const whole = scale(undefined, 100), half = scale({ l: 0.5, t: 0, r: 0, b: 0 }, 50);
+    expect(whole.k[0]).toBeGreaterThan(0);
+    expect(half.k).toEqual(whole.k);
+    expect(half.clip).toBe(true);
+    expect(whole.clip).toBe(false);
+  });
+});
+
+describe('a table pasted into the R-Group Table', () => {
+  it('keeps a first compound numbered S', () => {
+    expect(isHeader(['S', 'Ar'], ['Ar'], 0)).toBe(false);
+    expect(isHeader(['No.', 'Ar'], ['Ar'], 0)).toBe(true);
   });
 });

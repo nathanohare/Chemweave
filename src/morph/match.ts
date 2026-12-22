@@ -282,25 +282,43 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
   const alike = (a: string, b: string) => massOf(A.nodes.get(a)!) === massOf(B.nodes.get(b)!);
   const same = (a: string, b: string) => alike(a, b) && lab(A.nodes.get(a)!) === lab(B.nodes.get(b)!);
   const onPorS = (sc: MScene, k: string) => sc.nbr.get(k)!.some((q) => ['15', '16'].includes(massOf(sc.nodes.get(q)!).split('^')[0]));
+  /** The C=O oxygen and the other one (the OH) of the acid group A's oxygen `k` is in; null when it is in none. */
+  const acid = (k: string): { double: string; single: string } | null => {
+    for (const c of A.nbr.get(k)!) {
+      if (massOf(A.nodes.get(c)!).split('^')[0] !== '6') continue;
+      const os = A.nbr.get(c)!.filter((o) => massOf(A.nodes.get(o)!).split('^')[0] === '8'), isDouble = (o: string) => A.bonds.get(A.bondBetween(c, o)!)?.order === 2;
+      const double = os.find(isDouble), single = os.find((o) => !isDouble(o));
+      if (os.length === 2 && double && single && A.nbr.get(single)!.length === 1) return { double, single };
+    }
+    return null;
+  };
   const members = new Map<string, string[]>();
   for (const [k, x] of A.nodes) members.set(x.frag, [...(members.get(x.frag) ?? []), k]);
   const frag = (k: string) => A.nodes.get(k)!.frag;
   const better = (): NodeMap | null => {
     const inv = new Map([...m].map(([a, b]) => [b, a]));
     const freeB = [...B.nodes.keys()].filter((b) => !inv.has(b));
-    /** The pairing with atom `x` going to `y` and what had `y` going to where `x` went, or to a left-over atom of its element; `more` too. Null: no better. */
+    /** The pairing with atom `x` going to `y` and what had `y` going to where `x` went, to a left-over atom of its element, or nowhere; `more` too. Null: no better. */
     const exchange = (x: string, y: string, more?: [string, string]): NodeMap | null => {
       const x2 = inv.get(y);
       // (between two molecules, at an oxygen, a nitrogen or the like: within one, or at a carbon, the fit knows better)
       if (x2 === undefined || x2 === x || !alike(x, y) || forced.has(x) || forced.has(x2) || frag(x2) === frag(x) || massOf(A.nodes.get(x)!).split('^')[0] === '6') return null;
       const y2 = m.get(x) ?? freeB.filter((b) => b !== more?.[1] && alike(x2, b)).sort((p, q) => B.nbr.get(p)!.length - B.nbr.get(q)!.length)[0];
-      if (y2 === undefined || !alike(x2, y2)) return null;
+      // (none left: the water isn't drawn. The acid's OH then has no partner, as an acid gives its C–O bond up; a
+      // phenol keeps its own, its methyl ether's oxygen)
+      if (y2 === undefined ? !acid(x2) || !!acid(x) || forced.has(acid(x2)!.single) : !alike(x2, y2)) return null;
       // (an oxygen that ends up on phosphorus or sulfur is the alcohol's, its C–O bond broken, as in the Mitsunobu
       // reaction: the acid's oxygen has no reason to go there)
-      if (onPorS(B, y2) && !onPorS(A, x2)) return null;
+      if (y2 !== undefined && onPorS(B, y2) && !onPorS(A, x2)) return null;
       const next: NodeMap = new Map(m);
       if (more) next.set(...more);
-      next.set(x, y); next.set(x2, y2);
+      next.set(x, y);
+      if (y2 === undefined) {
+        // (the fit may have the acid's two oxygens the other way round: it is the OH that goes)
+        const { double, single } = acid(x2)!, at = next.get(single);
+        next.delete(x2);
+        if (x2 === double) { next.delete(single); if (at !== undefined) next.set(double, at); }
+      } else next.set(x2, y2);
       // the rest of the small molecule follows along its bonds
       const had = new Set(next.values()), queue = [x, ...(more ? [more[0]] : [])];
       for (const p of queue) for (const q of A.nbr.get(p)!) {
@@ -310,7 +328,7 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
       }
       if (!members.get(frag(x))!.every((k) => next.has(k))) return null;
       const k = matchBonds(A, B, next).size;
-      if (k < n || (k === n && next.size <= m.size)) return null;
+      if (k < n || (k === n && next.size < m.size + (y2 === undefined ? 0 : 1))) return null;
       n = k;
       return next;
     };
@@ -330,7 +348,7 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
     }
     return null;
   };
-  for (let next = better(); next; next = better()) m = next; // bounded: each round carries more bonds or pairs more atoms
+  for (let next = better(); next; next = better()) m = next; // bounded: each round carries more bonds, pairs more atoms or takes an acid's OH off an ester for good
   return m;
 }
 

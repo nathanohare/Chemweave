@@ -94,9 +94,8 @@ interface Graph {
   axes?: [number, number][];
 }
 
-/** Each atom's class: atoms with the same element, charge, isotope and surroundings (taken all the way out along the bonds) share one. */
-function atomClasses({ atoms, bonds = [] }: Graph): number[] {
-  const number = (keys: string[]): number[] => { const m = new Map<string, number>(); return keys.map((k) => m.get(k) ?? (m.set(k, m.size), m.size - 1)); };
+/** Each atom's bonds, by kind, and its charge: the ends of a nitro group or a carboxylate are alike in both. */
+function bondKinds({ atoms, bonds = [] }: Graph): { nb: { to: number; kind: string }[][]; charge: number[] } {
   const nb: { to: number; kind: string }[][] = atoms.map(() => []);
   for (const b of bonds) {
     const kind = b.aromatic ? 'a' : String(b.order);
@@ -109,6 +108,13 @@ function atomClasses({ atoms, bonds = [] }: Graph): number[] {
     if (!ends.some((n) => charge[n.to] === -1) || !ends.some((n) => n.kind === '2')) return;
     for (const n of ends) { n.kind = 'r'; charge[n.to] = 0; for (const back of nb[n.to]) if (back.to === i) back.kind = 'r'; }
   });
+  return { nb, charge };
+}
+
+/** Each atom's class: atoms with the same element, charge, isotope and surroundings (taken all the way out along the bonds) share one. */
+function atomClasses(mol: Graph): number[] {
+  const { atoms } = mol, { nb, charge } = bondKinds(mol);
+  const number = (keys: string[]): number[] => { const m = new Map<string, number>(); return keys.map((k) => m.get(k) ?? (m.set(k, m.size), m.size - 1)); };
   let cls = number(atoms.map((a, i) => `${a.z}|${charge[i]}|${a.mass ?? 0}`)), count = new Set(cls).size;
   for (let round = 0; round < atoms.length; round++) {
     const next = number(cls.map((c, i) => `${c}:${nb[i].map((n) => `${n.kind}${cls[n.to]}`).sort().join(',')}`));
@@ -164,6 +170,21 @@ const mirrored = (xyz: number[]): number[] => xyz.map((v, i) => (i % 3 === 2 ? -
 /** One way a molecule's atoms can be told off again without breaking a bond: heavy atom i stands where atom perm[i] stood, in the mirror image when `mirror`. */
 export interface SymmetryOp { perm: number[]; mirror: boolean }
 
+/** The drawn chiral axes with one heavy neighbor beyond each end: [p, i, j, q] for the axis i–j. */
+function axisEnds({ atoms, bonds = [], axes = [] }: Graph): [number, number, number, number][] {
+  const beside = (i: number, not: number) => bonds.map((b) => (b.a === i ? b.b : b.b === i ? b.a : -1)).find((n) => n >= 0 && n !== not && atoms[n].z !== 1);
+  return axes.flatMap(([i, j]) => { const p = beside(i, j), q = beside(j, i); return p === undefined || q === undefined ? [] : [[p, i, j, q] as [number, number, number, number]]; });
+}
+
+/** Whether two shapes of a molecule have the same hand at every drawn chiral axis. */
+function sameAxes(mol: Graph, x: number[], y: number[]): boolean {
+  const hand = (xyz: number[], [p, i, j, q]: number[]) => {
+    const v = (a: number, b: number) => [0, 1, 2].map((k) => xyz[3 * a + k] - xyz[3 * b + k]) as V3;
+    return det3([v(p, i), v(j, i), v(q, j)]);
+  };
+  return axisEnds(mol).every((a) => hand(x, a) * hand(y, a) >= 0);
+}
+
 /** More ways than this and a molecule's forms are not all worked out (the ones found are counted instead). */
 const MAX_OPS = 200;
 
@@ -185,6 +206,8 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
     seen.add(i); order.push(i);
     for (let k = order.length - 1; k < order.length; k++) for (const n of nb[order[k]]) if (!seen.has(n)) { seen.add(n); order.push(n); } // bounded: each atom joins the list once
   });
+  // (a bond's kind goes with it: cyclooctatetraene turned by one atom puts its double bonds where its single ones are)
+  const kinds = bondKinds(mol).nb, kind = (i: number, j: number) => kinds[i].find((n) => n.to === j)?.kind;
   const perm: number[] = atoms.map(() => -1), used = new Set<number>(), perms: number[][] = [];
   let steps = 0, over = false;
   const place = (k: number): void => {
@@ -192,7 +215,7 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
     if (k === order.length) { perms.push([...perm]); if (perms.length > 4000) over = true; return; }
     const i = order[k], done = nb[i].filter((n) => perm[n] >= 0);
     for (const j of done.length ? nb[perm[done[0]]] : order) {
-      if (used.has(j) || cls[j] !== cls[i] || !done.every((n) => nb[j].includes(perm[n]))) continue;
+      if (used.has(j) || cls[j] !== cls[i] || !done.every((n) => nb[j].includes(perm[n]) && kind(j, perm[n]) === kind(i, n))) continue;
       if (++steps > 200000) { over = true; return; }
       perm[i] = j; used.add(j);
       place(k + 1);
@@ -223,10 +246,7 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
     if (p !== undefined && q !== undefined) allenes.push([p, ends[0], ends[1], q]);
   });
   // (a biaryl drawn as one hand of its axis is held like an allene: its mirror image is the other atropisomer, no conformer of it)
-  for (const [i, j] of mol.axes ?? []) {
-    const p = nb[i]?.find((n) => n !== j), q = nb[j]?.find((n) => n !== i);
-    if (p !== undefined && q !== undefined) allenes.push([p, i, j, q]);
-  }
+  allenes.push(...axisEnds(mol));
   const side = ([p, i, j, q]: number[]) => { const u = sub(at(j), at(i)), v = sub(at(p), at(i)), w = sub(at(q), at(j)); return dot(u, u) * dot(v, w) - dot(u, w) * dot(v, u); };
   const turn = ([p, i, j, q]: number[]) => det3([sub(at(p), at(i)), sub(at(j), at(i)), sub(at(q), at(j))]);
   const ops: SymmetryOp[] = [];
@@ -320,7 +340,8 @@ export function everyForm<C extends Conformer>(cs: C[]): C[] {
  * found (energy within 0.1 kcal/mol and heavy atoms within 0.3 Å of it or of one of its equivalent
  * forms) are left out, a mirror image of one or the same with equivalent atoms swapped is one more
  * of its forms (counted once in its degeneracy), the rest are kept within `window` kcal/mol of the
- * lowest, and the shares worked out again.
+ * lowest, and the shares worked out again. A shape with the other hand of a drawn chiral axis (`axes`) is
+ * the other atropisomer, no conformer of the molecule drawn, and is left out.
  */
 export function mergeConformers(atoms: Graph['atoms'], found: Conformer[], extra: { xyz: number[]; energy: number }[], window = 8, bonds?: Graph['bonds'], axes?: Graph['axes']): Conformer[] {
   const heavy = atoms.map((x, i) => (x.z === 1 ? -1 : i)).filter((i) => i >= 0);
@@ -328,7 +349,7 @@ export function mergeConformers(atoms: Graph['atoms'], found: Conformer[], extra
   const all: Conformer[] = finiteEnergies(found.map((c) => ({ ...c, population: undefined })));
   let ops: SymmetryOp[] | undefined;
   for (const r of extra) {
-    if (!Number.isFinite(r.energy)) continue;
+    if (!Number.isFinite(r.energy) || (found[0] && !sameAxes({ atoms, bonds, axes }, found[0].xyz, r.xyz))) continue;
     const close = all.filter((k) => k.energy !== null && Math.abs(k.energy - r.energy) < 0.1);
     if (close.some((k) => [k.xyz, ...(k.forms ?? [])].some((f) => fittedRmsd(f, r.xyz, heavy) < SAME))) continue;
     const twin = close.find((k) => equivalentForm({ atoms, bonds }, k.xyz, r.xyz));

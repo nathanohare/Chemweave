@@ -10,3 +10,9 @@ Fixed: Canvas: Check Figure for Journal and other floating panes open below the 
 Fixed: d-Orbital Splitting: the quick card shows whether High or Low spin is on.
 Fixed: Canvas: a diagram's quick card and a Smart Scheme's list open clear of the Style panel and other floating toolboxes when there is room.
 Fixed: Crystal Structure: the Drawing settings fit their column, with the list arrow and the units showing.
+Fixed: Newman projections: a ring such as cyclooctatetraene no longer gets forms with its single and double bonds exchanged, so its conformers' shares are right.
+Fixed: Newman projections: a biaryl drawn as one atropisomer with a wedge lists only that atropisomer's conformers, also down its axis.
+Fixed: Animate Reaction: an esterification drawn without the water breaks the acid's C–OH bond, and the alcohol keeps its oxygen.
+Fixed: Icon List: a formula, abbreviation or isotope in brackets, such as [THF], [CO2] or [18F], stays in the text.
+Fixed: Slides: a cropped equation shows only the part left by the crop, at its own size.
+Fixed: R-Group Table: a pasted table whose first compound is numbered S keeps that compound.

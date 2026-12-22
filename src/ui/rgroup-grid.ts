@@ -33,13 +33,14 @@ const RESULT_WORD = /^(?:isolated)?(?:yield|conversion|conv|ee|er|de|dr|m\.?p|mw
  * or the label is a numbered place (R1), or a further column is named (Yield). A line with a compound's
  * number is never the header.
  */
-function isHeader(line: readonly string[], labels: readonly string[], col0: number): boolean {
+export function isHeader(line: readonly string[], labels: readonly string[], col0: number): boolean {
   const cells = line.map(plain), want = labels.map(plain);
   const no = col0 === 0 ? cells[0] : '';
   if (cells.length === want.length && (cells.length > 1 || PLACE.test(want[0])) && cells.every((c, k) => c === want[k])) return true;
   const landing = want.map((l, k) => [cells[k + 1 - col0], l] as const).filter(([c]) => c);
   const match = landing.filter(([c, l]) => c === l);
-  if (no && NO_WORD.test(no)) return match.length > 0;
+  // (a lone s is a compound numbered S)
+  if (no && no !== 's' && NO_WORD.test(no)) return match.length > 0;
   if (NUMBERED.test(no) || !match.length || match.length < landing.length) return false;
   return match.length > 1 || PLACE.test(match[0][1]) || cells.slice(labels.length + 1 - col0).some((c) => RESULT_WORD.test(c));
 }

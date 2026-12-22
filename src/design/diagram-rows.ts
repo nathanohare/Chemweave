@@ -13,7 +13,7 @@ import { chemRuns } from '../text/chemtext';
 import { labelFromParts, labelParts, type LabelPart } from './energy';
 import type { Contents } from '../model';
 import { DIAGRAM_BY_ID, diagramStructureLines, laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
-import { ICON_PREFIX, iconInfo, iconsLoaded } from './icons';
+import { ICON_PREFIX, iconInfo, iconsLoaded, leadingIcon } from './icons';
 import { parseTaskLine } from './timescale';
 import { minOf } from '../io/min-max';
 
@@ -48,8 +48,11 @@ export function usesHierarchy(layout: string): boolean {
 }
 
 const TERMINAL_RE = /^(start|begin|end|finish|stop|done)$/i;
-// (the same names as diagrams.ts reads: [Pd] and [PdCl2] are words)
-const ICON_ROW_RE = /^((?:[•\-*–·▪◦]\s+)?)\[(?![A-Z].?\]|[^\]]*[a-z][A-Z])([A-Za-z0-9-]+)\]\s*/;
+/** The icon tag in front of a row's words, after a bullet if there is one: the bullet, the icon's name, and where the words start. */
+function rowTag(label: string): { lead: string; name: string; end: number } | null {
+  const lead = /^(?:[•\-*–·▪◦]\s+)?/.exec(label)![0], tag = leadingIcon(label.slice(lead.length));
+  return tag && { lead, name: tag.name, end: lead.length + tag.length };
+}
 
 const plain = (ps: { text: string }[]) => ps.map((p) => p.text).join('');
 
@@ -189,9 +192,9 @@ export function fromRows(rows: DiagramRow[], layout?: string): { text: string; r
  */
 export function withoutIcons(rows: DiagramRow[]): DiagramRow[] {
   return rows.map((row) => {
-    const m = ICON_ROW_RE.exec(row.label);
+    const m = rowTag(row.label);
     if (!m) return row;
-    const from = m[1].length, to = m[0].length;
+    const from = m.lead.length, to = m.end;
     const label = row.label.slice(0, from) + row.label.slice(to);
     const rich = row.rich ? [...sliceParts(row.rich, 0, from), ...sliceParts(row.rich, to, plain(row.rich).length)] : undefined;
     return { level: row.level, label, ...(rich?.length ? { rich } : {}) };
@@ -208,14 +211,14 @@ function cleanIconTag(icon: string | null | undefined): string | null {
 
 /** Split an `icon-list` row into its explicit `[icon]` tag (if any) and clean words + rich formatting. */
 export function rowIcon(row: DiagramRow): { icon: string | null; words: string; wordsRich?: LabelPart[] } {
-  const m = ICON_ROW_RE.exec(row.label);
+  const m = rowTag(row.label);
   if (!m) {
     const wordsRich = extractWordsRich(row, 0, row.label.length);
     return { icon: null, words: row.label, ...(wordsRich ? { wordsRich } : {}) };
   }
-  const bulletLead = m[1];
-  const icon = m[2].toLowerCase();
-  const restStart = m[0].length;
+  const bulletLead = m.lead;
+  const icon = m.name;
+  const restStart = m.end;
   const words = bulletLead + row.label.slice(restStart);
   if (!bulletLead) {
     const wordsRich = extractWordsRich(row, restStart, row.label.length);
@@ -354,7 +357,7 @@ function readsBeside(layout: string, level: number): 'icon' | 'lane' | 'kind' | 
   return layout === 'dated-timeline' ? 'date' : layout === 'icon-list' ? 'icon' : layout === 'swimlane' ? 'lane' : layout === 'flowchart' ? 'kind' : '';
 }
 
-const typedTag = (words: string): string | null => ICON_ROW_RE.exec(words)?.[2].toLowerCase() ?? null;
+const typedTag = (words: string): string | null => rowTag(words)?.name ?? null;
 
 /** A row's pieces as its label reads. */
 export function readRow(row: DiagramRow, layout: string): RowParts {
