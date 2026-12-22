@@ -5,3 +5,4 @@ Fixed: Charts: data labels show each number in its cell's number format unless t
 Fixed: Charts: doughnut charts open and save as doughnuts in Excel, Word and PowerPoint files, with every ring; Doughnut and Doughnut Hole Size in a pie chart's panel make and size one.
 Fixed: Charts: formulas in category labels, series names and the legend are drawn with their subscripts and superscripts, as the cells show them, in SVG, PDF and PNG pictures too.
 Fixed: Spreadsheet: a chart copied as a picture pastes on a canvas, slide or document at the size it has on its sheet.
+Fixed: Spreadsheet: data labels that an Excel file sets for all series of a chart together show on opening.

@@ -10,7 +10,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Caption, type TableData } from '../src/model';
 import { Deck, defaultMaster, STANDARD, WIDE, type LayoutDef, type Master } from '../src/deck/deck';
 import { buildSteps, expandParas, followParas, readTiming, newAnim, partName, partOf, slideParts, wholeOfParas, type Anim } from '../src/deck/animation';
-import { captionParas } from '../src/deck/playback';
+import { captionGroups, captionParas } from '../src/deck/playback';
 import { AnimationUI } from '../src/ui/animation-ui';
 import { writePptx, type PptxOptions, type DeckData } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
@@ -122,6 +122,28 @@ describe('PowerPoint animations ▸ one paragraph', () => {
     expect(got.length).toBeGreaterThan(0);
     expect(got.length).toBeLessThan(50_000);
     expect(asked).toBe(1);
+  });
+
+  it('keeps to the same limit when the paragraphs have many line breaks', async () => {
+    const one = [{ at: Array.from({ length: 1000 }, (_, k) => k), text: true }, { at: [1000], text: true }];
+    const all = Array.from({ length: 1001 }, () => 'x');
+    for (const ends of [[0], [0, 1]]) {
+      const xml = `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">${timing('5', Array.from({ length: 300 }, () => ends.map((st) => ({ st, node: 'click' as const }))))}</p:sld>`;
+      const said: string[] = [];
+      const got = readTiming(new DOMParser().parseFromString(xml, 'application/xml').documentElement, () => ({ kind: 'caption', id: 1 }), (s) => said.push(s), () => one);
+      expect(got.length).toBeGreaterThan(0);
+      expect(expandParas(got, () => all).length).toBeLessThan(25_000);
+      expect(said.join()).toMatch(/move the whole text box/);
+    }
+  });
+
+  it('plays the lines of one paragraph together, in the order given or in reverse', () => {
+    const doc = textDoc('One\nmore\nTwo', { paras: [{}, { soft: true }, {}] });
+    const id = [...doc.captions.keys()][0];
+    const clicks = (lastFirst?: boolean) => buildSteps(expandParas([{ ...newAnim({ kind: 'caption', id }, 'fade'), byPara: true, ...(lastFirst ? { lastFirst } : {}) }],
+      (i) => captionParas(doc, i), undefined, (i) => captionGroups(doc, i))).map((s) => s.items.map((i) => i.anim.target.para));
+    expect(clicks()).toEqual([[0, 1], [2]]);
+    expect(clicks(true)).toEqual([[2], [0, 1]]);
   });
 
   it('counts a paragraph with a line break as one, all its lines moving together', async () => {

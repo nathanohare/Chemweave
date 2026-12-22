@@ -482,7 +482,7 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
   // others keep ours)
   const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
   // (a series' name, a cell or typed text: as Excel's file has it, where Excel changed what it was given)
-  const nameKey = (s: Series) => (nameIsRef(s) ? `ref:${s.name!.replace(/^=/, '').replace(/['$]/g, '').toUpperCase()}` : `text:${s.name ?? ''}`);
+  const nameKey = (s: Series) => (nameIsRef(s) ? `ref:${s.name!.replace(/^=/, '').replace(/('(?:[^']|'')*'!)|\$/g, (_m, sheet?: string) => (sheet ? `${sheet.slice(1, -2).replace(/''/g, "'")}!` : '')).toUpperCase()}` : `text:${s.name ?? ''}`);
   out.series = out.series.map((was, i) => {
     const theirs = excel.series[i], gave = given?.series[i];
     let sr = was;

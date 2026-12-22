@@ -518,3 +518,13 @@ describe('L9-15 ▸ a chart copied as a picture', () => {
     expect(placedSize({ w: 400, h: 200 }, { w: 1000, h: 1000 })).toEqual({ w: 300, h: 150 });
   });
 });
+
+it('data labels set for a whole chart group in the file show on a series with none of its own', () => {
+  const c = charted([['Acid', 'Yield'], ['A', '10'], ['B', '30']], 'pie', labeled);
+  expect(reread(c).chart.series[0].labels).toBe(true);
+  const moved = reread(c, (x) => {
+    const own = /<c:dLbls>.*?<\/c:dLbls>/s.exec(x)![0];
+    return x.replace(own, '').replace('</c:ser>', `</c:ser>${own}`);
+  });
+  expect(moved.chart.series[0].labels).toBe(true);
+});

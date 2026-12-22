@@ -335,9 +335,10 @@ export function reversePath(path: string): string {
 /**
  * The animations with each one that plays text a paragraph at a time made into one for each
  * paragraph that has text (`paras` gives the paragraphs' text for a text box), each starting
- * as the first does: on its own click, with the one before, or after it.
+ * as the first does: on its own click, with the one before, or after it. `groups` gives a text box's
+ * paragraphs as the lines each has (more than one where it has line breaks): those play together.
  */
-export function expandParas(anims: Anim[], paras: (captionId: number) => string[] | null, lineOf?: (captionId: number, para: number) => number): Anim[] {
+export function expandParas(anims: Anim[], paras: (captionId: number) => string[] | null, lineOf?: (captionId: number, para: number) => number, groups?: (captionId: number) => number[][] | null): Anim[] {
   if (!anims.some((a) => a.byPara || a.target.para !== undefined)) return anims;
   // (`lineOf` gives the place a paragraph has in the file being written, where lines of one paragraph
   // that follow a line break are one paragraph, PowerPoint's a:p: two paragraphs of one place play as one)
@@ -369,6 +370,12 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
     if (!texts) return [a];
     const full = [...new Set(texts.map((t, k) => (t.trim() ? at(a.target.id, k) : -1)).filter((k) => k >= 0))];
     if (!full.length) return [a];
+    const together = groups?.(a.target.id);
+    if (together?.some((g) => g.length > 1)) {
+      const seen = new Set(full), each = together.map((g) => g.filter((k) => seen.has(k))).filter((g) => g.length);
+      if (a.lastFirst) each.reverse();
+      return each.flatMap((g, j) => g.map((k, l) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}), ...(l ? { start: 'with' as const } : {}) })));
+    }
     if (a.lastFirst) full.reverse();
     return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
   });
@@ -1014,6 +1021,8 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
   const seqs = Array.from(timing.getElementsByTagNameNS(P, 'cTn')).filter((c) => c.getAttribute('nodeType') === 'mainSeq' || c.getAttribute('nodeType') === 'interactiveSeq');
   if (!seqs.length) return [];
   const out: Anim[] = [];
+  // (what the show will move, line by line: a small damaged file can give thousands of effects a paragraph of a thousand lines)
+  const room = { left: MAX_PARA_ANIMS };
   const delayOf = (cTn: Element | null) => {
     const v = kid(cTn, 'stCondLst', 'cond')?.getAttribute('delay');
     return v && v !== 'indefinite' ? Number(v) / 1000 : 0;
@@ -1108,7 +1117,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
         }
       }
     }
-    if (ofPara.size) pushAll(out, foldParas(out.splice(start), ofPara, linesIn));
+    if (ofPara.size) pushAll(out, foldParas(out.splice(start), ofPara, linesIn, room, warn));
   }
   return out;
 }
@@ -1117,9 +1126,10 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
  * The animations of one sequence with those of single paragraphs (`ofPara`) put together: a run of
  * them that takes in every paragraph of the text box once, all alike and starting as expandParas
  * would start them, is one animation by paragraph. Any other run stays an animation for each
- * paragraph, on the lines the paragraph has here.
+ * paragraph, on the lines the paragraph has here. `room`: how many lines may still be moved one by
+ * one; past it a run moves the whole text box.
  */
-function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf?: LinesOf): Anim[] {
+function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf: LinesOf, room: { left: number }, warn: (s: string) => void): Anim[] {
   const alike = (a: Anim) => JSON.stringify([a.target.id, { ...a, target: 0, start: 0, delay: 0 }]);
   const out: Anim[] = [];
   for (let i = 0; i < anims.length;) {
@@ -1130,12 +1140,19 @@ function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf
     const run = [first], seen = new Set([first.target.para!]), key = alike(first);
     for (let a = anims[i + 1]; a && ofPara.has(a) && !seen.has(a.target.para!) && alike(a) === key; a = anims[i + run.length]) { run.push(a); seen.add(a.target.para!); }
     i += run.length;
-    const lines = linesOf?.(first.target.id) ?? null;
+    const lines = linesOf(first.target.id);
     const all = !lines || (lines.every((l, p) => seen.has(p) === l.text));
     const { para: _p, ...target } = first.target;
     void _p;
     // (a text box not built by paragraph, all its paragraphs at once: the text box as one object)
     if (all && !info.built && run.every((a, k) => !k || (a.start === 'with' && a.delay === first.delay))) { out.push({ ...first, target }); continue; }
+    const moves = run.reduce((n, a) => n + (lines?.[a.target.para!]?.at.length ?? 1), 0);
+    if (moves > room.left) {
+      warn('Animations of only some paragraphs of a text box now move the whole text box.');
+      out.push({ ...first, target });
+      continue;
+    }
+    room.left -= moves;
     // (listed first to last, or last to first: PowerPoint's Reverse Order. A paragraph with line breaks comes in whole, so
     // in reverse, where its lines would each come in before the one above, it stays one for each paragraph)
     const up = run.every((a, k) => !k || a.target.para! > run[k - 1].target.para!);

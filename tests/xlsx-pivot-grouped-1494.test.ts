@@ -7,7 +7,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
-import { reportOf, writePivot, removePivot } from '../src/sheet/pivot-sheet';
+import { reportOf, sourceRange, writePivot, removePivot } from '../src/sheet/pivot-sheet';
+import { newTable } from '../src/sheet/table-styles';
 import { filePivot, sourceOf } from '../src/sheet/pivot';
 import { SheetPivots } from '../src/ui/sheet-pivot-ui';
 import { pictureNoteOf } from '../src/workspace';
@@ -339,6 +340,29 @@ describe('reviews of the kept PivotTables', () => {
     const back = again.book.sheets.find((s) => s.name === 'Report')!.pivots[0];
     expect(back.source).toContain('Data (deleted)');
     expect((await save(again.book)).p[C1]).toContain('Data (deleted)');
+  });
+
+  it('nor when its records were a table of that sheet and a new table has its name', async () => {
+    const { book } = await readXlsx(await excelFile([tableXml()], cacheXml('<worksheetSource name="Table1"/>')));
+    const table = () => ({ ...newTable({ r1: 0, c1: 0, r2: 3, c2: 1 }, []), name: 'Table1' });
+    const data = book.sheets[0];
+    book.edit('t', () => data.setTables([table()]));
+    book.edit('delete', () => { book.removeSheet(data); });
+    book.edit('t', () => { const s = book.addSheet('Other'); ['Date', 'Yield'].forEach((input, c) => s.setCell(0, c, { input })); s.setTables([table()]); });
+    const report = book.sheets.find((s) => s.name === 'Report')!;
+    expect(typeof sourceRange(book, report.pivots[0].source, report)).toBe('string');
+    const named = dom((await save(book)).p[C1]).querySelector('worksheetSource')!.getAttribute('name');
+    expect(named).toBe('Table1_deleted');
+    book.undo(); book.undo();
+    expect(report.pivots[0].source).toBe('Table1');
+  });
+
+  it('a row put in and another taken out: its cells are saved, with a word', async () => {
+    const { book } = await readXlsx(await excelFile());
+    book.edit('t', () => { book.sheets[1].insertRows(4, 1); book.sheets[1].deleteRows(3, 1); });
+    const { p, notes } = await save(book);
+    expect(p[T1]).toBeUndefined();
+    expect(notes.join()).toMatch(/PivotTable1.*inserted in or deleted from/);
   });
 
   it('a source made shorter in Excel after a save here stays short', async () => {

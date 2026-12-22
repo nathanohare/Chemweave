@@ -227,6 +227,16 @@ describe('1506 ▸ a series renamed in Excel', () => {
       expect([s.name, s.nameText]).toEqual([was.name, was.nameText]);
     }
   });
+  it('to a cell of a sheet whose name differs only by a dollar sign', async () => {
+    const wb = new Workbook(['Sheet1', 'Runs', 'Run$s']);
+    wb.edit('t', () => { [['x', 'A'], ['1', '2'], ['2', '4']].forEach((r, i) => r.forEach((v, j) => wb.sheets[0].setInput(i, j, v))); for (const s of wb.sheets.slice(1)) s.setInput(0, 0, 'Name'); });
+    const c = chartFromRange(wb.sheets[0], { r1: 0, c1: 0, r2: 2, c2: 1 }, 'column');
+    wb.edit('t', () => wb.sheets[0].setCharts([{ ...c, series: c.series.map((s) => ({ ...s, name: '=Runs!$A$1' })) }]));
+    const f = await saved(wb);
+    edit(f, 'xl/charts/chart1.xml', (t) => t.replace(/<c:f>'?Runs'?!\$A\$1<\/c:f>/, "<c:f>'Run$$s'!$$A$$1</c:f>"));
+    expect((await reopen(f)).book.sheets[0].charts[0].series[0].name).toContain('Run$s');
+  });
+
   it('is renamed in a histogram and in a chart Excel shows as bars', async () => {
     const f = await saved(book({ name: 'Old' }, 'histogram'));
     const part = Object.keys(f).find((k) => /charts\/chartEx1\.xml$/.test(k))!;

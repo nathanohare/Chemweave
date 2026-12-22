@@ -2303,7 +2303,9 @@ export class Sheet {
         const i = axis === 'row' ? p.at.row : p.at.col;
         const n = corner(i);
         const last = p.last ? moveRange(p.last) ?? undefined : undefined;
-        return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last };
+        const size = (r: Range | undefined) => (r ? [r.r2 - r.r1, r.c2 - r.c1].join() : '');
+        const cut = p.file && size(last) !== size(p.last) ? { cut: true } : {};
+        return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last, ...cut };
       });
       if (ps.some((p, i) => p !== this.pivots[i])) this.setPivots(ps);
     }
@@ -3189,6 +3191,11 @@ export class Workbook {
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
     if (gone.size && this.queries.some((q) => q.table && gone.has(q.table.toLowerCase()))) {
       this.setQueries(this.queries.map((q) => (q.table && gone.has(q.table.toLowerCase()) ? { ...q, table: null } : q)));
+    }
+    // a PivotTable of one of its tables has no records any more, nor when a new table is given that name
+    if (gone.size) for (const o of this.sheets) {
+      const ps = o.pivots.map((p) => (gone.has(p.source.trim().replace(/^=/, '').trim().toLowerCase()) ? { ...p, source: '#REF!' } : p));
+      if (ps.some((p, i) => p !== o.pivots[i])) o.setPivots(ps);
     }
     return true;
   }

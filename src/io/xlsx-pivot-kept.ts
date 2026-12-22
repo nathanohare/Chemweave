@@ -108,6 +108,7 @@ const reportSize = (pt: PivotTable, L: Range): NonNullable<KeptPivot['size']> =>
 export function reportCut(pt: PivotTable, file: KeptPivot): boolean {
   const L = pt.last, was = file.size;
   if (!was) return false;
+  if (pt.cut) return true;
   // (every row or column of it deleted: no report is left)
   if (!L) return true;
   const now = reportSize(pt, L);
@@ -210,6 +211,15 @@ function goneSheet(wb: Workbook, was: string): string {
   return nth(n);
 }
 
+/** The same for a table or defined name that is gone (255 characters at most). */
+function goneName(wb: Workbook, was: string): string {
+  const has = new Set([...wb.names.map((n) => n.name), ...wb.sheets.flatMap((s) => s.tables.map((t) => t.name))].map((n) => n.toLowerCase()));
+  const nth = (n: number) => `${was.slice(0, 240)}_deleted${n === 1 ? '' : n}`;
+  let n = 1;
+  while (n <= has.size && has.has(nth(n).toLowerCase())) n++;
+  return nth(n);
+}
+
 /** Say where the records are now, when cells, a sheet or a table were moved or renamed here since. */
 function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, ws: Element | null): void {
   if (!ws || pt.source === file.source || ws.getAttributeNS(RNS, 'id')) return;
@@ -220,6 +230,7 @@ function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, w
     // cells there now, would be taken for them
     const was = ws.getAttribute('sheet');
     if (ws.getAttribute('ref') && was) ws.setAttribute('sheet', goneSheet(wb, was));
+    else if (ws.getAttribute('name') && nameTarget(file.source.trim().replace(/^=/, '')) === null) ws.setAttribute('name', goneName(wb, ws.getAttribute('name')!));
     return;
   }
   if (nameTarget(text)) {

@@ -331,11 +331,23 @@ describe('1494 ▸ PivotTable filters on date fields', () => {
     expect(text(await saved(book), 'xl/pivotTables/pivotTable1.xml').match(/<item h="1"/g)).toHaveLength(2);
   });
 
+  it('a time of day left out stays so when its cell has it to 15 figures, as Excel saves it', async () => {
+    const f = await pivotFile({ rows: ['Date'], hidden: {} });
+    edit(f, 'xl/pivotTables/pivotTable1.xml', (t) => t.replace('<item x="2"/>', '<item h="1" x="2"/>'));
+    // (01:00: a third of the times of day don't end within 15 figures)
+    edit(f, 'xl/pivotCache/pivotCacheDefinition1.xml', (t) => t.replace('2024-01-07T10:20:00', '2024-01-07T01:00:00'));
+    let n = 0;
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/<v>45298\.\d+<\/v>/g, () => { n++; return '<v>45298.0416666667</v>'; }));
+    expect(n).toBeGreaterThan(0);
+    const { book } = await reopen(f);
+    expect(total(book)).toBe(31);
+  });
+
   it('a report filter on one date shows that date', async () => {
     const f = await pivotFile({ rows: [], filters: ['Date'], hidden: {} });
     edit(f, 'xl/pivotTables/pivotTable1.xml', (t) => t.replace(/<pageField fld="0"/, '<pageField fld="0" item="1"'));
     const { book } = await reopen(f);
-    expect(book.sheets[0].pivots[0].hidden.Date.sort()).toEqual(['45296', String(book.sheets[0].value(3, 0))]);
+    expect(book.sheets[0].pivots[0].hidden.Date.sort()).toEqual(['45296', String(Number((book.sheets[0].value(3, 0) as number).toPrecision(15)))]);
     const s = book.sheets[0];
     book.edit('refresh', () => { writePivot(s, s.pivots[0]); });
     expect([...s.values.values()].filter((v) => v === 20).length).toBeGreaterThan(1);

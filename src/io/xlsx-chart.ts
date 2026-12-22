@@ -661,7 +661,8 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
     if (bool(ser, 'smooth')) s.smooth = true;
   } else if (fillColour && kind !== 'pie') s.color = fillColour;
   else if (kind !== 'pie') s.scheme = schemeIn(sp);
-  const dl = kid(ser, 'dLbls');
+  // (labels set for the whole chart group hold for a series with none of its own, 21.2.2.49)
+  const dl = kid(ser, 'dLbls') ?? kid(ser.parentElement, 'dLbls');
   if (dl && (bool(dl, 'showVal') || bool(dl, 'showPercent'))) s.labels = true;
   else if (dl && kind === 'scatter' && bool(dl, 'showCatName')) { s.labels = true; s.labelX = true; }
   const lf = kid(dl, 'numFmt');

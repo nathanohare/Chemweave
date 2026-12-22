@@ -70,6 +70,8 @@ export interface PivotTable {
   last?: Range;
   /** Its parts in the Excel file it came from, when it can't be laid out here (see KeptPivot). */
   file?: KeptPivot;
+  /** Rows or columns were put in or taken out of its report since it was read: those parts no longer lay it out. */
+  cut?: boolean;
 }
 
 /** A pivot cache as Excel's file had it. PivotTables that share a cache in the file share this object. */
@@ -145,13 +147,16 @@ export function valueNames(values: PivotValueField[], fields: string[]): string[
   });
 }
 
-/** The label an item shows (an empty cell is "(blank)"). */
+/** The label an item shows (an empty cell is "(blank)"): a number to 15 figures, as Excel has it, so a time of day from a file's date is the one its cell holds. */
 export function itemText(v: Value): string {
   if (v === null || v === '') return '(blank)';
   if (isError(v)) return v.code;
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  return String(v);
+  return typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v) ? String(Number(v.toPrecision(15))) : String(v);
 }
+
+/** The items left out of a field, as itemText has them (a list saved before can have all of a number's figures). */
+const leftOut = (list: string[]): Set<string> => new Set(list.map((t) => (/^-?\d*\.\d{12,}$/.test(t) ? itemText(Number(t)) : t)));
 
 /** The records of a source block: field names from its header row, and the values of each record. */
 export interface PivotSource {
@@ -288,7 +293,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     if (idx(f) < 0) return `The source no longer has a field named "${f}".`;
   }
   // the records that pass every hidden list
-  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), new Set(list)] as const).filter(([i]) => i >= 0);
+  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), leftOut(list)] as const).filter(([i]) => i >= 0);
   const records = src.records.filter((r) => hidden.every(([i, set]) => !set.has(itemText(r[i] ?? null))));
   const nv = pt.values.length;
   // Σ Values sits on the columns (or rows) as the innermost field when there are two or more value fields
@@ -576,7 +581,7 @@ export function detailRecords(pt: PivotTable, src: PivotSource, rep: PivotReport
   const rl = rep.rowLines[i], cl = rep.colLines[j];
   if (!rl || !cl || rl.kind === 'header' || cl.kind === 'header') return null;
   const idx = (f: string) => src.fields.indexOf(f);
-  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), new Set(list)] as const).filter(([k]) => k >= 0);
+  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), leftOut(list)] as const).filter(([k]) => k >= 0);
   const under = (path: string[], fields: string[]) => (r: Value[]) => path.every((t, k) => itemText(r[idx(fields[k])] ?? null) === t);
   const rows = src.records.filter((r) => hidden.every(([k, set]) => !set.has(itemText(r[k] ?? null)))).filter(under(rl.path, pt.rows)).filter(under(cl.path, pt.cols));
   return [src.fields, ...rows];
