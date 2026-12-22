@@ -222,12 +222,20 @@ class Run {
       [1, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const c = (o.rows as any[][]).flat().find((k) => k?.text === ''); if (c) c.color = v; }); return `sets an empty cell ${v}`; }],
       [1.5, () => { if (!there) return; const k = `${dir(id)}/procedure.txt`, t = p.files.get(k), v = this.word(); p.files.set(k, enc(t && r() < 0.7 ? `${dec(t)}\nThen ${v}` : `First ${v}`)); return `writes a procedure ${v}`; }],
       [0.5, () => { const k = path(this.pick(SCHEMES), 'scheme.json'), x = k?.split('/')[3].split('_')[0]; if (!k || !x) return; const e = `trash/t${++this.count}`; for (const one of [x, ...(read(p.files, x, 'scheme.json').children ?? []) as string[]]) { const from = dir(one); if (from) for (const [q, b] of [...p.files]) if (q.startsWith(`${from}/`)) { p.files.delete(q); p.files.set(`${e}/${from.split('/')[3]}${q.slice(from.length)}`, b); } } p.files.set(`${e}/entry.json`, enc('{}')); for (const q of [...p.files.keys()]) if (/^sections\/[^/]+\/section\.json$/.test(q) && JSON.parse(dec(p.files.get(q))).compound_order?.includes(x)) p.json(q, (o) => { o.compound_order = o.compound_order.filter((z: string) => z !== x); }); return `deletes the scheme ${x}`; }],
+      // typed again where something of someone else waits beside it
+      [p.open.length ? 5 : 0, () => {
+        const about = [...this.wordsOfConflict(p, this.pick(p.open))], at = [...p.files].flatMap(([k, b]) => (k.startsWith('sections/') || k === 'references.json' || k === FLAGS || k === 'project.json') && isText(k) ? about.filter((w) => dec(b).includes(w)).map((w) => [k, w]) : []);
+        if (!at.length) return;
+        const [k, w] = this.pick(at), v = this.word(), own = this.under.get(w);
+        if (own) this.under.set(v, own);
+        p.files.set(k, enc(dec(p.files.get(k)).replace(w, v))); return `types ${v} for ${w}, where something waits`;
+      }],
       [0.5, () => { const v = this.word(); p.files.set('front/cover_text.txt', r() < 0.5 ? new Uint8Array([0xff, 0xfe, 0x00, Math.floor(r() * 256)]) : enc(`cover ${v}`)); return `the cover ${v}`; }],
     ];
     // (every fourth run is mostly about comments, the ID table, empty rows, procedures and schemes: they meet too seldom otherwise)
-    if (this.seed % 4 === 0) for (const x of acts) if (!/ON\]|id_table|empty|procedure\.txt|SCHEMES|flags|FLAGS/.test(x[1].toString())) x[0] *= 0.15;
+    if (this.seed % 4 === 0) for (const x of acts) if (!/ON\]|id_table|empty|procedure\.txt|SCHEMES|flags|FLAGS/.test(x[1].toString()) && !/p\.open/.test(x[1].toString())) x[0] *= 0.15;
     // (and the next one about one table, or about references)
-    if (this.seed % 4 === 1) { const on = this.seed % 8 === 1 ? /\btab\b/ : /references\.json/; for (const x of acts) if (!on.test(x[1].toString())) x[0] *= 0.1; }
+    if (this.seed % 4 === 1) { const on = this.seed % 8 === 1 ? /\btab\b|p\.open/ : /references\.json|p\.open/; for (const x of acts) if (!on.test(x[1].toString())) x[0] *= 0.1; }
     let at = r() * acts.reduce((n, [w]) => n + w, 0);
     const chosen = acts.find(([w]) => (at -= w) < 0) ?? acts[0];
     this.save(p, chosen[1]);
@@ -290,9 +298,10 @@ class Run {
       }
     }
     const refs = JSON.parse(dec(f.get('references.json')) || '[]') as any[];
-    // (twice only when the one who added the second had the first)
+    // (twice only when the one who added the second had the first, or took it out and that waits for an answer)
     const knew = (x: any, z: any): boolean => !!this.refs.get(x.id)?.has(z.id);
-    expect(refs.filter((x, i) => refs.some((z, j) => j < i && z.doi === x.doi && !knew(x, z) && !knew(z, x))), `${name}: a reference is there once`).toEqual([]);
+    const waits = (x: any): boolean => open.some((c) => c.id.endsWith(`|:references.json#/${x.id}`));
+    expect(refs.filter((x, i) => refs.some((z, j) => j < i && z.doi === x.doi && !knew(x, z) && !knew(z, x) && !waits(x) && !waits(z))), `${name}: a reference is there once`).toEqual([]);
     // an answer nobody can see is as good as lost
     if (has(C)) { const t = JSON.parse(dec(f.get(FLAGS))).threads[ON]; if (t?.replies.length) expect(!!t.resolved || !!read(f, C).flags?.yield, `${name}: answers go with a comment`).toBe(true); }
     // each compound is in one list, of the section it is in
@@ -320,7 +329,7 @@ class Run {
       for (const p of this.people) sameItems(viewOf(h.state, p.who), viewOf(all[0].state, p.who));
     }
     // nobody who has something before them deleted it
-    this.people.forEach((p, i) => { for (const c of all[0].state.conflicts) if (c.state === 'open' && c.kind === 'deleted' && c.who === p.who) for (const id of [C, C2]) if (c.ids?.includes(id) && c.changes?.length !== 0) expect([...before[i].keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`)), `${p.who} has ${id}, and does not delete it`).toBe(false); });
+    this.people.forEach((p, i) => { for (const c of all[0].state.conflicts) if (c.state === 'open' && c.kind === 'deleted' && c.who === p.who) for (const id of [C, C2]) if (c.ids?.includes(id)) expect([...before[i].keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`)), `${p.who} has ${id}, and does not delete it`).toBe(false); });
     // the shared project written and read again
     const p = new Person('t', small()); p.h = all[0]; p.blobs = blobs; p.files = new Map();
     const got = openHistory(reopen(p));

@@ -13,7 +13,7 @@ import { addEntry, stateAt } from '../src/si/merge/history';
 import { HISTORY_FILE, type Files } from '../src/si/merge/items';
 import { SiProject } from '../src/si/project';
 import { fixture } from './si-merge-fixture';
-import { C, dec, enc, Person, S, shared, trash } from './si-merge-helpers';
+import { C, dec, enc, Person, shared, trash } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', T = 't-1ece4eb2', TABLE = `tables/${T}.json`;
 const opened = async (files: Files): Promise<{ s: SiProject; folder: MemoryFolder }> => { const folder = new MemoryFolder(); folder.files = new Map(withoutHistory(files)); return { s: await SiProject.open(folder), folder }; };
@@ -165,7 +165,7 @@ describe('a reference two people added', () => {
       await app(a, add('r-aaaa0001', 'AAA')); await app(b, (p) => p.updateReference(ref as never));
       sync(s, both(a, b)[first]);
       const p = [a, b][who];
-      await app(p, async (x) => { await x.deleteReference(x.references.find((r) => r.doi === DOI)!.id); });
+      await app(p, async (x) => { await x.deleteReference(x.references.find((r) => r.doi === DOI)!.id as string); });
       expect(p.h.state.entries.at(-1)!.exact).toBeUndefined();
       sync(s, [p, [b, a][who]]);
       expect([s.open.length, lostIn(s.h.state)]).toEqual([i, []]);
@@ -305,7 +305,6 @@ describe('damaged and hostile files', () => {
     s.get(a).get(b);
     expect(isKept(s, 'KEEP')).toBe(true);
     expect(lostIn(s.h.state)).toEqual([]);
-    expect(S).toBe('s-972b3c47');
   });
 });
 

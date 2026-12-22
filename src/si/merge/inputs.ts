@@ -70,6 +70,8 @@ export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, v
       waits = new Set();
       const put = (x: string | null | undefined): void => { for (const plain of [false, true]) for (const y of says(x, plain)) waits!.add(y); for (const h of (x ?? '').match(/[0-9a-f]{64}/g) ?? []) waits!.add(h); };
       for (const c of conflicts) if (c.state === 'open') { put(c.other); for (const [k, e, x] of c.accept) put(x ?? (e === null ? null : s.version(k, e)?.value)); if (view.who !== null) for (const [, , x] of c.reject) put(x); }
+      // (and what others say in something they deleted, which waits for an answer)
+      if (view.who !== null) for (const g of s.groups) if (g.contested && g.entry.who === view.who) for (const v of g.touches) put(v.value);
     }
     return waits.has(t);
   };

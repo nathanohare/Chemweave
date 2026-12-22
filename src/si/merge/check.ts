@@ -74,6 +74,23 @@ function standing(s: State, key: string): Ver[] {
   return all.filter((v) => !v.undo && !out.has(v) && !over.has(v) && !v.weak);
 }
 
+/**
+ * The versions that were replaced together with others said apart from them: at most one of those
+ * was before the person who replaced them, whatever the entry says. Not the ones a decision
+ * named or the project was put back over, nor what the new one says too, nor what someone else
+ * replaced as well.
+ */
+function* notBefore(all: readonly Ver[]): Generator<Ver> {
+  const back = takenBack(all), count = new Map<Ver, number>();
+  for (const v of all) if (!v.undo && !back.has(v)) for (const o of v.over) count.set(o, (count.get(o) ?? 0) + 1);
+  for (const v of all) {
+    const e = v.entry;
+    if (!e || v.undo || back.has(v) || e.restored !== undefined || new Set(v.over.map((o) => o.value)).size < 2) continue;
+    const named = new Set((e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).filter(([k]) => k === v.key).map(([, id]) => id));
+    for (const o of v.over) if (o.value !== null && o.value !== v.value && !o.weak && count.get(o) === 1 && !named.has(o.entry?.id ?? '')) yield o;
+  }
+}
+
 /** What was entered that is nowhere any more, as `<register> <entry>` (empty: nothing). `who`: also what they entered that they do not have before them. */
 export function lostIn(s: State, who: string | null = null): string[] {
   const all = new Said(s.items), own = who === null ? null : new Said(s.view(who).items), waits = new Set<string>(), waiting = new Set<Ver>(), lost: string[] = [];
@@ -130,8 +147,8 @@ export function lostIn(s: State, who: string | null = null): string[] {
     // (a Trash entry's own note is there as long as something is in it)
     if (/^:trash\/[^/]+\/entry\.json$/.test(reg.file)) continue;
     if (!CHECKED.has(reg.type) || (reg.type === 'value' && kindAt(key) === 'quiet')) continue;
-    const left = standing(s, key);
-    for (const v of left) {
+    const left = standing(s, key), unseen = new Set(notBefore(l));
+    for (const v of [...left, ...unseen]) {
       if (v.value === null || v.value === '-' || v.value === 'text' || v.value === 'json' || HOLDERS.includes(v.value) || v.value.startsWith('=') || copies.has(v)) continue;
       // (a reference that is one with another is there under that one's name)
       const file = reg.type === 'node' ? ':project.json' : reg.type === 'file' || reg.type === 'para' || reg.file === REFS ? reg.file : reg.item;
@@ -140,8 +157,11 @@ export function lostIn(s: State, who: string | null = null): string[] {
       const there = (x: Said, w = v): boolean => x.items.get(file)?.value === w.value || waiting.has(w) || ((reg.type !== 'value' || reg.file === REFS || x.items.has(reg.item)) && places.some((p) => says(w).every((t) => isIn(t, x.in(p)))));
       // (in the Trash it is there, but someone who had it must have put it there)
       const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner)), mine = !own || v.entry?.who !== who || there(own) || (here && says(v).every((t) => isIn(t, beside) || places.some((p) => isIn(t, own.in(p))))) || left.some((x) => x !== v && x.value !== null && x.entry?.who === who && there(own, x));
+      // (of several versions replaced at once, one was before whoever did it: that one may be gone)
+      if (unseen.has(v)) { if (here || isDeleted(v, false)) unseen.delete(v); continue; }
       if ((!here && !isDeleted(v, false)) || (!mine && !isDeleted(v, true))) lost.push(`${key} ${v.entry?.id ?? ''}`.trimEnd());
     }
+    for (const v of l) { const gone = v.over.filter((o) => unseen.has(o)); if (new Set(gone.map((o) => o.value)).size > 1) lost.push(`${key} ${gone.map((o) => o.entry?.id ?? '').join('+')}`); }
   }
   const folders = new Set(s.owners());
   // (which folders a list names is said by where each of them is, not here)
