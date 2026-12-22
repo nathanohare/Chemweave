@@ -15,6 +15,8 @@ import { AGGREGATE_NAMES, chartOfColumns, newDashboard, resolveSource, type Aggr
 import { newTable } from '../src/sheet/table-styles';
 import { DashboardUi } from '../src/ui/dashboard-ui';
 import { Doc } from '../src/model';
+import { fillSeries } from '../src/sheet/data-tools';
+import { spillText, type SpillHit } from '../src/sheet/spill-guard';
 import { rig, stubBrowser, type Rig } from './review-batch12-harness';
 
 // ---------------------------------------------------------------- the rich field
@@ -409,6 +411,58 @@ describe('a structure put into a cell an array formula spilled into', () => {
     expect(s.cell(2, 0)?.structure).toBeUndefined();
     expect([0, 1, 2, 3, 4].map((i) => s.value(i, 0))).toEqual([1, 2, 3, 4, 5]);
     expect(r.flashes.join(' ')).toMatch(/A3 holds part of an array from A1/);
+  }, 60_000);
+
+  /** A sheet whose clipboard gives back what was copied. */
+  const clipRig = (): Rig => {
+    let clip: { own?: string; text?: string } = {};
+    return rig(['Sheet1'], { writeCells: async (own: string, text: string) => { clip = { own, text }; }, readCells: async () => clip } as never);
+  };
+
+  it('is refused when it comes in a block of cells: pasted, pasted with Paste Special, moved, or filled', async () => {
+    const under = (r: Rig) => r.wb.edit('under', () => { r.wb.sheet.setInput(1, 1, '=SEQUENCE(4,2)'); r.wb.sheet.setStructure(0, 2, drawing()); });
+    const block: Record<string, (r: Rig) => unknown> = {
+      Paste: (r) => r.priv.paste(null),
+      'Paste Values': (r) => r.priv.paste(null, 'values'),
+      'Paste Special': (r) => r.priv.pasteWith({ what: 'all', op: 'none', skipBlanks: false, transpose: false }),
+      'Paste Special, skipping blanks': (r) => r.priv.pasteWith({ what: 'values', op: 'none', skipBlanks: true, transpose: false }),
+      'Turned Paste Special': (r) => { r.wb.edit('beside', () => { r.wb.sheet.setInput(0, 0, ''); r.wb.sheet.setInput(0, 1, '=SEQUENCE(5)'); }); r.priv.view.selectCell(1, 0); return r.priv.pasteWith({ what: 'all', op: 'none', skipBlanks: true, transpose: true }); },
+      'Fill Right': (r) => { r.wb.edit('beside', () => r.wb.sheet.setInput(0, 1, '=SEQUENCE(5)')); r.wb.edit('off', () => { r.wb.sheet.setInput(0, 0, ''); r.wb.sheet.setStructure(2, 0, drawing()); }); r.priv.view.select({ r1: 2, c1: 0, r2: 2, c2: 1 }); return r.priv.fillRight(); },
+      // (B2 fills B2:C5, under the structure in C1)
+      'Fill Down': (r) => { under(r); r.priv.view.select({ r1: 0, c1: 2, r2: 2, c2: 2 }); return r.priv.fillDown(); },
+      'Fill by the handle': (r) => { under(r); r.priv.view.select({ r1: 0, c1: 2, r2: 0, c2: 2 }); r.priv.view.fillToEnd(); },
+    };
+    for (const cut of [false, true]) for (const [name, way] of Object.entries(block)) {
+      if (cut && name !== 'Paste') continue;
+      const r = clipRig(), s = r.wb.sheet;
+      r.wb.edit('Set up', () => { s.setInput(0, 0, '=SEQUENCE(5)'); s.setInput(0, 4, 'word'); s.setStructure(1, 4, drawing()); });
+      r.priv.view.select({ r1: 0, c1: 4, r2: 1, c2: 4 });
+      await r.priv.copy(cut);
+      r.priv.view.selectCell(2, 0);
+      const state = () => JSON.stringify([0, 1, 2, 3, 4, 5].map((i) => [s.value(i, 0), !!s.cell(i, 0)?.structure, !!s.cell(i, 4)?.structure]));
+      const was = state();
+      await way(r);
+      if (name.startsWith('Paste')) expect(state(), name).toBe(was);
+      expect([...s.spillWanted], name).toEqual([]);
+      expect(r.flashes.join(' '), name).toMatch(/holds part of an array from/);
+    }
+  }, 60_000);
+
+  it('is passed over by an AutoFill series too, which says why', () => {
+    const r = rig(['Sheet1']), s = r.wb.sheet, refused: SpillHit[] = [];
+    r.wb.edit('Set up', () => { s.setInput(2, 1, '=SEQUENCE(3,2)'); s.setStructure(0, 2, drawing()); });
+    r.wb.edit('Series', () => fillSeries(s, { r1: 0, c1: 2, r2: 4, c2: 2 }, { by: 'columns', type: 'auto', unit: 'day', step: 1, trend: false } as never, refused));
+    expect([refused.map(spillText), s.spillWanted.size]).toEqual([['C3 holds part of an array from B3: change the formula there, or put the structure in another cell.'], 0]);
+  });
+
+  it('goes in with a block that replaces the array\'s formula too', async () => {
+    const r = clipRig(), s = r.wb.sheet;
+    r.wb.edit('Set up', () => { s.setInput(0, 0, '=SEQUENCE(2)'); s.setInput(0, 4, 'word'); s.setStructure(1, 4, drawing()); });
+    r.priv.view.select({ r1: 0, c1: 4, r2: 1, c2: 4 });
+    await r.priv.copy(false);
+    r.priv.view.selectCell(0, 0);
+    await r.priv.paste(null);
+    expect([s.value(0, 0), !!s.cell(1, 0)?.structure]).toEqual(['word', true]);
   }, 60_000);
 
   it('still goes into a cell beside the array, and in place of the formula itself', async () => {

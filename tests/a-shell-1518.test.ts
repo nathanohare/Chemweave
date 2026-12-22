@@ -347,6 +347,10 @@ describe('Escape while a ribbon is left in customize mode', () => {
     d.showModal();
     expect(esc(d).defaultPrevented).toBe(false);
     expect(live.active).toBe(true);
+    // (nor with the focus fallen to the page behind the window)
+    expect(esc(document.body).defaultPrevented).toBe(false);
+    expect(live.active).toBe(true);
+    d.close();
     expect(esc(document.body).defaultPrevented).toBe(true);
     expect(live.active).toBe(false);
   });

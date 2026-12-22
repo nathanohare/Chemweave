@@ -57,6 +57,7 @@ import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
 import { cellMarks } from '../sheet/print-marks';
+import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
@@ -1678,18 +1679,23 @@ export class SheetMode {
       while (top < R.r2 && out(top)) top++;
       if (top === R.r2) return;
     }
-    this.edit('Fill Down', (sh) => sh.fill({ ...R, r1: top, r2: top }, { ...R, r1: top }));
+    const src = { ...R, r1: top, r2: top }, dst = { ...R, r1: top };
+    if (this.refusesSpill(fillOnSpill(s, src, dst))) return;
+    this.edit('Fill Down', (sh) => sh.fill(src, dst));
   }
 
   private fillRight(): void {
     const v = this.view;
     const s = v.sheet!;
-    const R = usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol);
+    const R = { ...usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol) };
     if (!this.fillable(R)) return;
     if (R.c1 === R.c2) {
       if (R.c1 === 0) return;
-      this.edit('Fill Right', (sh) => sh.fill({ ...R, c1: R.c1 - 1, c2: R.c1 - 1 }, { ...R, c1: R.c1 - 1 }));
-    } else this.edit('Fill Right', (sh) => sh.fill({ ...R, c2: R.c1 }, R));
+      R.c1--;
+    }
+    const src = { ...R, c2: R.c1 };
+    if (this.refusesSpill(fillOnSpill(s, src, R))) return;
+    this.edit('Fill Right', (sh) => sh.fill(src, R));
   }
 
   /** Alt+=: SUM of the numbers above the cell (or to its left), ready to check and press Enter. */
@@ -2093,8 +2099,14 @@ export class SheetMode {
     const cell = s.cell(r, c);
     const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
     if (!spill || spill.blocked) return false;
-    this.host.flash(`${cellName(r, c)} holds part of an array from ${cellName(spill.row, spill.col)}: change the formula there, or put the structure in another cell.`, 6000);
+    this.host.flash(spillText({ row: r, col: c, from: spill }), 6000);
     return true;
+  }
+
+  /** A structure would go into a spilled array (spill-guard): says why it doesn't. */
+  private refusesSpill(hit: SpillHit | null): boolean {
+    if (hit) this.host.flash(spillText(hit), 6000);
+    return !!hit;
   }
 
   /** Is this a cell a structure made elsewhere can't be put into (pasted, inserted or read from a name)? Says why when so. */
@@ -2987,10 +2999,16 @@ export class SheetMode {
     }
     // several cells over a merged block: as a plain paste, shown by unmerging it where all of the cells is pasted
     const area: Range = { r1: at.row, c1: at.col, r2: at.row + rowsIn - 1, c2: at.col + colsIn - 1 };
-    const puts = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes' && rowsIn * colsIn > 1;
+    const cells = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes';
+    const puts = cells && rowsIn * colsIn > 1;
     const covered = puts ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : [];
     const unmerges = o.what === 'all' || o.what === 'no-borders';
     if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
+    // (a structure is pasted by all but these, and by none that combines)
+    const drawn = cells && (!o.op || o.op === 'none') && blockHasStructure(block);
+    const put = (r: number, c: number) => (o.transpose ? block.cells[c - at.col]?.[r - at.row] : block.cells[r - at.row]?.[c - at.col]);
+    if (drawn && this.refusesSpill(structureOnSpill(s, area, (r, c) => !!put(r, c)?.structure,
+      (r, c) => inRange(area, r, c) && (!o.skipBlanks || (o.transpose ? blockHolds(block, c - at.col, r - at.row) : blockHolds(block, r - at.row, c - at.col)))))) return;
     const src = fromClip ? { sheet: this.clip!.sheet, range: this.clip!.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
@@ -3066,6 +3084,11 @@ export class SheetMode {
     if (covered.length && what === 'values') { this.host.flash(underMergeText(covered[0]), 7000); return; }
     // (one cell pasted over a filtered list goes in the records that show)
     const out = b.rows === 1 && timesR > 1 ? s.filteredOut() : () => false;
+    // (a formula typed while the clipboard was read goes in first, as for a drawing: it may spill into these very cells)
+    if (v.sheet === s) v.commitEdit();
+    if (what !== 'formats' && blockHasStructure(b) && this.refusesSpill(structureOnSpill(s, target,
+      (r, c) => !!b.cells[(r - top) % b.rows]?.[(c - left) % b.cols]?.structure && !out(r),
+      (r, c) => (inRange(target, r, c) && !out(r)) || (cut?.sheet === s && inRange(cut.range, r, c))))) return;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {

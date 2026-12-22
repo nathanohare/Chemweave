@@ -169,7 +169,8 @@ export function keyNotForPage(e: Event, parts = ''): boolean {
 
 /**
  * Whether a key belongs to a modal window over `part` (a menu, a pane's list), not to
- * `part`: one is open that doesn't hold it, or the key was pressed in another one than holds it.
+ * `part`: one is open that doesn't hold it, or the key was pressed in another one than holds it, or in
+ * none (the focus has fallen to the page) while the one on top is another.
  * A menu or pane that listens on the whole page asks this first, so Esc in a window closes that
  * window and not what is under it.
  */
@@ -178,8 +179,8 @@ export function keyForWindowOver(e: Event, part: Element, root: ParentNode = doc
   if (!open.length) return false;
   // (the innermost, for a window inside another)
   const holding = (n: EventTarget | null) => (n instanceof Node ? open.filter((d) => d.contains(n)).pop() : undefined);
-  const own = holding(part), at = holding(e.target);
-  return !own || (!!at && at !== own);
+  const own = holding(part), at = holding(e.target) ?? open[open.length - 1];
+  return at !== own;
 }
 
 /** The keys a browser reloads, prints or saves the page with. */

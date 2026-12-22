@@ -164,13 +164,14 @@ export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\
 
 /**
  * The label a Word TOC field lists the captions of, from its switches (\c "Figure"): '' when \c is
- * there with only spaces after it (two or more, or in quotes), null when it names none.
+ * there with only spaces after it (two or more), or with quotes that hold nothing or only spaces, null
+ * when it names none.
  */
 export function captionLabelOf(switches: string): string | null {
   for (const m of switches.matchAll(/\\c\s([^"\\]*)(?:"([^"\\]*)("\s*)?)?(?=\\|$)/gi)) {
     const [, bare, quoted, closed] = m;
     // "Figure" (the closing quote may be missing)
-    if (quoted && !bare.trim()) return quoted.trim();
+    if (quoted !== undefined && !bare.trim() && (quoted || closed !== undefined)) return quoted.trim();
     // Figure (or Figure", its opening quote missing)
     if (bare && !quoted?.trim() && closed === undefined) return bare.trim();
   }

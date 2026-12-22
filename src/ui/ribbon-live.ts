@@ -9,6 +9,7 @@
 import { ADDED_ITEMS_FULL, ADDED_ITEMS_MAX, buttonTip, ITEM_BUTTONS, itemKey, OWN_GROUP_FULL, ownGroupRoom, parseRibbons, RIBBON_IDS, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import type { Pickable } from './toolboxes';
 import { addInfo } from './info-tip';
+import { keyNotForPage } from './window-drop';
 
 export interface RibbonLiveHooks {
   ribbons(): RibbonInfo[];
@@ -459,8 +460,8 @@ export class RibbonLive {
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || !this.editing) return;
-    // (one pressed in a window over the ribbon is that window's)
-    if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
+    // (one pressed in a window over the ribbon, or on the page behind a window that blocks it, is that window's)
+    if (keyNotForPage(e)) return;
     // (left customizing when the mode or tab changed: ended, and the key goes where it was meant for)
     if (!this.ribbonShown()) { this.stop(); return; }
     e.preventDefault();

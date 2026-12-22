@@ -9,6 +9,7 @@
 
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
+import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, generalFitting, turnedNumber } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
@@ -4035,6 +4036,7 @@ export class SheetView {
     } else if (d.kind === 'fill' && !sameRange(d.src, d.to) && this.fillFits(d.to)) {
       const src = d.src;
       const series = this.fillSeries(s, src, d.ctrl);
+      if (this.fillRefused(s, src, d.to)) { this.render(); return; }
       wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
       this.select(d.to, this.sel.active, this.sel.anchor, false);
     } else if (d.kind === 'point') {
@@ -4121,6 +4123,13 @@ export class SheetView {
     return false;
   }
 
+  /** Would the fill put a structure into a spilled array? Says why it isn't made when so. */
+  private fillRefused(s: Sheet, src: Range, to: Range): boolean {
+    const hit = fillOnSpill(s, src, to);
+    if (hit) this.host.flash(spillText(hit), 6000);
+    return !!hit;
+  }
+
   /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
   fillToEnd(): void {
     const wb = this.wb!;
@@ -4141,6 +4150,7 @@ export class SheetView {
     if (end === src.r2) return;
     const to = { ...src, r2: end };
     if (!this.fillFits(to)) return;
+    if (this.fillRefused(s, src, to)) return;
     // as dragging the handle does: numbers and compound numbers count on, a single number is copied
     const series = this.fillSeries(s, src, false);
     wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));

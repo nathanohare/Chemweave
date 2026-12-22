@@ -166,7 +166,8 @@ describe('Esc with a window open over a menu, a pane or a slide show', () => {
     expect([asked(document.body), asked(b)]).toEqual([false, false]);
     // a question asked over that window, inside it on the page or after it
     const q = document.createElement('dialog');
-    for (const at of [d, document.body]) { at.append(q); q.showModal(); expect(asked(q)).toBe(true); q.close(); }
+    // (the focus fallen to the page while it is open counts as the window on top's)
+    for (const at of [d, document.body]) { at.append(q); q.showModal(); expect([asked(q), asked(document.body)]).toEqual([true, true]); q.close(); }
   });
   it('leaves a new file’s template window open, and closes it once the window over it has gone', async () => {
     const w = showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', categories: [{ id: 'a', name: 'A', cards: () => [] }] });

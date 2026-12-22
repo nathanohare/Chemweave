@@ -115,8 +115,8 @@ describe('a font whose character table names the same characters again and again
 describe('a Word table of figures field', () => {
   it.each([
     [' \\h \\z \\c "Figure"', 'Figure'], [' \\c Scheme \\h', 'Scheme'], [' \\c "Figure', 'Figure'], [' \\c " Chart 1 " \\z', 'Chart 1'],
-    // (a label of spaces only is still a table of figures; \c with nothing after it is not)
-    [' \\c  \\h', ''], [' \\c " " \\h', ''], [' \\c \\h', null], [' \\c "" \\h', null], [' \\o "1-3" \\h', null], [' \\c "a" b', null],
+    // (a label of spaces only, or empty quotes, is still a table of figures; \c with nothing after it is not)
+    [' \\c  \\h', ''], [' \\c " " \\h', ''], [' \\c \\h', null], [' \\c "" \\h', ''], [' \\o "1-3" \\h', null], [' \\c "a" b', null],
   ])('%j lists %j', (switches, label) => {
     expect(captionLabelOf(switches)).toBe(label);
   });
