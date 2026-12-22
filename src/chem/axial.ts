@@ -542,17 +542,21 @@ function axesAt(m: Mol, i: number, inRing: (bond: number) => boolean, skipped: R
 
 /**
  * Every axis in a molfile with its label. Atoms in `skip` (inside abbreviations) are never an axis end.
- * `nitrogen`: also the axes that end at an amide's or a pyrrole's N, which the drawing gives no label
- * (to compare two drawings of a molecule, flip-mirror.ts).
+ * `nitrogen`: also the axes that end at an amide's or a pyrrole's N: `'rings'` only where it joins the
+ * N to a ring (an N-aryl lactam, indole or anilide) or to another flat N, for the labels on the drawing, and
+ * `true` every one, to compare two drawings of a molecule (flip-mirror.ts). As for any axis, there is a label
+ * only where the drawing marks the axis with wedges (the maintainer's choice).
  */
-export function axialTags(molblock: string, skip: readonly number[] = [], nitrogen = false): AxialTags {
+export function axialTags(molblock: string, skip: readonly number[] = [], nitrogen: boolean | 'rings' = false): AxialTags {
   const out: AxialTags = { bonds: [], atoms: [] };
   const m = readMol(molblock);
   if (!m || !m.bonds.some((b) => b.stereo === 1 || b.stereo === 6)) return out;
   const skipped = new Set(skip);
   const rings = ringBonds(m);
   m.bonds.forEach((b, i) => {
-    for (const x of axesAt(m, i, (k) => rings.has(k), skipped, nitrogen)) {
+    for (const x of axesAt(m, i, (k) => rings.has(k), skipped, !!nitrogen)) {
+      // (an amide's own N–C(=O) bond, which turns, isn't labeled: its flat carbon is in no ring with the axis's groups)
+      if (nitrogen === 'rings' && x.viaGroup && [x.a, x.b].some((e) => sp2(m, e.atom) && !m.nbrs[e.atom].some((n) => rings.has(n.bond))) && [x.a, x.b].some((e) => !sp2(m, e.atom))) continue;
       // (an alkylidenecycloalkane only when the ring's two ways round from the double bond are the
       // same: otherwise the double bond is E or Z and the atom across is a stereocentre)
       if (x.sides && rankPair(m, x.sides[0], x.sides[1], x.sides[2]) !== 0) continue;

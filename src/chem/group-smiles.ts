@@ -379,8 +379,11 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   // (as axialTags finds them); the label would leave the wedges with no axis
   const flat = (at: number) => links(at).some((x) => x.b.order === 2 || x.b.order === 1.5);
   for (const id of set) for (const x of links(id)) {
-    if (set.has(x.a.id) || x.b.order !== 1 || !flat(id) || !flat(x.a.id) || ringSize(x.b) !== 0) continue;
+    if (set.has(x.a.id) || x.b.order !== 1 || ringSize(x.b) !== 0) continue;
     const told = doc.stereo?.bond(x.b.id);
+    // (a labeled axis can end at a flat N, with no double bond of its own)
+    const labeled = !!told && /^(?:[RS]a|[PM])$/.test(told);
+    if (!labeled && (!flat(id) || !flat(x.a.id))) continue;
     // (a wedge from the far end or the atoms next to it, themselves flat: not a stereocenter's)
     const near = new Set([x.a.id, ...others(x.a.id, id).map((y) => y.a.id)]);
     const wedgeNear = [...near].some((at) => links(at).some((y) => {
@@ -390,7 +393,7 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
       const anchor = stereoAnchor(doc, y.b);
       return anchor !== null && near.has(anchor) && flat(anchor);
     }));
-    if (wedgeNear || (told && /^(?:[RS]a|[PM])$/.test(told))) return 'The group is one end of a stereo axis (atropisomer) shown by wedges, and a label can\'t keep it. Contracting it would lose it: keep the group drawn out.';
+    if (wedgeNear || labeled) return 'The group is one end of a stereo axis (atropisomer) shown by wedges, and a label can\'t keep it. Contracting it would lose it: keep the group drawn out.';
   }
   // a label in the group standing for a group with stereo marks in its SMILES (an abbreviation of
   // the person's own, or a contracted label's group, with @ or / and \\): graphSmiles writes no

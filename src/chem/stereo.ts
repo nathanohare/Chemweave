@@ -779,8 +779,8 @@ function readTags(RDKit: any, molblock: string, skip: readonly number[]): Stereo
       const t = clean(l);
       if (/^[EZ]$/.test(t) && !skipped.has(i) && !skipped.has(j)) bonds.push([i, j, t]);
     }
-    // axial chirality, which the engine doesn't label (biaryls, allenes, alkylidenecycloalkanes)
-    const axial = axialTags(molblock, skip);
+    // axial chirality, which the engine doesn't label (biaryls, N-aryl lactams and indoles, allenes, alkylidenecycloalkanes)
+    const axial = axialTags(molblock, skip, 'rings');
     for (const [i, l] of axial.atoms) {
       const k = atoms.findIndex(([j]) => j === i);
       if (k >= 0) atoms.splice(k, 1);
