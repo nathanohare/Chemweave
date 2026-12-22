@@ -40,7 +40,7 @@ import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/images';
 import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
-import { cropKeeps } from '../render/crop';
+import { cropKeeps, wholeSize } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, opacityOf, themeColorHex } from './dml-color';
 import { readAdjustGd, readPictureFx } from './picture-xml';
@@ -2500,13 +2500,13 @@ class Reader {
     } else if (this.zoomBack !== null && click) zoom = { ...(this.zoomBack ? { back: true } : {}), ...(this.zoomSummary ? { summary: true } : {}) };
     const alt = kid(el, 'nvPicPr', 'cNvPr')?.getAttribute('descr')?.trim();
     const at = inBox(box, img.inset);
-    // a crystal structure: drawn again from its data, at the size it has on the slide
+    // a crystal structure: drawn again from its data, at the size it has on the slide (the whole of it, where a part is cropped off)
     let plate: PlateData | undefined;
     try {
       const got = tags[TAG.plate] ? JSON.parse(tags[TAG.plate]) as PlateData : undefined;
-      if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, w: at.x2 - at.x1, h: at.y2 - at.y1 };
+      if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, ...wholeSize({ ...at, crop: img.crop ?? undefined }) };
     } catch { plate = undefined; }
-    if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; img.crop = undefined; }
+    if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; }
     // (a crystal structure, drawn again from its data, a video and a zoom come in the way up they were saved)
     const mirrored = !plate && !video && !(zoom && click);
     doc.addShape({

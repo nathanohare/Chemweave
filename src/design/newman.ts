@@ -5,7 +5,7 @@
 // again (as energy diagrams do). In CDXML and Office files it is a circle, lines and text, and the
 // frame's numbers travel with it.
 
-import { Doc, type Arrow, type Caption, type Frame, type Shape } from '../model';
+import { Doc, outsideValence, type Arrow, type Atom, type Caption, type Frame, type Shape } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
@@ -14,7 +14,7 @@ import { tokenize } from '../chem/labels';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
-import { shownDescriptor } from '../chem/stereo';
+import { possibleStereocentres, shownDescriptor, stereoAnchor, stereoSense } from '../chem/stereo';
 import { doubleBondGap } from '../style';
 import { OLD_RING_ARC, type EyeStyle, type NewmanLook } from './newman-prefs';
 import { frameRedrawn } from './frame-redrawn';
@@ -31,9 +31,9 @@ export interface NewmanData {
   turn: number;
   /**
    * The drawn structure it shows and the bond, front atom first (drawn atom ids), while linked:
-   * `key` is the structure as it was (atoms, labels, bonds and wedges), so a change to it redraws
-   * the projection. In a file, ids change: `at` keeps where the bond's two atoms were drawn, and
-   * they are found again there on opening.
+   * `key` is the structure as it was (atoms, labels, bonds, wedges and which way round its
+   * stereocenters are), so a change to it redraws the projection. In a file, ids change: `at` keeps
+   * where the bond's two atoms were drawn, and they are found again there on opening.
    */
   link?: { atoms: number[]; front: number; back: number; key: string; at?: [number, number, number, number] };
   /** The viewing mark (eye and dotted arrow) drawn on the structure, while there is one. */
@@ -425,7 +425,8 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
   const sep = SAWHORSE.sep * L, arm = SAWHORSE.arm * L;
   const page = (v: [number, number, number]): Vec => ({ x: c.x + v[0], y: c.y - v[1] });
   const ringBoth = front.some((g) => g.ring !== undefined) && back.some((g) => g.ring !== undefined);
-  const scale = doc.style.captionSize ? newmanTextSize(look, doc.style.captionSize) / doc.style.captionSize : undefined;
+  // (an atom label is drawn at the drawing's label size times its scale, not at the caption size)
+  const scale = doc.style.labelSize ? newmanTextSize(look, doc.style.captionSize) / doc.style.labelSize : undefined;
   const ends: { ring: boolean; front: boolean; at: Vec }[] = [];
   /** Each group's bond (from its atom to the group) and about half the width of its name. */
   const tips: { from: Vec; at: Vec; box: Box | null }[] = [];
@@ -630,31 +631,86 @@ export function drawEyeMark(doc: Doc, front: Vec, back: Vec, color = '#1a56db', 
 /** A caption's look, for tests. */
 export const captionText = (c: Caption): string => c.runs.map((r) => r.text).join('');
 
+/** An atom by its id: as it is now, or as it was before an edit. */
+type AtomAt = (id: number) => Atom | undefined;
+
+/**
+ * Which way round a stereocenter is drawn: +1 or -1 (its neighbors in id order), 0 when the drawing
+ * shows none. Read from its wedges and hashes (stereoAnchor: a wedge says nothing about the atom at
+ * its wide end), an H-Dot or H-Dash, or, with `deep`, its atoms' depths (a chair). A mirror image
+ * turns it over; moving or turning the structure in the page doesn't.
+ */
+function handOf(doc: Doc, id: number, at: AtomAt, deep: boolean): 1 | -1 | 0 {
+  const here = at(id);
+  const nbrs = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((b) => b && !outsideValence(b))
+    .map((b) => ({ b, id: b.a1 === id ? b.a2 : b.a1 })).sort((p, q) => p.id - q.id);
+  if (!here || nbrs.length < 3) return 0;
+  const marks = nbrs.map(({ b }) => { const s = stereoSense(b); return s && s !== 'either' && stereoAnchor(doc, b) === id ? (s === 'up' ? 1 : -1) : 0; });
+  const marked = marks.some((z) => z !== 0);
+  if (!marked && !here.hDot && !deep) return 0;
+  const v: number[][] = [];
+  for (const [i, n] of nbrs.entries()) {
+    const a = at(n.id);
+    if (!a) return 0;
+    const byDepth = !marked && !here.hDot;
+    const d = [a.x - here.x, a.y - here.y, byDepth ? (a.depth ?? 0) - (here.depth ?? 0) : 0];
+    const l = Math.hypot(...d);
+    // (an atom drawn on top of it: no telling)
+    if (!(l > 1e-9)) return 0;
+    v.push([d[0] / l, d[1] / l, byDepth ? d[2] / l : marks[i]]);
+  }
+  // the ring-fusion hydrogen of an H-Dot points at the reader, of an H-Dash away
+  if (!marked && here.hDot && v.length === 3) v.push([0, 0, here.hDot === 'dot' ? 1 : -1]);
+  const minus = (p: number[], q: number[]) => p.map((t, k) => t - q[k]);
+  const vol = v.length === 3 ? det3(v[0], v[1], v[2]) : v.length === 4 ? det3(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0])) : 0;
+  if (Math.abs(vol) >= 0.05) return vol > 0 ? 1 : -1;
+  if (!marked) return 0;
+  // (no reading everyone agrees on: IUPAC 2006 recommendations, ST-1.2.12 and ST-1.1.10; it turns over in a mirror image, which is what counts here)
+  // a T, a cross with a wedge opposite a hash, or a metal's five or six bonds: the order its neighbors come in round it
+  const round = nbrs.map((_, i) => ({ i, a: Math.atan2(v[i][1], v[i][0]) })).sort((p, q) => p.a - q.a || p.i - q.i).map((x) => x.i);
+  const first = round.indexOf(0), n = round.length;
+  const way = round[(first + 1) % n] < round[(first + n - 1) % n] ? 1 : -1;
+  return (way * marks.find((z) => z !== 0)!) as 1 | -1;
+}
+
+/** What a key made since stereocenters and radicals count in starts with (the ones saved before start with an atom's id). */
+const KEY_2 = '2;';
+
 /**
  * The structure as far as its projection cares: its atoms (ids, elements, labels, charges,
- * isotopes) and bonds (orders and wedges, which way round), not where they are drawn.
+ * isotopes, radicals, ring-fusion hydrogens, points of attachment), bonds (orders and wedges, which way round) and which
+ * way round each stereocenter is, not where they are drawn. `like`: a key to write it in the form of
+ * (one saved by an earlier version has no radicals and no stereocenters). `at`: its atoms as they
+ * were before an edit.
  */
-export function structureKey(doc: Doc, ids: Iterable<number>): string {
+export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: AtomAt = (id) => doc.atoms.get(id)): string {
+  const full = like.startsWith(KEY_2);
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
-  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}`; });
+  const atoms = set.map((id) => { const a = at(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}${full && a.radical ? `:${a.radical}` : ''}${full && a.hDot ? `:h${a.hDot}` : ''}${full && a.attach ? `:*${a.attach}` : ''}`; });
   const bonds: string[] = [];
   for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
     if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}:${b.display}`);
   }
-  return atoms.join(',') + '|' + bonds.sort().join(',');
+  const key = atoms.join(',') + '|' + bonds.sort().join(',');
+  if (!full) return key;
+  // (a drawing in perspective shows its stereocenters by its depths)
+  const deep = set.some((id) => at(id)!.depth !== undefined) ? possibleStereocentres(doc, set) : null;
+  const hands = set.map((id) => { const h = handOf(doc, id, at, !!deep?.has(id)); return h ? `${id}${h > 0 ? '+' : '-'}` : ''; }).filter(Boolean);
+  return `${KEY_2}${key}|${hands.join(',')}`;
 }
 
 /**
  * The key of the whole structure an atom belongs to as it is now. A key taken over a list of atoms made
- * earlier does not see an atom bonded to them since; this one does.
+ * earlier does not see an atom bonded to them since; this one does. `like`: the key it is to be compared
+ * with, so one saved by an earlier version is met in its own form.
  */
-export function fragmentKey(doc: Doc, atom: number): string {
-  return structureKey(doc, doc.fragmentOf(atom));
+export function fragmentKey(doc: Doc, atom: number, like?: string): string {
+  return structureKey(doc, doc.fragmentOf(atom), like);
 }
 
-/** Draw a projection's viewing mark at the bond as it is now drawn (the old one goes). Returns the mark. Call inside an edit. */
+/** Draw a projection's viewing mark at the bond as it is now drawn, with its look's eye (the old one goes). Returns the mark. Call inside an edit. */
 export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mark'] {
   if (d.mark) {
     for (const x of d.mark.arrows) doc.removeArrow(x);
@@ -662,8 +718,15 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   }
   const f = d.link && doc.atoms.get(d.link.front), b = d.link && doc.atoms.get(d.link.back);
   if (!f || !b) return undefined;
-  const eye = d.mark?.eye ?? d.look.eye ?? 'plain';
+  // (the mark's own eye says only how it was drawn, to find it by on opening a file)
+  const eye = d.look.eye ?? 'plain';
   return { ...drawEyeMark(doc, f, b, color, eye), color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
+}
+
+/** A projection given another look: its viewing mark is drawn again where that look has another eye (one moved by hand stays put otherwise). Call inside an edit. */
+export function remarked(doc: Doc, d: NewmanData): NewmanData {
+  if (!d.link || !d.mark || (d.mark.eye ?? 'plain') === (d.look.eye ?? 'plain')) return d;
+  return { ...d, mark: putMark(doc, d, d.mark.color) };
 }
 
 /**
@@ -688,13 +751,14 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
   let bondsTouched = false;
   for (const k of before.keys()) if (k[0] === 'b') { bondsTouched = true; break; }
   for (const s of [...doc.shapes.values()]) {
-    const d = s.newman;
+    let d = s.newman;
     if (!d?.link) continue;
     const link = d.link;
     // a mark with a piece deleted is the person's to keep or delete: it is no longer moved
+    // (the rest of the edit still counts: the structure may have changed with it)
     if (d.mark && (d.mark.arrows.some((x) => !doc.arrows.has(x)) || d.mark.shapes.some((x) => !doc.shapes.has(x)))) {
-      doc.updateShape(s.id, { newman: { ...d, mark: undefined } });
-      continue;
+      d = { ...d, mark: undefined };
+      doc.updateShape(s.id, { newman: d });
     }
     if (!bondsTouched && !link.atoms.some((id) => before.has('a' + id)) && !before.has('a' + link.front) && !before.has('a' + link.back)) continue;
     const f = doc.atoms.get(link.front), b = doc.atoms.get(link.back);
@@ -704,7 +768,8 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
       const moved = d.mark.arrows.some((x) => before.has('r' + x)) || d.mark.shapes.some((x) => before.has('s' + x));
       // moved along with the structure: it is where it should be already
       const mark = moved ? { ...d.mark, at: [f.x, f.y, b.x, b.y] as [number, number, number, number] } : putMark(doc, d, d.mark.color);
-      doc.updateShape(s.id, { newman: { ...d, mark } });
+      d = { ...d, mark };
+      doc.updateShape(s.id, { newman: d });
     }
     // reported only when this change touched the projection's own structure: one still waiting
     // for its recalculation is not reported again by an edit elsewhere, which would fold the
@@ -716,7 +781,16 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
       const id = Number(k.slice(1));
       return [was, doc.bonds.get(id)].some((x) => !!x && typeof x === 'object' && 'a1' in x && 'a2' in x && (frag.has((x as { a1: number }).a1) || frag.has((x as { a2: number }).a2)));
     });
-    if (touched && structureKey(doc, frag) !== link.key) stale.push(s.id);
+    if (!touched) continue;
+    // a key saved by an earlier version can't say which way round a stereocenter was: when the rest
+    // is the same, this edit's own before and after are compared, so opening an old file, or an edit
+    // that changes nothing of the structure, never draws its projection again
+    const saved = link.key ?? '';
+    const old = !saved.startsWith(KEY_2) && structureKey(doc, frag, saved) === saved;
+    const key = old ? structureKey(doc, frag, KEY_2, (id) => (before.get('a' + id) as Atom | null | undefined) ?? doc.atoms.get(id)) : saved;
+    if (structureKey(doc, frag) === key) continue;
+    if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key } } });
+    stale.push(s.id);
   }
   return stale;
 }

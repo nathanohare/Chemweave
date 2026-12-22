@@ -265,9 +265,10 @@ export function drawTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec): Tors
     const half = bar / 2;
     if (e.energy > 0.02) line({ x: Math.max(at.x, px - half), y: py }, { x: Math.min(at.x + d.w, px + half), y: py });
     // a thin grey leader from a level to its projection, where the row had to move it aside or sits well above the peak
-    const mid = (b.x1 + b.x2) / 2;
-    if (e.kind === 'max' && (rows || Math.abs(b.dx) > 1) && b.y2 < py - 0.6 * L) line({ x: px, y: py - 0.15 * L }, { x: mid, y: b.y2 + 0.15 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
-    if (e.kind === 'min' && Math.abs(b.dx) > 1) line({ x: px, y: y0 + 0.95 * L }, { x: mid, y: b.y1 - 0.05 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
+    // (none to a block with nothing in it: no projection, name or energy)
+    const mid = (b.x1 + b.x2) / 2, any = b.captions.length + b.shapes.length > 0;
+    if (any && e.kind === 'max' && (rows || Math.abs(b.dx) > 1) && b.y2 < py - 0.6 * L) line({ x: px, y: py - 0.15 * L }, { x: mid, y: b.y2 + 0.15 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
+    if (any && e.kind === 'min' && Math.abs(b.dx) > 1) line({ x: px, y: y0 + 0.95 * L }, { x: mid, y: b.y1 - 0.05 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
     if (!d.barriers || e.energy <= 0.02 || e.phi === 0) continue;
     // one climb for each distinct height (the mirror-image conformation has the same one)
     if (shown.some((o) => o.kind === e.kind && Math.abs(o.energy - e.energy) < 0.3)) continue;
