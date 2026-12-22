@@ -24,6 +24,7 @@ import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
 import { ask } from './ask';
+import { modalWindowOpen } from './window-drop';
 import { clockText } from '../deck/show-link';
 import { Recorder } from '../deck/narration';
 import { paintSlide } from '../deck/slide-view';
@@ -609,6 +610,9 @@ export class Presenter {
 
   private onKey(e: KeyboardEvent): void {
     if (!this.root || systemShortcut(e)) return;
+    // (but a question over the show, whether to open a link's file, has the keys until it is answered;
+    // a tool window left open behind the show has none of them)
+    if (modalWindowOpen()) return;
     // every key belongs to the show while it runs
     e.preventDefault();
     e.stopPropagation();
