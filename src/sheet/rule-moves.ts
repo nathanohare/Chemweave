@@ -165,16 +165,16 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
 
 /**
  * A formula written for the first of many cells (`first` to `last` along the change, both still
- * there after it; `moves`: they are on the changed sheet) after rows or columns go in or out. A
+ * there after it, on the changed sheet) after rows or columns go in or out. A
  * relative reference whose cell went only for the first of them is kept as the last of them reads
  * it, so one row deleted doesn't make the formula #REF! for every row.
  */
-export function adjustTemplate(text: string, on: string, ch: SheetChange, first: number, last: number, moves: boolean): string {
+export function adjustTemplate(text: string, on: string, ch: SheetChange, first: number, last: number): string {
   const key = ch.axis === 'row' ? 'row' : 'col', abs = ch.axis === 'row' ? 'absRow' : 'absCol';
   const limit = (ch.axis === 'row' ? MAX_ROWS : MAX_COLS) - 1;
   const by = (r: RefToken, d: number): RefToken => ({ ...r, a: { ...r.a, [key]: r.a[key] + d }, ...(r.b ? { b: { ...r.b, [key]: r.b[key] + d } } : {}) });
   /** Where one of the formula's own cells is afterwards (null: taken out). */
-  const now = (p: number) => (!moves || p < ch.at ? p : p < ch.at - ch.count ? null : p + ch.count);
+  const now = (p: number) => (p < ch.at ? p : p < ch.at - ch.count ? null : p + ch.count);
   return mapRefs(text, (r) => {
     const a = adjustRef(r, on, ch);
     const corners = r.b ? [r.a, r.b] : [r.a];
@@ -189,22 +189,70 @@ export function adjustTemplate(text: string, on: string, ch: SheetChange, first:
   });
 }
 
-/** Where a rule is after the change: its formulas written for its first cell left, then kept right for all of them (null: none left). */
-export function adjustRule<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, on: string, ch: SheetChange, moveRange: ((r: Range) => Range | null) | null): T | null {
-  const row = ch.axis === 'row';
-  let left = rule.ranges, ranges = rule.ranges;
-  if (moveRange) {
-    const end = ch.at - ch.count - 1;
-    const kept = rule.ranges.flatMap((r) => { const m = moveRange(r); return m ? [{ r, m }] : []; });
-    if (!kept.length) return null;
-    ranges = kept.map((x) => x.m);
-    // (the cells still there, where they were: a range starting in the part taken out starts after it)
-    left = kept.map(({ r }) => (ch.count > 0 ? r : row
-      ? { ...r, r1: r.r1 >= ch.at && r.r1 <= end ? end + 1 : r.r1, r2: r.r2 >= ch.at && r.r2 <= end ? ch.at - 1 : r.r2 }
-      : { ...r, c1: r.c1 >= ch.at && r.c1 <= end ? end + 1 : r.c1, c2: r.c2 >= ch.at && r.c2 <= end ? ch.at - 1 : r.c2 }));
+/**
+ * A rule on another sheet than the changed one, after rows or columns go in or out there: its own
+ * cells stay, so the ones that read past the change read further on, the ones that read what was
+ * taken out read #REF!, and the others stay as they were. The rule is parted where that changes.
+ */
+export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, on: string, ch: SheetChange): T[] {
+  const row = ch.axis === 'row', key = row ? 'row' : 'col', abs = row ? 'absRow' : 'absCol';
+  const home = kind.home(rule.ranges);
+  // the first of the rule's own rows (or columns) from which on a corner of a reference is at the change, or past what was taken out
+  const cuts = new Set<number>();
+  let reads = false;
+  for (const r of textsOf(kind, rule).flatMap((t) => formulaRefs(t))) {
+    if (r.broken || (r.sheet ?? on).toLowerCase() !== ch.sheet.toLowerCase()) continue;
+    reads = true;
+    if (r.kind === (row ? 'cols' : 'rows')) continue;
+    for (const c of r.b ? [r.a, r.b] : [r.a]) {
+      if (c[abs]) continue;
+      for (const at of ch.count < 0 ? [ch.at, ch.at - ch.count] : [ch.at]) cuts.add(home[key] + at - c[key]);
+    }
   }
+  if (!reads) return [rule];
+  const edges = [-Infinity, ...[...cuts].sort((a, b) => a - b), Infinity];
+  const parts: T[] = [];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const band: Range = row
+      ? { r1: Math.max(0, edges[i]), c1: 0, r2: Math.min(MAX_ROWS, edges[i + 1]) - 1, c2: MAX_COLS - 1 }
+      : { r1: 0, c1: Math.max(0, edges[i]), r2: MAX_ROWS - 1, c2: Math.min(MAX_COLS, edges[i + 1]) - 1 };
+    if (band.r1 > band.r2 || band.c1 > band.c2) continue;
+    const ranges = rule.ranges.filter((r) => rangesOverlap(r, band)).map((r) => overlap(r, band));
+    if (!ranges.length) continue;
+    const part = kind.map(onRanges(kind, rule, ranges), (f) => mapRefs(f, (r) => adjustRef(r, on, ch)));
+    // (joined with the part before where both read alike)
+    const last = parts[parts.length - 1];
+    if (last && textsOf(kind, onRanges(kind, last, ranges)).join('\n') === textsOf(kind, part).join('\n')) {
+      parts[parts.length - 1] = { ...last, ranges: joined([...last.ranges, ...ranges]) };
+    } else parts.push(part);
+  }
+  if (parts.length === 1) return [{ ...parts[0], ranges: rule.ranges }];
+  return parts.map((x, i) => (i ? kind.fresh(x) : x));
+}
+
+/** Ranges with those that meet edge to edge, as wide or as tall as each other, made one. */
+function joined(list: Range[]): Range[] {
+  const out: Range[] = [];
+  for (const r of list) {
+    const i = out.findIndex((x) => (x.c1 === r.c1 && x.c2 === r.c2 && x.r2 + 1 === r.r1) || (x.r1 === r.r1 && x.r2 === r.r2 && x.c2 + 1 === r.c1));
+    if (i < 0) out.push(r); else out[i] = { ...out[i], r2: r.r2, c2: r.c2 };
+  }
+  return out;
+}
+
+/** Where a rule is after the change: its formulas written for its first cell left, then kept right for all of them (null: none left). */
+export function adjustRule<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, on: string, ch: SheetChange, moveRange: (r: Range) => Range | null): T | null {
+  const row = ch.axis === 'row';
+  const end = ch.at - ch.count - 1;
+  const kept = rule.ranges.flatMap((r) => { const m = moveRange(r); return m ? [{ r, m }] : []; });
+  if (!kept.length) return null;
+  const ranges = kept.map((x) => x.m);
+  // (the cells still there, where they were: a range starting in the part taken out starts after it)
+  const left = kept.map(({ r }) => (ch.count > 0 ? r : row
+    ? { ...r, r1: r.r1 >= ch.at && r.r1 <= end ? end + 1 : r.r1, r2: r.r2 >= ch.at && r.r2 <= end ? ch.at - 1 : r.r2 }
+    : { ...r, c1: r.c1 >= ch.at && r.c1 <= end ? end + 1 : r.c1, c2: r.c2 >= ch.at && r.c2 <= end ? ch.at - 1 : r.c2 }));
   const home = kind.home(left);
   const first = row ? home.row : home.col;
   const last = left.reduce((m, r) => Math.max(m, row ? r.r2 : r.c2), first);
-  return { ...kind.map(onRanges(kind, rule, left), (f) => adjustTemplate(f, on, ch, first, last, !!moveRange)), ranges };
+  return { ...kind.map(onRanges(kind, rule, left), (f) => adjustTemplate(f, on, ch, first, last)), ranges };
 }

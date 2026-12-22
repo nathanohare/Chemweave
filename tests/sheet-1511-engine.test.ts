@@ -278,8 +278,8 @@ describe('deleting the first row or column of a rule\'s cells', () => {
     // every row read moved up one
     expect(t.condFormats[0]).toMatchObject({ ranges: [R('A5:A100')], rule: { formula: '=Sheet1!B4>5' } });
     wb.edit('Delete', () => s.deleteRows(3, 1));
-    // the row the first cell read is gone: the others' rows moved up one more
-    expect(t.condFormats[0].rule).toMatchObject({ formula: '=Sheet1!B3>5' });
+    // the row the first cell read is gone; the others read what they did, a row further up
+    expect(t.condFormats).toMatchObject([{ ranges: [R('A5')], rule: { formula: '=Sheet1!#REF!>5' } }, { ranges: [R('A6:A100')], rule: { formula: '=Sheet1!B4>5' } }]);
   });
 });
 
@@ -509,5 +509,103 @@ describe('frozen panes when rows or columns go in or out above the line', () => 
     expect(s.frozen).toEqual({ rows: 14, cols: 0, top: 12 });
     wb.edit('Gone', () => s.deleteRows(0, 4));
     expect(s.frozen).toEqual({ rows: 10, cols: 0, top: 8 });
+  });
+});
+
+describe('looks of whole lines, after the reviews', () => {
+  it('a formatted column in whole columns copied keeps its look, large block or small, over formatted rows too', () => {
+    for (const rows of [3, 8000]) {
+      const { wb, s } = sheetOf();
+      wb.edit('Look', () => { s.patchStyle(col(0), { fill: YELLOW }); s.patchStyle(row(1), { bold: true }); s.setCell(1, 0, undefined); });
+      wb.edit('Type', () => { for (let r = 0; r < rows; r++) s.setCell(r, 7, { input: 'x' }); });
+      const block = s.copy(col(0, 7));
+      undoable(wb, [s], () => s.paste(at('J1'), block));
+      for (const t of ['J1', 'J3', `J${rows}`, 'J9000']) expect([rows, t, style(s, t)?.fill]).toEqual([rows, t, YELLOW]);
+      expect(style(s, 'K3')?.fill).toBeUndefined();
+      const t = wb.addSheet('Other');
+      wb.edit('Look', () => t.patchStyle(row(4), { italic: true }));
+      wb.edit('Paste', () => t.paste(at('A1'), block));
+      expect([style(t, 'A1')?.fill, style(t, 'A5'), style(t, 'A9000')?.fill]).toEqual([YELLOW, { fill: YELLOW }, YELLOW]);
+    }
+  });
+
+  it('a look taken off a row goes from where a column has the same', () => {
+    for (const first of ['row', 'col'] as const) {
+      const { wb, s } = sheetOf({ A1: 'x' });
+      const look = () => s.patchStyle(row(4), { bold: true, fill: YELLOW }), line = () => s.patchStyle(col(2), { bold: true, fill: YELLOW });
+      wb.edit('Look', () => { if (first === 'row') { look(); line(); } else { line(); look(); } });
+      undoable(wb, [s], () => s.patchStyle(row(4), { bold: undefined, fill: undefined }));
+      expect([first, style(s, 'C5')?.bold, style(s, 'C5')?.fill, style(s, 'C6')?.bold]).toEqual([first, undefined, undefined, true]);
+    }
+    const { wb, s } = sheetOf({ A1: 'x' });
+    wb.edit('Look', () => { s.patchStyle(col(2), { borders: { left: { style: 'thin' }, right: { style: 'thin' }, top: { style: 'thin' }, bottom: { style: 'thin' } } }); s.setBorders(row(4), 'all'); s.setBorders(row(4), 'none'); });
+    expect(Object.values(style(s, 'C5')?.borders ?? {}).filter(Boolean)).toEqual([]);
+  });
+
+  it('borders on a row of a sheet formatted whole do not make every column count as in use', () => {
+    for (const how of ['all', 'outside', 'bottom'] as const) {
+      const { wb, s } = sheetOf({ A1: 'x', B3: '1' });
+      wb.edit('Look', () => s.patchStyle(ALL, { size: 14 }));
+      wb.edit('Borders', () => s.setBorders(row(0), how));
+      expect([how, rangeName(s.usedRange()!), s.cells.size < 10]).toEqual([how, 'A1:B3', true]);
+      expect(style(s, 'ZZ1')?.borders?.bottom?.style).toBe('thin');
+    }
+  });
+
+  it('a column of a sheet with thousands of formatted rows is formatted at once', () => {
+    const { wb, s } = sheetOf({ A1: 'x' });
+    wb.edit('Bands', () => { for (let r = 0; r < 4000; r += 1) s.patchStyle(row(r * 2), { fill: YELLOW }); });
+    const t0 = performance.now();
+    wb.edit('Bold', () => s.patchStyle(col(2), { bold: true }));
+    wb.edit('Italic', () => s.patchStyle(col(3), { italic: true }));
+    // (13 s before, on a machine that takes about 0.1 s now)
+    expect(performance.now() - t0).toBeLessThan(3000);
+    expect([style(s, 'C5'), style(s, 'D7'), style(s, 'D8')]).toEqual([{ fill: YELLOW, bold: true }, { fill: YELLOW, italic: true }, { italic: true }]);
+  });
+
+  it('Fill gives a cell the look it is filled from, not its row\'s', () => {
+    const { wb, s } = sheetOf({ A1: 'x' });
+    wb.edit('Look', () => s.patchStyle(row(2), { fill: YELLOW }));
+    undoable(wb, [s], () => s.fill(R('A1'), R('A1:A4')));
+    expect([input(s, 'A3'), style(s, 'A3')?.fill, style(s, 'B3')?.fill]).toEqual(['x', undefined, YELLOW]);
+    wb.edit('Fill', () => s.fill(R('B3'), R('B3:B5')));
+    expect(style(s, 'B4')?.fill).toBe(YELLOW);
+  });
+
+  it('a split window\'s line moves with the cells beside it', () => {
+    const { wb, s } = sheetOf({ A1: 'x' });
+    wb.edit('Split', () => s.setSplit({ rows: 3, cols: 2 }));
+    undoable(wb, [s], () => s.insertRows(0, 2));
+    expect(s.split).toEqual({ rows: 5, cols: 2 });
+    wb.edit('Delete', () => s.deleteCols(0, 1));
+    expect(s.split).toEqual({ rows: 5, cols: 1 });
+  });
+});
+
+describe('a rule that reads another sheet, when rows go in or out there', () => {
+  const setup = () => {
+    const wb = new Workbook(['Data', 'Rules']);
+    const [d, s] = wb.sheets;
+    wb.edit('t', () => {
+      s.setCondFormats([newCondFormat([R('A2:A10')], { kind: 'formula', formula: '=Data!$B2>5' }, { fill: YELLOW })]);
+      s.setValidations([newValidation([R('A2:A10')], { kind: 'custom', value1: '=Data!$B2>5' })]);
+    });
+    return { wb, d, s };
+  };
+  const seen = (s: Sheet) => s.condFormats.map((c) => [c.ranges.map(rangeName).join(), (c.rule as { formula: string }).formula]);
+  it('each cell reads what it did, and #REF! where that is gone', () => {
+    const { wb, d, s } = setup();
+    undoable(wb, [d, s], () => d.deleteRows(4, 1));
+    expect(seen(s)).toEqual([['A2:A4', '=Data!$B2>5'], ['A5', '=Data!#REF!>5'], ['A6:A10', '=Data!$B5>5']]);
+    expect(s.validations.map((v) => [v.ranges.map(rangeName).join(), v.value1])).toEqual(seen(s));
+    wb.undo();
+    wb.edit('t', () => d.insertRows(4, 1));
+    expect(seen(s)).toEqual([['A2:A4', '=Data!$B2>5'], ['A5:A10', '=Data!$B6>5']]);
+    wb.undo();
+    wb.edit('t', () => d.deleteRows(1, 1));
+    expect(seen(s)).toEqual([['A2', '=Data!#REF!>5'], ['A3:A10', '=Data!$B2>5']]);
+    wb.undo();
+    wb.edit('t', () => { d.insertRows(20, 1); d.insertRows(0, 3); d.insertCols(5, 1); });
+    expect(seen(s)).toEqual([['A2:A10', '=Data!$B5>5']]);
   });
 });

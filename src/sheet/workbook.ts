@@ -39,7 +39,7 @@ import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
-import { adjustRule, adjustTemplate, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind } from './rule-moves';
+import { adjustRule, adjustRuleElsewhere, adjustTemplate, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind } from './rule-moves';
 import { PageSetup, shiftSetup } from './page-setup';
 import { DataTable, dataTableCell } from './what-if';
 import { PivotTable } from './pivot';
@@ -1118,7 +1118,7 @@ export class Sheet {
       const rows = this.wholeRowsIn(r);
       // where a formatted column crosses the row, the cell keeps the column's formatting with the
       // row's change on it, as Excel does (rows over the whole sheet: the columns change themselves)
-      if (!wholeCols) this.keepCrossings(rows.filter((row) => !this.rowStyles.has(row)), [...this.colStyles.keys()], (st) => patchStyleWith(st, patch));
+      if (!wholeCols) this.keepCrossings(rows, [...this.colStyles.keys()], (st) => patchStyleWith(st, patch), true);
       for (const row of rows) {
         this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), patch));
       }
@@ -1161,14 +1161,15 @@ export class Sheet {
    * with the change on it, as Excel gives each a format of its own, since otherwise only the row's
    * look would show there. A few as cells; many (a row across a sheet formatted whole) as blocks, so
    * they don't count as cells in use out to the last column. Places in a formatted block are left
-   * to what changes the block (layRange, patchEmpty).
+   * to what changes the block (layRange, patchEmpty). `rowsChange`: the rows are the ones changing
+   * (else the columns); `few`: as cells (of a larger set of crossings, all of it counts).
    */
-  private keepCrossings(rows: number[], cols: number[], change: (st: CellStyle | undefined) => CellStyle | undefined): void {
+  private keepCrossings(rows: number[], cols: number[], change: (st: CellStyle | undefined) => CellStyle | undefined, rowsChange = false, few = rows.length * cols.length <= FEW_CROSSINGS): void {
     if (!rows.length || !cols.length) return;
-    // what would show without this: the row's look, changed with it where the row had none
-    const fresh = change(undefined);
-    const same = (row: number, col: number, next: CellStyle | undefined) => sameStyle(next, this.rowStyles.get(row) ?? fresh ?? this.colStyles.get(col));
-    if (rows.length * cols.length <= FEW_CROSSINGS) {
+    // what would show without this: the row's look after the change (the column's where the row then has none)
+    const after = rowsChange ? (row: number) => change(this.rowStyles.get(row)) : (row: number) => this.rowStyles.get(row);
+    const same = (row: number, col: number, next: CellStyle | undefined) => sameStyle(next, after(row) ?? this.colStyles.get(col));
+    if (few) {
       for (const row of rows) for (const col of cols) {
         if (this.cell(row, col) || this.rangeStyleAt(row, col)) continue;
         const next = change(this.baseStyle(row, col));
@@ -1176,7 +1177,24 @@ export class Sheet {
       }
       return;
     }
-    for (const [r1, r2] of runsIn(rows)) for (const [c1, c2] of runsIn(cols)) this.layRange({ r1, c1, r2, c2 }, change, false, true);
+    // rows alike side by side, and columns, are one block
+    const alike = (list: number[], look: (i: number) => CellStyle | undefined): [number, number][] => runsIn(list).flatMap(([a, b]) => {
+      const out: [number, number][] = [];
+      for (let i = a, from = a; i <= b; i++) if (i === b || !sameStyle(look(i), look(i + 1))) { out.push([from, i]); from = i + 1; }
+      return out;
+    });
+    const rowRuns = alike(rows, (row) => this.rowStyles.get(row)), colRuns = alike(cols, (col) => this.colStyles.get(col));
+    const box: Range = { r1: rowRuns[0][0], c1: colRuns[0][0], r2: rowRuns[rowRuns.length - 1][1], c2: colRuns[colRuns.length - 1][1] };
+    const kept = this.rangeStyles.filter((x) => rangesOverlap(x.range, box));
+    // (all laid at once: each on its own reads and compares every block of the sheet)
+    const lay: RangeStyle[] = [];
+    for (const [r1, r2] of rowRuns) for (const [c1, c2] of colRuns) {
+      const range: Range = { r1, c1, r2, c2 };
+      if (kept.some((x) => rangesOverlap(x.range, range))) { this.layRange(range, change, false, true); continue; }
+      const next = change(this.lineStyle(r1, c1) ?? this.wb.normalStyle);
+      if (!same(r1, c1, next)) lay.push({ range, style: next ?? {} });
+    }
+    if (lay.length) this.setRangeStyles([...this.rangeStyles, ...lay]);
   }
 
   /**
@@ -1532,7 +1550,7 @@ export class Sheet {
   patchLineStyles(r: Range, change: (st: CellStyle) => Partial<CellStyle>): void {
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
     const next = (st: CellStyle | undefined) => patchStyleWith(st, change(st ?? {}));
-    if (wholeRows && !wholeCols) this.keepCrossings(this.wholeRowsIn(r).filter((row) => !this.rowStyles.has(row)), [...this.colStyles.keys()], next);
+    if (wholeRows && !wholeCols) this.keepCrossings(this.wholeRowsIn(r), [...this.colStyles.keys()], next, true);
     else if (wholeCols && !wholeRows) this.keepCrossings([...this.rowStyles.keys()], span(r.c1, Math.min(r.c2, MAX_COLS - 1)), next);
     if (r.r1 === 0 && r.r2 >= MAX_ROWS - 1) {
       for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), change(this.colStyles.get(c) ?? {})));
@@ -1556,6 +1574,14 @@ export class Sheet {
     // top, left and (for rows) bottom edges are drawn
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
     const small = this.smallBlock(r);
+    // (what each cell takes. Whole rows: as far down as the cells in use, and the block's last row for its bottom edge;
+    // the rows' own formatting takes the rest; read before the cells where the lines cross are kept,
+    // which are not in use)
+    const used: Range = {
+      r1: r.r1, c1: r.c1,
+      r2: wholeCols || wholeRows ? Math.min(r.r2, Math.max(this.lastRow, this.lastDataRow, r.r1)) : r.r2,
+      c2: wholeRows ? Math.min(r.c2, Math.max(this.lastCol, r.c1)) : r.c2,
+    };
     const sidesAt = (row: number, col: number): Partial<Record<Side, Border | undefined>> => {
       const sides: Partial<Record<Side, Border | undefined>> = {};
       if (how === 'none') Object.assign(sides, { top: undefined, right: undefined, bottom: undefined, left: undefined });
@@ -1590,12 +1616,12 @@ export class Sheet {
       // where formatted columns cross them, the cells take the borders on the column's look, as in
       // patchStyle (the first and last rows and columns of the block have sides of their own)
       if (!wholeCols) {
-        const bare = rows.filter((row) => !this.rowStyles.has(row)), cols = [...this.colStyles.keys()];
+        const cols = [...this.colStyles.keys()], few = rows.length * cols.length <= FEW_CROSSINGS;
         const parts = (list: number[], lo: number, hi: number) => [list.filter((i) => i === lo), list.filter((i) => i !== lo && i !== hi), hi === lo ? [] : list.filter((i) => i === hi)];
-        for (const rs of parts(bare, r.r1, r.r2)) for (const cs of parts(cols, 0, MAX_COLS - 1)) {
+        for (const rs of parts(rows, r.r1, r.r2)) for (const cs of parts(cols, 0, MAX_COLS - 1)) {
           if (!rs.length || !cs.length) continue;
           const sides = sidesAt(rs[0], cs[0]);
-          if (Object.keys(sides).length) this.keepCrossings(rs, cs, (st) => withSides(st, sides));
+          if (Object.keys(sides).length) this.keepCrossings(rs, cs, (st) => withSides(st, sides), true, few);
         }
       }
       for (const row of rows) {
@@ -1633,13 +1659,6 @@ export class Sheet {
       for (const k of this.keysIn(r)) one(rowOf(k), colOf(k));
       return;
     }
-    // (whole rows: as far down as the cells in use, and the block's last row for its bottom edge;
-    // the rows' own formatting takes the rest)
-    const used: Range = {
-      r1: r.r1, c1: r.c1,
-      r2: wholeCols || wholeRows ? Math.min(r.r2, Math.max(this.lastRow, this.lastDataRow, r.r1)) : r.r2,
-      c2: wholeRows ? Math.min(r.c2, Math.max(this.lastCol, r.c1)) : r.c2,
-    };
     for (let row = used.r1; row <= used.r2; row++) for (let col = used.c1; col <= used.c2; col++) one(row, col);
     if (wholeRows && !wholeCols && r.r2 > used.r2 && r.r2 < MAX_ROWS) for (let col = used.c1; col <= used.c2; col++) one(r.r2, col);
   }
@@ -1902,17 +1921,17 @@ export class Sheet {
   /** The look of a cell with no formatting at all: the workbook's Normal style. */
   private get plainLook(): CellStyle { return this.wb.normalStyle ?? {}; }
 
-  /** Where formatted rows and columns show in a block, give the cells with no formatting of their own the plain look over it (`skip`: rows left as they are). */
-  private layPlain(r: Range, skip?: (row: number) => boolean): void {
+  /** Where formatted rows and columns show in a block, give the cells with no formatting of their own the plain look over it (`skip`: rows left as they are; `own`: the look of a column pasted with one, which shows there). */
+  private layPlain(r: Range, skip?: (row: number) => boolean, own?: (col: number) => CellStyle | undefined): void {
     const R: Range = { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, MAX_ROWS - 1), c2: Math.min(r.c2, MAX_COLS - 1) };
     if (R.r1 > R.r2 || R.c1 > R.c2) return;
-    const cols = [...this.colStyles.keys()].filter((c) => c >= R.c1 && c <= R.c2);
+    const cols = [...this.colStyles.keys()].filter((c) => c >= R.c1 && c <= R.c2 && !own?.(c));
     const rows = [...this.rowStyles.keys()].filter((row) => row >= R.r1 && row <= R.r2 && !skip?.(row));
     if (!cols.length && !rows.length) return;
     const style = this.plainLook;
     const height = R.r2 - R.r1 + 1, width = R.c2 - R.c1 + 1;
     if (cols.length * height + rows.length * width <= FEW_CROSSINGS) {
-      const one = (row: number, col: number) => { const c = this.cell(row, col); if (!c?.style && !this.rangeStyleAt(row, col)) this.setCell(row, col, { ...c, style }); };
+      const one = (row: number, col: number) => { const c = this.cell(row, col); if (!c?.style && !this.rangeStyleAt(row, col)) this.setCell(row, col, { ...c, style: own?.(col) ?? style }); };
       for (const col of cols) for (let row = R.r1; row <= R.r2; row++) if (!skip?.(row)) one(row, col);
       for (const row of rows) for (let col = R.c1; col <= R.c2; col++) one(row, col);
       return;
@@ -1924,7 +1943,12 @@ export class Sheet {
     }
     const lay: RangeStyle[] = [];
     for (const [r1, r2] of bands) for (const [c1, c2] of runsIn(cols)) lay.push({ range: { r1, c1, r2, c2 }, style });
-    for (const [r1, r2] of runsIn(rows)) lay.push({ range: { r1, c1: R.c1, r2, c2: R.c2 }, style });
+    const looks: { c1: number; c2: number; style: CellStyle }[] = [];
+    if (rows.length) for (let c = R.c1; c <= R.c2; c++) {
+      const st = own?.(c) ?? style, last = looks[looks.length - 1];
+      if (last && sameStyle(last.style, st)) last.c2 = c; else looks.push({ c1: c, c2: c, style: st });
+    }
+    for (const [r1, r2] of runsIn(rows)) for (const x of looks) lay.push({ range: { r1, c1: x.c1, r2, c2: x.c2 }, style: x.style });
     if (lay.length) this.setRangeStyles([...this.rangeStyles, ...lay]);
   }
 
@@ -1963,11 +1987,25 @@ export class Sheet {
    * top, all at once (pastedStyle does the others, cell by cell).
    */
   private layPastedPlain(at: { row: number; col: number }, block: CellBlock, turn = false): void {
+    // (whole columns: over the formatted rows they cross all the way down)
+    if (!turn && at.row === 0 && block.colStyles) {
+      this.layPlain({ r1: 0, c1: at.col, r2: block.rows - 1, c2: at.col + block.cols - 1 }, (row) => !!block.rowStyles?.[row], (col) => block.colStyles?.[col - at.col]);
+      return;
+    }
     const held = Math.min(block.rows, block.cells.length);
     const wide = Math.min(block.cols, block.cells.reduce((m, line) => Math.max(m, line?.length ?? 0), 0));
     if (!held || !wide || (held * wide <= SMALL_BLOCK && !block.blocks?.length)) return;
     if (turn) this.layPlain({ r1: at.row, c1: at.col, r2: at.row + wide - 1, c2: at.col + held - 1 });
     else this.layPlain({ r1: at.row, c1: at.col, r2: at.row + held - 1, c2: at.col + wide - 1 }, (row) => !!block.rowStyles?.[row - at.row]);
+  }
+
+  /** The formatting a cell filled from another takes: what that one shows, where its own row or column would show something else. */
+  private filledStyle(fromRow: number, fromCol: number, row: number, col: number): CellStyle | undefined {
+    const own = this.cell(fromRow, fromCol)?.style;
+    if (own) return own;
+    const look = this.rangeStyleAt(fromRow, fromCol) ?? this.lineStyle(fromRow, fromCol);
+    const here = this.rangeStyleAt(row, col) ?? this.lineStyle(row, col);
+    return sameStyle(look, here) ? undefined : look ?? this.plainLook;
   }
 
   /** The formatting a pasted cell keeps as its own: the copied cell's, or the plain look where it had none and its new row or column would show through (not a copied row's own look, `lined`). */
@@ -1985,8 +2023,13 @@ export class Sheet {
       if (!block.foreign) this.layPastedPlain(at, block);
     }
     /** The copied cell's formatting (a cell past the ones read has none to give). */
-    const look = (i: number, j: number, row: number, col: number, st: CellStyle | undefined) =>
-      (j < (block.cells[i]?.length ?? 0) ? this.pastedStyle(row, col, st, !!block.rowStyles?.[i]) : st);
+    const look = (i: number, j: number, row: number, col: number, st: CellStyle | undefined) => {
+      // (whole columns: their own look, also where a formatted row crosses them)
+      if (!st && !block.foreign && at.row === 0 && block.colStyles && !block.rowStyles?.[i]) {
+        return this.rowStyles.has(row) && !this.rangeStyleAt(row, col) ? block.colStyles[j] ?? this.plainLook : undefined;
+      }
+      return j < (block.cells[i]?.length ?? 0) ? this.pastedStyle(row, col, st, !!block.rowStyles?.[i]) : st;
+    };
     const one = (i: number, j: number) => {
       const src = block.cells[i]?.[j];
       const row = at.row + i, col = at.col + j;
@@ -2315,7 +2358,7 @@ export class Sheet {
         const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : {};
         // (a picture placed in the cell goes with it, as in Excel)
         const rich = (same || !s.cell?.input) && s.cell?.rich && input === s.cell.input ? { rich: { ...s.cell.rich } } : {};
-        this.setCell(r, c, { input: keepsDef ? undefined : input, structure: s.cell?.structure, style: s.cell?.style, link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
+        this.setCell(r, c, { input: keepsDef ? undefined : input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
       }
     }
   }
@@ -2433,6 +2476,9 @@ export class Sheet {
       if (axis === 'row') this.setFrozen(line(rows), cols, line(top), left);
       else this.setFrozen(rows, line(cols), top, line(left));
     }
+    // (a split window's line too)
+    const S = this.split, now = S && line(axis === 'row' ? S.rows : S.cols);
+    if (S && now !== (axis === 'row' ? S.rows : S.cols)) this.setSplit(axis === 'row' ? { ...S, rows: now! } : { ...S, cols: now! });
   }
 
   private shiftAxis(axis: 'row' | 'col', at: number, count: number): void {
@@ -2607,7 +2653,7 @@ export class Sheet {
         } else if (firstRow >= at) firstRow += count;
         // (firstRow as it was before the change: the first of its rows still there)
         const first = d.firstRow >= at && firstRow === at && count < 0 ? at - count : d.firstRow;
-        const formula = adjustTemplate(base, this.name, ch, first, Math.max(first, this.lastDataRow), true);
+        const formula = adjustTemplate(base, this.name, ch, first, Math.max(first, this.lastDataRow));
         if (firstRow !== d.firstRow || formula !== d.formula) this.setColDef(col, { ...d, firstRow, formula });
       }
     }
@@ -3465,9 +3511,9 @@ export class Workbook {
   adjustOtherRules(chs: SheetChange[]): void {
     for (const s of this.sheets) {
       if (s.name === chs[0]?.sheet) continue;
-      const cfs = s.condFormats.map((cf) => chs.reduce((x, ch) => adjustRule(CONDITIONAL, x, s.name, ch, null)!, cf));
+      const cfs = s.condFormats.flatMap((cf) => chs.reduce<CondFormat[]>((l, ch) => l.flatMap((x) => adjustRuleElsewhere(CONDITIONAL, x, s.name, ch)), [cf]));
       if (JSON.stringify(cfs) !== JSON.stringify(s.condFormats)) s.setCondFormats(cfs);
-      const vs = s.validations.map((v) => chs.reduce((x, ch) => adjustRule(VALIDATION, x, s.name, ch, null)!, v));
+      const vs = s.validations.flatMap((v) => chs.reduce<Validation[]>((l, ch) => l.flatMap((x) => adjustRuleElsewhere(VALIDATION, x, s.name, ch)), [v]));
       if (JSON.stringify(vs) !== JSON.stringify(s.validations)) s.setValidations(vs);
     }
   }
