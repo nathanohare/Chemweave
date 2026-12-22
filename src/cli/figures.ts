@@ -22,7 +22,7 @@ import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
-import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
+import { fromAtoms, fromMolecule, moleculeHeight, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
@@ -278,7 +278,8 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
   if (electrons !== undefined && placed < electrons) throw new Error(`"electrons" is ${electrons}, but this diagram's molecular orbitals hold ${placed}.`);
   d.mo = { ...spec, labelBack: 'white', ...(typeof p.axis === 'boolean' ? { axis: p.axis } : {}) };
   d.w = size(p.width, 'width', d.w);
-  d.h = size(p.height, 'height', d.h);
+  // (a ready-made molecule at the height its names need, as the window has it)
+  d.h = size(p.height, 'height', spec.molecule ? moleculeHeight(L) : d.h);
   return { data: d, notes: [] };
 }
 
