@@ -9,7 +9,6 @@ import { DEFAULT_SCHEME_PREFS } from '../../src/chem/scheme-layout';
 import { Renderer } from '../../src/render/renderer';
 import { Doc } from '../../src/model';
 
-import { Doc, type Attachment } from '../src/model';
 
 vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } unobserve() { /* nor here */ } disconnect() { /* nor here */ } });
 window.requestAnimationFrame = () => 0;
