@@ -384,6 +384,17 @@ describe('rare orders of doing and going back', () => {
     reply('anew')(a); a.save(); sync(s, a, b);
     expect([holds(s, 'unseen'), holds(s, 'anew'), lostIn(s.h.state)]).toEqual([true, true, []]);
   });
+  it('a deletion of a comment that is accepted does not take the one that the same person made there since', () => {
+    for (const choice of ['accept', 'reject'] as const) {
+      const [a, b, s] = team('a', 'b', 's');
+      flagged(a, 'ONE'); reply('first')(a); a.save(); sync(s, a, b);
+      reply('unseen')(a); a.save();
+      b.json(FLAGS, (o) => { delete o.threads[ON]; }).compound(C, (o) => { delete o.flags.yield; }).save(); flagged(b, 'ANEW').save(); sync(s, a, b);
+      const c = a.open.find((x) => x.kind === 'deleted')!;
+      a.decide(c, choice); sync(s, a, b);
+      expect([holds(s, 'ANEW'), holds(a, 'ANEW'), lostIn(s.h.state)]).toEqual([true, true, []]);
+    }
+  });
   it('both comments stay when one goes back on resolving and the other flagged it again', () => {
     for (const first of [0, 1]) {
       const [a, b, s] = team('a', 'b', 's');

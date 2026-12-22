@@ -337,6 +337,17 @@ describe('a column that waits for a decision about its deletion', () => {
   });
 });
 
+it('a value in a row its maker deleted, which is there for a colleague who typed in it, waits when the column goes', () => {
+  const files = withTable(['Substrate', 'Yield', 'Time'], ['Toluene', '', ''], ['Benzene', '', '']);
+  for (const order of orders(0, 1, 2)) {
+    const [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
+    edit(a, type(1, 1, '64')); edit(b, (t) => deleteColumn(t, 2)); edit(c, type(1, 2, '3 h')); edit(c, (t) => deleteRow(t, 1));
+    a.get(c); expect(textsOf(a.files)[1]).toEqual(['Toluene', '64', '3 h']);
+    s.get(...order.map((i) => [a, b, c][i])); a.get(b);
+    for (const p of [s, a]) expect(JSON.stringify([textsOf(p.files), p.open])).toContain('3 h');
+  }
+});
+
 it('a deletion that someone takes instead of their own value, while its maker had typed there again, is merged in every order', () => {
   const files = withTable(['Substrate', 'Yield'], ['Toluene', ''], ['Benzene', '']);
   for (const choice of ['accept', 'reject'] as const) for (const ids of [true, false]) {

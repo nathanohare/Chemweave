@@ -1023,7 +1023,7 @@ function conflictsOf(s: State): Conflict[] {
       const c = { id: `${g.entry.id}|${d.key}|deleted`, kind: 'part' as const, key: d.reg.item, part: d.reg.part };
       // (everyone who changed it has their own)
       const theirs = new Map(g.touches.map((v) => [v.entry!.who, v]));
-      if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
+      if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg, g.touches.filter((t) => t.entry!.who === who)); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
       else push({ ...c, ...origin(d), base: lineText(all, d.reg), other: null, accept: [put(d)], reject: [stay] }, g.ord);
       continue;
     }
@@ -1035,9 +1035,11 @@ function conflictsOf(s: State): Conflict[] {
     // (one who knew deleted it too: that one waits)
     if (s.versions(d.key).some((v) => v.ord > d.ord && v.group?.contested && replaces(v, d) && s.view(v.entry!.who).shown(d.key) === v)) continue;
     const form = d.value !== null && d.reg.type !== 'in';
+    // (a field they typed in again, or flagged again, since: that is no part of it)
+    const others = g.with.filter((v) => v.undo || v.reg.type !== 'value' || !s.versions(v.key).some((x) => x.entry?.who === g.entry.who && !x.undo && x.value !== null && !all.isTakenBack(x) && replaces(x, v)));
     const stays = (v: Ver): Put => { const x = all.shown(v.key); return x ? put(x) : [v.key, null, null]; };
     const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, of)), ...of.flatMap((v) => namesOf(v))])].sort();
-    push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...of, ...g.with].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...of, ...g.with].map(stays) }, g.ord);
+    push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...of, ...others].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...of, ...others].map(stays) }, g.ord);
   }
   for (const all2 of s.aliases.values()) {
     const got = all.reference(all2);
@@ -1084,9 +1086,11 @@ function keptIn(g: Group): Ver | undefined {
   return best;
 }
 /** A row's or column's cells as text. */
-function lineText(view: View, r: Reg): string {
+function lineText(view: View, r: Reg, typed: readonly Ver[] = []): string {
   const g = view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).findIndex((k) => regOf(k)!.part === r.part);
-  if (i >= 0) return JSON.stringify(listFrom(r.type === 'row' ? g.cells[i].filter((x) => x !== '-') : g.cells.map((x) => x[i]).filter((x) => x !== '-')));
+  // (`typed`: also what they typed where they deleted the other way since, which is there for others while that waits)
+  const more = typed.filter((v) => v.reg.type === 'cell' && view.val(v.key) === v.value && !(r.type === 'row' ? g.cols.includes(`${r.item}@c/${v.reg.col}`) : g.rows.includes(`${r.item}@r/${v.reg.part}`))).map((v) => v.value!);
+  if (i >= 0) return JSON.stringify(listFrom([...(r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i])), ...more].filter((x) => x !== '-')));
   const p = view.s.file(r.file)?.parts.get(r.item)?.cell ?? [];
   return JSON.stringify(listFrom(p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return v === null || v === '-' ? [] : [v]; })));
 }
