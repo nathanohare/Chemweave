@@ -2,7 +2,7 @@ Fixed: Check NMR Data: a report in acetone with the lock's solvent in brackets, 
 Fixed: SI Project: the solvent of a 2H report with the lock in its bracket, "CHCl3 (D2O external lock)" or "CHCl3 (D2O, lock)", is CHCl3 alone.
 Fixed: Check NMR Data: a report's own header written with a semicolon, "(400 MHz; CDCl3)", is read beside a literature comparison.
 Fixed: SI Project: a temperature given in both units after the δ, "δ 298 [25 °C]: 171.4", is no longer read as a shift.
-Fixed: Canvas: palladium(II) acetate and acetylacetonate drawn with labels that keep their charge (OAc, acac on Pd2+) are counted as MX₂ and ML₂X₂, not as cations with neutral ligands; an acetate between two metals gives X to one and L to the other.
+Fixed: Canvas: palladium(II) acetate drawn with OAc labels that keep their charge on Pd2+ is counted as MX₂, not as a cation with neutral ligands; an acetate between two metals gives X to one and L to the other.
 Fixed: Files: saving a CDX file says when the comment of the document or of a page has characters the format cannot hold.
 Fixed: Command line: comparing two drawings tells an S-shaped arrow in a frame from its mirror image.
 Fixed: Command line: add_figure accepts a true or false setting given as text, and refuses any other text instead of reading "false" as true.
