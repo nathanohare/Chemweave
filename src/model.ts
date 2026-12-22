@@ -3,9 +3,9 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect, boundSweep } from './geom';
+import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, gluePoint, paintedBox } from './objects';
+import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
@@ -18,10 +18,11 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
-import { layoutText, PPT_SINGLE } from './text/layout';
+import { labelCharge } from './label-charge';
+import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
 
@@ -313,6 +314,36 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
   if (!g || !head || head.dummy || head.z !== 6 || head.charge) return false;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
   return !own.some((b) => b.order !== 1) && drawn + own.length + (head.hCount ?? 0) < 4;
+}
+
+/**
+ * The charge on a ring's carbon itself, plain or labeled: its own, one typed in its label (CH−, CMe−),
+ * or one given to the whole label that no other atom of it takes: C, CMe or CNH2 with a −, whose
+ * hydrogens are written, not CCO2 with one, whose carboxylate takes it (negativeChargeSite). 0 for
+ * any atom but carbon, for a contracted group, and for a carbon with no p orbital free for the ring
+ * (CH2, CMe2).
+ */
+export function ringCarbonCharge(a: Atom): number {
+  if (a.z !== 6) return 0;
+  if (!a.label) return a.charge;
+  const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z !== 6) return 0;
+  if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
+  if (!a.charge || labelCharge(a.label)) return head.charge;
+  // (its ring bonds, one of them double: the writer's count)
+  const used = g.atoms.map((_, i) => (i ? 0 : 3));
+  for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
+  const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+}
+
+/**
+ * Whether the charge given to a labeled atom is its ring carbon's, a cyclopentadienide's, however the
+ * ring is drawn (a circle or double bonds), for the molfile writer, a group's SMILES and Expand Label.
+ */
+export function labelChargeOnRing(doc: Doc, a: Atom): boolean {
+  return !!a.label && a.charge < 0 && doc.inOddAromaticRing(a.id) && ringCarbonCharge(a) === a.charge;
 }
 
 /**
@@ -743,6 +774,37 @@ export function captionBase(style: { captionFont: string }): TextBase | undefine
   return f && !/^arial$/i.test(f) ? { font: f } : undefined;
 }
 
+/** How wide text is, for putting it in the middle or at the bottom of its box: the app gives its own fonts' widths (measureText); Arial's otherwise. */
+let boxMeasure: Measure = (t, s, _f, st) => arialWidth(t, s, st.includes('bold'));
+export const setBoxMeasure = (m: Measure): void => { boxMeasure = m; };
+
+/** How far below its box's top a caption's first baseline goes (see InBox): the text laid out as slides lay it out, `base` its placeholder's look. */
+export function inBoxDy(c: Omit<Caption, 'id'>, at: BoxText, base: TextBase | undefined, size: number): number {
+  // (with no text, where its first line will be)
+  const text = c.runs.some((r) => r.text) ? c.runs : [{ text: 'X' }];
+  const lay = layoutText({ ...c, runs: applyBase(text, base), single: PPT_SINGLE }, base?.size ?? size, boxMeasure);
+  const first = lay.lines[0] ? lay.lines[0].ascent / ASCENT : base?.size ?? size;
+  const spare = (c.boxH ?? 0) - at.t - at.b - (lay.box.y2 - lay.box.y1);
+  return at.t + (at.anchor === 'ctr' ? spare / 2 : at.anchor === 'b' ? spare : 0) + PPT_ASCENT * first;
+}
+
+/** What a change to a caption must hold for its text to be put in its box again. */
+const IN_BOX_KEYS = ['runs', 'paras', 'wrap', 'boxH', 'fit', 'cols', 'colGap', 'lineHeight', 'lineSpacing', 'inBox'] as const;
+
+/** A caption with its text put where it goes in its box (InBox), the box where it is. */
+export function putInBox<C extends Omit<Caption, 'id'>>(c: C, base: TextBase | undefined, size: number): C {
+  if (!c.inBox || c.boxH === undefined) return c;
+  const dy = inBoxDy(c, c.inBox, base, size);
+  const by = dy - c.inBox.dy;
+  if (Math.abs(by) < 1e-6) return c;
+  // (turned text: along the box's own side, as it turns about its start)
+  const a = ((c.rot ?? 0) * Math.PI) / 180;
+  return { ...c, x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: { ...c.inBox, dy } };
+}
+
+/** A box's margins made bigger or smaller with it. */
+export const scaleInBox = (b: InBox, k: number): InBox => ({ ...b, l: b.l * k, t: b.t * k, r: b.r * k, b: b.b * k, dy: b.dy * k });
+
 export function applyBase(runs: TextRun[], base: TextBase | undefined): TextRun[] {
   if (!base) return runs;
   return runs.map((r) => {
@@ -1009,7 +1071,19 @@ export interface Caption {
    * text) while the box's width, height, fit, direction and turn are unchanged here.
    */
   pbox?: string;
+  /** Slides: where the text sits in its box of height boxH, as PowerPoint puts it there; left out, the text starts at the box's top left corner. */
+  inBox?: InBox;
 }
+
+/** A PowerPoint text box's margins, in points, and which way its text is lined up in it, up and down (Top when left out). */
+export interface BoxText { l: number; t: number; r: number; b: number; anchor?: 'ctr' | 'b' }
+
+/**
+ * Text in a PowerPoint box: `x` and `wrap` of the caption are inside the left and right margins, and
+ * its first baseline is `dy` below the box's top. Text in the middle or at the bottom of its box is
+ * put there again whenever it, or its box, changes (Doc.updateCaption); the box stays where it is.
+ */
+export interface InBox extends BoxText { dy: number }
 
 /**
  * The shape of a highlight: discs and round-ended bands (round), or straight bands with sharp
@@ -1787,6 +1861,8 @@ export interface TableCell {
   noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
+  /** Documents: the way its text runs in Word (w:textDirection), kept for Word; shown across here. */
+  textDir?: 'tbRl' | 'btLr' | 'lrTbV' | 'tbRlV' | 'tbLrV';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
   fig?: { w: number; h: number };
   /** Documents: the cell's own borders (Word's cell borders), over the table style's. */
@@ -2058,8 +2134,17 @@ export function renameOldTorsionCharts(shapes: Iterable<Shape>): void {
   for (const s of shapes) if (s.torsion && s.name === OLD_TORSION_NAME) s.name = 'Torsional energy chart';
 }
 
+/** Frame.speciesAtoms with each atom's new number (`to`); one with none is 0, so the others keep their places in the list. */
+export const mapSpeciesAtoms = (species: number[][], to: (id: number) => number | undefined): number[][] =>
+  species.map((ids) => (Array.isArray(ids) ? ids.map((id) => (id ? to(id) ?? 0 : 0)) : []));
+
 export interface Frame {
   atoms: number[];
+  /**
+   * An energy diagram's drawn species, in drawing order: the atom made for each atom of the species' stored
+   * structure, in that structure's order, 0 for one no longer there. The next redraw finds the species by it.
+   */
+  speciesAtoms?: number[][];
   captions: number[];
   arrows: number[];
   shapes: number[];
@@ -2163,6 +2248,8 @@ export class Doc {
    * different drawing.
    */
   restores = 0;
+  /** `version` with `restores`: what a memo of something worked out from the drawing is kept by, never the same for two different drawings here. */
+  get stamp(): string { return `${this.version}/${this.restores}`; }
   /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
   amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
@@ -2583,7 +2670,7 @@ export class Doc {
     } else {
       // its glow, shadow and reflection reach past its box (and a turned shape's corners stick out):
       // all it paints, as the renderer finds what to draw in a tile (paintedBox)
-      const b = paintedBox(e as Shape);
+      const b = paintedBox(e as Shape, this.style.lineWidth);
       this.dirtyRects.push({ x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: b.y2 + 4 });
     }
   }
@@ -2929,8 +3016,8 @@ export class Doc {
    * changes the bond's E or Z, as the picture shows. Depths kept from a turn, or from a chair or
    * boat beside it, would still say the old one where the molfile reads E or Z from depths (the
    * bond seen nearly edge-on, or beside a chair or boat: keepDepthDoubles), so the moved neighbour's
-   * depth is set to the nearest that reads the other way round in 3-D too (a later turn keeps it),
-   * or dropped (the picture then decides) where none does. Review of #795.
+   * depth is set to agree with the picture in 3-D too, or dropped with its 3-D position when
+   * no depth within reach agrees. Review of #795.
    */
   private recheckDepthDoubles(doubles: { bond: number; four: number[]; was: [number, number, number][] }[], moved: Set<number>): void {
     // cis (1) or trans (−1) as the picture shows it: the two neighbours on one side of the bond's line or not
@@ -2945,6 +3032,10 @@ export class Doc {
       const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
       const p0 = picture(was), p1 = picture(now);
       if (!p0 || !p1 || p0 === p1) continue;
+      // (nearly in line with the bond, as all are seen edge-on, the picture shows no side: a nudge there changes nothing)
+      const off = (n: number) => Math.abs((now[1][0] - now[0][0]) * (now[n][1] - now[0][1]) - (now[1][1] - now[0][1]) * (now[n][0] - now[0][0])) / (Math.hypot(now[1][0] - now[0][0], now[1][1] - now[0][1]) || 1);
+      const [o1, o2] = [off(2), off(3)].sort((a, b) => a - b).map((d) => d / (this.style.bondLength || 14.4));
+      if (o2 < 0.1 || (o1 < 0.05 && o2 < 0.25)) continue;
       // (E or Z as the picture now shows it)
       const want = p1;
       // the neighbour to set: one that moved (or the first)
@@ -2952,17 +3043,24 @@ export class Doc {
       const L = Math.hypot(was[1][0] - was[0][0], was[1][1] - was[0][1], was[1][2] - was[0][2]) || 1;
       // (the depth nearest the one that puts it in the plane of the bond and the other end's
       // neighbour, so a flat alkene stays flat and a later turn's picture shows what its depths
-      // say; within two bonds of where it was)
+      // say; prefer a change within two bonds of where it was)
       const [e, f, o] = k === 2 ? [now[0], now[1], now[3]] : [now[1], now[0], now[2]];
       const ax = [f[0] - e[0], f[1] - e[1], f[2] - e[2]], ov = [o[0] - e[0], o[1] - e[1], o[2] - e[2]];
       const nrm = [ax[1] * ov[2] - ax[2] * ov[1], ax[2] * ov[0] - ax[0] * ov[2], ax[0] * ov[1] - ax[1] * ov[0]];
       const z0 = now[k][2];
-      const flat = Math.abs(nrm[2]) > 0.05 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
+      const flat = Math.abs(nrm[2]) > 1e-9 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
       const zs = [flat, z0];
       for (let j = 1; j <= 40; j++) zs.push(z0 + j * L / 20, z0 - j * L / 20);
       const near = zs.filter((z) => Math.abs(z - z0) <= 2 * L).sort((p, q) => Math.abs(p - flat) - Math.abs(q - flat));
+      // A foreshortened bond can need a larger change to reach its plane. Nearly edge-on,
+      // the intersection can be arbitrarily far away, so bound this last try as well.
+      if (Number.isFinite(flat) && Math.abs(flat - z0) <= 8 * L && !near.includes(flat)) near.push(flat);
       const best = near.find((z) => read(now.map((v, i) => (i === k ? [v[0], v[1], z] as [number, number, number] : v))) === want);
-      if (best !== now[k][2]) this.updateAtom(four[k], { depth: best });
+      if (best === undefined) this.updateAtom(four[k], { depth: undefined, xyz: undefined });
+      else if (best !== z0) {
+        const a = at[k]!;
+        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [a.x, a.y, -best] as [number, number, number] } : {}) });
+      }
     }
   }
 
@@ -3047,7 +3145,20 @@ export class Doc {
     const c = this.captions.get(id);
     if (!c) return;
     this.touch('c', id);
-    this.rawSet('c', id, { ...c, ...patch, id });
+    const next: Caption = { ...c, ...patch, id };
+    this.rawSet('c', id, next.inBox && IN_BOX_KEYS.some((k) => k in patch) ? this.inItsBox(next) : next);
+  }
+
+  private inItsBox(c: Caption): Caption {
+    return putInBox(c, c.ph ? this.textStyles?.[c.ph] : undefined, this.style.captionSize);
+  }
+
+  /** The slide's text styles changed (the slide master's): text in the middle or at the bottom of its box is put there again. Not an undo step of its own. */
+  settleText(): void {
+    for (const c of [...this.captions.values()]) {
+      const next = c.ph ? this.inItsBox(c) : c;
+      if (next !== c) this.rawSet('c', c.id, next);
+    }
   }
 
   removeCaption(id: number): void {
@@ -3068,7 +3179,9 @@ export class Doc {
     const a = this.arrows.get(id);
     if (!a) return;
     this.touch('r', id);
-    this.rawSet('r', id, arcInBounds({ ...a, ...patch, id }));
+    // (a new curve is no longer the arc of an ellipse the last one was, unless it comes with its own)
+    const reshaped = 'bez' in patch && patch.bez !== a.bez && !('ellipse' in patch) && a.ellipse;
+    this.rawSet('r', id, arcInBounds({ ...a, ...patch, ...(reshaped ? { ellipse: undefined } : {}), id }));
   }
 
   removeArrow(id: number): void {
@@ -3254,8 +3367,9 @@ export class Doc {
     // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
     // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
     // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
-    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
-      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
+    // (a carbon labeled with its H or a group counts as the plain one does)
+    if (a && (aromatic >= 2 && aromaticCarbonIon(a.z, ringCarbonCharge(a), aromatic) && this.inOddAromaticRing(atomId)
+      || !a.label && aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
@@ -3512,7 +3626,8 @@ export class Doc {
 
   /**
    * The room a caption takes, as bounds() counts it: its text measured (every line of it), at
-   * least the stored width when it has one.
+   * least the stored width when it has one (a file's; text made bigger since runs past it). Turned
+   * text: the box round it as it is turned.
    */
   captionExtent(c: Caption): Rect {
     // (a guess past a short caption at the page's edge adds a page; each caption's layout is kept
@@ -3525,7 +3640,8 @@ export class Doc {
     }
     const b = memo.box;
     const bottom = Math.max(c.y + 4, c.y + b.y2, c.fit && c.boxH ? c.y + b.y1 + c.boxH : -Infinity);
-    return { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + (c.width === undefined ? b.x2 : c.width), y2: bottom };
+    const box = { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + Math.max(b.x2, c.width ?? -Infinity), y2: bottom };
+    return c.rot ? boxOf(turnedCorners(box, c, c.rot)) : box;
   }
 
   private measureBounds(): Rect | null {
@@ -3535,7 +3651,7 @@ export class Doc {
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
     // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
-    for (const s of this.shapes.values()) { const b = paintedBox(s); grow(b.x1, b.y1); grow(b.x2, b.y2); }
+    for (const s of this.shapes.values()) { const b = paintedBox(s, this.style.lineWidth); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;
     return { x1, y1, x2, y2 };
   }

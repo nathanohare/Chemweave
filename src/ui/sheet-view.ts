@@ -10,7 +10,7 @@
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
-import { formatValue, generalFitting } from '../sheet/numfmt';
+import { formatValue, generalFitting, turnedNumber } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
@@ -42,6 +42,7 @@ import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, grou
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine } from './sheet-lines';
+import { widePieces } from '../text/layout';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -1753,12 +1754,12 @@ export class SheetView {
     return fits;
   }
 
-  /** Text broken into lines that fit a width: between words, and inside a word longer than a line, as in Excel. */
+  /** Text broken into lines that fit a width: between words (Chinese and Japanese between their characters), and inside a word longer than a line, as in Excel. */
   private wrapLines(text: string, font: string, width: number): string[] {
     const out: string[] = [];
     for (const para of text.split('\n')) {
       let line = '';
-      for (const word of (para.match(/\S*\s|\S+$/g) ?? [para])) {
+      for (const word of (para.match(/\S*\s|\S+$/g) ?? [para]).flatMap(widePieces)) {
         if (line && this.textWidth(line + word, font) <= width) { line += word; continue; }
         if (line) out.push(line.trimEnd());
         line = word;
@@ -2307,7 +2308,11 @@ export class SheetView {
     const lineH = this.lineHeight(style) * this.zoom;
     const valign = style?.valign ?? 'bottom';
     let last = c;
-    if (style?.rotate) { this.drawTurned(text, style, x, y, w, h, pad, align, valign, font); return c; }
+    if (style?.rotate) {
+      if (typeof v === 'number') text = turnedNumber(v, text, style.numFmt, style.rotate, { w, h, line: lineH }, (t) => this.textWidth(t, font));
+      this.drawTurned(text, style, x, y, w, h, pad, align, valign, font);
+      return c;
+    }
     if (style?.wrap) {
       const lines = this.wrapLines(text, font, w - 2 * pad);
       const total = lines.length * lineH;

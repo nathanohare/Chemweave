@@ -173,10 +173,22 @@ function mailLike(s: string): boolean {
   return host.length >= 3 && host.slice(1, -1).includes('.');
 }
 
-/** `word` without the punctuation after it (a full stop ends the sentence, not the link), counted back from its end. */
+/**
+ * `word` without the punctuation after it (a full stop ends the sentence, not the link), counted back from its end.
+ * A closing bracket with its opening one before it in the word is part of the address (…/wiki/Mercury_(element)).
+ */
 function withoutTrailingPunctuation(word: string): string {
+  const open = { ')': 0, ']': 0 };
+  /** Where the closing brackets with an opening one before them are. */
+  const paired = new Set<number>();
+  for (let k = 0; k < word.length; k++) {
+    const c = word[k];
+    if (c === '(') open[')']++;
+    else if (c === '[') open[']']++;
+    else if ((c === ')' || c === ']') && open[c] > 0) { open[c]--; paired.add(k); }
+  }
   let i = word.length;
-  while (i > 0 && '.,;:!?)]\'"’”'.includes(word[i - 1])) i--;
+  while (i > 0 && '.,;:!?)]>\'"’”）］｝＞」』〉》'.includes(word[i - 1]) && !paired.has(i - 1)) i--;
   return word.slice(0, i);
 }
 
@@ -438,13 +450,19 @@ export function wellFormed(text: string): string {
   return from === 0 ? text : out + text.slice(from);
 }
 
+/** An address with a scheme (file:, zotero:, onenote:), of two letters or more: one letter is a drive (C:). */
+const OTHER_SCHEME = /^[a-z][\w+.-]+:/i;
+
 /**
  * A link as an Office file's relationship target: web and e-mail addresses as they are, a file
  * as a file: address (a path on its own stays relative to the file, with forward slashes).
  */
 export function officeTarget(link: string): string {
   // (a web or e-mail address as the file gives it back: the characters XML can't hold are left out when it is written, and a tab or line break in an attribute is read as a space)
-  if (linkKind(link) !== 'file' || /^file:/i.test(link)) return asReadBack(link);
+  // (another program's address, zotero: or onenote:, too: linkFromTarget gives it back as written, so encoding it here would encode it again at every save; one letter is a drive)
+  if (linkKind(link) !== 'file') return asReadBack(link);
+  // (a space, which no address has, as one is written)
+  if (OTHER_SCHEME.test(link)) return asReadBack(link).replace(/ /g, '%20');
   // (a lone surrogate half, from a damaged file, has no UTF-8 form: encodeURI throws on it, so it is read as the replacement character)
   const enc = (p: string) => encodeURI(wellFormed(p.replace(/\\/g, '/'))).replace(/#/g, '%23');
   if (/^[a-z]:[\\/]/i.test(link)) return `file:///${enc(link)}`;
@@ -461,6 +479,6 @@ function asReadBack(text: string): string {
 /** A link from an Office file's relationship target (the other way from officeTarget). */
 export function linkFromTarget(target: string): string {
   const t = target.trim();
-  if (/^[a-z][\w+.-]*:/i.test(t) && !/^[a-z]:[\\/]/i.test(t)) return t;
+  if (OTHER_SCHEME.test(t)) return t;
   try { return decodeURI(t).replace(/%23/gi, '#'); } catch { return t; }
 }

@@ -10,8 +10,9 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
+import { ownFlash, waterBoils, withoutSolutions } from '../chem/source-values';
 import { ESTIMATE_NOTE, readBoilingPoint } from '../chem/boiling-point';
-import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readFlashPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -162,8 +163,8 @@ function patternSvg(p: IsotopePeak[]): string {
     <text x="${x(p[0].mz)}" y="${H - 1}" text-anchor="middle">${p[0].mz.toFixed(1)}</text></svg>`;
 }
 
-function deg(k: number | null): string {
-  return k === null ? '' : `${Math.round(k - 273.15)} °C`.replace('-', '−');
+function deg(k: number, prefs: AnalysisPrefs): string {
+  return tempText(k - 273.15, prefs.units.temp);
 }
 
 /**
@@ -241,7 +242,7 @@ function pkaSitesHtml(sites: PkaSite[]): string {
 }
 
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
-function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, tip: string): string {
+function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, tip: string, prefs: AnalysisPrefs): string {
   const v = (x: number | null | undefined, d: number, unit: string) => (x === null || x === undefined ? '<span class="muted">—</span>' : `${x.toFixed(d).replace('-', '−')} ${unit}`);
   // (past Joback's limit the critical temperature and vapor pressure are left out, as worked out
   // from the boiling point, but the rest has its own group sums: see jobackTb)
@@ -249,7 +250,7 @@ function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, t
   const sci = (x: number) => x.toExponential(1).replace('e', ' × 10^').replace(/\^\+?(-?\d+)$/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
   const vpTip = 'Estimated at 25 °C from the boiling point (Lyman\'s Antoine-type method; solids corrected with Walden\'s rule). Rough: often within a factor of 2–3.';
   return `<details class="thermo"><summary title="${esc(tip)}">Critical point and thermochemistry (est.)</summary><table>
-    <tr><th>Critical temperature</th><td>${v(jb.tc === null || jb.tc === undefined ? null : jb.tc - 273.15, 0, '°C')}</td></tr>
+    <tr><th>Critical temperature</th><td>${jb.tc === null || jb.tc === undefined ? '<span class="muted">—</span>' : deg(jb.tc, prefs)}</td></tr>
     <tr><th>Critical pressure</th><td>${v(jb.pc, 1, 'bar')}</td></tr>
     <tr><th>Critical volume</th><td>${v(jb.vc, 0, 'cm³/mol')}</td></tr>
     <tr><th title="Ideal gas at 298 K">ΔH<sub>f</sub>° (gas)</th><td>${v(jb.hf, 1, 'kJ/mol')}</td></tr>
@@ -257,7 +258,7 @@ function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, t
     <tr><th title="Ideal gas at 298 K">C<sub>p</sub> (gas)</th><td>${v(jb.cp, 1, 'J/(mol·K)')}</td></tr>
     <tr><th title="At the boiling point">ΔH<sub>vap</sub></th><td>${v(jb.hvap, 1, 'kJ/mol')}</td></tr>
     <tr><th>ΔH<sub>fus</sub></th><td>${v(jb.hfus, 1, 'kJ/mol')}</td></tr>
-    <tr><th title="${esc(vpTip)}">Vapor pressure</th><td>${vp === null ? '—' : vp >= 0.1 ? v(vp >= 1000 ? vp / 1000 : vp, vp >= 1000 ? 1 : 2, vp >= 1000 ? 'kPa' : 'Pa') : `${sci(vp)} Pa`}</td></tr>
+    <tr><th title="${esc(vpTip)}">Vapor pressure</th><td>${vp === null ? '—' : pressureHtml(vp / 1000, prefs)}</td></tr>
     <tr><th title="${esc('Estimated vapor pressure over estimated solubility (ESOL), 25 °C. Rough: often within a factor of 10.')}">Henry's law constant</th><td>${henry === null ? '—' : `${sci(henry)} Pa·m³/mol`}</td></tr>
     </table></details>`;
 }
@@ -295,8 +296,8 @@ export function nameHtml(state: NameState): string {
 }
 
 
-/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from. */
-export interface BenchValue { v: number; measured: boolean; at?: number | null; from?: { c: number; pressure: string } }
+/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `q`, the < > ~ its source writes before it; `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from. */
+export interface BenchValue { v: number; measured: boolean; at?: number | null; q?: string; from?: { c: number; pressure: string } }
 /** The bench values of a structure, as far as they are known: °C, g/mL, kPa and n. */
 export type Bench = Partial<Record<'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri', BenchValue>>;
 
@@ -308,14 +309,17 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   const out: Bench = {};
   const m = (k: keyof Bench, v: number | null) => { if (v !== null && isFinite(v)) out[k] = { v, measured: true }; };
   if (c) {
-    m('density', readDensity(c.density));
+    m('density', readDensity(c.density, c.title));
     // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
-    const bp = readBoilingPoint(c.boilingPoint);
+    // (a solution's values left out, as Physical Constants does: 111 °C is hypochlorite solution's)
+    const bp = readBoilingPoint(c.boilingPoint.map(withoutSolutions).filter((t) => !waterBoils(readTemperature([t]) ?? 0, t, r.smiles)));
     if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.from ? { from: bp.from } : {}) };
-    m('mp', readTemperature(c.meltingPoint));
-    const vp = readPressureAt(c.vaporPressure ?? []);
-    if (vp && isFinite(vp.kPa)) out.vp = { v: vp.kPa, measured: true, at: vp.at };
-    m('flash', readTemperature(c.flashPoint ?? []));
+    m('mp', readTemperature(c.meltingPoint.map(withoutSolutions)));
+    const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
+    // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
+    const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20;
+    if (vp && isFinite(vp.kPa) && !gas) out.vp = { v: vp.kPa, measured: true, at: vp.at, ...(vp.q ? { q: vp.q } : {}) };
+    m('flash', readFlashPoint((c.flashPoint ?? []).map(ownFlash)));
     m('ri', readRefractiveIndex(c.refractiveIndex ?? []));
   }
   const p = r.props;
@@ -353,11 +357,16 @@ const BENCH_TIPS: Record<string, string> = {
   vp: 'Estimated at 25 °C from the boiling point; often within a factor of 2–3',
 };
 
+/** A pressure (kPa) as the panel writes it, in the chosen unit, its power of ten raised. */
+function pressureHtml(kPa: number, prefs: AnalysisPrefs): string {
+  return esc(pressureText(kPa, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
+}
+
 /** A bench value as the panel writes it, in the chosen units. */
 function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   if (k === 'density') return `${x.v.toFixed(x.measured ? 3 : 2)} g/mL`;
   if (k === 'ri') return x.v.toFixed(4);
-  if (k === 'vp') return esc(pressureText(x.v, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
+  if (k === 'vp') return esc(x.q ?? '') + pressureHtml(x.v, prefs);
   return tempText(x.v, prefs.units.temp);
 }
 
@@ -418,7 +427,7 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
       const x = bench[key];
       if (!x) return null;
       // plain text (the box writes values as text): raised exponents as superscript digits
-      const v = key === 'vp' ? pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
+      const v = key === 'vp' ? (x.q ?? '') + pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
       // (a vapor pressure with the temperature it is for, as in the panel: 25 °C for an estimate)
       const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
       return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: at !== null ? `${v} (${tempText(at, prefs.units.temp)})` : v,
@@ -563,7 +572,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p)) : '';
+      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p, prefs)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
@@ -617,7 +626,7 @@ export function jobackGroupList(groups: Record<string, number>): string {
 }
 
 /** The Properties section: Crippen, Lipinski, Joback, ESOL and pKa estimates. */
-function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): string {
+function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>, prefs: AnalysisPrefs): string {
   const jb = p.joback;
   const groups = jobackGroupList(jb.groups);
   const tip = `Joback–Reid group contributions (Chem. Eng. Commun. 1987, 57, 233). Rough: typical errors are 10–25 °C, more for large molecules.${groups ? ' Groups: ' + groups + '.' : ''}`;
@@ -630,12 +639,12 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
       <tr><th>Rotatable bonds</th><td>${p.rotb}</td></tr>
       <tr><th>Heavy atoms</th><td>${p.heavy}</td></tr>
       <tr><th title="Fraction of carbons that are sp³">Fsp<sup>3</sup></th><td>${p.fsp3.toFixed(2)}</td></tr>
-      <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jobackTb(jb) === null ? '<span class="muted">—</span>' : deg(jobackTb(jb)!)}</td></tr>
-      <tr><th title="${esc(tip)}">Melting point (est.)</th><td>${jb.tm === null ? '<span class="muted">—</span>' : deg(jb.tm)}</td></tr>
+      <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jobackTb(jb) === null ? '<span class="muted">—</span>' : deg(jobackTb(jb)!, prefs)}</td></tr>
+      <tr><th title="${esc(tip)}">Melting point (est.)</th><td>${jb.tm === null ? '<span class="muted">—</span>' : deg(jb.tm, prefs)}</td></tr>
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip)}${pkaSitesHtml(p.pka)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}${pkaSitesHtml(p.pka)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */

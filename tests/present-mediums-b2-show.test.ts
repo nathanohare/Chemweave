@@ -24,13 +24,13 @@ vi.mock('../src/deck/slide-view', async (orig) => ({
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false }));
 vi.mock('../src/fonts', () => ({ registerBundledFonts: () => undefined }));
 // the audience window's link to the presenter: its messages are handed in by the test
-const link = vi.hoisted(() => ({ on: null as null | ((m: unknown) => void) }));
+const link = vi.hoisted(() => ({ on: null as null | ((m: unknown) => void), sent: [] as unknown[] }));
 vi.mock('../src/deck/show-link', async (orig) => ({
   ...(await orig<typeof import('../src/deck/show-link')>()),
   ShowLink: class {
     constructor(_who: string, on: (m: unknown) => void) { link.on = on; }
     open() { return Promise.resolve(); }
-    send() {}
+    send(m: unknown) { link.sent.push(m); }
     close() {}
   },
 }));
@@ -39,6 +39,8 @@ import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { Player } from '../src/deck/playback';
 import { Presenter, bySlideNow, shownDeck } from '../src/ui/present';
+import { PresenterView } from '../src/ui/presenter-view';
+import { ShowActions } from '../src/ui/show-actions';
 import { deckData } from '../src/deck/show-link';
 
 const noop = () => undefined;
@@ -143,5 +145,64 @@ describe('zooming while looking round a canvas slide', () => {
     expect(p.zoomAt(0)).toBe(false);
     expect(p.freeView).toEqual(near);
     p.stop();
+  });
+});
+
+describe('a custom show that plays a slide more than once', () => {
+  const two = () => { const d = Deck.blank(new Doc()); d.attach(); d.setLayout('blank'); d.addSlide('blank'); return d; };
+
+  it('goes on in the audience\'s window from the place the presenter\'s show has reached', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const d = two();
+    const pv = new PresenterView();
+    const p = new Player(document.createElement('canvas'), d);
+    try {
+      await pv.start(d, 0, { order: [0, 1, 0, 1] });
+      const mine = (pv as unknown as { player: Player }).player;
+      mine.show(1, { pos: 3 });
+      link.sent.length = 0;
+      mine.onAuto(1, 0);
+      const go = link.sent.find((m) => (m as { kind: string }).kind === 'go') as { i: number; done: number; transition: boolean; pos: number };
+      p.order = [0, 1, 0, 1];
+      p.show(1, { pos: 1 });
+      p.follow(go.i, go.done, false, go.pos);
+      expect(p.position).toBe(3);
+      // the last place: nothing after it
+      expect(p.after(1)).toBe(-1);
+    } finally { pv.stop(); p.stop(); open.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
+  it('goes to its last place by a Last Slide link', () => {
+    const d = two();
+    const p = new Player(document.createElement('canvas'), d);
+    p.order = [0, 1, 0];
+    p.show(0);
+    const actions = new ShowActions(d, p, document.createElement('canvas'), {
+      go: (i: number, pos?: number) => p.show(i, { pos }), next: noop, prev: noop, end: noop, open: noop,
+    });
+    actions.follow('#last');
+    expect(p.position).toBe(2);
+    p.stop();
+  });
+});
+
+describe('Presenter View: the audience\'s window opening', () => {
+  it('finishes the opening transition here, so one click then goes on in both windows', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const d = Deck.blank(new Doc());
+    d.attach(); d.setLayout('blank'); d.addSlide('blank');
+    d.slides[0].transition = { kind: 'fade', dur: 1 };
+    const pv = new PresenterView();
+    try {
+      await pv.start(d, 0, {});
+      const p = (pv as unknown as { player: Player }).player;
+      expect(p.busy).toBe(true);
+      link.on!({ kind: 'hello' });
+      expect(p.busy).toBe(false);
+      p.next();
+      expect(p.i).toBe(1);
+    } finally { pv.stop(); open.mockRestore(); vi.unstubAllGlobals(); }
   });
 });

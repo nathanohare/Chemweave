@@ -30,12 +30,15 @@ export const AUTO_STEPS_DEFAULTS: AutoStepsOptions = { effect: 'wipe', product: 
 
 /** One piece that comes in: what is in it, which way its arrow points, and where it is. */
 export interface StepPiece {
-  kind: 'first' | 'arrow' | 'product';
+  /** The scheme's first species, a species a later step starts from that wasn't shown yet (a branch's own), an arrow with its conditions, or what a step makes. */
+  kind: 'first' | 'start' | 'arrow' | 'product';
   /** The step it belongs to (0 for the first species). */
   step: number;
   sel: Selection;
   from: Side;
   box: Rect;
+  /** An arrow's: where the species it starts from and the one it makes are (Camera Follow takes both in). */
+  ends?: Rect[];
 }
 
 const empty = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
@@ -50,13 +53,15 @@ function sideFrom(a: Vec, b: Vec): Side {
 /**
  * The selected scheme's pieces, in the order they come in: the first species, then for each step
  * its arrow with its conditions and + signs, and the species it makes (not again when a cycle
- * comes back to its start). Null when no steps are found.
+ * comes back to its start). A step that starts from a species not shown yet (a branch) brings that
+ * in before its arrow. Null when no steps are found.
  */
 export function stepPieces(doc: Doc, m: Measure, scope: Scope): StepPiece[] | null {
   const read = readSlots(doc, m, scope);
   if (!read || !read.links.length) return null;
   const out: StepPiece[] = [];
   const used = new Set<number>();
+  const boxes = new Map<number, Rect>();
   const boxOf = (s: Selection): Rect => {
     const rs: Rect[] = [];
     for (const id of s.atoms) { const a = doc.atoms.get(id)!; rs.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }); }
@@ -70,31 +75,36 @@ export function stepPieces(doc: Doc, m: Measure, scope: Scope): StepPiece[] | nu
     for (const it of items) {
       for (const a of it.atoms) {
         // the whole structure, with its bonds
-        for (const id of doc.fragmentOf(a)) s.atoms.add(id);
+        if (!s.atoms.has(a)) for (const id of doc.fragmentOf(a)) s.atoms.add(id);
       }
       if (it.caption !== undefined) s.captions.add(it.caption);
       if (it.shape !== undefined) s.shapes.add(it.shape);
     }
     for (const id of s.atoms) for (const b of doc.adj.get(id) ?? []) s.bonds.add(b);
   };
-  const slot = (k: number, kind: 'first' | 'product', step: number, from: Side) => {
+  const slot = (k: number, kind: 'first' | 'start' | 'product', step: number, from: Side) => {
     if (used.has(k)) return;
     used.add(k);
     const s = empty();
     addItems(s, [...read.slots[k].items, ...read.slots[k].labels]);
-    if (s.atoms.size || s.captions.size || s.shapes.size) out.push({ kind, step, sel: s, from, box: boxOf(s) });
+    if (!s.atoms.size && !s.captions.size && !s.shapes.size) return;
+    const box = boxOf(s);
+    boxes.set(k, box);
+    out.push({ kind, step, sel: s, from, box });
   };
   const first = read.links[0];
   slot(first.from, 'first', 0, sideFrom(first.arrow.tail, first.arrow.head));
   read.links.forEach((l, i) => {
     const from = sideFrom(l.arrow.tail, l.arrow.head);
     // a step that starts from a species not shown yet (a branch) brings it in first
-    if (!used.has(l.from)) slot(l.from, 'product', i + 1, from);
+    if (!used.has(l.from)) slot(l.from, 'start', i + 1, from);
     const s = empty();
     s.arrows.add(l.arrow.id);
     addItems(s, [...l.above, ...l.below, ...l.inside, ...l.plusses]);
-    out.push({ kind: 'arrow', step: i + 1, sel: s, from, box: boxOf(s) });
+    const arrow: StepPiece = { kind: 'arrow', step: i + 1, sel: s, from, box: boxOf(s) };
+    out.push(arrow);
     slot(l.to, 'product', i + 1, from);
+    arrow.ends = [boxes.get(l.from), boxes.get(l.to)].filter((b): b is Rect => !!b);
   });
   return out;
 }
@@ -160,22 +170,29 @@ export function stepAnims(doc: Doc, pieces: StepPiece[], o: AutoStepsOptions, wa
     const steps = Math.max(...pieces.map((p) => p.step));
     keys = [];
     for (let s = 1; s <= steps; s++) {
-      // the view for step s: what it starts from (the step before's species) and what it brings
+      // the view for step s: the species it starts from (on a branch, not the one the step before made) and what it brings
       const now = pieces.filter((p) => p.step === s);
-      const before = pieces.filter((p) => p.step === s - 1 && p.kind !== 'arrow');
       // a step takes the canvas's keyframe at its place in the route as it is (its title, tint and spotlight) and moves it to the step
       const was = canvas.data.keys[s - 1];
-      const key = stepKey([...before, ...now].map((p) => p.box), canvas.size, was ? was.id : ++id, L);
+      const key = stepKey(now.flatMap((p) => [p.box, ...(p.ends ?? [])]), canvas.size, was ? was.id : ++id, L);
       // (the steps are the route now: a detour off the old one is not a detour of it)
-      const { detour: _detour, ...kept } = was ?? {};
-      keys.push(was ? { ...(kept as Keyframe), x: key.x, y: key.y, zoom: key.zoom } : key);
+      const { detour: _detour, spot, ...kept } = was ?? {};
+      // (a spotlight is a place on the canvas: one not in the keyframe's new window would leave the whole step dimmed)
+      const e = 0.5, right = key.x + canvas.size.w * key.zoom, foot = key.y + canvas.size.h * key.zoom;
+      const lit = spot && spot.x1 >= key.x - e && spot.y1 >= key.y - e && spot.x2 <= right + e && spot.y2 <= foot + e;
+      keys.push(was ? { ...(kept as Keyframe), x: key.x, y: key.y, zoom: key.zoom, ...(lit ? { spot } : {}) } : key);
     }
   }
+  // (the last step whose click has begun)
+  let begun = 0;
   for (const p of pieces) {
     if (p.kind === 'first') { if (o.first) add(p, 'click'); continue; }
-    if (p.kind === 'arrow') {
-      // the view moves to the step first (the first step's view is where the show starts)
-      if (keys && p.step > 1) { anims.push(cameraAnim(keys[p.step - 1].id)); add(p, 'after'); } else add(p, 'click');
+    if (p.kind === 'arrow' || p.kind === 'start') {
+      // the view moves to the step first (the first step's view is where the show starts), then what a branch starts from, then its arrow
+      if (begun < p.step && keys && p.step > 1) { anims.push(cameraAnim(keys[p.step - 1].id)); begun = p.step; }
+      const had = anims.length;
+      add(p, begun < p.step ? 'click' : 'after');
+      if (anims.length > had) begun = p.step;
       continue;
     }
     add(p, o.product === 'click' ? 'click' : o.product);
@@ -194,7 +211,9 @@ export function stepClicks(pieces: StepPiece[], o: Pick<AutoStepsOptions, 'produ
   const start: StepPiece[] = [], clicks: StepPiece[][] = [];
   for (const p of pieces) {
     if (p.kind === 'first') { if (o.first) clicks.push([p]); else start.push(p); continue; }
-    if (p.kind === 'arrow' || o.product === 'click' || !clicks.length) { clicks.push([p]); continue; }
+    // (an arrow comes in on the click of what its branch starts from)
+    const led = p.kind === 'arrow' && clicks[clicks.length - 1]?.some((q) => q.kind === 'start' && q.step === p.step);
+    if (p.kind === 'start' || (p.kind === 'arrow' && !led) || (p.kind === 'product' && o.product === 'click') || !clicks.length) { clicks.push([p]); continue; }
     clicks[clicks.length - 1].push(p);
   }
   return { start, clicks };

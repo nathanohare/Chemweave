@@ -8,6 +8,42 @@ import { isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment, inPolygon } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
+/**
+ * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C, or
+ * its like, C=C=O or N=C=N (the middle atom has both double bonds): a neutral ligand, not an allyl
+ * anion, as the molfile writer leaves it.
+ */
+export function hapticAllene(doc: Doc, ids: readonly number[]): boolean {
+  if (ids.length !== 3) return false;
+  return ids.some((mid) => ids.every((id) => id === mid || doc.bondBetween(mid, id)?.order === 2));
+}
+
+/**
+ * The two ends of each chain of three bonded to a metal through its middle whose middle carbon has a
+ * double bond out of the chain (an η³ carbonate O–C(=O)–O, oxyallyl, trimethylenemethane): the molfile
+ * writer reads an end drawn plain as an anion, with a hydrogen less than its bonds would give, so an end
+ * that keeps them all, the OH of a hydrogencarbonate, is a label. Not a chain with a charge drawn on it, or
+ * with a double bond out of an end (a quinone's), read as drawn. Each end with the other one.
+ */
+export function plainAnionEnds(doc: Doc): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const c of doc.atoms.values()) {
+    if (c.multi?.length !== 3 || c.variable) continue;
+    const bondsOf = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    const far = (b: Bond, id: number) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+    if (!bondsOf(c.id).some((b) => isMetalAtom(far(b, c.id)))) continue;
+    const chain = c.multi.map((id) => doc.atoms.get(id));
+    if (chain.some((a) => !a || a.charge || a.radical)) continue;
+    const mid = c.multi.find((m) => c.multi!.every((k) => k === m || doc.bondBetween(m, k)));
+    if (mid === undefined || doc.atoms.get(mid)!.z !== 6) continue;
+    const ends = c.multi.filter((m) => m !== mid);
+    const away = bondsOf(mid).filter((b) => !ends.includes(far(b, mid).id));
+    if (away.length !== 1 || away[0].order !== 2 || ends.some((m) => bondsOf(m).some((b) => b.order !== 1))) continue;
+    ends.forEach((m, i) => { if ([6, 8, 16, 34, 52].includes(doc.atoms.get(m)!.z)) out.set(m, ends[1 - i]); });
+  }
+  return out;
+}
+
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
 /** ηⁿ, as written before a ligand's name or formula. */

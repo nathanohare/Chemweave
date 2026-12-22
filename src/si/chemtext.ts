@@ -5,16 +5,16 @@
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from '../text/formula-marks';
 import { NUCLEUS } from '../text/nucleus';
+import { formulaUnits } from '../chem/r-numbers';
 import { GuardedRegExp, guarded, notAfter, reflag } from '../regex-behind';
 
 // Element symbols: IUPAC Periodic Table of the Elements, plus D and T. Kept in step with
-// src/text/chemtext.ts (Pr and Ac are also propyl and acetyl, so they are in GROUPS).
+// src/text/chemtext.ts (Pr and Ac are also propyl and acetyl, read the same either way).
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
   + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
   + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
-const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
-  'Cbz', 'Fmoc', 'Piv', 'Tol', 'Mes', 'TMS', 'TES'];
+const UNITS_READ = formulaUnits(ELEMENTS, ALKYL_MARKS);
 // Ligands written in lower case: part of a formula inside brackets (Pd2(dba)3); "pin" also after B (B2pin2).
 const LIGANDS = ['dba', 'cod', 'nbd', 'bpy', 'bipy', 'dtbbpy', 'dtbpy', 'ppy', 'phen', 'py', 'acac',
   'pin', 'cat', 'dppf', 'dppe', 'dppp', 'dppb', 'tmeda'];
@@ -26,7 +26,7 @@ const alternatives = (words: string[]): string => [...words].sort((a, b) => b.le
 const anyCase = (alts: string): string => alts.replace(/[A-Za-z]/g, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 
 // (the i, n, s or t that counts is marked first: see formula-marks.ts)
-const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${alternatives([...ELEMENTS, ...GROUPS])})`;
+const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${UNITS_READ})`;
 const INNER = `(?:${alternatives(LIGANDS).replace(/\bpin\b/, `[p${PIN_MARK}]in`)}|${UNIT})`;
 const PAREN = `\\((?:${INNER}\\d*)+\\)\\d*`;
 const BRACKET = `\\[(?:${INNER}\\d*|${PAREN})+\\]\\d*`;

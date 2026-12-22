@@ -120,7 +120,9 @@ export class MasterPanel {
       const typed = i.value;
       onChange(typed);
       for (const f of this.fills) f();
-      if (i.value !== typed && typed.trim() && Math.abs(Number(i.value) - Number(typed)) <= 0.05 + 1e-9) i.value = typed;
+      // (one outside the box's limits was refused or brought within them: never kept, however near)
+      const n = Number(typed), taken = !(i.min && n < Number(i.min)) && !(i.max && n > Number(i.max));
+      if (i.value !== typed && typed.trim() && taken && Math.abs(Number(i.value) - n) <= 0.05 + 1e-9) i.value = typed;
     });
     return i;
   }
@@ -241,8 +243,8 @@ export class MasterPanel {
         if (!c) return;
         const r = rect();
         const f = { x: patch.x ?? r.x1, y: patch.y ?? r.y1, w: patch.w ?? r.x2 - r.x1, h: patch.h ?? r.y2 - r.y1 };
-        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
-        edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH }));
+        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify, ...(c.inBox ? { text: c.inBox } : {}) }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
+        edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH, ...(c.inBox ? { inBox: fields.inBox } : {}) }));
       };
       // (a width or height must be within its box's limits, 0.5% to 1000% of the slide; a box can start off the slide, so X and Y can be anything)
       const num = (label: string, get: () => number, set: (v: number) => void, size = false) => {

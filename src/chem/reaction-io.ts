@@ -10,18 +10,38 @@ export interface ReactionParts<T> {
 
 /** A reaction SMILES at its two arrows: the > of a dative bond, N->[Cu], is a bond's. */
 const splitArrows = (t: string): string[] => t.replace(/->/g, '-\u0001').split('>').map((p) => p.replace(/\u0001/g, '>'));
+/**
+ * A line starting with a CXSMILES, in the way of a pattern's match: the text, the SMILES, what is
+ * between the bars, and what comes after the closing bar (nothing, or a list's name); null for any
+ * other text. The block ends at its first bar outside $…$ atom labels, whose text may hold one, so a
+ * second |…| on the line, another structure's or a remark's, is never part of it. The one place that
+ * finds a block: typed and pasted text, reactions and SMILES lists all read it here.
+ */
+export function cxMatch(text: string): [text: string, smiles: string, extras: string, after: string] | null {
+  const head = /^(\S+)\s+\|/.exec(text);
+  if (!head) return null;
+  const from = head[0].length;
+  // (labels are a whole field, from its first $ to a $ before the next comma or the closing bar: a
+  // $ anywhere else, a remark's price, is only a character)
+  const labels = /\$[^$\n\r\u2028\u2029]*\$(?=[,|])/y;
+  let end = text.indexOf('|', from);
+  for (let i = from; i < end;) {
+    labels.lastIndex = i;
+    if (text[i] === '$' && labels.test(text)) { i = labels.lastIndex; if (i > end) end = text.indexOf('|', i); }
+    const comma = text.indexOf(',', i);
+    if (comma < 0) break;
+    i = comma + 1;
+  }
+  if (end < 0 || /[\n\r\u2028\u2029]/.test(text.slice(from, end))) return null;
+  return [text, head[1], text.slice(from, end), text.slice(end + 1)];
+}
 
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
-  // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
-  // ending in \|$, which is tried again from each space before a bar, " | | | …")
-  let t = text.trim();
-  const sp = t.search(/\s/);
-  if (sp >= 0) {
-    const extras = t.slice(sp).trimStart();
-    if (!(extras.length >= 2 && extras.startsWith('|') && extras.endsWith('|') && !/[\n\r\u2028\u2029]/.test(extras))) return false;
-    t = t.slice(0, sp);
-  }
+  // (CXSMILES extras, " |…|", taken off the end)
+  const cx = cxMatch(text.trim());
+  if (cx?.[3]) return false;
+  const t = cx ? cx[1] : text.trim();
   if (!t) return false;
   const parts = splitArrows(t).map((p) => p.replace(/->|<-/g, '-'));
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
@@ -35,9 +55,9 @@ const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
  * anything else. From ChemAxon's "ChemAxon Extended SMILES and SMARTS" documentation.
  */
 export function cxSmiles(text: string): { smiles: string; extras: string } | null {
-  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
+  const m = cxMatch(text.trim());
   // (a dative bond, N->[Cu] or [Cu]<-N, is a bond, not a reaction's arrow)
-  const plain = m ? m[1].replace(/->|<-/g, '-') : '';
+  const plain = m && !m[3] ? m[1].replace(/->|<-/g, '-') : '';
   return m && SMILES_CHARS.test(plain) && !plain.includes('>') ? { smiles: m[1], extras: m[2] } : null;
 }
 
@@ -209,7 +229,7 @@ export function cxLeftOutNote(text: string, before = false): string {
  * is given.
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
-  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
+  const cx = cxMatch(text.trim()), m = cx?.[3] ? null : cx;
   const [r, a, p] = splitArrows(m ? m[1] : text.trim());
   const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
   const parts = { reactants: each(r), agents: each(a), products: each(p) };
@@ -273,6 +293,8 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
   const v30Raw = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 '));
   const indent = v30Indent(v30Raw);
   const v30 = v30Raw
+    // (spaces after a "-" don't stop it going on, as v30Indent has it)
+    .map((l) => l.trimEnd())
     .reduce<string[]>((out, l) => { if (out.length && out[out.length - 1].endsWith('-')) out[out.length - 1] = out[out.length - 1].slice(0, -1) + v30Continued(l, indent); else out.push(l.slice(7)); return out; }, [])
     .map((l) => l.trim());
   const xy: [number, number][] = [];
@@ -451,12 +473,13 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   const counts = v30Words(lines[at + 4] ?? '');
   if (!counts?.startsWith('COUNTS ')) return null;
   const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
+  // (no agent count: any agents are kept, as readRxnFile has it)
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
   const ours = lines[at + 2]?.trim() === 'Chemweave';
   const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
   let into: string[] | null = null;
-  for (let i = at + 5; i < lines.length; i++) {
+  for (let i = at + 5; i < lines.length && !RD_RECORD.test(lines[i]); i++) {
     const w = v30Words(lines[i]);
     if (w === null) continue;
     const [verb, what] = w.split(' ');
@@ -484,17 +507,24 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
     }
   }
   // (every species the counts line names: a file cut short is not read as a smaller reaction)
-  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || parts.agents.length !== (n[2] || 0)) return null;
+  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || (n[2] !== undefined && parts.agents.length !== n[2])) return null;
   return parts;
 }
 
-/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
-export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
+/**
+ * The fixed-width molecule counts of a V2000 RXN file. The agent count is optional: `na` is null when it
+ * is blank or not a number, and the molecules past the reactants and products are then the agents.
+ */
+export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number | null } | null {
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
-  const na = parseInt(counts.slice(6, 9), 10) || 0;
-  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
+  const agents = parseInt(counts.slice(6, 9), 10);
+  const na = Number.isFinite(agents) ? agents : null;
+  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || (na ?? 0) < 0) return null;
   return { nr, np, na };
 }
+
+/** Where the next record of an RD file starts (a reaction, or a field of data): the lines from here on are not this reaction's molecules. */
+export const RD_RECORD = /^\s*\$(?:RXN|RFMT|MFMT|DTYPE)\b/;
 
 /** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
@@ -507,15 +537,18 @@ export function parseRxn(text: string): ReactionParts<string> | null {
   const { nr, np, na } = counts;
   i += 5;
   const mols: string[] = [];
-  while (i < lines.length) {
+  while (i < lines.length && !RD_RECORD.test(lines[i])) {
     if (!lines[i].startsWith('$MOL')) { i++; continue; }
     const start = ++i;
+    // (past its title, program and comment lines and its counts: a title can say M  END)
+    i += 4;
     while (i < lines.length && !lines[i].startsWith('M  END')) i++;
     if (i >= lines.length) return null;
     mols.push(lines.slice(start, i + 1).join('\n') + '\n');
     i++;
   }
-  // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
-  if (mols.length < nr + np + na) return null;
-  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
+  // (every species the counts line names, agents too, and none besides: a file cut short is not read as a
+  // smaller reaction, nor a molecule left out without a word, as the V3000 reader has it)
+  if (mols.length < nr + np + (na ?? 0) || (na !== null && mols.length > nr + np + na)) return null;
+  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np) };
 }

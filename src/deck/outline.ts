@@ -4,6 +4,7 @@
 
 import type { Caption, Doc, ParaStyle, TextRun } from '../model';
 import { normalizeRuns, plainText, retextRuns, styleOf } from '../richtext';
+import { carriedPara } from '../text/paragraphs';
 
 export interface OutlineLine { text: string; level: number }
 export interface SlideOutline {
@@ -29,10 +30,16 @@ export function slideOutline(doc: Doc): SlideOutline {
 /** Body lines as the outline's text: one a line, a tab in for each level. */
 export const outlineText = (lines: OutlineLine[]): string => lines.map((l) => '\t'.repeat(l.level) + l.text).join('\n');
 
-/** The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels). */
-export function parseOutline(text: string): OutlineLine[] {
+/**
+ * The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels).
+ * `had`: the lines it was made from; one still as it was shown is that line, so spaces its text starts with stay text.
+ */
+export function parseOutline(text: string, had: OutlineLine[] = []): OutlineLine[] {
   if (!text) return [];
-  return text.split('\n').map((line) => {
+  const shown = had.map((l) => outlineText([l])), known = new Map(had.map((l, i) => [shown[i], l]));
+  return text.split('\n').map((line, i) => {
+    const same = shown[i] === line ? had[i] : known.get(line);
+    if (same) return { ...same };
     const m = /^((?:\t| {4})*)/.exec(line)![1];
     const level = Math.min(8, (m.match(/\t/g)?.length ?? 0) + (m.match(/ {4}/g)?.length ?? 0));
     return { text: line.slice(m.length), level };
@@ -128,6 +135,27 @@ function withBreaks(raw: string, edited: string, kept?: TitleKept): string {
 const sameRuns = (a: TextRun[], b: TextRun[]) => JSON.stringify(normalizeRuns(a)) === JSON.stringify(normalizeRuns(b));
 
 /**
+ * The paragraphs of a body whose lines changed from `was` to `now`: the lines the same at its start
+ * and end keep their own formatting, those changed between them take it one by one, and each line
+ * added has that of the line before it, as Enter gives it (the first, that of the line it went in
+ * front of). A body with no lines yet starts from its empty line's formatting.
+ */
+function linesParas(paras: ParaStyle[] | undefined, was: string[], now: OutlineLine[]): ParaStyle[] {
+  const m = was.length, n = now.length, max = Math.min(m, n);
+  let p = 0, q = 0;
+  while (p < max && was[p] === now[p].text) p++;
+  while (q < max - p && was[m - 1 - q] === now[n - 1 - q].text) q++;
+  const out: ParaStyle[] = [];
+  now.forEach((l, i) => {
+    const old = i >= n - q ? i - n + m : i < m - q ? i : -1;
+    const from: ParaStyle = old >= 0 ? { ...(paras?.[old] ?? {}) } : carriedPara(out[i - 1] ?? paras?.[0] ?? {});
+    if (l.level) from.level = l.level; else delete from.level;
+    out.push(from);
+  });
+  return out;
+}
+
+/**
  * Write a title and body lines into a slide's placeholders (inside an edit of `doc`). Only what
  * changed is written, so a placeholder's own formatting stays when its text did not change.
  * `looks` (from Outline View) gives each character's bold, italic, underline and position, by
@@ -151,14 +179,10 @@ export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[]
     let runs = !retexted ? b.runs : text ? (b.runs.length ? retextRuns(b.runs, text, style) : [{ ...style, text }]) : [];
     if (looks?.body) runs = withLooks(runs, looks.body.flatMap((l, i) => [...l, ...(i < looks.body!.length - 1 ? [undefined] : [])]));
     if (retexted) {
-      // each line keeps its old paragraph's look (a bullet, for body text), at its new level
-      const paras: ParaStyle[] = body.map((l, i) => {
-        const old = b.paras?.[i] ?? b.paras?.[b.paras.length - 1] ?? (b.ph === 'body' ? { list: 'bullet' as const } : {});
-        const p: ParaStyle = { ...old };
-        if (l.level) p.level = l.level; else delete p.level;
-        return p;
-      });
-      doc.updateCaption(b.id, { runs, paras: paras.length ? paras : b.ph === 'body' ? [{ list: 'bullet' }] : undefined });
+      // each line keeps its own paragraph's look (a bullet, or none), at its new level; a body left
+      // with no text keeps its first line's for what is typed next
+      const paras = linesParas(b.paras, (was.body ?? []).map((l) => l.text), body.length ? body : [{ text: '', level: 0 }]);
+      doc.updateCaption(b.id, { runs, paras: paras.some((p) => Object.keys(p).length) ? paras : undefined });
       changed = true;
     } else if (!sameRuns(runs, b.runs)) { doc.updateCaption(b.id, { runs }); changed = true; }
   }

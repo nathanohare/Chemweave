@@ -103,8 +103,7 @@ export const RULES: EntryRule[] = [
     raw: 'atomCharge',
     scope: ['src/'],
     owners: ['src/label-charge.ts', 'src/chem/species.ts'],
-    // (warnings.ts: a plain ring carbon's charge, where the two agree; it came in with #1181 while this check was being written)
-    known: { 'src/chem/aromatic.ts': 1, 'src/chem/warnings.ts': 1 },
+    known: { 'src/chem/aromatic.ts': 1 },
     why: "an atom's charge is read in many places, and a contracted label's group (BF4−) or a label's written charge (NMe3+) was missed by each new one: salts split or merged wrongly (#1153, #1165)",
   },
   {
@@ -113,7 +112,7 @@ export const RULES: EntryRule[] = [
     raw: 'labelAtomAt',
     scope: ['src/'],
     owners: ['src/chem/labels.ts'],
-    known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/molfile.ts': 1 },
+    known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1 },
     why: 'which atom of a label a bond joins, and whether a line from a metal is a lone pair given to it, was read one way by the writer and another by the reader and the H count (#1133, #1168)',
   },
   {
@@ -205,7 +204,7 @@ export const RAW_FORMS: RawForm[] = [
     scope: ['src/main.ts'],
     isRaw: (n, sf) => (ts.isCallExpression(n) && /^(this\.)?doc\.atoms\.(keys|values|entries|forEach)$/.test(calleeText(n, sf)))
       || (ts.isForOfStatement(n) && /^(this\.)?doc\.atoms$/.test(n.expression.getText(sf).replace(/\s+/g, ''))),
-    known: { 'src/main.ts': 7 },
+    known: { 'src/main.ts': 6 },
     why: "a command with nothing picked works on what is drawn: every atom took in a hidden figure's and a hidden PowerPoint object's (#1154, #1165)",
   },
   {

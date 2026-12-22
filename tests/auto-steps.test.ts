@@ -4,7 +4,7 @@
 // (first species; each arrow with its conditions; each product) move apart in the show and in
 // PowerPoint, each click brings the next step, and on a canvas slide the view follows.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { chemRuns } from '../src/text/chemtext';
@@ -221,4 +221,15 @@ describe('Auto-Animate Steps', () => {
     const { anims } = stepAnims(doc, pieces, AUTO_STEPS_DEFAULTS, []);
     expect(buildOffer(doc, m, sel(arrows), false, anims)).toBeNull();
   });
+});
+
+it('expands a fragment only once per animation piece', () => {
+  const { doc, m } = scheme();
+  const calls = vi.spyOn(doc, 'fragmentOf');
+  const pieces = stepPieces(doc, m, all())!;
+  expect(pieces[0].sel.atoms.size).toBe(6);
+  // readSlots also walks the fragments. Each pass should traverse a component once.
+  const ids = [...pieces[0].sel.atoms];
+  const traversals = calls.mock.calls.filter(([id]) => ids.includes(id)).length;
+  expect(traversals).toBeLessThan(6);
 });

@@ -199,8 +199,30 @@ function shortLater(g: MiniGraph, written: Set<number> | undefined): boolean {
     if (k === 0 || !written?.has(k) || a.dummy || a.aromatic) return false;
     const low = lowestValence(a.z, a.charge);
     const orders = g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order);
-    return low !== undefined && valenceOfBonds(orders, a.z) + (a.hCount ?? 0) < low;
+    const used = valenceOfBonds(orders, a.z) + (a.hCount ?? 0);
+    // (or between two of its normal valences, as the S of CH3SO2 is with five bonds)
+    return low !== undefined && (used < low || !!metalBondRoom(a.z, used, a.charge));
   });
+}
+
+/**
+ * A label's graph read with `ext` bonds to the structure (0 or 1), when that leaves no atom written in it
+ * short of bonds or over them: with none, the label is a whole molecule (H2NCH2Ph, PhCH2OH, CH3COCH3);
+ * with one, a group joined by its first atom alone (CN, H2NCH2CH2). Null for any other, so the O of
+ * CH3CO2, the C of PhCO, the last C of HOCH2C#C and the S of CH3SO2 say the label is no whole molecule,
+ * and for an ion or a label with a group that could be anything. An abbreviation's atoms aren't looked at.
+ */
+export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
+  const { g, written, over } = buildLabel(label, ext);
+  if (!g || !written || over.length || g.atoms.length < 2) return null;
+  const whole = g.atoms.every((a, k) => {
+    if (a.dummy || a.charge || a.rad) return false;
+    if (!written.has(k) || a.aromatic) return true;
+    const low = lowestValence(a.z);
+    const used = valenceOfBonds([...g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), ...(k === 0 && ext ? [1] : [])], a.z) + (a.hCount ?? 0);
+    return low === undefined || (used >= low && metalBondRoom(a.z, used) === 0);
+  });
+  return whole ? g : null;
 }
 
 /** Labels that stand for "any group" and are left out of formula and mass. */
@@ -932,6 +954,23 @@ export function fitStacked<T extends { stacked?: 'up' | 'down' }>(spec: T, bondD
   return toward > 0.25 ? { ...spec, stacked: spec.stacked === 'up' ? 'down' : 'up' } : spec;
 }
 
+/** The elements hydrogen comes before in a formula: oxygen, sulfur, selenium, tellurium and the halogens. */
+const AFTER_H = new Set(['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I', 'At']); // duplicate-ok: an order in formulas, not the NMR panel's atoms whose H exchanges (which has N)
+
+/**
+ * Is this the automatic label of an atom with no bonds that is written hydrogen first: HCl, H2O, H2S,
+ * HS−, H3O+? IUPAC Red Book 2005, IR-4.4.2.1: the symbols go in the order of its Table VI, hydrogen
+ * after nitrogen and carbon (NH3, CH4) and before the elements of groups 16 and 17. OH− and OH• stay
+ * as usually written, which the book allows (IR-4.4.3.1). A label typed by hand stays as typed.
+ */
+export function loneHydrogenFirst(spec: LabelSpec, bonds: number): boolean {
+  const [el] = spec.tokens;
+  return bonds === 0 && spec.hCount > 0 && spec.tokens.length === 1 && el.count === 1 && AFTER_H.has(el.text) && !(el.text === 'O' && spec.hCount === 1);
+}
+
+/** Hydronium on its own (and its sulfur and selenium likes): H3O⁺, whose direction the CDXML writer tells other programs. */
+export const hydronium = (spec: LabelSpec, bonds: number): boolean => spec.hCount === 3 && loneHydrogenFirst(spec, bonds);
+
 /**
  * Which way a label runs from its atom: to the right (OH), to the left (HO), or with the
  * H stacked above or below (the NH of a ring).
@@ -941,13 +980,15 @@ export function fitStacked<T extends { stacked?: 'up' | 'down' }>(spec: T, bondD
  * atom has two or more bonds, the H is stacked on the opposite side (pyrrole's NH below).
  * Otherwise the label runs right, or left when the sum leans right at all (HO with a bond 5°
  * right of vertical). When the bonds cancel out (a straight line through the atom), the H
- * goes on the first free side of right, left, above, below.
+ * goes on the first free side of right, left, above, below. An atom with no bonds is written as
+ * in a formula (loneHydrogenFirst).
  */
 export function labelDir(spec: LabelSpec, bondDirs: { x: number; y: number }[], just: 'auto' | 'left' | 'right' = 'auto'): 'right' | 'left' | 'up' | 'down' {
   spec = fitStacked(spec, bondDirs);
   if (spec.stacked) return spec.stacked;
   if (just === 'left') return 'left';
   if (just === 'right') return 'right';
+  if (loneHydrogenFirst(spec, bondDirs.length)) return 'left';
   spec = typedH(spec);
   let sx = 0, sy = 0;
   for (const d of bondDirs) { sx += d.x; sy += d.y; }
@@ -990,12 +1031,13 @@ function bracketUnits(tail: Token[]): Token[][] | null {
  * position, and the rest of the label runs away from the bonds (p. 46).
  */
 export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number, measure: Measure, just: 'auto' | 'left' | 'right' = 'auto'): LabelLayout {
+  // (before typedH, which makes a typed SH2 look like an automatic one)
+  const dir = labelDir(spec, bondDirs, just);
   spec = fitStacked(typedH(spec), bondDirs);
   const head = spec.tokens[0];
   const tail = spec.tokens.slice(1);
   const hTok: Token | null = spec.hCount > 0 ? { kind: 'el', text: 'H', count: spec.hCount, charge: '' } : null;
   const chargeText = spec.charge ? (Math.abs(spec.charge) > 1 ? String(Math.abs(spec.charge)) : '') + (spec.charge > 0 ? '+' : '−') : '';
-  const dir = labelDir(spec, bondDirs, just);
 
   const runs: GlyphRun[] = [];
   const boxes: LabelLayout['boxes'] = [];
@@ -1329,7 +1371,7 @@ export interface MiniGraph { atoms: MiniAtom[]; bonds: MiniBond[] }
 
 /**
  * Whether a group's SMILES has stereo marks (@ at an atom, / or \\ on a bond). parseSmiles keeps
- * them on its atoms (MiniAtom.chiral and dbl), for miniSmiles; the molfile writer leaves them out.
+ * them on its atoms (MiniAtom.chiral and dbl), for miniSmiles, graphSmiles and the molfile writer (label-stereo.ts).
  */
 export function smilesHasStereo(smi: string): boolean {
   return /[@/\\]/.test(smi);
@@ -1338,12 +1380,15 @@ export function smilesHasStereo(smi: string): boolean {
 /** Numbers the atoms of each SMILES read with stereo marks (MiniAtom.sid), so no two readings share one. */
 let nextSid = 1;
 
+/** An atom's own number for stereo marks (MiniAtom.sid), given it if it has none. */
+export const sidOf = (a: MiniAtom): number => (a.sid ??= nextSid++);
+
 /**
  * Copies of a group's atoms with stereo sids of their own (MiniAtom.sid), the stereo's references
  * renamed to match: each copy of an abbreviation in a label (XvaXva, Xva2) is then told from the
  * others, and its E/Z and R/S name its own neighbours, never another copy's.
  */
-function freshSids(atoms: MiniAtom[]): MiniAtom[] {
+export function freshSids(atoms: MiniAtom[]): MiniAtom[] {
   if (!atoms.some((a) => a.sid !== undefined)) return atoms.map((a) => ({ ...a }));
   const map = new Map<number, number>();
   for (const a of atoms) if (a.sid !== undefined) map.set(a.sid, nextSid++);
@@ -2388,12 +2433,19 @@ class LabelBuilder {
     // is one of its ligands, each copy on the metal: PdCl2(PPh3)2, Pd(PPh3)Cl, not a P–P chain; so
     // is carbon monoxide, Fe(CO)5. A group with free valence of its own, (CH2)3 in Zn(CH2)3CO2Et,
     // still links a chain)
-    const whole = () => sub.g.atoms.every((a, i) => {
-      // (an abbreviation's own first atom, the C of each Cy of PCy3, whose hydrogens aren't written)
-      if (sub.body.has(i) || a.dummy || (sub.heads.has(i) && sub.open(i) === 0)) return true;
-      const low = lowestValence(a.z, a.charge);
-      return low !== undefined && sub.used(i) >= low;
-    });
+    // (so is a group with one bond to make, a thiolate or phosphide, Pd(SMe)2: each copy on the metal, not
+    // an S–S chain. Counted by each atom's lowest valence, an abbreviation's by its one bond: the P of PMe3
+    // has none left and the S of SMe one, whatever their higher valences would hold)
+    const whole = () => {
+      let free = 0;
+      return sub.g.atoms.every((a, i) => {
+        if (sub.body.has(i) || a.dummy) return true;
+        const low = sub.heads.has(i) ? undefined : lowestValence(a.z, a.charge);
+        if (!sub.heads.has(i) && low === undefined) return false;
+        free += low === undefined ? sub.open(i) : Math.max(0, low - sub.used(i));
+        return free <= 1;
+      });
+    };
     const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2 && !it.charge
       && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
     const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || whole());
@@ -3720,6 +3772,16 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
     }
   }
   return { k: labelAtomAt(label, ext, at, takes, toMetal), gives: false };
+}
+
+/**
+ * The atom a bond at character `ch` of a label meets, in the label read without the bonds at its later
+ * atoms: `ext` is its valence with them and `read` without. Read so, the label can start from its other
+ * end (Ph3PPdCl from its P, not its Cl), so the atom is the one of that reading. Null: its first atom.
+ */
+export function laterAtom(label: string, ext: number, read: number, ch: number, takes: number, toMetal: boolean): number | null {
+  const k = labelAtomAt(label, ext, ch, takes, toMetal);
+  return k && read !== ext ? labelAtomAt(label, read, ch, takes, toMetal, read) ?? k : k;
 }
 
 const groupGraphs = new Map<string, MiniGraph>();

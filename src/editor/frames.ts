@@ -2,7 +2,7 @@
 // you choose. A frame that follows its contents is refitted at the end of every change, inside
 // the same undo step, so it grows when a structure grows and moves when its contents move.
 
-import type { Doc, Entity, Frame, Shape } from '../model';
+import type { Arrow, Doc, Entity, Frame, Shape } from '../model';
 import type { Rect } from '../geom';
 import { selectionBox, POINTS, rememberingMeasure, pieces, type Measure, type Selection } from './arrange';
 import { shapeBox } from '../objects';
@@ -44,8 +44,8 @@ export function frameAround(doc: Doc, sel: Selection, m: Measure, pad = defaultP
 }
 
 /**
- * A frame shape moved to the box it now fits. A plate drawn in it (an MO diagram, a TLC plate) or an energy
- * diagram's plot keeps its own place: its margins, which say where it sits in the box, are worked out again, so the next redraw puts it
+ * A frame shape moved to the box it now fits. A plate drawn in it (an MO diagram, a TLC plate) or an energy diagram's plot keeps its own
+ * place: its margins, which say where it sits in the box, are worked out again, so the next redraw puts it
  * where it is and the diagram does not shift when the frame shrinks (an erased text or arrow) or grows; a frame that
  * only moved, as every member moved by the same vector, takes the plate along.
  */
@@ -197,6 +197,11 @@ export function atomPickable(doc: Doc, id: number): boolean {
 export function atomDrawn(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   return !!a && !a.ole?.hidden && !figureHeld(doc).hidden.atoms.has(id);
+}
+
+/** Is this arrow drawn: not part of a hidden figure nor of a ChemDraw object hidden in PowerPoint? */
+export function arrowDrawn(doc: Doc, r: Arrow): boolean {
+  return !r.ole?.hidden && !figureHeld(doc).hidden.arrows.has(r.id);
 }
 
 // (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
