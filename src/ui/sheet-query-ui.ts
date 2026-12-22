@@ -1081,7 +1081,7 @@ export class SheetQueries {
   private paneOf: { queries: Query[]; places: string } | null = null;
 
   private placesNow(): string {
-    return this.wb.queries.map((q) => { const p = queryTable(this.wb, q); return p ? `${p.sheet.name}!${p.table.name} ${p.table.range.r1}:${p.table.range.r2}` : ''; }).join('|');
+    return this.wb.queries.map((q) => { const p = queryTable(this.wb, q); return p ? `${p.sheet.name}!${p.table.name} ${p.table.range.r1}:${p.table.range.r2} ${p.table.range.c1}:${p.table.range.c2}` : ''; }).join('|');
   }
 
   /** Undo or Redo changed the workbook: the window shows the queries as they are now, where it was, and the keys stay where they were. */
@@ -1089,7 +1089,9 @@ export class SheetQueries {
     const w = this.paneWin;
     if (!w || ToolWindow.open !== w || w.guard?.()) return;
     if (this.paneOf?.queries === this.wb.queries && this.paneOf.places === this.placesNow()) return;
-    const at = document.activeElement, { left, top, right } = w.d.style;
+    const at = document.activeElement, buttons = () => [...(this.paneWin?.d.querySelectorAll<HTMLElement>('button') ?? [])];
+    const held = at instanceof HTMLElement ? buttons().indexOf(at) : -1, name = at?.textContent;
+    const { left, top, right } = w.d.style;
     const down = w.body.scrollTop, listDown = w.body.querySelector('.qp-list')?.scrollTop ?? 0;
     this.queriesPane();
     const now = this.paneWin!;
@@ -1102,6 +1104,8 @@ export class SheetQueries {
     const list = now.body.querySelector('.qp-list');
     if (list) list.scrollTop = listDown;
     if (at instanceof HTMLElement && at.isConnected) at.focus({ preventScroll: true });
+    // (a button of the window itself: the one in its place now, when it is the same one)
+    else if (held >= 0 && buttons()[held]?.textContent === name) buttons()[held].focus({ preventScroll: true });
   }
 
   /** The Queries & Connections window, drawn again when it is open. */

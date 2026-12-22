@@ -450,6 +450,28 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
 }
 
 /**
+ * Text boxes read as chemistry (`species`, placed) for a structure with its numbered repeat groups drawn out: one
+ * inside the brackets of a group, a Cl⁻ typed beside each unit's cation, is there once for each unit, as a drawn
+ * counterion there is. A copy goes where its unit does, and says where the text box itself is (`from`).
+ */
+export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonly T[], x: Pick<RepeatExpansion, 'doc' | 'drawn'>): T[] {
+  return species.flatMap((sp) => {
+    let all: T[] = [sp];
+    // (the groups inside others come first, so an outer one copies what an inner one made)
+    for (const { group, units } of x.drawn) {
+      if (!inPolygon(sp.from ?? sp, group.poly)) continue;
+      const at = (k: number) => x.doc.atoms.get(units[k].get(group.inner[0])!)!;
+      const from = at(0), one = all;
+      all = units.flatMap((_, k) => one.map((s): T => (k ? { ...s, x: s.x + at(k).x - from.x, y: s.y + at(k).y - from.y, from: sp.from ?? { x: sp.x, y: sp.y } } : s)));
+    }
+    return all;
+  });
+}
+
+/** The molfile atoms (0-based) a text box read as chemistry was written as, and where the text box is in the drawing. */
+export interface TypedAtoms { x: number; y: number; atoms: number[] }
+
+/**
  * The pairs `fragments` is asked to break for each bond the drawing-out moved (`moved`), by the
  * drawing's bond id: where the bond standing for it is in the molfile `raw` written from the
  * drawn-out structure (fragmentCuts), for weighLeftUnits to cut there.
@@ -537,11 +559,12 @@ export interface WeighedUnit { text: string; count: number | null; counts: Recor
  * drawn-out unit) and `ex.moved` the cuts of a crossing bond the drawing-out moved (movedCuts). One
  * entry per group of `left`, in order: null for a group with no crossing bond or no piece found.
  * The Analysis panel and the command line both count with it. Null when `stale` says another run
- * came up while the engine worked. `misses` gets, one per group, why its unit wasn't weighed (null where it was).
+ * came up while the engine worked. `ex.typed`: the text boxes counted with the structure, which count in a unit when
+ * they are inside its brackets. `misses` gets, one per group, why its unit wasn't weighed (null where it was).
  */
 export async function weighLeftUnits(
   doc: Doc,
-  ex: { molblock: string; map: number[]; bondAt: ReadonlyMap<number, [number, number]>; moved?: ReadonlyMap<number, [number, number][]>; joins?: [number, number][] },
+  ex: { molblock: string; map: number[]; bondAt: ReadonlyMap<number, [number, number]>; moved?: ReadonlyMap<number, [number, number][]>; joins?: [number, number][]; typed?: readonly TypedAtoms[] },
   left: readonly RepeatGroup[],
   fragments: (molblock: string, cuts: [number, number][], joins: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[] | { error: string } | null>,
   stale: () => boolean = () => false,
@@ -564,7 +587,9 @@ export async function weighLeftUnits(
     if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) { units.push(null); misses.push('hapto'); continue; }
     // (each atom inside is asked for as well, by a cut of the atom with itself, which breaks nothing and only
     // starts a piece there: a counterion has no broken bond, and the engine gives only the pieces it is asked for)
-    const starts = cuts.length ? [...inside].map((k): [number, number] => [k, k]) : [];
+    // (and a counterion typed as text inside the brackets, Cl⁻, is there in every unit just as a drawn one is)
+    const typed = new Set((ex.typed ?? []).filter((t) => inPolygon(t, g.poly)).flatMap((t) => t.atoms));
+    const starts = cuts.length ? [...inside, ...typed].map((k): [number, number] => [k, k]) : [];
     // (a request the engine stopped on before is skipped each time it is asked again: an answer, not a miss to try again)
     const pieces = cuts.length ? await fragments(ex.molblock, [...cuts, ...starts], joins).catch((e: unknown) => (e instanceof Error && e.message === ENGINE_SKIPPED ? { error: e.message } : null)) : null;
     // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
@@ -574,7 +599,7 @@ export async function weighLeftUnits(
     // (a piece that holds an atom drawn outside the brackets is not the unit: no numbers rather than wrong ones)
     const unit = piece && !piece.atoms.some((k) => ex.map[k] >= 0 && !inside.has(k)) ? piece : null;
     // (and what else is drawn whole inside the brackets, a counterion or a solvent, which is in every unit as well: coordinators #1627)
-    const others = unit && pieces && !('error' in pieces) ? pieces.filter((p) => p !== unit && p.atoms.some((k) => inside.has(k)) && p.atoms.every((k) => ex.map[k] < 0 || inside.has(k))) : [];
+    const others = unit && pieces && !('error' in pieces) ? pieces.filter((p) => p !== unit && p.atoms.some((k) => inside.has(k) || typed.has(k)) && p.atoms.every((k) => ex.map[k] < 0 || inside.has(k))) : [];
     units.push(unit ? weighedUnit(g, [unit, ...others]) : null);
     // (a group whose crossing bonds were all lost from the molfile, as a bond with a variable attachment is, has bonds
     // crossing its brackets: its unit can't be cut out at them)

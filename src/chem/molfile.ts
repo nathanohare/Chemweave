@@ -20,7 +20,8 @@ import { loneIon, readSpecies } from './species';
 import { diatomicBridge } from './diatomic-bridge';
 import { givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
-import { expandNumbered, repeatGroups, type RepeatExpansion, type RepeatGroup } from './polymer';
+import type { Vec } from '../geom';
+import { expandNumbered, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
@@ -38,6 +39,8 @@ export interface MolExport {
    * the molfile leaves out (a dative or ionic bond, for the engine; one to a multicentre point) is not here.
    */
   bondAt: Map<number, [number, number]>;
+  /** The atoms (0-based) each text box given (`species`) was written as, with where it is in the drawing. */
+  typed?: TypedAtoms[];
   /** Labels that could not be interpreted (shown as warnings). */
   unknownLabels: string[];
   /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them). */
@@ -94,7 +97,7 @@ export interface MolfileOptions {
    * Text boxes read as chemistry (BF4−, DMAP) counted with the atoms: each one's molecules
    * placed round its point, as separate molecules (map −1).
    */
-  species?: { graph: MiniGraph; x: number; y: number; text?: string; drawn?: MiniGraph }[];
+  species?: { graph: MiniGraph; x: number; y: number; text?: string; drawn?: MiniGraph; from?: Vec }[];
   /** Write atom-atom map numbers (Atom.mapNo) in the mmm column, for mapped reaction SMILES and RXN files. */
   maps?: boolean;
   /**
@@ -700,7 +703,7 @@ export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: Molfi
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
-  const ex = x ? toMolfile(x.doc, x.ids, '', { ...opts, flagOwners: opts.flagOwners ?? flagOwners(doc), drawing: opts.drawing ?? doc }) : toMolfile(doc, ids, '', opts);
+  const ex = x ? toMolfile(x.doc, x.ids, '', { ...opts, ...(opts.species ? { species: speciesDrawnOut(opts.species, x) } : {}), flagOwners: opts.flagOwners ?? flagOwners(doc), drawing: opts.drawing ?? doc }) : toMolfile(doc, ids, '', opts);
   return { ...ex, ...(x ? { map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : {}), ...(left ? { repeatLeft: true } : {}) };
 }
 
@@ -1382,7 +1385,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // Label draws it (Species.drawn): a side-on ligand (cod, nbd), which it draws free, is free in
   // the file too, and dppf is bonded by both P. The engine gets them free, as it gets a drawn dative bond)
   // (species given with only their text read as a label's are)
-  for (const sp of opts.species ?? []) pushWritten(((files || opts.coordination) && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+  const typed: TypedAtoms[] = [];
+  for (const sp of opts.species ?? []) {
+    const base = atoms.length;
+    pushWritten(((files || opts.coordination) && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+    typed.push({ x: sp.from?.x ?? sp.x, y: sp.from?.y ?? sp.y, atoms: atoms.slice(base).map((_, k) => base + k) });
+  }
   const bondAt = new Map<number, [number, number]>();
   const seen = new Set<number>();
   for (const id of ids) {
@@ -1489,7 +1497,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   writeLabelStereo(stereoLabels, atoms, bonds);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
-  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt);
+  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt, typed);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
     for (const [i, label] of genericAt) {
@@ -1642,7 +1650,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, bondAt, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
+  const out = { map, bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }
@@ -2071,7 +2079,7 @@ function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel:
  * molfile's. A simple hydrogen is OpenChemLib's: plain H (no charge or isotope) with at most one
  * single bond, not to a metal other than aluminum; any other H keeps its place.
  */
-function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[], bondAt: Map<number, [number, number]>): void {
+function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[], bondAt: Map<number, [number, number]>, typed: TypedAtoms[]): void {
   const n = atoms.length;
   const simple = atoms.map((a) => a.sym === 'H' && !a.charge && !a.iso && !a.alias);
   const degree = atoms.map(() => 0);
@@ -2096,5 +2104,6 @@ function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: n
   for (let k = 0; k < inLabel.length; k++) inLabel[k] = to[inLabel[k]];
   for (const g of generic) g[0] = to[g[0]];
   for (const [id, [p, q]] of bondAt) bondAt.set(id, [to[p], to[q]]);
+  for (const t of typed) t.atoms = t.atoms.map((i) => to[i]);
   for (const g of sgroups) g.atoms = g.atoms.map((k) => to[k]);
 }

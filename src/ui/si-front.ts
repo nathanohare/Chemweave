@@ -5,6 +5,7 @@
 // lists) and the text block (General Information unless its heading is changed). Kept in project.json
 // and front/*.txt as SI Assistant keeps them.
 
+import { settleField } from '../editor/field-keys';
 import type { Json, SiProject } from '../si/project';
 import { COVER_HEADINGS } from '../si/compile-doc';
 import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
@@ -85,7 +86,7 @@ export class SiFrontPage {
     i.setAttribute('aria-label', label);
     let last = i.value;
     let timer = 0;
-    const flush = (): void => { clearTimeout(timer); timer = 0; if (i.value === last) return; last = i.value; save(i.value.trim()); };
+    const flush = (): void => { clearTimeout(timer); timer = 0; if (i.value === last) return; last = i.value; settleField(i); save(i.value.trim()); };
     i.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);
     this.flushers.push(flush);
@@ -113,6 +114,7 @@ export class SiFrontPage {
       // (more than the most is put back as the most, in the box as well as in the file)
       i.value = String(Math.min(400, v));
       last = i.value;
+      settleField(i);
       save(Math.min(400, v));
     };
     i.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });

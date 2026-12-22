@@ -18,7 +18,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, movedCuts, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -959,7 +959,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
-    const raw = x ? smilesMolfile(x.doc, x.ids, species, doc) : smilesMolfile(doc, ids, species);
+    const raw = x ? smilesMolfile(x.doc, x.ids, species && speciesDrawnOut(species, x), doc) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const moved = movedCuts(x, raw);

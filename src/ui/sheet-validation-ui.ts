@@ -65,6 +65,9 @@ export const asInput = (t: string): string => {
   return formatValue(typed.value, typed.format).text === trimmed ? t : `'${t}`;
 };
 
+/** The number format a pick from a list gave a cell, by sheet and cell ("row,column"): the next pick puts its own in its place. */
+const pickedFormats = new WeakMap<Sheet, Map<string, string>>();
+
 export class SheetValidation {
   constructor(private host: ValidationUiHost) {}
 
@@ -97,12 +100,21 @@ export class SheetValidation {
       const plain = (f: string | undefined) => !f || f === '@' || /^general$/i.test(f);
       const format = src && typeof value === 'number' ? src.sheet.styleAt(src.row, src.col)?.numFmt : undefined;
       this.host.edit('Pick From Drop-down List', (sh) => {
-        const own = sh.styleAt(r, c)?.numFmt;
+        const cell = { r1: r, c1: c, r2: r, c2: c }, key = `${r},${c}`;
+        const own = sh.styleAt(r, c)?.numFmt, held = sh.value(r, c);
+        const picks = pickedFormats.get(sh) ?? new Map<string, string>();
+        pickedFormats.set(sh, picks);
+        // (a format an earlier pick brought isn't the cell's own, so it goes with what it came for: 12 after 5% is not
+        // 1200%, nor 500 µL after 1 mL 500 mL. Remembered, as its item may be gone from the list; in a file opened
+        // since, a cell that shows an item as the list does)
+        const brought = !plain(own) && (picks.get(key) === own || (typeof held === 'number' && cells.some((x) => x.sheet.value(x.row, x.col) === held && x.sheet.styleAt(x.row, x.col)?.numFmt === own)));
+        if (brought) sh.patchStyle(cell, { numFmt: undefined });
         sh.setTyped(r, c, input);
-        // (a format an earlier pick from this list brought isn't the cell's own: 12 after 5% is not 1200%)
-        const brought = plain(own) || cells.some((x) => x.sheet.styleAt(x.row, x.col)?.numFmt === own);
-        const next = plain(format) ? undefined : format;
-        if (typeof value === 'number' && own !== '@' && brought && next !== (plain(own) ? undefined : own)) sh.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: next });
+        if (!plain(format) && (plain(own) ? own !== '@' : brought)) sh.patchStyle(cell, { numFmt: format });
+        const now = sh.styleAt(r, c)?.numFmt;
+        if (now && !plain(now) && (brought || plain(own))) picks.set(key, now); else picks.delete(key);
+        // (a date wider than a column of the first width, as when it is typed)
+        this.host.view.widenForDate(sh, r, c, input);
       });
       this.host.view.focus();
     }] as [string, () => void]), { asTyped: true });

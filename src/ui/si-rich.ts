@@ -5,6 +5,7 @@
 // Ctrl+B, Ctrl+I and Ctrl+U as in Word; Ctrl+= subscript, Ctrl+Shift+= superscript; typing
 // "@" offers the project's compounds to mention.
 
+import { settleField } from '../editor/field-keys';
 import { startsAsCdxml } from '../io/cdxml-sniff';
 import { NO_TEXT_IN_DRAWING, copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 import { popupHost } from './popup-host';
@@ -797,6 +798,8 @@ export class SiRichBox {
     const t = this.text;
     if (t === this.last) return;
     this.last = t;
+    // (saved, it is a step of the project's Undo, and the box has nothing of its own to take back)
+    settleField(this.el);
     this.host.changed(t);
   }
 

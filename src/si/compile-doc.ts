@@ -1355,7 +1355,9 @@ class Compiler {
   private async spectrumPages(dir: string, file: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>, entriesOf: (dir: string) => ReturnType<SiProject['folder']['entries']>): Promise<number | null> {
     const folder = this.p.folder;
     const entry = (await entriesOf(dir)).find((e) => e.name === file && !e.folder);
-    const key = entry?.modified !== undefined && entry.size !== undefined ? `${joinPath(dir, file)}\n${entry.size}\n${entry.modified}` : null;
+    // (a project in the browser is kept in memory: its files have a number for each change, not a time)
+    const when = entry?.modified ?? entry?.change;
+    const key = when !== undefined && entry?.size !== undefined ? `${joinPath(dir, file)}\n${entry.size}\n${when}` : null;
     let counts = spectrumPageCounts.get(folder);
     if (key && counts?.has(key)) return counts.get(key)!;
     const bytes = await folder.readBytes(joinPath(dir, file));

@@ -12,6 +12,7 @@ import * as fieldKeys from '../src/editor/field-keys';
 import { DocFile } from '../src/document/doc-file';
 import { newDocument, type DocText } from '../src/document/document';
 import { DocFind } from '../src/ui/doc-find';
+import { SiFrontPage } from '../src/ui/si-front';
 import { SiPreview } from '../src/ui/si-preview';
 import { SiRichBox } from '../src/ui/si-rich';
 import { SiSpectraPage } from '../src/ui/si-spectra';
@@ -119,6 +120,54 @@ describe('Undo after moving a row of an ID Table', () => {
     input(box, '3c');
     box.dispatchEvent(new Event('change', { bubbles: true }));
     expect(fieldKeys.fieldKeepsUndo(box)).toBe(false);
+  });
+});
+
+// (found by the outside review of #1519, coordinators issue 1747)
+describe('Undo in an SI text box after it was saved', () => {
+  it('is the project’s, and the box’s again once something more is typed', () => {
+    fieldKeys.watchFieldTyping?.();
+    const saved: string[] = [];
+    const box = new SiRichBox('Dry', { changed: (t: string) => { saved.push(t); } } as never);
+    // (jsdom doesn't say which boxes can be typed in)
+    Object.defineProperty(box.el, 'isContentEditable', { value: true });
+    document.body.append(box.el);
+    box.el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    box.el.textContent = 'Dry over MgSO4';
+    box.el.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(fieldKeys.fieldKeepsUndo(box.el)).toBe(true);
+    // (what the timer does 0.7 s after the last key)
+    box.commit();
+    expect(saved).toEqual(['Dry over MgSO4']);
+    expect(fieldKeys.fieldKeepsUndo(box.el)).toBe(false);
+    // (typed in again, it is the box's again)
+    box.el.textContent = 'Dry over MgSO4, filter';
+    box.el.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(fieldKeys.fieldKeepsUndo(box.el)).toBe(true);
+  });
+  it('is the project’s in a compound’s boxes and the front page’s too', async () => {
+    fieldKeys.watchFieldTyping?.();
+    const { p } = await openProject();
+    const mode = makeMode(), tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'compound', id: p.compounds[0].id } };
+    show(mode, tab);
+    await tick(40);
+    const front = new SiFrontPage({ project: p, flash: () => {}, label: () => '', mentionable: () => [], titleChanged: () => {}, redraw: () => {} } as never);
+    document.body.append(front.el, front.coverSpacing);
+    const boxes = [
+      document.querySelector<HTMLInputElement>('[data-part="ionization"] input')!,
+      front.el.querySelector<HTMLInputElement>('.si-front-author input')!,
+      front.coverSpacing.querySelector<HTMLInputElement>('.si-front-num')!,
+    ];
+    for (const box of boxes) {
+      box.focus();
+      input(box, box.type === 'number' ? '14' : 'EI');
+      expect(fieldKeys.fieldKeepsUndo(box)).toBe(true);
+      await tick(900);
+      expect(document.activeElement).toBe(box);
+      expect(fieldKeys.fieldKeepsUndo(box)).toBe(false);
+    }
+    await mode.saved();
   });
 });
 

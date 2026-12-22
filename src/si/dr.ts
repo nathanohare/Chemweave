@@ -17,7 +17,7 @@ export const CELL_NOTE = String.raw`(?!d\.?r)[a-z](?:,[a-z])*(?![\w-])`;
 const partsOf = (num: string, cell: boolean): string => {
   const end = cell ? `(?:(?=${CELL_NOTE})|${END})` : END;
   const more = (colon: string): string => String.raw`${num}(?:${colon}${num}){2,6}${end}`;
-  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
+  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}${cell ? String.raw`(?!\s*:\s*\d)` : ''}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
 };
 
 /** The pattern of a dr: all its parts, else its two. `cell`: in a table's cell or a value of its own, where a letter after it is a footnote's, not a unit. */

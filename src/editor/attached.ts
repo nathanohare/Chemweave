@@ -5,10 +5,11 @@
 
 import { maxOf, minOf } from '../io/min-max';
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
-import type { Rect, Vec } from '../geom';
+import { inPolygon, type Rect, type Vec } from '../geom';
 import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
+import { plainMeasure } from '../chem/reaction';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
@@ -611,7 +612,12 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
   const sig = legacy ? (ids: Set<number>, x: readonly string[] = []) => legacyStructureSig(doc, ids, x) : (ids: Set<number>, x: readonly string[] = []) => structureSig(doc, ids, x, withDistances);
   if (ionAtoms.length) more.push(`ions:${sig(new Set(ionAtoms))}`);
-  for (const c of w.ions) more.push(`ion:${chemText(c.runs)}`);
+  for (const c of w.ions) {
+    // (and the brackets it is inside, as it counts in their unit: moved out of them, it no longer does)
+    const b = (m ??= plainMeasure(doc)).captionBox(c), at = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    const inside = w.groups.filter((g) => g.inner.some((id) => w.atoms.has(id)) && inPolygon(at, g.poly)).map((g) => g.text);
+    more.push(`ion:${chemText(c.runs)}${inside.length ? `:in:${inside.sort().join(',')}` : ''}`);
+  }
   // (which atoms a bracket holds, by where they sit, so moving a bracket to other atoms counts)
   const rank = legacy ? undefined : atomRanks(doc, atoms);
   for (const g of w.groups) {

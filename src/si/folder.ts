@@ -45,7 +45,7 @@ export interface SiFolder {
  * `link`: a link (or junction) to another place; `appData`: a portable copy's data folder (its
  * settings and keys). The project's own copies (snapshots, packing) never take either.
  */
-export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
+export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; /** For a folder kept in memory, whose files have no time: another number each time a file changes, this session only. */ change?: number; link?: boolean; appData?: boolean }
 
 /**
  * Where, at the project folder's top, Chemweave's own files for its special folder `name` (`build`,
@@ -159,6 +159,16 @@ export class MemoryFolder implements SiFolder {
   /** The project's own folder in that file ("" at its top, or the one folder there): the paths in `renamed` start above it. */
   renamedRoot = '';
   constructor(readonly where = 'memory') {}
+  /** Each file's `change` number: a new array of bytes for a path is a change. */
+  private changes = new Map<string, { bytes: Uint8Array; at: number }>();
+  private changed = 0;
+  private changedAt(k: string): number {
+    const bytes = this.files.get(k)!;
+    const was = this.changes.get(k);
+    if (was?.bytes === bytes) return was.at;
+    this.changes.set(k, { bytes, at: ++this.changed });
+    return this.changed;
+  }
   private async ask(rel: string): Promise<void> { if (this.beforeChange && !unguarded(rel)) await this.beforeChange(rel); }
 
   async readText(rel: string): Promise<string | null> {
@@ -220,7 +230,7 @@ export class MemoryFolder implements SiFolder {
       if (!opts?.hidden && first.startsWith('.')) continue;
       out.set(first, (out.get(first) ?? false) || more.length > 0);
     }
-    return [...out].map(([name, folder]): FolderEntry => (folder ? { name, folder } : { name, folder, size: this.files.get(r ? `${r}/${name}` : name)?.length ?? 0 }))
+    return [...out].map(([name, folder]): FolderEntry => (folder ? { name, folder } : { name, folder, size: this.files.get(r ? `${r}/${name}` : name)!.length, change: this.changedAt(r ? `${r}/${name}` : name) }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
   async removeTrash(rel: string): Promise<void> {

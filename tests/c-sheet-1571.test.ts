@@ -80,6 +80,34 @@ const block = (r1: number, c1: number, r2 = r1, c2 = c1) => ({ r1, c1, r2, c2 })
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 describe('clicking cells into a formula', () => {
+  // (found by the outside review of #1535, coordinators issue 1747)
+  it('Undo after Ctrl+click takes the comma back with the reference', () => {
+    const o = open();
+    fill(o, [['1', '2'], ['3', '4']]);
+    o.view.select(block(5, 0));
+    o.type('=AVERAGE(');
+    o.press(o.at(0, 0));
+    o.press(o.at(1, 0), { ctrlKey: true });
+    expect(o.view.input.value).toBe('=AVERAGE(A1,A2');
+    o.key('z', { ctrlKey: true }, o.view.input.el);
+    expect(o.view.input.value).toBe('=AVERAGE(A1');
+    o.key('y', { ctrlKey: true }, o.view.input.el);
+    expect(o.view.input.value).toBe('=AVERAGE(A1,A2');
+  }, SLOW);
+
+  it('a click in the formula itself ends the reference, so Shift+click then leaves it as it is', () => {
+    const o = open();
+    o.view.select(block(5, 0));
+    o.type('=SUM(');
+    o.press(o.at(0, 0));
+    expect(o.view.input.value).toBe('=SUM(A1');
+    o.view.input.el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(o.view.pointRef).toBeNull();
+    o.view.input.setSelectionRange(5, 5);
+    o.press(o.at(2, 2), { shiftKey: true });
+    expect(o.view.input.value).toBe('=SUM(C3A1');
+  }, SLOW);
+
   it('Shift+click extends the reference from the cell clicked first', () => {
     const o = open();
     o.view.select(block(0, 4));
@@ -147,6 +175,25 @@ describe('hidden rows and columns', () => {
     o.type('X'); o.key('Tab', {}, o.view.input.el);
     o.type('9'); o.key('Enter', {}, o.view.input.el);
     expect(o.view.sel.active).toEqual({ r: 7, c: 0 });
+  }, SLOW);
+
+  // (found by the outside review of #1535, coordinators issue 1747)
+  it('Enter after Tab passes over a row of height 0 that its file didn’t mark as hidden', () => {
+    const o = open();
+    fill(o, [['1', '2'], ['kept', '3'], ['4', '5']]);
+    o.wb.edit('Size', () => { o.s.rowHeights.set(1, 0); o.s.colWidths.set(1, 0); });
+    o.view.select(block(0, 0));
+    o.type('X'); o.key('Tab', {}, o.view.input.el);
+    expect(o.view.sel.active).toEqual({ r: 0, c: 2 });
+    o.type('9'); o.key('Enter', {}, o.view.input.el);
+    expect(o.view.sel.active).toEqual({ r: 2, c: 0 });
+    // (with a block selected, and with Ctrl+Down, too)
+    o.view.select(block(0, 0, 2, 0));
+    o.key('Enter');
+    expect(o.view.sel.active).toEqual({ r: 2, c: 0 });
+    o.view.select(block(0, 0));
+    o.key('ArrowDown', { ctrlKey: true });
+    expect(o.view.sel.active.r).toBe(2);
   }, SLOW);
 
   it('a column or row dragged shut, or given a size of 0, is hidden and comes back with its size', async () => {
@@ -223,6 +270,51 @@ describe('a list of dates or percentages', () => {
     // one step to undo
     o.priv.undo(); o.priv.undo(); o.priv.undo();
     expect([o.s.value(1, 0), o.s.styleAt(1, 0)?.numFmt]).toEqual([null, undefined]);
+  }, SLOW);
+});
+
+// (found by the outside review of #1535, coordinators issue 1747)
+describe('picking from a list, after the first version', () => {
+  /** A list in A1:A3 of what D1:D3 hold, and the pick of its item `i` in a row: what the cell then shows. */
+  function list(source: string[], formats: (string | undefined)[] = []) {
+    const o = open();
+    fill(o, source.map((t) => ['', '', '', t]));
+    o.wb.edit('Rule', () => {
+      o.s.setValidations([newValidation([block(0, 0, 3, 0)], { kind: 'list', value1: '=$D$1:$D$3' })]);
+      formats.forEach((f, r) => { if (f) o.s.patchStyle(block(r, 3), { numFmt: f }); });
+    });
+    const pick = (r: number, i: number) => { o.priv.validation.dropDown(r, 0, { x: 0, y: 0 }); [...document.querySelectorAll<HTMLElement>('.sh-drop')].at(-1)!.querySelectorAll<HTMLButtonElement>('button')[i].click(); return o.s.shownText(r, 0); };
+    return { ...o, pick };
+  }
+  it('the unit of an earlier pick goes, even once its item is changed in the list', () => {
+    const o = list(['1', '500', '0.5'], ['0.0" mL"', '0" µL"', '0%']);
+    expect(o.pick(0, 0)).toBe('1.0 mL');
+    // (the item is taken out of the list, and another chosen)
+    o.wb.edit('Clear', () => { o.s.setInput(0, 3, '2'); o.s.patchStyle(block(0, 3), { numFmt: undefined }); });
+    expect(o.pick(0, 1)).toBe('500 µL');
+    expect(o.pick(0, 0)).toBe('2');
+    // a cell's own format stays, also when the list has an item with the same one
+    o.wb.edit('Percent', () => o.s.patchStyle(block(1, 0), { numFmt: '0%' }));
+    o.wb.edit('Plain', () => { o.s.setInput(0, 3, '0.12'); });
+    expect(o.pick(1, 0)).toBe('12%');
+    // (a list typed in the rule, too: 12 after 5% is not 1200%)
+    o.wb.edit('Rule', () => o.s.setValidations([newValidation([block(0, 0, 3, 0)], { kind: 'list', value1: '5%,12,2024-01-01' })]));
+    expect([o.pick(3, 0), o.pick(3, 1), o.pick(3, 2), o.pick(3, 1)]).toEqual(['5%', '12', '2024-01-01', '12']);
+  }, SLOW);
+  it('a date chosen widens its column as a typed one does', () => {
+    const o = list(['2024-01-01', '2', '3']), typed = open();
+    // (a font wide enough that the date doesn't fit the first width)
+    for (const x of [o, typed]) x.wb.edit('Font', () => x.s.patchStyle(block(0, 0), { numFmt: undefined }));
+    for (const x of [o, typed]) vi.spyOn(x.view, 'textWidth').mockImplementation((t: unknown) => 9 * String(t).length);
+    typed.view.select(block(0, 0));
+    typed.type('2024-01-01');
+    typed.key('Enter', {}, typed.view.input.el);
+    expect(typed.s.colWidths.get(0)).toBeGreaterThan(64);
+    o.pick(0, 0);
+    expect(o.s.colWidths.get(0)).toBe(typed.s.colWidths.get(0));
+    // (one step to undo, the width with it)
+    o.priv.undo();
+    expect([o.s.value(0, 0), o.s.colWidths.has(0)]).toEqual([null, false]);
   }, SLOW);
 });
 
@@ -326,6 +418,25 @@ describe('the Queries & Connections window', () => {
     o.priv.redo();
     expect(names()).toEqual(['Runs']);
   }, SLOW);
+
+  // (found by the outside review of #1535, coordinators issue 1747)
+  it('follows a column put in before a query’s table, and keeps the keys on the button they were on', () => {
+    const o = open();
+    fill(o, [['Run', 'Yield'], ['1', '80']]);
+    const q: Query = { id: 1, name: 'Runs', source: { kind: 'csv', file: 'Runs.csv' } as never, steps: [], table: null };
+    o.wb.edit('Table', () => o.s.setTables([{ id: 7, name: 'Runs', range: block(0, 0, 1, 1), header: true } as never]));
+    o.wb.edit('Queries', () => o.wb.setQueries([{ ...q, table: 'Runs' }]));
+    o.priv.queries.queriesPane();
+    const before = document.querySelector('.qp-list');
+    const button = () => [...document.querySelectorAll<HTMLButtonElement>('.qp-item button')].at(-1)!;
+    const name = button().textContent;
+    button().focus();
+    o.wb.edit('Insert Columns', () => o.s.insertCols(0, 1), o.view.place());
+    o.priv.queries.workbookChanged();
+    expect(document.querySelector('.qp-list')).not.toBe(before);
+    expect(document.activeElement).toBe(button());
+    expect(button().textContent).toBe(name);
+  }, SLOW);
 });
 
 describe('drawing the grid', () => {
@@ -390,6 +501,17 @@ describe('drawing the grid', () => {
     o.wb.edit('Indent', () => o.s.patchStyle(block(0, 0), { indent: undefined }));
     o.view.autoFit('col', 0);
     expect(o.view.colWidth(0)).toBe(70);
+  }, SLOW);
+
+  it('AutoFit adds no room for the indent of a TRUE or FALSE in the middle of its cell', () => {
+    const o = open();
+    fill(o, [['TRUE']]);
+    o.wb.edit('Size', () => o.s.setColWidth(0, 200));
+    o.view.autoFit('col', 0);
+    const width = o.view.colWidth(0);
+    o.wb.edit('Indent', () => o.s.patchStyle(block(0, 0), { indent: 3 }));
+    o.view.autoFit('col', 0);
+    expect(o.view.colWidth(0)).toBe(width);
   }, SLOW);
 
   it('Circle Invalid Data looks only at the cells in view, and rings those', () => {

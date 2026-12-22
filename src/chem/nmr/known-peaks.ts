@@ -438,7 +438,8 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
  *  ("Chemical shift, 1H (ppm)"). */
 function columnName(c: KbColumn): string {
   if (typeof c.label !== 'string') return '';
-  let l = trimChars(c.label.normalize('NFKC')
+  // (a heading the table has twice is numbered when it is imported, "1H (2)": the number names nothing)
+  let l = trimChars(c.label.normalize('NFKC').trimEnd().replace(/ \(\d{1,4}\)$/, '')
     .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
     .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' '), ' :,;-–/').trim();
   const outer = /^\((.*)\)$/.exec(l);
