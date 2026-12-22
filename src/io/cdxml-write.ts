@@ -13,7 +13,7 @@ import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, 
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
+import { labelBonds, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
@@ -1286,8 +1286,8 @@ class CdxmlWriter {
     const donations = headDonations(this.doc, a);
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
       .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
-    // (a charged N2 or O2 ligand as the molfile writer has it: readingBonds)
-    const g = labelGraph(label, readingBonds(label, ext, a.charge));
+    // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
+    const g = chargedDiatomic(label, ext, a.charge) ?? labelGraph(label, readingBonds(label, ext, a.charge));
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1369,7 +1369,8 @@ class CdxmlWriter {
    */
   private keptInner(n: Element, a: Atom): boolean {
     const k = a.cdxInner;
-    if (!k || k.label !== a.label) return false;
+    // (nor one saved with another charge: its bonds and charges are that species')
+    if (!k || k.label !== a.label || (k.charge !== undefined && k.charge !== a.charge)) return false;
     let f: Element;
     try {
       // (its DOCTYPE cut out, and one declaring entities refused, as for a whole file: these strings come
@@ -1423,7 +1424,8 @@ class CdxmlWriter {
         Charge: m.charge || null,
         // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom)
         Isotope: !m.dummy && m.iso ? m.iso : null,
-        NumHydrogens: donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
+        Radical: m.rad === 2 ? 'Doublet' : null,
+        NumHydrogens: m.hCount === 0 || donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
       }));

@@ -21,6 +21,10 @@ import { readGridName, STILL } from '../src/io/xlsx-relocate';
 import { readDocx as readManuscript } from '../src/si/ms-read';
 import { readSiDocx } from '../src/si/si-import-read';
 import { tableOf } from '../src/si/si-import-text';
+import { analyse } from '../src/si/si-import';
+import { applyPlan } from '../src/si/si-import-apply';
+import { SiProject } from '../src/si/project';
+import { MemoryFolder } from '../src/si/folder';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, putEnergy, type EnergyData } from '../src/design/energy';
 import { POINTS } from '../src/editor/arrange';
 import { pickDrawings } from '../src/ui/import-pick';
@@ -118,16 +122,40 @@ describe('a charged N2 or O2 ligand label in a CDXML file', () => {
     const f = xml.querySelector('n > fragment')!;
     const z = label[0] === 'O' ? '8' : '7';
     const same = new Set([...f.querySelectorAll('n')].filter((n) => n.getAttribute('Element') === z).map((n) => n.id || n.getAttribute('id')));
-    return [...f.querySelectorAll('b')].filter((b) => same.has(b.getAttribute('B')) && same.has(b.getAttribute('E'))).map((b) => b.getAttribute('Order') ?? '1');
+    return {
+      orders: [...f.querySelectorAll('b')].filter((b) => same.has(b.getAttribute('B')) && same.has(b.getAttribute('E'))).map((b) => Number(b.getAttribute('Order') ?? 1)),
+      atoms: [...f.querySelectorAll('n')].filter((n) => n.getAttribute('Element') === z).map((n) => [Number(n.getAttribute('Charge') ?? 0), n.getAttribute('Radical') ?? '', n.getAttribute('NumHydrogens')]),
+    };
   };
-  it('is the single-bonded chain the charge goes on, as in a MOL file', () => {
-    // (superoxide, O2 with one minus charge: O–O with the charge on one O; IUPAC Red Book 2005, table IX)
-    expect(inner('O2', -1)).toEqual(['1']);
-    expect(inner('N2', 1)).toEqual(['1']);
+  it('is written with its charge, unpaired electron and no hydrogens, not as hydrazine or hydrogen peroxide', () => {
+    // (superoxide, dioxide(1−), and peroxide, dioxide(2−): IUPAC Red Book 2005, table IX)
+    expect(inner('O2', -1)).toEqual({ orders: [1], atoms: [[-1, '', '0'], [0, 'Doublet', '0']] });
+    expect(inner('O2', -2)).toEqual({ orders: [1], atoms: [[-1, '', '0'], [-1, '', '0']] });
+    expect(inner('N2', -2)).toEqual({ orders: [2], atoms: [[-1, '', '0'], [-1, '', '0']] });
+    expect(inner('N2', 1)).toEqual({ orders: [3], atoms: [[0, '', '0'], [1, 'Doublet', '0']] });
+  });
+  it('reads back as the same label and charge, and a charge changed after that is written anew', () => {
+    const d = new Doc();
+    d.edit('Draw', () => { d.addBond(d.addAtom(30, 0, 6, { label: 'O2', charge: -1 }).id, d.addAtom(0, 0, 46).id, 1, 'dative'); });
+    const back = readCdxml(writeCdxml(d, { name: 't.cdxml' })).doc;
+    const lab = [...back.atoms.values()].find((a) => a.label)!;
+    expect([lab.label, lab.charge]).toEqual(['O2', -1]);
+    back.edit('Charge', () => { back.updateAtom(lab.id, { charge: -2 }); });
+    const xml = writeCdxml(back, { name: 't.cdxml' });
+    const frag = xml.slice(xml.indexOf('<fragment', xml.indexOf('<fragment') + 1));
+    expect(frag.match(/Charge="-1"/g)).toHaveLength(2);
+    expect(xml).not.toContain('Doublet');
+  });
+  it('is the same species in a MOL file', () => {
+    const d = new Doc();
+    d.edit('Draw', () => { d.addBond(d.addAtom(30, 0, 6, { label: 'O2', charge: -1 }).id, d.addAtom(0, 0, 46).id, 1, 'dative'); });
+    const sdf = writeSdfFile(d).text;
+    expect(sdf).toMatch(/ O [^\n]*CHG=-1/);
+    expect(sdf).toMatch(/ O [^\n]*RAD=2/);
   });
   it('and without a charge is still O=O and N≡N', () => {
-    expect(inner('O2', 0)).toEqual(['2']);
-    expect(inner('N2', 0)).toEqual(['3']);
+    expect(inner('O2', 0).orders).toEqual([2]);
+    expect(inner('N2', 0).orders).toEqual([3]);
   });
 });
 
@@ -191,7 +219,7 @@ describe('a compound file whose streams share one long chain', () => {
   };
   it('is refused, rather than copied into many times its own size', () => {
     const b = file(40, 400_000, true);
-    expect(() => cfbStreams(b)).toThrow(/streams are longer than the file/);
+    expect(() => cfbStreams(b)).toThrow(/^This file is damaged: its contents are longer than the file\.$/);
   });
   it('and quickly when that chain is all past the file\'s end', () => {
     // (a file of 4096-byte sectors whose sector table chains sectors that are not in the file, and a
@@ -289,6 +317,17 @@ describe('a Word table cell that says it spans a huge number of columns', () => 
     const many = zipSync({ 'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body><w:tbl><w:tr>${cell('A', `<w:gridSpan w:val="${SPAN}"/>`).repeat(100)}</w:tr><w:tr>${cell('B')}</w:tr></w:tbl><w:p/></w:body></w:document>`) });
     // (the first cell's 63 columns, then one for each of the other 99)
     expect(tableOf(readSiDocx('made.docx', many).paras.filter((p) => p.cell)).columns).toHaveLength(162);
+  });
+  it('says so when a table had to be cut to its first rows', async () => {
+    const para = (r: number, c: number) => ({ ...readSiDocx('made.docx', word).paras.find((p) => p.cell)!, cell: [1, r, c, 1, ''] }) as never;
+    const cut = tableOf([para(0, 999_999), para(4, 0)]);
+    expect([cut.rows.length, cut.cut]).toEqual([1, true]);
+    const plan = analyse(readSiDocx('made.docx', word).paras);
+    const tables = plan.sections.flatMap((s) => [...s.figures.values()]).filter((f) => f.table);
+    expect(tables).toHaveLength(1);
+    tables[0].table = { ...(tables[0].table as object), cut: true };
+    const project = await SiProject.create(new MemoryFolder('P'), 'P');
+    expect((await applyPlan(project, plan, 'made.docx')).notes).toContain('Tables with more than a million cells were cut to their first rows.');
   });
   it('and in the Manuscript Check', () => {
     // (a yield under its title: both stand after the 63 columns a row can span)

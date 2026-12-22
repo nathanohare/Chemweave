@@ -1,6 +1,6 @@
 Fixed: Import Structures: asking the AI model to read a picture while the others are still being read no longer has its reading thrown away.
 Fixed: Import Structures from PDF: the help on choosing drawings is behind the "i" beside the title, instead of taking lines of its own.
-Fixed: ChemDraw files: a charged N2 or O2 ligand label is saved with a single bond between its atoms, as in a MOL file, instead of a triple or double bond that the charged atoms can't have.
+Fixed: ChemDraw and MOL files: a charged N2 or O2 ligand label, such as superoxide, is saved with its charge on its atoms and no hydrogens, instead of with a triple or double bond that the charged atoms can't have.
 Fixed: ChemDraw files: a level of theory typed over in ChemDraw is kept when more output files are imported into the energy diagram, and the levels read from each species' own file stay as they were.
 Fixed: RXN files: saving a reaction no longer warns of unreadable labels in structures that aren't part of it.
 Fixed: RXN files: a V3000 reaction with an empty structure among its molecules can be opened.

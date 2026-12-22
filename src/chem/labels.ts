@@ -2773,6 +2773,22 @@ export function diatomicOrder(label: string): number | undefined {
  */
 export const readingBonds = (label: string, ext: number, charge: number): number => (ext === 0 && charge !== 0 && diatomicOrder(label) ? 1 : ext);
 
+/**
+ * The structure of an N2 or O2 label with a charge of its own that takes no bond from the structure (on a dative
+ * bond, or alone), its atoms as they are, with no hydrogens: superoxide [O⁻]–[O•] and peroxide [O⁻]–[O⁻] (IUPAC Red
+ * Book 2005, table IX), dinitrogen's [N⁻]=[N•] and [N⁻]=[N⁻], and the cations with their bond kept, the unpaired
+ * electron on the far atom. Undefined for any other label or charge, read as readingBonds says.
+ */
+export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
+  const order = ext === 0 && !NICKNAMES[label.trim()] ? diatomicOrder(label) : undefined;
+  if (!order || (charge !== 1 && charge !== -1 && charge !== -2)) return undefined;
+  const z = label.trim()[0] === 'N' ? 7 : 8;
+  const at = (q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
+  // (the atom that gives the metal its pair is the first: the + is on the other)
+  const atoms = charge === 1 ? [at(0), at(1, 2)] : charge === -1 ? [at(-1), at(0, 2)] : [at(-1), at(-1)];
+  return { atoms, bonds: [{ a: 0, b: 1, order: charge < 0 ? order - 1 : order }] };
+}
+
 /** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */
 const ATE_METALS = new Set(['Al', 'Ga', 'In', 'Tl']);
 

@@ -707,7 +707,8 @@ export function tableOf(cells: Para[]): any {
   const all = [...byPos.values()];
   const nCols = maxOf(all.map((v) => v.c + v.span));
   // (rows past the most cells a table may have here are left out: a damaged file's one very wide row makes every row as wide)
-  const nRows = Math.min(maxOf(all.map((v) => v.r)) + 1, rowsWithin(nCols));
+  const allRows = maxOf(all.map((v) => v.r)) + 1;
+  const nRows = Math.min(allRows, rowsWithin(nCols));
   const rows: Cell[][] = Array.from({ length: nRows }, () => Array.from({ length: nCols }, () => ({ text: '' })));
   for (const v of all.sort((a, b) => a.r - b.r || a.c - b.c)) {
     const { r, c } = v;
@@ -724,6 +725,6 @@ export function tableOf(cells: Para[]): any {
     for (let extra = 1; extra < v.span; extra++) if (c + extra < nCols) rows[r][c + extra] = null;
   }
   const header = nRows > 1 && all.filter((v) => v.r === 0).every((v) => v.bold && v.texts.length) ? 1 : 0;
-  return { header_rows: header, columns: Array(nCols).fill('center'), rows, footnotes: [] };
+  return { header_rows: header, columns: Array(nCols).fill('center'), rows, footnotes: [], ...(nRows < allRows ? { cut: true } : {}) };
 }
 

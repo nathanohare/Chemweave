@@ -729,7 +729,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
         if (innerEl && type && typeof XMLSerializer !== 'undefined') {
           const nick = n.getAttribute('GenericNickname');
-          atom.cdxInner = { label: txt, type, ...(nick ? { nick } : {}), xml: new XMLSerializer().serializeToString(innerEl), x, y };
+          atom.cdxInner = { label: txt, type, ...(nick ? { nick } : {}), xml: new XMLSerializer().serializeToString(innerEl), charge: atom.charge, x, y };
         } else if (type === 'Unspecified') {
           // a label ChemDraw couldn't interpret ((3,4)-MDP) stays one while unchanged: read as a group
           // and cleaned, ChemDraw turns it round

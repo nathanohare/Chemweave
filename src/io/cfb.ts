@@ -135,7 +135,7 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<
     const got = e.size < cutoff
       ? chain(e.start, miniFat, (n) => mini().subarray(n * miniSize, (n + 1) * miniSize), most)
       : chain(e.start, fat, sector, most);
-    if ((taken += got.length) > MOST_TIMES * b.length) throw new Error('Damaged compound file: its streams are longer than the file');
+    if ((taken += got.length) > MOST_TIMES * b.length) throw new Error('This file is damaged: its contents are longer than the file.');
     return got.subarray(0, most);
   };
   // the folder tree: each storage's entries hang off its child as a tree of siblings (left and
