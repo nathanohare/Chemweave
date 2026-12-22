@@ -226,3 +226,28 @@ describe('the Snap to Text button', () => {
     expect([parseSettings('{"inkSnap":true}').inkSnap, parseSettings('{"inkSnap":3}').inkSnap]).toEqual([true, false]);
   });
 });
+
+describe('Text Highlight Color in a presentation', () => {
+  it('colors the selected text, takes the color off again, and offers the others', async () => {
+    const { SlideTextRibbon } = await import('../src/ui/slide-text-ribbon');
+    const root = document.createElement('div');
+    root.innerHTML = '<input data-tx="font"><input data-tx="size"><input type="color" data-tx="colour"><select data-tx="line"></select><select data-tx="spacing"></select>'
+      + '<select data-tx="dir"></select><select data-tx="cols"></select><select data-tx="fit"></select>'
+      + '<button data-tx="highlight"><span class="hl-bar"></span></button><button data-tx="highlight-menu"></button>';
+    document.body.append(root);
+    let now: string | undefined;
+    const asked: unknown[] = [];
+    new SlideTextRibbon(root, {
+      look: () => ({ style: { highlight: now } }) as never, refocus: () => {}, nothing: () => {}, say: () => {}, box: () => false, boxLook: () => null,
+      format: (f) => { if (f.kind === 'style') { now = f.patch.highlight; asked.push(now); } return true; },
+    });
+    const b = root.querySelector<HTMLButtonElement>('[data-tx="highlight"]')!;
+    b.click();
+    b.click();
+    root.querySelector<HTMLButtonElement>('[data-tx="highlight-menu"]')!.click();
+    document.querySelector<HTMLButtonElement>('.hl-grid [aria-label="Turquoise"], .hl-grid [aria-label="Cyan"]')!.click();
+    expect(asked).toEqual([expect.stringMatching(/^#/), undefined, '#00ffff']);
+    expect(document.querySelector('.hl-grid')).toBeNull();
+    root.remove();
+  });
+});
