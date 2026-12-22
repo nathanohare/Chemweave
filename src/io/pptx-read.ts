@@ -54,6 +54,7 @@ import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
 import { inkWidthPatch, isInk } from '../design/ink';
+import { contentPartInk, inkChoice, type OfficeInk } from './inkml';
 import { cleanDiagram, textFromShapes } from '../design/diagrams';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
@@ -1767,7 +1768,8 @@ class Reader {
     for (let k = tables; k < this.tables.length; k++) this.tables[k].seq ??= seq;
     this.nameNew(el, doc, mark);
     if (!this.spidTargets) return;
-    const spid = Number(el.getElementsByTagNameNS(NS.p, 'cNvPr')[0]?.getAttribute('id'));
+    // (an ink object's is PowerPoint 2010's own: p14:cNvPr)
+    const spid = Number(el.getElementsByTagNameNS(el.localName === 'contentPart' ? '*' : NS.p, 'cNvPr')[0]?.getAttribute('id'));
     if (!Number.isFinite(spid)) return;
     if (this.tables.length > tables) { this.tableSpids.set(tables, spid); return; }
     // (the first thing the element made: the ids from `mark` on, looked up one by one, as nameNew
@@ -1894,9 +1896,18 @@ class Reader {
         break;
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
+      case 'contentPart': {
+        const ink = this.inkIn(s, el, t), box = boxOf(kid(el, 'xfrm'), t);
+        for (const p of ink?.pieces ?? []) {
+          const x1 = box!.x1 + p.x, y1 = box!.y1 + p.y;
+          doc.addShape({ kind: 'geo', geo: p.geo, x1, y1, x2: x1 + p.w, y2: y1 + p.h, filled: true, fillColor: p.color, color: p.color, lineWidth: 0, ...(p.transparency ? { transparency: p.transparency } : {}), name: p.highlighter ? 'Highlighter ink' : 'Ink' });
+        }
+        break;
+      }
       case 'AlternateContent': {
         // the version for programs that don't know the newer form, else the newer one (shapeBranch)
-        const branch = shapeBranch(el);
+        // (ink drawn in PowerPoint: its lines, not the picture of them)
+        const ink = inkChoice(el), branch = ink?.parentElement?.localName === 'Choice' && this.inkIn(s, ink, t) ? ink.parentElement : shapeBranch(el);
         this.altFlags(el);
         // (one nested past MAX_GROUP_NESTING in groups and choices: the shapes it chooses, as a group's too deep)
         this.groupDepth++;
@@ -1917,6 +1928,11 @@ class Reader {
    * made has its picture (the fallback) read as a zoom, coming back or not; a Summary Zoom's pictures
    * are its parts (each playing its section); a section zoom is read as a slide zoom.
    */
+  private inkIn(s: Part, part: Element, t: Xf): OfficeInk | null {
+    const box = boxOf(kid(part, 'xfrm'), t);
+    return box && contentPartInk(this.r, s.path, part, { w: box.x2 - box.x1, h: box.y2 - box.y1, ...(box.rot ? { rot: box.rot } : {}), ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
+  }
+
   private altFlags(el: Element): void {
     const choices = kids(el, 'Choice');
     const zm = choices.map((c) => c.getElementsByTagNameNS('*', 'zmPr')[0]).find((z) => z);

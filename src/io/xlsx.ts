@@ -54,7 +54,8 @@ import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor, sheetKeptInk, inkAnchorXml } from './xlsx-print';
+import { addInkPart, contentPartInk, inkChoice } from './inkml';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
@@ -1515,7 +1516,26 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       anchors.push(chartAnchorXml({ ...ch, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, rid));
     }
     // pictures, shapes and text boxes, above the charts
-    for (const o of standIn ? [] : s.objects) {
+    const objectAt = (o: SheetObject) => ({ x: cols.place(o.at.col, o.at.dx, o.w).pos, y: rows.place(o.at.row, o.at.dy, o.h).pos });
+    /** Where an object is written: the anchor its place gives. */
+    const anchorOf = (o: SheetObject, n: number, pic?: string) => {
+      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
+      const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
+      return objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, n, { x: pc.pos, y: pr.pos }, pic);
+    };
+    // (the ids of the lines inside ink objects, past every anchor's own)
+    let inner = anchors.length + s.objects.length + 2; // (and of the group each ink object's are in)
+    for (let i = 0; i < (standIn ? 0 : s.objects.length); i++) {
+      const o = s.objects[i];
+      const ink = sheetKeptInk(s.objects, i, objectAt);
+      if (ink) {
+        // an ink object of Excel's, still as it was read
+        const from = cols.place(0, ink.x / 0.75, ink.ink.box.w / 0.75), down = rows.place(0, ink.y / 0.75, ink.ink.box.h / 0.75);
+        const lines = s.objects.slice(i, i + ink.count).map((l) => anchorOf(l, inner++));
+        anchors.push(inkAnchorXml(ink, lines, { col: from.from.i, colOff: from.from.off, row: down.from.i, rowOff: down.from.off }, { col: from.to.i, colOff: from.to.off, row: down.to.i, rowOff: down.to.off }, anchors.length + 2, inner++, addInkPart(pkg, 'xl', drawingPath, ink.ink), o.placement));
+        i += ink.count - 1;
+        continue;
+      }
       let pic: string | undefined;
       if (o.kind === 'picture') {
         const img = o.src ? dataUrlBytes(o.src) : null;
@@ -1527,9 +1547,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media, ...(img.byDefault ? {} : { type: img.mime }) });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
-      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
-      const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
-      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos }, pic));
+      anchors.push(anchorOf(o, anchors.length + 2, pic));
     }
     // notes and comments (a dashboard's stand-in has none), and objects embedded in the sheet kept
     // from the file read, which share the notes' VML drawing (their shapes numbered after the notes')
@@ -2792,6 +2810,19 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
           return !!m && ownPictures.has(m[1]);
+        }, (anchor, at) => {
+          const alt = kid(anchor, 'AlternateContent'), part = alt && inkChoice(alt), xfrm = part && kid(part, 'xfrm');
+          if (!part) return null;
+          const rot = Number(xfrm?.getAttribute('rot') ?? 0) / 60000, on = (name: string) => /^(1|true)$/.test(xfrm?.getAttribute(name) ?? '');
+          const ink = contentPartInk(pkg, drawingPath!, part, { w: at.w * 0.75, h: at.h * 0.75, ...(rot ? { rot } : {}), ...(on('flipH') ? { flipH: true } : {}), ...(on('flipV') ? { flipV: true } : {}) });
+          // (a place counted from the anchor's cell: on into the cells after it, or back before it)
+          const cell = (from: number, off: number, size: (i: number) => number, last: number) => {
+            let i = from, d = off;
+            while (d < 0 && i > 0) d += size(--i); // bounded: by the cells before it
+            while (i < last && d >= size(i)) d -= size(i++); // bounded: by the sheet's cells
+            return { i, off: Math.max(0, Math.round(d * 100) / 100) };
+          };
+          return ink && { ink, cell: (x, y) => { const c = cell(at.from.col, x, colPx, MAX_COLS - 1), r = cell(at.from.row, y, rowPx, MAX_ROWS - 1); return { col: c.i, dx: c.off, row: r.i, dy: r.off }; } };
         });
         foreignPictures += got.skipped;
         reshapedPictures += got.reshaped;

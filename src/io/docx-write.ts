@@ -14,6 +14,7 @@
 
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { inkGeomXml, inkLnXml } from './ink-xml';
+import { addInkPart, inkXfrmXml, keptInk, type KeptInk } from './inkml';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName } from '../document/bookmarks';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, withoutPageFields, zonesFor } from '../document/hf-bodies';
@@ -113,6 +114,8 @@ export interface DocxDeps {
 /** The namespaces of a part of the text (body, header, footer, notes). Word 2010's text effects (w14)
  * and Word 2013's content control settings (w15) are marked ignorable, as Word marks them, so a
  * program that doesn't know them (Word 2007, others) skips them rather than refusing the file. */
+/** Word 2010's ink ([MS-ODRAWXML] 2.2.7.6). */
+const WPI_NS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingInk';
 const PART_NS = `xmlns:w="${W_NS}" xmlns:r="${NS.r}" xmlns:wp="${WP_NS}" xmlns:a="${NS.a}" xmlns:pic="${PIC_NS}" xmlns:wps="${WPS_NS}" xmlns:wpg="${WPG_NS}" xmlns:mc="${MC_NS}" xmlns:m="${M_NS}" xmlns:w14="${W14_NS}" xmlns:w15="${W15_NS}" mc:Ignorable="w14 w15"`;
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
@@ -1201,6 +1204,7 @@ class DocxWriter {
       if (want !== undefined) out.push(this.sdtStart(this.t.controls![want]));
     };
     this.noteWordGroups(runs);
+    this.noteWordInk(runs);
     // a display equation's paragraph (m:oMathPara) is open: the links, controls and comment marks that end or begin between its
     // equations go outside it (it is closed before them and opened again after), so no tag crosses another
     let mathPara = false;
@@ -1750,7 +1754,10 @@ class DocxWriter {
 
   /** A text box: Word's text box shape, with its paragraphs inside it (Word fits its height to them). */
   private async textBox(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
-    if (isInkObject(o)) return this.ink(id, o, rPr);
+    if (isInkObject(o)) {
+      const word = this.wordInks.get(id);
+      return !word ? this.ink(id, o, rPr) : word.ids[0] === id ? this.wordInk(main, word.ids, word.kept, rPr) : '';
+    }
     const n = paraCount(rt.plainText(o.runs));
     const paras = fitParas(o.paras, n);
     const runsOf = this.splitParas(o.runs);
@@ -1791,14 +1798,55 @@ class DocxWriter {
     return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${this.placed(o, cx, cy, shape)}</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
   }
 
+  /** Lines of ink that are still an ink object of Word's as it was read: each one's id to all of theirs, in order. */
+  private wordInks = new Map<number, { ids: number[]; kept: KeptInk }>();
+  private noteWordInk(runs: TextRun[]): void {
+    const ink = (r: TextRun | undefined) => { const o = r?.obj === undefined || r.rev ? undefined : this.t.objects[r.obj]; return isInkObject(o) ? o : null; };
+    let order: Map<number, number> | undefined;
+    for (let i = 0; i < runs.length; i++) {
+      if (!ink(runs[i])) continue;
+      const float = ink(runs[i])!.float;
+      const got = keptInk((k) => {
+        const o = ink(runs[i + k]);
+        // (placed, named and shown as the first one is, and with nothing Word's ink object has no place for)
+        const f = o?.float;
+        if (!o || !f || runs[i + k].link || f.align || f.group !== undefined || f.name !== float.name || !!f.hidden !== !!float.hidden || f.wrap !== float.wrap || f.xFrom !== float.xFrom || f.yFrom !== float.yFrom) return null;
+        return { geo: o.geo, x: f.x, y: f.y, w: o.w, h: o.h ?? 0, color: o.fill ?? '#000000', transparency: o.clear ?? 0 };
+      });
+      if (!got) continue;
+      const ids = runs.slice(i, i + got.count).map((r) => r.obj!);
+      // (nothing brought between them)
+      order ??= new Map(stackOrder(this.t).map((id, k) => [id, k]));
+      if (ids.some((id, k) => order!.get(id) !== (order!.get(ids[0]) ?? NaN) + k) && ids.length > 1) continue;
+      for (const id of ids) this.wordInks.set(id, { ids, kept: got });
+      i += got.count - 1;
+    }
+  }
+
+  /** An ink object of Word's, as its file had it (an w14:contentPart, [MS-ODRAWXML] 2.2.7.6), with its lines as lines of Word's for programs that don't know ink. */
+  private wordInk(main: string, ids: number[], { ink, x, y }: KeptInk, rPr: string): string {
+    const lines = ids.map((id) => this.inkDrawing(id, this.t.objects[id] as InkObject)).join('');
+    const first = this.t.objects[ids[0]] as InkObject;
+    const o: InkObject = { ...first, w: ink.box.w, h: ink.box.h, float: { ...first.float, x, y } };
+    const at = this.stackAt?.get(first.float);
+    if (at !== undefined) this.stackAt!.set(o.float, at);
+    const shape = `<wp:docPr id="${this.docPr++}" name="Ink ${ids[0]}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${WPI_NS}">` +
+      `<w14:contentPart bwMode="auto" r:id="${addInkPart(this.pkg, 'word', main, ink)}"><w14:nvContentPartPr><w14:cNvContentPartPr/></w14:nvContentPartPr>${inkXfrmXml('w14:xfrm', ink.box, 0, 0)}</w14:contentPart></a:graphicData></a:graphic>`;
+    return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice xmlns:wpi="${WPI_NS}" Requires="wpi"><w:drawing>${this.placed(o, emu(o.w), emu(ink.box.h), shape)}</w:drawing></mc:Choice><mc:Fallback>${lines}</mc:Fallback></mc:AlternateContent></w:r>`;
+  }
+
   /** A line of ink: a line of Word's, through its points. */
   private ink(id: number, o: InkObject, rPr: string): string {
+    return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice Requires="wps">${this.inkDrawing(id, o)}</mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
+  }
+
+  private inkDrawing(id: number, o: InkObject): string {
     const h = o.h ?? 0, cx = emu(o.w), cy = emu(h), line = inkObjectLine(o, { x: 0, y: 0, w: o.w, h });
     const shape = `<wp:docPr id="${this.docPr++}" name="Ink ${id}"/><wp:cNvGraphicFramePr/>` +
       `<a:graphic><a:graphicData uri="${WPS_NS}"><wps:wsp><wps:cNvSpPr/>` +
       `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>${inkGeomXml(line.pts, o.w, h)}<a:noFill/>` +
       `${inkLnXml(line.width, o.clear ?? 0, (inside) => `<a:srgbClr val="${hex6(o.fill ?? '#000000')}">${inside}</a:srgbClr>`)}</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>`;
-    return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${this.placed(o, cx, cy, shape)}</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
+    return `<w:drawing>${this.placed(o, cx, cy, shape)}</w:drawing>`;
   }
 
   // ---------------------------------------------------------------- figures and pictures

@@ -1,0 +1,232 @@
+// Ink made in Word, PowerPoint and Excel (InkML, W3C Recommendation 20 September 2011, in a part of
+// the file): its strokes, in points, with their pen's color, width and transparency.
+
+import type { Vec } from '../geom';
+import { HIGHLIGHT_CLEAR, inkShape, type InkLook } from '../design/ink';
+import { INK_WIDEST } from '../design/geo';
+import { NS as OFFICE, rAttr, type Package, type PackageReader } from './ooxml';
+import { withoutDoctype } from './xml';
+
+const NS = 'http://www.w3.org/2003/InkML';
+const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+/** More points in one part than days of writing: a damaged or hostile file's. */
+const MOST_POINTS = 200_000;
+
+export interface InkmlStroke { pts: Vec[]; look: InkLook; highlighter: boolean }
+
+/** Points to each unit of length InkML names (6.1.1). */
+const PER: Readonly<Record<string, number>> = { m: 7200 / 2.54, cm: 72 / 2.54, mm: 7.2 / 2.54, in: 72, pt: 1, pc: 12 };
+const per = (unit: string | null): number => (unit !== null && Object.hasOwn(PER, unit) ? PER[unit] : 0);
+
+/**
+ * The numbers of a trace: each channel's value at each point (InkML 3.2.1). A value is explicit
+ * ("!", as each channel starts), a difference from the one before (') or a difference of differences
+ * ("), and its mark goes on to the points after; "*" is the last value (or difference) again.
+ */
+export function traceValues(text: string, channels: number, room = MOST_POINTS): number[][] {
+  const out: number[][] = [];
+  const mode = Array<string>(channels).fill('!'), val = Array<number>(channels).fill(0), by = Array<number>(channels).fill(0), more = Array<number>(channels).fill(0);
+  const token = /\s*([!'"]?)\s*(-?(?:\d+(?:\.\d*)?|\.\d+)|-?#[0-9a-fA-F]+|[*?TF])/y;
+  for (let at = 0; at < text.length;) {
+    let c = 0;
+    for (; ; c++) {
+      token.lastIndex = at;
+      const m = token.exec(text);
+      if (!m) break;
+      at = token.lastIndex;
+      if (c >= channels) continue;
+      if (m[1]) mode[c] = m[1];
+      if (m[2] === '?' || m[2] === 'T' || m[2] === 'F') continue;
+      const n = m[2] === '*' ? null : m[2].includes('#') ? parseInt(m[2].replace('#', ''), 16) : Number(m[2]);
+      if (mode[c] === '!') { const was = val[c]; val[c] = n ?? was; by[c] = val[c] - was; more[c] = 0; } else {
+        if (mode[c] === "'") { by[c] = n ?? by[c]; more[c] = 0; } else { more[c] = n ?? more[c]; by[c] += more[c]; }
+        val[c] += by[c];
+      }
+    }
+    if (c) out.push([...val]);
+    if (out.length > room) return [];
+    while (at < text.length && /\s/.test(text[at])) at++;
+    // (the points are told apart by commas; anything else is damage, and ends the line there)
+    if (text[at] !== ',') break;
+    at++;
+  }
+  return out;
+}
+
+interface Channels { x: number; y: number; n: number; kx: number; ky: number }
+const attr = (el: Element | null | undefined, name: string) => el?.getAttribute(name) ?? null;
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+
+/** The strokes of an InkML part, their points in points (1/72 inch) from the ink's own origin; [] for one that can't be read. */
+export function readInkml(root: Element | null): InkmlStroke[] {
+  if (!root || root.namespaceURI !== NS || root.localName !== 'ink') return [];
+  const all = (name: string, from: Element = root) => [...from.getElementsByTagNameNS(NS, name)];
+  const byId = (els: Element[]) => new Map<string, Element>(els.flatMap((e) => { const id = e.getAttributeNS(XML_NS, 'id') ?? e.getAttribute('id'); return id ? [[`#${id}`, e] as const] : []; }));
+  const contexts = byId(all('context')), brushes = byId(all('brush')), sources = byId(all('inkSource')), formats = byId(all('traceFormat'));
+
+  const known = new Map<Element | null, Channels | null>();
+  const channelsOf = (ctx: Element | null): Channels | null => {
+    if (!known.has(ctx)) known.set(ctx, readChannels(ctx));
+    return known.get(ctx)!;
+  };
+  const readChannels = (ctx: Element | null): Channels | null => {
+    const source = (ctx && all('inkSource', ctx)[0]) ?? sources.get(attr(ctx, 'inkSourceRef') ?? '') ?? null;
+    const format = (ctx && all('traceFormat', ctx)[0]) ?? formats.get(attr(ctx, 'traceFormatRef') ?? '') ?? (source && all('traceFormat', source)[0]) ?? null;
+    const chans = format ? all('channel', format) : [];
+    const names = chans.length ? chans.map((c) => attr(c, 'name')) : ['X', 'Y'];
+    const x = names.indexOf('X'), y = names.indexOf('Y');
+    if (x < 0 || y < 0 || names.length > 32) return null;
+    // (how many units to a point: its resolution, "1000 1/cm", else the unit its numbers are in)
+    const scale = (i: number, name: string) => {
+      const p = source ? all('channelProperty', source).find((q) => attr(q, 'channel') === name && attr(q, 'name') === 'resolution') : undefined;
+      const res = Number(attr(p, 'value')), unit = /^1\/(\w+)$/.exec(attr(p, 'units') ?? '');
+      const k = p && res > 0 && unit ? per(unit[1]) / res : per(attr(chans[i], 'units'));
+      return k > 0 && Number.isFinite(k) ? k : PER.cm / 1000;
+    };
+    return { x, y, n: names.length, kx: scale(x, 'X'), ky: scale(y, 'Y') };
+  };
+  const pens = new Map<Element | null, { look: InkLook; highlighter: boolean }>();
+  const penOf = (brush: Element | null) => {
+    const had = pens.get(brush);
+    if (had) return had;
+    const props = new Map(brush ? all('brushProperty', brush).map((p) => [attr(p, 'name'), p]) : []);
+    const len = (name: string) => { const p = props.get(name), v = Number(attr(p, 'value')) * (per(attr(p, 'units')) || PER.cm); return p && Number.isFinite(v) && v > 0 ? v : null; };
+    const color = attr(props.get('color'), 'value')?.toLowerCase() ?? '';
+    const highlighter = attr(props.get('rasterOp'), 'value') === 'maskPen';
+    // (0 to 255, 255 not seen at all; a highlighter's ink is multiplied with what is under it instead)
+    const t = Number(attr(props.get('transparency'), 'value') ?? 0);
+    const transparency = Number.isFinite(t) && t > 0 ? Math.round((Math.min(255, t) / 255) * 100) / 100 : highlighter ? HIGHLIGHT_CLEAR : 0;
+    const width = Math.max(0.1, Math.min(INK_WIDEST, Math.max(len('width') ?? 0, len('height') ?? 0) || PER.cm * 0.053));
+    const pen = { look: { color: /^#[0-9a-f]{6}$/.test(color) ? color : '#000000', width, transparency }, highlighter };
+    pens.set(brush, pen);
+    return pen;
+  };
+
+  let room = MOST_POINTS;
+  return all('trace').flatMap((t) => {
+    // (one among the definitions is a pattern for others, not a line on the page)
+    if (t.parentElement?.localName === 'definitions') return [];
+    // (a trace in a group takes the group's brush and context where it names none)
+    const from = (name: string) => { for (let e: Element | null = t; e && e !== root; e = e.parentElement) { const v = attr(e, name); if (v) return v; } return ''; };
+    const ch = channelsOf(contexts.get(from('contextRef')) ?? all('context')[0] ?? null);
+    if (!ch || room <= 0 || attr(t, 'type') === 'penUp') return [];
+    const pts = traceValues(t.textContent ?? '', ch.n, room).map((v) => ({ x: v[ch.x] * ch.kx, y: v[ch.y] * ch.ky }));
+    room -= pts.length;
+    if (!pts.length || pts.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return [];
+    return [{ pts, ...penOf(brushes.get(from('brushRef')) ?? null) }];
+  });
+}
+
+// ---------------------------------------------------------------- an Office ink object
+
+/** The relationship and content type of an ink part ([MS-ODRAWXML] 2.1.4). */
+export const REL_INK = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml';
+export const CT_INK = 'application/inkml+xml';
+
+/** The place Office gives an ink object, in points: its size, then its turn (degrees clockwise) and flips. */
+export interface InkBox { w: number; h: number; rot?: number; flipH?: boolean; flipV?: boolean }
+/** A line of ink as it is kept here (the id holding its points, its place from its object's corner, its look). */
+export interface InkPiece { geo: string; x: number; y: number; w: number; h: number; color: string; transparency: number }
+/** An ink object of Office's as its file had it. */
+export interface OfficeInk { xml: string; box: InkBox; pieces: (InkPiece & { highlighter: boolean })[] }
+
+/**
+ * The ink objects read from Office files, by the id of their first line: an ink object holds more than
+ * its lines here do (the pen's pressure, when each point was drawn), so while its lines are still as
+ * they were read it is saved as the file had it. Kept for as long as the program runs, up to a limit;
+ * past that, or after a restart from another kind of file, the lines are saved as lines are.
+ */
+const kept = new Map<string, OfficeInk[]>();
+let keptSize = 0;
+const MOST_KEPT = 100_000_000;
+
+function keep(ink: OfficeInk): void {
+  const list = kept.get(ink.pieces[0].geo) ?? [];
+  if (list.some((k) => k.xml === ink.xml && k.box.w === ink.box.w && k.box.h === ink.box.h && k.box.rot === ink.box.rot && k.box.flipH === ink.box.flipH && k.box.flipV === ink.box.flipV)) return;
+  keptSize += ink.xml.length;
+  if (keptSize > MOST_KEPT) { kept.clear(); keptSize = ink.xml.length; list.length = 0; }
+  kept.set(ink.pieces[0].geo, [...list, ink]);
+}
+
+/** An ink part shown in `box`, as lines of ink; null for one that can't be read (its picture is then what there is). */
+export function readOfficeInk(root: Element | null, text: string | null, box: InkBox): OfficeInk | null {
+  if (!text || !(box.w >= 0) || !(box.h >= 0)) return null;
+  const strokes = readInkml(root);
+  if (!strokes.length) return null;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const s of strokes) for (const p of s.pts) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
+  // (a line straight across or down, and a dot, has a side of no length, which is never stretched)
+  const scale = (size: number, len: number) => (len > 0.1 && size > 0 ? size / len : 1);
+  const kx = scale(box.w, x2 - x1), ky = scale(box.h, y2 - y1);
+  const a = ((box.rot ?? 0) * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a), mx = box.w / 2, my = box.h / 2;
+  const at = (p: Vec): Vec => {
+    const x = (p.x - x1) * kx - mx, y = (p.y - y1) * ky - my, fx = box.flipH ? -x : x, fy = box.flipV ? -y : y;
+    return { x: mx + fx * c - fy * sn, y: my + fx * sn + fy * c };
+  };
+  const pieces = strokes.map(({ pts, look, highlighter }) => {
+    const s = inkShape({ tool: highlighter ? 'highlighter' : 'pen', ...look, pts: pts.map(at) })!;
+    return { geo: s.geo!, x: s.x1, y: s.y1, w: s.x2 - s.x1, h: s.y2 - s.y1, color: look.color, transparency: look.transparency, highlighter };
+  });
+  const ink = { xml: HEAD + withoutDoctype(text).replace(/^\s*<\?xml[^>]*\?>\s*/, ''), box, pieces };
+  keep(ink);
+  return ink;
+}
+
+/** The ink object a drawing element of Office's (contentPart) in part `from` of a file shows in `box`; null for anything else such an element holds, or a damaged one. */
+export function contentPartInk(pkg: PackageReader, from: string, el: Element, box: InkBox): OfficeInk | null {
+  const rel = pkg.rels(from).get(rAttr(el, 'id') ?? '');
+  if (!rel || rel.external) return null;
+  try {
+    return readOfficeInk(pkg.xml(rel.target)?.documentElement ?? null, pkg.text(rel.target), box);
+  } catch {
+    return null;
+  }
+}
+
+/** The contentPart in one of an mc:AlternateContent's choices, if any. */
+export function inkChoice(alternate: Element): Element | null {
+  for (const c of alternate.children) {
+    if (c.localName !== 'Choice') continue;
+    const part = c.getElementsByTagNameNS('*', 'contentPart')[0];
+    if (part) return part;
+  }
+  return null;
+}
+
+/** Adds an ink part to a file being written, in the folder Office keeps them in (`ppt`, `word`, `xl`), related from `from`; gives the relationship's id. */
+export function addInkPart(pkg: Package, folder: string, from: string, ink: OfficeInk): string {
+  let n = 1;
+  while (pkg.has(`${folder}/ink/ink${n}.xml`)) n++; // bounded: by the ink parts added
+  pkg.add(`${folder}/ink/ink${n}.xml`, ink.xml, CT_INK);
+  return pkg.relate(from, REL_INK, `${from.startsWith(`${folder}/`) && from.indexOf('/', folder.length + 1) < 0 ? '' : '../'}ink/ink${n}.xml`);
+}
+
+/** The ink's own box from the corner of a line of it, and how many lines from `at(0)` on it is. */
+export interface KeptInk { ink: OfficeInk; count: number; x: number; y: number }
+
+/**
+ * The Office ink object that lines drawn one after another still are, `at` giving each from the first
+ * (null past the last, and for one with anything ink from Office hasn't); null when they are none, or
+ * one of them was erased, moved, resized or given another look.
+ */
+export function keptInk(at: (k: number) => InkPiece | null): KeptInk | null {
+  const first = at(0);
+  let best: KeptInk | null = null;
+  for (const ink of (first && kept.get(first.geo)) ?? []) {
+    const n = ink.pieces.length, x = first!.x - ink.pieces[0].x, y = first!.y - ink.pieces[0].y;
+    if (best && best.count >= n) continue;
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.15;
+    const same = ink.pieces.every((p, k) => {
+      const q = at(k);
+      return !!q && q.geo === p.geo && q.color.toLowerCase() === p.color && near(q.transparency * 10, p.transparency * 10) && near(q.x - x, p.x) && near(q.y - y, p.y) && near(q.w, p.w) && near(q.h, p.h);
+    });
+    if (same) best = { ink, count: n, x, y };
+  }
+  return best;
+}
+
+/** An ink object's place as DrawingML's a:xfrm holds it, under the name (`tag`) each program gives it; x and y in points. */
+export function inkXfrmXml(tag: string, box: InkBox, x: number, y: number): string {
+  const e = (pt: number) => Math.round(pt * 12700);
+  return `<${tag}${box.rot ? ` rot="${Math.round(box.rot * 60000)}"` : ''}${box.flipH ? ' flipH="1"' : ''}${box.flipV ? ' flipV="1"' : ''}><a:off xmlns:a="${OFFICE.a}" x="${e(x)}" y="${e(y)}"/><a:ext xmlns:a="${OFFICE.a}" cx="${Math.max(360, e(box.w))}" cy="${Math.max(360, e(box.h))}"/></${tag}>`;
+}
