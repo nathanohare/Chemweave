@@ -635,7 +635,7 @@ export function setMolecule(spec0: MoSpec, id: string): MoSpec {
  */
 export function pickMolecule(spec: MoSpec, h: number, id: string, L: number): { mo: MoSpec; h?: number } {
   const { grown, ...mo } = setMolecule(spec, id), need = moleculeHeight(L);
-  if (moMolecule(id)) return h < need ? { mo: { ...mo, grown: { from: h, to: need } }, h: need } : { mo: { ...mo, ...(grown ? { grown } : {}) } };
+  if (moMolecule(id)) return h < need ? { mo: { ...mo, grown: { from: h, to: need } }, h: need } : { mo: { ...mo, ...(grownHeight(grown, h) !== undefined ? { grown } : {}) } };
   const from = grownHeight(grown, h);
   return from === undefined ? { mo } : { mo, h: from };
 }

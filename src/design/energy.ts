@@ -454,13 +454,19 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       const both = d.paths.slice(pi + 1).some((o) => o.points[k]?.g === q.g);
       const own = both ? '#000000' : color;
       const peak = peakAt(shown, i);
+      /** Whether another pathway's level in the column is within `lines` lines of text of this one, above (1) or below (-1). */
+      const near = (dir: 1 | -1, lines: number) => d.paths.some((o) => { const g = o.points[k]?.g, by = g === null || g === undefined || !isFinite(g) ? 0 : (yy - y(g)) * dir; return by > 1e-6 && by < lines * valueSize; });
+      /** `from`, or past the text already written round a level that close, where the next text down would be on it. */
+      const past = (from: number) => [...reach].filter(([at]) => at !== spot && at.startsWith(`${k}|`)).map(([, r]) => r).sort((p, q) => p.top - q.top)
+        .reduce((b, r) => (r.top < b + 1.2 * valueSize && r.bottom > b ? r.bottom : b), from);
       let { top, bottom } = reach.get(spot) ?? { top: yy - gap - (d.style === 'levels' ? lw : 0), bottom: yy + gap + lw };
       if (!shared) {
         if (d.style === 'levels') line(x(k) - bar / 2, yy, x(k) + bar / 2, yy, { bold: true, ...(look.levelWidth ? { lineWidth: look.levelWidth } : {}), ...(own !== '#000000' ? { color: own } : {}) });
         // on a curve, a trough's energy goes under it too (the curve rises on either side)
-        // (and a level's, where another pathway's is so close over it that the two energies would be written on each other)
-        const near = (dir: 1 | -1) => d.paths.some((o) => { const g = o.points[k]?.g; return g !== null && g !== undefined && isFinite(g) && g !== q.g && (yy - y(g)) * dir > 0 && (yy - y(g)) * dir < 1.2 * valueSize; });
-        const under = d.style === 'curve' ? !peak : near(1) && !near(-1);
+        // (and a level's, where another pathway's is so close over it that the two energies would be written on each
+        // other, with room for it over the next one down)
+        const under = d.style === 'curve' ? !peak : near(1, 1.2) && !near(-1, 2.6);
+        if (under && d.style === 'levels') bottom = past(bottom);
         if (d.values && under) bottom = m.captionBox(caption(fmt(q.g!), { x: x(k), y: bottom }, 'below', own)).y2;
         else if (d.values) top = m.captionBox(caption(fmt(q.g!), { x: x(k), y: top }, 'above', own)).y1 - gap / 2;
       }
@@ -471,7 +477,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
         labelled.add(key);
         const ink2 = pi && d.paths.length > 1 && !both && mine.paths.size < 2 ? color : undefined;
         if (peak) top = m.captionBox(caption(q.label, { x: x(k), y: top }, 'above', ink2, {}, 'label', q.rich)).y1;
-        else bottom = m.captionBox(caption(q.label, { x: x(k), y: bottom }, 'below', ink2, {}, 'label', q.rich)).y2;
+        else bottom = m.captionBox(caption(q.label, { x: x(k), y: d.style === 'levels' && d.values && near(-1, 1.2) ? past(bottom) : bottom }, 'below', ink2, {}, 'label', q.rich)).y2;
       }
       reach.set(spot, { top, bottom });
     });

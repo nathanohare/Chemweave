@@ -322,7 +322,13 @@ export class DiagramPane {
     const fw = this.settingsFly.offsetWidth || 236;
     const fh = this.settingsFly.offsetHeight || 248;
     // beside the card, off the toolboxes floating over the drawing, as the card itself is placed
-    const { x: left, y: top } = besideSpot({ x1: pr.left, y1: pr.top, x2: pr.right, y2: pr.bottom }, fw, fh, { x1: 0, y1: 0, x2: window.innerWidth, y2: windowFoot() }, this.hooks.taken?.() ?? [], 6, 6);
+    let { x: left, y: top } = besideSpot({ x1: pr.left, y1: pr.top, x2: pr.right, y2: pr.bottom }, fw, fh, { x1: 0, y1: 0, x2: window.innerWidth, y2: windowFoot() }, this.hooks.taken?.() ?? [], 6, 6);
+    // (no room anywhere, in a narrow window: under its button, which stays in sight)
+    if (left < pr.right && left + fw > pr.left && top < pr.bottom && top + fh > pr.top) {
+      const gr = gear.getBoundingClientRect();
+      left = Math.max(6, gr.right - fw);
+      top = Math.max(6, Math.min(gr.bottom + 4, windowFoot() - fh - 6));
+    }
     this.settingsFly.style.left = `${Math.round(left)}px`;
     this.settingsFly.style.top = `${Math.round(top)}px`;
   }

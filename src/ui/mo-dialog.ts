@@ -817,7 +817,7 @@ export function askMo(
         lastMoLook = {
           w: out.w,
           // (the height a molecule grew to is not the next diagram's)
-          h: grown && out.h === grown.to ? grown.from : out.h,
+          h: grownHeight(grown ?? undefined, out.h) ?? out.h,
           axis: out.mo.axis,
           labelBack: out.mo.labelBack,
           pictures: out.mo.pictures,

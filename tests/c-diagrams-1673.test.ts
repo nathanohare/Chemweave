@@ -13,12 +13,13 @@ import { plainMeasure } from '../src/chem/reaction';
 import { diagramParts, newDiagram } from '../src/design/diagrams';
 import { drawEnergy, ENERGY_DEFAULTS, energyZero, putEnergy, soundEnergyZeros, type EnergyData } from '../src/design/energy';
 import { NEWMAN_LOOK, putMark, putNewman, refitNewman, remarked, type NewmanData } from '../src/design/newman';
-import { MO_CUSTOM, MO_TWO_ATOMS } from '../src/design/mo';
+import { MO_CUSTOM, MO_TWO_ATOMS, pickMolecule } from '../src/design/mo';
 import { newPlate, putPlate } from '../src/design/plates';
 import { resolve } from '../src/morph/mapping';
 import { sceneOf } from '../src/morph/scene';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
+import { askMo } from '../src/ui/mo-dialog';
 import { DiagramPane } from '../src/ui/diagram-pane';
 import { askDiagram } from '../src/ui/diagram-dialog';
 
@@ -85,6 +86,20 @@ describe('a height grown for a ready-made molecule', () => {
     doc.edit('Resize', () => { putPlate(doc, POINTS, { ...doc.shapes.get(id)!.plate!, h: 400 }, { x: 100, y: 100 }, id); });
     pick('molecule', MO_TWO_ATOMS);
     expect(h()).toBe(400);
+  });
+  it('comes back too when the MO Diagram window made it taller', async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    const plate = newPlate('mo', ACS_1996.bondLength);
+    const got = askMo(plate, ACS_1996.bondLength);
+    await new Promise((r) => setTimeout(r, 0));
+    const d = document.querySelector<HTMLDialogElement>('dialog')!, molecule = d.querySelector<HTMLSelectElement>('select[name=preset]')!;
+    molecule.value = 'mol:H2O';
+    molecule.dispatchEvent(new Event('change', { bubbles: true }));
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const made = (await got)!;
+    expect(made.h).toBeGreaterThan(plate.h);
+    expect(pickMolecule(made.mo!, made.h, MO_TWO_ATOMS, ACS_1996.bondLength).h).toBe(plate.h);
   });
 });
 
@@ -236,6 +251,27 @@ describe('the energies of two close levels of one column', () => {
     const [high, low] = [at('20.0'), at('19.0')];
     expect(high.y2).toBeLessThanOrEqual(low.y1);
   });
+  it('and apart from the upper one\'s name, and a third level\'s energy below', () => {
+    const boxes = (gs: number[], names: boolean) => {
+      const doc = new Doc();
+      doc.style = { ...ACS_1996 };
+      const d = energy([]);
+      d.paths = gs.map((g, i) => ({ name: '', color: i ? '#c00000' : '#000000', points: [{ label: '', g: 0 }, { label: names && !i ? 'TS' : '', g }] }));
+      const m = plainMeasure(doc);
+      let ids: number[] = [];
+      doc.edit('Draw', () => { ids = drawEnergy(doc, m, d, { x: 0, y: 0 }).captions; });
+      const said = (id: number) => doc.captions.get(id)!.runs.map((r) => r.text).join('');
+      return ids.filter((id) => said(id) === 'TS' || gs.some((g) => said(id) === g.toFixed(1))).map((id) => m.captionBox(doc.captions.get(id)!)).sort((p, q) => p.y1 - q.y1);
+    };
+    for (const gs of [[20, 19.5], [19.5, 20], [20, 19]]) {
+      const b = boxes(gs, true);
+      expect(b).toHaveLength(3);
+      for (let i = 1; i < b.length; i++) expect(b[i].y1, `${gs}`).toBeGreaterThanOrEqual(b[i - 1].y2 - 0.01);
+    }
+    // (19.0 is not put on 17.0)
+    const b = boxes([20, 19, 17], false);
+    expect(b[2].y1).toBeGreaterThanOrEqual(b[1].y2 - 0.01);
+  });
 });
 
 describe('the Text Size box of the Diagram window, blank', () => {
@@ -248,6 +284,6 @@ describe('the Text Size box of the Diagram window, blank', () => {
     const box = document.querySelector<HTMLInputElement>('dialog input[name=size]')!;
     const drawn = Math.max(...diagramParts(d).shapes.flatMap((s) => (s.text?.runs ?? []).map((r) => r.size ?? 0)));
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
-    expect(Number(box.value)).toBe(drawn + 0.5);
+    expect(Number(box.value)).toBe(Math.round(2 * drawn) / 2 + 0.5);
   });
 });
