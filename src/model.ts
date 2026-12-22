@@ -154,7 +154,7 @@ export interface Atom {
    * it belongs to, the node's NodeType (and GenericNickname), the fragment's XML, and where the
    * atom was then (the fragment moves with it).
    */
-  cdxInner?: { label: string; type: string; nick?: string; xml: string; x?: number; y?: number };
+  cdxInner?: { label: string; type: string; nick?: string; xml: string; charge?: number; x?: number; y?: number };
   /**
    * Alt text for the whole structure this atom is in (Alt Text…), for people who can't see it:
    * kept on one of its atoms (see accessibility.ts). Saved as the description of the structure's
