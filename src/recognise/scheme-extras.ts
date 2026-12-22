@@ -6,6 +6,7 @@
 // stays as picture.
 
 import type { Pixels } from './picture';
+import { pushAll } from '../io/min-max';
 
 /** How dark pixel `i` is, 0 (paper) to 1 (ink). */
 function dark(p: Pixels, i: number): number {
@@ -348,7 +349,7 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
         for (const s of signs) { cur.words.push(between(at, s.box[0], h) + s.t); at = Math.max(at, s.box[2]); }
         cur.words.push((signs.length ? between(at, x1, h) : ' ') + t);
         cur.x2 = Math.max(cur.x2, x2); cur.y1 = Math.min(cur.y1, y1); cur.y2 = Math.max(cur.y2, y2); cur.h = Math.max(cur.h, h);
-        cur.boxes.push(...signs.map((s) => s.box), w.box);
+        pushAll(cur.boxes, signs.map((s) => s.box)); cur.boxes.push(w.box);
         signs = [];
       } else {
         const lead = signsLeft(x1, h);

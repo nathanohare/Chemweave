@@ -3,6 +3,7 @@
 // is saved back and read again, and no picture's type can change another part's (coordinators #701).
 
 import { pictureMime } from '../render/images';
+export { dibAsBmp } from '../render/image-header';
 
 /** Picture types Office's usual list has, each with the extension Office saves it with (no prototype: types come from files). */
 export const PICTURE_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
@@ -20,7 +21,7 @@ export const EXT_PICTURE: Record<string, string> = Object.assign(Object.create(n
 /** Other names for the usual types (image/jpg is no registered type; x- names are old ones). */
 const ALIAS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg', 'image/x-png': 'image/png', 'image/x-bmp': 'image/bmp',
-  'image/x-ms-bmp': 'image/bmp', 'image/x-tiff': 'image/tiff', 'image/emf': 'image/x-emf', 'image/wmf': 'image/x-wmf',
+  'image/x-ms-bmp': 'image/bmp', 'image/dib': 'image/bmp', 'image/x-tiff': 'image/tiff', 'image/emf': 'image/x-emf', 'image/wmf': 'image/x-wmf',
 });
 
 /** The usual extension of other picture types Office files hold. */
@@ -33,13 +34,14 @@ const OTHER_EXT: Record<string, string> = Object.assign(Object.create(null) as R
 const EXT_OTHER: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   wdp: 'image/vnd.ms-photo', hdp: 'image/vnd.ms-photo', jxr: 'image/jxr', ico: 'image/vnd.microsoft.icon',
   heic: 'image/heic', heif: 'image/heif', heics: 'image/heic-sequence', heifs: 'image/heif-sequence', avif: 'image/avif',
+  emz: 'image/x-emz', wmz: 'image/x-wmz',
 });
 
 /**
  * Extensions a picture never takes: the package's own and other parts' (relationships, XML, embedded
  * objects, fonts, workbooks, sound and video), whose default type a picture's would replace.
  */
-const RESERVED = new Set(['rels', 'xml', 'bin', 'vml', 'xlsx', 'xlsm', 'xlsb', 'docx', 'docm', 'pptx', 'pptm', 'fntdata', 'odttf', 'ttf', 'otf', 'mp4', 'm4v', 'mov', 'wmv', 'avi', 'mp3', 'm4a', 'wav', 'wma', 'emz', 'wmz']);
+const RESERVED = new Set(['rels', 'xml', 'bin', 'vml', 'xlsx', 'xlsm', 'xlsb', 'docx', 'docm', 'pptx', 'pptm', 'fntdata', 'odttf', 'ttf', 'otf', 'mp4', 'm4v', 'mov', 'wmv', 'avi', 'mp3', 'm4a', 'wav', 'wma']);
 
 /** A content type as OPC writes one (RFC 7231 tokens), lower case; null for anything else. */
 const typeOk = (t: string): boolean => /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(t);
@@ -65,6 +67,8 @@ export function canonicalPicture(mime: string): string {
 export function picturePart(mime: string | undefined, sourceExt?: string, bytes?: Uint8Array): { ext: string; type: string; byDefault: boolean } | null {
   let m = canonicalPicture(mime ?? '');
   const se = sourceExt?.toLowerCase();
+  // (a compressed metafile (a gzip file, RFC 1952), whatever type its file gives it: saved as .emf, its zipped bytes would be read as no metafile)
+  if ((se === 'emz' || se === 'wmz') && (!bytes || (bytes[0] === 0x1f && bytes[1] === 0x8b))) m = EXT_OTHER[se];
   if (!PICTURE_EXT[m] && !m.startsWith('image/')) {
     // (no picture type given: by its name, else by its first bytes, else by its name among the other
     // kinds Office files hold, as a preview read with its extension only is: HD Photo's .wdp)
@@ -119,40 +123,4 @@ export function pictureTypeOf(name: string, bytes: Uint8Array, declared?: string
   const type = declared ? canonicalPicture(declared) : '';
   const known = type && (PICTURE_EXT[type] || OTHER_EXT[type]) ? type : null;
   return known ?? EXT_PICTURE[ext] ?? sniffPicture(bytes) ?? EXT_OTHER[ext] ?? null;
-}
-
-/**
- * A packed DIB (a bitmap with its BITMAPINFOHEADER and no BITMAPFILEHEADER, as Windows holds one on
- * the clipboard and Office files save a .dib) as a BMP file: the 14-byte file header put in front, so a page
- * can show it (MS-WMF 2.2.2.3, 2.1.1.2 BitCount; the pixels start after the header, its color table and any masks).
- * Null for bytes that are not one.
- */
-export function dibAsBmp(b: Uint8Array): Uint8Array | null {
-  if (b.length < 16) return null;
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  const size = dv.getUint32(0, true);
-  // (the header's size says which kind it is: the 12 byte core header, or the info headers of 40 to 124 bytes)
-  if (![12, 40, 52, 56, 64, 108, 124].includes(size) || size > b.length) return null;
-  let colors = 0, bits: number, masks = 0;
-  if (size === 12) {
-    bits = dv.getUint16(10, true);
-    colors = bits <= 8 ? 1 << bits : 0;
-  } else {
-    bits = dv.getUint16(14, true);
-    const used = dv.getUint32(32, true), compression = dv.getUint32(16, true);
-    colors = used || (bits <= 8 ? 1 << bits : 0);
-    // (bit fields: three masks after a 40 byte header; larger headers hold them)
-    if (size === 40 && compression === 3) masks = 12;
-    else if (size === 40 && compression === 6) masks = 16;
-  }
-  const w = size === 12 ? dv.getUint16(4, true) : dv.getInt32(4, true);
-  if (!(w > 0) || ![1, 4, 8, 16, 24, 32].includes(bits) || colors > 256) return null;
-  const offset = 14 + size + masks + colors * (size === 12 ? 3 : 4);
-  if (offset > b.length + 14) return null;
-  const out = new Uint8Array(14 + b.length);
-  out[0] = 0x42; out[1] = 0x4d;
-  new DataView(out.buffer).setUint32(2, out.length, true);
-  new DataView(out.buffer).setUint32(10, offset, true);
-  out.set(b, 14);
-  return out;
 }

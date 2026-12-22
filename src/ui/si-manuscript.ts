@@ -17,6 +17,7 @@ import {
 import { Stopped, type Source } from '../si/ms-read';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
+import { trimEndWhere } from '../text/space-runs';
 
 export interface SiManuscriptHost {
   project: SiProject;
@@ -253,7 +254,7 @@ export class SiManuscriptPage {
     const r = this.state.result;
     this.summaryEl.textContent = r ? summary(r)
       : !this.names.length ? 'No manuscript added yet.'
-      : this.lastError && !this.busy ? `The manuscript could not be checked: ${this.lastError.replace(/[.\s]+$/, '')}. Click Check Again.`
+      : this.lastError && !this.busy ? `The manuscript could not be checked: ${trimEndWhere(this.lastError, (c) => c === '.' || /\s/.test(c))}. Click Check Again.`
       : this.busy ? 'Reading the manuscript…' : 'The manuscript has not been checked yet. Click Check Again.';
     const notes = r ? [...new Set(r.notes)] : [];
     this.notesEl.replaceChildren(...notes.map((n) => el('li', '', n)));
