@@ -6,7 +6,7 @@ import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type Guide
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, inBoxDy, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -42,11 +42,17 @@ import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
 import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } from '../page-grid';
 
+/** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
+const hasBoxHeight = (c: Caption): boolean => c.boxH !== undefined && (!!c.ph || !!c.fit);
+/** Can text be typed in this shape? */
+const takesText = (s: Shape): boolean => s.kind === 'geo' && !isInk(s);
+
 /** A change to a text box's settings from the ribbon (see Editor.setTextBox). */
 export type TextBoxChange =
   | { kind: 'dir'; dir: 'vert' | 'vert270' | undefined }
   | { kind: 'cols'; cols: number; gap?: number }
-  | { kind: 'fit'; fit: 'grow' | 'shrink' | 'fixed' };
+  | { kind: 'fit'; fit: 'grow' | 'shrink' | 'fixed' }
+  | { kind: 'align'; at: 'top' | 'middle' | 'bottom' };
 import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
@@ -119,7 +125,7 @@ import { alongStroke, onText, structureUnder, textsUnder, type InkPlace, type In
 import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
-import { isEmptyText, scaleShapeData } from '../deck/deck';
+import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
 import { crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
@@ -9992,8 +9998,9 @@ export class Editor {
   }
 
   /**
-   * The text box settings on the ribbon (Text Direction, Columns, AutoFit) for each picked text
-   * box, or the one being typed in (finished first). False when no text box is picked.
+   * The text box settings on the ribbon (Text Direction, Align Text, Columns, AutoFit) for each
+   * picked text box, or the one being typed in (finished first); Align Text for picked shapes too.
+   * False when nothing it goes for is picked.
    */
   setTextBox(change: TextBoxChange): boolean {
     const typing = this.captionEd ? this.captionEdId : null;
@@ -10001,6 +10008,7 @@ export class Editor {
     const doc = this.doc;
     const ids = typing !== null ? [typing] : [...this.sel.captions];
     const caps = ids.map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c);
+    if (change.kind === 'align') return this.alignInBox(change.at, caps, typing);
     if (!caps.length) return false;
     doc.edit(change.kind === 'dir' ? 'Text Direction' : change.kind === 'cols' ? 'Columns' : 'AutoFit', () => {
       for (const c of caps) {
@@ -10031,6 +10039,46 @@ export class Editor {
     this.requestScene();
     this.changed();
     return true;
+  }
+
+  /** Align Text: the text of these text boxes and the picked shapes put at the top, in the middle or at the bottom, the boxes left where they are. */
+  private alignInBox(at: 'top' | 'middle' | 'bottom', caps: Caption[], typing: number | null): boolean {
+    const doc = this.doc;
+    const boxes = caps.filter(hasBoxHeight);
+    const shapes = typing !== null ? [] : [...this.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && takesText(s));
+    if (!boxes.length && !shapes.length) return false;
+    doc.edit('Align Text', () => {
+      for (const c of boxes) {
+        const anchor = at === 'middle' ? 'ctr' as const : at === 'bottom' ? 'b' as const : undefined;
+        if (c.inBox?.anchor === anchor) continue;
+        const { anchor: _was, ...room } = c.inBox ?? { l: 0, t: 0, r: 0, b: 0, dy: this.topOfText(c) };
+        doc.dirtyRects.push(this.r.captionBox(c));
+        doc.updateCaption(c.id, { inBox: { ...room, ...(anchor ? { anchor } : {}) } });
+      }
+      for (const s of shapes) doc.updateShape(s.id, { textValign: at === 'middle' ? undefined : at });
+    });
+    if (typing === null) this.requestOverlay();
+    this.requestScene();
+    this.changed();
+    return true;
+  }
+
+  /** How far below its box's top the first baseline is, of text that starts at the top. */
+  private topOfText(c: Caption): number {
+    const base = c.ph ? this.doc.textStyles?.[c.ph] : undefined;
+    if (c.ph) return c.y - placeholderRect(c, base).y1;
+    return inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, base, this.doc.style.captionSize);
+  }
+
+  /** Where the first picked text box's or shape's text is, up and down in it; `grows` for a text box as tall as its text, which has no room for another place. */
+  alignTextLook(): { at: 'top' | 'middle' | 'bottom'; grows?: boolean } | null {
+    const id = this.captionEd ? this.captionEdId : [...this.sel.captions][0];
+    const c = id !== null && id !== undefined ? this.doc.captions.get(id) : undefined;
+    const s = this.captionEd ? undefined : [...this.sel.shapes].map((x) => this.doc.shapes.get(x)).find((x) => x && takesText(x));
+    if (s && (!c || !hasBoxHeight(c))) return { at: s.textValign ?? 'middle' };
+    if (!c) return null;
+    const a = hasBoxHeight(c) ? c.inBox?.anchor : undefined;
+    return { at: a === 'ctr' ? 'middle' : a === 'b' ? 'bottom' : 'top', ...(hasBoxHeight(c) ? {} : { grows: true }) };
   }
 
   /** The text box settings of the first picked text box (or the one being typed in). */

@@ -22895,6 +22895,7 @@ const slideText = new SlideTextRibbon($('#ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 const designText = new SlideTextRibbon($('#design-ribbon'), {
   format: (f) => editor.formatText(f),
@@ -22904,6 +22905,7 @@ const designText = new SlideTextRibbon($('#design-ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 /** The text groups of the ribbon showing (Presentation or Design) follow the text being edited. */
 const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active.mode === 'design' ? designText : null);
