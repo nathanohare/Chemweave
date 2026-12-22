@@ -13,7 +13,7 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, parseXml, pdfSpans, readingTask, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { WORD_MAX_COLS } from '../table';
@@ -707,7 +707,7 @@ function drawsSpectrum(list: { fnArray: number[]; argsArray: unknown[] }, OPS: R
 export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<ReadResult> {
   const res = newResult(name, 'pdf');
   res.data = bytes;
-  const task = await readingTask(bytes);
+  const { pdfjs, task } = await readingPdf(bytes);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let doc: any;
   try {

@@ -222,7 +222,8 @@ function lineY(lines: P.Line[], rec: Rec): number {
 }
 
 /** A PDF opened for reading its text, with its fonts' own names (bold compound numbers) and without PDF.js's messages. */
-export const readingTask = async (bytes: Uint8Array) => (await pdfTask(bytes, { verbosity: 0, fontExtraProperties: true, password: '' })).task;
+export const readingPdf = (bytes: Uint8Array) => pdfTask(bytes, { verbosity: 0, fontExtraProperties: true, password: '' });
+export const readingTask = async (bytes: Uint8Array) => (await readingPdf(bytes)).task;
 
 export async function readPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<Source> {
   const src = newSource(name, 'pdf');

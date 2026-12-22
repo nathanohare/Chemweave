@@ -333,6 +333,8 @@ export function outline(plan: ImportPlan, bodySize: number): void {
   for (const s of plan.sections as ImportedSection[]) for (const f of s.figures.values()) { const k = figureIdentity(f); oldFigures.set(k, [...(oldFigures.get(k) ?? []), f]); }
   const oldRefs = new Map<string, ReturnType<typeof readList>>();
   for (const r of plan.references as ReturnType<typeof readList>) { const k = `${r.number}\u0000${r.text}`; oldRefs.set(k, [...(oldRefs.get(k) ?? []), r]); }
+  // (none, unless there is still a reference list: its heading may be plain text now)
+  plan.references = [];
   // (a reference read before, each taken once: the same paper can be in two lists)
   const oldRef = (r: ReturnType<typeof readList>[number], list: number): ReturnType<typeof readList>[number] => {
     const same = oldRefs.get(`${r.number}\u0000${r.text}`) ?? [];

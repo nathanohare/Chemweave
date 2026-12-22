@@ -232,7 +232,8 @@ export class SiManuscriptPage {
       for (const f of ok) added.push(await addManuscriptFile(this.p, f.name, f.bytes, replace));
     });
     if (added.some((a) => extOf(a) === '.cdx')) this.host.flash('ChemDraw files are read as .cdxml, not .cdx: open the file in ChemDraw, use File ▸ Save As…, choose “CDXML” and add that file.', 9000);
-    else if (added.length) this.host.flash(`Added ${added.join(', ')}.`);
+    // (when one could not be added, the reason stays on the screen)
+    else if (added.length === ok.length) this.host.flash(`Added ${added.join(', ')}.`);
     if (added.length) { this.state.file = added[added.length - 1]; await this.check(false); }
   }
 
