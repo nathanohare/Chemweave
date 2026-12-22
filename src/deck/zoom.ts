@@ -6,7 +6,8 @@
 
 import type { Doc, Shape } from '../model';
 import type { Rect } from '../geom';
-import type { Deck, SlideSize } from './deck';
+import { imageLoading, picturesDecoded } from '../render/images';
+import { layoutDef, slideBackground, type Deck, type SlideSize } from './deck';
 import { paintSlide } from './slide-view';
 import { slideOfLink } from '../links';
 
@@ -63,11 +64,33 @@ export function zoomsOn(doc: Doc): Shape[] {
   return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && s.zoom && s.link && slideOfLink(s.link) !== null);
 }
 
+/** The pictures a slide is drawn with: its own, its background's, its master's and layout's. */
+function slidePictures(deck: Deck, i: number): string[] {
+  const m = deck.master, s = deck.slides[i];
+  const shapes = [deck.docOf(i).shapes.values(), m.items?.shapes, layoutDef(m, s.layout).items?.shapes, m.art?.master?.contents.shapes, m.art?.layouts?.[s.layout]?.contents.shapes];
+  const bg = slideBackground(m, s.layout, s.background);
+  const srcs = [m.logo?.src, bg.kind === 'picture' ? bg.src : undefined];
+  for (const list of shapes) for (const x of list ?? []) srcs.push(x.kind === 'picture' ? x.src : x.picFill?.src);
+  return srcs.filter((x): x is string => !!x);
+}
+
+/** Wait (a few seconds at most) for the pictures on the slides that zooms show, so refreshZooms can draw them again. */
+export function zoomsReady(deck: Deck): Promise<void> {
+  const srcs = deck.asSaved(() => {
+    const shown = new Set(deck.slides.flatMap((_s, i) => zoomsOn(deck.docOf(i)).map((z) => slideOfLink(z.link!))));
+    return deck.slides.flatMap((s, i) => (shown.has(s.id) ? slidePictures(deck, i) : []));
+  });
+  return srcs.length ? picturesDecoded(srcs, 3000) : Promise.resolve();
+}
+
 /**
- * Bring every zoom's picture up to date with the slide it shows (before a show, and on going to
- * a slide with zooms). Not a change to undo: the zoom is the same, only its picture is fresh.
+ * Bring every zoom's picture up to date with the slide it shows (before a show, a save, a PDF, a
+ * picture or a printout, and on going to a slide with zooms). Not a change to undo: the zoom is the
+ * same, only its picture is fresh. One of a slide whose own pictures are still loading stays as it
+ * is, rather than losing them; Slide Master view's pages have none.
  */
 export function refreshZooms(deck: Deck, only?: number): void {
+  if (deck.inMasterView) return;
   const pics = new Map<number, ReturnType<typeof zoomPicture>>();
   for (let i = 0; i < deck.slides.length; i++) {
     if (only !== undefined && i !== only) continue;
@@ -79,7 +102,7 @@ export function refreshZooms(deck: Deck, only?: number): void {
         const id = slideOfLink(z.link!)!;
         const j = deck.slides.findIndex((s) => s.id === id);
         if (j < 0 || j === i) continue;
-        if (!pics.has(j)) pics.set(j, zoomPicture(deck, j));
+        if (!pics.has(j)) pics.set(j, slidePictures(deck, j).map(imageLoading).some(Boolean) ? null : zoomPicture(deck, j));
         const p = pics.get(j);
         if (p && p.src !== z.src) doc.updateShape(z.id, { src: p.src, px: p.px });
       }
