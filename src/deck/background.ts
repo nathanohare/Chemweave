@@ -7,6 +7,8 @@
 
 import { mix } from '../render/fills';
 import { imageFor } from '../render/images';
+import { fxCanvas, fxSrc } from '../render/picture-fx';
+import type { PictureFx } from '../model';
 
 /** A colour stop of a gradient: where it is (0 to 1 along the gradient), its colour, and how see-through it is (0 to 1). */
 export interface GradientStop { pos: number; color: string; transparency?: number }
@@ -42,6 +44,8 @@ export type Background =
      */
     fit: 'stretch' | 'fill' | 'fit' | 'tile';
     transparency?: number;
+    /** Its corrections and new color as a PowerPoint file had them (brightness, contrast, recolor, a see-through color); how see-through it is is `transparency`. */
+    fx?: PictureFx;
     /** Stretch: the part of the picture used (fractions cut off each side). Tile: a crop PowerPoint had, kept for saving (not shown here). */
     crop?: Sides;
     /** Stretch: how far in from each edge of the slide the picture stops (fractions; negative goes past the edge). */
@@ -242,14 +246,15 @@ const mirrored = new WeakMap<object, Map<string, HTMLCanvasElement>>();
 const DEFAULT_TILE = { sx: 1, sy: 1, tx: 0, ty: 0, align: 'tl' as TileAlign, mirror: 'none' as TileMirror };
 
 function paintPicture(ctx: CanvasRenderingContext2D, bg: Extract<Background, { kind: 'picture' }>, w: number, h: number): void {
-  const img = imageFor(bg.src);
-  if (!img) return; // drawn once it has loaded
+  const own = imageFor(bg.src);
+  if (!own) return; // drawn once it has loaded
+  const img = (bg.fx && fxCanvas(bg)) || own;
   ctx.save();
   ctx.globalAlpha = 1 - clamp01(bg.transparency);
   ctx.beginPath();
   ctx.rect(0, 0, w, h);
   ctx.clip();
-  const iw = img.naturalWidth || bg.px.w, ih = img.naturalHeight || bg.px.h;
+  const iw = ('naturalWidth' in img ? img.naturalWidth : img.width) || bg.px.w, ih = ('naturalHeight' in img ? img.naturalHeight : img.height) || bg.px.h;
   if (bg.fit === 'tile') {
     const t = { ...DEFAULT_TILE, ...bg.tile };
     const tw = bg.px.w * PT_PER_PX * t.sx, th = bg.px.h * PT_PER_PX * t.sy;
@@ -458,7 +463,7 @@ function recordBackground(ctx: CanvasRenderingContext2D, rec: Recorder, bg: Back
     if (cx2 <= cx1 || cy2 <= cy1) return;
     const fw = (1 - crop.l - crop.r) / Math.max(1e-6, x2 - x1), fh = (1 - crop.t - crop.b) / Math.max(1e-6, y2 - y1);
     rec.picture({
-      src: bg.src, px: bg.px, x1: cx1, y1: cy1, x2: cx2, y2: cy2,
+      src: (bg.fx && fxSrc(bg)) || bg.src, px: bg.px, x1: cx1, y1: cy1, x2: cx2, y2: cy2,
       crop: { l: crop.l + (cx1 - x1) * fw, t: crop.t + (cy1 - y1) * fh, r: crop.r + (x2 - cx2) * fw, b: crop.b + (y2 - cy2) * fh },
     });
     return;

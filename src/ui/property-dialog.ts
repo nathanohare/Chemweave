@@ -65,6 +65,11 @@ const HAMMETT_BOXES: { value: HammettColumn; html: string; on: boolean }[] = [
   { value: 'sp', html: 'σ<sub><i>p</i></sub>', on: false },
 ];
 
+/** A property's help in a few words: without the reference in its brackets, or its example formula. */
+export function shortHelp(help: string): string {
+  return help.replace(/(\([^():]*):[^()]*\).*$/, '$1)').replace(/:.*$/, '');
+}
+
 const PIC_W = 190, PIC_H = 120;
 
 /** The "i" by Reference position: how groups are counted from it (UI rule: help behind an "i", the line under it only says what was found). */
@@ -108,7 +113,7 @@ export function askProperties(opts: PropertyDialogOptions): Promise<PropertyAnsw
       const text = document.createElement('span');
       const b = document.createElement('b');
       b.textContent = def.label;
-      text.append(b, ' ', Object.assign(document.createElement('span'), { className: 'muted', textContent: def.help.replace(/:.*$/, '') }));
+      text.append(b, ' ', Object.assign(document.createElement('span'), { className: 'muted', textContent: shortHelp(def.help) }));
       row.append(box, text);
       if (name === 'HRMS') {
         const ion = document.createElement('input');
