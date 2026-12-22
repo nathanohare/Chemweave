@@ -314,9 +314,9 @@ export class OutlineView {
     const r = this.rows[i], after = d.docOf(i);
     if (r?.title !== title) return;
     const text = boxTexts(after);
-    // (text typed inside a citation or a field goes after it on the slide: shown so here too)
-    if (!newTitle) title.follow(text.title, text.titleLooks); else if (!text.noTitle && text.title !== t) reshow(title, text.title, text.titleLooks);
-    if (!newBody) body.follow(text.body, text.bodyLooks); else if (!text.noBody && text.body !== outlineText(b ?? [])) reshow(body, text.body, text.bodyLooks);
+    // (text typed inside a citation or a field goes after it on the slide, and bold set on part of one is on all of it: shown so here too)
+    if (!newTitle) title.follow(text.title, text.titleLooks); else if (!text.noTitle && text.title !== t) reshow(title, text.title, text.titleLooks); else title.follow(text.title, text.titleLooks);
+    if (!newBody) body.follow(text.body, text.bodyLooks); else if (!text.noBody && text.body !== outlineText(b ?? [])) reshow(body, text.body, text.bodyLooks); else body.follow(text.body, text.bodyLooks);
     r.doc = after;
     r.version = after.version;
   }

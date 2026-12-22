@@ -140,7 +140,7 @@ export function typedRange(runs: TextRun[], start: number, end: number): [number
   const length = plainText(runs).length;
   const unit = (i: number) => {
     const s = i >= 0 && i < length ? charStyle(runs, i) : null;
-    return s?.cite !== undefined ? `cite ${s.cite}` : s?.field !== undefined ? `field ${s.field}` : null;
+    return s && fieldOf(s);
   };
   /** Is the place before character i inside a citation or field, not at an end of one? */
   const inside = (i: number) => { const u = unit(i); return u !== null && u === unit(i - 1); };
@@ -150,6 +150,21 @@ export function typedRange(runs: TextRun[], start: number, end: number): [number
   while (inside(from)) from--;
   return [from, to];
 }
+
+/**
+ * Text typed inside a citation or field that retextRuns puts after it: `count` characters typed at
+ * `from` that go to `to` (where they start in the new text). Null when all of it stays where it was typed.
+ */
+export function movedText(runs: TextRun[], text: string): { from: number; to: number; count: number } | null {
+  const was = plainText(runs);
+  const { start, end } = changedRange(was, text);
+  if (start !== end || text.length <= was.length) return null;
+  const [to] = typedRange(runs, start, start);
+  return to > start ? { from: start, to, count: text.length - was.length } : null;
+}
+
+/** The citation or field a run is, as text to compare; null for ordinary text. */
+export const fieldOf = (r: RunStyle): string | null => (r.cite !== undefined ? `cite ${r.cite}` : r.field !== undefined ? `field ${r.field}` : null);
 
 /** Style of the character at an offset, or null past the end. */
 function charStyle(runs: TextRun[], i: number): RunStyle | null {

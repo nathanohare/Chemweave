@@ -9,6 +9,7 @@ import type { DocObject, FromPicture, FromPictureRead } from '../document/docume
 import { Doc, type Contents } from '../model';
 import { snapshot, transform } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
+import { afterSmiles, closedSmiles } from '../chem/reaction-io';
 import type { DocStyle } from '../style';
 import { STYLE_PRESETS } from '../drawing-styles';
 import type { ReadResult } from '../recognise/reader';
@@ -205,7 +206,10 @@ export async function readPicture(host: MakeEditableHost, pic: Picture, ds: DocS
     problems.push(...(boxes && boxes.length > 1 ? why.map((w) => `Structure ${parts.length}: ${w}`) : why));
   }
   if (!parts.length) {
-    if (!quiet) host.flash(aiAnswer ? `The AI model's answer (${aiAnswer}) isn't a structure the chemistry engine can read.` : 'No structure was found in the picture.', 8000);
+    // (an answer with more after its SMILES, as "CCO ethanol": that is why nothing was drawn)
+    const extra = aiAnswer ? afterSmiles(closedSmiles(aiAnswer)) : '';
+    if (!quiet) host.flash(extra ? `The AI model's SMILES (${aiAnswer!.slice(0, 200)}) has a space in it, and what comes after it (${extra.slice(0, 80)}) can't be read, so nothing was drawn.`
+      : aiAnswer ? `The AI model's answer (${aiAnswer}) isn't a structure the chemistry engine can read.` : 'No structure was found in the picture.', 8000);
     return null;
   }
   // the rest of the picture (arrows are found from their shape when it is made): its text read
