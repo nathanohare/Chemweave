@@ -11976,7 +11976,7 @@ function selectionContents(): Contents | string {
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
   const atoms = new Set(frags.flatMap((f) => [...f]));
   const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-  return extractDrawing(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+  return copiedDrawing(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
@@ -16512,7 +16512,7 @@ splitInsert.addEventListener('click', async () => {
   if (!pair || cellEdit) return;
   editor.closeCaption();
   const live = ws.pane === pair.drawing || ws.active === pair.drawing;
-  const part = extractDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copySelection() : null);
+  const part = copiedDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copySelection() : null);
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
@@ -19987,7 +19987,7 @@ function showArrowProducts(): void {
 /** Why there is nothing to show, for each kind of structure without resonance structures. */
 const NO_RESONANCE: Record<NoResonance, string> = {
   none: 'This structure has no other reasonable resonance structures: it has no lone pair, charge or empty orbital next to a π bond.',
-  aromatic: 'Draw the ring with alternating single and double bonds first (Chemistry ▸ Aromatic Rings: Circle or Kekulé).',
+  aromatic: 'Draw the ring with alternating single and double bonds first (Chemistry ▸ Highlight and Fill ▸ Aromatic Rings: Circle or Kekulé).',
   metal: 'Resonance structures are found for main-group structures, not through a metal.',
   folded: 'A label here (such as Ph or CO₂Et) hides a multiple bond. Expand it to see its resonance structures.',
   valence: 'An atom here has more than eight electrons. Fix it first (Chemistry ▸ Check Structure).',

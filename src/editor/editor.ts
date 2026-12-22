@@ -57,7 +57,7 @@ import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
-import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
 import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
@@ -106,6 +106,7 @@ import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
+import { refitHybridBrackets } from './hybrid-brackets';
 import { relaidWithBrackets, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
@@ -900,6 +901,7 @@ export class Editor {
     // frames that follow what they surround are refitted as each change finishes
     doc.beforeCommit = (before) => {
       dropStaleHMarks(this.doc, before);
+      refitHybridBrackets(this.doc, before);
       let frames = false, rings = false, tied = false, energy = false, tables = false, diagrams = false, plates = false, smart = false, newman = false, torsion = false;
       for (const s of this.doc.shapes.values()) { if (s.frame?.fit) frames = true; if (s.kind === 'ring') rings = true; if (s.energy) energy = true; if (s.plate) plates = true; if (s.kind === 'table') tables = true; if (s.diagram) diagrams = true; if (s.smart) smart = true; if (s.newman?.link) newman = true; if (s.torsion) torsion = true; }
       // a linked Newman projection's viewing mark follows its bond; a changed structure is worked out again after
@@ -2199,7 +2201,7 @@ export class Editor {
           const ids = copiedIds(doc, what), pinned = pinnedTo(doc, ids.atoms);
           for (const id of pinned.shapes) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
-          const part = extractDrawing(this.doc, withTiedText(doc, ids));
+          const part = copiedDrawing(this.doc, withTiedText(doc, ids));
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
         }
@@ -5726,7 +5728,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return extractDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
   }
   /** The existing 2-D structure held on step k (above or below) of Smart Scheme `id` (null when text-only or empty). */
   smartStepContents(id: number, k: number, part: 'above' | 'below'): Contents | null {
@@ -5737,7 +5739,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return extractDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
   }
   /** Place a drawn 2-D structure directly into species k of Smart Scheme `id` in one atomic step (no placeholder box left on canvas). */
   smartPutSlotStructure(id: number, k: number, drawing: Doc): boolean {

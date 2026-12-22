@@ -12,11 +12,13 @@ import { plainMeasure, schemeItems } from '../src/chem/reaction';
 import { chargeOf, drawLewis, resonanceOf, type Resonance } from '../src/chem/resonance';
 import { checkAttempt, checkRedrawn } from '../src/chem/resonance-check';
 import { hybridDrawing } from '../src/chem/resonance-draw';
+import { repeatGroups } from '../src/chem/polymer';
 import { compoundLabels } from '../src/chem/scheme-layout';
 import { StructureChecks } from '../src/chem/warnings';
 import { selectedGroup } from '../src/chem/group-smiles';
 import { toggleExplicitHydrogens } from '../src/chem/hydrogens';
 import { drawResonance, placePracticeCopy } from '../src/editor/resonance-place';
+import { refitHybridBrackets } from '../src/editor/hybrid-brackets';
 import { copiedDrawing, extractDrawing } from '../src/io/extract-drawing';
 import { readCml, writeCml } from '../src/io/cml';
 import { readCdxml } from '../src/io/cdxml';
@@ -161,9 +163,10 @@ describe('commands on a drawn hybrid', () => {
       'chem/resonance-draw.ts', // draws one
       'deck/deck.ts', // tells two looks apart
       'editor/editor.ts', // a click with a bond tool, a label typed on a charged atom
+      'editor/hybrid-brackets.ts', // keeps the brackets and their charge in step with the atoms
+      'editor/resonance-place.ts', // a hybrid is never one of the structures drawn
       'io/cdxml-write.ts',
       'io/cdxml.ts',
-      'io/extract-drawing.ts', // a copy without its brackets shows the charge
       'io/pdf-attached.ts', // (a hybrid PDF, no structure)
       'model.ts', // the look goes when the order is set
       'morph/scene.ts',
@@ -172,7 +175,110 @@ describe('commands on a drawn hybrid', () => {
   });
 });
 
+describe('a drawn hybrid’s brackets and the charge outside them', () => {
+  /** A structure's hybrid, in a drawing that keeps it as the editor does. */
+  const drawn = (make: () => { doc: Doc }) => {
+    const r = res(make().doc), d = hybridDrawing(r, r.list);
+    d.beforeCommit = (before) => refitHybridBrackets(d, before);
+    return d;
+  };
+  const sign = (d: Doc) => [...d.captions.values()].map((c) => c.runs.map((r) => r.text).join('')).join();
+  const shown = (d: Doc) => [...d.atoms.values()].filter((a) => a.charge && !a.hideCharge).map((a) => a.charge);
+  const charged = (d: Doc) => [...d.atoms.values()].find((a) => a.charge)!;
+  const halves = (d: Doc) => [...d.shapes.values()].filter((s) => s.kind === 'bracket');
+
+  it('go when the charge is taken away, or its atom deleted, and one undo brings them back', () => {
+    for (const change of [(d: Doc) => d.updateAtom(charged(d).id, { charge: 0 }), (d: Doc) => d.removeAtom(charged(d).id)]) {
+      const d = drawn(acetate);
+      d.edit('change', () => change(d));
+      expect([sign(d), halves(d).length, shown(d), [...d.bonds.values()].some((b) => b.hybrid)]).toEqual(['', 0, [], false]);
+      d.undo();
+      expect([sign(d), halves(d).length, shown(d)]).toEqual(['−', 2, []]);
+    }
+  });
+  it('move with the ion, and stay when one atom is pulled', () => {
+    const d = drawn(acetate), c = [...d.captions.values()][0], b = halves(d)[1];
+    d.edit('move', () => d.moveAtoms([...d.atoms.keys()], 300, 40));
+    expect(d.captions.get(c.id)!.x - c.x).toBeCloseTo(300);
+    expect(halves(d)[1].y2 - b.y2).toBeCloseTo(40);
+    d.edit('pull', () => { const a = charged(d); d.updateAtom(a.id, { x: a.x + 3 }); });
+    expect(d.captions.get(c.id)!.x - c.x).toBeCloseTo(300);
+    expect([sign(d), shown(d)]).toEqual(['−', []]);
+  });
+  it('a copy of the atoms beside the first has its charge on its atom, a copy of it all has not', () => {
+    const d = drawn(acetate), all = [...d.atoms.values()];
+    d.edit('copy', () => { const to = new Map(all.map((a) => [a.id, d.addAtom(a.x + 4 * L, a.y, a.z, { charge: a.charge, hybrid: a.hybrid, hideCharge: a.hideCharge }).id])); for (const b of [...d.bonds.values()]) d.addBond(to.get(b.a1)!, to.get(b.a2)!, b.order, b.display, { hybrid: b.hybrid }); });
+    expect([sign(d), shown(d)]).toEqual(['−', [-1]]);
+  });
+  it('the atoms of a radical’s hybrid copied without their δ• have its unpaired electron', () => {
+    const r = res(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { radical: 'doublet' }]], [[0, 1, 2], [1, 2]]).doc), d = hybridDrawing(r, r.list), none = new Set<number>();
+    const pick = (captions: Set<number>) => copiedDrawing(d, { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions, arrows: none, shapes: none });
+    const dots = (x: Doc) => [...x.atoms.values()].filter((a) => a.radical && a.hybrid !== true).length;
+    expect([dots(pick(none)), dots(pick(new Set(d.captions.keys())))]).toEqual([1, 0]);
+  });
+  it('a hybrid of a structure whose minus is a sign beside it has the charge once', () => {
+    const { doc } = acetate(), r0 = res(doc);
+    drawResonance(doc, r0, r0.list, {}, plainMeasure);
+    const first = [...doc.atoms.keys()][0], again = resonanceOf(doc, [first]) as Resonance, d = hybridDrawing(again, again.list);
+    expect([...d.shapes.values()].filter((s) => s.kind === 'symbol')).toEqual([]);
+    expect(sign(d)).toBe('−');
+  });
+  it('the charge deleted from beside them is on its atom', () => {
+    const d = drawn(acetate);
+    d.edit('delete', () => d.removeCaption([...d.captions.keys()][0]));
+    expect(shown(d)).toEqual([-1]);
+  });
+  it('are still known once turned a quarter', () => {
+    const d = drawn(acetate), turn = (p: { x: number; y: number }) => ({ x: -p.y, y: p.x });
+    d.edit('turn', () => {
+      for (const a of [...d.atoms.values()]) d.updateAtom(a.id, turn(a));
+      for (const c of [...d.captions.values()]) d.updateCaption(c.id, turn(c));
+      for (const s of halves(d)) { const p = turn({ x: s.x1, y: s.y1 }), q = turn({ x: s.x2, y: s.y2 }); d.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y }); }
+    });
+    expect([sign(d), shown(d)]).toEqual(['−', []]);
+    d.edit('neutral', () => d.updateAtom(charged(d).id, { charge: 0 }));
+    expect([sign(d), halves(d).length]).toEqual(['', 0]);
+  });
+});
+
 describe('structures the reviews missed', () => {
+  // (nitrogen dioxide has its unpaired electron on nitrogen, •NO2: IUPAC 2005 recommendations, IR-4.6.2 and table IX)
+  it('nitrogen dioxide’s hybrid shows its unpaired electron, and keeps it in a file', () => {
+    const r = res(build([[0, 0, 8, minus], [C30, 0.5, 7, { charge: 1, radical: 'doublet' }], [2 * C30, 0, 8]], [[0, 1], [1, 2, 2]]).doc), d = hybridDrawing(r, r.list);
+    const n = (x: Doc) => [...x.atoms.values()].find((a) => a.z === 7)!;
+    expect([n(d).radical, n(d).hybrid]).toEqual(['doublet', 'charge']);
+    const back = readCdxml(writeCdxml(d)).doc;
+    expect([n(back).radical, n(back).hybrid, n(back).charge]).toEqual(['doublet', 'charge', 1]);
+  });
+  it('a double bond that may be cis or trans is still so in the hybrid and its file', () => {
+    const { doc } = build([[0, 0], [C30, 0.5], [2 * C30, 0], [3 * C30, 0.5], [3 * C30, 1.5, 8]], [[0, 1], [1, 2, 2], [2, 3], [3, 4, 2]]);
+    doc.edit('either', () => doc.updateBond([...doc.bonds.values()][1].id, { display: 'wavy' }));
+    const r = res(doc), d = hybridDrawing(r, r.list);
+    expect(smiles(d)).toBe(smiles(doc));
+    expect(smiles(d)).not.toMatch(/[\\/]/);
+    expect(smiles(readCdxml(writeCdxml(d)).doc)).toBe(smiles(doc));
+  });
+  it('numbered repeat brackets are round the same atoms in each structure and in the hybrid', () => {
+    const { doc } = build([[0, 0, 8, minus], [C30, 0.5], [2 * C30, 0], [3 * C30, 0.5], [C30, 1.5, 8]], [[0, 1], [1, 2], [2, 3], [1, 4, 2]]);
+    doc.edit('brackets', () => {
+      const x = (n: number) => 200 + n * C30 * L, y1 = 200 - L, y2 = 200 + 0.6 * L;
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: x(1.5), y1: y2, x2: x(1.5), y2: y1 });
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: x(2.5), y1, x2: x(2.5), y2, repeat: '4' });
+    });
+    const r = res(doc), groups = (d: Doc) => repeatGroups(d).map((g) => [g.count, g.inner.map((id) => [d.atoms.get(id)!.x, d.atoms.get(id)!.y].map(Math.round).join())]);
+    expect(groups(doc)).toEqual([[4, [`${Math.round(200 + 2 * C30 * L)},200`]]]);
+    for (const d of [hybridDrawing(r, r.list), ...r.list.map((c) => drawLewis(r, c))]) expect(groups(d)).toEqual(groups(doc));
+    const was = doc.atoms.size;
+    drawResonance(doc, r, r.list, { hybrid: true }, plainMeasure);
+    expect([doc.atoms.size, groups(doc).map(([n]) => n)]).toEqual([3 * was, [4, 4, 4]]);
+  });
+  it('drawn from a hybrid, the first structure is the structure and not the hybrid', () => {
+    const r = res(build([[0, 0], [C30, 0.5], [2 * C30, 0, 7], [C30, 1.5, 8]], [[0, 1], [1, 2], [1, 3, 2]]).doc), d = hybridDrawing(r, r.list), n = d.atoms.size, again = res(d);
+    drawResonance(d, again, again.list, {}, plainMeasure);
+    expect(d.atoms.size).toBe(n * (again.list.length + 1));
+    expect([...d.arrows.values()].flatMap((x) => x.pin?.tail?.ref ?? []).some((id) => d.atoms.get(id)?.hybrid)).toBe(false);
+  });
+
   const charges = (r: Resonance) => r.list.map((c) => r.frame.sites.map((_s, i) => chargeOf(r.frame, c, i)));
 
   // Azide ion: N⁻=N⁺=N⁻ is the major structure and N²⁻–N⁺≡N a minor one: Clayden, Greeves, Warren, Organic

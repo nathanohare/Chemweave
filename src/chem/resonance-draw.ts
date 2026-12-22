@@ -220,7 +220,7 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       const mean = all.reduce((t, n, i) => t + n * weight[i], 0) / whole;
       // (between single and double, and between double and triple, with a dashed line; 2 on average is double)
       const order = mean < 1 - 1e-9 ? 1.5 : mean > 1 + 1e-9 ? 3 : 2;
-      if (hi !== lo) d.updateBond(l.id, { hybrid: order, dpos: 'auto', circle: undefined, plain: undefined, line2: undefined, ...(b.display !== 'bold' ? { display: 'solid' } : {}) });
+      if (hi !== lo) d.updateBond(l.id, { hybrid: order, dpos: 'auto', circle: undefined, plain: undefined, line2: undefined, ...(b.display !== 'bold' && !(b.display === 'wavy' && b.order === 2) ? { display: 'solid' } : {}) });
     });
     dashedSides(d, f.links.map((l) => l.id), was);
     const odds: number[] = [];
@@ -236,9 +236,9 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       // (a charge every structure has stays on its atom, unless it is part of what is spread, a nitro group's N⁺)
       if (stays && lone.every((n) => n === lone[0]) && !(spread && q.some(Boolean))) return;
       // (the lone pairs, dots and signs of an atom that differs from one structure to the next say one of them)
-      for (const s of [...d.shapes.values()]) if (isAtomSymbol(s) && symbolAtom(d, s).id === x.id) d.removeShape(s.id);
-      const own = (spread && !!a.charge) || (!stays && !!a.radical);
-      d.updateAtom(x.id, { hideCharge: spread && a.charge ? true : undefined, hybrid: own || undefined });
+      for (const s of [...d.shapes.values()]) if (s.symbol === 'Plus' || s.symbol === 'Minus' ? s.pin?.on === 'atom' && s.pin.ref[0] === x.id : isAtomSymbol(s) && symbolAtom(d, s).id === x.id) d.removeShape(s.id);
+      const charged = spread && !!a.charge;
+      d.updateAtom(x.id, { hideCharge: charged || undefined, hybrid: !stays && a.radical ? true : !charged ? undefined : a.radical ? 'charge' : true });
       // (a bare carbon whose lines leave room for hydrogens it hasn't is written C: an isocyanide's)
       const lines = (d.adj.get(x.id) ?? []).reduce((t, id) => t + asDrawn(d.bonds.get(id)!).order, 0);
       if (a.z === 6 && !a.label && x.hydrogens !== null && implicitHydrogens(6, lines, 0) !== x.hydrogens) d.updateAtom(x.id, { showCarbon: true });

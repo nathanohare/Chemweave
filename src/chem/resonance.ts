@@ -16,6 +16,7 @@ import { kekuleDoubles } from './aromatic';
 import { electronsOf, valenceElectrons } from './atom-electrons';
 import { hasImplicitH, implicitHydrogens, isMetal, SYMBOLS } from './elements';
 import { hybridsPlain } from './hybrid';
+import { repeatBracketsOf } from './move-structure';
 import { atomLabelGraph } from './labels';
 import { isAtomSymbol, symbolAtom, type PushEnd } from './mechanism';
 import { productDrawing, type PushReading } from './push-electrons';
@@ -119,6 +120,8 @@ export function structureCopy(doc: Doc, atoms: ReadonlySet<number>): Doc {
       const on = s.pin?.on === 'atom' ? s.pin.ref[0] : null, o = isAtomSymbol(s) ? symbolAtom(doc, s).id : on;
       if (o !== null && atoms.has(o)) out.addShape(structuredClone(s));
     }
+    // (repeat brackets say how many times what they are round is there)
+    for (const id of repeatBracketsOf(doc)(atoms)) out.addShape(structuredClone(doc.shapes.get(id)!));
   });
   return out;
 }
@@ -851,7 +854,10 @@ export function drawLewis(r: Pick<Resonance, 'base' | 'frame'>, s: Lewis): Doc {
     const x = f.sites[i], was = base.atoms.get(x.id)!;
     reading.after.set(x.id, { charge: chargeOf(f, s, i), radical: s.nb[i] % 2 ? 'doublet' : s.nb[i] === a.nb[i] ? was.radical : undefined, h: x.hydrogens });
   }
-  return productDrawing(base, reading) ?? structureCopy(base, new Set(base.atoms.keys()));
+  const d = productDrawing(base, reading);
+  if (!d) return structureCopy(base, new Set(base.atoms.keys()));
+  d.bulk(() => { for (const x of base.shapes.values()) if (x.kind === 'bracket' && !d.shapes.has(x.id)) d.addShape(structuredClone(x)); });
+  return d;
 }
 
 // ------------------------------------------------------------------ reading an attempt

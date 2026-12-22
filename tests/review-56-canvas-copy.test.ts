@@ -17,7 +17,7 @@ import { repeatGroups } from '../src/chem/polymer';
 import { structures } from '../src/cli/ops';
 import { applyStyle } from '../src/drawing-styles';
 import { ACS_1996 } from '../src/style';
-import { extractDrawing } from '../src/io/clipboard';
+import { copiedDrawing } from '../src/io/clipboard';
 import { applySchemePlan } from '../src/chem/scheme-layout';
 import { holderToSlotText, makeSmart, readSmart, setStepStructure, stepHolderToText } from '../src/chem/smart-scheme';
 import { applyDiagramStructures, newDiagram, putDiagram, readDiagramStructures, refitDiagrams, refitDiagramStructures, renderDiagramDoc } from '../src/design/diagrams';
@@ -80,17 +80,17 @@ function one(o: Partial<Shape> = {}, label = '4') {
 describe('a structure picked by its atoms', () => {
   it.each([['', {}], [', its brackets locked', { locked: true }]])('is copied with its repeat brackets%s', async (_n, o) => {
     const { doc, ed } = one(o);
-    expect(await read(extractDrawing(doc, ed.sel))).toEqual([HEXANE]);
+    expect(await read(copiedDrawing(doc, ed.sel))).toEqual([HEXANE]);
   });
   it('is copied without the brackets when an atom bonded to their group is not, as before', () => {
     const { doc, ed, d } = one();
     ed.sel.atoms = new Set(d.atoms.slice(0, 2));
-    expect(extractDrawing(doc, ed.sel).shapes.size).toBe(0);
+    expect(copiedDrawing(doc, ed.sel).shapes.size).toBe(0);
   });
   it('picked by its bonds, is copied, cut and deleted with them', async () => {
     const { doc, ed, d } = one();
     ed.sel = { ...none(), bonds: new Set(doc.bonds.keys()) };
-    expect(await read(extractDrawing(doc, ed.sel))).toEqual([HEXANE]);
+    expect(await read(copiedDrawing(doc, ed.sel))).toEqual([HEXANE]);
     expect([...ed.cutTargets().took.shapes].sort()).toEqual([...d.brackets].sort());
     ed.deleteSelection();
     expect(doc.atoms.size + doc.shapes.size).toBe(0);
@@ -120,7 +120,7 @@ describe('a structure picked by its atoms', () => {
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
     const at = main.indexOf('function selectionContents(');
     const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const f = new Function('doc', 'extractDrawing', 'docActive', 'sheetActive', 'chosenStructures', `${js}; return selectionContents;`)(doc, extractDrawing, () => false, () => false, () => [new Set(d.atoms)]);
+    const f = new Function('doc', 'copiedDrawing', 'docActive', 'sheetActive', 'chosenStructures', `${js}; return selectionContents;`)(doc, copiedDrawing, () => false, () => false, () => [new Set(d.atoms)]);
     expect(await readContents(f())).toEqual([HEXANE]);
   });
 });
@@ -384,7 +384,7 @@ describe('a structure with a repeat group on an energy diagram', () => {
     });
     const brackets = () => [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
     // (what a diagram holds isn't read as the drawing's own structure: copied on its own)
-    const now = async () => read(extractDrawing(doc, { ...none(), atoms: new Set(doc.atoms.keys()) }));
+    const now = async () => read(copiedDrawing(doc, { ...none(), atoms: new Set(doc.atoms.keys()) }));
     const stored = () => readContents(doc.shapes.get(id)!.energy!.paths[0].points[1].drawn!);
     return { doc, id, again, brackets, now, stored };
   }

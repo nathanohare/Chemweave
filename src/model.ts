@@ -274,8 +274,12 @@ export interface Atom {
    * in place of the automatic one (chem/electrons.ts). Not set: everything automatic.
    */
   ecount?: ElectronCountSettings;
-  /** In a drawn resonance hybrid: this atom's charge and unpaired electron are shown for the whole ion, not on the atom (chem/hybrid.ts). Goes when either is changed. */
-  hybrid?: true;
+  /**
+   * In a drawn resonance hybrid: this atom's charge and unpaired electron are shown for the whole ion, not on the atom
+   * ('charge': only the charge, nitrogen dioxide's unpaired electron being on its nitrogen in each structure).
+   * See chem/hybrid.ts. Goes when either is changed.
+   */
+  hybrid?: true | 'charge';
   /**
    * The pairing chosen by hand for a step across an equivalency sign into this structure (Animate
    * Reaction, a '(turn)' step): the sign is only lines, so it is kept on one atom of the structure

@@ -26,7 +26,8 @@ export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributo
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
   const own = new Set(r.base.atoms.keys());
   let set = layOutResonance(r, picks, o, measure);
-  const apart = set.needs.some((b) => occupied(doc, b, own));
+  // (a drawn hybrid is no resonance structure: the set beside it has the structure itself first)
+  const apart = [...own].some((id) => doc.atoms.get(id)?.hybrid || doc.adj.get(id)?.some((b) => doc.bonds.get(b)?.hybrid)) || set.needs.some((b) => occupied(doc, b, own));
   if (apart) {
     set = layOutResonance(r, picks, { ...o, first: true }, measure);
     const w = set.box.x2 - set.box.x1, h = set.box.y2 - set.box.y1, x = (set.box.x1 + set.box.x2) / 2, y = (set.box.y1 + set.box.y2) / 2;

@@ -1285,7 +1285,7 @@ export class Renderer {
       // (nor its H dot, radical dots, atom number or attachment mark, which sit beside the label and so under or by the box)
       const typing = a.id === this.hiddenLabel;
       if (a.hDot && !info.layout && !typing) this.drawHDot(ctx, doc, a);
-      if (a.radical && !a.hybrid && !typing) this.drawRadicalDots(ctx, doc, a, info);
+      if (a.radical && a.hybrid !== true && !typing) this.drawRadicalDots(ctx, doc, a, info);
       if (a.showNumber && a.atomNumber && !typing) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
       if (hasAttachDiamond(a) && !typing) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
       if (a.attach === 'Star' && !typing) this.drawAttachStar(ctx, doc, a);

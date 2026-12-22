@@ -1460,7 +1460,7 @@ class CdxmlWriter {
     // off, both go, or are "no" where the fragment, page or document turns them on
     const show = !!a.showCarbon && !labelled;
     for (const k of CARBON_ATTRS) this.set(n, k, show ? 'yes' : !labelled && a.z === 6 && this.onAbove(n, k, holder) ? 'no' : null);
-    this.set(n, 'Radical', a.radical && !a.hybrid ? a.radical[0].toUpperCase() + a.radical.slice(1) : null);
+    this.set(n, 'Radical', a.radical && a.hybrid !== true ? a.radical[0].toUpperCase() + a.radical.slice(1) : null);
     // a ring-fusion H drawn as a filled (toward the viewer) or hashed (away) dot
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);
     this.set(n, 'HDash', a.hDot === 'dash' ? 'yes' : null);

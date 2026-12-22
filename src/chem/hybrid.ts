@@ -6,9 +6,9 @@
 
 import type { Atom, Bond, Doc } from '../model';
 
-/** A bond as its lines are drawn: a hybrid's with the order it is drawn with (1.5 a dashed second line, 3 a dashed third line), any other as it is. */
+/** A bond as its lines are drawn: a hybrid's with the order it is drawn with (1.5 a dashed second line, 3 a dashed third line; a double bond that may be cis or trans is not crossed), any other as it is. */
 export function asDrawn(b: Bond): Bond {
-  return b.hybrid ? { ...b, order: b.hybrid, hybrid: undefined, circle: undefined, plain: undefined, line2: b.hybrid === 3 ? 'dash' : undefined } : b;
+  return b.hybrid ? { ...b, order: b.hybrid, hybrid: undefined, circle: undefined, plain: undefined, line2: b.hybrid === 3 ? 'dash' : undefined, ...(b.display === 'wavy' ? { display: 'solid' } : {}) } : b;
 }
 
 /** Take a hybrid's look off a drawing's atoms and bonds: the resonance structure it keeps, with its charges shown. */
@@ -18,23 +18,23 @@ export function hybridsPlain(d: Doc): void {
 }
 
 /** The kept structure of a hybrid's bond as the text of a file's tag, with the order it is drawn with: one changed in another program is read as it is then. */
-export const hybridBondTag = (b: Bond): string => JSON.stringify({ order: b.order, drawn: b.hybrid });
-export function readHybridBond(text: string | null | undefined, drawn: number): Pick<Bond, 'order' | 'hybrid'> | null {
+export const hybridBondTag = (b: Bond): string => JSON.stringify({ order: b.order, drawn: b.hybrid, ...(b.display === 'wavy' ? { either: true } : {}) });
+export function readHybridBond(text: string | null | undefined, drawn: number): Pick<Bond, 'order' | 'hybrid'> & { either?: boolean } | null {
   if (!text) return null;
   try {
-    const v = JSON.parse(text) as { order?: unknown; drawn?: unknown } | null;
-    return v && v.drawn === drawn && (drawn === 1.5 || drawn === 2 || drawn === 3) && (v.order === 1 || v.order === 2 || v.order === 3) ? { order: v.order, hybrid: drawn } : null;
+    const v = JSON.parse(text) as { order?: unknown; drawn?: unknown; either?: unknown } | null;
+    return v && v.drawn === drawn && (drawn === 1.5 || drawn === 2 || drawn === 3) && (v.order === 1 || v.order === 2 || v.order === 3) ? { order: v.order, hybrid: drawn, ...(v.either === true ? { either: true } : {}) } : null;
   } catch { return null; }
 }
 /** The charge a hybrid's atom has in the file itself: none on a bare carbon, which ChemDraw would draw it beside. */
 export const hybridFileCharge = (a: Atom): number => (a.z === 6 && a.label === null ? 0 : a.charge);
 /** The same for an atom: its charge and unpaired electron, and the charge and element beside the tag (a label's element isn't always read back as it was). */
-export const hybridAtomTag = (a: Atom): string => JSON.stringify({ charge: a.charge, ...(a.radical === 'doublet' ? { radical: a.radical } : {}), file: hybridFileCharge(a), ...(a.label === null ? { z: a.z } : {}) });
+export const hybridAtomTag = (a: Atom): string => JSON.stringify({ charge: a.charge, ...(a.radical === 'doublet' ? { radical: a.radical } : {}), ...(a.hybrid === 'charge' ? { dot: true } : {}), file: hybridFileCharge(a), ...(a.label === null ? { z: a.z } : {}) });
 export function readHybridAtom(text: string | null | undefined, z: number, fileCharge: number): Pick<Atom, 'charge' | 'radical' | 'hybrid' | 'hideCharge'> | null {
   if (!text) return null;
   try {
-    const v = JSON.parse(text) as { charge?: unknown; radical?: unknown; file?: unknown; z?: unknown } | null, q = v?.charge;
+    const v = JSON.parse(text) as { charge?: unknown; radical?: unknown; dot?: unknown; file?: unknown; z?: unknown } | null, q = v?.charge;
     if (typeof q !== 'number' || !Number.isInteger(q) || Math.abs(q) > 9 || v!.file !== fileCharge || (v!.z !== undefined && v!.z !== z)) return null;
-    return { charge: q, hybrid: true, ...(q ? { hideCharge: true } : {}), ...(v!.radical === 'doublet' ? { radical: 'doublet' } : {}) };
+    return { charge: q, hybrid: v!.dot === true ? 'charge' : true, ...(q ? { hideCharge: true } : {}), ...(v!.radical === 'doublet' ? { radical: 'doublet' } : {}) };
   } catch { return null; }
 }

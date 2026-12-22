@@ -882,7 +882,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (display === 'wavy' && kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SHAPE_WAVY_TAG)) extra.shapeWavy = true;
       const hybrid = readHybridBond(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value'), order);
       if (hybrid) { order = hybrid.order; extra.hybrid = hybrid.hybrid; delete extra.line2; delete extra.plain; }
-      const bond = doc.addBond(a1, a2, order, display, extra);
+      const bond = doc.addBond(a1, a2, order, hybrid?.either ? 'wavy' : display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
