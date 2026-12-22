@@ -494,12 +494,16 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
   // the headers and footers (each section's own)
   // (text in these takes only its size from its paragraph's style, and is black unless colored itself, as it is drawn)
   const sizeOf = (paras: ParaStyle[] | undefined) => (p: number): Look => ({ size: styleOf(t, paras?.[p]).size });
+  // (a first page left unnumbered shows none: when it is the only page with this footer, there is no number to read)
+  const secs = sectionsOf(t);
+  const numbered = (section: number, key: HfKey) => !pages || pages.some((p) => { const on = hfOnPage(secs, p, kindOf(key)); return on.section === section && on.key === key && !(p.starts && !p.hf.onFirst); });
   for (const { section, key, hf, body } of hfs) {
     const place: IssuePlace = { kind: 'doc-hf', section, key };
     // (a page number is drawn as the text beside it, so it is looked at too: on its own it is all there is)
-    const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 ? [PAGE_NUMBER] : [])];
+    const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 && numbered(section, key) ? [PAGE_NUMBER] : [])];
     const isNumber = (r: TextRun) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'field' && o.code === 'page'; };
-    const runs = body?.runs.map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
+    const noNumber = !hf.firstPage && hf.numbers !== 'none' && !numbered(section, key);
+    const runs = body?.runs.filter((r) => !(noNumber && isNumber(r))).map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
     readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t, hf).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
   }
   // table cells (on their own shading or their table style's), text boxes and notes

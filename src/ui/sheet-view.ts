@@ -3823,6 +3823,8 @@ export class SheetView {
       this.drag = { kind: 'object', pointer: e.pointerId, id: onObj.o.id, how: onObj.how, x0: x, y0: y, orig: onObj.o, moved: false };
       return;
     }
+    // (a title or another setting typed in the Side Panel goes to the chart or object it was typed for first)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     if (this.objSel !== null) this.pickObject(null);
     const onChart = this.pointing() ? null : this.chartAt(x, y);
     if (onChart) {
@@ -4305,6 +4307,8 @@ export class SheetView {
     e.preventDefault();
     if (!this.wb) return;
     const { x, y } = this.viewPoint(e);
+    // (as for a press: what was typed in the Side Panel goes to the chart or object it was typed for)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     const onObj = this.objectAt(x, y);
     if (onObj) {
       this.commitEdit();

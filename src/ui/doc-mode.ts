@@ -5356,8 +5356,19 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- commands
 
+  /** Why the picked figure can't float on the page, or null (it can, or none is picked). */
+  private placeRefused(): string | null {
+    const id = this.pickedObject();
+    return id !== null && this.file ? staysInLine(this.file.t, id) : null;
+  }
+
   /** Why a command can't run now (its greyed button's and menu item's reason), null when it can, undefined when it has no check. */
   cannotRun(cmd: string): string | null | undefined {
+    // (Position and Wrap Text: a figure in a cell, header, note or text box stays in its line)
+    if (/^(arrange-position|wrap-(square|topBottom|behind|front))$/.test(cmd)) {
+      const stays = this.placeRefused();
+      if (stays) return stays;
+    }
     const why = whyNotInHeader(cmd, this.file);
     if (why || !STYLE_COMMANDS.test(cmd)) return why;
     return this.file?.box ? STYLE_IN_BOX : null;
@@ -7996,7 +8007,9 @@ export class DocumentMode {
     const fig = this.pickedObject() ?? (f.box && !f.box.hf ? f.box.id : null);
     const wrapSel = this.ribbon.querySelector<HTMLSelectElement>('#doc-wrap');
     if (wrapSel) {
-      wrapSel.disabled = fig === null;
+      const stays = this.placeRefused(), fly = wrapSel.closest<HTMLElement>('.rb-fly');
+      wrapSel.disabled = fig === null || !!stays;
+      if (fly) { const tip = fly.dataset.wrapTip ??= fly.title; fly.title = stays ? `${stays}\n\n${tip}` : tip; }
       pick('#doc-wrap', fig === null ? 'inline' : floatOf(f.t.objects[fig])?.wrap ?? 'inline');
       const inl = wrapSel.querySelector<HTMLOptionElement>('option[value="inline"]');
       if (inl) inl.disabled = fig !== null && f.t.objects[fig]?.kind === 'textbox';

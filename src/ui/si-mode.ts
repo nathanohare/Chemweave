@@ -1859,6 +1859,9 @@ export class SiMode {
   /** A figure picked (or none): the Picture Format tab shows (or goes), with that figure's width. */
   private figureChosen(f: SiFigureEditor | null): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="figure"]')!;
+    // (a width typed for the figure before goes to that one first)
+    const typing = document.activeElement;
+    if (f !== this.activeFigure && typing instanceof HTMLInputElement && typing.dataset.siField === 'fig-width') typing.blur();
     // (a structure picked in the Live Preview lets go: one Picture Format at a time)
     if (f && this.placedStructure) this.preview?.letGo();
     this.activeFigure = f;

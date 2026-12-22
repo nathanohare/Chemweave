@@ -33,6 +33,8 @@ export interface SlideTextHooks {
   nothing(): void;
   /** Tell the person something in the status bar (an ion Raise Charge Digits left as typed, and why). */
   say(msg: string): void;
+  /** For a change made after a window: `left()` says whether another drawing or slide shows now, and tells the person. */
+  sameDrawing?(what: string, done: string): { left(): boolean };
   /** Text Direction, Align Text, Columns or AutoFit on the picked text boxes; false when none is picked. */
   box(change: TextBoxChange): boolean;
   boxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; gap?: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null;
@@ -169,8 +171,9 @@ export class SlideTextRibbon {
       let v = this.spacing.value;
       if (v === 'more') {
         const now = this.hooks.look()?.style.spacing ?? 0;
+        const here = hooks.sameDrawing?.('The character spacing', 'applied');
         const got = await ask('Character Spacing', [{ name: 'by', label: 'Spacing by', value: String(now), type: 'number', unit: 'pt', help: 'More than 0 spreads the letters out (expanded); less than 0 draws them closer (condensed).' }], { ok: 'Apply' });
-        if (!got) { this.refresh(); hooks.refocus(); return; }
+        if (!got || here?.left()) { this.refresh(); hooks.refocus(); return; }
         v = got.by;
       }
       const by = Math.max(-50, Math.min(200, parseFloat(v) || 0));
@@ -184,11 +187,12 @@ export class SlideTextRibbon {
     this.valign?.addEventListener('change', () => boxRun({ kind: 'align', at: this.valign!.value as 'top' | 'middle' | 'bottom' }));
     this.cols.addEventListener('change', async () => {
       if (this.cols.value !== 'more') { boxRun({ kind: 'cols', cols: Number(this.cols.value) || 1 }); return; }
+      const here = hooks.sameDrawing?.('The columns', 'applied');
       const got = await ask('Columns', [
         { name: 'n', label: 'Number', value: String(hooks.boxLook()?.cols ?? 2), type: 'number' },
         { name: 'gap', label: 'Spacing', value: String(hooks.boxLook()?.gap ?? 18), type: 'number', unit: 'pt' },
       ], { ok: 'Apply' });
-      if (!got) { this.refresh(); return; }
+      if (!got || here?.left()) { this.refresh(); return; }
       boxRun({ kind: 'cols', cols: Number(got.n) || 1, gap: Math.max(0, Number(got.gap) || 0) });
     });
     this.fit.addEventListener('change', () => boxRun({ kind: 'fit', fit: this.fit.value as 'grow' | 'shrink' | 'fixed' }));

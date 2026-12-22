@@ -1421,6 +1421,8 @@ const toolTip = new ToolTip((b) => {
   return { name: label, hotkey: keysOf('space', `tool ${name}`)[0] ?? '', body: rest || (h ? withoutKeys(h.what) : ''), keys: h ? allKeys(h) : [], more: b.dataset.tipMore };
 }, isMac);
 // the step in hand: pressing on the drawing starts the second step, letting go goes back to the first
+// (a size or another value typed in a ribbon or panel box goes to the text or object it was typed for, before the press closes that text or selects another)
+host.addEventListener('pointerdown', () => { if (!host.contains(document.activeElement)) leaveTypedBox(); }, true);
 host.addEventListener('pointerdown', (e) => { if (e.button === 0 && toolStep === 0) { toolStep = 1; showToolStatus(); } });
 window.addEventListener('pointerup', () => { if (toolStep) { toolStep = 0; showToolStatus(); } });
 
@@ -2044,12 +2046,13 @@ async function insertTable(): Promise<void> {
   finishTyping();
   // on slides the look is a choice: a journal's ACS rules, or a PowerPoint style
   const onSlide = !!deckNow();
+  const here = sameDrawing('The table', 'inserted');
   const got = await ask('Insert Table', [
     { name: 'rows', label: 'Rows', value: '4', type: 'number' },
     { name: 'cols', label: 'Columns', value: '3', type: 'number' },
     ...(onSlide ? [{ name: 'style', label: 'Style', value: lastTableStyle, options: [{ value: '', label: 'ACS rules' }, ...SLIDE_TABLE_STYLES.map((st) => ({ value: st.id, label: st.name }))] }] : []),
   ], { ok: 'Insert', note: onSlide ? 'The Style panel changes the style, its options, the cells\' colors and which cells are merged.' : 'An ACS-style table: a rule above and below the heading row and under the last row. The Style panel changes the lines, headings, rows and columns.' });
-  if (!got) return;
+  if (!got || here.left()) return;
   const rows = Math.max(1, Math.min(500, Math.round(Number(got.rows) || 4)));
   const cols = Math.max(1, Math.min(60, Math.round(Number(got.cols) || 3)));
   if (onSlide) lastTableStyle = got.style ?? '';
@@ -2941,10 +2944,12 @@ async function actionSettings(): Promise<void> {
   const jumps = [...Object.entries(SHOW_JUMPS), ...Object.entries(SHOW_TOOLS)].map(([value, label]) => ({ value, label }));
   const regions = (d.slides[d.index].canvas?.keys ?? []).map((k, n) => ({ value: `#key=${k.id}`, label: `Zoom to ${k.title?.trim() || `view ${n + 1}`}` }));
   const kind = !cur ? 'none' : cur in SHOW_JUMPS || cur in SHOW_TOOLS || keyOfLink(cur) !== null || slideOfLink(cur) !== null ? 'place' : 'url';
+  // (a link to a slide or keyframe since deleted stays as it is until another place is chosen)
+  const gone = kind === 'place' && ![...jumps, ...regions, ...slides].some((x) => x.value === cur) ? [{ value: cur, label: slideOfLink(cur) !== null ? 'A deleted slide' : 'A deleted keyframe' }] : [];
   const here = sameDrawing('The action', 'applied');
   const got = await ask('Action Settings', [
     { name: 'kind', label: 'On a click', value: kind, options: [{ value: 'none', label: 'Nothing' }, { value: 'place', label: 'Go to a slide' }, { value: 'url', label: 'Open a web page or file' }] },
-    { name: 'place', label: 'Slide', value: kind === 'place' ? cur : '#next', options: [...jumps, ...regions, ...slides] },
+    { name: 'place', label: 'Slide', value: kind === 'place' ? cur : '#next', options: [...gone, ...jumps, ...regions, ...slides] },
     { name: 'url', label: 'Web page or file', value: kind === 'url' ? cur : '', placeholder: 'https://… or a file path' },
   ], { ok: 'Apply', note: 'What happens when this is clicked in the slide show. Saved as PowerPoint\'s own action.' });
   if (!got || here.left()) return;
@@ -3785,12 +3790,13 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
 
 /** A projection no longer linked to a structure: only its look and the Turn dial can change. */
 async function newmanLookOnly(id: number, d: NewmanData): Promise<void> {
+  const here = sameDrawing('The projection', 'redrawn');
   const r = await ask('Edit Newman Projection', [
     { name: 'kind', label: 'Draw as', value: d.kind, options: [{ value: 'newman', label: 'Newman' }, { value: 'sawhorse', label: 'Sawhorse' }] },
     { name: 'turn', label: 'Rotate the back atom', value: String(d.turn), unit: 'degrees', type: 'number' },
     { name: 'look', label: 'Style', value: 'keep', options: [{ value: 'keep', label: 'Keep its own style' }, { value: 'settings', label: 'Use Edit ▸ Settings ▸ Newman Projections' }] },
   ], { ok: 'Redraw', note: 'This projection is not linked to a structure, so its conformation stays as it is. To calculate another, right-click a bond of the structure ▸ Newman Projection….' });
-  if (!r) return;
+  if (!r || here.left()) return;
   const turn = parseFloat(r.turn);
   editor.putNewmanProjection({ ...d, kind: r.kind === 'sawhorse' ? 'sawhorse' : 'newman', turn: isFinite(turn) ? turn : d.turn, look: r.look === 'settings' ? structuredClone(newmanPrefs.look) : d.look }, { id });
 }
@@ -4084,6 +4090,7 @@ async function editTorsion(id: number): Promise<void> {
   finishTyping();
   const d = doc.shapes.get(id)?.torsion;
   if (!d) return;
+  const here = sameDrawing('The chart', 'redrawn');
   const r = await ask('Edit Torsional Energy Chart', [
     { name: 'insets', label: 'Projections', value: d.insets, options: [{ value: 'all', label: 'At every minimum and maximum' }, { value: 'minima', label: 'At the minima' }, { value: 'none', label: 'None' }] },
     { name: 'names', label: 'Names', value: d.names, options: [{ value: 'textbook', label: 'Textbook (gauche, eclipsed, anti…)' }, { value: 'klyne', label: 'Klyne–Prelog (synclinal…)' }, { value: 'none', label: 'None' }] },
@@ -4092,7 +4099,7 @@ async function editTorsion(id: number): Promise<void> {
     { name: 'sawhorse', label: 'Sawhorse with the eye above the chart', type: 'checkbox', value: String(!!d.sawhorse) },
     { name: 'look', label: 'Projection style', value: 'keep', options: [{ value: 'keep', label: 'Keep its own style' }, { value: 'settings', label: 'Use Edit ▸ Settings ▸ Newman Projections' }] },
   ], { ok: 'Redraw', note: `Energies: ${d.method ?? 'MMFF94s+'}. To scan the bond again (another step, pair of groups or xTB), right-click the bond ▸ Torsional Energy Chart….` });
-  if (!r) return;
+  if (!r || here.left()) return;
   editor.putTorsionChart({
     ...d,
     insets: r.insets === 'minima' || r.insets === 'none' ? r.insets : 'all',
@@ -5917,7 +5924,7 @@ async function contractLabel(): Promise<void> {
   const same = found ?? [];
   const got = await ask('Contract Label', [{ name: 'name', label: 'Label', value: same[0] ?? '' }],
     { ok: 'Contract', note: `The selected group becomes one label with this name.${same.length > 1 ? ` It is also known as ${same.slice(1).join(', ')}.` : ''} The formula and mass still count the whole group, and ChemDraw sees the group inside the label.` });
-  if (!got) return;
+  if (!got || here.left() || picked.changed()) return;
   const err = editor.contractLabel(got.name, same, found !== null);
   if (err) flash(err, 6000);
 }
@@ -6284,11 +6291,12 @@ async function copySvgOfSelection(): Promise<void> {
 let lastTurn = { angle: '90', dir: 'cw' };
 async function rotateDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.rotate); return; }
+  const here = sameDrawing('The rotation', 'applied');
   const r = await ask('Rotate', [
     { name: 'angle', label: 'Angle', value: lastTurn.angle, unit: 'degrees', type: 'number' },
     { name: 'dir', label: 'Direction', value: lastTurn.dir, options: [{ value: 'cw', label: 'Clockwise' }, { value: 'ccw', label: 'Counterclockwise' }] },
   ], { ok: 'Rotate' });
-  if (!r) return;
+  if (!r || here.left()) return;
   const a = parseFloat(r.angle);
   if (!Number.isFinite(a)) { flash('Type the angle in degrees.'); return; }
   lastTurn = { angle: r.angle, dir: r.dir };
@@ -6299,6 +6307,7 @@ async function scaleDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.scale); return; }
   const L = editor.selectionBondLength();
   const shown = L ? L.toFixed(1) : '';
+  const here = sameDrawing('The scaling', 'applied');
   const r = await ask('Scale', [
     { name: 'pct', label: 'Size', value: '100', unit: '%', type: 'number' },
     ...(L ? [{ name: 'len', label: 'or bond length', value: shown, unit: 'pt', type: 'number' as const }] : []),
@@ -6306,7 +6315,7 @@ async function scaleDialog(): Promise<void> {
     ok: 'Scale',
     note: L ? `The selected bonds are ${shown} pt long; the drawing's standard is ${doc.style.bondLength.toFixed(1)} pt. Change either box.` : undefined,
   });
-  if (!r) return;
+  if (!r || here.left()) return;
   const f = scaleFactor(r.pct, r.len, shown, L);
   if (!Number.isFinite(f) || f <= 0) { flash('Type a size above zero.'); return; }
   editor.scaleSelection(f);
@@ -7212,10 +7221,11 @@ const keyframeCommands = {
     if (!k) return;
     const at = i ?? k.i, key = k.c.keys[at];
     if (!key) return;
+    const here = sameDrawing('The keyframe title', 'set');
     const got = await ask(`Keyframe ${at + 1} Title`, [
       { name: 'title', label: 'Title', value: key.title ?? '', placeholder: 'Slide title position, fixed on screen' },
     ], { ok: 'Set Title', note: 'The next keyframes you add take this title too. When the title changes from one keyframe to the next, the show cross-fades it; when it stays the same, it stays still. Leave it empty for no title.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const title = got.title.trim();
     setKeyframes(k.d, { keys: k.c.keys.map((x, j) => (j === at ? (({ title: _, ...rest }) => (title ? { ...rest, title } : rest))(x) : x)) }, at, title ? 'Keyframe title' : 'Remove keyframe title');
   },
@@ -7225,11 +7235,12 @@ const keyframeCommands = {
     if (!k) return;
     const at = i ?? k.i, key = k.c.keys[at];
     if (!key) return;
+    const here = sameDrawing('The keyframe zone', 'set');
     const got = await ask(`Keyframe ${at + 1} Zone`, [
       { name: 'on', label: 'Tint the background around this keyframe', value: String(!!key.tint), type: 'checkbox' },
       { name: 'tint', label: 'Color', value: key.tint ?? k.d.master.accent, type: 'color' },
     ], { ok: 'Set Zone', note: 'A zone fades out softly over about half a slide, so it never shows an edge. Give the keyframes of one part of the route (a fragment, a campaign) the same color to make one zone.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const tint = got.on === 'true' && /^#[0-9a-f]{6}$/i.test(got.tint) ? got.tint.toLowerCase() : '';
     setKeyframes(k.d, { keys: k.c.keys.map((x, j) => (j === at ? (({ tint: _, ...rest }) => (tint ? { ...rest, tint } : rest))(x) : x)) }, at, tint ? 'Keyframe zone' : 'Remove keyframe zone');
   },
@@ -7240,6 +7251,7 @@ const keyframeCommands = {
     const look = k.c.look ?? {};
     const m = k.d.master;
     const route = look.route ?? [mix(m.background, m.accent, 0.1), mix(m.background, m.accent2, 0.3)];
+    const here = sameDrawing('The canvas background', 'applied');
     const got = await ask('Canvas Background', [
       {
         name: 'route', label: 'Background', value: look.route ? (look.route.length > 2 ? '3' : '2') : '0',
@@ -7252,7 +7264,7 @@ const keyframeCommands = {
       { name: 'texture', label: 'Pattern', value: look.texture ?? '', options: [{ value: '', label: 'None' }, ...TEXTURES.map((t) => ({ value: t.id, label: t.name }))], help: 'Faint, and it moves with the canvas, so a pan across empty space still feels like moving.' },
       { name: 'parallax', label: 'Parallax', value: String(Math.round((look.parallax ?? 0) * 100)), type: 'number', unit: '%', help: `How much slower the background moves than the drawing, for a sense of depth (0 to ${PARALLAX_MAX * 100}; 50 is half as fast).` },
     ], { ok: 'Apply', note: 'Zones: right-click a keyframe for Zone Color. The background has no edges, so nothing sharp scrolls past in the show.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const next: CanvasLook = {};
     const colours = [got.c1, got.c2, got.c3].filter((c) => /^#[0-9a-f]{6}$/i.test(c)).map((c) => c.toLowerCase());
     if (got.route === '2' && colours.length >= 2) next.route = colours.slice(0, 2);
@@ -7304,12 +7316,13 @@ const keyframeCommands = {
     const k = canvasNow();
     if (!k) return;
     const show = k.c.show ?? {};
+    const here = sameDrawing('The show options', 'applied');
     const got = await ask('Canvas Show Options', [
       { name: 'dim', label: 'Dim what is outside the keyframe', value: String(!!show.dim), type: 'checkbox', help: 'As the show moves, what is off the route fades back, so the eye follows the move. A keyframe\'s own spotlight (Spotlight Selection) dims even with this off.' },
       { name: 'minimap', label: 'Mini-map', value: show.minimap ?? '', options: [{ value: '', label: 'None' }, { value: 'show', label: 'In the show\'s corner' }, { value: 'presenter', label: 'In Presenter View only' }], help: 'A small map of the whole canvas with where the show is. A click on a keyframe in it flies the show there.' },
       { name: 'links', label: 'Compound numbers fly to where the compound was made', value: String(!show.noLinks), type: 'checkbox', help: 'A click on a compound number (2, 7a, (±)-12) flies to the first keyframe that has it; the next click flies back. In PowerPoint the numbers link to that keyframe\'s slide.' },
     ], { ok: 'Apply', note: 'Presenter View also lists the keyframes: a click flies the show to one.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const next: CanvasShow = {};
     if (got.dim === 'true') next.dim = true;
     if (got.minimap === 'show' || got.minimap === 'presenter') next.minimap = got.minimap;
@@ -10292,6 +10305,9 @@ async function formatPicture(): Promise<void> {
   const own = await Promise.all(pics.map((x, i) => (i && (got.reset || got.ratio) ? loadImage(x.src!).then((m) => ({ w: m.naturalWidth, h: m.naturalHeight }), () => undefined) : undefined)));
   if (here.left()) return;
   applyPictureFormat(doc, pics, got, own);
+  // (a picture whose own size isn't known can't be cropped to proportions or go back to its own)
+  const unsized = got.reset || got.ratio ? own.filter((x, i) => i && !x).length : 0;
+  if (unsized) flash(`${unsized === 1 ? 'One picture' : `${unsized} pictures`} could not be read, so ${unsized === 1 ? 'its' : 'their'} proportions were left as they were.`, 7000);
   // (changed(): the file shows as having unsaved changes, and AutoSave and Close know of them)
   editor.changed();
   stylePanel.refresh();
@@ -23069,6 +23085,7 @@ const slideText = new SlideTextRibbon($('#ribbon'), {
   refocus: () => editor.refocusText(),
   nothing: () => flash('Click into some text, or select a text box or a shape with text, first.'),
   say: (msg) => flash(msg),
+  sameDrawing,
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
   alignLook: () => editor.alignTextLook(),
@@ -23079,6 +23096,7 @@ const designText = new SlideTextRibbon($('#design-ribbon'), {
   refocus: () => editor.refocusText(),
   nothing: () => flash('Click into some text, or select a text box or a shape with text, first.'),
   say: (msg) => flash(msg),
+  sameDrawing,
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
   alignLook: () => editor.alignTextLook(),
