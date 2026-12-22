@@ -22,6 +22,8 @@ import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
+import type { Selection } from '../editor/arrange';
+import { restack, usesStacking } from '../editor/stacking';
 import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
@@ -1203,19 +1205,26 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     for (const x of m.items.shapes) { const y = copyOf(own.values(), x); if (y) { own.delete(y.id); copies.push(y); } }
     const n = lists.reduce((k, c) => k + c.shapes.length, 0);
     // (one brought in front of something of the slide's own stays there)
-    const floor = lowestZ(own.values()), behind = copies.filter((x) => (x.z ?? 0) < floor);
+    const floor = lowestZ(own.values()), under = Math.min(...[...own.values()].map((x) => x.z ?? 0)), behind = copies.filter((x) => (x.z ?? 0) < under);
     const down = behind.reduce((z, x) => Math.max(z, x.z ?? 0), -Infinity) - (floor - n - 1);
     if (down > 0) for (const x of behind) d.updateShape(x.id, { z: (x.z ?? 0) - down });
     copyContents(d, lists, lowestZ(own.values()));
+    // (with places in the stack: the master's copies stay at the very back, the layout's in front of them)
+    if (behind.length && usesStacking(d)) sendToBack(d, { shapes: new Set(behind.map((x) => x.id)) });
     return;
   }
   copyContents(d, lists, lowestZ(d.shapes.values()));
 }
 
-/** Drawings copied onto a slide's, each in front of the one before and all behind place `front` in the order, with ids of their own. */
+/** These things of a drawing sent behind the rest, in the order they are in (as Send to Back). */
+const sendToBack = (d: Doc, what: Partial<Selection>): void => { restack(d, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(), ...what }, 'back'); };
+
+/** Drawings copied onto a slide's, each in front of the one before and all behind place `front` in the order (and behind everything else on the slide), with ids of their own. */
 function copyContents(d: Doc, lists: Contents[], front: number): void {
   const added = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
   let z = front - lists.reduce((k, c) => k + c.shapes.length, 0);
+  /** Each drawing's copies that a place in the shapes' order alone doesn't put behind the slide's: ones with places in the stack, structures, arrows and text. */
+  const back: Partial<Selection>[] = [];
   for (const c of lists) {
     const place = new Map(shapeOrder(c.shapes).map((x) => [x.id, z++]));
     const atoms = new Map<number, number>();
@@ -1263,7 +1272,11 @@ function copyContents(d: Doc, lists: Contents[], front: number): void {
     for (const x of c.bonds) follow('b', x, bonds.get(x.id), (id, p) => d.updateBond(id, p));
     for (const x of c.arrows) follow('r', x, arrows.get(x.id), (id, p) => d.updateArrow(id, p));
     for (const x of c.shapes) follow('s', x, shapes.get(x.id), (id, p) => d.updateShape(id, p));
+    if (c.atoms.length || c.arrows.length || c.captions.length || c.shapes.some((x) => x.stack !== undefined)) back.push({ atoms: new Set(atoms.values()), captions: new Set(captions.values()), arrows: new Set(arrows.values()), shapes: new Set(shapes.values()) });
+    else if (back.length) back.push({ shapes: new Set(shapes.values()) });
   }
+  // (the last first, so the first is at the very back)
+  for (const x of back.reverse()) sendToBack(d, x);
   freshGroups(d, added);
 }
 
@@ -3060,7 +3073,12 @@ export class Deck {
       // white title on its band, say, rather than moving to this size's places off the band)
       if (!keep) {
         const was = { master: from.master, layout: c.layout };
-        made.doc.bulk(() => (resized ? this.fitPlaceholders(made.doc, lay, target, was) : followLayout(made.doc, this.size, was, { master: target, layout: lay })));
+        made.doc.bulk(() => {
+          if (resized) this.fitPlaceholders(made.doc, lay, target, was);
+          else followLayout(made.doc, this.size, was, { master: target, layout: lay });
+          // (a title that comes onto a design template's band, or off one, as when the template is changed)
+          if (titleOnBand(from.master) !== titleOnBand(target)) this.titlesOnBand(made.doc, lay, target);
+        });
       }
       return made;
     });

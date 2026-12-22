@@ -14,6 +14,7 @@ import { MASTER_PAGE } from '../src/deck/master-view';
 import { newAnim, pathPoints } from '../src/deck/animation';
 import { layoutEntries } from '../src/deck/slide-refs';
 import { otherVersionOfDeck } from '../src/deck/other-version';
+import { stackItems } from '../src/editor/stacking';
 import { shapeOrder } from '../src/objects';
 import { ACS_1996 } from '../src/style';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
@@ -103,6 +104,31 @@ describe('Unlock Layout Items', () => {
     d.host.edit('Bring to Front', () => { const s = [...d.host.shapes.values()].find((x) => x.src === pic(2))!; d.host.updateShape(s.id, { z: 10 }); });
     d.setLayout('title-only');
     expect(srcs(d.host)).toEqual([pic(1), pic(9), pic(2)]);
+  });
+
+  it('puts items brought to the front on the master, and its text, behind the slide\'s own things', () => {
+    const d = deck();
+    const text = (s: string) => ({ x: 100, y: 100, runs: [{ text: s, size: 18 }], justify: 'left' }) as unknown as Omit<Caption, 'id'>;
+    d.useMaster({
+      ...d.master,
+      items: contentsOf((t) => { t.addShape({ ...picture(pic(1)), stack: 4, z: 4 }); t.addShape({ ...picture(pic(4)), stack: 2, z: 2 }); t.addCaption(text('DRAFT')); }),
+      layouts: [withItems('title-content', contentsOf((t) => { t.addShape(picture(pic(2))); })), withItems('title-only', contentsOf((t) => { t.addShape(picture(pic(3))); }))],
+    });
+    d.host.edit('Insert', () => { d.host.addShape(picture(pic(9), 100, 100, 300, 250)); });
+    const order = (doc: Doc) => stackItems(doc).flatMap((x) => (x.kind === 'shape' ? [doc.shapes.get(x.ids[0])!.src] : x.kind === 'caption' && !doc.captions.get(x.ids[0])!.ph ? [doc.captions.get(x.ids[0])!.runs[0].text] : []));
+    const before = order(d.host);
+    d.setOwnItems([0], true);
+    expect(order(d.host)).toEqual([pic(4), pic(1), 'DRAFT', pic(2), pic(9)]);
+    // another layout's items go between the master's and the slide's own
+    d.setLayout('title-only');
+    const now = order(d.host).filter((x) => x !== 'DRAFT');
+    expect(now).toEqual([pic(4), pic(1), pic(3), pic(9)]);
+    d.undo();
+    d.undo();
+    expect(order(d.host)).toEqual(before);
+    d.redo();
+    d.setOwnItems([0], false);
+    expect(order(d.host)).toEqual([pic(9)]);
   });
 });
 

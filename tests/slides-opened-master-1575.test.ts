@@ -262,6 +262,32 @@ describe('a design template with a band behind the titles', () => {
     d.setMaster(applyTemplate(d.master, SLIDE_TEMPLATES.find((t) => t.decor !== 'title-band')!));
     expect(cap(d, d.index, 'title').fit).toBeUndefined();
   });
+
+  it('a long title pasted from a deck without the band is made smaller on it, and one elsewhere is moved onto it', () => {
+    const plain = Deck.blank(new Doc());
+    plain.attach();
+    plain.addSlide('title-content');
+    type(plain, cap(plain, plain.index, 'title'), `${LONG} and Other Things`);
+    const first = plain.index;
+    plain.addSlide('title-content');
+    type(plain, cap(plain, plain.index, 'title'), 'Moved');
+    const low = cap(plain, plain.index, 'title');
+    plain.host.edit('Move', () => plain.host.updateCaption(low.id, { y: low.y + 200 }));
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.setMaster(applyTemplate(d.master, STEEL));
+    d.pasteSlides(plain.copySlides([first, first + 1]), false, 0);
+    expect(d.slides).toHaveLength(3);
+    for (const i of [1, 2]) {
+      expect(cap(d, i, 'title').fit).toBe('shrink');
+      expect(onBand(d, i)).toBe(true);
+    }
+    // and off the band again it is its own size
+    const back = Deck.blank(new Doc());
+    back.attach();
+    back.pasteSlides(d.copySlides([1]), false, 0);
+    expect(cap(back, back.index, 'title').fit).toBeUndefined();
+  });
 });
 
 describe('text in a PowerPoint shape that opens as a box', () => {

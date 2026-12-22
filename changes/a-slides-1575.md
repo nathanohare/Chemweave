@@ -3,3 +3,5 @@ Fixed: Slides: a new slide in an opened PowerPoint file has its title and text w
 Fixed: Slides: a design template with a band behind the titles (Steel Band) used on an opened PowerPoint file now puts the band where the file's titles are and moves any title elsewhere onto it, instead of leaving white titles half off it.
 Fixed: Slides: with a band behind the titles (Steel Band), a title too long for it is made smaller to stay on the band, instead of running off it white on white.
 Fixed: Slides: text in the middle or at the bottom of a PowerPoint shape that opens as a plain box (a cube, say) stays there when it gets longer or its box is resized, instead of running down out of it.
+Fixed: Slides: a slide pasted into a presentation with a band behind the titles (Steel Band) has its title on the band, smaller where it is too long, instead of white text off it.
+Fixed: Slides: Unlock Layout Items keeps the slide's own shapes in front of shapes that were brought to the front on the slide master, and of its text.

@@ -1643,7 +1643,8 @@ export class Editor {
     const rot = c.rot ?? 0;
     const pull = turnAbout(sub(p, d.start), { x: 0, y: 0 }, -rot);
     const dx = pull.x, dy = pull.y, w = h.which;
-    const minW = 12, minH = Math.min(12, s.frame.y2 - s.frame.y1);
+    // (its text keeps a width of its own inside the box's margins)
+    const minW = 12 + (s.inBox ? s.inBox.l + s.inBox.r : 0), minH = Math.min(12, s.frame.y2 - s.frame.y1);
     if (w.includes('w')) f.x1 = Math.min(s.frame.x1 + dx, s.frame.x2 - minW);
     if (w.includes('e')) f.x2 = Math.max(s.frame.x2 + dx, s.frame.x1 + minW);
     if (w.includes('n')) f.y1 = Math.min(s.frame.y1 + dy, s.frame.y2 - minH);
