@@ -144,6 +144,16 @@ export function bondWidths(ds: DocStyle, b: { s?: number; boldWidth?: number; ha
   };
 }
 
+/** Half of how wide a bond is drawn at the end by this atom: a bold or hashed bond's, or a wedge's wide end (at its second atom); a plain line's otherwise. */
+export function bondEndHalf(ds: DocStyle, b: { a2: number; display?: string } & Parameters<typeof bondWidths>[1], atom: number): number {
+  const w = bondWidths(ds, b), line = w.lineWidth / 2;
+  switch (b.display) {
+    case 'bold': case 'hash': return Math.max(line, w.boldWidth / 2);
+    case 'wedge': case 'hashWedge': case 'hollowWedge': return atom === b.a2 ? Math.max(line, 0.75 * w.boldWidth) : line;
+    default: return line;
+  }
+}
+
 /** A bond's own widths (bondWidths) made f times as big, as an update, when it has any (scaling a structure). */
 export function scaleOwnWidths(b: { boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number }, f: number): { boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number } {
   const out: { boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number } = {};

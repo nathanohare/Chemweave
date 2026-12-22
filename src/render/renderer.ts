@@ -13,11 +13,11 @@ import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
 import { FADE, tint } from '../colours';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
-import { atomMargin, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
+import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygon, passParam, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
+import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
-import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
+import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
 import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
@@ -88,10 +88,11 @@ interface AtomCache {
   stack: string;
 }
 
-/** How far along p→q a bond from p starts so as to clear p's charge: 0 unless it would touch the sign. */
-function chargeCut(p: Vec, q: Vec, c: AtomCache['charge']): number {
-  if (!c || c.hit.every((r) => passParam(p, q, r) <= 0)) return 0;
-  return Math.max(...c.cut.map((r) => passParam(p, q, r)));
+/** How far along p→q a bond from p starts so as to clear p's charge: 0 unless it would touch the sign. `extra` is how much further to each side it reaches there than a plain line (a wedge's wide end). */
+function chargeCut(p: Vec, q: Vec, c: AtomCache['charge'], extra = 0): number {
+  if (!c) return 0;
+  const m = Math.max(extra, 0), far = (r: Rect) => passParam(p, q, m ? { x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m } : r);
+  return c.hit.every((r) => far(r) <= 0) ? 0 : Math.max(...c.cut.map(far));
 }
 
 interface BondCache {
@@ -183,15 +184,36 @@ const patternPaths = new WeakMap<Shape, { kind: unknown; sig: string; path: Path
 /** Design shapes' effects, worked out once for each shape as it is. */
 const geoFx = new WeakMap<Shape, ShapeFxPaints>();
 
-/** Where a carbon drawn without a label shows its charge: its text and size, and the sign's middle (away from its bonds). */
+/**
+ * Where a carbon drawn without a label shows its charge: its text and size, and the sign's middle. Away
+ * from its bonds; where they cancel (three at 120°), up to the right, or as near that as is off the bonds.
+ * Settings ▸ Structure Drawing keeps it off the bonds, or outside the atom's rings, everywhere (chargePrefs).
+ */
 export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; at: Vec } {
   let sx = 0, sy = 0;
   for (const n of doc.neighbors(a.id)) { const d = norm(sub(n, a)); sx += d.x; sy += d.y; }
-  const away = len({ x: sx, y: sy }) > 0.1 ? norm({ x: -sx, y: -sy }) : { x: 0.7, y: -0.7 };
+  const cancel = len({ x: sx, y: sy }) <= 0.1;
+  const away = cancel ? { x: 0.7, y: -0.7 } : norm({ x: -sx, y: -sy });
   // (at the atom's own size, as its label and radical dots are, for a resized structure)
   const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
   const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
-  return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
+  const spot = (u: Vec, r = 0.8) => ({ x: a.x + u.x * size * r, y: a.y + u.y * size * r });
+  const bonds = cancel || chargePrefs.clear || chargePrefs.outside ? labelBonds(doc, a) : [];
+  const rings = chargePrefs.outside ? bonds.flatMap((b) => b.rings ?? []) : [];
+  const clear = (p: Vec) => {
+    const m = { x: p.x - a.x, y: p.y - a.y };
+    return !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => !b.len || distToSegment(m, { x: 0, y: 0 }, { x: b.x * b.len, y: b.y * b.len }) > 0.35 * size + (b.spread ?? 0));
+  };
+  let at = spot(away);
+  if (bonds.length && !clear(at)) {
+    // the nearest way round that is clear, a little further out where the bonds are close together
+    const from = Math.atan2(away.y, away.x);
+    search: for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
+      const t = from + (side * Math.PI) / 36, p = spot({ x: Math.cos(t), y: Math.sin(t) }, r);
+      if (clear(p)) { at = p; break search; }
+    }
+  }
+  return { text, size, at };
 }
 
 /** The width a design shape's outline is drawn at (0: none). */
@@ -533,7 +555,8 @@ export class Renderer {
       const ink = chargeInk(r.text, a.x + r.dx, a.y + r.dy, r.size, (t, s) => measureText(t, s, stack, layout!.bold ? 'bold' : ''));
       const grow = (m: number): Rect[] => ink.map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
       // (the signs are small, so three quarters of the label margin keeps the same look of space)
-      c.charge = { index: layout.charge, hit: grow(doc.style.lineWidth * k / 2 + 0.3 * k), cut: grow(atomMargin(doc.style, a) * 0.75) };
+      const near = doc.style.lineWidth * k / 2 + CHARGE_ROOM * size;
+      c.charge = { index: layout.charge, hit: grow(near), cut: grow(Math.max(near, atomMargin(doc.style, a) * 0.75)) };
     }
     return c;
   }
@@ -1417,17 +1440,10 @@ export class Renderer {
     const ps = b ? this.attachPoint(doc, p, p.id === b.a1 ? b.beginAttach : b.endAttach) : p;
     const qs = b ? this.attachPoint(doc, q, q.id === b.a1 ? b.beginAttach : b.endAttach) : q;
     // (the corners of a bold bond's or a wedge's wide end clear the letters too)
-    const widths = b && bondWidths(doc.style, b), line = (widths?.lineWidth ?? doc.style.lineWidth) / 2;
-    const wide = (a: Atom) => {
-      switch (b?.display) {
-        case 'bold': case 'hash': return Math.max(line, widths!.boldWidth / 2);
-        case 'wedge': case 'hashWedge': case 'hollowWedge': return a.id === b.a2 ? Math.max(line, 0.75 * widths!.boldWidth) : line;
-        default: return line;
-      }
-    };
+    const wide = (a: Atom) => (b ? bondEndHalf(doc.style, b, a.id) : doc.style.lineWidth / 2);
     // (from a letter off the atom it may cross the rest of the label on its way out)
-    let t1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, ip.margin, Math.max(ip.margin, wide(p))), chargeCut(ps, qs, ip.charge));
-    let t2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, iq.margin, Math.max(iq.margin, wide(q))), chargeCut(qs, ps, iq.charge));
+    let t1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, ip.margin, Math.max(ip.margin, wide(p))), chargeCut(ps, qs, ip.charge, wide(p) - doc.style.lineWidth * (p.s ?? 1) / 2));
+    let t2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, iq.margin, Math.max(iq.margin, wide(q))), chargeCut(qs, ps, iq.charge, wide(q) - doc.style.lineWidth * (q.s ?? 1) / 2));
     if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
     const d = sub(qs, ps);
     return [add(ps, mul(d, t1)), sub(qs, mul(d, t2))];

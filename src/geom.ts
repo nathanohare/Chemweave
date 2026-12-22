@@ -152,3 +152,14 @@ export function arcCenter(tail: Vec, head: Vec, sweep: number): { center: Vec; r
   const center = add(mid, mul(n, (sweep > 0 ? 1 : -1) * (Math.abs(sweep) > Math.PI ? -h : h)));
   return { center, radius };
 }
+
+/** Is a point inside a polygon? */
+// duplicate-ok: moved here from chem/untangle.ts; insideOutline (design/geo.ts) takes several outlines at once, holes included
+export function inPolygon(p: Vec, poly: Vec[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
