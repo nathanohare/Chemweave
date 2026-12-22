@@ -1076,7 +1076,7 @@ export class DocLayouter {
         const kept = (last: number): { need: number; ids: number[] } | null => {
           let need = before() + sum(hs) + (ps.spaceAfter ?? 0);
           const ids = pl.flatMap(lineFeet);
-          for (let q = p + 1; ; q++) {
+          for (let q = p + 1; q < n; q++) {
             const next = laid[q].lines;
             const more = q < last && !!paras[q].keepNext && q + 1 < n && !startsAnew(q + 1);
             const part = more ? next : next.slice(0, startLines(paras[q], next));
@@ -1085,6 +1085,7 @@ export class DocLayouter {
             if (need + noteArea(ids) > textH) return null;
             if (!more) return { need, ids };
           }
+          return null;
         };
         // (several in a row, a heading and the subheading below it, all go with the text after them: worked out once,
         // at the first of them; a row of them taller than a page breaks as if each were kept only with the next)
