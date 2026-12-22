@@ -6,3 +6,4 @@ Fixed: Spreadsheet: Page Layout view shows page 1's top and left margins and its
 Fixed: Spreadsheet: Insert Property Columns puts its headings in the header row when the first compounds have no structure yet.
 Fixed: Spreadsheet: the Insert Property Columns window uses its whole width for the Hammett choices, and the description of cLogP is no longer cut off.
 Fixed: Spreadsheet: with Wrap on, a word longer than its column goes on to the next line instead of being cut off, on screen and in print.
+Fixed: Spreadsheet: Totals Row is no longer left checked when there is no room for the row.

@@ -614,7 +614,11 @@ export class SheetMode {
         const t = table();
         if (!t) return;
         const opt = box.dataset.tableOpt as keyof TableDef;
-        if (opt === 'totals') this.formatting.toggleTotals(t);
+        if (opt === 'totals') {
+          this.formatting.toggleTotals(t);
+          // (no room for the row, or the change refused: the box says what the table has)
+          box.checked = !!table()?.totals;
+        }
         else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
         else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
         this.view.focus();
