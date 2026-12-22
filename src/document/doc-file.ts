@@ -317,7 +317,7 @@ export class DocFile {
       // refused (a protected document): no step was made, so there is nothing to type into
       if (this.t === before) return null;
     }
-    const look = plainLook(this.t);
+    const look = plainLook(this.t, sec.hf);
     const ed = new TextEditing({ runs: body.runs, paras: body.paras ?? [], justify: 'left', wrap: textW }, look, docMeasure, look.size ?? 10);
     ed.anchor = ed.focus = ed.text.length;
     // laid out as the page shows it (the document's own layout of it, so the caret is where the text is drawn)

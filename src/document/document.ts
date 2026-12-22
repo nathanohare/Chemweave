@@ -214,6 +214,8 @@ export interface HeaderFooter {
   start: number;
   /** Shown on the first page (often left off a cover or title page). */
   onFirst: boolean;
+  /** Its plain text is as large as Normal's, as a Word file has it; without this it is 10 pt at most. */
+  fullSize?: boolean;
   /** Different First Page (Word's titlePg): the section's first page has its own header and footer (`first`). */
   firstPage?: boolean;
   first?: HfZones;

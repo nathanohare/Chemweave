@@ -1246,6 +1246,22 @@ export function selectionRects(lay: TextLayout, a: number, b: number, joined = f
   return out;
 }
 
+/** How far below the baseline a wavy underline runs, in text sizes. */
+const WAVY_BELOW = 0.125;
+
+/**
+ * Where the wavy underline of the text between two places goes, line by line: just below that text
+ * itself, however tall the line's figure, equation or other text makes the line.
+ */
+export function wavyLines(lay: TextLayout, a: number, b: number): { x1: number; x2: number; y: number }[] {
+  return lay.lines.flatMap((l) => {
+    if (b <= l.start || a >= l.end) return [];
+    const own = textPieces(l).filter((g) => g.obj === undefined && g.start < b && g.start + g.text.length > a);
+    const below = own.length ? Math.max(...own.map((g) => g.dy + WAVY_BELOW * g.size)) : WAVY_BELOW * l.size;
+    return selectionRects({ ...lay, lines: [l] }, a, b).map((r) => ({ x1: r.x1, x2: r.x2, y: l.y + below }));
+  });
+}
+
 /** x of a place on a given line (the end of a wrapped line stays on that line). */
 function xAt(lay: TextLayout, li: number, offset: number): number {
   const pieces = textPieces(lay.lines[li]);

@@ -236,9 +236,15 @@ export function tableTsv(t: TableData): string {
   return toDelimited(t.rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join(''))), '\t');
 }
 
-/** A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a single cell or none. */
+/** Whether HTML holds a list: a web page's items, or Word's paragraphs in a list (mso-list:l0 level1 lfo1). */
+const holdsList = (html: string): boolean => /<li[\s>]|mso-list\s*:\s*l\d/i.test(html);
+
+/**
+ * A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a
+ * single cell or none, or for a list, whose plain text has a tab after each bullet or number.
+ */
 export function pastedTable(html: string | null | undefined, text: string | null | undefined): PastedRows | null {
-  const rows = (html ? parseHtmlTable(html) : null) ?? (text ? parseTextTable(text) : null);
+  const rows = (html ? parseHtmlTable(html) : null) ?? (text && !holdsList(html ?? '') ? parseTextTable(text) : null);
   if (!rows) return null;
   const cells = rows.reduce((n, r) => n + r.length, 0);
   return cells >= 2 ? rows : null;

@@ -10,7 +10,7 @@ import { keymap, chordOf, parseAction } from '../editor/keymap';
 import * as rt from '../richtext';
 import { TextEditing, type Move, type RichText } from '../text/editing';
 import { drawLayout } from '../text/draw';
-import { layoutText, selectionRects, type Measure } from '../text/layout';
+import { layoutText, wavyLines, type Measure } from '../text/layout';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
 import { fitParas, numberedAsShown, paraCount } from '../text/paragraphs';
 import { afterTyping, finishWord, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
@@ -430,8 +430,8 @@ export class CaptionEditor {
     const lay = this.ed.layout();
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.1 * px;
-    for (const r of selectionRects(lay, a, b)) {
-      const y = this.at.y + r.y2 - (r.y2 - r.y1) * 0.12;
+    for (const r of wavyLines(lay, a, b)) {
+      const y = this.at.y + r.y;
       const step = 2 * px;
       ctx.beginPath();
       for (let x = this.at.x + r.x1, k = 0; x <= this.at.x + r.x2 + 1e-9; x += step, k++) {
@@ -475,7 +475,7 @@ export class CaptionEditor {
       const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
       this.checked = {
         t: this.ed.t,
-        spell: wantSpell && sp ? sp.misspelled(text) : [],
+        spell: wantSpell && sp ? sp.misspelled(text, (i) => looks[i]?.pos === 'sup') : [],
         issues: wantChem ? findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
       };
     }

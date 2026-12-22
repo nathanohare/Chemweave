@@ -22,7 +22,7 @@ import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
@@ -301,12 +301,13 @@ class OdtReader {
     const titlePg = !!(shown('header-first') || shown('footer-first'));
     const evenUsed = !!(shown('header-left') || shown('footer-left'));
     let firstUsed = false, numberedFirst = false;
+    const size1 = new OneSize();
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
       const b = part(kind);
       let at: { zone: number; prefix: string } | null = null;
       if (b && !bodyEmpty(b)) {
-        const p = this.plainHf(b);
+        const p = this.plainHf(b, size1);
         // (one page number shows in a plain header or footer: a second one keeps its paragraphs)
         if (p && !(p.page && hf.numbers !== 'none')) {
           hf[kind] = p.zones;
@@ -316,7 +317,7 @@ class OdtReader {
       if (titlePg) {
         // (a first page without its own header or footer of this kind shows the usual one there)
         const fb = shown(`${kind}-first`) ? part(`${kind}-first`) : b;
-        const p = fb ? this.plainHf(fb) : { zones: ['', '', ''] as [string, string, string], page: null };
+        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
         if (p && (!p.page || (at && p.page.zone === at.zone && p.page.prefix === at.prefix))) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
@@ -327,7 +328,7 @@ class OdtReader {
       }
       if (shown(`${kind}-left`)) {
         const eb = part(`${kind}-left`);
-        const p = eb ? this.plainHf(eb) : { zones: ['', '', ''] as [string, string, string], page: null };
+        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
         // (plain, with the page number, if any, on the other side from odd pages')
         const mirrored = !!p && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
         if (p && mirrored) even[kind] = p.zones;
@@ -345,16 +346,17 @@ class OdtReader {
     const sameAsOthers = !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
     if (titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
     if (evenUsed) { hf.oddEven = true; hf.even = even; }
+    if (size1.full) hf.fullSize = true;
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return hf;
   }
 
   /**
    * A header or footer as plain text, when that is all it is: one paragraph of unformatted text (its
-   * font and size aside), its parts after each tab (or at its alignment, with none), and at most one
+   * font aside) at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
    * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
    */
-  private plainHf(b: HfBody): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
     // (a list item keeps its marker: only its paragraphs say so)
@@ -362,7 +364,10 @@ class OdtReader {
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
+    const normal = styleOf(this.b.doc, undefined).size, mine = new OneSize();
     for (const r of b.runs) {
+      const full = r.size && (r.obj !== undefined || r.text.trim()) ? sizeKind(r.size, normal) : undefined;
+      if (full === null || !mine.takes(full)) return null;
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
@@ -379,6 +384,7 @@ class OdtReader {
         texts[zone] += ch;
       }
     }
+    if (!size1.takes(mine.full)) return null;
     return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
   }
 
@@ -1767,7 +1773,7 @@ class OdtWriter {
         if (hf.firstPage) await put(`${kind}-first`, bodyOf(kind === 'header' ? 'firstHeader' : 'firstFooter'), true);
         else if (!hf.onFirst && hf.numbers !== 'none') {
           // the first page as the others, without its number
-          const b = hf.bodies?.[kind] ?? bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
+          const b = hf.bodies?.[kind] ?? bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t, hf), textW, newField);
           await put(`${kind}-first`, bodyEmpty(b) ? null : b, true);
         }
       }

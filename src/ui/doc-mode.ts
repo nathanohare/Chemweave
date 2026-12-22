@@ -111,6 +111,7 @@ import { PLACE_MARGIN, type InPlace } from './in-place';
 import { FigureOffer } from './doc-figure-offer';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
+import { insertTitledBlock } from '../document/insert-block';
 import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
 import { SEQ_HIDDEN_TEXT, type FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
@@ -1280,7 +1281,8 @@ export class DocumentMode {
   private loadSeen = new WeakMap<DocFile, number>();
 
   show(tab: Tab | null): void {
-    if (this.tab && this.tab !== tab) { this.leave(); this.figureOffer.leave(); }
+    // (the Word Count, Thesaurus and Editor panes are about the document they were opened over)
+    if (this.tab && this.tab !== tab) { this.leave(); this.figureOffer.leave(); this.proofing.close(); }
     this.tab?.document?.endBox();
     this.tab = tab;
     const f = tab?.document ?? null;
@@ -1290,6 +1292,7 @@ export class DocumentMode {
       if (msi) msi.hidden = true;
       if (this.blink) { clearInterval(this.blink); this.blink = null; }
       this.panel.closeBoxes();
+      this.arranging.closePane();
       this.fontBox?.close();
       this.stylesPane.close();
       this.ruler.shown = false;
@@ -1332,6 +1335,8 @@ export class DocumentMode {
       }
     } else if (this.view.scroller.clientWidth < f.layout().pageW * ACTUAL + 48) this.view.fitWidth();
     else this.view.setZoom(ACTUAL);
+    // (a document not shown before starts at its top, not where the one before it was scrolled to)
+    if (!st) this.view.scroller.scrollTop = 0;
     this.paraCountWas = paraCount(f.ed.text);
     this.showViewKind();
     if (f.view.kind === 'read') this.startReading(st?.readPage);
@@ -1876,7 +1881,7 @@ export class DocumentMode {
           const kept = read.runs.map((r) => r.text).join('');
           const looks = runLooks(read.runs);
           got = {
-            spell: wantSpell && sp ? sp.misspelled(kept) : [],
+            spell: wantSpell && sp ? sp.misspelled(kept, (i) => looks[i]?.pos === 'sup') : [],
             issues: wantChem ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
           };
           this.checkCache.set(key, got);
@@ -5165,7 +5170,7 @@ export class DocumentMode {
     let next = nextObjectId(f.t);
     const pid = next++;
     objects[pid] = { kind: 'picture', src: dataUrl(pic.bytes, pic.mime), w, h, px };
-    const look = plainLook(f.t);
+    const look = plainLook(f.t, hf);
     let body = hf.bodies?.[key];
     if (!body) {
       const W = Math.max(36, sec.page.w - sec.page.left - sec.page.right);
@@ -6136,7 +6141,7 @@ export class DocumentMode {
 
   /**
    * References > Table of Contents: the headings and their page numbers, in a paragraph of their
-   * own after the one the caret is in, with a Contents heading (in a style the contents leave
+   * own after the one the caret is in (before it, with the caret at its start), with a Contents heading (in a style the contents leave
    * out). It changes by itself as headings are added, renamed or moved to other pages.
    * Double-click it to choose how many heading levels it shows.
    */
@@ -6148,22 +6153,7 @@ export class DocumentMode {
     const id = nextObjectId(f.t);
     const kind = 'Insert Table of Contents';
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'toc', levels } } } as DocText, kind);
-    const text = ed.text;
-    const p = paraAt(text, ed.focus);
-    const r = paraRange(text, p);
-    const head = { ...runStyleOf(f.t.styles.Heading1 ?? styleOf(f.t, undefined)) };
-    const normal = runStyleOf(styleOf(f.t, undefined));
-    const empty = r.start === r.end;
-    const runs: TextRun[] = [...(empty ? [] : [{ ...normal, text: '\n' }]), { ...head, text: 'Contents' }, { ...head, text: '\n' }, objectRun(id, normal)];
-    ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null);
-    const h = empty ? p : p + 1;
-    // the Contents heading looks like a heading but is in Normal, so it isn't listed in itself
-    let t = setParaStyle(f.t, h, h + 1, 'Normal');
-    const hr = paraRange(rt.plainText(t.runs), h);
-    t = { ...t, runs: rt.applyStyle(t.runs, hr.start, hr.end, head), paras: t.paras.map((x, i) => (i === h ? { ...x, keepNext: true, spaceBefore: 0, spaceAfter: 8 } : x)) };
-    ed.update(t, null);
-    const at = objectOffsets(f.t.runs).get(id);
-    if (at !== undefined) ed.setCaret(at + 1);
+    insertTitledBlock(ed, id, 'Contents');
     if (!tocEntries(f.t, levels).length) this.host.flash('The table of contents lists Heading 1, 2 and 3 paragraphs (Home ▸ Styles). Apply those styles to your headings to list them here with page numbers.', 9000);
   }
 
@@ -6200,23 +6190,7 @@ export class DocumentMode {
     const id = nextObjectId(f.t);
     const kind = 'Insert Table of Figures';
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'tof', name } } } as DocText, kind);
-    const text = ed.text;
-    const p = paraAt(text, ed.focus);
-    const r = paraRange(text, p);
-    const head = { ...runStyleOf(f.t.styles.Heading1 ?? styleOf(f.t, undefined)) };
-    const normal = runStyleOf(styleOf(f.t, undefined));
-    const empty = r.start === r.end;
-    const title = name ? `List of ${name === 'Chart' ? 'Charts' : `${name}s`}` : 'List of Figures, Schemes and Tables';
-    const runs: TextRun[] = [...(empty ? [] : [{ ...normal, text: '\n' }]), { ...head, text: title }, { ...head, text: '\n' }, objectRun(id, normal)];
-    ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null);
-    const h = empty ? p : p + 1;
-    // the heading looks like a heading but is in Normal, so the contents leave it out
-    let t = setParaStyle(f.t, h, h + 1, 'Normal');
-    const hr = paraRange(rt.plainText(t.runs), h);
-    t = { ...t, runs: rt.applyStyle(t.runs, hr.start, hr.end, head), paras: t.paras.map((x, i) => (i === h ? { ...x, keepNext: true, spaceBefore: 0, spaceAfter: 8 } : x)) };
-    ed.update(t, null);
-    const at = objectOffsets(f.t.runs).get(id);
-    if (at !== undefined) ed.setCaret(at + 1);
+    insertTitledBlock(ed, id, name ? `List of ${name === 'Chart' ? 'Charts' : `${name}s`}` : 'List of Figures, Schemes and Tables');
     if (!tofEntries(f.t, name).length) this.host.flash(`The table of figures lists the ${name ? `${name} ` : ''}captions made with References ▸ Insert Caption. Add captions and they appear here with their page numbers.`, 9000);
   }
 

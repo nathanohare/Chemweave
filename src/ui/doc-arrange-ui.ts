@@ -170,6 +170,11 @@ export class DocArrangeUI {
     this.refresh();
   }
 
+  /** Another kind of tab is showing: the pane's figures aren't in it. */
+  closePane(): void {
+    this.pane?.close();
+  }
+
   get paneOpen(): boolean {
     return !!this.pane?.open;
   }

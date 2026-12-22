@@ -121,6 +121,11 @@ export class DocProofingUI {
 
   constructor(private host: DocProofingHost) {}
 
+  /** Close its panes (another tab is showing). */
+  close(): void {
+    for (const box of [this.pane, this.countBox, this.thesaurus]) box?.close();
+  }
+
   // ---------------------------------------------------------------- word count
 
   /** Review > Word Count: the document's counts, or the selection's. */

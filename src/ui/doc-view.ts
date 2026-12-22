@@ -12,10 +12,11 @@ import { figures } from '../document/doc-file';
 import { turnOf } from '../document/arrange';
 import { boxTextTop, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
 import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
+import { plainSize } from '../document/hf-bodies';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
 import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
-import { selectionRects } from '../text/layout';
+import { selectionRects, wavyLines } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
@@ -682,7 +683,7 @@ export class DocView {
         if (!inPage(s.start, s.end)) continue;
         ctx.strokeStyle = s.color;
         ctx.lineWidth = 1.1 * px;
-        for (const r of rectsOn(lay, p, s.start, s.end)) squiggle(ctx, r, px);
+        for (const r of wavyLines({ ...lay.text, lines: lay.text.lines.slice(p.first, p.end) }, s.start, s.end)) squiggle(ctx, r, px);
       }
       if (ov.marks) drawMarksOn(ctx, lay, page, ov.marks, px);
       if (clipped) ctx.restore();
@@ -842,7 +843,8 @@ export class DocView {
       const l = firstLine.get(m.para);
       if (!l) continue;
       const r = Math.min(4.5, Math.max(3, l.size * 0.3));
-      const x = l.left - 9 - r, y = l.y - l.ascent * 0.38;
+      // (left of a list's bullet or number too)
+      const x = Math.min(l.left, l.marker?.x ?? l.left) - 9 - r, y = l.y - l.ascent * 0.38;
       this.marks.push({ para: m.para, x, y });
       ctx.strokeStyle = '#5b6170';
       ctx.fillStyle = '#5b6170';
@@ -935,10 +937,11 @@ export class DocView {
   private hfMarks(ctx: CanvasRenderingContext2D, t: DocText, lay: DocLayout, visible: PageBox[], at: (p: PageBox) => void, hf: HfOverlay): void {
     const k = this.zoom;
     const secs = sectionsOf(t);
-    const size = Math.min(10, styleOf(t, undefined).size);
+    const normal = styleOf(t, undefined).size;
     const accent = HF_LINE;
     for (const p of visible) {
       at(p);
+      const size = plainSize(normal, p.hf);
       const placed = (kind: 'header' | 'footer') => lay.hfs.find((h) => h.page === p.index && h.kind === kind)?.whole.box;
       const hb = placed('header'), fb = placed('footer');
       const yh = Math.max(hb ? hb.y2 : p.top + p.setup.header + size * 1.25, p.top + p.setup.header + size) + 3;
@@ -1227,12 +1230,11 @@ function rectsOn(lay: DocLayout, p: PageBox, a: number, b: number, joined = fals
   return selectionRects(sub, a, b, joined);
 }
 
-function squiggle(ctx: CanvasRenderingContext2D, r: Rect, px: number): void {
-  const y = r.y2 - (r.y2 - r.y1) * 0.12;
+function squiggle(ctx: CanvasRenderingContext2D, r: { x1: number; x2: number; y: number }, px: number): void {
   const step = 2 * px;
   ctx.beginPath();
   for (let x = r.x1, k = 0; x <= r.x2 + 1e-9; x += step, k++) {
-    const yy = y + (k % 2 ? step * 0.6 : 0);
+    const yy = r.y + (k % 2 ? step * 0.6 : 0);
     if (k) ctx.lineTo(x, yy); else ctx.moveTo(x, yy);
   }
   ctx.stroke();
