@@ -380,6 +380,7 @@ describe('Import SI: headings and values', () => {
     for (const lit of ['[lit. 89 °C]', ', lit. 89–91 °C', '(EtOAc) (lit. 89 °C)']) expect(read(`mp 88–90 °C ${lit}`).unrecognised.join(' '), lit).toContain('lit. 89');
   });
 
+  // (no source needed: made-up lines, to check which words and numbers are read)
   it('a voltage after EI is no charge, and the found mass is read after its ion', () => {
     expect(parseHrms('HRMS-EI-70 eV m/z: [M]+• calcd for C8H8O2 136.0519, found 136.0522')[0]).toMatchObject({ ionization: 'EI', adduct: '[M]+•', found: '136.0522' });
     expect(parseHrms('HRMS-EI- m/z: calcd for C8H8O2 136.0530, found 136.0522')[0]).toMatchObject({ ionization: 'EI-' });

@@ -56,7 +56,7 @@ const PATTERNS: [string, string, true?][] = [
   // ("85% yield by NMR", "85% yield (19F NMR)": the yield of the reaction mixture, not the isolated one. "By HPLC" alone
   // is left: that can be how the product was purified. Whether a match is a yield at all: methodYield)
   ['yield_nmr', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*yield\s*(?:\(\s*(?:by\s+)?(?:${NMR}|GC|HPLC)\s*\)|[,(]?\s*(?:as\s+)?(?:(?:determined|measured|estimated)\s+by\s+(?:crude\s+)?(?:${NMR}|GC|HPLC)|by\s+(?:crude\s+)?(?:${NMR}|GC))\b)`],
-  ['yield_nmr', String.raw`(?<v>${NUM})\s*%\s*(?:\(\s*)?(?:${NMR}|GC|HPLC)\b(?!\s*purity)\s*(?:yield)?\)?`],
+  ['yield_nmr', String.raw`(?<v>${NUM})\s*%\s*(?:\(\s*)?(?:${NMR}|GC|HPLC)\s*(?:yield)?\)?`],
   // (what it is a yield of is a word of its own: never the first digits of the number, "NMR yield of 85%")
   ['yield_nmr', String.raw`\b(?:(?:${NMR}|GC|HPLC)[\s-]yield(?:\s+(?:of|for)\s+[^\s%=:<>≥≤~≈]{1,12}(?=[\s=:]))?\s*(?:[=:]|of|for|was|is)?|yield\s*\(\s*(?:by\s+)?(?:${NMR}|GC|HPLC)\s*\)\s*[=:]?)\s*[~≈]?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
   ['yield', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*(?:isolated\s+)?yield`],
@@ -1029,9 +1029,7 @@ export function sentenceRecords(text: string): Rec[] {
     const ids = new Set(findIds(clean).filter((i) => /\d[a-z]/.test(i)));
     if (ids.size !== 1) continue;
     const vals = parseValues(clean);
-    // (a percentage not said to be the yield, "3a was 98% pure", is no explicit value)
-    // (but one in a sentence about a yield is: "The yield of 3a was 85%", "in 85% overall yield")
-    if (vals.yield_assumed && !/\byields?\b/i.test(clean)) delete vals.yield;
+    delete vals.yield_assumed;
     if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
     const rec: Rec = { ids: [[...ids][0]], text: sentence.trim().slice(0, 300) };
     for (const [k, v] of Object.entries(vals)) if (['yield', 'yield_nmr', 'ee', 'er', 'dr', 'ee_from_er'].includes(k)) rec[k] = v;
