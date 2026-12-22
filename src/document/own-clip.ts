@@ -202,34 +202,51 @@ function* textsIn(o: DocObject | undefined): Generator<TextRun[]> {
   } else if (o?.kind === 'note' || o?.kind === 'textbox') yield o.runs;
 }
 
-/** How much more text and cells the figures of a copy may come to, each counted every time it is used, than they have. */
+/** How much bigger (in characters of its JSON) a copy may get when each of its figures is written out every time it is used. */
 const MAX_REPEATED = 1_000_000;
+/** What a drawing or picture used again counts for at most: its data is kept once. */
+const MAX_REPEATED_PICTURE = 10_000;
 
 /**
- * Whether figures used many times over (a table with ten of one table in it, that one with ten of a third, and so on) make a copy
- * far bigger than it is: a real copy has each in one place. The figures hold no cycle (hasCycleOrDeepNest).
+ * Whether figures used many times over (a table with ten of one table in it, that one with ten of a third, and so on; one
+ * picture put in a million times) make a copy far bigger than it is: a real copy has each in one place. The figures hold no
+ * cycle (hasCycleOrDeepNest).
  */
 function repeatsTooMuch(runs: TextRun[], objects: Record<number, DocObject>): boolean {
-  /** Each figure's own characters and cells with those of the figures in it, as often as they are used. */
+  /** How many times each figure is used in a text (a run can have a figure's character more than once). */
+  const usesIn = (rs: TextRun[], into: Map<number, number>) => {
+    for (const r of rs) if (r.obj !== undefined && Object.hasOwn(objects, r.obj)) into.set(r.obj, (into.get(r.obj) ?? 0) + r.text.length);
+  };
+  const inside = new Map<number, Map<number, number>>();
+  const top = new Map<number, number>();
+  usesIn(runs, top);
+  const all = new Map(top);
+  for (const k of Object.keys(objects)) {
+    const m = new Map<number, number>();
+    for (const rs of textsIn(objects[Number(k)])) usesIn(rs, m);
+    if (m.size) inside.set(Number(k), m);
+    for (const [id, n] of m) all.set(id, (all.get(id) ?? 0) + n);
+  }
+  if (![...all.values()].some((n) => n > 1)) return false;
+  /** Each figure's own size with those of the figures in it, as often as they are used. */
   const sizes = new Map<number, number>();
   let own = 0;
-  const inText = (rs: TextRun[]): number => {
+  const total = (uses: Map<number, number>): number => {
     let n = 0;
-    // (a run can have a figure's character more than once)
-    for (const r of rs) n += r.obj !== undefined && Object.hasOwn(objects, r.obj) ? r.text.length * (1 + sizeOf(r.obj)) : r.text.length;
+    for (const [id, times] of uses) n += times * sizeOf(id);
     return n;
   };
-  const chars = (rs: TextRun[]): number => rs.reduce((n, r) => n + r.text.length, 0);
   const sizeOf = (id: number): number => {
     const known = sizes.get(id);
     if (known !== undefined) return known;
-    let size = 1;
-    own++;
-    for (const rs of textsIn(objects[id])) { size += 1 + inText(rs); own += 1 + chars(rs); }
+    const o = objects[id], json = JSON.stringify(o).length;
+    const mine = o.kind === 'drawing' || o.kind === 'picture' ? Math.min(json, MAX_REPEATED_PICTURE) : json;
+    own += mine;
+    const size = mine + total(inside.get(id) ?? new Map());
     sizes.set(id, size);
     return size;
   };
-  return inText(runs) - chars(runs) - own > MAX_REPEATED;
+  return total(top) - own > MAX_REPEATED;
 }
 
 /** Reject cyclic or overly deep object references (a self-referencing note or table). */

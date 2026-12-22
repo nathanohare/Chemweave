@@ -25,8 +25,8 @@ export function hyperlinkParts(inst: string, rtf = false): { file: string; mark:
       i = stop + 1;
     } else {
       let j = i;
-      // (a switch's quoted word may follow it with no space: \l"Results")
-      while (j < t.length && !/\s/.test(t[j]) && !(t[i] === '\\' && t[j] === '"')) j++;
+      // (a switch's quoted word may follow it with no space: \l"Results"; and \* may follow a word with none, * being in no file's name)
+      while (j < t.length && !/\s/.test(t[j]) && !(t[i] === '\\' && t[j] === '"') && !(j > i && t.startsWith('\\*', j))) j++;
       words.push({ text: t.slice(i, j), quoted: false });
       i = j;
     }

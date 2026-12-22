@@ -76,6 +76,14 @@ describe('.doc table rows kept in the Data stream', () => {
     expect(tableOf(doc).cols).toEqual([50, 200]);
   });
 
+  it('merges cells of a row given before them, and each row has its own', () => {
+    const three = [...inTable, ...rowEnd, ...def(0, 1000, 3000, 5000)];
+    const merged = [...three, ...sprm(0x646b, ...u32(0))];
+    const row = (words: string[], pap: number[]) => [...words.map((w) => ({ text: `${w}\x07`, pap: inTable })), { text: '\x07', pap }];
+    const { doc } = readDoc(withData(makeDoc([...row(['A', '', 'B'], merged), ...row(['C', 'D', 'E'], three), ...row(['F', '', 'G'], merged), { text: 'After\r' }]), prc(sprm(0x5624, 0, 2))));
+    expect(tableOf(doc).rows.map((r) => r[0].span ?? 1)).toEqual([2, 1, 2]);
+  });
+
   it('a paragraph\'s style in the Data stream is its style', () => {
     const bytes = makeDoc([{ text: 'Title\r', pap: sprm(0x6646, ...u32(0)) }, { text: 'Text\r' }]);
     const { doc } = readDoc(withData(bytes, prc([...sprm(0x4600, 1, 0), ...sprm(0x2403, 1), ...sprm(0x2407, 0)])));
@@ -115,13 +123,14 @@ describe('a Word file under another name', () => {
     }
     expect(rt.plainText((await readDocumentFile(zipSync(moved), 'Report.doc')).doc.runs)).toBe('Example text');
     const sheet = zipSync({ '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'), 'xl/workbook.xml': strToU8('<workbook/>') });
-    await expect(readDocumentFile(sheet, 'Report.doc')).rejects.toThrow(/^(?!.*97)/);
+    await expect(readDocumentFile(sheet, 'Report.doc')).rejects.toThrow('This is not a Word document');
   });
 });
 
 describe('HYPERLINK fields with a format switch', () => {
   it('the word after \\*, \\@ or \\# is no part of the link', () => {
     expect(hyperlinkParts('HYPERLINK \\l "Results" \\* MERGEFORMAT')).toEqual({ file: '', mark: 'Results' });
+    expect(hyperlinkParts('HYPERLINK \\l Results\\* MERGEFORMAT')).toEqual({ file: '', mark: 'Results' });
     expect(hyperlinkParts('HYPERLINK \\* MERGEFORMAT "https://example.org/" \\@ "d MMM" \\# 0.00')).toEqual({ file: 'https://example.org/', mark: '' });
   });
 
@@ -190,9 +199,19 @@ describe('Insert ▸ Bookmark with a name another program gave', () => {
     }, 60000);
   }
 
+  it('Add here on a bookmark with a valid name takes the capitals typed now', async () => {
+    NAMES.push('results');
+    try {
+      const { f } = await open('add', 'Results');
+      expect(f.t.paras.map((p) => p.marks)).toEqual([['Results'], undefined, NAMES.slice(0, 3)]);
+    } finally { NAMES.pop(); }
+  }, 60000);
+
   it('Add here moves it, under its name, and a new name still becomes a valid one', async () => {
     const moved = await open('add', 'main Results');
     expect(moved.f.t.paras.map((p) => p.marks)).toEqual([['Main results'], undefined, ['part-2', '2nd']]);
+    const spaced = await open('add', 'Main  results');
+    expect(spaced.f.t.paras[0].marks).toEqual(['Main results']);
     const made = await open('add', 'New place');
     expect(made.f.t.paras[0].marks).toEqual(['New_place']);
   }, 60000);
@@ -210,6 +229,16 @@ describe('own copies made up to grow', () => {
 
   it('refuses one big table put in many times', () => {
     expect(checkedOwn({ runs: Array.from({ length: 3000 }, () => ({ text: '\uFFFC', obj: 0 })), paras: [{}], objects: { 0: cellsOf(1, 0, 'x'.repeat(1000)) } })).toBeNull();
+  });
+
+  it('refuses one small formula, a table or a long formula put in a great many times', () => {
+    const put = (o: unknown, n: number) => checkedOwn({ runs: [{ text: '\uFFFC'.repeat(n), obj: 0 }], paras: [{}], objects: { 0: o } });
+    const rows = { kind: 'table', table: emptyTable(100, 10, 10) };
+    const small = { kind: 'math', tex: 'x' };
+    expect(put(small, 900_000)).toBeNull();
+    expect(put(rows, 999)).toBeNull();
+    expect(put({ kind: 'math', tex: 'x'.repeat(4000) }, 1000)).toBeNull();
+    expect(put(small, 3)).not.toBeNull();
   });
 
   it('takes a real copy with a big table, and tables inside tables', () => {

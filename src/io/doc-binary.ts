@@ -115,8 +115,8 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
   return c;
 }
 
-/** Reads the properties kept in the Data stream at an offset; null when there are none there. */
-type DataPap = (at: number) => Pap | null;
+/** Reads the properties kept in the Data stream at an offset, over the table row given before them; null when there are none there. */
+type DataPap = (at: number, row?: Pap['row']) => Pap | null;
 
 /** A paragraph's properties: its style's index, then its sprms (`data`: reads those kept in the Data stream). */
 function readPap(b: Uint8Array, from: number, to: number, data?: DataPap): Pap {
@@ -134,7 +134,7 @@ function readPapSprms(b: Uint8Array, from: number, to: number, p: Pap, data?: Da
     // sprmPHugePapx (only as the first) and sprmPTableProps ([MS-DOC] 2.6.2): the rest of the properties are in the Data
     // stream, as those of a table row with many columns are, and nothing after this one counts
     if (s === 0x646b || (s === 0x6646 && first)) {
-      const got = data?.((u16(at) | (u16(at + 2) << 16)) >>> 0);
+      const got = data?.((u16(at) | (u16(at + 2) << 16)) >>> 0, p.row);
       if (got) {
         Object.assign(p, got);
         if (got.list === false) delete p.ilfo;
@@ -514,26 +514,25 @@ class DocReader {
 
   /** Paragraph properties kept in the Data stream, by their offset there (rows alike can share them); null while being read, so a chain that comes back to itself ends. */
   private dataPaps = new Map<number, Pap | null>();
-  /** How many bytes of them are still read: no more in all than the stream holds, as a damaged file can put many over the same bytes. */
+  /** How many bytes of them are still read: all the stream's once, and more for those read again over a row; a damaged file can put many over the same bytes. */
   private dataBudget = -1;
 
-  /** The paragraph properties at an offset of the Data stream: a PrcData ([MS-DOC]: the size of its sprms, at most 0x3FA2, then the sprms). */
-  private dataPap(at: number): Pap | null {
-    const kept = this.dataPaps.get(at);
+  /** The paragraph properties at an offset of the Data stream: a PrcData ([MS-DOC]: the size of its sprms, at most 0x3FA2, then the sprms). `row`: the table row given before them, which they can change (cells merged). */
+  private dataPap(at: number, row?: Pap['row']): Pap | null {
+    const kept = row ? undefined : this.dataPaps.get(at);
     if (kept !== undefined) return kept;
-    this.dataPaps.set(at, null);
     const d = this.data;
-    if (!d || at + 2 > d.length) return null;
-    if (this.dataBudget < 0) this.dataBudget = d.length;
+    // (each is read inside the one that names it: only so deep)
+    if (!d || at + 2 > d.length || this.dataDepth >= 8) return null;
+    if (this.dataBudget < 0) this.dataBudget = d.length + 20_000_000;
     const n = this.u16(d, at);
     if (!n || n > 0x3fa2 || at + 2 + n > d.length || n > this.dataBudget) return null;
     this.dataBudget -= n;
-    // (each is read inside the one that names it: only so deep)
-    if (this.dataDepth >= 8) return null;
+    if (!row) this.dataPaps.set(at, null);
     this.dataDepth++;
     try {
-      const got = readPapSprms(d, at + 2, at + 2 + n, {}, (next) => this.dataPap(next));
-      this.dataPaps.set(at, got);
+      const got = readPapSprms(d, at + 2, at + 2 + n, row ? { row: { edges: row.edges, across: [...row.across], down: [...row.down] } } : {}, (next, r) => this.dataPap(next, r));
+      if (!row) this.dataPaps.set(at, got);
       return got;
     } finally { this.dataDepth--; }
   }
@@ -565,7 +564,7 @@ class DocReader {
     const chars = this.pieces(fcLcb(33), ccpText + ccpFtn + ccpHdd);
     if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
-    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to, (at) => this.dataPap(at)), 'pap');
+    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to, (at, row) => this.dataPap(at, row)), 'pap');
     // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
     // (the footnotes' characters follow the text's, 2.4.1: a bookmark in a footnote starts there)
     const marks = this.bookmarks(fcLcb(21), fcLcb(22), ccpText + ccpFtn);
