@@ -13,9 +13,9 @@ Fixed: Document: Plain Text for headers and footers keeps a first page's own pag
 Fixed: Document: Plain Text no longer takes the page numbers off plain even-page headers because another header has none, and no longer refuses when the number moves from the footer to the header.
 Fixed: Document: Plain Text says when a title, author or other document property in the header became plain text that no longer updates.
 Fixed: Raise Charge Digits: the message about ions left as typed names each one once, and only the first five.
-Fixed: Document: where merged table cells overlap and together are taller than a page, a merged cell that fits on a page by itself is again kept on one page, so its text is not cut off.
+Fixed: Document: where merged table cells overlap and together are taller than a page, a merged cell that fits on one page is again kept on one page, so its text is not cut off.
 Fixed: Document: where the browser or the desktop app gives the clipboard's formatted text, Paste on the ribbon no longer puts this window's last copy in place of text copied elsewhere that happens to read the same.
-Fixed: Document: pasting a figure, picture, table or fields into a protected document that turns them away no longer leaves an unseen object in the file and a step of Undo that does nothing, or clears what Redo would bring back.
+Fixed: Document: pasting a figure, picture, table or fields into a protected document that does not allow them no longer leaves an unseen object in the file and a step of Undo that does nothing, or clears what Redo would bring back.
 Fixed: Check Accessibility: pictures and tables that only a header or footer no page shows holds are no longer listed, as there was nowhere to go to.
 Fixed: Check Accessibility: clicking an issue about a picture, structure or table in a header or footer goes to it, and Add Alt Text works there.
 Fixed: Document: in a document protected for tracked changes with Track Changes off, Zotero is told that a citation can't be inserted, instead of having it turned away afterward.

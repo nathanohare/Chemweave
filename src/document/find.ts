@@ -296,7 +296,7 @@ export function replaceable(runs: readonly TextRun[], text: string, query: strin
   // (both in text order: the runs are passed once)
   let k = 0, end = runs[0]?.text.length ?? 0;
   return kept.filter(([a]) => {
-    while (k < runs.length - 1 && end <= a) end += runs[++k].text.length;
+    while (k < runs.length - 1 && end <= a) end += runs[++k].text.length; // bounded: k goes up to the last run
     return !runs[k] || placed(runs[k]) === null;
   });
 }
