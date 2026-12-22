@@ -44,6 +44,7 @@ export const NS = {
   p: 'http://schemas.openxmlformats.org/presentationml/2006/main',
   rels: 'http://schemas.openxmlformats.org/package/2006/relationships',
   ct: 'http://schemas.openxmlformats.org/package/2006/content-types',
+  inkml: 'http://www.w3.org/2003/InkML',
 };
 
 /** Relationship types. */
