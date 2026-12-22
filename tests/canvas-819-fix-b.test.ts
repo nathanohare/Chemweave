@@ -140,6 +140,21 @@ describe('centered wedged or hashed double bonds, drawn as the single bond is', 
     const hashes = segs.flatMap((m, i) => (m.k === 'M' && segs[i + 1]?.k === 'L' && Math.abs(segs[i + 1].x - m.x) < 1e-6 ? [m.x] : []));
     return { thin: segs.length, moves: moves.length, firstX: Math.min(...hashes) };
   };
+  it('keeps hollow and wavy wedges on either side of an offset double bond', () => {
+    for (const dpos of ['left', 'right'] as const) {
+      for (const display of ['hollowWedge', 'wavyWedge'] as const) {
+        const d = new Doc();
+        const b = d.edit('Draw', () => d.addBond(d.addAtom(0, 0).id, d.addAtom(30, 0).id, 2, display, { dpos }));
+        const r = new Renderer(noCanvas, noCanvas);
+        r.makePath = () => new VecPath() as unknown as Path2D;
+        const bb = { thin: new VecPath(), bold: new VecPath(), dashed: new VecPath(), fills: new VecPath(), tips: new VecPath() };
+        (r as unknown as { bondPaths: (...a: unknown[]) => void }).bondPaths(d, b, d.atoms.get(b.a1), d.atoms.get(b.a2), bb);
+        // Two ordinary strokes would have only two moves and two lines.
+        expect(bb.thin.segs.length).toBeGreaterThan(4);
+      }
+    }
+  });
+
   it('a hash spacing that is no length draws the two lines, not nothing or a hash per point', () => {
     for (const hs of [0, NaN]) {
       expect(paths('hash', { hashSpacing: hs }).moves).toBe(2);
