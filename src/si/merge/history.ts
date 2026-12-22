@@ -249,7 +249,7 @@ export function readEntry(v: unknown): Entry | null {
   if (v.id !== `${v.who}.${seqOf(v.id)}` || !Number.isSafeInteger(seqOf(v.id)) || seqOf(v.id) < 1 || !Object.values(v.saw).every(isCount)) return null;
   const changes = v.changes.map(readChange), keys = new Set(changes.map((c) => c?.key));
   if (changes.some((c) => !c) || keys.size !== changes.length) return null;
-  const isDeletion = (d: unknown): d is Deletion => isObj(d) && areTexts(d.of) && areTexts(d.with) && areTexts(d.ids) && isOptional(d.decided, (x) => x === true) && d.of.length > 0 && [...d.of, ...d.with].every((k) => keys.has(k))
+  const isDeletion = (d: unknown): d is Deletion => isObj(d) && areTexts(d.of) && areTexts(d.with) && areTexts(d.ids) && [d.decided, d.waits].every((o) => isOptional(o, (x) => x === true)) && d.of.length > 0 && [...d.of, ...d.with].every((k) => keys.has(k))
     && !!WHOLES[regOf(d.of[0])!.type] && d.of.every((k) => WHOLES[regOf(k)!.type] === WHOLES[regOf((d.of as string[])[0])!.type]);
   const isExact = (x: unknown): boolean => Array.isArray(x) && isText(x[0]) && isOrNull(x[1]) && isKind(x[2]) && isOrNull(x[3]) && readable(x[2], x[3]) && isPiece(x[0], x[2], [x[3]]);
   if (!isOptional(v.deletions, (l) => Array.isArray(l) && l.every(isDeletion)) || !isOptional(v.exact, (l) => Array.isArray(l) && l.every(isExact)) || !isOptional(v.decisions, (l) => Array.isArray(l) && l.every(isDecision)) || !isOptional(v.restored, isText)) return null;

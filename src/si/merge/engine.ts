@@ -44,8 +44,8 @@ export interface Change {
   /** A structure: the versions of the data it was drawn with; data: the structure's. */
   on?: string[];
 }
-/** Things deleted together: `of` (one change each), with what went along (`with`). `ids`: the folders that were in them. */
-export interface Deletion { of: string[]; with: string[]; ids: string[]; decided?: true }
+/** Things deleted together: `of` (one change each), with what went along (`with`). `ids`: the folders that were in them. `decided`: knowing what others changed in them; `waits`: what they deleted before, and that waits for a decision (it still does). */
+export interface Deletion { of: string[]; with: string[]; ids: string[]; decided?: true; waits?: true }
 export type Put = [key: string, entry: string | null, text?: string | null];
 export interface Decision { conflict: string; choice: 'accept' | 'reject'; note?: string; was: Omit<Conflict, 'state' | 'decisions'> }
 export interface Entry {
@@ -332,7 +332,7 @@ export class State {
       g.touches = [...touches].sort((a, b) => a.ord - b.ord);
       g.first = Math.min(Infinity, ...g.touches.map((v) => v.ord));
       // (what someone goes on to do with what they deleted, while others still have it, is part of that)
-      g.contested = g.touches.length > 0 || (!g.d.decided && g.kind !== 'row' && g.of.some((v) => v.over.some((o) => o.group?.contested && o.group.kind === g.kind && o.entry!.who === g.entry.who)));
+      g.contested = g.touches.length > 0 || (!!g.d.waits && g.of.some((v) => v.over.some((o) => o.group?.contested && o.group.kind === g.kind && o.entry!.who === g.entry.who)));
     }
   }
   #touching(g: Group): Iterable<Ver> {
@@ -370,7 +370,9 @@ export class State {
     // (each time it was added: also again, by someone who had it taken out)
     const isOut = (o: Ver, v: Ver): boolean => o.value === null || this.versions(o.key).some((u) => u.undo === o && !!v.entry && hasSeen(v.entry, u.entry!));
     for (const key of this.#files.get(':references.json')?.kids.get(REFS) ?? []) for (const v of this.versions(key)) {
-      const doi = v.value?.startsWith('{') && v.over.every((o) => isOut(o, v)) ? fieldsOf(v.value)?.doi : null;
+      // (or by taking back that it was taken out)
+      const text = v.undo ? (v.undo.value === null ? v.undo.over.find((o) => o.value?.startsWith('{'))?.value : null) : v.over.every((o) => isOut(o, v)) ? v.value : null;
+      const doi = text?.startsWith('{') ? fieldsOf(text)?.doi : null;
       if (typeof doi === 'string' && doi) add(byDoi, normaliseDoi(doi).toLowerCase(), v);
     }
     const out = new Map<string, string[]>();

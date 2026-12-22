@@ -275,7 +275,7 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
       let root = r.owner;
       for (let up = at ? placeOf(at).up : ''; up && gone.has(up); up = placeOf(view.shown(`${up}@in`)!.value!).up) root = up;
       add(`gone ${root}`, r.owner);
-    } else if (inTrash(placeOf(c.after)) && was === 'live') add(`trash ${placeOf(c.after).dir.split('/')[1]}`, r.owner);
+    } else if (inTrash(placeOf(c.after)) && (was === 'live' || w.all.where(r.owner) === 'live')) add(`trash ${placeOf(c.after).dir.split('/')[1]}`, r.owner);
   }
   for (const [name, ids] of folders) {
     // (what they deleted before and everyone else still has in it goes too)
@@ -285,20 +285,22 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
   }
   // files, each with the entry of the Trash that has it
   const left = new Set(dropped.filter((f) => !trashOf(f))), groups: { files: string[]; entry: string | null }[] = [];
-  const contents = (f: string): string => { const form = view.form(f); return form === 'text' ? view.text(f) : (form ?? ''); };
+  const contents = (f: string): string => { const x = view.form(f) === null ? w.all : view, form = x.form(f); return form === 'text' ? x.text(f) : (form ?? ''); }, formOf = (f: string): string | null => view.form(f) ?? w.all.form(f);
   for (const [e, keys] of inEntry) {
     const files = keys.filter((k) => k.endsWith('@file') && w.changes.get(k)!.after !== null).map((k) => k.slice(0, -5)).filter((f) => !f.endsWith('/entry.json'));
     const got: string[] = [];
     for (const t of files) {
       const name = filesOfForm(t, now.get(t)?.kind === 'blob' ? now.get(t)!.value : 'text')[0];
-      const from = [...left].filter((f) => filesOfForm(f, view.form(f)).includes(name)), same = now.get(t)?.value ?? '';
-      const f = from.find((x) => (view.form(x)!.startsWith('[') ? view.form(x) === same : contents(x) === same)) ?? from[0];
+      const from = [...left].filter((f) => filesOfForm(f, formOf(f)).includes(name)), same = now.get(t)?.value ?? '';
+      const f = from.find((x) => contents(x) === same) ?? from[0];
       if (f) { left.delete(f); got.push(f); }
     }
     if (got.length) groups.push({ files: got, entry: e });
   }
   for (const f of left) groups.push({ files: [f], entry: null });
   for (const { files, entry } of groups) w.deletions.push({ of: files.map((f) => `${f}@file`), with: [...(entry ? inEntry.get(entry)! : []), ...files.flatMap((f) => naming(w, view, f, (c) => c.after === null))], ids: [] });
+  // (still waiting, as what they deleted of it before does)
+  for (const d of w.deletions) if (d.of.some((k) => { const v = view.shown(k); return !!v?.group?.contested && v.group.entry.who === view.who; })) d.waits = true;
   // a thread, or its being resolved, with the flag it is about
   for (const d of w.deletions) {
     const r = regOf(d.of[0])!;
@@ -310,11 +312,11 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
 }
 /** The changes of the entries of lists, and paragraphs, that say a file is there. */
 function naming(w: Writer, view: View, file: string, which: (c: Change) => boolean): string[] {
-  const owner = ownerOf(`${file}#`), all = filesOfForm(file, view.form(file) ?? w.changes.get(`${file}@file`)?.after ?? null), stems = all.map((n) => n.replace(/\.[^.]*$/, ''));
+  const owner = ownerOf(`${file}#`), all = filesOfForm(file, view.form(file) ?? w.all.form(file) ?? w.changes.get(`${file}@file`)?.after ?? null), stems = all.map((n) => n.replace(/\.[^.]*$/, ''));
   return [...w.changes.values()].filter((c) => {
     const r = regOf(c.key)!;
     if (r.owner !== owner || !which(c)) return false;
-    const t = view.val(c.key) ?? c.after ?? '';
+    const t = view.val(c.key) ?? w.all.val(c.key) ?? c.after ?? '';
     if (r.type === 'para') return stems.some((x) => t.includes(`{${x}}`));
     if (r.type !== 'value' || !r.item.includes('/')) return false;
     const last = pathOf(c.key).at(-1)!;
@@ -453,7 +455,7 @@ const hashesIn = (v: string | null): BlobValue => (v?.startsWith('[') ? (JSON.pa
  * it. `missing`: files that were not kept, which stay as they are now. Zipped snapshots stay too.
  */
 export function restoring(s: State, who: string, was: State, blobs: Blobs): Draft & { missing: string[] } {
-  const view = s.view(who), all = s.view(null), to = was.view(null), w = new Writer(s, view), missing: string[] = [];
+  const view = s.view(who), all = s.view(null), to = was.view(null), w = new Writer(s, view), missing: string[] = [], gone = new Set<string>(), dropped: string[] = [];
   const old = (key: string): Ver | undefined => to.shown(key);
   for (const key of s.regs()) {
     const r = regOf(key)!;
@@ -466,11 +468,14 @@ export function restoring(s: State, who: string, was: State, blobs: Blobs): Draf
     if (r.part && r.type !== 'row' && r.type !== 'col' && value === null && ((r.type === 'cell' && (to.val(`${r.item}@r/${r.part}`) === null || to.val(`${r.item}@c/${r.col}`) === null)) || (r.type !== 'para' && r.type !== 'pos' && to.val(r.item) === null))) continue;
     if (view.shown(key)?.value === value && all.shown(key)?.value === value && view.heads(key).length < 2) continue;
     if ((view.shown(key)?.value ?? null) === value && (all.shown(key)?.value ?? null) === value) continue;
-    const gone = hashesIn(r.type === 'file' ? value : null).filter(([, h]) => !blobs.has(h));
-    if (gone.length) { missing.push(...gone.map(([n]) => n)); continue; }
+    const lost = hashesIn(r.type === 'file' ? value : null).filter(([, h]) => !blobs.has(h));
+    if (lost.length) { missing.push(...lost.map(([n]) => n)); continue; }
     w.write(key, value, { over: loose(s, key).map(idOf) });
-    if ((r.type === 'in' || r.type === 'row' || r.type === 'col' || r.type === 'file') && [view, all].some((x) => isThere(r, x.shown(key)?.value ?? null)) && !isThere(r, value)) w.deletions.push({ of: [key], with: [], ids: r.type === 'in' ? inside(w, null, [r.owner]) : [] });
+    if (![view, all].some((x) => isThere(r, x.shown(key)?.value ?? null)) || isThere(r, value)) continue;
+    if (r.type === 'in' && value === null) gone.add(r.owner); else if (r.type === 'file') dropped.push(r.file); else if (r.type === 'row' || r.type === 'col') w.deletions.push({ of: [key], with: [], ids: [] });
   }
+  together(w, to.items, view, gone, dropped.filter((f) => !gone.has(ownerOf(`${f}#`))));
+  for (const d of w.deletions) { d.decided = true; delete d.waits; }
   for (const c of w.changes.values()) { const on = c.after === null ? undefined : goesWith(to, c.key); if (on) c.on = on; }
   return { ...w.draft, missing };
 }
