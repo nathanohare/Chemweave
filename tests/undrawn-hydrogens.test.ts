@@ -2,8 +2,11 @@
 // Hydrogen counts are those of the usual valences (IUPAC Nomenclature of Organic Chemistry, 2013, P-14.1: bonding
 // numbers C 4, N 3, O 2, S 2, B 3, halogens 1), and of BH4−, AlH4−, NH4+ and H3O+ as their formulas are written.
 
-import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
+import { addExplicitHydrogens } from '../src/chem/hydrogens';
+import { toMolfile } from '../src/chem/molfile';
 import { plainMeasure } from '../src/chem/reaction';
 import { drawUndrawnH, givesProton, isCarbonH, onlyBondsToGive, originOf, undrawnAt, undrawnCount, undrawnWays } from '../src/chem/undrawn-hydrogens';
 import { angleOf, dist, normAngle, sub } from '../src/geom';
@@ -24,7 +27,7 @@ describe('undrawn hydrogens', () => {
     ['BH4−', 5, null, -1, 0, 4], ['BH4− typed', 5, 'BH4-', 0, 0, 4], ['AlH4−', 13, 'AlH4-', 0, 0, 4], ['water', 8, null, 0, 0, 2], ['H2O typed', 8, 'H2O', 0, 0, 2],
     ['H3O+', 8, null, 1, 0, 3], ['H3O+ typed', 8, 'H3O+', 0, 0, 3], ['NH4+', 7, null, 1, 0, 4], ['HCl', 17, null, 0, 0, 1], ['an alcohol', 8, null, 0, 1, 1], ['an ether', 8, null, 0, 2, 0],
     ['an amine', 7, null, 0, 1, 2], ['a CH2', 6, null, 0, 2, 2], ['EtOH', 6, 'EtOH', 0, 0, 1], ['AcOH', 6, 'AcOH', 0, 0, 1], ['HOAc', 6, 'HOAc', 0, 0, 1], ['TsOH', 6, 'TsOH', 0, 0, 1],
-    ['CF3CO2H', 6, 'CF3CO2H', 0, 0, 1], ['H2SO4', 16, 'H2SO4', 0, 0, 1], ['Et3N', 7, 'Et3N', 0, 0, 0], ['OMe on a carbon', 8, 'OMe', 0, 1, 0], ['Br−', 35, null, -1, 0, 0],
+    ['CF3CO2H', 6, 'CF3CO2H', 0, 0, 1], ['H2SO4', 16, 'H2SO4', 0, 0, 1], ['Et3N', 7, 'Et3N', 0, 0, 0], ['COOH, a group on its own', 6, 'COOH', 0, 0, 0], ['CH2OH on its own', 6, 'CH2OH', 0, 0, 0], ['NHBoc on its own', 7, 'NHBoc', 0, 0, 0], ['OMe on a carbon', 8, 'OMe', 0, 1, 0], ['Br−', 35, null, -1, 0, 0],
   ])('%s', (_n, z, label, charge, n, count) => {
     const { doc, id } = made(z, label, charge, { n });
     expect(undrawnCount(doc, id)).toBe(count);
@@ -87,5 +90,28 @@ describe('undrawn hydrogens', () => {
     const { doc, id, m } = made(8, null, 1);
     expect(undrawnWays(doc, m, id, { x: -1, y: 0.1 })[0].x).toBeCloseTo(-1, 5);
     expect(undrawnWays(doc, m, id, { x: 1, y: 0.1 })[0].x).toBeCloseTo(1, 5);
+  });
+});
+
+describe('a stereocentre\'s hydrogen', () => {
+  let RDKit: any;
+  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+  const smiles = (doc: Doc): string => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock), n = RDKit.get_mol(m.get_smiles()); try { return n.get_smiles(); } finally { m.delete(); n.delete(); } };
+  // (no source needed: the same drawing before and after, read by RDKit)
+  it.each([[90, 210, 330], [150, 30, 270], [90, 210, 0], [180, 0, 90], [120, 240, 0], [200, 340, 90], [90, 170, 10], [90, 150, 30], [90, 200, 0]])('keeps its configuration once drawn, bonds at %s, %s and %s°', (...at) => {
+    const wrong: unknown[] = [];
+    for (const [how, toward] of [['arrow', undefined], ['arrow', { x: 1, y: 0.2 }], ['arrow', { x: -1, y: 0.2 }], ['Show Explicit Hydrogens', undefined]] as const) for (const look of ['wedge', 'hashWedge', 'hollowWedge'] as const) for (let w = 0; w < 3; w++) for (const second of ['none', 'same', 'other'] as const) {
+      const doc = new Doc();
+      let c = 0;
+      doc.edit('x', () => {
+        c = doc.addAtom(100, 100, 6).id;
+        at.forEach((t, i) => { const r = (t * Math.PI) / 180, o = doc.addAtom(100 + L * Math.cos(r), 100 + L * Math.sin(r), [8, 7, 6][i]); doc.addBond(c, o.id, 1, i === w ? look : second === 'none' || i !== (w + 1) % 3 ? 'solid' : (look === 'hashWedge') === (second === 'same') ? 'hashWedge' : 'wedge'); });
+      });
+      const m = plainMeasure(doc), was = smiles(doc);
+      doc.edit('h', () => { if (how === 'arrow') drawUndrawnH(doc, m, { atom: c, way: undrawnWays(doc, m, c, toward)[0] }); else addExplicitHydrogens(doc, [c]); });
+      // (two wedges that don't settle it without the hydrogen may with it)
+      if (was.includes('@') && smiles(doc) !== was) wrong.push([how, look, w, second, was, smiles(doc), Math.round(angleOf(sub([...doc.atoms.values()].find((x) => x.z === 1)!, doc.atoms.get(c)!)) * 180 / Math.PI)]);
+    }
+    expect(wrong).toEqual([]);
   });
 });

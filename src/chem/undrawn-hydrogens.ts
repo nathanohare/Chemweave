@@ -11,6 +11,7 @@ import { electronsOf, OCTET } from './atom-electrons';
 import { bondLength, lookFrom, sproutDir, sproutPair } from './chemgeom';
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
+import { hydrogenLook, stereoHydrogens } from './hydrogens';
 import { labelGraph, labelLessOneH, labelOverValent } from './labels';
 import { arrowFromPair, pairCount, pairMoves, rearrangePairs } from './lone-pairs';
 import { isAtomSymbol, isLonePair, pairOwner, pairsOn, pairWay } from './mechanism';
@@ -40,7 +41,8 @@ function acidLabel(label: string): AcidLabel | null {
     ...(acyl ? [{ label: `${ACYL_O}${acyl[1]}`, z: 8, side: 1, at: t.length - (t.endsWith('O2H') ? 3 : 2) } as AcidLabel] : []),
     ...(last ? [{ label: last[2] + last[1], z: last[2] === 'S' ? 16 : 8, side: 1, at: t.length - 2 } as AcidLabel] : []),
   ];
-  const whole = heavyAtoms(t, 0);
+  // (and is a whole molecule, with no room for a bond: not COOH or CH2OH, a group on its own)
+  const whole = OXYACIDS[t] || labelOverValent(t.replace(/SH$/, 'OH').replace(/^HS/, 'HO'), 1, 0).length ? heavyAtoms(t, 0) : '';
   const found = (whole && tries.find((x) => labelGraph(x.label, 1)?.atoms[0]?.z === x.z && heavyAtoms(x.label, 1) === whole && !labelOverValent(x.label, 1, 0).length)) || null;
   if (acids.size > 500) acids.clear();
   acids.set(t, found);
@@ -74,7 +76,8 @@ export function undrawnCount(doc: Doc, id: number): number {
   if (!a.label) return hasImplicitH(a.z) && !isMetalAtom(a) ? electronsOf(doc, id)?.h ?? 0 : 0;
   const less = a.group ? null : labelLessOneH(a.label, a.z);
   if (!less) return acidOf(doc, id) ? 1 : 0;
-  if (less.group) return 1;
+  // (NHBoc on its own is a group too)
+  if (less.group) return doc.degree(id) ? 1 : 0;
   const z = labelZ(a.label, a.z);
   return labelHydrogens(labelWithoutCharge(a.label.trim(), z), z) ?? 0;
 }
@@ -123,7 +126,7 @@ export function undrawnWays(doc: Doc, m: Measure, id: number, toward?: Vec, pair
   const orders = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!.order);
   let ways: number[];
   if (bonds.length === 1) ways = orders[0] === 3 ? [bonds[0] + Math.PI] : [120, 240, ...(n > 2 ? [180] : [])].map((d) => bonds[0] + d * DEG);
-  else if (n === 1) ways = [angleOf(sproutDir(doc, id))];
+  else if (n === 1) ways = (((x) => (x.length ? x.map((h) => h.way) : [sproutDir(doc, id)]))(stereoHydrogens(doc, id))).map(angleOf);
   else ways = sproutPair(doc, id).map(angleOf);
   // (a lone pair an arrow starts from, or one put there by hand, keeps its place)
   const held = [...pairs, ...pairsOn(doc, id).filter((s) => isLonePair(s) && (arrowFromPair(doc, s) || !pairMoves(doc, m, s))).map((s) => pairWay(doc, m, id, s))].map(angleOf);
@@ -155,7 +158,8 @@ export function offUndrawn(doc: Doc, m: Measure, h: UndrawnH, p: Vec): number {
 /** Draws an undrawn hydrogen as an atom on a bond, taking it out of its label. Inside an edit. Gives the hydrogen and its bond. */
 export function drawUndrawnH(doc: Doc, m: Measure, h: UndrawnH): { h: number; bond: number } | null {
   const a = doc.atoms.get(h.atom);
-  if (!a || !undrawnCount(doc, h.atom)) return null;
+  const count = undrawnCount(doc, h.atom);
+  if (!a || !count) return null;
   const loose = pairsOn(doc, a.id).filter((s) => isLonePair(s) && pairMoves(doc, m, s)).map((s) => s.id);
   const acid = acidOf(doc, a.id), look = lookFrom(doc, a), from = originOf(doc, m, a.id), at = undrawnAt(doc, m, h);
   // (its letters stay where they are: the atom goes to the O of EtOH)
@@ -163,8 +167,8 @@ export function drawUndrawnH(doc: Doc, m: Measure, h: UndrawnH): { h: number; bo
   if (acid) doc.updateAtom(a.id, { label: acid.label, z: acid.z, fileLabel: false, hByRule: undefined });
   else if (a.label) doc.updateAtom(a.id, { ...lessOneH(doc, a.id), fileLabel: false, hByRule: undefined });
   const made = doc.addAtom(at.x, at.y, 1, look.atom);
-  // (an H-Dot's or H-Dash's hydrogen takes its wedge, as Show Explicit Hydrogens draws it)
-  const display = a.hDot === 'dot' ? 'wedge' : a.hDot === 'dash' ? 'hashWedge' : 'solid';
+  // (an H-Dot's or a stereocentre's hydrogen on its wedge, as Show Explicit Hydrogens draws it)
+  const display = hydrogenLook(doc, a, count, h.way);
   const bond = doc.addBond(a.id, made.id, 1, display, look.bond);
   if (a.hDot) doc.updateAtom(a.id, { hDot: undefined });
   if (loose.length) rearrangePairs(doc, m, a.id, new Set(loose));

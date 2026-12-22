@@ -1,6 +1,8 @@
 // Showing and hiding hydrogens: terminal methyls written out (CH3 or Me), and H atoms drawn as atoms.
 
-import type { Atom, Bond, Doc, Pin } from '../model';
+import type { Atom, Bond, BondDisplay, Doc, Pin } from '../model';
+import type { Vec } from '../geom';
+import { angleOf, DEG, dot, fromAngle, normAngle, sub } from '../geom';
 import { stereoAnchor } from './stereo';
 import { implicitHydrogens } from './elements';
 import { sprout } from './chemgeom';
@@ -10,6 +12,41 @@ const scope = (doc: Doc, ids: Iterable<number>): number[] => {
   const list = [...ids].filter((id) => doc.atoms.has(id));
   return list.length ? list : [...doc.atoms.keys()];
 };
+
+/** A way for the bond to a hydrogen, and how it is drawn. */
+interface HydrogenBond { way: Vec; look: BondDisplay }
+
+/**
+ * The ways a stereocentre's one hydrogen can be drawn that leave its configuration as it was, where its three drawn bonds
+ * have wedges or hashed wedges but not both. A bond opposite a wedge would be read as the mirror image: it goes in a
+ * gap beside the wedge, on the other kind; or, with all three bonds on one side and the wedge in the middle, on the
+ * open side, plain. Empty where any way will do.
+ */
+export function stereoHydrogens(doc: Doc, id: number): HydrogenBond[] {
+  const a = doc.atoms.get(id)!;
+  if (a.hDot || doc.degree(id) !== 3) return [];
+  const bonds = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).map((b) => {
+    const look = b.a1 !== id ? 0 : b.display === 'wedge' || b.display === 'hollowWedge' ? 1 : b.display === 'hashWedge' ? -1 : 0;
+    return { look, t: normAngle(angleOf(sub(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, a))) };
+  }).sort((x, y) => x.t - y.t);
+  const front = bonds.some((b) => b.look > 0), back = bonds.some((b) => b.look < 0);
+  if (front === back) return [];
+  // gap i runs from bond i to the next one round
+  const wide = bonds.map((b, i) => normAngle(bonds[(i + 1) % 3].t - b.t)), other: BondDisplay = front ? 'hashWedge' : 'wedge';
+  const suits = (i: number) => bonds.every((b, w) => !b.look || (wide[(w + 1) % 3] > 179 * DEG ? i === (w + 1) % 3 : i !== (w + 1) % 3));
+  return [0, 1, 2].filter(suits).sort((i, j) => wide[j] - wide[i]).map((i) => {
+    const from = bonds[i], to = bonds[(i + 1) % 3], beside = Math.min(60 * DEG, wide[i] / 2);
+    const open = wide[i] > 179 * DEG, t = open || from.look && to.look ? from.t + wide[i] / 2 : from.look ? from.t + beside : to.t - beside;
+    const across = bonds.some((b) => b.look && Math.cos(t - b.t) < Math.cos(160 * DEG));
+    return { way: fromAngle(t), look: across ? 'solid' : other };
+  });
+}
+
+/** How the bond to an atom's hydrogen is drawn, one of `n` it has, when it goes that way: the wedge of its H-Dot or H-Dash, or as its configuration needs. */
+export function hydrogenLook(doc: Doc, a: Atom, n: number, way: Vec): BondDisplay {
+  if (a.hDot) return a.hDot === 'dot' ? 'wedge' : 'hashWedge';
+  return (n === 1 ? stereoHydrogens(doc, a.id) : []).find((x) => dot(x.way, way) > 0.99)?.look ?? 'solid';
+}
 
 /** Plain carbons at the end of a chain (one bond, no label). */
 export function chainEnds(doc: Doc, ids: Iterable<number>): number[] {
@@ -189,8 +226,8 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     const n = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
     // (an H-Dot's or H-Dash's hydrogen, now drawn, takes its wedge or hashed wedge, pointing
     // from the carbon: the dot is a hydrogen toward the viewer, the dash one away)
-    const look = a.hDot === 'dot' ? 'wedge' : a.hDot === 'dash' ? 'hashWedge' : 'solid';
-    for (let i = 0; i < n; i++) { sprout(doc, id, 1, i === 0 ? look : 'solid', 1); added++; }
+    const look = a.hDot === 'dot' ? 'wedge' : a.hDot === 'dash' ? 'hashWedge' : 'solid', set = n === 1 ? stereoHydrogens(doc, id)[0] : undefined;
+    for (let i = 0; i < n; i++) { sprout(doc, id, 1, set?.look ?? (i === 0 ? look : 'solid'), 1, set?.way); added++; }
     if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });
   }
   return added;

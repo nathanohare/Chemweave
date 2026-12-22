@@ -36,8 +36,8 @@ function open(doc: Doc) {
   ed.onNotice = (t: string) => { said.push(t); };
   const v = (ed as unknown as { r: { view: { scale: number; ox: number; oy: number } } }).r.view;
   v.scale = 4; v.ox = 0; v.oy = 0;
-  const send = (type: string, p: Vec, alt = false) => {
-    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: p.x * v.scale, clientY: p.y * v.scale, button: 0, buttons: type === 'pointerup' ? 0 : 1, altKey: alt });
+  const send = (type: string, p: Vec, alt = false, ctrl = false) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: p.x * v.scale, clientY: p.y * v.scale, button: 0, buttons: type === 'pointerup' ? 0 : 1, altKey: alt, ctrlKey: ctrl });
     Object.assign(e, { pointerId: 1, pointerType: 'mouse' });
     overlay.dispatchEvent(e);
   };
@@ -138,7 +138,8 @@ describe('an arrow onto an undrawn hydrogen', () => {
     expect(theArrow(s.doc).pin!.head!.ref[0]).toBe(h.id);
     expect(theArrow(s.doc).pin!.tail!.ref[0]).toBe(s.o);
     expect(s.doc.neighbors(h.id).map((x) => x.id)).toEqual([s.a]);
-    expect(undrawnCount(s.doc, s.a)).toBe(label === 'H2SO4' ? 0 : left);
+    // (sulfuric acid's second hydrogen, on the group OSO3H, isn't offered)
+    expect(undrawnCount(s.doc, s.a)).toBe(left);
     undoOne(s, label);
   });
 
@@ -174,5 +175,66 @@ describe('an arrow onto an undrawn hydrogen', () => {
     expect([...s.doc.atoms.values()].filter((x) => x.z === 1).length).toBe(2);
     s.doc.undo();
     expect(s.doc.atoms.size).toBe(2);
+  });
+});
+
+describe('what the reviews found', () => {
+  const click = (s: ReturnType<typeof scene>, p: Vec) => { s.send('pointermove', p); s.send('pointerdown', p); s.send('pointerup', p); };
+  it.each<[string, (s: ReturnType<typeof scene>) => void]>([
+    ['Esc', (s) => { (s.ed as unknown as { routeKey(c: string): boolean }).routeKey('Escape'); }],
+    ['Backspace', (s) => { (s.ed as unknown as { routeKey(c: string): boolean }).routeKey('Backspace'); }],
+    ['another tool', (s) => s.ed.setTool('select')], ['another tab', (s) => s.ed.finishUnfinished()],
+  ])('%s after a click on BH4− takes back the hydrogen drawn for the arrow', (_n, stop) => {
+    const s = scene(5, null, -1, [], [6, 1]);
+    click(s, s.at(s.a));
+    expect(theH(s.doc)).toBeDefined();
+    stop(s);
+    expect([!!theH(s.doc), s.doc.arrows.size, s.doc.atoms.size, s.doc.canUndo()]).toEqual([false, 0, 2, true]);
+    s.doc.undo();
+    expect(s.doc.atoms.size).toBe(0);
+  });
+
+  it('a second water offers its hydrogens when the pointer nears it after passing the first', () => {
+    const s = scene(8, null, 0);
+    let b = 0;
+    s.doc.edit('build', () => { b = s.doc.addAtom(100, 100 + 6 * L, 8).id; });
+    const over = () => (s.ed as unknown as { hydrogenAtom: number | null }).hydrogenAtom;
+    s.send('pointermove', s.at(s.o)); s.send('pointerdown', s.at(s.o)); s.send('pointermove', { x: 100 - L, y: 100 });
+    expect(over()).toBe(s.a);
+    s.send('pointermove', { x: 100 - 3 * L, y: 100 + 3 * L });
+    expect(over()).toBeNull();
+    s.send('pointermove', { x: 100 - L, y: 100 + 6 * L }); s.send('pointerup', { x: 100 - L, y: 100 + 6 * L });
+    expect(s.doc.neighbors(theH(s.doc)!.id).map((x) => x.id)).toEqual([b]);
+  });
+
+  it('an arrow from blank paper or from a cation draws no hydrogen on water', () => {
+    const s = scene(8, null, 0);
+    s.drag({ x: 100 - 3 * L, y: 100 + 2 * L }, { x: 100 - L, y: 100 });
+    expect(theH(s.doc)).toBeUndefined();
+    const t = scene(8, null, 0, [], [6, 1]);
+    t.drag(t.at(t.o), { x: 100 - L, y: 100 });
+    expect(theH(t.doc)).toBeUndefined();
+  });
+
+  it('a fishhook from a radical carbon rested on starts at its electron, not at a C–H bond', () => {
+    const s = scene(6, null, 0, [30], [6, 1]);
+    s.doc.edit('radical', () => s.doc.updateAtom(s.a, { radical: 'doublet' }));
+    s.ed.setTool('arrow-fishhook');
+    s.drag(s.at(s.a), s.at(s.o), { start: true });
+    expect(theArrow(s.doc)).toBeDefined();
+    expect(theH(s.doc)).toBeUndefined();
+  });
+
+  it('drawn freehand with Ctrl from BH4− to ammonium, both hydrogens are drawn, in one step', () => {
+    const s = scene(7, null, 1, [], [5, -1]), a = { x: 100 - 3 * L, y: 100 - L }, z = { x: 100 - L, y: 100 };
+    s.send('pointermove', s.at(s.o)); s.send('pointermove', a); s.send('pointerdown', a, false, true);
+    for (let i = 1; i <= 20; i++) s.send('pointermove', { x: a.x + ((z.x - a.x) * i) / 20, y: a.y + ((z.y - a.y) * i) / 20 - L * Math.sin((Math.PI * i) / 20) }, false, true);
+    s.send('pointerup', z, false, true);
+    const hs = [...s.doc.atoms.values()].filter((x) => x.z === 1).map((x) => x.id), r = theArrow(s.doc);
+    expect(hs.length).toBe(2);
+    expect(hs).toContain(r.pin!.head!.ref[0]);
+    expect(r.pin!.tail!.ref).toEqual(expect.arrayContaining([s.o]));
+    s.doc.undo();
+    expect([s.doc.atoms.size, s.doc.arrows.size]).toEqual([2, 0]);
   });
 });
