@@ -911,8 +911,11 @@ const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo
 const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z])`;
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
 const KEYWORD = notAfter(new RegExp(`(?<calc>${CALC_WORDS})|(?<found>${FOUND_WORDS})`, 'gi'), /[A-Za-z]/);
+// (a word before a number, name or time of its own, "Exp. No.", "Obs. date", names no mass)
+const NOT_NUMBERED = String.raw`(?!\.?\s*(?:#|(?:nos?|nr|num|number|id|date|run|code)(?![A-Za-z])))`;
+// ("Exp" alone, or a column's space before "m/z", may be the experiment's number as well as the experimental mass: see expColumns)
 const HEADER_MASS = guarded(new RegExp(
-  `(?<calc>${CALC_WORDS}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
+  `(?<exp>exp\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
   String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, 'gi'), (m, s) => m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1]));
 const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr\b|\bdbe\b|\brdb|score|composition|\bion\b|height|area|delta|i-fit|relative|\brel\b|%|\bres\b|charge|adduct|species|\bz\b/i;
 
@@ -925,7 +928,7 @@ const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
 /**
- * The mass column names in a header or a header cell, in order: [start, end, "calc" | "meas" | "plain"].
+ * The mass column names in a header or a header cell, in order: [start, end, "calc" | "meas" | "plain" | "exp"].
  * "m/z (found)" or "Mass [calc.]" is one column, of the kind its word in brackets says.
  */
 function massNames(text: string): [number, number, string][] {
@@ -935,11 +938,26 @@ function massNames(text: string): [number, number, string][] {
     const m = ms[i], next = ms[i + 1], start = m.index ?? 0;
     const kind = groupOf(m), end = start + m[0].length;
     if (kind === 'plain' && next && groupOf(next) !== 'plain' && /^\s*[([]\s*$/.test(text.slice(end, next.index ?? 0))) {
-      out.push([start, (next.index ?? 0) + next[0].length, groupOf(next)]);
+      out.push([start, (next.index ?? 0) + next[0].length, groupOf(next) === 'exp' ? 'meas' : groupOf(next)]);
       i++;
     } else out.push([start, end, kind]);
   }
   return out;
+}
+
+/**
+ * A header's mass columns with "Exp" settled: the measured mass beside a calculated one ("Theory, Exp."), and an
+ * experiment's number (null) with no other mass column to go with it, or with one that is measured already ("Exp., m/z, Intensity").
+ */
+function expColumns<T extends string | null>(kinds: T[]): (T | 'meas' | null)[] {
+  const mass = kinds.includes('calc' as T) && !kinds.includes('meas' as T) && !kinds.includes('plain' as T);
+  return kinds.map((k) => (k === 'exp' ? (mass ? 'meas' : null) : k));
+}
+
+/** The mass names of a table header line (massNames), without an experiment's number. */
+function headerNames(line: string): [number, number, string][] {
+  const names = massNames(line), kinds = expColumns(names.map(([, , k]) => k));
+  return names.flatMap(([a, b], i): [number, number, string][] => (kinds[i] ? [[a, b, kinds[i]!]] : []));
 }
 
 /** The mass columns of a table header, in order ("calc" or "meas"); null when `line` is not a header. */
@@ -947,7 +965,7 @@ export function headerColumns(line: string): string[] | null {
   MZ_TEXT.lastIndex = 0;
   if (MZ_TEXT.test(line)) { MZ_TEXT.lastIndex = 0; return null; }
   MZ_TEXT.lastIndex = 0;
-  const found = massNames(line).map(([, , k]) => k);
+  const found = headerNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');
   if (!COLUMN_WORDS.test(rest) && found.length < 2) return null;
@@ -965,13 +983,13 @@ export function headerColumns(line: string): string[] | null {
 function headerKinds(line: string, mass: string[]): (string | null)[] | null {
   const cells = line.trim().split(/\t|\s{2,}/);
   if (cells.length >= 2) {
-    const found = cells.map((c) => massNames(c).length);
+    const found = expColumns(cells.map((c) => { const n = massNames(c); return n.length > 1 ? 'many' : n[0]?.[2] ?? null; })).map((k) => (k === 'many' ? 2 : k ? 1 : 0));
     if (found.some((n) => n > 1) || found.filter((n) => n === 1).length !== mass.length) return null;
     let k = 0;
     return found.map((n) => (n ? mass[k++] : null));
   }
   if (/\bvs\b|\bversus\b/i.test(line)) return null;
-  const names = massNames(line);
+  const names = headerNames(line);
   if (names.length !== mass.length) return null;
   const marks: [number, string | null][] = names.map(([start], k) => [start, mass[k]]);
   for (const m of line.matchAll(VALUE_WORDS)) {
@@ -1144,6 +1162,39 @@ export function splitRows(text: string): [string[][], boolean, boolean] {
   return [rows, comma, best !== null];
 }
 
+// (a header cell's words after which it is no mass, in a table whose cells are told apart: "Observed RT", "Theoretical yield")
+const NO_MASS_CELL = /\b(?:rt|retention|time|yield|intensity|abundance|height|area|ppm|error|charge|formula|name)\b/i;
+
+/** What each cell of a table's header row names: a mass ("calc", "meas", "plain", or "exp", see expColumns) or none (null). */
+function cellKinds(row: string[], comma: boolean): (string | null)[] {
+  return row.map((cell) => {
+    if (cellNumber(cell, comma) !== null) return null;
+    const names = massNames(String(cell));
+    return names.length === 1 && !NO_MASS_CELL.test(String(cell).slice(names[0][1])) ? names[0][2] : null;
+  });
+}
+
+/** What most of a column's numbers can be: "exact" masses (with 2 decimals or more), "whole" ones, or none ("other": out of range); "" with no numbers. */
+function columnNumbers(rows: string[][], c: number, comma: boolean): 'exact' | 'whole' | 'other' | '' {
+  const nums = rows.slice(0, 200).flatMap((r) => { const v = cellNumber(r[c] ?? '', comma); return v === null ? [] : [!inRange(v) ? 0 : decimals(r[c]) >= 2 ? 2 : 1]; });
+  const most = (min: number): boolean => nums.filter((n) => n >= min).length > nums.length / 2;
+  return !nums.length ? '' : most(2) ? 'exact' : most(1) ? 'whole' : 'other';
+}
+
+/**
+ * The kinds of a table's columns (cellKinds) with the numbers under them looked at: beside a column of exact masses, one with
+ * numbers no mass has (1, 2, 3: an experiment's, observation's or target's), or "Exp" over whole numbers, is none; "Exp" over exact
+ * masses is the measured one.
+ */
+function massKinds(row: string[], under: string[][], comma: boolean): (string | null)[] {
+  const kinds = cellKinds(row, comma);
+  if (kinds.filter(Boolean).length < 2) return expColumns(kinds);
+  const nums = kinds.map((k, c) => (k ? columnNumbers(under, c, comma) : ''));
+  if (!nums.includes('exact')) return expColumns(kinds);
+  const kept = kinds.map((k, c) => (nums[c] === 'other' || (k === 'exp' && nums[c] === 'whole') ? null : k));
+  return expColumns(kept.map((k, c) => (k === 'exp' && nums[c] === 'exact' && !kept.includes('meas') ? 'meas' : k)));
+}
+
 /** m/z values from a table: its header says which columns are m/z (measured or calculated) and intensity; without one, the shape of the numbers. Null when it is no table of m/z values. */
 export function tableValues(rows: string[][], comma = false, kind = 'peak list'): ReportData | null {
   let headerAt: number | null = null, massCols: [number, string][] = [], intenCol: number | null = null;
@@ -1151,11 +1202,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   let namedMeasured = new Set<number>();
   for (let r = 0; r < Math.min(50, rows.length); r++) {
     const row = rows[r];
-    const kinds = row.map((cell) => {
-      if (cellNumber(cell, comma) !== null) return null;
-      const found = massNames(String(cell)).map(([, , k]) => k);
-      return found.length === 1 ? found[0] : null;
-    });
+    const kinds = massKinds(row, rows.slice(r + 1, r + 201), comma);
     if (kinds.some(Boolean)) {
       const hasMeas = kinds.includes('meas');
       namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
@@ -1202,7 +1249,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
 
 /** Does a table have a header row naming an m/z column (as tableValues finds one)? */
 function hasMassHeader(rows: string[][]): boolean {
-  return rows.slice(0, 50).some((row) => row.some((cell) => cellNumber(cell, false) === null && massNames(String(cell)).length === 1));
+  return rows.slice(0, 50).some((row) => expColumns(cellKinds(row, false)).some(Boolean));
 }
 
 function tableResult(kind: string, measured: number[], calculated: number[], plain: number[], intensity: Map<number, number>): ReportData {

@@ -191,6 +191,36 @@ describe('Mass spectrometry reports', () => {
     for (const minus of ['−', '⁻', '-']) expect(readTableText(`Compound: 1a\nFound [M-H]${minus}:135.0443\n`).mz, minus).toEqual([135.0443]);
     expect(readTableText('Sample,Area\nfoo,245.3456\nbar,300.1234\n').mz).toEqual([]);
   });
+  // [M+H]+ of methyl benzoate, C8H9O2+, 137.0597 (PubChem CID 7150: monoisotopic mass 136.0524, plus a proton's 1.0073)
+  const pairs: [calc: string, found: string][] = [
+    ['Theory', 'Exp.'], ['THEORY', 'EXP.'], ['Theoretical', 'Experimental'], ['Calc', 'Exp'], ['Calcd. mass', 'Exp. mass'], ['Calc. m/z', 'Exp. m/z'], ['m/z (calc.)', 'm/z (exp.)'],
+    ['m/z (theory)', 'm/z (found)'], ['Predicted m/z', 'Observed m/z'], ['Expected', 'Found'], ['Exact Mass', 'Accurate Mass'], ['Calculated', 'Meas.'], ['Target Mass', 'Measured Mass'], ['Theo. m/z', 'm/z'], ['Calcd', 'Obsd'],
+  ];
+  const numbers = ['', 'Exp.', 'Exp', 'EXP', 'Exp. No.', 'Exp #', 'Expt.', 'Experiment', 'Entry', 'No.', '#', 'Obs. No.', 'Sample No.', 'Target ID', 'Run', 'Compound'];
+  const table = (sep: string, ...rows: string[][]) => `${rows.map((r) => r.filter((_c, i) => rows[0][i]).join(sep)).join('\n')}\n`;
+  it.each(numbers)('a table with a number column "%s" gives its masses, whatever they are named', (n) => {
+    for (const sep of [',', '\t', '   ']) {
+      for (const [calc, found] of pairs) {
+        const d = readTableText(table(sep, [n, calc, found, 'Intensity'], ['1', '137.0597', '137.0600', '100'], ['2', '138.0631', '138.0628', '20']));
+        expect([d.mz, d.calculated], `${n} | ${calc} | ${found} |${sep}|`).toEqual([[137.06, 138.0628], [137.0597, 138.0631]]);
+      }
+      for (const name of ['m/z', 'Mass', 'm/z (found)', 'Found m/z', 'Observed', 'Exp. m/z']) {
+        const d = readTableText(table(sep, [n, name, 'Intensity'], ['1', '137.0600', '100'], ['2', '138.0628', '20']));
+        expect([d.mz, d.calculated], `${n} | ${name} |${sep}|`).toEqual([[137.06, 138.0628], []]);
+      }
+    }
+  });
+  it('a column of other values is no mass, though its name says observed, theoretical or target', () => {
+    for (const n of ['Obs.', 'Target', 'Observed RT', 'Theoretical yield', 'Exp. date']) {
+      const d = readTableText(`${n},m/z,Intensity\n1,137.0600,100\n2,138.0628,20\n`);
+      expect([d.mz, d.calculated], n).toEqual([[137.06, 138.0628], []]);
+    }
+    // (a peak list with whole masses, and one with no m/z column named)
+    expect(readTableText('Exp.,m/z,Intensity\n1,137,100\n2,138,20\n').mz).toEqual([137, 138]);
+    expect(readTableText('Exp.,Yield\n1,85\n2,90\n').mz).toEqual([]);
+    // (exact masses under "Exp." beside a column named only "m/z" are the measured ones)
+    expect(readTableText('m/z,Exp.\n137.0597,137.0600\n').mz).toEqual([137.06]);
+  });
   it('a mass named theory or predicted is calculated, one named exp. is found', () => {
     // [M+H]+ of methyl benzoate, C8H8O2, 136.05243 (PubChem CID 7150) + 1.00728 = 137.0597; the readings are made up
     const both = readTableText('Compound,1a\nm/z (theory),137.0597\nm/z (exp.),137.0600\n');
