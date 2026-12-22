@@ -464,9 +464,9 @@ export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean
   // (not an arrow hidden in the Selection Pane, which isn't drawn, unless for a file)
   for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && (o.keepHidden || !isHidden(r)) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
   linkShownRows(doc, all, items);
-  // (a stored step with a starting material and a product, one of which is found no more, is not one now: what was before
-  // a row's first arrow, in a file, goes when the row above is hidden)
-  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step && (arrow.step.manual || !isStep(arrow.step)));
+  // (a row that went on, in its file, from one hidden since: what was before its arrow is not shown to lead to it, so it is no step)
+  const hid = !o.keepHidden && [...doc.arrows.values()].some((r) => isStepArrow(doc, r) && !isShownStep(doc, r));
+  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step && !(hid && !arrow.step.manual && isStep(arrow.step)));
 }
 
 /**
