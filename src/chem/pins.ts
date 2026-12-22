@@ -224,6 +224,13 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
   };
 }
 
+/** Is this sign, stuck to an atom, what shows its charge? It stays that atom's however far it is moved by hand: let go, the charge would be on the atom with nothing to show it. */
+function showsCharge(doc: Doc, s: Shape): boolean {
+  if (s.kind !== 'symbol' || s.pin?.on !== 'atom' || ![...CHARGE_SIGNS, ...RADICAL_IONS].includes(s.symbol ?? '')) return false;
+  const a = doc.atoms.get(s.pin.ref[0]);
+  return !!a?.hideCharge && Math.sign(a.charge) === (/Plus|Cation/.test(s.symbol ?? '') ? 1 : -1);
+}
+
 /** Symbols that sit on an atom and go with it. */
 const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 
@@ -343,7 +350,7 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
         continue;
       }
     }
-    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : CHARGES.has(s.symbol ?? '') ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s));
+    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : showsCharge(doc, s) ? Infinity : CHARGES.has(s.symbol ?? '') ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s));
     // (a chiral flag moved by hand is stuck again to its one atom, so it never turns round it)
     if (flag && o.pin && o.pin !== s.pin && o.pin.ref.length > 1) {
       const a = doc.atoms.get(o.pin.ref[0])!;
