@@ -1,7 +1,6 @@
 Fixed: Slides: Insert on Slide in Animate Reaction no longer inserts the clip once its window is closed or another slide is showing, and a second click no longer inserts it twice.
 Fixed: Slides: after Animation Painter gives an object its animations, the Animations tab and Remove act on that object, not the one they were copied from.
 Fixed: Slides: the typing cursor has the color of the text, so it can be seen on a dark slide.
-Fixed: Slides: with two presentations in Slide Master view, the panel beside the slide changes the one on the screen after switching tabs, not the other one.
 Fixed: Slides: in Notes Page view, clicking another slide's notes after typing a slide's first note puts the cursor there with one click.
 Fixed: Slides: Animation Painter gives a duplicated slide's object the animations of the same object on the original slide.
 Fixed: Slides: Add Stop in Format Background gives the new color stop a color and transparency between its neighbors', so no solid stripe appears in a transparent gradient.
