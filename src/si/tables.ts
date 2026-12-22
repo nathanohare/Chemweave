@@ -49,20 +49,22 @@ const MOST_ALIKE = 50;
  * Where a table's file is: every reader and writer of one asks here. An ID typed by hand that is
  * no file name (CON, "t.") is kept under a changed one (con_.json), which can be another table's
  * too ("con_"): a file that says it is another's, by an ID kept under that same name, is passed
- * over for the next name (con_~2.json), so no table is read as another or written over it. One made
- * elsewhere, or by an earlier version, may be under the ID itself: that file is the table's own.
+ * over for the next name (con_~2.json), so no table is read as another or written over it. Its own
+ * file is looked for under every such name before a free one is given: the one before it may have
+ * been deleted since. One made elsewhere, or by an earlier version, may be under the ID itself:
+ * that file is the table's own.
  */
-export async function tableFile(folder: Pick<SiFolder, 'exists' | 'readText'>, ownerFolder: string, id: string): Promise<string> {
+export async function tableFile(folder: Pick<SiFolder, 'exists' | 'readText' | 'entries'>, ownerFolder: string, id: string): Promise<string> {
   const path = tablePath(ownerFolder, id);
   const raw = [ownerFolder, 'tables', `${id}.json`].filter(Boolean).join('/');
-  /** Whose a file there is: this table's, another's, or no table's yet (it isn't there). */
-  const whose = async (at: string): Promise<'own' | 'other' | 'free'> => {
+  /** Whose a file there is: this table's, another's, one that can't be read, or no table's yet (it isn't there). */
+  const whose = async (at: string): Promise<'own' | 'other' | 'unread' | 'free'> => {
     let of: unknown;
     try {
       const text = await folder.readText(at);
       if (text === null) return 'free';
       of = dict(parsePyJson(text)).id;
-    } catch { return 'own'; /* (locked or damaged: whose it is can't be told, so its reader says it can't be read and nothing is made beside it) */ }
+    } catch { return 'unread'; /* (locked or damaged: whose it is can't be told) */ }
     if (of === id) return 'own';
     // (under its own ID a table is this one whatever ID the file says, as in one copied by hand,
     // unless that ID is the one that is kept under this name)
@@ -71,17 +73,23 @@ export async function tableFile(folder: Pick<SiFolder, 'exists' | 'readText'>, o
   const first = await whose(path);
   if (first === 'own') return path;
   if (raw !== path && (await folder.exists(raw).catch(() => false))) return raw;
-  if (first === 'free') return path;
   const stem = path.slice(0, -'.json'.length);
+  const there = new Set((await folder.entries(path.slice(0, path.lastIndexOf('/')))).map((e) => e.name.toLowerCase()));
+  // (a file that can't be read may be this table's: when none says it is, its reader says it can't be read, and nothing is made beside it)
+  let unread = first === 'unread' ? path : '', free = first === 'free' ? path : '';
   for (let n = 2; n < MOST_ALIKE; n++) {
     const at = `${stem}~${n}.json`;
-    if ((await whose(at)) !== 'other') return at;
+    const is = there.has(at.slice(at.lastIndexOf('/') + 1).toLowerCase()) ? await whose(at) : 'free';
+    if (is === 'own') return at;
+    if (is === 'unread') unread ||= at;
+    if (is === 'free') free ||= at;
   }
+  if (unread || free) return unread || free;
   throw new Error(`The table “${id.slice(0, 40)}” could not be given a file of its own: too many tables have IDs alike. Give it another ID.`);
 }
 
 /** The same, from the owner's folder, as a message names it ("tables/con_.json"). */
-export async function tableFileName(folder: Pick<SiFolder, 'exists' | 'readText'>, ownerFolder: string, id: string): Promise<string> {
+export async function tableFileName(folder: Pick<SiFolder, 'exists' | 'readText' | 'entries'>, ownerFolder: string, id: string): Promise<string> {
   const path = await tableFile(folder, ownerFolder, id);
   return ownerFolder ? path.slice(ownerFolder.length + 1) : path;
 }

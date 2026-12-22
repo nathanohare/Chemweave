@@ -304,11 +304,11 @@ const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s
 /**
  * An adduct as ADDUCT found it in a sentence, without a dash that is the sentence's own: a charge
  * has one kind of sign ("[M+H]+– found" is [M+H]+; "−−" is a charge of two only when two H, or two
- * cations, are lost, or of M itself), and a dash standing apart from the bracket, with a word or a number after it (`rest`, the
- * text that follows), is the ion's sign only for an ion that is negative by what it gained or lost
- * ("[M−H] − found", not "[M+H] − found", which is read as "[M+H] found" is).
+ * cations, are lost, or of M itself), and a dash standing apart from the bracket is not the sign of
+ * an ion that is positive by what it gained ("[M+H] − found" is read as "[M+H] found" is; in
+ * "[M−H] − found" it is the charge).
  */
-export function adductIn(raw: string, rest: string): string {
+export function adductIn(raw: string): string {
   const close = Math.max(raw.lastIndexOf(']'), raw.lastIndexOf(')'));
   const m = /^[[(]/.test(raw) && close > 0 ? CHARGE_TAIL.exec(raw.slice(close + 1)) : null;
   if (!m) return adductText(raw);
@@ -317,7 +317,7 @@ export function adductIn(raw: string, rest: string): string {
   let sign = m[3];
   if (/^[-−–⁻]$/.test(sign)) {
     if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
-    if (sign !== '⁻' && !before && !after && /\s$/.test(count) && /^\s*[A-Za-z\d]/.test(rest)) {
+    if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
       let z = -1;
       try { z = hrmsAdduct(superToPlain(body.slice(1, -1)).replace(/\s+/g, '').replace(/[−–]/g, '-')).z; } catch { /* (as written) */ }
       if (z > 0) return adductText(`${body}+`);
@@ -361,7 +361,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (inline) value.ionization = inline.group(1);
   }
   const a = search(ADDUCT, text);
-  if (a) value.adduct = adductIn(a[0], text.slice(a.end));
+  if (a) value.adduct = adductIn(a[0]);
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s*(?:m/z)?\\s*[:=]?\\s*(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';
@@ -372,8 +372,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
   if (c) {
     // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
     let printed = c.group('f') ?? '';
-    // (a dash apart from the formula, right before the m/z: the sentence's own when the ion read is a cation)
-    if (/\+[•·]?$/.test(value.adduct ?? '') && /^\s*\d/.test(text.slice(c.end))) printed = printed.replace(/\s+[-−]$/, '');
+    // (a dash apart from the formula is the sentence's own when the ion is written as a cation)
+    if (a && /^[[(]/.test(a[0]) && /\+[•·]?$/.test(value.adduct)) printed = printed.replace(/\s+[-−]$/, '');
     let f = printed.replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")

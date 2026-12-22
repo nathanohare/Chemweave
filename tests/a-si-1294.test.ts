@@ -243,6 +243,38 @@ describe('SI Project: tables whose ids give one file name', () => {
     expect(await p.readTable(s, 't-9')).toMatchObject(one('copy'));
   });
 
+  it('each is still found in its own file once one before it is gone', async () => {
+    for (const ids of [['t.', 't', '.t'], ['con_', 'con'], ['a_b', 'a:b', 'a?b']]) {
+      for (const gone of ids) {
+        const { f, p } = await openProject();
+        const s = p.sections.find((x) => x.folder.includes(SECTION))!;
+        for (const id of ids) await p.writeTable(s, { id, ...one(id) });
+        const files = (): string[] => [...f.files.keys()].filter((k) => k.startsWith(`${s.folder}/tables/`) && ids.includes((json(f, k) as { id: string }).id));
+        expect(files().length).toBe(ids.length);
+        f.files.delete(files().find((k) => (json(f, k) as { id: string }).id === gone)!);
+        expect(await p.readTable(s, gone), `${gone} of ${ids.join(' ')}`).toBeNull();
+        for (const id of ids) {
+          if (id === gone) continue;
+          expect(await p.readTable(s, id), `${id} without ${gone}`).toMatchObject({ id, ...one(id) });
+          // (saved again, it stays in that file: never one more beside it)
+          await p.writeTable(s, { id, ...one(`${id} again`) });
+        }
+        expect(files().length).toBe(ids.length - 1);
+        await p.writeTable(s, { id: gone, ...one('back') });
+        for (const id of ids) expect(await p.readTable(s, id), id).toMatchObject({ id, ...one(id === gone ? 'back' : `${id} again`) });
+      }
+    }
+  });
+
+  it('is found past a damaged one of the same name', async () => {
+    const { f, p } = await openProject();
+    const s = p.sections.find((x) => x.folder.includes(SECTION))!;
+    for (const id of ['con_', 'con']) await p.writeTable(s, { id, ...one(id) });
+    f.files.set(`${s.folder}/tables/con_.json`, strToU8('{"id":"con_", '));
+    expect(await p.readTable(s, 'con')).toMatchObject(one('con'));
+    expect(await p.readTable(s, 'con_')).toBeNull();
+  });
+
   it('a damaged file is never passed over for a new one', async () => {
     const { f, p } = await openProject();
     const s = p.sections.find((x) => x.folder.includes(SECTION))!;
@@ -355,6 +387,19 @@ describe('Import SI: a dash after an ion or a formula', () => {
     }
   });
 
+  it('is not read as a charge before a bracket, a comma or a number either, where the ion is a cation', () => {
+    // (an ion whose charge is not printed says nothing about the formula's)
+    expect(parseHrms('HRMS (ESI) m/z: [M+Na−2H] calcd for C10H12NO2 − (200.0688)')[2]).toMatch(/[-−]$/);
+    for (const dash of ['−', '-']) for (const after of [' (180.1019)', ' 180.1019', ', found 1.0', ' [180.1019]', ': 180.1019']) {
+      expect(parseHrms(`HRMS (ESI) m/z: [M+H] ${dash}${after}`)[0].adduct, after).toBe('[M+H]+');
+      expect(parseHrms(`HRMS (ESI) m/z: [M+H]+ calcd for C10H14NO2 ${dash}${after}`)[2], after).toBe('C10H14NO2');
+      expect(parseHrms(`HRMS (ESI) m/z: [M−H] ${dash}${after}`)[0].adduct, after).toBe('[M−H]−');
+      expect(parseHrms(`HRMS (ESI) m/z: [M] ${dash}${after}`)[0].adduct, after).toBe('[M]−');
+      expect(parseHrms(`HRMS (ESI) m/z: [M−CH3] ${dash}${after}`)[0].adduct, after).toBe('[M−CH3]−');
+      expect(String(parseHrms(`HRMS (ESI) m/z: [M−H]− calcd for C10H12NO2 ${dash}${after}`)[2]).replace('-', '−'), after).toBe('C10H12NO2−');
+    }
+  });
+
   it('is not read as a second charge of the ion', () => {
     const adduct = (s: string): unknown => parseHrms(s)[0].adduct;
     expect(adduct('HRMS (ESI) m/z: [M+H]+– found 180.1019')).toBe('[M+H]+');
@@ -382,11 +427,11 @@ describe('Manuscript Check: a dr of three diastereomers', () => {
   });
 
   it('agrees written another way, at the precision printed, and never with a zero part', () => {
-    for (const [a, b] of [['33:33:34', '1:1:1'], ['83:9:8', '10:1:1'], ['10:1:1', '10:1.1:0.9'], ['90:5:5', '18:1:1'], ['0:0:1', '0:0:1'], ['90 : 5 : 5', '90:5:5']]) {
+    for (const [a, b] of [['33:33:34', '1:1:1'], ['83:9:8', '10:1:1'], ['10:1:1', '10:1.1:0.9'], ['90:5:5', '18:1:1'], ['0:0:1', '0:0:1'], ['90 : 5 : 5', '90:5:5'], ['90 :5:5', '90:5:5'], ['90:5 :5', '90:5:5'], ['>20: 1 :1', '>20:1:1'], ['90:5:5a', '90:5:5']]) {
       expect(sameDr(a, b), `${a} ${b}`).toBe(true);
       expect(sameDr(b, a), `${b} ${a}`).toBe(true);
     }
-    for (const [a, b] of [['90:5:5', '91:5:4'], ['90:10:5', '10:1:1'], ['90:5:5', '5:90:5'], ['0:0:1', '0:0:2'], ['>10:1:1', '10:1:1'], ['80:10:10', '10:1:1'], ['90:5:5', '90:5']]) {
+    for (const [a, b] of [['90:5:5', '91:5:4'], ['90:10:5', '10:1:1'], ['90:5:5', '5:90:5'], ['0:0:1', '0:0:2'], ['>10:1:1', '10:1:1'], ['80:10:10', '10:1:1'], ['90:5:5', '90:5'], ['90 :5:5', '90:5'], ['90:5 :5', '90:5'], ['90:5:5a', '90:5']]) {
       expect(sameDr(a, b), `${a} ${b}`).toBe(false);
       expect(sameDr(b, a), `${b} ${a}`).toBe(false);
     }
@@ -420,7 +465,7 @@ describe('a dr beside other numbers and colons', () => {
     const before: [string, string][] = [
       ['Compound 3: 10:1 dr.', '10:1'], ['entry 4: 5:1 dr', '5:1'], ['for product 12: 90:10 dr, 85% yield', '90:10'],
       ['for 2: 1.5:1 dr', '1.5:1'], ['Compound 3:10:1 dr', '10:1'], ['entry 14:5:1 dr', '5:1'], ['product 12:90:10 dr', '90:10'],
-      ['3: 10: 1 dr', '10:1'], ['12 : 95 : 5 dr', '95:5'], ['3 : >20:1 dr 5:1 rr', '>20:1'], ['at 12:30:45 dr 5:1', '5:1'], ['Compound 3: 90:5:5 dr', '90:5:5'], ['10:1 dr 5:1 dr', '10:1'],
+      ['3: 10: 1 dr', '10:1'], ['12 : 95 : 5 dr', '95:5'], ['3 : >20:1 dr 5:1 rr', '>20:1'], ['at 12:30:45 dr 5:1', '5:1'], ['Compound 3: 90:5:5 dr', '90:5:5'], ['compound >20:1:1 dr', '>20:1:1'], ['10:1 dr 5:1 dr', '10:1'],
     ];
     for (const [line, want] of before) expect(dr(line), line).toBe(want);
     const after: [string, string][] = [
@@ -457,5 +502,19 @@ describe('a dr beside other numbers and colons', () => {
   it('is taken whole out of an ee cell, and nothing after it is', () => {
     expect(rowFields({ ee: '92 (dr 90:5:5)' }).ee).toBe('92');
     expect(rowFields({ ee: 'dr 10:1: 92% ee' }).ee).toBe('92');
+  });
+
+  it('is read whole from a cell with a footnote letter after it', () => {
+    for (const r of ['90:5:5', '10:1:1', '>20:1:1']) for (const note of ['', 'a', 'b', 'd', 'b,c']) {
+      expect(rowFields({ dr: r + note }).dr, r + note).toBe(r);
+      expect(rowFields({ ee: `${r}${note} dr, 92` }).ee, r + note).toBe('92');
+      expect(rowFields({ ee: `${r}${note} dr 92` }).ee, r + note).toBe('92');
+      expect(rowFields({ ee: `92 (dr ${r}${note})` }).ee, r + note).toBe('92');
+    }
+    expect(rowFields({ dr: '90:10a' }).dr).toBe('90:10');
+  });
+
+  it('is the ratio before its label, with another kind of ratio after it', () => {
+    for (const kind of ['rs', 'r.s.', 'rr', 'er', 'E/Z']) expect(dr(`90:5:5 dr 9:1 ${kind}`), kind).toBe('90:5:5');
   });
 });

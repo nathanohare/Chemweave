@@ -15,7 +15,7 @@ import { formulaMatches } from './chemtext';
 import { pyFloat } from './pyjson';
 import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
-import { drBeforeLabel, drPattern } from './dr';
+import { CELL_NOTE, drBeforeLabel, drPattern } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -30,6 +30,8 @@ export const RATIO = String.raw`(?:[<>≥≤]\s*)?${NUM}\s*:\s*${NUM}`;
 
 /** A dr, of two diastereomers or more ("90:10", "90:5:5"). */
 const DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM)}`;
+/** The same in a table's cell. */
+const CELL_DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM, true)}`;
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
@@ -446,8 +448,8 @@ export function findTables(lines: Line[]): Table[] {
   return tables;
 }
 
-/** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r."): DR, labelled. */
-const [, ANY_RATIO] = compile(['any ratio', String.raw`(?:\bd\.?r\.?\s*[=:]?\s*)?${DR}(?:\s*d\.?r\.?(?![a-z]))?`]);
+/** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r.") and its footnote's letter: CELL_DR, labelled. */
+const [, ANY_RATIO] = compile(['any ratio', String.raw`(?:\bd\.?r\.?\s*[=:]?\s*)?${CELL_DR}(?:${CELL_NOTE})?(?:\s*d\.?r\.?(?![a-z]))?`]);
 
 /** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
 function labelledEr(text: string): RegExpExecArray | null {
@@ -467,7 +469,7 @@ export function rowFields(cells: Record<string, string>): Values {
     const f = headerField(k);
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
-    const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? DR : RATIO).exec(vv) : null;
+    const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
     // and an ee typed beside its er, "94 (97:3 er)", is kept)
