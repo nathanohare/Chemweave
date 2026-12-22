@@ -38,7 +38,7 @@ describe('halogens of a chain', () => {
     // (between two atoms the label doesn't say which carbon each joins)
     expect(labelOverValent('C2F4', 2).length).toBeGreaterThan(0);
     // (an O, S or N after them: with no bond the label names no chain with a place left)
-    for (const label of ['C2F4O', 'C3F6O', 'C2F4S', 'C2F4N', 'C2Cl4O', 'C2D4O']) expect(labelOverValent(label, 0).length, label).toBeGreaterThan(0);
+    for (const label of ['C2F4O', 'C3F6O', 'C2F4S', 'C2F4N', 'C2Cl4O', 'C2D4O', 'OC2F4', 'SC2F4', 'NC2F4', 'OC3F6', 'SC3F6', 'OC2Cl4', 'OC2D4', 'O2C2F4', 'NHC2F4']) expect(labelOverValent(label, 0).length, label).toBeGreaterThan(0);
     for (const label of ['C2F4H', 'C2F4Cl']) expect(labelOverValent(label, 0), label).toEqual([]);
   });
   it('and deuteriums written first still read with something after them', () => {
@@ -164,11 +164,16 @@ describe('a label on its own, with no bond', () => {
     // copper(I), d10, with four two-electron nitriles, 18 electrons: tetrakis(acetonitrile)copper(I)
     // hexafluorophosphate, G. J. Kubas, Inorg. Synth. 1979, 19, 90. Pd(II), d8, 16 electrons in
     // [Pd(MeCN)4](BF4)2 (R. F. Schramm, B. B. Wayland, Chem. Commun. 1968, 898).
-    for (const [label, ox, dn, electrons, charge] of [['(MeCN)4CuBF4', 1, 10, 18, 1], ['(MeCN)4CuPF6', 1, 10, 18, 1], ['Cu(MeCN)4BF4', 1, 10, 18, 1], ['[Cu(MeCN)4]PF6', 1, 10, 18, 1], ['[Pd(MeCN)4](BF4)2', 2, 8, 16, 2], ['Pd(MeCN)4(BF4)2', 2, 8, 16, 2]] as const) {
+    for (const [label, ox, dn, electrons, charge] of [['(MeCN)4CuBF4', 1, 10, 18, 1], ['(MeCN)4CuPF6', 1, 10, 18, 1], ['Cu(MeCN)4BF4', 1, 10, 18, 1], ['[Cu(MeCN)4]PF6', 1, 10, 18, 1], ['[Pd(MeCN)4](BF4)2', 2, 8, 16, 2],
+      ['[Cu(MeCN)4](BF4)', 1, 10, 18, 1], ['[Cu(MeCN)4][PF6]', 1, 10, 18, 1], ['[Pd(MeCN)4][BF4]2', 2, 8, 16, 2], ['[Cu(MeCN)4]ClO4', 1, 10, 18, 1], ['[Cu(MeCN)4]OTf', 1, 10, 18, 1], ['Pd(MeCN)4(BF4)2', 2, 8, 16, 2]] as const) {
       const { doc, id } = alone(label), [c] = countElectrons(doc, id);
       expect([c.oxidation, c.dn, c.electrons, c.charge], label).toEqual([ox, dn, electrons, charge]);
       expect(c.ligands.map((l) => l.name), label).toEqual(['MeCN']);
     }
+    // hexaamminecobalt(III) chloride: Co(III), d6, 18 electrons (Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chapter 20)
+    { const { doc, id } = alone('[Co(NH3)6]Cl3'), [c] = countElectrons(doc, id); expect([c.oxidation, c.dn, c.electrons, c.charge]).toEqual([3, 6, 18, 3]); }
+    // (a chloride with no brackets round the complex, or beside a bare metal in them, is a ligand)
+    for (const label of ['PdCl2(MeCN)2', '[Pd]Cl']) { const { doc, id } = alone(label); expect(countElectrons(doc, id)[0]?.notes.join() ?? '', label).not.toMatch(/counterion/); }
   });
   it('reads the same with a dash put in its alkyl groups', () => {
     for (const label of ['(PnBu3)2PdCl2', '(PiPr3)2PdCl2', '(nBu3P)2PdCl2', '(tBu3P)2Pd']) {

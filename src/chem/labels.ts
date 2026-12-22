@@ -2275,8 +2275,8 @@ class LabelBuilder {
       const q = t.charge ? signedCharge(t.charge) : 0;
       // (halogens so only with one bond to the structure or none, and not on O: C2F4 between two atoms, or the O2F2 of a formula, stays marked)
       const shares = z === 1 || (oneBond(z) && this.ext <= 1 && b >= 0 && this.g.atoms[b].z !== 8);
-      // (one place left over only where the label ends here, or with one H or halogen more: C2F4O names no such chain)
-      const ends = !more || (k === items.length - 2 && !!next && 'tok' in next && next.tok.kind === 'el' && Math.max(1, next.tok.count) === 1 && (isH(next) || oneBond(elementNumber(next.tok.text) ?? 0)));
+      // (one place left over only for a label that is that chain, or has one H or halogen more: C2F4O and OC2F4 name none)
+      const ends = chain[0] === 0 && (!more || (k === items.length - 2 && !!next && 'tok' in next && next.tok.kind === 'el' && Math.max(1, next.tok.count) === 1 && (isH(next) || oneBond(elementNumber(next.tok.text) ?? 0))));
       const dRooms = shares && n > 1 && chain.length > 1 && b === chain[chain.length - 1] && order === 1
         ? chain.map((at, r) => Math.max(0, (maxValence(this.g.atoms[at].z, r === chain.length - 1 && q ? q : this.g.atoms[at].charge) ?? 4) - this.used(at) - (r === chain.length - 1 && more ? 1 : 0)))
         : null;
