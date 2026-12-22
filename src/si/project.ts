@@ -35,6 +35,7 @@ import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-style
 import { EDIT_KEY, isPlain, pictureEditOf } from './picture-edit';
 import { figureKey, ownPlacement, storeOwnPlacement } from './placement';
 import { compoundAnchor, emptyFlagFile, FLAGS_FILE, flagFileJson, flagRecord, newFlagId, noteAnchor, parseAnchor, parseFlagFile, sectionAnchor, threadOf, type FlagFile, type FlagRecord, type FlagThread } from './flag-threads';
+import { pushAll } from '../io/min-max';
 
 /** A flag or comment as the project lists it (`isFlag` false: a comment only). */
 export interface FlagEntry { anchor: string; flag: FlagRecord; resolved: boolean; isFlag: boolean; thread: FlagThread }
@@ -621,12 +622,12 @@ export class SiProject {
       const kids = Array.isArray(node.children) ? node.children : [];
       const id = str(node.id);
       const s = id ? found.get(id) : undefined;
-      if (!s) { out.push(...this.placeTree(kids, found, depth, parent)); continue; }
+      if (!s) { pushAll(out, this.placeTree(kids, found, depth, parent)); continue; }
       found.delete(id);
       s.parentId = parent?.id ?? null;
       out.push(s);
       if (s.type === 'text' && depth < MAX_SECTION_DEPTH) s.children = this.placeTree(kids, found, depth + 1, s);
-      else { s.children = []; out.push(...this.placeTree(kids, found, depth, parent)); }
+      else { s.children = []; pushAll(out, this.placeTree(kids, found, depth, parent)); }
     }
     return out;
   }
@@ -675,7 +676,7 @@ export class SiProject {
       const it = all.get(id);
       if (it) { ordered.push(it); all.delete(id); }
     }
-    ordered.push(...all.values());
+    pushAll(ordered, all.values());
     return ordered;
   }
 
@@ -1229,7 +1230,7 @@ export class SiProject {
    */
   private async freeAnchored(compoundIds: string[], after: SiSection | null): Promise<void> {
     const freed: SiSection[] = [];
-    for (const cid of compoundIds) { freed.push(...(this.anchored.get(cid) ?? [])); this.anchored.delete(cid); }
+    for (const cid of compoundIds) { pushAll(freed, this.anchored.get(cid) ?? []); this.anchored.delete(cid); }
     if (!freed.length) return;
     let top = after;
     while (top && top.parentId) top = this.parent(top);
@@ -2015,7 +2016,7 @@ export class SiProject {
       const by = new Map(fieldsOf(c).map((e) => [e.key, e]));
       const extra = fieldsOf(c).filter((e) => !keys.includes(e.key) && e.key !== 'notes');
       const next = keys.filter((k) => by.has(k)).map((k) => by.get(k)!);
-      if (!removeOthers) next.push(...extra);
+      if (!removeOthers) pushAll(next, extra);
       if (by.has('notes') && !keys.includes('notes')) next.push(by.get('notes')!);   // (notes last, unless the defaults place it)
       c.data.fields = next;
       if (JSON.stringify(next) !== before) { await this.saveCompound(c); changed++; }

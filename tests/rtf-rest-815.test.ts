@@ -466,8 +466,9 @@ describe('ODT: what it leaves out, said', () => {
     const { writeOdt, ODT_TABLES_NOTE, ODT_HF_NOTE } = await import('../src/io/odt');
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
+    // (a table of figures: a table of contents is saved since #1378, tests/word-rtf-odt-1378.test.ts)
     // (the document's own header is saved, on the master page, batch #991; a later section's own is not)
-    const t = doc({ runs: [objectRun(1, n), { ...n, text: '\nPart two' }], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage', hf: { ...d.hf, header: ['', 'Part two', ''] } } })], objects: { 1: { kind: 'toc', levels: 3 } } });
+    const t = doc({ runs: [objectRun(1, n), { ...n, text: '\nPart two' }], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage', hf: { ...d.hf, header: ['', 'Part two', ''] } } })], objects: { 1: { kind: 'tof', name: 'Figure' } } });
     t.hf = { ...t.hf, header: ['', 'Example Lab', ''] };
     const warned: string[] = [];
     await writeOdt(t, { warn: (w) => warned.push(w) });

@@ -23,6 +23,7 @@ import { groupNumber, hasImplicitH, implicitHydrogens, valenceOfBonds } from './
 import { heldAtoms } from './hydrogens';
 import { makePin, RADICAL_IONS, shapeAxis, symbolOwner } from './pins';
 import { atomLabelGraph } from './labels';
+import { pushAll } from '../io/min-max';
 import type { Measure } from '../editor/arrange';
 import { ARROW_GAP_MAX, arrowPath, behindLabel, hybridPair, bondDirs, nearSide, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, pairWay, placedSign, symbolAt, symbolShown, unpairedOn, widePair, withoutCharge } from './mechanism';
 
@@ -65,7 +66,7 @@ function fill(s: Space, k: number, ideal: number): { at: number[]; fit: number }
 function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>): (at: Vec) => boolean {
   const a = doc.atoms.get(id)!, L = doc.style.bondLength, boxes: Rect[] = [], points: Vec[] = [];
   const near = (b: Rect) => b.x1 < a.x + 1.5 * L && b.x2 > a.x - 1.5 * L && b.y1 < a.y + 1.5 * L && b.y2 > a.y - 1.5 * L;
-  for (const o of doc.atomsNear(a, 2 * L)) if (o.id !== id && atomDrawn(doc, o.id)) boxes.push(...m.atomBoxes(o).filter(near));
+  for (const o of doc.atomsNear(a, 2 * L)) if (o.id !== id && atomDrawn(doc, o.id)) pushAll(boxes, m.atomBoxes(o).filter(near));
   for (const s of doc.shapes.values()) {
     // (the atom's own sign makes room for its pairs: charge-signs.ts)
     if (s.kind !== 'symbol' || skip.has(s.id) || s.symbol === 'Lobe') continue;
@@ -200,12 +201,15 @@ export function pairMoves(doc: Doc, m: Measure, s: Shape): boolean {
 export function pairsClearOf(doc: Doc, m: Measure, r: Arrow, loose: ReadonlySet<number>): void {
   const line = arrowPath(r, 28), close = PAIR_HALF + 0.13 * doc.style.bondLength;
   const hit = [...loose].map((id) => doc.shapes.get(id)!).filter((s) => s && !arrowFromPair(doc, s) && line.some((p) => dist(p, centre(s)) < close));
-  for (const id of new Set(hit.map((s) => pairOwner(doc, s)))) if (id !== null) {
-    const own = pairsOn(doc, id).filter(isLonePair), way = (s: Shape) => pairWay(doc, m, id, s);
-    const move = own.filter((s) => loose.has(s.id) && !arrowFromPair(doc, s)), stay = own.filter((s) => !move.includes(s));
-    const dirs = pairDirs(doc, m, id, move.length, stay.map(way), new Set(own.map((s) => s.id)));
-    for (const { pair, dir } of matched(move, dirs, way)) movePair(doc, m, id, pair, dir);
-  }
+  for (const id of new Set(hit.map((s) => pairOwner(doc, s)))) if (id !== null) rearrangePairs(doc, m, id, loose);
+}
+
+/** Puts an atom's `loose` lone pairs (pairMoves, asked before its bonds or label changed) in standard orientation again, the others staying. Inside an edit. */
+export function rearrangePairs(doc: Doc, m: Measure, id: number, loose: ReadonlySet<number>): void {
+  const own = pairsOn(doc, id).filter(isLonePair), way = (s: Shape) => pairWay(doc, m, id, s);
+  const move = own.filter((s) => loose.has(s.id) && !arrowFromPair(doc, s)), stay = own.filter((s) => !move.includes(s));
+  const dirs = pairDirs(doc, m, id, move.length, stay.map(way), new Set(own.map((s) => s.id)));
+  for (const { pair, dir } of matched(move, dirs, way)) movePair(doc, m, id, pair, dir);
 }
 
 /** Moves a drawn lone pair to point `dir` from its atom, stuck there. */
