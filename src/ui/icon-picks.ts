@@ -138,7 +138,6 @@ export const ICON_SWAPS: Record<string, { d: string; only?: string }[]> = {
   "cdgzz2": [{ d: "<path class=\"a\" d=\"M5 19L16 8\" stroke-dasharray=\"1.6 2.4\"/><path d=\"M19.5 2.5v6M18 4h3M18 6.25h3\" stroke-width=\"1.25\"/>" }], // b-partial
   "cind5w": [{ d: "<path class=\"a\" d=\"M12 3v18\" stroke-dasharray=\"1.5 2\"/><path d=\"M5 6.5h14M8 10.5h8M5 14.5h14M8 18.5h8\"/>" }], // p-align-center
   "cm1jts": [{ d: "<polygon class=\"f a\" points=\"12,3.5 14.25,8.91 20.08,9.37 15.64,13.18 17,18.88 12,15.82 7,18.88 8.36,13.18 3.92,9.37 9.75,8.91\" stroke-opacity=\".35\"/><path class=\"a\" d=\"M4 20.5h16\"/>", only: "Fade Out" }], // exit-fade
-  "cn9xgm": [{ d: "<path class=\"a\" d=\"M3 18c2.5-5 4.5-7 6-5s1 5 3 4.25 2-6 4.5-6.75\"/><path d=\"M16 7.75l3.75-3.75 2 2L18 9.75l-2.75.75z\"/>" }], // tool-sketch
   "crtayu": [{ d: "<polygon points=\"6.5,8 9.96,10 9.96,14 6.5,16 3.04,14 3.04,10\"/><path d=\"M11.75 12h2\"/><path d=\"M12.33 13.03L13.75 12L12.33 10.97\"/><text class=\"a\" x=\"18.5\" y=\"14.25\" font-size=\"6\" font-weight=\"700\" text-anchor=\"middle\">Aa</text>" }], // l-struct2name
   "cx8s5h": [{ d: "<path class=\"a\" d=\"M3 17c4-10 14-10 18 0\"/><circle class=\"p\" cx=\"12\" cy=\"9.5\" r=\"2\"/><path d=\"M18 2v5M15.5 4.5h5\"/>" }], // aw-add-bend
   "d0jiix": [{ d: "<path class=\"f a\" d=\"M12 3c3.5 4.5 6 7.75 6 11a6 6 0 0 1-12 0c0-3.25 2.5-6.5 6-11z\"/><text x=\"12\" y=\"17.9\" font-size=\"6.6\" font-weight=\"650\" text-anchor=\"middle\">D</text>" }], // nmr-solvent

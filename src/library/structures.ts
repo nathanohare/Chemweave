@@ -3,7 +3,8 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
-import { PASSWORD_NOTE, passwordKind } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind } from '../io/ooxml';
+import { ODF_PASSWORD_NOTE } from '../io/sheet-sniff';
 import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
@@ -270,6 +271,8 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
   // (one saved with a password is a compound file, not a zip: said so, not counted as one with no structures)
   if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
   if (!zip(bytes)) return [];
+  // (and an OpenDocument file saved with a password under an Office name, whatever reader its name picks: workspace.ts openBytes)
+  if (odfWithPassword(bytes)) throw new Error(ODF_PASSWORD_NOTE);
   if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
   if (ext === 'xlsx' || ext === 'xlsm') return foundInWorkbook(await read.sheet(bytes, name));
   if (SLIDE_ZIPS.includes(ext)) {

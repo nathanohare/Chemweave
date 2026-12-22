@@ -630,7 +630,10 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       // (a multicentre bond: ENDPTS=(n a1 … an) ATTACH=ALL or ANY)
       const ends = listOf(v3Field(w.slice(4), 'ENDPTS'));
       const how = v3Field(w.slice(4), 'ATTACH')?.toUpperCase();
-      if (b && ends.length >= 2 && (how === 'ALL' || how === 'ANY')) { b.endpts = ends; b.attach = how === 'ALL' ? 'all' : 'any'; }
+      if (b && ends.length >= 2 && (how === 'ALL' || how === 'ANY')) {
+        b.endpts = ends;
+        b.attach = how === 'ALL' ? 'all' : 'any';
+      }
       if (b) bonds.push(b);
     } else if (block === 'SGROUP') {
       if (w[1] === 'MUL' || w[1] === 'SRU') {
@@ -653,11 +656,34 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   let bondLines = 0, blk = '';
   for (const w of words) { if (w[0] === 'BEGIN' || w[0] === 'END') blk = w[0] === 'BEGIN' ? w[1] : ''; else if (blk === 'BOND') bondLines++; }
   if (atoms.length < (counted[0] || 0) || bondLines < (counted[1] || 0)) return null;
+  notHydrogenPoints(atoms, bonds);
   hFromValence(atoms, bonds, vals);
   const mol: FMol = { atoms, bonds, ...(name ? { name } : {}), ...(chiral ? { chiral } : {}), ...(ours && !chiral ? { absAsFlags: true } : {}) };
   // (stopped at the next record's $$$$, not an M  END: that line is the record's end, not skipped)
   const shown = !keepSup && ours && mul.length ? shownUnits(mol, sup, mul) : { mol, sup };
   return { mol: keepSup ? withSup(mol, sup) : contract(shown.mol, shown.sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
+}
+
+/**
+ * A multicentre bond's point, a "*" in the CTfile Formats, which RDKit writes (the * of a CXSMILES m:
+ * field, or a SMILES's) as the query "any atom but hydrogen", NOT [H]: read as the point it is, not a
+ * query atom. One end only, and only when the bond has no "*" already: the other end is then a query
+ * atom of the file's own, and stays one. With both ends NOT [H], the one with no other bond.
+ */
+function notHydrogenPoints(atoms: FAtom[], bonds: FBond[]): void {
+  let degree: number[] | null = null;
+  for (const b of bonds) {
+    if (!b.endpts?.length) continue;
+    const ends = [b.a, b.b].filter((k) => atoms[k] && !b.endpts!.includes(k));
+    if (ends.some((k) => atoms[k].sym === '*')) continue;
+    const not = ends.filter((k) => atoms[k].list === 'not' && atoms[k].sym.replace(/\s+/g, '') === 'NOT[H]');
+    if (!not.length) continue;
+    if (not.length > 1 && !degree) { degree = atoms.map(() => 0); for (const x of bonds) { degree[x.a]++; degree[x.b]++; } }
+    const e = atoms[not.find((k) => degree?.[k] === 1) ?? not[0]];
+    e.sym = '*';
+    delete e.label;
+    delete e.list;
+  }
 }
 
 /** A superatom S-group as read: its atoms, label, and whether the file shows it expanded. */
@@ -897,6 +923,30 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = f
 }
 
 /**
+ * A label's Kekulé structures (kekuleForms), worked out once for each label graph and attachment:
+ * the label reader gives the same graph for each copy of one label (its reading is cached), so a
+ * file with thousands of the same abbreviation works them out once, not once per copy. The graphs
+ * are never changed once read, and a graph made for one comparison (with its coordination bonds
+ * taken off) is simply not met again. All are let go once they hold MAX_FORM_BONDS bonds in all, so
+ * a session of files with many large aromatic labels doesn't keep them.
+ */
+let FORMS = new WeakMap<MiniGraph, Map<number | undefined, ReturnType<typeof kekuleForms>>>();
+let formBonds = 0;
+const MAX_FORM_BONDS = 50_000;
+function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<typeof kekuleForms> {
+  const kept = FORMS.get(g)?.get(attachment);
+  if (kept) return kept;
+  const forms = kekuleForms(g, attachment);
+  const size = forms.length * g.bonds.length;
+  if (formBonds + size > MAX_FORM_BONDS) { FORMS = new WeakMap(); formBonds = 0; }
+  formBonds += size;
+  let byAt = FORMS.get(g);
+  if (!byAt) FORMS.set(g, byAt = new Map());
+  byAt.set(attachment, forms);
+  return forms;
+}
+
+/**
  * Whether a group in a file is the label read as `g`: with an ordinary bond from each neutral
  * ligand to its metal (older files, other programs), or as the molfile writer writes it now, with
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
@@ -964,7 +1014,7 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
   const matchRadicals = ids.some((k) => mol.atoms[k]?.rad) ? getRadicals : undefined;
   // (the label's Kekulé structures, the same for both passes: worked out once, when a pass first needs them)
   let kekule: ReturnType<typeof kekuleForms> | undefined;
-  const getForms = () => kekule ??= kekuleForms(g, at === undefined ? undefined : 0);
+  const getForms = () => kekule ??= labelForms(g, at === undefined ? undefined : 0);
   // as drawn first (H2, HBF4), then with the plain hydrogens on both sides left aside; nor one whose
   // atoms carry a mass number or a radical the label doesn't say (a 13C or a radical in an "OMe"
   // group): the label's atom would drop them, so the group stays drawn out

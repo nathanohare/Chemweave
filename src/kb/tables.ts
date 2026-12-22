@@ -450,7 +450,16 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   const filled = new Set<number>();
   for (const c of cellsOf) c.forEach((v, i) => { if (v !== '') filled.add(i); });
   const keep = lines[0].map((h, i) => ({ h, i })).filter(({ h, i }) => h || filled.has(i));
-  const heads = keep.map(({ h, i }) => h || `Column ${i + 1}`);
+  // (a name by place that a heading of the file already has, "Column 1", is made unique, "Column 1 (2)",
+  // so two columns never have one name)
+  const taken = new Set(keep.filter(({ h }) => h).map(({ h }) => h.toLowerCase()));
+  const heads = keep.map(({ h, i }) => {
+    if (h) return h;
+    let name = `Column ${i + 1}`;
+    for (let k = 2; taken.has(name.toLowerCase()); k++) name = `Column ${i + 1} (${k})`; // bounded: one more name per column taken
+    taken.add(name.toLowerCase());
+    return name;
+  });
   if (heads.length < 2) return null;
   const used = new Set<string>();
   const columns: KbColumn[] = heads.map((h, i) => {

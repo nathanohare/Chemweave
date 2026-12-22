@@ -101,12 +101,14 @@ describe('files renamed as an SI project file is unpacked', () => {
 
 describe('an NMR report set by an assistant', () => {
   it('with no text does not empty the report its id names', async () => {
-    const { p } = await openProject();
-    const c = p.compounds[0], text = '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).';
+    const p = await SiProject.create(new MemoryFolder('P'), 'P');
+    const s = await p.addSection('data', 'Synthesis');
+    await p.setIdTable(s.id, ['1a']);
+    const c = await p.addCompound(s.id, undefined, 'acetanilide'), text = '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).';
     await p.setValue(c, 'nmr', [{ id: 'r-1', nucleus: '1H', label: '', text }, { id: 'r-2', nucleus: '1H', label: '', text: '' }]);
-    const ctx = { p, ids: new Map([[c.id, { id: '1a' }]]) } as unknown as LiveSiContext;
+    const ctx = { p, ids: p.idReport() } as LiveSiContext;
     let plan: Awaited<ReturnType<typeof planNmr>> | null = null;
-    try { plan = planNmr(ctx, { compound: c.id, id: 'r-1', nucleus: '1H', text: '', replace: true }); } catch { /* (refused) */ }
+    try { plan = planNmr(ctx, { compound: '1a', id: 'r-1', nucleus: '1H', text: '', replace: true }); } catch { /* (refused) */ }
     await plan?.write?.();
     expect((valuesOf(c).nmr as Json[])[0].text).toBe(text);
   });

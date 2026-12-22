@@ -48,7 +48,7 @@ import { relinkNewman } from '../design/newman';
 import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
-import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
+import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn } from '../chem/ring-views';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
@@ -76,6 +76,12 @@ export interface ReadStats {
   damaged?: boolean;
   /** ChemDraw element lists read as a label or plain atom (a drawing has no list of elements for an atom): Find Structure in Files says so too. */
   elementLists?: number;
+  /** The abbreviations whose group has stereochemistry (stereoAbbreviationNote): a paste says so too. */
+  stereoAbbreviations?: string[];
+  /** The abbreviations whose stereochemistry in an inner fragment is lost (lostStereoAbbreviationNote): a paste says so too. */
+  lostStereoAbbreviations?: string[];
+  /** The file's abbreviations kept for a group other than the person's own of that name (keptAbbreviationNote): a paste says so too. */
+  keptAbbreviations?: string[];
   parseMs: number;
   buildMs: number;
 }
@@ -176,6 +182,25 @@ function innerHasStereo(inner: Element): boolean {
 
 /** The error for a ChemDraw file nested more than `levels` deep, naming the limit. */
 const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read: it has objects nested too deeply (more than ${levels.toLocaleString('en-US')} levels).`);
+
+
+/**
+ * What pasting a copy says (opening a file: factNotes) of an abbreviation whose group has stereochemistry
+ * (a SMILES with @, / or \\): Expand Label draws it out, but only CDXML keeps it while it is a label.
+ */
+export function stereoAbbreviationNote(name: string): string {
+  return `The abbreviation “${name}” in this copy has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`;
+}
+
+/** What pasting a copy says of an abbreviation held as an inner fragment whose stereochemistry is lost. */
+export function lostStereoAbbreviationNote(name: string): string {
+  return `The abbreviation “${name}” in this copy has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`;
+}
+
+/** What pasting a copy says of an abbreviation whose group differs from the person's own of that name. */
+export function keptAbbreviationNote(name: string): string {
+  return `This copy uses “${name}” for a different group from your abbreviation “${name}”. The copy's labels keep the copy's group; “${name}” typed as a label is still yours.`;
+}
 
 /**
  * Reads a CDXML file. `fileIds` says what each element id in the file became (so things a file
@@ -669,7 +694,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
         if (innerEl && type && typeof XMLSerializer !== 'undefined') {
           const nick = n.getAttribute('GenericNickname');
-          atom.cdxInner = { label: txt, type, ...(nick ? { nick } : {}), xml: new XMLSerializer().serializeToString(innerEl), x, y };
+          atom.cdxInner = { label: txt, type, ...(nick ? { nick } : {}), xml: new XMLSerializer().serializeToString(innerEl), x, y, ...(atom.isotope ? { isotope: atom.isotope } : {}), ...(atom.radical ? { radical: atom.radical } : {}) };
         } else if (type === 'Unspecified') {
           // a label ChemDraw couldn't interpret ((3,4)-MDP) stays one while unchanged: read as a group
           // and cleaned, ChemDraw turns it round
@@ -1927,6 +1952,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const factTexts = factNotes(told);
     if (factTexts.length) { stats.told = told; pushAll(stats.notes ??= [], factTexts); }
     if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
+    if (stereoNicknames.size) stats.stereoAbbreviations = [...stereoNicknames];
+    if (lostStereoNicknames.size) stats.lostStereoAbbreviations = [...lostStereoNicknames];
+    if (keptNicknames.size) stats.keptAbbreviations = [...keptNicknames];
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
       const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);
@@ -1972,40 +2000,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // another program, its depths dropped, keeps the file's wedge, so its stereo is not lost
     // (#321 on #1148)
     if (chairWedges.size) {
-      // (each structure once, by any of its atoms)
-      const byFrag = new Map<number, { atoms: Set<number>; want: Map<number, { display: BondDisplay; a1: number }> }>();
-      const home = new Map<number, number>();
-      for (const [id, w] of chairWedges) {
-        const bd = doc.bonds.get(id);
-        if (!bd) continue;
-        let key = home.get(bd.a1);
-        if (key === undefined) {
-          const f = doc.fragmentOf(bd.a1);
-          key = bd.a1;
-          for (const x of f) home.set(x, key);
-          byFrag.set(key, { atoms: f, want: new Map() });
-        }
-        byFrag.get(key)!.want.set(id, { display: w.display, a1: w.narrowFirst ? bd.a1 : bd.a2 });
-      }
-      for (const { atoms, want } of byFrag.values()) {
-        // (a chair whose depths were dropped and that reads as its mirror image on the page gets
-        // the depths its wedges show, so the engine reads what the file shows; where that can't
-        // be done, the file's wedge is drawn; a damaged structure the reading fails on keeps
-        // every wedge)
-        let got: Map<number, { display: BondDisplay; a1: number; a2: number }>;
-        try {
-          got = drawnDepthWedges(doc, atoms);
-          if ([...want].some(([id, w]) => got.get(id)?.display !== w.display || got.get(id)?.a1 !== w.a1)) {
-            depthsFromWedges(doc, atoms, want);
-            got = drawnDepthWedges(doc, atoms);
-          }
-        } catch { got = new Map(); }
-        for (const [id, w] of want) {
-          const g = got.get(id), bd = doc.bonds.get(id)!;
-          if (g && g.display === w.display && g.a1 === w.a1) continue;
-          doc.updateBond(id, { display: w.display, ...(w.a1 === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
-        }
-      }
+      keepShapeWedges(doc, new Map([...chairWedges].flatMap(([id, w]) => { const bd = doc.bonds.get(id); return bd ? [[id, { display: w.display, a1: w.narrowFirst ? bd.a1 : bd.a2 }] as const] : []; })));
     }
     // a chair whose file carries plain wedges with none of our tags (saved by another program
     // throughout) and that reads as its mirror image on the page (turned half round): given the
