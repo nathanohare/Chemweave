@@ -262,7 +262,8 @@ describe('Outline View ▸ text typed after a citation', () => {
     o.type('First\nYield1 is high');
     o.box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
     expect(o.body()).toEqual([{ text: 'First' }]);
-    expect(o.title(1)).toEqual([{ text: 'Yield' }, { text: '1', sup: true }, { text: ' is high' }]);
+    // (still a citation of its reference)
+    expect(o.title(1)).toEqual([{ text: 'Yield' }, { text: '1', cite: 'r1', sup: true }, { text: ' is high' }]);
     // (one step of Undo)
     o.deck.undo();
     expect(o.deck.slides).toHaveLength(1);

@@ -14,7 +14,7 @@ vi.mock('../src/deck/slide-view', async (orig) => ({
   paintSlide: () => ({ x: 0, y: 0, k: 1 }),
 }));
 
-import { Doc, PPT_SINGLE, putInBox, type Atom, type Caption, type Shape, type TableData } from '../src/model';
+import { Doc, putInBox, type Atom, type Caption, type Shape, type TableData } from '../src/model';
 import * as decks from '../src/deck/deck';
 import { Deck } from '../src/deck/deck';
 import { compareDecks, slideDifferences, type SlideView } from '../src/deck/compare';
@@ -24,7 +24,7 @@ import { roughBox } from '../src/deck/split-slide';
 import { checkDrawing } from '../src/accessibility';
 import { enlargeText, useArial } from '../src/preflight-fix';
 import { layoutTable } from '../src/table';
-import { layoutText } from '../src/text/layout';
+import { layoutText, PPT_SINGLE } from '../src/text/layout';
 import { OutlineView } from '../src/ui/outline-view';
 import { SlideComments } from '../src/ui/slide-comments';
 import { SlideList } from '../src/ui/slide-list';
