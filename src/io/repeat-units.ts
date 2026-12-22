@@ -9,7 +9,7 @@ import { repeatGroups } from '../chem/polymer';
 import type { FMol, FScene } from './chem-formats';
 
 /** A repeat group as a Ketcher or Marvin file lists it: its atoms (-1 for one the file hasn't got) and its count or label. */
-export interface RepeatUnit { atoms: number[]; label: string; /** A multiple group, whose label is a count. */ multiple?: boolean }
+export interface RepeatUnit { atoms: number[]; label: string; /** A multiple group, whose label is a count. */ multiple?: boolean; /** Its brackets as drawn (FMol.repeats), for a MOL-type file, which holds them. */ brackets?: [number, number, number, number][]; round?: boolean }
 
 /** The most repeat groups of one file drawn with their brackets; the rest are said, as those that can't be drawn are. */
 export const MAX_REPEAT_UNITS = 200;
@@ -58,8 +58,9 @@ const twoOrNone = (u: RepeatUnit, crossing: number) => !u.multiple || crossing =
 export const KET_MAX_COUNT = 1000;
 const KET_LABEL = /^[a-zA-Z]$/;
 
-/** Which of a molecule's repeat groups a Ketcher (`ket`) or Marvin file can hold; one it can't is written as one unit, and said. */
-export function unitsFit(m: FMol, format: 'ket' | 'mrv'): boolean[] {
+/** Which of a molecule's repeat groups a Ketcher (`ket`), Marvin or MOL-type (`mol`: an SD or RXN file, which holds any) file can hold; one it can't is written as one unit, and said. */
+export function unitsFit(m: FMol, format: 'ket' | 'mrv' | 'mol'): boolean[] {
+  if (format === 'mol') return (m.units ?? []).map((u) => !!u.brackets?.length);
   const units = m.units ?? [], crossing = crossingBonds(m, units);
   return units.map((u, i) => unitLabel(u) !== null && twoOrNone(u, crossing[i])
     && (format !== 'ket' || (u.multiple ? Number(u.label) <= KET_MAX_COUNT : KET_LABEL.test(u.label))));
