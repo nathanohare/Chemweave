@@ -144,9 +144,8 @@ function wholeFieldLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): (
 function movedLooks<L>(runs: TextRun[], text: string, looks: L[], head?: number): L[] {
   const m = movedText(runs, text, head);
   if (!m) return looks;
-  const out = [...looks];
-  out.splice(m.to, 0, ...out.splice(m.from, m.count));
-  return out;
+  const rest = [...looks], typed = rest.splice(m.from, m.count);
+  return [...rest.slice(0, m.to), ...typed, ...rest.slice(m.to)];
 }
 
 /** Runs with these looks on their characters (the rest of each character's look as it is). */
