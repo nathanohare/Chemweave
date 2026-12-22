@@ -11,6 +11,7 @@ import { formatValue } from './numfmt';
 import type { Chart } from './chart';
 import { DEFAULT_COL_W } from './layout';
 import { cellHoldsContent } from './cell-holds';
+import { inTheWay, inTheWayText } from './placement';
 import { maxOf } from './values';
 
 /** The sheet and block a PivotTable's source names (a reference, a table's name or a defined name). */
@@ -110,7 +111,7 @@ export function reportRange(pt: PivotTable, rep: PivotReport): Range {
 
 /**
  * Why a report can't go where it would (null when it can): it would run into another
- * PivotTable, or over the cells of its own source. Cells with something in them are the
+ * PivotTable, a table, merged cells or a data table, over the cells of its own source, or onto a dashboard. Cells with something in them are the
  * caller's to ask about (see `wouldCover`).
  */
 export function placeProblem(s: Sheet, pt: PivotTable, R: Range): string | null {
@@ -121,7 +122,8 @@ export function placeProblem(s: Sheet, pt: PivotTable, R: Range): string | null 
   }
   const src = sourceRange(s.wb, pt.source, s);
   if (typeof src !== 'string' && src.sheet === s && rangesOverlap(src.range, R)) return 'The PivotTable would overlap its own source data. Choose a different location.';
-  return null;
+  const way = inTheWay(s, R, { pivot: pt.id, last: pt.last });
+  return way ? inTheWayText(way, 'The PivotTable') : null;
 }
 
 /** Do cells the report would fill (beyond its last report) have something in them? */

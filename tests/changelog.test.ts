@@ -134,6 +134,7 @@ describe('versions and notes from a real history (a throwaway git repository)', 
   const add = (name: string, line: string, subject: string) => { writeFileSync(join(dir, 'changes', name), line + '\n'); git('add', '-A'); git('commit', '-q', '-m', subject); };
   mkdirSync(join(dir, 'scripts')); mkdirSync(join(dir, 'changes'));
   copyFileSync('scripts/changelog.mjs', join(dir, 'scripts/changelog.mjs'));
+  copyFileSync('scripts/ui-text-banned.mjs', join(dir, 'scripts/ui-text-banned.mjs'));
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Start'); git('tag', 'v0.1.1');
   git('checkout', '-q', '-b', 'staging');
   add('a.md', 'Added: Canvas: the first new tool here.', 'First tool (#10)');
@@ -185,6 +186,7 @@ describe('CHANGELOG.md in a pull request into staging (a throwaway git repositor
   };
   mkdirSync(join(dir, 'scripts')); mkdirSync(join(dir, 'changes'));
   copyFileSync('scripts/changelog.mjs', join(dir, 'scripts/changelog.mjs'));
+  copyFileSync('scripts/ui-text-banned.mjs', join(dir, 'scripts/ui-text-banned.mjs'));
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Start');
   git('checkout', '-q', '-b', 'staging');
   writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 0.1.1\n'); git('checkout', '-q', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Changelog for 0.1.1');
@@ -289,6 +291,16 @@ describe('wording of an entry', () => {
     expect(wordingProblems('the duplicate check sees async calls.', 'Under the hood')).toEqual([]);
     expect(wordingProblems('Canvas: the energy arrow keeps its label.', 'Fixed')).toEqual(['call it "Energy Axis", as the app does']);
     expect(wordingProblems('Settings: the sidebar keeps its accent.', 'Changed')).toEqual(['call it "Side Panel", as the app does']);
+  });
+
+  it('finds the style guide\'s banned words, as the UI text lint does in the app (S26, S70), but not in Under the hood lines or quoted text', () => {
+    // (batch 1455: these lines are shown in Help ▸ What's New)
+    expect(wordingProblems('Document: the caret stays in the table.', 'Fixed')).toEqual(['"caret": use cursor (S70, docs/ui-style.md)']);
+    expect(wordingProblems('Spreadsheet: a cell keeps its look after Undo.', 'Fixed')).toEqual(['"its look": use style or formatting, not look (S70, docs/ui-style.md)']);
+    expect(wordingProblems('Spreadsheet: the sum is worked out again.', 'Fixed')).toEqual(['"worked out": use calculate (S26, docs/ui-style.md)']);
+    expect(wordingProblems('Canvas: Edit > Settings opens.', 'Fixed')).toEqual(['"Edit > Settings": use menu paths with ▸ (S70, docs/ui-style.md)']);
+    expect(wordingProblems('the caret check reads its look.', 'Under the hood')).toEqual([]);
+    expect(wordingProblems('Files: a heading named "the look" is kept.', 'Fixed')).toEqual([]);
   });
 
   it('leaves quoted text, ranges, dates, abbreviations, chemistry and a fix that is also faster alone', () => {

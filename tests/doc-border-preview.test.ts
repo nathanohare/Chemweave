@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { TextEditing } from '../src/text/editing';
 import { DocParagraphUI } from '../src/ui/doc-paragraph-ui';
 
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -8,11 +9,10 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.
 
 describe('Borders and Shading preview', () => {
   it('keeps the preview and labeled controls in step and applies their choices', async () => {
-    const setSelectedParas = vi.fn();
-    const ed = { currentPara: () => ({}), setSelectedParas };
+    const ed = new TextEditing({ runs: [{ text: 'Text' }], justify: 'left' }, { size: 10 }, (x, z) => x.length * z * 0.5, 10);
     const file = {};
     const ui = new DocParagraphUI({
-      file: () => file as never, ed: () => ed as never, table: () => null,
+      file: () => file as never, ed: () => ed, table: () => null,
       setTable: () => {}, flash: () => {}, focus: () => {},
     });
     const result = ui.bordersDialog();
@@ -44,7 +44,9 @@ describe('Borders and Shading preview', () => {
     expect(fill.value).toBe('#aabbcc');
     dialog.querySelector('form')!.requestSubmit();
     await result;
-    expect(setSelectedParas).toHaveBeenCalledWith({ border: { between: { style: 'single', w: 0.5, color: '#000000' } }, shade: '#aabbcc' }, 'Borders and Shading');
+    expect(ed.t.paras).toEqual([{ border: { between: { style: 'single', w: 0.5, color: '#000000' } }, shade: '#aabbcc' }]);
+    ed.undo();
+    expect(ed.t.paras).toEqual([{}]);
   });
 
   it('draws a selected edge solid without zeroing its width', () => {
