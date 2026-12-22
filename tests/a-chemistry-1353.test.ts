@@ -281,10 +281,13 @@ describe('other programs\' files (SD, RXN, Marvin, Ketcher, CML) with a numbered
     for (const w of [writeSdfFile(doc), writeCmlFile(doc)]) {
       expect((w.notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
     }
-    // (Marvin and Ketcher files have multiple groups: the unit is written with its count, so nothing is lost)
+    // (a Marvin file has multiple groups: the unit is written with its count, so nothing is lost and
+    // nothing is said; Ketcher's take a count up to 1000 only (its ket/schema.json: "maximum": 1000),
+    // so there it is one unit, and said)
     const mrv = writeMrvFile(doc), ket = writeKetFile(doc);
     expect(mrv.text).toMatch(/role="MultipleSgroup" atomRefs="a2 a3" title="5000"/);
-    expect((JSON.parse(ket.text) as { mol0: { sgroups: unknown[] } }).mol0.sgroups).toEqual([{ type: 'MUL', atoms: [1, 2], mul: 5000 }]);
-    for (const w of [mrv, ket]) expect((w.notes ?? []).join(' ')).not.toMatch(/repeat group/);
+    expect(mrv.notes ?? []).toEqual([]);
+    expect((JSON.parse(ket.text) as { mol0: { sgroups?: unknown[] } }).mol0.sgroups).toBeUndefined();
+    expect(ket.notes).toEqual([expect.stringMatching(/^1 numbered repeat group written as one unit.* a Ketcher file holds only a count up to 1000/)]);
   });
 });

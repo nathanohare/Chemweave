@@ -12,6 +12,7 @@ import { guidesText } from '../editor/guides';
 import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
+import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
@@ -1286,7 +1287,9 @@ class CdxmlWriter {
     const donations = headDonations(this.doc, a);
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
       .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
-    const g = labelGraph(label, ext);
+    // (N2 or O2 between two atoms: a bond on each of its atoms, as the molfile writer joins it)
+    const bridge = diatomicBridge(this.doc, a);
+    const g = bridge?.graph ?? labelGraph(label, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1304,7 +1307,7 @@ class CdxmlWriter {
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
     const inner = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
-    n.insertBefore(this.innerFragment(a, inner, donations), n.firstChild);
+    n.insertBefore(this.innerFragment(a, inner, donations, bridge?.second), n.firstChild);
   }
 
   /**
@@ -1400,7 +1403,7 @@ class CdxmlWriter {
   }
 
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */
-  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>): Element {
+  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>, second?: number): Element {
     const doc = this.doc;
     const donors = new Set(g.bonds.filter((b) => b.order === 9).map((b) => b.a));
     const f = this.el('fragment', { id: this.id() });
@@ -1438,7 +1441,8 @@ class CdxmlWriter {
     ext.forEach((x, i) => {
       const bond = neighbors[i] && doc.bondBetween(a.id, neighbors[i].id);
       if (bond && donations.has(bond.id)) f.appendChild(this.el('b', { id: this.id(), B: ids[0], E: x, Order: 'dative' }));
-      else f.appendChild(this.el('b', { id: this.id(), B: x, E: ids[0] }));
+      // (`second`: the bond that meets the second atom of an N2 or O2 between two atoms)
+      else f.appendChild(this.el('b', { id: this.id(), B: x, E: ids[bond && bond.id === second ? 1 : 0], ...(second !== undefined && bond ? { Order: orderAttr(bond.order) } : {}) }));
     });
     return f;
   }

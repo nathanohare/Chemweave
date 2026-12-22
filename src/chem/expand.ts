@@ -761,6 +761,8 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
+  // (nor N2 or O2, whose two atoms have a bond each, diatomicBridge, or give a metal each a pair)
+  if (!a.group && diatomicOrder(a.label)) return null;
   const smi = labelSmiles(a, deg);
   // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
   // free atoms would be placed on the head, review)

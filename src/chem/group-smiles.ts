@@ -5,6 +5,7 @@ import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type D
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { diatomicBridge } from './diatomic-bridge';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
 import { laterJoinValence } from './later-joins';
@@ -29,7 +30,10 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   // characters (ChemDraw's BeginAttach and EndAttach) joins that atom, as the molfile writer joins
   // it (F–CH2CH2–Cl has F and Cl on different carbons); otherwise the label's first atom.
   const labelAt = new Map<number, { base: number; label: string; ext: number; n: number }>();
+  // (an N2 or O2 label between two atoms: the bond that meets its second atom, diatomicBridge)
+  const bridgeEnd = new Map<number, number>();
   const endOf = (id: number, b: Bond): number => {
+    if (bridgeEnd.get(id) === b.id) return index.get(id)! + 1;
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b), otherIsMetal(doc, b, id)) : null;
@@ -48,7 +52,10 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // (a contracted label by its own group, whatever nicknames this session has)
       // (less a bond at a later atom of it, which is that atom's, as the molfile writer reads it)
       const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
-      const asRead = atomLabelGraph(a, read);
+      const inGroup = (b: Bond) => ids.has(b.a1 === id ? b.a2 : b.a1);
+      const bridge = id === start || (doc.adj.get(id) ?? []).every((bid) => inGroup(doc.bonds.get(bid)!)) ? diatomicBridge(doc, a, id === start ? inGroup : undefined) : null;
+      if (bridge) bridgeEnd.set(id, bridge.second);
+      const asRead = bridge?.graph ?? atomLabelGraph(a, read);
       if (!asRead) return null;
       const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
       const base = g.atoms.length;

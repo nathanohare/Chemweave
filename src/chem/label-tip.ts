@@ -4,6 +4,7 @@
 
 import { groupFormula } from './group-formula';
 import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
+import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
@@ -66,7 +67,10 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
   const sum = ext.length ? ext.reduce((s, o) => s + o, 0) : 1;
   const own = !!group && !nameStandsForGroup({ label: text, group });
-  const g = own ? atomLabelGraph({ label: text, group }, 0) : labelGraph(text, Math.round(sum));
+  // (N2 or O2 between two atoms, a bond on each: labelTipJoins gives one of them its second atom)
+  const pair = !own && ext.length === 2 && joins?.length === 2 && joins[0] + joins[1] === 1 && ext[0] === ext[1] ? bridgeOrder(text, ext[0]) : 0;
+  const read = labelGraph(text, Math.round(sum));
+  const g = own ? atomLabelGraph({ label: text, group }, 0) : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
@@ -125,6 +129,9 @@ export function starAtoms(smiles: string): number[] {
 export function labelTipJoins(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
+  // (N2 or O2 between two atoms: a bond on each of its atoms)
+  const bridge = diatomicBridge(doc, a);
+  if (bridge) return bonds.map((b) => (b.id === bridge.second ? 1 : 0));
   return bonds.map((b) => {
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
     if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return 0;

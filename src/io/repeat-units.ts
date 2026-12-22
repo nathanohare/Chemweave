@@ -35,12 +35,43 @@ export function clearOfUnits<T extends { atoms: number[] }>(groups: T[], units: 
   return groups.filter((g) => sets.every((s) => { const n = g.atoms.reduce((t, k) => t + (s.has(k) ? 1 : 0), 0); return n === 0 || n === g.atoms.length; }));
 }
 
+/** How many of the molecule's bonds join each group's atoms to the rest. */
+function crossingBonds(m: FMol, groups: readonly RepeatUnit[]): number[] {
+  const at = new Map<number, number[]>();
+  for (const b of m.bonds) for (const [p, q] of [[b.a, b.b], [b.b, b.a]]) { const l = at.get(p); if (l) l.push(q); else at.set(p, [q]); }
+  return groups.map((g) => {
+    const own = new Set(g.atoms);
+    let n = 0;
+    for (const k of own) for (const o of at.get(k) ?? []) if (!own.has(o)) n++;
+    return n;
+  });
+}
+
+/**
+ * The bonds that may join a multiple group to the rest: two, the units end to end, or none, a whole
+ * molecule. Any other number has no meaning Ketcher or RDKit's Marvin reader gives it (RDKit refuses
+ * the file), so none is read or written.
+ */
+const twoOrNone = (u: RepeatUnit, crossing: number) => !u.multiple || crossing === 2 || crossing === 0 || Number(u.label) === 1;
+
+/** The highest count, and the only labels, a Ketcher file's schema allows (Ketcher, ket/schema.json: MUL `mul` 1 to 1000, SRU `subscript` ^[a-zA-Z]$). */
+export const KET_MAX_COUNT = 1000;
+const KET_LABEL = /^[a-zA-Z]$/;
+
+/** Which of a molecule's repeat groups a Ketcher (`ket`) or Marvin file can hold; one it can't is written as one unit, and said. */
+export function unitsFit(m: FMol, format: 'ket' | 'mrv'): boolean[] {
+  const units = m.units ?? [], crossing = crossingBonds(m, units);
+  return units.map((u, i) => unitLabel(u) !== null && twoOrNone(u, crossing[i])
+    && (format !== 'ket' || (u.multiple ? Number(u.label) <= KET_MAX_COUNT : KET_LABEL.test(u.label))));
+}
+
 type Placed = { mol: FMol; atoms: Set<number>; label: string; /** How many groups are nested in it, and it in, at the deepest. */ under: number; over: number; within: Placed[]; brackets?: [number, number, number, number][] };
 
 /**
  * Gives each molecule of a scene read from a Ketcher or Marvin file the brackets of its repeat
  * groups (FMol.repeats, from FMol.units). A group that names an atom the file hasn't got, whose
- * count is no whole number, that partly overlaps another or repeats its atoms, or that no pair of
+ * count is no whole number, that is a multiple group joined to the rest by other than two bonds or
+ * none, that partly overlaps another or repeats its atoms, or that no pair of
  * brackets can enclose without other atoms gets none and is counted (FMol.unitsLeft), for the note.
  */
 export function placeRepeatUnits(scene: FScene): FScene {
@@ -58,10 +89,11 @@ export function placeRepeatUnits(scene: FScene): FScene {
     delete m.units;
     // (each atom's groups accepted so far, the smallest first: nested or apart, never across one another)
     const holds = new Map<number, Placed[]>();
+    const joins = new Map(crossingBonds(m, units).map((n, i) => [units[i], n]));
     for (const u of [...units].sort((p, q) => p.atoms.length - q.atoms.length)) {
       const atoms = new Set(u.atoms);
       const label = unitLabel(u);
-      if (label === null || !atoms.size || groups.length >= MAX_REPEAT_UNITS || [...atoms].some((k) => !m.atoms[k])) { left(m); continue; }
+      if (label === null || !twoOrNone(u, joins.get(u)!) || !atoms.size || groups.length >= MAX_REPEAT_UNITS || [...atoms].some((k) => !m.atoms[k])) { left(m); continue; }
       const shared = new Map<Placed, number>();
       for (const k of atoms) for (const g of holds.get(k) ?? []) shared.set(g, (shared.get(g) ?? 0) + 1);
       if ([...shared].some(([g, n]) => n !== g.atoms.size || n === atoms.size)) { left(m); continue; }

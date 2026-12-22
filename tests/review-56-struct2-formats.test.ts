@@ -4,10 +4,13 @@
 // an aryl label, a "*" atom and a Marvin alias. Every file is built here; textbook chemistry.
 //
 // Sources: n-hexane C6H14 (PubChem CID 8058); n-propane C3H8 (CID 6334); n-dodecane C12H26
-// (CID 8182); n-pentane C5H12 (CID 8003); chloroform CHCl3 (CID 6212); longer chains by the
-// alkanes' formula CnH2n+2. Ketcher's MUL (atoms, mul) and SRU (atoms, subscript, connectivity)
+// (CID 8182); n-octane C8H18 (CID 356); longer chains by the alkanes' formula CnH2n+2. Ketcher's MUL (atoms, mul) and SRU (atoms, subscript, connectivity)
 // S-groups: the KET schema in EPAM's Ketcher. Marvin's MultipleSgroup (title = the count, atomRefs
 // = one unit's atoms) and SruSgroup: ChemAxon's Marvin Documents format, as RDKit's reader has it.
+// A multiple group has two bonds to the rest or none: Ketcher throws "Unsupported cross-bonds number"
+// (ketcher-core, sgroup.ts) and RDKit "there must be zero or two bonds from the group to atoms not in
+// the group" (MarvinDefs.cpp) for any other. The KET schema (ketcher-core, ket/schema.json): MUL's mul
+// a whole number 1 to 1000, SRU's subscript ^[a-zA-Z]$ and connectivity HT, HH or EU.
 
 import { describe, it, expect } from 'vitest';
 import { chemFormatOf, queryNotes, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMrvFile, writeSdfFile } from '../src/io/chem-formats';
@@ -16,6 +19,7 @@ import { structures } from '../src/cli/ops';
 import { addChiralFlag } from '../src/chem/chiral-flag';
 import { ACS_1996 } from '../src/style';
 import { Doc } from '../src/model';
+import { bracketsAround } from '../src/objects';
 
 type P = [string, number, number];
 interface Built { atoms: P[]; bonds: [number, number][]; groups: { atoms: number[]; mul?: unknown; n?: string; sup?: string }[] }
@@ -52,11 +56,9 @@ for (const [fmt, make] of FORMATS) {
       }
     }, 60000);
 
-    it('a group on one bond, a two-atom unit and one inside another keep their counts', async () => {
-      // CH(Cl)3 drawn once: chloroform, PubChem CID 6212
-      const cl = open(fmt, make({ atoms: [['C', 0, 0], ['Cl', 1, 0]], bonds: [[0, 1]], groups: [{ atoms: [1], mul: 3 }] }));
-      expect(await formula(cl.doc)).toBe('CHCl3');
-      // CH3-[CH2-O]2-CH3: CH3-CH2-O-CH2-O-CH3 by its atoms: C4H10O2, as 1,2-dimethoxyethane (its isomer, CID 8071)
+    it('a two-atom unit and one inside another keep their counts', async () => {
+      // CH3-[CH2-O]2-CH3 is CH3-CH2-O-CH2-O-CH3, (methoxymethoxy)ethane: C4H10O2 by its atoms (an ether
+      // named substitutively, IUPAC Blue Book 2013, P-63.2.4.1)
       const o = chain(4); o[2] = ['O', o[2][1], o[2][2]];
       const ether = open(fmt, make({ atoms: o, bonds: line(4), groups: [{ atoms: [1, 2], mul: 2 }] }));
       expect(texts(ether.doc)).toEqual([['2', 2, 2]]);
@@ -81,17 +83,28 @@ for (const [fmt, make] of FORMATS) {
       }
     });
 
-    it('a count too large to draw out is never drawn out, and is kept when written back', async () => {
+    it('a multiple group on one bond, or on three, has no agreed meaning: read as one unit, and said', async () => {
+      const one = open(fmt, make({ atoms: [['C', 0, 0], ['Cl', 1, 0]], bonds: [[0, 1]], groups: [{ atoms: [1], mul: 3 }] }));
+      // isobutane's CH, its three CH3 outside: C4H10 (PubChem CID 6360), as drawn
+      const three = open(fmt, make({ atoms: [['C', 0, 0], ['C', -0.87, -0.5], ['C', 0.87, -0.5], ['C', 0, 1]], bonds: [[0, 1], [0, 2], [0, 3]], groups: [{ atoms: [0], mul: 2 }] }));
+      for (const got of [one, three]) {
+        expect(texts(got.doc)).toEqual([]);
+        expect(got.notes.join(' ')).toMatch(/1 repeat group was read as one unit.*other than two bonds/);
+      }
+      expect(await formula(three.doc)).toBe('C4H10');
+      // (a whole molecule twice, no bond crossing, keeps its count)
+      expect(texts(open(fmt, make({ atoms: chain(3), bonds: line(3), groups: [{ atoms: [0, 1, 2], mul: 2 }] })).doc)).toEqual([['2', 3, 0]]);
+    }, 60000);
+
+    it('a count too large to draw out is never drawn out, and is kept when written back to a Marvin file', async () => {
       const { doc } = open(fmt, make({ atoms: chain(3), bonds: line(3), groups: [{ atoms: [1], mul: 5000 }] }));
       expect(doc.atoms.size).toBe(3);
       expect(await formula(doc)).toBe('C5002H10006'); // CH3-[CH2]5000-CH3: an alkane, CnH2n+2 with n = 5002
-      for (const to of ['ket', 'mrv'] as const) {
-        const w = write[to](doc);
-        expect((w.notes ?? []).join(' ')).not.toMatch(/repeat group/);
-        const again = open(to, w.text);
-        expect(again.doc.atoms.size).toBe(3);
-        expect(texts(again.doc)).toEqual([['5000', 1, 2]]);
-      }
+      const w = writeMrvFile(doc);
+      expect(w.notes ?? []).toEqual([]);
+      const again = open('mrv', w.text);
+      expect(again.doc.atoms.size).toBe(3);
+      expect(texts(again.doc)).toEqual([['5000', 1, 2]]);
     }, 60000);
 
     it('says so for a count that is none, atoms the file has not got, and overlapping or doubled groups', () => {
@@ -122,7 +135,65 @@ for (const [fmt, make] of FORMATS) {
   });
 }
 
+describe('repeat groups Ketcher\'s schema has no place for', () => {
+  type Ket = { mol0: { atoms: unknown[]; sgroups?: { type: string; mul?: number; subscript?: string; connectivity?: string }[] } };
+  /** A chain of n atoms, all but its ends one repeat group labeled `label`, as a Ketcher file. */
+  const saved = (label: string, n = 3) => {
+    const { doc } = open('mrv', mrvOf({ atoms: chain(n), bonds: line(n), groups: [{ atoms: Array.from({ length: n - 2 }, (_, i) => i + 1), n: label }] }));
+    expect(texts(doc)).toEqual([[label, n - 2, 2]]);
+    const w = writeKetFile(doc);
+    return { mol: (JSON.parse(w.text) as Ket).mol0, notes: (w.notes ?? []).join(' ') };
+  };
+  it('a label of more than one letter is left out and said, one letter kept', () => {
+    for (const label of ['n+1', '1.5', '2-4', 'nm']) {
+      const { mol, notes } = saved(label);
+      expect(mol.sgroups, label).toBeUndefined();
+      expect(mol.atoms, label).toHaveLength(3);
+      expect(notes, label).toMatch(/1 repeat unit written without its brackets and label/);
+    }
+    for (const label of ['n', 'x', 'M']) {
+      expect(saved(label), label).toMatchObject({ notes: '', mol: { sgroups: [{ type: 'SRU', subscript: label, connectivity: 'HT' }] } });
+    }
+  });
+  it('a count past 1000 is left out and said, one up to it kept', () => {
+    // (five atoms 1000 times are past what is drawn out, so the count itself is written)
+    expect(saved('1000', 7)).toMatchObject({ notes: '', mol: { sgroups: [{ type: 'MUL', mul: 1000 }] } });
+    for (const label of ['1001', '5000', '12345678901234567890']) {
+      const { mol, notes } = saved(label, 7);
+      expect(mol.sgroups, label).toBeUndefined();
+      expect(notes, label).toMatch(/1 numbered repeat group written as one unit.*count up to 1000/);
+    }
+  });
+  it('a count too long to be exact is not written to a Marvin file rounded: it is said', () => {
+    const { doc } = open('mrv', mrvOf({ atoms: chain(3), bonds: line(3), groups: [{ atoms: [1], n: '12345678901234567890' }] }));
+    const w = writeMrvFile(doc);
+    expect(w.text).not.toMatch(/MultipleSgroup/);
+    expect(w.notes!.join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+  });
+});
+
+describe('groups a drawing has none of', () => {
+  it('Marvin copolymer and modification groups, and Ketcher\'s COP and MOD, are said; data and query groups are not', () => {
+    const ket = (type: string) => { const j = JSON.parse(ketOf({ atoms: chain(4), bonds: line(4), groups: [{ atoms: [1, 2], n: 'n' }] })) as { mol0: { sgroups: { type: string }[] } }; j.mol0.sgroups[0].type = type; return open('ket', JSON.stringify(j)); };
+    const mrv = (role: string) => open('mrv', mrvOf({ atoms: chain(4), bonds: line(4), groups: [] }, `<molecule id="sg1" role="${role}" atomRefs="a2 a3" title="co"/>`));
+    for (const got of [ket('COP'), ket('MOD'), mrv('CopolymerSgroup'), mrv('ModificationSgroup')]) {
+      expect(got.doc.atoms.size).toBe(4);
+      expect(got.notes).toEqual([expect.stringMatching(/^1 copolymer, modification or other bracketed group was read as its atoms alone/)]);
+    }
+    for (const got of [ket('DAT'), ket('queryComponent'), mrv('DataSgroup')]) expect(got.notes).toEqual([]);
+  });
+});
+
 describe('repeat groups beside abbreviations', () => {
+  it('Marvin: an abbreviation listed inside a multiple group is that abbreviation, not an R', async () => {
+    // CH3-[CH(Et)]2-CH3: 3,4-dimethylhexane, an alkane, CnH2n+2 with n = 8
+    const text = (role: string, title: string) => `<cml><MDocument><MChemicalStruct><molecule molID="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1.33" y2="0.77"/><atom id="a3" elementType="C" x2="2.67" y2="0"/><atom id="a4" elementType="R" sgroupRef="sg2" x2="1.33" y2="2.31"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/><bond atomRefs2="a2 a4" order="1"/></bondArray><molecule id="sg1" role="${role}" title="${title}" atomRefs="a2 a4"><molecule id="sg2" role="SuperatomSgroup" title="Et"><atomArray><atom id="a5" elementType="C" x2="1.33" y2="2.31" sgroupAttachmentPoint="1"/><atom id="a6" elementType="C" x2="2.67" y2="3.08"/></atomArray><bondArray><bond atomRefs2="a5 a6" order="1"/></bondArray></molecule></molecule></molecule></MChemicalStruct></MDocument></cml>`;
+    const got = open('mrv', text('MultipleSgroup', '2'));
+    expect(got.notes).toEqual([]);
+    expect([...got.doc.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['Et']);
+    expect(await formula(got.doc)).toBe('C8H18');
+    expect([...open('mrv', text('SruSgroup', 'n')).doc.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['Et']);
+  }, 30000);
   it('a Ketcher abbreviation holding a multiple group stays drawn out, so the count is kept', async () => {
     // propyl drawn once with its middle CH2 twice, labeled Pr on a chlorine: 1-chlorobutane, C4H9Cl (PubChem CID 8005)
     const at = chain(4); at[0] = ['Cl', at[0][1], at[0][2]];
@@ -173,6 +244,16 @@ describe('an Abs flag in formats with no chiral flag', () => {
     expect(writeChemDoodleJson(phenylethanol('Absolute')).notes!.join(' ')).toMatch(/Abs flag left out/);
     expect(writeChemDoodleJson(phenylethanol()).notes!.join(' ')).not.toMatch(/Abs/);
   });
+  it('says it beside another structure\'s enhanced stereo group too', () => {
+    const d = phenylethanol('Absolute');
+    d.edit('second', () => {
+      const c = d.addAtom(300, 100, 6, { enhStereo: { type: 'and', group: 1 } }), o = d.addAtom(300, 85.6, 8), m = d.addAtom(287.5, 107.2), p = d.addAtom(312.5, 107.2, 6, { label: 'Ph' });
+      d.addBond(c.id, o.id, 1, 'wedge'); d.addBond(c.id, m.id, 1); d.addBond(c.id, p.id, 1);
+    });
+    const said = writeChemDoodleJson(d).notes!.join(' ');
+    expect(said).toMatch(/enhanced stereo groups/);
+    expect(said).toMatch(/Abs flag left out/);
+  });
 });
 
 /** Ar-C(=O)-CH3 and the like: a label on an acetyl. */
@@ -214,8 +295,43 @@ describe('labels in ChemDoodle and Marvin files', () => {
     expect(at('mrvQueryProps="L,N,O:" mrvAlias="Ph"')).toMatchObject({ sym: 'N', list: true });
     expect(chemFormatOf('x.mrv', '')).toBe('mrv');
   });
+  it('a blank Marvin alias is no label, and one that can\'t be read as chemistry is said', () => {
+    const got = (alias: string) => open('mrv', `<cml><MDocument><MChemicalStruct><molecule molID="m1"><atomArray><atom id="a1" elementType="C" mrvAlias="${alias}" x2="0" y2="0"/><atom id="a2" elementType="O" x2="1.54" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/></bondArray></molecule></MChemicalStruct></MDocument></cml>`);
+    for (const a of ['', ' ', '   ', '&#160;']) {
+      expect([...got(a).doc.atoms.values()].map((x) => [x.z, x.label ?? null])).toEqual([[6, null], [8, null]]);
+      expect(got(a).notes).toEqual([]);
+    }
+    expect(got('see text').notes).toEqual([expect.stringMatching(/^1 atom with an alias that can't be read as chemistry is shown as that text, so it is not in the formula/)]);
+    for (const a of ['Ph', 'R1', 'Ar']) expect(got(a).notes, a).toEqual([]);
+  });
   it('other files keep one unit of a count too large, and say so', () => {
     const { doc } = open('ket', ketOf({ atoms: chain(3), bonds: line(3), groups: [{ atoms: [1], mul: 5000 }] }));
     expect(writeSdfFile(doc).notes!.join(' ')).toMatch(/1 numbered repeat group written as one unit/);
   });
+});
+
+describe('files as they were read and saved before repeat groups were kept', () => {
+  it('a drawing\'s n+1, 1.5, 2-4 or 2000 puts no group in a Ketcher file its schema refuses', () => {
+    for (const label of ['n+1', '1.5', '2-4', '2000']) {
+      const d = new Doc();
+      d.style = { ...ACS_1996 };
+      d.edit('d', () => {
+        const ids = [0, 1, 2].map((i) => d.addAtom(100 + 12.5 * i, i % 2 ? 100 : 107.2).id);
+        d.addBond(ids[0], ids[1], 1); d.addBond(ids[1], ids[2], 1);
+        const [l, r] = bracketsAround({ x1: 106, y1: 92, x2: 119, y2: 108 }, 'square');
+        d.addShape(l); d.addShape({ ...r, repeat: label });
+      });
+      expect(texts(d), label).toEqual([[label, 1, 2]]);
+      expect((JSON.parse(writeKetFile(d).text) as { mol0: { atoms: unknown[]; sgroups?: unknown[] } }).mol0, label).toMatchObject({ atoms: { length: 3 } });
+      expect(writeKetFile(d).text, label).not.toMatch(/"sgroups"/);
+    }
+  });
+  it('a multiple group on one bond is its drawn unit, and a blank Marvin alias no label', async () => {
+    for (const [fmt, make] of FORMATS) {
+      const { doc } = open(fmt, make({ atoms: [['C', 0, 0], ['Cl', 1, 0]], bonds: [[0, 1]], groups: [{ atoms: [1], mul: 3 }] }));
+      expect(await formula(doc), fmt).toBe('CH3Cl');
+    }
+    const text = '<cml><MDocument><MChemicalStruct><molecule molID="m1"><atomArray><atom id="a1" elementType="C" mrvAlias=" " x2="0" y2="0"/><atom id="a2" elementType="O" x2="1.54" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/></bondArray></molecule></MChemicalStruct></MDocument></cml>';
+    expect(await formula(open('mrv', text).doc)).toBe('CH4O'); // methanol, PubChem CID 887
+  }, 30000);
 });

@@ -177,11 +177,15 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     three.edit('n', () => { const n = [...three.atoms.values()][2]; three.updateAtom(n.id, { z: 7, charge: 1 }); });
     expect((await structures(three))[0].charge).toBe(3);
   }, 30000);
-  it('counts only the numbered groups a CML file holds: none for empty brackets', async () => {
+  it('counts only the numbered groups a Marvin or CML file holds: none for empty brackets', async () => {
     const empty = butane('5000');
     // (a second pair of brackets labeled 4 round nothing, far from the structure)
     empty.edit('e', () => { const [l, r] = bracketsAround({ x1: 500, y1: 84, x2: 525, y2: 108 }, 'square'); empty.addShape(l); empty.addShape({ ...r, repeat: '4' }); });
     expect((await writeDrawing({ name: 'Long', doc: empty }, 'cml')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
+    // (a Marvin document keeps the one round atoms, so nothing is said, and has no group for the empty brackets)
+    const mrv = await writeDrawing({ name: 'Long', doc: empty }, 'mrv');
+    expect(String(mrv.data).match(/role="MultipleSgroup"[^>]*/g)).toEqual(['role="MultipleSgroup" atomRefs="a2 a3" title="5000"/']);
+    expect(mrv.notes).toEqual([]);
   }, 30000);
   it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
     for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
