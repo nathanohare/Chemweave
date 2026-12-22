@@ -745,7 +745,7 @@ class Compiler {
     return this.host.editPicture ? await this.host.editPicture(name, bytes, e).catch(() => null) : null;
   }
 
-  /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */
+  /** The pages (numbered from 1) of the PDF drawn last that could not be drawn (or lack a picture: minus their number), and how many pages were drawn. */
   private lastPdf: { failed: number[] | 'all'; drawn: number; partial?: boolean } = { failed: [], drawn: 0 };
   /** The attached PDFs drawn by a full compile, by compound ("field\nfile"): what was found about any other is forgotten at the end. */
   private undrawnSeen = new Map<string, Set<string>>();
@@ -771,9 +771,9 @@ class Compiler {
   /** A note for the pages of a PDF that could not be drawn (each printed as a box saying so, keeping its place). */
   private failedPages(pages: PagePicture[], name: string, where: string): void {
     const bad = pages.flatMap((pg, i) => (pg.failed ? [i + 1] : []));
-    this.lastPdf = { failed: bad, drawn: pages.length };
-    if (bad.length) this.notes.push(`${where}: ${bad.length === 1 ? `page ${bad[0]}` : `pages ${bad.join(', ')}`} of ${name} could not be drawn; a box marks ${bad.length === 1 ? 'its' : 'their'} place.`);
     const part = pages.flatMap((pg, i) => (pg.incomplete ? [i + 1] : []));
+    this.lastPdf = { failed: [...bad, ...part.map((n) => -n)], drawn: pages.length };
+    if (bad.length) this.notes.push(`${where}: ${bad.length === 1 ? `page ${bad[0]}` : `pages ${bad.join(', ')}`} of ${name} could not be drawn; a box marks ${bad.length === 1 ? 'its' : 'their'} place.`);
     if (part.length) this.notes.push(`${where}: a picture on ${part.length === 1 ? `page ${part[0]}` : `pages ${part.join(', ')}`} of ${name} could not be read and is missing from the document; save the PDF again from where it was made.`);
   }
 

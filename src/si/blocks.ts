@@ -112,7 +112,7 @@ function insertAt(runs: Run[], index: number, t: string): Run[] {
 export const NMR_HEADING = /^\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?(?:\s*,\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?)*\s*\})?[\s\-‐‑–−]*NMR/;
 
 /** Where the bracket that starts at `at` (after spaces) closes, with brackets inside it, as in "(500 MHz, (CD3)2SO)"; -1 when none starts there or it never closes. */
-function headerEnd(t: string, at: number): number {
+export function headerEnd(t: string, at: number): number {
   let i = at;
   while (i < t.length && !t[i].trim()) i++;
   if (t[i] !== '(') return -1;

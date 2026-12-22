@@ -15,6 +15,7 @@ import { autoValues } from '../src/si/procedures';
 import { chargeRuns, plain } from '../src/si/format';
 import { adductDisplay, molFacts, parseAdduct } from '../src/si/chem';
 import { checkAgainstSi, linkTypedIds, useSiValue, type SiData, type SiView } from '../src/si/manuscript';
+import { undrawnPagesMessage } from '../src/si/checks';
 import * as Custom from '../src/si/custom-text';
 import { planNmr, planField, type LiveSiContext } from '../src/si/live-si';
 import { pictureContentBox } from '../src/render/pdf-page';
@@ -62,6 +63,9 @@ describe('a PDF page drawn without one of its pictures', () => {
     const page = { src: 'data:image/png;base64,AAAA', w: 100, h: 100 };
     const { notes } = await compileSi(p, { ...host, pdfPages: async () => [page, { ...page, incomplete: true }] });
     expect(notes.join('\n')).toContain('a picture on page 2 of scan.pdf could not be read and is missing from the document');
+    // (and is a warning of the project, as a page that could not be drawn is)
+    expect(p.undrawnPages.get(s.id)?.get('file\nscan.pdf')).toEqual([-2]);
+    expect(undrawnPagesMessage('scan.pdf', [1, -2])).toMatch(/^Page 1 of scan\.pdf could not be drawn, .* A picture on page 2 of scan\.pdf could not be read, so it is missing from the compiled SI\. Check the PDF/);
   });
 });
 
@@ -96,26 +100,46 @@ describe('Check Against SI', () => {
     const t = table([['NMR yield (%)', 'Isolated yield (%)']], ['95', '85']);
     const found = yields(t);
     expect(found).toMatchObject([{ manuscript: '85', si: '82' }]);
+    // (a header naming two yields has the isolated one first)
+    for (const head of ['Yield (%) [NMR yield in parentheses]', 'Yield (%) (NMR yield in parentheses)', 'Yield (NMR yield) (%)b', 'Isolated yield (NMR yield)']) {
+      expect(yields(table([[head]], ['70 (95)'])), head).toHaveLength(1);
+      expect(yields(table([[head]], ['82 (95)'])), head).toEqual([]);
+    }
     const o = Object.values(useSiValue(t, found[0])!.objects).find((x) => x.kind === 'table') as Extract<DocText['objects'][number], { kind: 'table' }>;
     expect(o.table.rows[1].slice(2).map((x) => rt.plainText(x.runs))).toEqual(['95', '82']);
   });
   it('makes no note of an NMR yield in a sentence', () => {
     expect(yields(para('Heating gave ', ['2a'], ' in 95% NMR yield.'))).toEqual([]);
     expect(yields(para('Heating gave ', ['2a'], ' in 95% yield.'))).toMatchObject([{ level: 'note', manuscript: '95%' }]);
+    expect(yields(para('Heating gave ', ['2a'], ' in 95% NMR yield (82% isolated).'))).toEqual([]);
+    expect(yields(para('Heating gave ', ['2a'], ' in 95% NMR yield (85% isolated).'))).toMatchObject([{ manuscript: '85%' }]);
+    const quant = yields(para('Heating gave ', ['2a'], ' in quant. yield.'));
+    expect(quant[0].message).toBe('2a: yield quant. in the text, 82% in the SI.');
   });
 });
 
 describe('bold numbers after a plural', () => {
   const ids = (t: DocText): string[] => checkAgainstSi(t, view({ '9z': {} })).filter((f) => f.what === 'compound').map((f) => f.id);
-  it('"Figures 1 and 2" and "Tables 1, 2, and 3" are no compounds, and a compound after the list is one', () => {
-    for (const w of ['Figures', 'Tables', 'Schemes', 'Figs.', 'Eqs.', 'Charts', 'Pages']) expect(ids(para([`${w} 1 and 2`], ' show it.')), w).toEqual([]);
-    expect(ids(para(['Tables 1, 2, and 3'], ' show it.'))).toEqual([]);
+  it('"Figures 1 and 2" and "Tables 1–3" are no compounds', () => {
+    for (const w of ['Figures', 'Tables', 'Schemes', 'Figs.', 'Eqs.', 'Charts', 'Pages', 'Entries']) for (const list of ['1 and 2', '1–3', '1 to 3', '1–3 and 5']) expect(ids(para([`${w} ${list}`], ' show it.')), `${w} ${list}`).toEqual([]);
     expect(ids(para('Figures ', ['4'], '–', ['6'], ' show it.'))).toEqual([]);
-    expect(ids(para('As in Schemes ', ['1'], ' and ', ['2'], ', ', ['3a'], ' formed.'))).toEqual(['3a']);
-    expect(ids(para('In Table ', ['1'], ', ', ['3a'], ' is listed.'))).toEqual(['3a']);
     // (Make Compound Numbers leaves them as they are too)
     const t = para(['Figures 1 and 2'], ' show it.');
     expect(linkTypedIds(t, view({ '1': {}, '2': {} })).changed).toEqual([]);
+  });
+});
+
+describe('a compound after a list of figures, tables or entries', () => {
+  const ids = (t: DocText): string[] => checkAgainstSi(t, view({ '9z': {} })).filter((f) => f.what === 'compound').map((f) => f.id);
+  it('is still a compound', () => {
+    const cases: [string[], string[]][] = [
+      [['Table 2, entries 1–3, ', '3a', ' was obtained'], ['3a']], [['After steps 1–3, ', '4a', ' formed'], ['4a']],
+      [['(Table 1, entries 5–8, ', '2e', '–', '2h', ')'], ['2e', '2h']], [['In Schemes 1, 2, ', '3a', ' formed'], ['3a']],
+      [['See pages 3, ', '6', ' and ', '7', ' here'], ['6', '7']], [['After two steps ', '4a', ' was isolated'], ['4a']],
+      [['Over three steps ', '4a', ' and ', '3a', ' formed'], ['4a', '3a']], [['As shown in Figures 1, ', '2a', ' formed'], ['2a']],
+      [['Going from Schemes 1 to ', '4a', ' gave'], ['4a']], [['In Table 1, ', '3a', ' is listed'], ['3a']],
+    ];
+    for (const [pieces, want] of cases) expect(ids(para(...pieces.map((x, i): string | [string] => (i % 2 ? [x] : x)))), pieces.join('')).toEqual(want);
   });
 });
 
@@ -131,6 +155,10 @@ describe('the content box of a spectrum', () => {
     const pictures = Array.from({ length: 100 }, (_, i) => `data:image/png;base64,${String(i).padStart(4, '0')}AAAA`);
     for (let round = 0; round < 3; round++) for (const src of pictures) await pictureContentBox(src);
     expect(read).toBe(100);
+    // (two photos alike but for one character are two)
+    const photo = (x: string): string => `data:image/jpeg;base64,${'A'.repeat(9001)}${x}${'A'.repeat(9001)}`;
+    for (const x of ['B', 'C', 'B', 'C']) await pictureContentBox(photo(x));
+    expect(read).toBe(102);
   });
 });
 
@@ -172,6 +200,10 @@ describe('the adduct of a radical ion', () => {
     const { label: _b, ...after } = parseAdduct('[M]+•');
     expect(before).toEqual(after);
     expect(parseAdduct('[M+H]+').radical).toBe(false);
+    expect(parseAdduct('[M]•2+')).toMatchObject({ charge: 2, radical: true });
+    expect(adductDisplay('[M]•2+')).toBe('[M]•²⁺');
+    expect(adductDisplay('[M] •+')).toBe('[M]•⁺');
+    expect(chargeRuns('[M] •+')[1]).toMatchObject({ text: '•+', valign: 'super' });
     expect(adductDisplay('[M]•+')).toBe('[M]•⁺');
     expect(chargeRuns('[M]•+')).toEqual([{ text: '[M]' }, { text: '•+', valign: 'super' }].map((r) => expect.objectContaining(r)));
   });

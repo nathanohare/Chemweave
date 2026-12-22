@@ -974,7 +974,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   }
   const nmr = mc.values('yield_nmr');
   if (nmr.length && !yields.length) {
-    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${nmr[0][0]}%); it is not compared with the SI's isolated yield.`, NOTE, `${nmr[0][0]}% (NMR)`, siY ? `${siY}%` : '—', nmr[0][1]);
+    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${pct(nmr[0][0])}); it is not compared with the SI's isolated yield.`, NOTE, `${pct(nmr[0][0])} (NMR)`, siY ? pct(siY) : '—', nmr[0][1]);
   }
 
   // --- ee / er

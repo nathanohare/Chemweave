@@ -10,38 +10,84 @@ import type { PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 /** Where the files are: beside the page, in the web version and the desktop app alike. */
 const folder = (): string => new URL(`pdfjs-${version}/`, document.baseURI).href;
 
-/**
- * Fetches one of the files for PDF.js's worker. PDF.js's own way reads the answer with
- * Response.bytes(), which older WebKit hasn't got.
- */
-class PdfFiles {
-  async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
-    // (its stand-in fonts aren't carried: the computer's own are used)
-    if (kind === 'standardFontDataUrl') throw new Error('No stand-in fonts are carried.');
-    const r = await fetch(folder() + filename);
-    if (!r.ok) throw new Error(`${filename} could not be loaded.`);
-    return new Uint8Array(await r.arrayBuffer());
-  }
-}
+/** What PDF.js is asked for besides the file: the options its getDocument takes. */
+type Options = Omit<Extract<Parameters<typeof import('pdfjs-dist/legacy/build/pdf.mjs').getDocument>[0], { data?: unknown }>, 'data'>;
 
-/** PDF.js with its worker set, and a PDF being opened (`task.promise`; call `task.destroy()` when done with it). */
-export async function pdfTask(bytes: Uint8Array) {
+/**
+ * PDF.js with its worker set, and a PDF being opened (`task.promise`; call `task.destroy()` when
+ * done with it). `leftOut` says whether a page just drawn lacks a picture, and `files.missed`
+ * whether one of the files could not be loaded, so that trying again may help.
+ */
+export async function pdfTask(bytes: Uint8Array, more: Options = {}) {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
   }
-  const task = pdfjs.getDocument({
+  const files = { missed: false };
+  /** Fetches a file for the worker. PDF.js's own way reads the answer with Response.bytes(), which older WebKit hasn't got. */
+  class PdfFiles {
+    async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
+      // (its stand-in fonts aren't carried: the computer's own are used)
+      if (kind === 'standardFontDataUrl') throw new Error('No stand-in fonts are carried.');
+      try {
+        const r = await fetch(folder() + filename);
+        if (!r.ok) throw new Error(`${filename} could not be loaded.`);
+        return new Uint8Array(await r.arrayBuffer());
+      } catch (e) {
+        files.missed = true;
+        throw e;
+      }
+    }
+  }
+  const open = (options: Options) => pdfjs.getDocument({
     data: bytes.slice(),
-    BinaryDataFactory: PdfFiles,
+    // (outside a window, as in a test, there is nowhere to fetch the files from)
     // (the worker imports a decoder's JavaScript form from here itself, where its WebAssembly can't run)
-    wasmUrl: folder(),
-    cMapUrl: folder(),
+    ...(typeof document === 'undefined' ? {} : { BinaryDataFactory: PdfFiles, wasmUrl: folder(), cMapUrl: folder() }),
+    ...options,
   });
-  return { pdfjs, task };
+  const task = open(more);
+  let strict: ReturnType<typeof open> | null = null;
+  const destroy = task.destroy.bind(task);
+  task.destroy = async () => { await Promise.all([strict?.destroy(), destroy()]); };
+
+  /**
+   * Whether a page just drawn left a picture out: PDF.js draws a page without a picture it can't
+   * decode, and only logs it. A one-color stencil (as many JBIG2 scans are) it drops from the
+   * page's list without a trace, so a PDF that can have one is read a second time, stopping at errors:
+   * the list then ends where the stencil was.
+   */
+  async function leftOut(page: PDFPageProxy): Promise<boolean> {
+    if (await picturesLost(page)) return true;
+    if (!mayLoseStencil(bytes)) return false;
+    strict ??= open({ ...more, stopAtErrors: true });
+    const all = await page.getOperatorList();
+    try {
+      const again = await (await strict.promise).getPage(page.pageNumber);
+      const upTo = await again.getOperatorList();
+      again.cleanup();
+      return upTo.fnArray.length < all.fnArray.length;
+    } catch {
+      return true;
+    }
+  }
+  return { pdfjs, task, files, leftOut };
 }
 
-/** Whether a page just drawn left a picture out: PDF.js draws a page without a picture it can't decode, and only logs it. */
-export async function picturesLeftOut(page: PDFPageProxy): Promise<boolean> {
+/** Whether a PDF has stencils and a picture packed in a way that needs a decoder. (A picture's own entries are never packed.) */
+function mayLoseStencil(b: Uint8Array): boolean {
+  return holds(b, '/ImageMask') && ['/JBIG2Decode', '/JPXDecode', '/CCITTFaxDecode'].some((f) => holds(b, f));
+}
+function holds(b: Uint8Array, word: string): boolean {
+  for (let i = b.indexOf(0x2f); i >= 0; i = b.indexOf(0x2f, i + 1)) {
+    let k = 1;
+    while (k < word.length && b[i + k] === word.charCodeAt(k)) k++;
+    if (k === word.length) return true;
+  }
+  return false;
+}
+
+async function picturesLost(page: PDFPageProxy): Promise<boolean> {
   const lost = (objs: unknown): Set<string> => {
     const out = new Set<string>();
     // (each picture by its id: null for one that could not be decoded)

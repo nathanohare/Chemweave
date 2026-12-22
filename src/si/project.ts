@@ -216,7 +216,8 @@ export class SiProject {
   top: SiSection[] = [];
 
   /**
-   * Note which pages of a PDF could not be drawn (`failed`, numbered from 1;
+   * Note which pages of a PDF could not be drawn (`failed`, numbered from 1, minus the
+   * number for a page drawn without a picture on it that could not be read;
    * 'all' when the PDF could not be read at all) when its first `drawn` pages were drawn. A
    * `partial` drawing (the Live Preview, which draws only the first page) leaves what an earlier,
    * fuller drawing found about the pages after those; a full one says it all.
@@ -227,7 +228,7 @@ export class SiProject {
     const mine = this.undrawnPages.get(compoundId);
     const was = mine?.get(key);
     // (an empty list: the whole file can't be drawn)
-    const now = failed === 'all' ? [] : [...new Set([...failed, ...(partial && was ? was.filter((n) => n > drawn) : [])])].sort((a, b) => a - b);
+    const now = failed === 'all' ? [] : [...new Set([...failed, ...(partial && was ? was.filter((n) => Math.abs(n) > drawn) : [])])].sort((a, b) => Math.abs(a) - Math.abs(b));
     const keep = failed === 'all' || now.length > 0;
     if (keep ? was !== undefined && now.join() === was.join() : was === undefined) return;
     if (keep) {
@@ -279,7 +280,7 @@ export class SiProject {
    * attachments, HRMS reports, a picture of its structure) under its id, and the PDFs placed as
    * figures, table pictures or an Attachment section's file under the section's id (or 'general'
    * for General Information), with the field 'figure', 'table' or 'file'. Id → "field\nfile" → the
-   * page numbers (none: the file can't be read at all). Worked out again each time, never saved.
+   * page numbers (minus the number: drawn, but without a picture on it; none: the file can't be read at all). Worked out again each time, never saved.
    */
   readonly undrawnPages = new Map<string, Map<string, number[]>>();
   /** Told when undrawnPages changes, with the compound's or section's id (the SI page checks it again). */

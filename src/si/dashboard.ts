@@ -12,7 +12,7 @@
 // differ from the standard ones).
 
 import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlagKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
-import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
+import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, percentText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
 
 export type CellState = 'filled' | 'empty' | 'missing' | 'not_used';
@@ -298,7 +298,7 @@ export function fieldSummary(p: SiProject, c: SiCompound, def: FieldDef, f: Dash
       before = false;
       if (!t || (part.default && t === part.default && !need.includes(part.key))) continue;
       before = true;
-      pieces.push(t + (part.suffix === '%' || part.suffix === '°C' ? part.suffix : part.suffix ? ` ${part.suffix}` : ''));
+      pieces.push(part.suffix === '%' ? percentText(t) : t + (part.suffix === '°C' ? part.suffix : part.suffix ? ` ${part.suffix}` : ''));
     }
     return pieces.join(' · ').replace(/\s+/g, ' ');
   }

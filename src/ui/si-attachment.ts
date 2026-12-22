@@ -16,6 +16,8 @@ import { addInfo } from './info-tip';
  * URLs of one dropped are revoked.
  */
 const drawnPdfs = new Map<string, (string | undefined)[]>();
+/** Which of them (from 0) lack a picture that could not be decoded. */
+const lacking = new WeakMap<(string | undefined)[], Set<number>>();
 function drawnPages(key: string, count: number): (string | undefined)[] {
   let got = drawnPdfs.get(key);
   if (got) { drawnPdfs.delete(key); drawnPdfs.set(key, got); return got; }
@@ -205,11 +207,18 @@ export class SiAttachmentPage {
       img.dataset.page = String(i);
       // (the size of the first page until it is drawn)
       img.style.aspectRatio = `${first.w} / ${first.h}`;
-      if (drawn[i]) { img.src = drawn[i]!; img.style.aspectRatio = ''; }
       paper.append(img);
       stage.append(paper);
       imgs.push(img);
     }
+    // (a page not drawn, or drawn without a picture on it, says so under it, once)
+    const note = (i: number, text: string): void => { const at = imgs[i].parentElement!; if (!at.querySelector('.si-note')) at.append(el('p', 'muted si-note', text)); };
+    const show = (i: number): void => {
+      imgs[i].src = drawn[i]!;
+      imgs[i].style.aspectRatio = '';
+      if (lacking.get(drawn)?.has(i)) note(i, `A picture on page ${i + 1} could not be read and is missing.`);
+    };
+    drawn.forEach((url, i) => { if (url && imgs[i]) show(i); });
     // one page drawn at a time, those scrolled near first
     const queue: number[] = [];
     let busy = false;
@@ -218,12 +227,13 @@ export class SiAttachmentPage {
       busy = true;
       while (queue.length && !this.disposed && this.reader === reader) {
         const i = queue.shift()!;
-        if (drawn[i]) { imgs[i].src = drawn[i]!; imgs[i].style.aspectRatio = ''; continue; }
+        if (drawn[i]) { show(i); continue; }
         const blob = await reader.picture(i + 1);
+        if (!blob && !this.disposed) note(i, `Page ${i + 1} could not be drawn.`);
+        if (blob && reader.incomplete?.has(i + 1)) lacking.set(drawn, new Set(lacking.get(drawn)).add(i));
         if (!blob || this.disposed || drawnPdfs.get(key) !== drawn) continue;
         drawn[i] = URL.createObjectURL(blob);
-        imgs[i].src = drawn[i]!;
-        imgs[i].style.aspectRatio = '';
+        show(i);
       }
       busy = false;
     };

@@ -12,7 +12,7 @@ import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from 
 import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
 import { fromDataUrl, imageSize } from '../render/images';
-import { pdfTask, picturesLeftOut } from '../render/pdfjs';
+import { pdfTask } from '../render/pdfjs';
 import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import { fxPng, hasFx, hidesPart } from '../render/picture-fx';
 import { flipsFreely, type Shape } from '../model';
@@ -316,7 +316,7 @@ export function pageRender(w: number, h: number): { scale: number; gap: number }
  * the pages with a picture that could not be decoded, so nothing on it was looked at.
  */
 export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Promise<[number, number] | null>, progress: (msg: string) => void): Promise<{ found: FoundPicture[]; pages: PagePreview[]; leftOut: number[] } | null> {
-  const { pdfjs, task } = await pdfTask(bytes);
+  const { pdfjs, task, leftOut: lacks } = await pdfTask(bytes);
   try {
     const pdf = await task.promise;
     const range = pdf.numPages > 1 ? await pick(pdf.numPages) : [1, 1] as [number, number];
@@ -337,7 +337,7 @@ export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Pr
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvas, canvasContext: ctx, viewport: view }).promise;
-      if (await picturesLeftOut(page)) leftOut.push(n);
+      if (await lacks(page)) leftOut.push(n);
       const text = await page.getTextContent();
       const prose: Box[] = [], labels: Box[] = [];
       for (const it of text.items) {

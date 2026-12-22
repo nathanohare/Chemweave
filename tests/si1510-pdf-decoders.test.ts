@@ -10,7 +10,10 @@ import path from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { pdfDrawings } from '../src/ui/import-structures';
-import { openPdf, pdfFirstPage, pdfPages, pdfText } from '../src/render/pdf-page';
+import { openPdf, pdfFirstPage, pdfPages, pdfPagesKept, pdfText } from '../src/render/pdf-page';
+import { readPdf } from '../src/si/ms-read';
+import { readSiPdf } from '../src/si/si-import-read';
+import { PdfPages } from '../src/si/si-import-pdf';
 
 const PKG = path.resolve('node_modules/pdfjs-dist');
 pdfjs.GlobalWorkerOptions.workerSrc = path.join(PKG, 'legacy/build/pdf.worker.mjs');
@@ -109,7 +112,8 @@ describe('scanned PDF pages', () => {
 
   it('marks a page whose picture cannot be decoded as not drawn, on every page that shows it', async () => {
     const bytes = scan(DAMAGED, 4);
-    expect(await pdfPages(bytes) === null).toBe(true);
+    // (marked, not null: the file opened, and its pages keep their places and numbers)
+    expect((await pdfPages(bytes))!.map((p) => [p.failed, p.of])).toEqual(Array(4).fill([true, 4]));
     expect(await pdfFirstPage(bytes)).toBeNull();
     const reader = await openPdf(bytes);
     expect(await reader!.picture(1)).toBeNull();
@@ -119,6 +123,33 @@ describe('scanned PDF pages', () => {
   it('keeps a page that has more on it than the picture that is missing, and says so', async () => {
     const pages = await pdfPages(scan(DAMAGED, 3, '0 0 200 100 re f'));
     expect(pages!.map((p) => [!!p.failed, !!p.incomplete])).toEqual([[false, true], [false, true], [false, true]]);
+    // (shown alone too: an embedded PDF's first page, and an attachment's page)
+    expect((await pdfFirstPage(scan(DAMAGED, 1, '0 0 200 100 re f')))!.incomplete).toBe(true);
+    const reader = (await openPdf(scan(DAMAGED, 2, '0 0 200 100 re f')))!;
+    expect(await reader.picture(2)).not.toBeNull();
+    expect([...reader.incomplete!]).toEqual([2]);
+    reader.close();
+  });
+
+  it('notices a one-color stencil that cannot be decoded, and no other fault', async () => {
+    const stencil = (o: typeof JPX) => ({ ...o, dict: o.dict.replace('/ColorSpace /DeviceGray /BitsPerComponent 8', '/ImageMask true /BitsPerComponent 1').replace('/ColorSpace /DeviceGray', '/ImageMask true') });
+    const marks = async (b: Uint8Array) => (await pdfPages(b))!.map((p) => [!!p.failed, !!p.incomplete]);
+    expect(await marks(scan(stencil(DAMAGED), 2))).toEqual([[true, false], [true, false]]);
+    expect(await marks(scan(stencil(DAMAGED), 1, '0 0 200 100 re f'))).toEqual([[false, true]]);
+    // (one that can be, with text over it in a font that is not in the file or not even named, as an OCR layer)
+    const layer = 'BT /F1 12 Tf 3 Tr 20 20 Td (scan) Tj ET /Fx 9 Tf';
+    expect(await marks(scan(stencil(FAX), 2, layer))).toEqual([[false, false], [false, false]]);
+  });
+
+  it('is drawn once for the Live Preview when its picture cannot be decoded', async () => {
+    const opened = async (bytes: Uint8Array): Promise<boolean> => {
+      const one = pdfPagesKept(bytes);
+      await one;
+      await new Promise((ok) => setTimeout(ok, 0));
+      return pdfPagesKept(bytes) === one;
+    };
+    expect(await opened(scan(DAMAGED))).toBe(true);
+    expect(await opened(scan(DAMAGED, 1, '0 0 200 100 re f'))).toBe(true);
   });
 
   it('Import Structures from PDF names the pages with a picture it could not read', async () => {
@@ -140,5 +171,11 @@ describe('a PDF in Japanese without its font inside', () => {
     ]);
     // (the two hiragana letters of Shift JIS 82A0 and 82A2)
     expect(await pdfText(bytes)).toBe('あい');
+    // (Manuscript Check, Import SI and its pictures read PDFs their own way)
+    expect((await readPdf('Example.pdf', bytes)).tokens.join('')).toBe('あい');
+    expect(JSON.stringify((await readSiPdf('Example.pdf', bytes)).paras)).toContain('あい');
+    const pages = (await PdfPages.open(bytes))!;
+    expect((await pages.spans(1)).map((x) => x.text).join('')).toBe('あい');
+    pages.close();
   });
 });

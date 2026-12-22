@@ -93,9 +93,12 @@ const ID_TOKEN = notAfter(/(\d{1,3})([a-z]{0,2}[′'″]{0,2})(?![\p{L}\p{N}′'
 /** The letters typed after a compound number field (2 + "a"). */
 const LETTERS = /^[a-z]{1,2}[′'″]{0,2}(?![\p{L}\p{N}])/u;
 /** Words a bold number after them is a label or an entry, not a compound. */
-const NOT_COMPOUND = /\b(?:tables?|figures?|figs?\.|figs|schemes?|charts?|equations?|eqs?\.|eqs|entry|entries|steps?|refs?\.?|pages?|sections?)\s*$/i;
-/** The same for the later numbers of a list after one of those words in the plural: "Figures 1 and 2", "Tables 1, 2, and 3" (not "Schemes 1 and 2, 3a": the list ends with its "and"). */
-const NOT_COMPOUND_LIST = /\b(?:tables|figures|figs\.?|schemes|charts|equations|eqs\.?|entries|steps|refs\.?|pages|sections)\s?(?:\d{1,3}[a-z]{0,2}\s?[,–—-]\s?){0,12}\d{1,3}[a-z]{0,2}\s?(?:[,–—-]|,?\s?(?:and|or|to|&))\s?$/i;
+const NOT_COMPOUND = /\b(?:tables?|figures?|figs?\.|figs|schemes?|charts?|equations?|eqs?\.|eqs|entry|entries|step|refs?\.?|pages?|sections?)\s*$/i;
+/**
+ * The same for a plain number joined to the first by "and", "or", "to", "&" or a dash: "Figures 1 and 2",
+ * "Tables 1–3". After a comma or with a letter it can be a compound: "Table 2, entries 1–3, 3a", "In Schemes 1, 2, 3a".
+ */
+const NOT_COMPOUND_NEXT = /\b(?:tables|figures|figs\.?|schemes|charts|equations|eqs\.?|entries|refs\.?|pages|sections)\s?\d{1,3}(?:\s?[–—-]\s?\d{1,3})?\s?(?:[–—-]|(?:and|or|to|&)\s)\s?$/i;
 
 const normId = (s: string): string => s.replace(/\s+/g, '').replace(/['″]/g, (m) => (m === '″' ? '′′' : '′')).toLowerCase();
 
@@ -168,7 +171,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: numb
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
-      if (NOT_COMPOUND.test(before) || NOT_COMPOUND_LIST.test(before)) continue;
+      if (NOT_COMPOUND.test(before) || (!m[2] && NOT_COMPOUND_NEXT.test(before))) continue;
       const after = full.slice(b, b + 12);
       // a decimal, or part of one: 2.1, 1,5, 0.25
       if (/\d[.,]$/.test(before) || /^[.,]\d/.test(after)) continue;
@@ -448,9 +451,10 @@ const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.
 
 /**
  * A column of NMR, GC or HPLC yields, not of the isolated yield the SI gives: read as Manuscript
- * Check reads a header (ms-parse.ts). One that names both, "Isolated yield (NMR yield)", isn't.
+ * Check reads a header (ms-parse.ts). One that names two, "Isolated yield (NMR yield)" or
+ * "Yield (%) (NMR yield)", isn't.
  */
-const notIsolated = (header: string): boolean => headerField(header) === 'yield_nmr' && !/\bisol/i.test(header);
+const notIsolated = (header: string): boolean => headerField(header) === 'yield_nmr' && !/\bisol|yield[^]*yield/i.test(header);
 
 /** A table's label ("Table 1"), from the caption paragraph just before or after it. */
 function tableName(lines: readonly string[], para: number, n: number): string {
@@ -573,7 +577,7 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
         const si = view.data.get(m.key)!;
         if (said.has(m.key) || !si.yield || agreeYield(value, si.yield)) continue;
         said.add(m.key);
-        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: `${value}%`, si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${value}% in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
       }
     }
   });
@@ -600,7 +604,10 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     // "2a in 94% yield", "2c, 92%", "2b (91%)"
     const near = /^\s*(?:\)?\s*(?:,|\(|in|was\s+obtained\s+in|was\s+isolated\s+in))\s*(?:(\d+(?:\.\d+)?)\s*%(?!\s*(?:ee|de|er|dr|conv))|(quant\.?))/i.exec(after);
     // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
-    if (near && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
+    // (of "in 95% NMR yield (85% isolated)" the second is)
+    if (!near) return;
+    if (!nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
+    else { const own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(after); if (own) out.push({ m, value: own[1] }); }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
     const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);
