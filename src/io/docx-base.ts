@@ -233,6 +233,12 @@ export const CHUNK_TEXT = '[Embedded content not shown]';
 export function chunkKey(o: DocObject | undefined): string | null {
   return o?.kind === 'field' && o.code === 'word' && o.instr?.startsWith(` ${CHUNK_FIELD} `) ? o.instr.slice(CHUNK_FIELD.length + 2).trim() : null;
 }
+/** What saving a Word file says of the line for such a part copied from another document, which this one doesn't have. */
+export const CHUNK_GONE_NOTE = `"${CHUNK_TEXT}" was copied from another document without the content it stands for, so only its words were saved.`;
+/** What saving in a format that can't hold such a part says. */
+export const CHUNK_LOST_NOTE = 'Content embedded in this document that is not shown here was left out of the file: save as .docx to keep it.';
+/** Turned text in a table cell, read. */
+export const TURNED_CELLS_NOTE = 'Vertical text in table cells is shown across the cell here. It stays vertical in the file when saved.';
 /** The relationship to a part embedded in the text (ECMA-376 Part 1, 11.3.1 Alternative Format Import Part). */
 export const CHUNK_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk';
 /** Bookmarks round a bibliography's paragraphs (hidden in Word: they start with _). */

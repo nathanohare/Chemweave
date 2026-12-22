@@ -17,7 +17,9 @@ export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'> & Partial<Do
 
 const ELEMENTS = new Set('html head body title meta style p div span br hr h1 h2 h3 h4 h5 h6 a b i u s em strong strike big tt del ins mark sub sup small font center abbr cite q kbd samp var code pre label ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th img svg picture figure figcaption blockquote address section article aside main nav header footer details summary form'.split(' '));
 /** The elements whose start tag alone, with nothing in it, says a web page. */
-const BARE = new Set('html body p div br hr li td tr'.split(' '));
+const BARE = new Set('html body div br hr li td tr'.split(' '));
+/** A paragraph's start tag needs no end tag, but <P> can be a value or a placeholder in plain text: it says a web page where it begins the text or a line, or is there twice. */
+const PARA = /^[ \t]{0,99}<p>/im;
 /**
  * What only a web page has: a DOCTYPE or a comment, an end tag, a tag that needs none, or a tag with an attribute given
  * a value. Plain text can have other things in angle brackets (a placeholder such as <name>, an address, a comparison,
@@ -29,7 +31,7 @@ function hasHtml(text: string): boolean {
     const name = m[2].toLowerCase();
     if (m[1] ? ELEMENTS.has(name) && !m[3] : (m[3] ? ELEMENTS : BARE).has(name)) return true;
   }
-  return false;
+  return PARA.test(text) || (text.match(/<p>/gi)?.length ?? 0) > 1;
 }
 
 /** The most tags an embedded web page is read with (some 5 MB of markup). */

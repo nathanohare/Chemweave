@@ -87,7 +87,7 @@ import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
 import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
-import { MAX_NOTE_MARK } from './doc-build';
+import { MAX_NOTE_MARK, symbolSign } from './doc-build';
 import { chunkCopy, chunkPieces, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
@@ -3341,7 +3341,7 @@ class DocxReader {
    */
   private hasResultText(f: Field, simple?: Element): boolean {
     const shown = (r: Element) => !this.vanished(r);
-    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r, 't').some((t) => t.textContent?.trim()));
+    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r).some((t) => t.localName === 'sym' || (t.localName === 't' && t.textContent?.trim())));
     const sep = f.sep, own = sep?.parentElement;
     if (!sep || !own) return false;
     for (let el: Element | null = own; el; el = el.nextElementSibling) {
@@ -3349,7 +3349,7 @@ class DocxReader {
       for (let i = el === own ? ks.indexOf(sep) + 1 : 0; i < ks.length; i++) {
         if (ks[i].localName === 'fldChar' && this.a(ks[i], 'fldCharType') === 'end') return false;
         // (hidden text isn't what the field shows: it isn't kept as its result)
-        if (ks[i].localName === 't' && ks[i].textContent?.trim() && shown(el)) return true;
+        if (((ks[i].localName === 't' && ks[i].textContent?.trim()) || ks[i].localName === 'sym') && shown(el)) return true;
       }
     }
     return false;
@@ -3474,8 +3474,9 @@ class DocxReader {
       return;
     }
     // an index or a table of authorities: ours again, its lines (Word's last update) left out, as they are worked out here
-    const index = parseIndex(ins), toa = index ? null : parseToa(ins);
-    if ((index || toa) && !ctx.cell) {
+    // (one of only some entries or part of the text, INDEX \\f, \\b or \\p and TOA \\b, would list others here: the lines it showed, as rtf.ts keeps them)
+    const index = parseIndex(ins), toa = index ? null : parseToa(ins), some = (index ? /\\[bfp]\b/i : /\\b\b/i).test(ins);
+    if ((index || toa) && !some && !ctx.cell) {
       const id = this.emitObject(ctx, index ? { kind: 'index', ...index } : { kind: 'toa', ...toa! }, f.props);
       if (id !== null) { f.swallow = true; f.toc = true; }
       return;
@@ -3587,6 +3588,17 @@ class DocxReader {
     }
     if (/^ADDIN\s+(EN\.CITE|ZOTERO|CSL|Mendeley|RW)/i.test(ins) && !/^ADDIN\s+EN\.CITE\.DATA/i.test(ins)) this.warn('citations');
     if (!ins || /^ADDIN\b/i.test(ins)) return;
+    // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
+    const signed = !f.inner && !this.hasResultText(f, simple) && this.plainResult(f, simple) ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
+    if (signed) {
+      const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
+      const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
+      const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
+      f.swallow = true;
+      if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
+      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text }, look);
+      return;
+    }
     // any other field (a note's number, a heading's text, a calculation): kept as Word had it,
     // showing its last result, when that result is plain text; else its text is kept
     if (!ctx.cell && !f.inner && this.plainResult(f, simple)) {
