@@ -585,16 +585,18 @@ export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpe
 /**
  * What the shares of a negative disorder part's atoms (SHELXL's PART -n, disordered about a special position) are
  * multiplied by for one whole orientation: each site's share times its images in the molecule, the parts added up,
- * made up to 1. 1 where they already come to that, or, beside atoms outside the part, where they are no even share.
+ * made up to 1. 1 where they already come to that, beside atoms outside the part where they are no even share, or
+ * where an atom has no label to tell its images by.
  */
 function oneOrientation<A extends { label?: string; part?: string }>(atoms: readonly A[], weight: (a: A) => number, joined: boolean): number {
   const sites = new Map<string, Map<string, number>>();
-  atoms.forEach((a, i) => {
-    if (!(Number(a.part) < 0)) return;
-    const part = sites.get(a.part!) ?? new Map<string, number>(), k = a.label ?? `#${i}`;
+  for (const a of atoms) {
+    if (!(Number(a.part) < 0)) continue;
+    if (!a.label) return 1;
+    const part = sites.get(a.part!) ?? new Map<string, number>();
     sites.set(a.part!, part);
-    part.set(k, (part.get(k) ?? 0) + weight(a));
-  });
+    part.set(a.label, (part.get(a.label) ?? 0) + weight(a));
+  }
   let total = 0;
   for (const part of sites.values()) { let most = 0; for (const w of part.values()) most = Math.max(most, w); total += most; }
   if (!(total > 0) || total >= 0.98) return 1;
