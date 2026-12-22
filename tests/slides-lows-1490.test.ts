@@ -259,6 +259,7 @@ describe('Outline View ▸ text typed after a citation', () => {
   });
   it('is not raised on the new slide Shift+Tab makes of a line, where the number is', () => {
     const o = outline([{ text: 'First\n' }, ...cited]);
+    o.deck.tickRef(0, { id: 'r1', type: 'journal', title: 'Example', authors: [] } as never, true, true);
     o.type('First\nYield1 is high');
     o.box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
     expect(o.body()).toEqual([{ text: 'First' }]);
