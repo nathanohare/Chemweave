@@ -16,4 +16,4 @@ Fixed: Canvas: acac and OAc drawn out as their anions count on a metal as the li
 Fixed: Analysis panel: a counterion drawn inside a polymer's brackets is counted in the repeat unit.
 Fixed: Canvas: erasing the bond of a new variable attachment, or choosing Delete on it, keeps the atom it was drawn from.
 Fixed: Structure from Picture: a wedge is no longer checked against a reading that lost an atom; it is marked to be checked by hand.
-Fixed: Settings: the help lines in the Drawing Style window are behind an "i", as in the other windows.
+Fixed: Canvas: the help lines in the Drawing Style window are behind an "i", as in the other windows.
