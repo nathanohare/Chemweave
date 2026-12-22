@@ -45,6 +45,16 @@ describe('searching the guide (coordinators #1518)', () => {
     expect(read.mock.calls.length).toBe(0);
     read.mockRestore();
   });
+  it('keeps nothing worked out by a search made while the pages were loading', async () => {
+    const g = new GuideWindow(() => {});
+    const inside = g as unknown as { texts: Map<string, string>; titles: Map<string, string>; sections: Map<string, unknown>; find(q: string): void };
+    const set = inside.titles.set.bind(inside.titles);
+    let searched = 0;
+    inside.titles.set = (page, title) => { const r = set(page, title); if (page !== 'README.md') { inside.find('bond'); searched = Math.max(searched, inside.sections.size); } return r; };
+    await g.open();
+    expect(searched).toBeGreaterThan(0);
+    expect(inside.sections.size).toBe(0);
+  });
 });
 
 describe('guide navigation', () => {

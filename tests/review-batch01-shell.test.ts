@@ -103,7 +103,7 @@ describe('F024: Drawing Style changes the default for new files only when its bo
   });
   it('the window is told whether the style was the default as it opened, and the answer goes by that', () => {
     const b = body('drawingStyleCommand', 'const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);');
-    expect(b).toContain('MODE_STYLE_DEFAULTS[mode], got, isDefault);');
+    expect(b).toContain('MODE_STYLE_DEFAULTS[mode], got, isDefault, openStyles);');
   });
 });
 

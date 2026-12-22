@@ -142,7 +142,8 @@ export function cleanStyle(raw: unknown): DocStyle | null {
   const out: DocStyle = { ...ACS_1996, name: r.name.trim() };
   for (const k of NUMBERS) {
     const v = r[k];
-    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null;
+    // (0 where the window allows it: a margin width of 0)
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (v === 0 && (k === 'chainAngle' || STYLE_LIMITS[k][0] > 0))) return null;
     out[k] = v;
   }
   if (typeof r.labelFont === 'string' && r.labelFont.trim()) out.labelFont = r.labelFont.trim();
@@ -335,17 +336,21 @@ export function isNewTabStyle(st: DocStyle, name: string | undefined, own: DocSt
  * The style new tabs are to start in, kept so its name finds these very numbers. An edited style is
  * still under the name of the one it was made from, which finds the unedited one: it is kept as one
  * of your own under a name of its own ("ACS Document 1996 (custom)"), and what had the name stays.
+ * Such a copy edited again is changed in place, unless `inUse` says that something else goes by its name.
  */
-export function keepForNewTabs(st: DocStyle, own: DocStyle[]): { style: DocStyle; own: DocStyle[] } {
+export function keepForNewTabs(st: DocStyle, own: DocStyle[], inUse: (name: string) => boolean): { style: DocStyle; own: DocStyle[] } {
   const known = styleNamed(st.name, own);
   if (!known) return { style: st, own: [...own, { ...st }] };
   if (sameInBoxes(known, st)) return { style: st, own };
   const base = st.name.replace(/ \(custom(?: \d+)?\)$/, '');
+  // (a copy made here has the name of a style there is; "Mine (custom)" with no Mine is a name someone typed)
+  const isCopy = base !== st.name && !!styleNamed(base, own) && own.some((s) => s.name === st.name);
   const names = (n: number) => `${base} (custom${n > 1 ? ` ${n}` : ''})`;
   for (let n = 1; ; n++) { // bounded: each turn finds another kept style, so it ends one past the last of them
     const had = styleNamed(names(n), own);
     // (the same edit chosen before: the one kept then)
     if (had && sameInBoxes(had, st)) return { style: { ...st, name: had.name }, own };
+    if (!had && isCopy && !inUse(st.name)) return { style: st, own: own.map((s) => (s.name === st.name ? { ...st } : s)) };
     if (!had) { const style = { ...st, name: names(n) }; return { style, own: [...own, { ...style }] }; }
   }
 }
@@ -353,12 +358,13 @@ export function keepForNewTabs(st: DocStyle, own: DocStyle[]): { style: DocStyle
 /**
  * What Apply in Drawing Style leaves as the styles and defaults, and the style the tab takes (an
  * edited one made the default has a name of its own). `usual` is the mode's style when none is
- * chosen, and `was` whether the tab's style was the default when the window opened.
+ * chosen, `was` whether the tab's style was the default when the window opened, and `openStyles` the
+ * names of the styles the other open tabs are in.
  */
-export function chooseStyle(now: StyleDefaults, mode: StyleMode, usual: string | undefined, got: { style: DocStyle; forNew: boolean }, was: boolean): StyleDefaults & { style: DocStyle } {
+export function chooseStyle(now: StyleDefaults, mode: StyleMode, usual: string | undefined, got: { style: DocStyle; forNew: boolean }, was: boolean, openStyles: string[] = []): StyleDefaults & { style: DocStyle } {
   const modeStyles = { ...now.modeStyles };
   if (got.forNew) {
-    const kept = keepForNewTabs(got.style, now.own);
+    const kept = keepForNewTabs(got.style, now.own, (name) => openStyles.includes(name) || STYLE_MODES.some((m) => m !== mode && modeStyles[m] === name));
     modeStyles[mode] = kept.style.name;
     return { ...kept, modeStyles };
   }

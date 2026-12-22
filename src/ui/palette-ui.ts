@@ -5,7 +5,7 @@
 import { addInfo } from './info-tip';
 import { showDialog } from './dialog-host';
 import { popTop } from './popup-host';
-import { PRESET_PALETTES, cleanColour, freshName, withColour, type Palette, PALETTES_MAX, PALETTE_MAX } from '../palettes';
+import { PRESET_PALETTES, cleanColour, freshName, withColour, withColours, type Palette, PALETTES_MAX, PALETTE_MAX } from '../palettes';
 import { STANDARD_COLOURS } from '../colours';
 
 let palettes: Palette[] = [];
@@ -191,9 +191,9 @@ export function editPalettes(): void {
 }
 
 /** Reusable inline palette editor (used both in the standalone Color Palettes dialog and in Settings ▸ Appearance and Colors). */
-export function renderPaletteEditor(container: HTMLElement, onChanged?: () => void): void {
-  const redraw = () => renderPaletteEditor(container, onChanged);
-  const change = (next: Palette[]) => { setPalettes(next); onChanged?.(); redraw(); };
+export function renderPaletteEditor(container: HTMLElement, onChanged?: () => void, leftOut = 0): void {
+  // (`left`: how many colors a full palette had no room for, said until the next change)
+  const change = (next: Palette[], left = 0) => { setPalettes(next); onChanged?.(); renderPaletteEditor(container, onChanged, left); };
   container.replaceChildren();
   const wrap = document.createElement('div');
   wrap.className = 'palette-editor';
@@ -305,12 +305,11 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
       e.preventDefault();
       // several codes at once, separated by spaces or commas
       const cur = palettes[i] ?? p;
-      let q = cur;
-      for (const part of hex.value.split(/[\s,;]+/)) if (cleanColour(part)) q = withColour(q, part);
+      const [q, left] = withColours(cur, hex.value.split(/[\s,;]+/));
       if (q === cur) { hex.select(); return; }
       const next = palettes.slice();
       next[i] = q;
-      change(next);
+      change(next, left);
     });
     sw.append(add, hex);
     row.append(head, sw);
@@ -340,13 +339,18 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
   fromDrawing.title = 'Create a palette from every color used in the active drawing';
   fromDrawing.disabled = full;
   fromDrawing.addEventListener('click', () => {
-    const used = drawingColours().map(cleanColour).filter((c): c is string => !!c);
-    let p: Palette = { name: freshName(palettes, 'Drawing colors'), colors: [] };
-    for (const c of used) p = withColour(p, c);
+    const [p, left] = withColours({ name: freshName(palettes, 'Drawing colors'), colors: [] }, drawingColours());
     if (!p.colors.length) { fromDrawing.textContent = 'The drawing has no colors yet'; return; }
-    change([...palettes, p]);
+    change([...palettes, p], left);
   });
   bar.append(newRow, fromDrawing, preset);
+  if (leftOut) {
+    const said = document.createElement('span');
+    said.className = 'muted palette-left';
+    said.setAttribute('role', 'status');
+    said.textContent = `${leftOut === 1 ? '1 color was' : `${leftOut} colors were`} left out: a palette holds up to ${PALETTE_MAX}.`;
+    bar.append(said);
+  }
   wrap.append(list, bar);
   container.append(wrap);
 }

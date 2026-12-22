@@ -188,6 +188,12 @@ export function mailLink(to: string, subject: string, fields: (string | null)[])
   return parts.length ? `${to}?${parts.join('&')}` : to;
 }
 
+/** Email addresses as typed, with commas between them, for a mailto: link; null when one of them isn't an address. */
+export function mailList(typed: string): string | null {
+  const list = typed.trim().replace(/^mailto:/i, '').split(',').map((a) => a.trim()).filter(Boolean);
+  return list.length && list.every((a) => /^[^\s@,;:<>()[\]"\\?#]+@[^\s@,;:<>()[\]"\\?#&]+$/.test(a)) ? list.join(',') : null;
+}
+
 const KINDS: { id: LinkKind; label: string }[] = [
   { id: 'web', label: 'Web Page or DOI' },
   { id: 'place', label: 'Place in This File' },
@@ -313,10 +319,10 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     mailIn.placeholder = 'name@university.edu';
     const subj = document.createElement('input');
     // the fields the link has besides the address and subject (cc, body…): kept when OK is pressed
-    let mailRest: (string | null)[] = [];
+    let mailRest: (string | null)[] = [], mailHad = '';
     if (startKind === 'mail') {
       const m = mailFields(start);
-      mailIn.value = m.address;
+      mailIn.value = mailHad = m.address;
       subj.value = m.subject;
       mailRest = m.fields;
     }
@@ -371,8 +377,10 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
         case 'place': return !list.value ? null : q.placeTyped ? q.placeTyped.make(list.value, typed.value) : list.value;
         case 'file': return normalizeLink(pathIn.value, 'file');
         case 'mail': {
-          const to = normalizeLink(mailIn.value, 'mail');
-          return to ? mailLink(to, subj.value, mailRest) : to;
+          // (addresses a link already had are kept as they are, however they are written)
+          const list = mailIn.value.trim() === mailHad.trim() ? mailIn.value : mailList(mailIn.value);
+          const to = list && normalizeLink(list, 'mail');
+          return to ? mailLink(to, subj.value, mailRest) : null;
         }
         default: return null;
       }
@@ -381,7 +389,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
       e.preventDefault();
       const link = target();
       if (!link) {
-        note.textContent = kind === 'place' ? 'Choose a place for the link to go to.' : kind === 'file' ? 'Type or browse to the file the link opens.' : kind === 'mail' ? 'Type the email address.' : 'Type the address or DOI the link goes to.';
+        note.textContent = kind === 'place' ? 'Choose a place for the link to go to.' : kind === 'file' ? 'Type or browse to the file the link opens.' : kind === 'mail' ? 'Type a full email address, such as name@university.edu, with commas between several.' : 'Type the address or DOI the link goes to.';
         note.hidden = false;
         return;
       }

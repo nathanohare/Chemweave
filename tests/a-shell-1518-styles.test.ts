@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { STYLE_PRESETS, chooseStyle, isNewTabStyle, parseModeStyles, parseOwnStyles, sameLook, styleNamed, type StyleDefaults } from '../src/drawing-styles';
 import { editDrawingStyle } from '../src/ui/style-dialog';
+import { schemePrefs } from '../src/chem/scheme-layout';
 import type { DocStyle } from '../src/style';
 
 (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };
@@ -52,14 +53,43 @@ describe('Drawing Style: the style new canvases start in', () => {
     expect(after.own.find((s) => s.name === 'Group')).toEqual(mine);
     expect(after.modeStyles.slides).toBe('Group');
   });
-  it('keeps one copy of the same edit, and a further edit under a further name', () => {
+  it('keeps one copy of the same edit, and changes that copy when it is edited again', () => {
     const one = choose(none, { ...ACS, bondLength: 20 });
     const again = choose(one, { ...ACS, bondLength: 20 });
     expect(again.own).toHaveLength(1);
     expect(again.modeStyles).toEqual(one.modeStyles);
     const more = choose(again, { ...again.style, bondLength: 22 });
-    expect(more.own.map((s) => s.name)).toEqual(['ACS Document 1996 (custom)', 'ACS Document 1996 (custom 2)']);
+    expect(more.own.map((s) => s.name)).toEqual(['ACS Document 1996 (custom)']);
     expect(newCanvas(more)?.bondLength).toBe(22);
+  });
+  it('leaves a copy that another kind of tab starts in, or another open tab is in, and one the person named', () => {
+    const one = choose(none, { ...ACS, bondLength: 20 });
+    const edit = { ...one.style, bondLength: 22 };
+    const names = ['ACS Document 1996 (custom)', 'ACS Document 1996 (custom 2)'];
+    const slides = choose({ ...one, modeStyles: { ...one.modeStyles, slides: one.style.name } }, edit);
+    expect(slides.own.map((s) => [s.name, s.bondLength])).toEqual([[names[0], 20], [names[1], 22]]);
+    const open = chooseStyle(one, 'drawing', undefined, { style: edit, forNew: true }, false, [one.style.name]);
+    expect(open.own.map((s) => s.name)).toEqual(names);
+    const mine = { ...ACS, name: 'Thesis (custom)' };
+    expect(choose({ own: [mine], modeStyles: {} }, { ...mine, bondLength: 22 }).own[0]).toEqual(mine);
+  });
+  it('is kept with a margin width of 0, which the window takes', async () => {
+    const w = open({ ...ACS });
+    w.type('Margin width', '0');
+    const got = (await w.apply())!;
+    expect(newCanvas(choose({ own: got.own, modeStyles: {} }, got.style))?.marginWidth).toBe(0);
+    expect(parseOwnStyles([{ ...ACS, lineWidth: 0 }, { ...ACS, chainAngle: 0 }])).toEqual([]);
+  });
+  it('makes no copy of a saved style with a setting of its own that is the same as Settings', async () => {
+    const saved: DocStyle = { ...ACS, name: 'Group', scheme: { textAlign: schemePrefs.textAlign, fit: schemePrefs.fit } };
+    const got = (await open({ ...saved }, [saved]).apply())!;
+    const after = choose({ own: got.own, modeStyles: {} }, got.style);
+    expect(after.own).toEqual([saved]);
+    expect(after.style).toEqual(saved);
+    // (one box changed is an edit)
+    const w = open({ ...saved }, [saved]);
+    w.type('Line width', '1');
+    expect((await w.apply())!.style).toMatchObject({ name: 'Group', lineWidth: 1 });
   });
   it('makes no copy of a preset or saved style chosen as it is, its numbers rounded by the boxes or not', async () => {
     const saved = { ...ACS, name: 'From a file', bondLength: 14.17323, labelSize: 9.96 };

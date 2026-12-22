@@ -32,7 +32,16 @@ export class ShapeMenu {
     const body = document.createElement('div');
     this.pop.append(body);
     document.body.append(this.pop);
-    this.lib = new DesignLibrary(body, (id) => { this.hide(); this.pick(id); });
+    this.lib = new DesignLibrary(body, (id) => { this.hide(); this.pick(id); }, () => this.keepInside());
+  }
+
+  /** What the menu was opened under, once it has its place. */
+  private under: DOMRect | null = null;
+
+  /** Place the menu again when it has grown past the bottom of the window (the icons load after it opens). */
+  private keepInside(): void {
+    if (!this.under || this.pop.hidden) return;
+    if (parseFloat(this.pop.style.top) + this.pop.offsetHeight > innerHeight - 8) this.pop.style.top = `${popTop(this.under, this.pop.offsetHeight)}px`;
   }
 
   get shown(): boolean { return !this.pop.hidden; }
@@ -49,6 +58,7 @@ export class ShapeMenu {
     this.anchor = button instanceof HTMLButtonElement ? button : null;
     this.back = document.activeElement;
     // shown first: the library draws its pictures only once it can be seen
+    this.under = null;
     this.pop.hidden = false;
     this.lib.showTab(tab);
     const p = this.pop.querySelector('.dl-head p');
@@ -57,6 +67,7 @@ export class ShapeMenu {
     const w = this.pop.offsetWidth;
     this.pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - w - 4))}px`;
     this.pop.style.top = `${popTop(r, this.pop.offsetHeight)}px`;
+    this.under = r;
     this.lib.focusSearch();
     // after this click has finished
     setTimeout(() => { addEventListener('pointerdown', this.close, true); addEventListener('keydown', this.close, true); });

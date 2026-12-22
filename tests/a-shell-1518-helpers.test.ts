@@ -29,4 +29,21 @@ describe('afterPress: a window drawn again only once a press has had its click',
     await tick();
     expect(did).toEqual(['now', 'click', 'drawn']);
   });
+  it('does not wait for a press that ended while the app’s window was left', async () => {
+    const did: string[] = [];
+    const box = document.createElement('input');
+    document.body.append(box);
+    box.focus();
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    // (the box pressed away from loses the keys: the press goes on)
+    box.blur();
+    afterPress(() => did.push('waited'));
+    await tick();
+    expect(did).toEqual([]);
+    window.dispatchEvent(new Event('blur'));
+    await tick();
+    expect(did).toEqual(['waited']);
+    afterPress(() => did.push('at once'));
+    expect(did).toEqual(['waited', 'at once']);
+  });
 });

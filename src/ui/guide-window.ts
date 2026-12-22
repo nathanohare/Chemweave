@@ -241,6 +241,8 @@ export class GuideWindow {
       this.titles.set(page, /^#\s+(.+)$/m.exec(text)?.[1].trim() ?? page);
     }));
     this.titles.set('README.md', 'Contents');
+    // (a search made while the pages were loading kept their sections under the titles of then)
+    this.sections.clear();
     const pages = [...ORDER.filter((p) => this.texts.has(p)), ...[...this.texts.keys()].filter((p) => !ORDER.includes(p))];
     this.list.replaceChildren(...pages.map((p) => {
       const b = document.createElement('button');
