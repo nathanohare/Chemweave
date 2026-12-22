@@ -3501,15 +3501,25 @@ export class DocumentMode {
     this.setOutline(toggleFold(this.outline(), p));
   }
 
+  /**
+   * Paragraph styles and levels are for the document's own text. In a table cell, text box, note or
+   * header it says so and gives true: the paragraph the text's caret was left in is not the one meant.
+   */
+  private styleInBox(): boolean {
+    if (!this.file?.box) return false;
+    this.host.flash('Styles are for the text of the document: click it first (not inside a table cell, text box or note)');
+    return true;
+  }
+
   /** The Outlining tab's Level: the paragraphs picked become headings of a level, or body text (0). */
   private setOutlineLevel(L: number): void {
     const f = this.file;
     if (!f) return;
-    const [a, b] = this.ed.selectedParas();
+    if (this.styleInBox()) { this.focus(); this.updateOutlineRibbon(); return; }
+    const [a, b] = f.ed.selectedParas();
     const id = L ? `Heading${L}` : 'Normal';
     // (a heading with a line break in it whole, as Outline shows it)
-    const from = f.box ? a : firstLineOf(f.t, a), to = f.box ? b : lastLineOf(f.t, b);
-    this.ed.update(setParaStyle(withHeadings(f.t), from, to, id), 'Outline Level');
+    f.ed.update(setParaStyle(withHeadings(f.t), firstLineOf(f.t, a), lastLineOf(f.t, b), id), 'Outline Level');
   }
 
   private outlineCommand(cmd: string): void {
@@ -5033,6 +5043,7 @@ export class DocumentMode {
     if (why) { this.host.flash(why, 7000); this.focus(); return true; }
     // (a citation picked in a note, text box or cell is the one Insert Citation and Zotero edit, though they leave it)
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
+    if (/^(style-(id:|normal$|title$|h\d$|caption$)|outline-(promote|demote|heading1|body|up|down)$)/.test(cmd) && this.styleInBox()) { this.focus(); return true; }
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd)) && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox();
     if (BLOCK_COMMANDS.test(cmd)) {
