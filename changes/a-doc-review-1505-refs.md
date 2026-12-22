@@ -13,3 +13,4 @@ Fixed: Document: Mark Citation with Mark All also marks the citation you selecte
 Fixed: Document: an index with right-aligned page numbers shows the bold and italic page numbers set in Mark Entry, and See in italics.
 Fixed: Document: floor, ceiling and other named brackets after \left and \right show in equations and are saved in Word files. A name that isn't known is shown as typed.
 Fixed: Copy and paste: text copied in the Original view of Track Changes is copied with its original formatting, as shown.
+Fixed: References: exponents, charges and isotope numbers in titles stay apart from the number before them (10⁶, SO4²⁻, ¹³C) in references from Zotero, PubMed, a DOI, BibTeX or RIS.

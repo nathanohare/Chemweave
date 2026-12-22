@@ -5,7 +5,7 @@
 import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
 import type { CellStyle, Workbook } from '../sheet/workbook';
-import { formatValue, generalFitting } from '../sheet/numfmt';
+import { formatValue, generalFitting, turnedNumber } from '../sheet/numfmt';
 import { cellMarks } from '../sheet/print-marks';
 import { documentMeasure } from '../text/font-measure';
 import type { Measure } from '../text/layout';
@@ -138,11 +138,15 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
     if (!got) wrapped.set(key, got = wrapCell(text, w, widthIn(st)));
     return got;
   };
-  // (a row with no height of its own is as tall as its wrapped text)
+  // (a row with no height of its own is as tall as its wrapped or turned text)
   const fitted = (r: number) => {
     let h = ROW_PX;
     for (let c = 0; c < cols; c++) {
       const st = s.shownStyleAt(r, c);
+      if (st?.rotate && !s.mergeAt(r, c)) {
+        const text = s.shownText(r, c), a = (st.rotate * Math.PI) / 180, line = lineOf(st);
+        if (text) h = Math.max(h, (st.rotate === 255 ? [...text].length * line : Math.abs(widthIn(st)(text) * Math.sin(a)) + Math.abs(line * Math.cos(a))) + 6);
+      }
       if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && typeof s.value(r, c) === 'string') h = Math.max(h, linesIn(s.shownText(r, c), st, xs[c + 1] - xs[c] - 2 * padOf(st, st.align ?? 'left')).length * lineOf(st) + 4);
     }
     return Math.min(h, MAX_ROW_PX);
@@ -213,6 +217,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         // turned text stays in its cell: at an angle, or stacked a letter to a line (255)
         clipTo(left, right);
         text = text.replace(/\s*\n/g, ' ');
+        if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, { w: cw, h: ch, line: lineH }, widthOf);
         const stacked = st.rotate === 255;
         const rows1 = stacked ? [...text] : [text];
         const a = stacked ? 0 : (st.rotate * Math.PI) / 180;

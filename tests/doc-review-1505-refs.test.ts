@@ -216,7 +216,9 @@ describe('references added by DOI and from BibTeX', () => {
     const title = (t: string) => one(`title = {${t}}`).title;
     expect(title('Oxidation of $\\alpha$-Pinene')).toBe('Oxidation of α-Pinene');
     expect(title('{\\textalpha}-Pinene and \\beta-pinene')).toBe('α-Pinene and β-pinene');
-    expect(title('$^{13}$C and $^1$H {NMR} of H$_2$O at 25 $^{\\circ}$C')).toBe('13C and 1H NMR of H2O at 25 °C');
+    expect(title('$^{13}$C and $^1$H {NMR} of H$_2$O at 25 $^{\\circ}$C')).toBe('¹³C and ¹H NMR of H2O at 25 °C');
+    // (an exponent or a charge doesn't run into the number before it)
+    expect(title('$10^{6}$ CFU/mL, $10^{-3}$ M SO$_4^{2-}$ and Fe\\textsuperscript{3+}, $x^{2a}$, 4$^{th}$')).toBe('10⁶ CFU/mL, 10⁻³ M SO4²⁻ and Fe³⁺, x^2a, 4th');
     expect(title('$\\Delta G^{\\ddagger}$ in 50\\% ethanol')).toBe('ΔG‡ in 50% ethanol');
     expect(title('Costs in \\$ \\& \\#s of a\\_b, \\{x\\}')).toBe('Costs in $ & #s of a_b, {x}');
     expect(title('A $5 flask')).toBe('A $5 flask');
