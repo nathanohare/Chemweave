@@ -2,7 +2,7 @@
 // decision, a step back, and putting the whole project back to an earlier version.
 
 import { dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, goesWith, gridOf, idOf, isEmptyList, isWhole, names, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { differences, filesOfForm, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { parseAnchor } from '../flag-threads';
 import { SNAPSHOTS_DIR } from '../snapshot';
 import { HOLDERS, hashText, inTrash, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
@@ -410,7 +410,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   for (const v of made) {
     if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
     const since: string[] = [];
-    for (const k of s.regs()) { const x = view.shown(k); if (x && x !== v && x.ord > v.ord && partOf(k, v.reg)) since.push(k); }
+    for (const k of s.regs()) { const x = view.shown(k); if (x?.entry && x !== v && (x.ord > v.ord || !hasSeen(e, x.entry)) && partOf(k, v.reg)) since.push(k); }
     if (since.length) { stays.add(v); for (const k of since) stuck.add(k); } else goes.add(v);
   }
   for (const v of stays) {
@@ -468,9 +468,8 @@ export function restoring(s: State, who: string, was: State, blobs: Blobs): Draf
     if ((view.shown(key)?.value ?? null) === value && (all.shown(key)?.value ?? null) === value) continue;
     const gone = hashesIn(r.type === 'file' ? value : null).filter(([, h]) => !blobs.has(h));
     if (gone.length) { missing.push(...gone.map(([n]) => n)); continue; }
-    const now = view.shown(key)?.value ?? all.shown(key)?.value ?? null;
     w.write(key, value, { over: loose(s, key).map(idOf) });
-    if ((r.type === 'in' || r.type === 'row' || r.type === 'col' || r.type === 'file') && isThere(r, now) && !isThere(r, value)) w.deletions.push({ of: [key], with: [], ids: r.type === 'in' ? inside(w, null, [r.owner]) : [] });
+    if ((r.type === 'in' || r.type === 'row' || r.type === 'col' || r.type === 'file') && [view, all].some((x) => isThere(r, x.shown(key)?.value ?? null)) && !isThere(r, value)) w.deletions.push({ of: [key], with: [], ids: r.type === 'in' ? inside(w, null, [r.owner]) : [] });
   }
   for (const c of w.changes.values()) { const on = c.after === null ? undefined : goesWith(to, c.key); if (on) c.on = on; }
   return { ...w.draft, missing };

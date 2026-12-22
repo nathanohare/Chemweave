@@ -454,7 +454,7 @@ export class View {
         continue;
       }
       this.#leave(g.of);
-      if (!this.#isOver(g)) this.#leave(g.with);
+      this.#leave(g.with);
     }
     // what was taken back, the last first (taking back can be taken back)
     for (let i = s.entries.length - 1; i >= 0; i--) for (const c of s.entries[i].changes) {
@@ -464,8 +464,6 @@ export class View {
     }
   }
   #leave(l: readonly Ver[]): void { for (const v of l) this.#out.add(v); }
-  /** Whether a deletion that waited is one no more: what it deleted was put somewhere by someone who knew. */
-  #isOver(g: Group): boolean { return g.of.every((d) => this.s.versions(d.key).some((v) => v.ord > d.ord && !v.undo && !(v.group?.contested && v.group.kind !== 'row') && replaces(v, d))); }
   /** A deletion that waits, of something that isn't there anyway (or of a comment that was answered): nothing to decide. */
   isQuiet(g: Group): boolean { return g.kind === 'reopen' || !g.of.some((v) => this.has(v.reg)); }
   /** Whether what a deletion was of is there: its folder in the project, or its file. */
@@ -551,6 +549,11 @@ export class View {
     if (at) { const p = placeOf(at); out = inTrash(p) ? 'trash' : this.where(p.up); }
     this.#where.set(id, out);
     return out;
+  }
+  /** Whether a folder is (in) one of some, that are deleted. */
+  isIn(id: string, of: readonly Ver[]): boolean {
+    for (let up = id, n = 0; up && n < 99; n++) { if (of.some((v) => v.reg.owner === up)) return true; const at = this.shown(`${up}@in`)?.value; up = at ? placeOf(at).up : ''; }
+    return false;
   }
   /** What a file is: "text", "json", its bytes, or null when it isn't there. */
   form(file: string): string | null { return this.shown(`${file}@file`)?.value ?? null; }
@@ -858,9 +861,12 @@ function conflictsOf(s: State): Conflict[] {
     }
     const mine = s.view(g.entry.who);
     if (all.isQuiet(g) || !g.of.some((v) => mine.shown(v.key) === v)) continue;
-    const d = g.of[0], form = d.value !== null && d.reg.type !== 'in';
+    const d = g.of[0];
+    // (one who knew deleted it too: that one waits)
+    if (s.versions(d.key).some((v) => v.ord > d.ord && v.group?.contested && replaces(v, d) && s.view(v.entry!.who).shown(d.key) === v)) continue;
+    const form = d.value !== null && d.reg.type !== 'in';
     const stays = (v: Ver): Put => { const x = all.shown(v.key); return x ? put(x) : [v.key, null, null]; };
-    const names = [...new Set([...g.d.ids, ...g.of.flatMap((v) => namesOf(s, v))])].sort();
+    const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, g.of)), ...g.of.flatMap((v) => namesOf(s, v))])].sort();
     push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...g.of, ...g.with].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...g.of, ...g.with].map(stays) }, g.ord);
   }
   for (const all2 of s.aliases.values()) {
