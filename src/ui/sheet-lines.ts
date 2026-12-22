@@ -46,12 +46,6 @@ export function usedPart(r: Range, lastRow: number, lastCol: number): Range {
   };
 }
 
-/** The step a new size for columns or rows is: a size of 0 hides them. */
-export function sizeLabel(kind: 'col' | 'row', px: number): string {
-  if (Math.round(px) === 0) return kind === 'col' ? 'Hide Columns' : 'Hide Rows';
-  return kind === 'col' ? 'Column Width' : 'Row Height';
-}
-
 /**
  * Give whole columns or rows ([first, last] of each block) a size, as in Excel: 0 hides them, and they
  * have the size they had when they are shown; any other size shows hidden ones, but not rows a filter leaves out.

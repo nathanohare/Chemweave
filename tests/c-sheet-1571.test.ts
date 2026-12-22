@@ -9,6 +9,7 @@ import { rig, stubBrowser } from './review-batch12-harness';
 import { chartFromRange } from '../src/sheet/chart';
 import { newValidation } from '../src/sheet/validation';
 import { writePivot } from '../src/sheet/pivot-sheet';
+import type { SheetModeHost } from '../src/ui/sheet-mode';
 import { ToolWindow } from '../src/ui/tool-window';
 import type { PivotTable } from '../src/sheet/pivot';
 import type { Query } from '../src/sheet/query';

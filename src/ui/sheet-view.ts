@@ -41,7 +41,7 @@ import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '
 import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
-import { MAX_CELLS, lastLine, sizeLabel, sizeLines } from './sheet-lines';
+import { MAX_CELLS, lastLine, sizeLines } from './sheet-lines';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -4090,7 +4090,8 @@ export class SheetView {
       if (d.orig === undefined) map.delete(p.index);
       else map.set(p.index, d.orig);
       const lines = this.wholeLines(p.kind, p.index) ?? [[p.index, p.index]];
-      wb.edit(sizeLabel(p.kind, p.size), () => {
+      const shut = Math.round(p.size) === 0 && (p.kind === 'col' ? 'Hide Columns' : 'Hide Rows');
+      wb.edit(shut || (p.kind === 'col' ? 'Column Width' : 'Row Height'), () => {
         // with several whole columns (or rows) selected, they all get the new size
         sizeLines(s, p.kind, lines, p.size);
       }, this.place());
