@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
-import { renameSheetInFormula } from '../src/sheet/formula';
+import { breakSheetInFormula, renameSheetInFormula } from '../src/sheet/formula';
 import { readCondFormats } from '../src/io/xlsx-format';
 import { refreshChartCaches } from '../src/io/xlsx-chart';
 import { ChartGallery } from '../src/ui/chart-gallery';
@@ -38,7 +38,10 @@ describe('Excel ▸ a scatter chart with text among its x values', () => {
     const x = read('xVal');
     expect(x.getElementsByTagNameNS(C, 'strRef').length).toBe(0);
     expect([...x.getElementsByTagNameNS(C, 'pt')].map((p) => [p.getAttribute('idx'), p.textContent])).toEqual([['0', '5'], ['2', '20']]);
-    // (categories still become labels)
+    // (labels when none of them is a number, as Excel writes those; categories with any text become labels too)
+    cells.fill('n/a');
+    expect(read('xVal').getElementsByTagNameNS(C, 'strRef').length).toBe(1);
+    cells[0] = 5;
     expect(read('cat').getElementsByTagNameNS(C, 'strRef').length).toBe(1);
   });
 });
@@ -65,10 +68,12 @@ describe('Formulas over several sheets (Jan:Mar!B1)', () => {
     expect(inputs(wb)).toEqual(['=SUM(Jan:Mar!B1)', '=SUM(Jan:Mar!B1)', '=SUM(Feb:Mar!B1)']);
     // (one inside the span: the span stays)
     wb.edit('Delete', () => wb.removeSheet(wb.sheetNamed('Feb')!));
+    // (the other end is no sheet: nothing left)
+    expect(breakSheetInFormula('=SUM(Jan:Ghost!B1)', 'Jan', ['Jan', 'Feb'])).toContain('#REF!');
     expect(inputs(wb)).toEqual(['=SUM(Jan:Mar!B1)', '=SUM(Jan:Mar!B1)', '=SUM(Mar!B1)']);
   });
   it('that read another workbook keep their sheets\' names when a sheet here has the same one', () => {
-    for (const f of ["=SUM('[1]Jan:Feb'!A1)", "=SUM('C:\\Data\\[Book.xlsx]Jan:Feb'!A1)"]) for (const n of ['Jan', 'Feb', 'C']) expect(renameSheetInFormula(f, n, 'X')).toBe(f);
+    for (const f of ["=SUM('C:\\Data\\Book.xlsx'!A1)", "=SUM('[1]Jan:Feb'!A1)", "=SUM('C:\\Data\\[Book.xlsx]Jan:Feb'!A1)"]) for (const n of ['Jan', 'Feb', 'C']) expect(renameSheetInFormula(f, n, 'X')).toBe(f);
   });
 });
 
@@ -137,5 +142,12 @@ describe('Sankey charts and decomposition trees ▸ long names and amounts', () 
     for (const t of cut) { expect(t.length * 6).toBeLessThanOrEqual(200); expect(t).toMatch(/…|\(/); }
     // (short ones are whole)
     expect(got.filter((t) => /^[BC] \(/.test(t)).length).toBe(2);
+  });
+  it('an amount in a decomposition tree is rounded to fit its bar, never cut', () => {
+    const got = texts('decomp', [['A'], ['B'], ['C'], ['D'], ['E'], ['F']], [98765432101.5]);
+    const amounts = got.filter((t) => /^[\d.]/.test(t));
+    expect(amounts.length).toBeGreaterThan(0);
+    for (const t of amounts) { expect(t).not.toContain('…'); expect(Math.abs(Number(t) / 98765432101.5 - 1)).toBeLessThan(0.05); }
+    expect(new Set(amounts)).toEqual(new Set(['98765432102']));
   });
 });

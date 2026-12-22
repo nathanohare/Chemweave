@@ -244,6 +244,7 @@ export class SheetData {
       const history = replaced ? historyKeys.of(e) : null;
       if (!history || (isTypingField(e.target) && fieldKeepsUndo(e.target, history === 'redo'))) return;
       e.preventDefault();
+      status.textContent = '';
       go(() => { if (history === 'undo') this.host.undo?.(); else this.host.redo?.(); })();
     });
     // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since

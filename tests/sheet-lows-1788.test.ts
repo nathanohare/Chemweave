@@ -37,16 +37,16 @@ afterEach(() => {
 
 describe('Spreadsheet ▸ the Query Editor after Undo', () => {
   const CSV = new TextEncoder().encode('Entry,Yield\n1,10\n2,20\n');
-  const open = () => {
+  const open = (table: string | null) => {
     const { mode, wb, priv } = rig();
-    const q: Query = { id: 9001, name: 'Yields', source: { kind: 'text', file: 'a.csv', delimiter: ',' }, steps: [{ op: 'promoteHeaders' }], table: null };
+    const q: Query = { id: 9001, name: 'Yields', source: { kind: 'text', file: 'a.csv', delimiter: ',' }, steps: [{ op: 'promoteHeaders' }], table };
     wb.edit('Get Data', () => wb.setQueries([q]));
     (priv.queries as SheetQueries).editor(q, { bytes: CSV }, false);
     return { mode, wb, d: ToolWindow.open!.d };
   };
   const load = async (d: HTMLElement) => { d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true })); await wait(10); };
   it('Close & Load puts the query in the workbook again', async () => {
-    const { mode, wb, d } = open();
+    const { mode, wb, d } = open('Yields');
     mode.undo();
     expect(wb.queries.length).toBe(0);
     await load(d);
@@ -57,8 +57,14 @@ describe('Spreadsheet ▸ the Query Editor after Undo', () => {
     mode.undo();
     expect([wb.queries.length, wb.sheets.length]).toEqual([0, 1]);
   });
+  it('as a connection only, if it was one', async () => {
+    const { mode, wb, d } = open(null);
+    mode.undo();
+    await load(d);
+    expect([wb.queries.length, wb.queries[0].table, wb.sheets.length]).toEqual([1, null, 1]);
+  });
   it('and a query still there is changed in place, as before', async () => {
-    const { wb, d } = open();
+    const { wb, d } = open(null);
     await load(d);
     expect(wb.queries.length).toBe(1);
     expect(wb.queries[0].table).toBeNull();
@@ -125,19 +131,23 @@ describe('Lab Calculator ▸ a density after a comma and a temperature', () => {
     expect(readDensity(['1.25,293 Kelvin (g/L)'])).toBeNull();
     expect(readDensity(['1.25,293 K (g/L)'])).toBeNull();
     expect(readDensity(['1.25,293 Kelvin'])).toBe(1.25);
+    expect(readDensity(['1.25,20 degrees Celsius (g/L)'])).toBeNull();
   });
   it('is a liquid\'s when a vapor density of its own comes next', () => {
     expect(readDensity(['1.05 g/mL, 20 °C, vapor density: 3.2'])).toBe(1.05);
-    expect(readDensity(['1.05 g/mL, 20 °C, vapor'])).toBeNull();
+    expect(densityCell('1.05 g/mL, 20 °C, vapor density: 3.2')?.value).toBe(1.05);
+    expect(readDensity(['1.05 g/mL, 20 °C, vapor pressure: 3 mmHg'])).toBe(1.05);
+    for (const t of ['1.05 g/mL, 20 °C, vapor', '0.637,20 °C, GAS.', '0.637,20 °C, vapor 25 °C', '0.637 g/mL, 20 °C, vapor.']) expect(readDensity([t]), t).toBeNull();
     expect(readDensity(['0.637,20 °C, GAS'])).toBeNull();
   });
 });
 
 describe('Knowledge Base ▸ a gas density written "0.637,293 K, GAS"', () => {
   it('is not read as a liquid density', () => {
-    for (const t of ['0.637,293 K, GAS', '0.637,20 °C gas', '0.637, 20 °C, vapor']) expect(densityCell(t)?.value ?? null, t).toBeNull();
+    for (const t of ['0.637,293 K, GAS', '0.637,20 °C gas', '0.637, 20 °C, vapor', '0.637,293 K, gas.', '0.637,293 K, GAS 1 atm']) expect(densityCell(t)?.value ?? null, t).toBeNull();
     expect(densityCell('0.98,20 °C')?.value).toBe(0.98);
-    // (a word that only starts with gas)
+    // (other words that start with gas or vapor, and other values)
+    for (const t of ['vapor pressure: 3 mmHg', 'vapor specific gravity: 3.2', 'gas evolution on contact with water', 'gas-free', 'vapor-tight container']) expect(densityCell(`1.05 g/mL, 20 °C, ${t}`)?.value, t).toBe(1.05);
     expect(densityCell('0.98,20 °C, Gas Chromatography grade')?.value).toBe(0.98);
     expect(readDensity(['0.98,20 °C, Gas Chromatography grade'])).toBe(0.98);
   });
@@ -170,12 +180,12 @@ describe('Search ▸ the outline commands of a document', () => {
 });
 
 describe('Spreadsheet ▸ pictures deleted from a sheet', () => {
-  it('are let go once another is shown, and Undo shows them again', () => {
+  it('are let go when the sheet is drawn, and Undo shows them again', () => {
     const { wb, priv } = rig();
     const picture = (id: number) => ({ id, kind: 'picture', at: { row: 1, col: 1, dx: 0, dy: 0 }, w: 20, h: 20, src: `data:image/png;base64,AAA${id}` }) as never;
-    const view = priv.view as { objectImage(src: string): unknown; objImages: WeakMap<Workbook, Map<string, unknown>> };
+    const view = priv.view as { objectImage(src: string): unknown; dropImages(): void; objImages: WeakMap<Workbook, Map<string, unknown>> };
     const held = () => [...(view.objImages.get(wb)?.keys() ?? [])].map((k) => k.slice(-1));
-    const show = () => { for (const o of wb.sheet.objects) view.objectImage(o.src!); };
+    const show = () => { view.dropImages(); for (const o of wb.sheet.objects) view.objectImage(o.src!); };
     wb.edit('Pictures', () => wb.sheet.setObjects([picture(1), picture(2)]));
     show();
     expect(held()).toEqual(['1', '2']);
@@ -185,6 +195,9 @@ describe('Spreadsheet ▸ pictures deleted from a sheet', () => {
     wb.undo();
     show();
     expect(held().sort()).toEqual(['1', '2']);
+    wb.edit('Delete', () => wb.sheet.setObjects([]));
+    show();
+    expect(held()).toEqual([]);
   });
 });
 

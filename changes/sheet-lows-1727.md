@@ -6,4 +6,4 @@ Fixed: Renaming a sheet no longer changes formulas that read a sheet of the same
 Fixed: All Charts shows the numbers beside a selected empty cell, which are what it inserts, and example numbers for a column of text.
 Fixed: All Charts says which of its pictures could not be drawn from the selected cells and show example numbers.
 Fixed: All Charts closes when another tab is shown, where picking a template gave an error.
-Fixed: Long names in Sankey charts are shortened to fit before the next column, and long amounts in decomposition trees to fit their bar.
+Fixed: Long names in Sankey charts are shortened to fit before the next column (the amount goes where there is no room for it), and long amounts in decomposition trees are rounded to fit their bar.

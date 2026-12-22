@@ -530,16 +530,20 @@ export function breakSheetInFormula(text: string, name: string, order: readonly 
     if (r.sheet === undefined || r.broken) return r;
     if (r.sheet.toLowerCase() === gone) return { ...r, broken: true };
     // (a 3-D reference that began or ended at it: at the next sheet inside its span, as in Excel)
-    const at = r.sheet.includes('[') ? -1 : r.sheet.indexOf(':');
-    if (at < 0) return r;
     const place = (n: string) => order.findIndex((x) => x.toLowerCase() === n.toLowerCase());
+    const at = elsewhere(r.sheet) || place(r.sheet) >= 0 ? -1 : r.sheet.indexOf(':');
+    if (at < 0) return r;
     const ends = [r.sheet.slice(0, at), r.sheet.slice(at + 1)], i = place(ends[0]), j = place(ends[1]);
-    if (i < 0 || j < 0 || !ends.some((n) => n.toLowerCase() === gone)) return r;
-    if (i === j) return { ...r, broken: true };
+    if (!ends.some((n) => n.toLowerCase() === gone)) return r;
+    // (nor is there a span left when its other end is no sheet)
+    if (i < 0 || j < 0 || i === j) return { ...r, broken: true };
     const step = Math.sign(j - i), a = order[ends[0].toLowerCase() === gone ? i + step : i], b = order[ends[1].toLowerCase() === gone ? j - step : j];
     return { ...r, sheet: a === b ? a : `${a}:${b}` };
   });
 }
+
+/** Whether a reference's sheet part names a file ([1]Jan, or with its folder; a sheet's own name holds none of these). */
+const elsewhere = (sheet: string): boolean => /[[\\/]/.test(sheet);
 
 /**
  * A reference's sheet part with its sheets renamed (`to` gives a sheet's new name, or undefined): the one sheet it
@@ -549,7 +553,7 @@ export function breakSheetInFormula(text: string, name: string, order: readonly 
 export function renamedSheetPart(sheet: string, to: (name: string) => string | undefined): string {
   const one = to(sheet);
   if (one !== undefined) return one;
-  if (sheet.includes('[')) return sheet;
+  if (elsewhere(sheet)) return sheet;
   const at = sheet.indexOf(':');
   if (at < 0) return sheet;
   const a = sheet.slice(0, at), b = sheet.slice(at + 1);

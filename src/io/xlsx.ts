@@ -2345,6 +2345,7 @@ export function textInput(text: string): string {
 
 /** A yes/no attribute: Excel writes 1 and 0, other programs true and false. */
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
+const isOff = (v: string | null) => v === '0' || v === 'false';
 
 const sameWrote = (a: Wrote, b: Wrote) =>
   typeof a === 'number' && typeof b === 'number' ? a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) : a === b;
@@ -2453,7 +2454,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const shown = formatValue(date1904 && holdsDate(code, n + DAYS_1900_TO_1904) ? n + DAYS_1900_TO_1904 : n, code).text;
         return shown.includes(',') ? v : shown;
       };
-      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
+      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
       let col = listCells.get(at.col);
       if (!col) listCells.set(at.col, (col = new Map()));
       col.set(at.row, text);
@@ -2653,7 +2654,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       const viewOpts = readSheetViewOpts(sheetView);
       if (viewOpts) s.setViewOpts(viewOpts);
       const outlinePr = kid(ws, 'sheetPr', 'outlinePr');
-      if (outlinePr) s.setOutline({ ...(outlinePr.getAttribute('summaryBelow') === '0' ? { summaryAbove: true } : {}), ...(outlinePr.getAttribute('summaryRight') === '0' ? { summaryLeft: true } : {}) });
+      if (outlinePr) s.setOutline({ ...(isOff(outlinePr.getAttribute('summaryBelow')) ? { summaryAbove: true } : {}), ...(isOff(outlinePr.getAttribute('summaryRight')) ? { summaryLeft: true } : {}) });
 
       // columns
       const fmtPr = kid(ws, 'sheetFormatPr');

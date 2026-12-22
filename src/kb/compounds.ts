@@ -271,7 +271,9 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (m[2] !== undefined && commaFirst(t.slice(end), m[2])) continue;
     const start = Math.max(t.lastIndexOf(';', at), t.lastIndexOf('.', at - 2) > 0 && /\.\s[A-Z]/.test(t.slice(t.lastIndexOf('.', at - 2), t.lastIndexOf('.', at - 2) + 3)) ? t.lastIndexOf('.', at - 2) : -1) + 1;
     const segEnd = t.indexOf(';', end) < 0 ? t.length : t.indexOf(';', end);
-    const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = t.slice(start, segEnd).toLowerCase();
+    // (a vapor's density with its own number, after a comma, is another value: "1.05 g/mL, 20 °C, vapor density: 3.2")
+    const own = t.slice(start, end) + t.slice(end, segEnd).replace(/,\s*(?:gas|vapou?r) density\s*:?\s*\d.*$/i, '');
+    const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = own.toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a critical density, or a gas's or vapor's density: not this value
     if (/(?:water|air)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
     // a number with no unit counts only at the start of a part, after a density's label, a colon or

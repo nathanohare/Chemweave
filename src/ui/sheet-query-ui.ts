@@ -822,11 +822,11 @@ export class SheetQueries {
     const added = !old;
     let place = old ? queryTable(wb, old) : null;
     // a new query goes on a new sheet; one that was loaded only as a connection stays one
-    let target: { kind: 'new' } | { kind: 'here'; sheet: Sheet; at: { row: number; col: number } } | { kind: 'none' } = place ? { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } } : old && !old.table ? { kind: 'none' } : { kind: 'new' };
+    let target: { kind: 'new' } | { kind: 'here'; sheet: Sheet; at: { row: number; col: number } } | { kind: 'none' } = place ? { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } } : !fresh && !(old ?? q).table ? { kind: 'none' } : { kind: 'new' };
     if (where === 'ask') {
       const s = v.sheet!;
       const a = await ask('Import Data', [
-        { name: 'where', label: 'Where do you want to put the data?', value: place ? 'here' : old && !old.table ? 'none' : 'new', options: [{ value: 'new', label: 'New worksheet' }, { value: 'here', label: 'Existing worksheet' }, { value: 'none', label: 'Only Create Connection' }] },
+        { name: 'where', label: 'Where do you want to put the data?', value: target.kind, options: [{ value: 'new', label: 'New worksheet' }, { value: 'here', label: 'Existing worksheet' }, { value: 'none', label: 'Only Create Connection' }] },
         { name: 'cell', label: 'Existing worksheet: top left cell', value: place ? `${place.sheet.name}!${cellName(place.table.range.r1, place.table.range.c1)}` : `${s.name}!${cellName(v.sel.active.r, v.sel.active.c)}` },
       ], { ok: 'Load', note: 'The data is loaded as a table that updates when you click Refresh.' });
       if (!a) return false;

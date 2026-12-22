@@ -936,8 +936,9 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
       if (!values) { if (work.over) leave(); continue; }
       // (categories whose cells hold text now: numbers can't say them, so they become a reference to labels, as Excel
       // writes them; its labels are filled in with the others below. A scatter or bubble chart's x values stay numbers,
-      // so one cell with text among them doesn't have the others drawn at 1, 2, 3…)
-      if (tag === 'numRef' && /^cat$/.test(el.parentElement?.localName ?? '') && values.some((x) => x === null)) {
+      // so one cell with text among them doesn't have the others drawn at 1, 2, 3…, unless none of them is a number)
+      const holds = el.parentElement?.localName;
+      if (tag === 'numRef' && ((holds === 'cat' && values.some((x) => x === null)) || (holds === 'xVal' && values.every((x) => x === null)))) {
         const words = valuesOf(f, true, work);
         cellsRead += words ? words.length : Math.max(0, work.cells);
         if (words?.some((x, i) => values[i] === null && typeof x === 'string' && x.trim() !== '')) { asLabels(el, cache!); changed = true; continue; }
