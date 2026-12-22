@@ -40,6 +40,8 @@ const INDENT = 36;
 export const paragraphPages = new WeakMap<DocText, string[]>();
 /** How many pages each document was last laid out in (for the number of pages a Word file's fields show). */
 export const pageTotals = new WeakMap<DocText, number>();
+/** Each endnote's page number as last laid out, by document (for the pages of the index entries and citations in it). */
+export const endnotePages = new WeakMap<DocText, Map<number, string>>();
 
 /**
  * A text box, note or table cell being typed into: its own editing, the object it makes of the
@@ -432,6 +434,7 @@ export class DocFile {
       this.printer.memo = { t, lay };
       paragraphPages.set(t, lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? ''));
       pageTotals.set(t, lay.pages.length);
+      endnotePages.set(t, this.printer.layouter.endPages(t, lay));
     }
     return this.printer.memo.lay;
   }
@@ -452,6 +455,7 @@ export class DocFile {
         lay = this.layouter.layout(t);
         paragraphPages.set(t, lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? ''));
         pageTotals.set(t, lay.pages.length);
+        endnotePages.set(t, this.layouter.endPages(t, lay));
       } else if (v.kind === 'outline' && v.outline) {
         const hidden = hiddenParas(t, v.outline);
         let firstLine: Set<number> | undefined;

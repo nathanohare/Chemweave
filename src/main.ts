@@ -72,7 +72,7 @@ import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, t
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
-import { pageTotals, paragraphPages } from './document/doc-file';
+import { endnotePages, pageTotals, paragraphPages } from './document/doc-file';
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
@@ -6333,16 +6333,17 @@ function sdProgress(done: number, total: number): void {
   flash(note, done === total ? 3000 : 20000);
   sdNote = done === total ? '' : $('#flash').textContent ?? '';
 }
-/** The progress note printCutProgress last showed, while cropped pictures are cut for a printout ('' when none). */
+/** The progress note printCutProgress last showed, while cropped pictures are cut for a printout or a PDF ('' when none). */
 let printCutNote = '';
 /**
- * Says how far cutting a printout's cropped pictures down to the part shown has got (File ▸ Print: each is read, cut and made a
- * picture again before the print window opens), once there are more than a few; the note is taken down when they are done.
+ * Says how far cutting a printout's or a PDF's cropped pictures down to the part shown has got (File ▸ Print and File ▸ Export ▸
+ * Export PDF: each is read, cut and made a picture again before the print window opens or the PDF is written), once there are more
+ * than a few, in words true of both; the note is taken down when they are done.
  */
 function printCutProgress(done: number, total: number): void {
   if (total < 4) return;
   if (done >= total) { endPrintCutProgress(); return; }
-  flash(`Getting cropped pictures ready to print: ${done + 1} of ${total}…`, 20000);
+  flash(`Cutting cropped pictures down to the part shown: ${done + 1} of ${total}…`, 20000);
   printCutNote = $('#flash').textContent ?? '';
 }
 /** Takes down printCutProgress's note if it is still showing (a later message is left alone). */
@@ -6404,7 +6405,7 @@ const sheetFiles: SheetFileDeps = {
 };
 
 /** Pictures of a document's drawings for Word files (300 dots to the inch), as the command line makes them too (src/io/office-options.ts). */
-const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t));
+const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t), (t) => endnotePages.get(t));
 
 /**
  * A Word file written outside File ▸ Save (an open document taken into an SI project, an SI
@@ -10884,7 +10885,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // deck of different large photos never holds all their pixels at once)
   let missed = 0;
   try {
-    missed = await cropPagesForSvg(pages, (src) => imagePixels(src));
+    // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
+    missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
     const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {

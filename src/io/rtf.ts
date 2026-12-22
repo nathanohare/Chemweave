@@ -151,10 +151,24 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 
 export { isRtf } from './doc-sniff';
 
+/** A note's or text box's paragraphs with the index entries and citations read in it (`cut`: how many paragraphs were taken off its start). */
+function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): ParaStyle[] {
+  if (!listed || !paras.length) return paras;
+  const out = paras.map((p) => ({ ...p }));
+  for (const m of listed) {
+    const p = out[Math.min(out.length - 1, Math.max(0, m.para - cut))];
+    if (m.xe) (p.xe ??= []).push(m.xe);
+    if (m.ta) (p.ta ??= []).push(m.ta);
+  }
+  return out;
+}
+
 interface NoteState {
   runs: TextRun[]; depth: number; end: boolean; ps: ParaState; soft: boolean;
   /** A text box's text (\shptxt), not a footnote's: its paragraphs' formatting. */
   box?: boolean; paras: ParaStyle[];
+  /** Its paragraph breaks so far, and the index entries and marked citations in it, each with the paragraph it is in. */
+  breaks?: number; listed?: { para: number; xe?: IndexMark; ta?: AuthorityMark }[];
   /** A header's or footer's text (\header, \footerf...): which one, and the bookmarks of the text's paragraph read before it. */
   hf?: HfKey; marks?: string[];
   /** A header or footer with a \\trowd of its own further on: its \\intbl paragraphs before the row are its cells. */
@@ -548,10 +562,13 @@ class RtfReader {
       // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its paragraph, a cell's too (the index
       // and table of authorities read the cells of a table on its paragraph's page), as docx-read keeps them
       const ins = this.field.inst.trim();
-      if (!this.note && /^(XE|TA)\b/i.test(ins)) {
+      if (!this.note?.hf && /^(XE|TA)\b/i.test(ins)) {
         const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null, ta = xe ? null : parseTa(ins);
-        if (xe) this.xe.push(xe);
-        if (ta) this.ta.push(ta);
+        // (in a footnote, endnote or text box, on the paragraph of its own text)
+        const n = this.note;
+        if (n && (xe || ta)) (n.listed ??= []).push({ para: n.breaks ?? 0, ...(xe ? { xe } : {}), ...(ta ? { ta } : {}) });
+        else if (xe) this.xe.push(xe);
+        else if (ta) this.ta.push(ta);
       }
       this.field = this.field.outer;
     }
@@ -803,6 +820,7 @@ class RtfReader {
     if (this.note && !this.hfCell()) {
       this.flushHfTable(true);
       this.note.runs.push({ ...this.look(), text: '\n' });
+      this.note.breaks = (this.note.breaks ?? 0) + 1;
       // (a line break in a text box is its next line, as in the body)
       if (this.note.box || this.note.hf) { this.note.paras.push(this.paraStyle()); this.soft = soft; }
       // (in a footnote, each break's kind: the paragraph after a \line is the next line of the one before)
@@ -1236,6 +1254,7 @@ class RtfReader {
         if (this.settleMaybe(true)) return;
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
+          this.note.breaks = (this.note.breaks ?? 0) + 1;
           if (this.note.box || this.note.hf) this.note.paras.push(this.paraStyle());
           this.ps.intbl = undefined;
           return;
@@ -1491,7 +1510,7 @@ class RtfReader {
     const sh = this.shape;
     const count = paraCount(text);
     // (a box's paragraphs are left aligned unless they say more)
-    const clean = fitParas(paras, count).map((p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && v !== false && !(k === 'align' && v === 'left'))) as ParaStyle);
+    const clean = withListed(fitParas(paras, count), n.listed).map((p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && v !== false && !(k === 'align' && v === 'left'))) as ParaStyle);
     const float: Float = {
       wrap: !sh || sh.wr === 2 || sh.wr === 4 || sh.wr === 5 ? 'square' : sh.wr === 1 ? 'topBottom' : sh.behind ? 'behind' : 'front',
       x: sh ? boxLen(sh.l / TWIP, -BOX_MAX, 0) : 0, y: sh ? boxLen(sh.t / TWIP, -BOX_MAX, 0) : 0,
@@ -1665,13 +1684,14 @@ class RtfReader {
     let runs = rt.normalizeRuns(n.runs);
     let text = rt.plainText(runs);
     const lead = /^\s*/.exec(text)?.[0].length ?? 0;
+    const cutLead = text.slice(0, lead);
     runs = rt.sliceRuns(runs, lead, text.length);
     text = rt.plainText(runs);
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
     // (each paragraph after the first is after the break before it: the last breaks read, as those at the start and end are cut)
     const count = paraCount(rt.plainText(runs));
     const after = count > 1 ? n.paras.slice(0, n.paras.length - (text.length === rt.plainText(runs).length ? 0 : 1)).slice(-(count - 1)) : [];
-    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: fitParas([{}, ...after], count), ...(n.end ? { end: true } : {}) };
+    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: withListed(fitParas([{}, ...after], count), n.listed, paraCount(cutLead) - 1), ...(n.end ? { end: true } : {}) };
     this.place(o, { ...this.outerLook(), sup: undefined });
   }
 
@@ -2475,10 +2495,12 @@ class RtfWriter {
       try {
         const paras = splitParagraphs(o.runs);
         // (a line after a line break stays in its paragraph: \\line)
-        const groups = lineGroups(fitParas(o.paras, paras.length));
+        // (its index entries and marked citations with it, as the body's)
+        const noteParas = fitParas(o.paras, paras.length);
+        const groups = lineGroups(noteParas);
         for (let k = 0; k < groups.length; k++) {
-          inner += (k ? '\\par ' : '') + await this.runs(paras[groups[k][0]]);
-          for (const q of groups[k].slice(1)) inner += '\\line ' + await this.runs(paras[q]);
+          inner += (k ? '\\par ' : '') + this.markFields(noteParas[groups[k][0]]) + await this.runs(paras[groups[k][0]]);
+          for (const q of groups[k].slice(1)) inner += '\\line ' + this.markFields(noteParas[q]) + await this.runs(paras[q]);
         }
       } finally { this.nested--; }
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
