@@ -373,6 +373,8 @@ let lastPart: Doc | null = null;
 let copyStamp = 0;
 /** One more each time a copy is begun, of a drawing or of anything else: one that had to wait then sees that another came after it. */
 let copyTurn = 0;
+/** Which copy is the newest, for one made after a wait (copySvg's `turn`): not put over something copied since. */
+export const copyTurnNow = (): number => copyTurn;
 const COPIED_SINCE = 'Not copied: something else was copied after it.';
 const ownRead = new WeakMap<Doc, number>();
 /** The last drawing copied as the NATIVE_FORMAT's text (what the desktop and web clipboards read back first). */
@@ -810,6 +812,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(part, !!sel);
+    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
     const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
@@ -920,7 +923,8 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
  * (Export Picture on a drawing, slide or design; a chart in a sheet and an SI crystal structure say
  * Save as Picture; null where there is none, as for a Document's figure or a sheet's cell).
  */
-export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture'): Promise<string> {
+export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture', turn = copyTurn): Promise<string> {
+  if (turn !== copyTurn) return COPIED_SINCE;
   forgetCopy();
   const bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {

@@ -463,6 +463,8 @@ export interface StereoInfo {
   undecided?(kind: 'a' | 'b', id: number): boolean;
   /** True while what the rules work out is what they first worked out for it: its structure hasn't changed since. */
   asFirst?(kind: 'a' | 'b', id: number): boolean;
+  /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
+  firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
   /** Changes whenever a label does. */
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
@@ -498,6 +500,25 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
     version: info.version ?? 0,
   };
+}
+
+/**
+ * Give `out`, a copy of part of a drawing with the same ids, the labels of the drawing as they are now.
+ * Where they are still being worked out the copy has its own worked out (frozenStereo), and is told what the
+ * rules first said of the labels from ChemDraw's file: one whose structure was edited since is not the file's any more.
+ */
+export function carryStereo(out: Doc, info: StereoInfo | null): void {
+  out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
+  if (out.ownsStereo || !info?.firstOf) return;
+  const first = new Map<string, string | null>();
+  const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
+    if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
+    const l = info.firstOf!(kind, x.id);
+    if (l !== undefined) first.set(kind + x.id, l);
+  };
+  for (const a of out.atoms.values()) add('a', a);
+  for (const b of out.bonds.values()) add('b', b);
+  if (first.size) out.firstLabels = first;
 }
 
 export interface Bond {
@@ -2091,6 +2112,10 @@ export class Doc {
   get stereo(): StereoInfo | null { return this.ownStereo ?? Doc.offScreenStereo?.(this) ?? null; }
   set stereo(info: StereoInfo | null) { this.ownStereo = info; }
   private ownStereo: StereoInfo | null = null;
+  /** It has labels of its own, not the ones `offScreenStereo` gives. */
+  get ownsStereo(): boolean { return !!this.ownStereo; }
+  /** For a copy whose labels are still to be worked out: what the rules first said of its labels from ChemDraw's file, by 'a' or 'b' and the id (carryStereo). */
+  firstLabels: ReadonlyMap<string, string | null> | null = null;
   static offScreenStereo: ((doc: Doc) => StereoInfo) | null = null;
   /** Formatting of placeholder text by kind (from a slide master); null outside slides. */
   textStyles: Partial<Record<Placeholder, TextBase>> | null = null;

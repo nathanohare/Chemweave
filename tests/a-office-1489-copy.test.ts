@@ -27,7 +27,8 @@ vi.mock('../src/render/picture', async (orig) => ({
 import { Doc } from '../src/model';
 import { stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoRunner } from '../src/chem/live-stereo';
-import { copyDrawing, copyDrawingTold, setSmilesMaker, unpackFormats } from '../src/io/clipboard';
+import * as clipboard from '../src/io/clipboard';
+const { copyDrawing, copyDrawingTold, copySvg, forgetCopy, setSmilesMaker, unpackFormats } = clipboard;
 
 // (found rather than imported, so on code without it the tests fail on what they check)
 type Engine = typeof import('../src/chem/off-screen-stereo');
@@ -76,6 +77,30 @@ describe('a copy of the drawing in the window', () => {
     meanwhile = () => { meanwhile = () => {}; doc.swap(new Doc()); };
     await copyDrawing(doc, null);
     expect(labels(writes[0])).toEqual(new Set(['(S)']));
+  });
+
+  it('with something hidden holds nothing of a drawing that comes to the window meanwhile', async () => {
+    let meanwhile = () => {};
+    setStereoEngine(async (jobs) => { meanwhile(); return run(jobs); });
+    const { doc } = alanine();
+    doc.edit('hidden', () => doc.addCaption({ x: 0, y: 0, runs: [{ text: 'hidden here' }], justify: 'left', hidden: true }));
+    const other = new Doc();
+    other.bulk(() => {
+      other.addCaption({ x: 0, y: 0, runs: [{ text: 'another tab' }], justify: 'left', hidden: true });
+      other.addCaption({ x: 0, y: 40, runs: [{ text: 'another tab' }], justify: 'left' });
+    });
+    meanwhile = () => { meanwhile = () => {}; doc.swap(other); };
+    await copyDrawing(doc, null);
+    const text = unpackFormats(writes[0]).map(([, d]) => new TextDecoder().decode(d).replace(/\0/g, '')).join('');
+    expect(text).toContain('(S)');
+    expect(text).not.toContain('another tab');
+  });
+
+  it('as SVG that had to wait does not replace one made after it', async () => {
+    const turn = clipboard.copyTurnNow();
+    forgetCopy();
+    expect(await copySvg('<svg xmlns="http://www.w3.org/2000/svg"/>', null, turn)).toContain('Not copied');
+    expect(writes).toHaveLength(0);
   });
 
   it('that had to wait does not replace one made after it', async () => {

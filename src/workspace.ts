@@ -8,7 +8,7 @@ import { startsAsCdxml } from './io/cdxml-sniff';
 import { isPictureNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
-import { Doc, frozenStereo, keepOnPage, type Contents, type PageSetup } from './model';
+import { Doc, carryStereo, keepOnPage, type Contents, type PageSetup } from './model';
 import { STEREO_LEFT_OUT, stereoReady, stereoReadyFor } from './chem/off-screen-stereo';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
@@ -363,7 +363,7 @@ function frozenCopy(d: Doc): Doc {
   c.textStyles = d.textStyles;
   c.restoreContents(d.contents());
   // (the window's labels as they are now; any other slide's copy has its own worked out: off-screen-stereo.ts)
-  c.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
+  carryStereo(c, d.stereo);
   return c;
 }
 
@@ -447,6 +447,14 @@ export function pictureNoteOf(notes: string[]): { pictureNote?: string } {
 
 /** Names of Office files (Open XML) whose readers say a file has a password themselves: a compound file under one of them goes to the reader. */
 const PASSWORD_SAID_BY_READER = ['docx', 'docm', 'dotx', 'dotm', 'xlsx', 'xlsm', 'pptx', 'pptm', 'potx', 'potm', 'ppsx', 'ppsm'];
+
+/** `slides` (the wait for a presentation's slides), and the labels of what is drawn on its master and layouts, which show on them. */
+export async function masterLabelsReady(deck: Deck, slides: Promise<boolean>, atMost?: number): Promise<boolean> {
+  const m = deck.master;
+  const drawn = [m.items, ...(m.layouts ?? []).map((l) => l.items)].filter((c): c is Contents => !!c);
+  const got = await Promise.all([slides, stereoReadyFor(drawn, m.drawing, atMost)]);
+  return got.every((x) => x);
+}
 
 export class Workspace {
   tabs: Tab[] = [];
@@ -1672,7 +1680,7 @@ export class Workspace {
    * file or printout is made of it; false when some could not be worked out in time.
    */
   labelsReady(tab: Tab): Promise<boolean> {
-    if (tab.deck) return stereoReady(tab.deck.outOfView(() => tab.deck!.slides.map((_, i) => tab.deck!.docOf(i))));
+    if (tab.deck) return masterLabelsReady(tab.deck, stereoReady(tab.deck.outOfView(() => tab.deck!.slides.map((_, i) => tab.deck!.docOf(i)))));
     if (tab.book) {
       const drawn: Contents[] = [];
       for (const s of tab.book.sheets) for (const c of s.cells.values()) if (c.structure) drawn.push(c.structure.contents);

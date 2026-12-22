@@ -73,6 +73,8 @@ export class LiveStereo implements StereoInfo {
     return this.first.get(key) === d;
   }
 
+  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.first.get(kind + id); }
+
   undecided(kind: 'a' | 'b', id: number): boolean {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);
   }
@@ -162,8 +164,15 @@ export class LiveStereo implements StereoInfo {
       try {
         results = await this.run(part.map((p) => p.job));
       } catch {
-        // the engine failed: these structures keep showing what was saved with them until retry()
-        for (const p of part) for (const id of p.frag) this.failed.add(id);
+        // the engine failed: these structures show what was saved with them until retry(), not labels
+        // worked out before the change that was asked about, which a file would keep
+        for (const p of part) for (const id of p.frag) {
+          this.failed.add(id);
+          if (this.atomLabels.delete(id) || this.known.has(id)) changedAtoms.add(id);
+          this.known.delete(id);
+          for (const b of doc.adj.get(id) ?? []) if (this.bondLabels.delete(b)) changedBonds.add(b);
+        }
+        this.report(changedAtoms, changedBonds);
         continue;
       }
       if (this.cache.size > CACHE_MAX) this.cache.clear();

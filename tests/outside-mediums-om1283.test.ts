@@ -105,7 +105,7 @@ describe('Animate Reaction ▸ Edit Pairing saves or clears a pairing of a step 
     doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], mine));
     const dlg = new AnimateDialog({
       doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
-      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
     });
     dlg.open();
     const step = (dlg as unknown as { steps: { turn?: unknown; flat?: boolean }[] }).steps[0];
@@ -130,7 +130,7 @@ describe('Animate Reaction ▸ Edit Pairing saves or clears a pairing of a step 
     doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[0], right[0]]], exact: true, shifts: [[left[0], left[2], left[3]]] }));
     const dlg = new AnimateDialog({
       doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
-      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
     });
     dlg.open();
     const step = (dlg as unknown as { steps: { turn?: unknown; error?: string }[] }).steps[0];
@@ -155,7 +155,7 @@ describe('Animate Reaction ▸ Edit Pairing saves or clears a pairing of a step 
     const { doc, left, right } = turnScheme([8, 6, 6, 8]);
     const dlg = new AnimateDialog({
       doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
-      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
     });
     doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[0], right[0]], [left[1], right[1]]], exact: true }));
     dlg.open();

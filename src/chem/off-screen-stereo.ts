@@ -55,12 +55,15 @@ export function tellStereo(): void {
   for (const f of [...listeners]) f();
 }
 
-/** Shows a label whose text is worked out: not one typed by hand, nor a file's own, which stands. */
-const wants = (x: Atom | Bond | undefined): boolean => !!x && !x.stereoLabel?.manual && !x.stereoLabel?.fromFile && (!!x.showStereo || !!x.stereoLabel);
+/**
+ * Shows a label whose text is worked out: not one typed by hand, nor a file's own, which stands (`edited`: unless the
+ * structure may have been edited since, as where the drawing it was copied from says what the rules first made of it).
+ */
+const wants = (x: Atom | Bond | undefined, edited = false): boolean => !!x && !x.stereoLabel?.manual && (edited || !x.stereoLabel?.fromFile) && (!!x.showStereo || !!x.stereoLabel);
 
-const showsStereo = (atoms: Iterable<Atom>, bonds: Iterable<Bond>): boolean => {
-  for (const a of atoms) if (wants(a)) return true;
-  for (const b of bonds) if (wants(b)) return true;
+export const showsStereo = (atoms: Iterable<Atom>, bonds: Iterable<Bond>, edited = false): boolean => {
+  for (const a of atoms) if (wants(a, edited)) return true;
+  for (const b of bonds) if (wants(b, edited)) return true;
   return false;
 };
 
@@ -116,14 +119,24 @@ class OffScreenStereo implements StereoInfo {
 
   constructor(private doc: Doc) {}
 
+  private wants(kind: 'a' | 'b', x: Atom | Bond | undefined): boolean { return !!x && wants(x, !!this.doc.firstLabels?.has(kind + x.id)); }
+
+  /** As LiveStereo's, for a copy of its drawing; a label from a file that nothing is known of stands as it is. */
+  asFirst(kind: 'a' | 'b', id: number): boolean {
+    const first = this.doc.firstLabels;
+    if (!first?.has(kind + id)) return true;
+    const d = kind === 'a' ? this.atom(id) : this.bond(id);
+    return d === undefined || d === first.get(kind + id);
+  }
+
   atom(id: number): string | null | undefined {
-    if (!wants(this.doc.atoms.get(id))) return undefined;
+    if (!this.wants('a', this.doc.atoms.get(id))) return undefined;
     this.look();
     return this.atoms.get(id);
   }
 
   bond(id: number): string | null | undefined {
-    if (!wants(this.doc.bonds.get(id))) return undefined;
+    if (!this.wants('b', this.doc.bonds.get(id))) return undefined;
     this.look();
     return this.bonds.get(id);
   }
@@ -148,8 +161,8 @@ class OffScreenStereo implements StereoInfo {
       this.got = 0;
       this.lookedAt = -1;
       const from: number[] = [];
-      for (const a of doc.atoms.values()) if (wants(a)) from.push(a.id);
-      for (const b of doc.bonds.values()) if (wants(b)) from.push(b.a1);
+      for (const a of doc.atoms.values()) if (this.wants('a', a)) from.push(a.id);
+      for (const b of doc.bonds.values()) if (this.wants('b', b)) from.push(b.a1);
       const done = new Set<number>();
       for (const id of from) {
         if (done.has(id) || !doc.atoms.has(id)) continue;
@@ -206,7 +219,7 @@ export async function stereoReady(docs: Iterable<Doc>, atMost?: number): Promise
     const i = d.stereo;
     if (i instanceof OffScreenStereo) { if (!i.settled) open.push(() => i.ready()); }
     // (the window's drawing, changed a moment ago or failed on: its own labels are worked out again)
-    else if (i instanceof LiveStereo && !i.settled && showsStereo(d.atoms.values(), d.bonds.values())) open.push(async () => { void i.retry(); await i.update(); return i.settled; });
+    else if (i instanceof LiveStereo && !i.settled && showsStereo(d.atoms.values(), d.bonds.values(), true)) open.push(async () => { void i.retry(); await i.update(); return i.settled; });
   }
   if (!open.length) return true;
   if (stalled) return false;
@@ -222,10 +235,10 @@ export async function stereoReady(docs: Iterable<Doc>, atMost?: number): Promise
 }
 
 /** stereoReady for a document's figures or a sheet's structures, which are kept as their contents. */
-export function stereoReadyFor(list: Iterable<Contents>, style: DocStyle): Promise<boolean> {
+export function stereoReadyFor(list: Iterable<Contents>, style: DocStyle, atMost?: number): Promise<boolean> {
   const docs: Doc[] = [];
   if (run) for (const c of list) if (showsStereo(c.atoms, c.bonds)) docs.push(structureDoc(c, style));
-  return stereoReady(docs);
+  return stereoReady(docs, atMost);
 }
 
 /** Said after saving, printing or copying when stereoReady gave up. */
