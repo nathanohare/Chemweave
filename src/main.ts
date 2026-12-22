@@ -22345,6 +22345,7 @@ const smartPane = new SmartPane({
   addBranch: (id, k, dir) => editor.smartAddBranch(id, k, dir),
   removeBranch: (id, run) => editor.smartRemoveBranch(id, run),
   picked: () => editor.smartPicked(),
+  partAt: (e) => (e.target === overlay ? editor.smartPartAt(e) : undefined),
   tucked: () => editor.smartSubSelected(),
   hot: (id, slot) => editor.smartHotRow(id, slot),
   reverseStep: (id, k) => { if (smartLocked(id)) return; if (!editor.smartReverseStep(id, k)) flash('That step cannot be reversed: it would lead back around to itself.', 4000); },

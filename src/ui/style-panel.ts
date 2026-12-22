@@ -346,8 +346,9 @@ export class StylePanel {
     const shafts = r.equilibrium ? 'equilibrium' : r.shaftSpacing ? 'retro' : 'one';
     this.select('Shafts', SHAFTS, shafts, (v) => set('Arrow Shafts', (a) => {
       const w = a.lineWidth ?? lw;
-      if (v === 'equilibrium') return { equilibrium: true, shaftSpacing: undefined, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', sweep: 0, bez: undefined };
-      if (v === 'retro') return { equilibrium: false, shaftSpacing: w * 6, headStyle: 'full', tailStyle: 'none', headType: 'angle', headLength: w * 6, headWidth: w * 1.5, sweep: 0, bez: undefined };
+      // (two lines are drawn straight: bends left on the arrow would still be clicked on and saved)
+      if (v === 'equilibrium') return { equilibrium: true, shaftSpacing: undefined, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', sweep: 0, bez: undefined, elbow: undefined };
+      if (v === 'retro') return { equilibrium: false, shaftSpacing: w * 6, headStyle: 'full', tailStyle: 'none', headType: 'angle', headLength: w * 6, headWidth: w * 1.5, sweep: 0, bez: undefined, elbow: undefined };
       return { equilibrium: false, shaftSpacing: undefined, ...(a.equilibrium ? { headStyle: 'full', tailStyle: 'none' } : {}), ...(a.shaftSpacing ? { headType: 'solid', headLength: w * 10, headWidth: w * 2.5 } : {}) };
     }));
     if (!r.equilibrium) {
@@ -364,7 +365,10 @@ export class StylePanel {
         'Depth of the arrowhead\'s notch, measured from the tip. The full head length gives a plain triangle; less gives a swept-back head.');
     }
     if (!r.equilibrium && !r.shaftSpacing) {
-      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', () => ({ elbow: v || undefined, sweep: 0, bez: undefined })));
+      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', (a) => (
+        // (an arrow of two lines selected with it is drawn straight, so it takes no bends)
+        a.equilibrium || a.shaftSpacing ? { elbow: undefined } : { elbow: v || undefined, sweep: 0, bez: undefined }
+      )));
     }
     if (r.from || r.to) {
       const loose = (_a: Arrow) => ({ from: undefined, to: undefined } as Partial<Arrow>);

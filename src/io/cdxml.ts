@@ -2197,7 +2197,7 @@ function readGlueTags(tags: [number, string][], refOf: Map<Element, string>, doc
       const from = glue(v.from), to = glue(v.to);
       if (from) r.from = from;
       if (to) r.to = to;
-      if (v.elbow === true) { r.elbow = true; delete r.bez; }
+      if (v.elbow === true) { if (!r.equilibrium && !r.shaftSpacing) r.elbow = true; delete r.bez; }
     } catch { /* not a connector's */ }
   }
 }

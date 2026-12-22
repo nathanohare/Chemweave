@@ -615,16 +615,19 @@ export class CaptionEditor {
     this.ta.remove();
     this.bar.remove();
     const r = this.ed.result();
-    let x = this.at.x;
+    // how far the text's start moves along its line
+    let along = 0;
     // a centred or right-aligned caption without a text box keeps its centre or right end
     if (r.wrap === undefined && r.width !== undefined) {
       const free = { ...r, width: undefined };
       const widest = layoutText(free, this.h.defaultSize, this.h.measure).boxWidth;
-      if (r.justify === 'center') x += (r.width - widest) / 2;
-      else if (r.justify === 'right') x += r.width - widest;
+      if (r.justify === 'center') along = (r.width - widest) / 2;
+      else if (r.justify === 'right') along = r.width - widest;
       r.width = r.justify === 'left' ? undefined : widest;
     }
-    this.done({ ...r, x, y: this.at.y });
+    // (turned text runs along a line turned about where it starts)
+    const t = (this.turn * Math.PI) / 180;
+    this.done({ ...r, x: this.at.x + along * Math.cos(t), y: this.at.y + along * Math.sin(t) });
     this.h.redraw();
   }
 

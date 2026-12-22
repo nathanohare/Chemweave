@@ -20,7 +20,7 @@ import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type Wi
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
@@ -1242,7 +1242,7 @@ export class Renderer {
         if (x2 + m < vis.x1 || x1 - m > vis.x2 || y2 + m < vis.y1 || y1 - m > vis.y2) continue;
       } else {
         // (an elbow's legs reach 12 past its ends; #797 review)
-        const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : r.elbow ? 12 + r.headLength : 10;
+        const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : isElbow(r) ? 12 + r.headLength : 10;
         if (hi + pad < vis.x1 || lo - pad > vis.x2 || bot + pad < vis.y1 || top - pad > vis.y2) continue;
       }
       this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
@@ -2303,7 +2303,7 @@ export class Renderer {
       this.arrowHead(ctx, head, dir, headStyle, r, hl);
       this.arrowHead(ctx, tail, mul(dir, -1), tailStyle, r, hl);
     };
-    if (r.elbow && !r.equilibrium && !r.shaftSpacing) {
+    if (isElbow(r)) {
       this.elbowArrow(ctx, r, lw);
     } else if (r.equilibrium) {
       const d = norm(sub(r.head, r.tail));
@@ -2320,7 +2320,7 @@ export class Renderer {
     // (so a cross or a dipole's stroke sits on the line, not on the straight chord from tail to head)
     // (only for an arrow with a cross or a dipole stroke: it is worked out on every paint)
     const marks = r.noGo || r.dipole;
-    const elbowed = r.elbow && !r.equilibrium && !r.shaftSpacing;
+    const elbowed = isElbow(r);
     const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
     const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
     const L = route ? polylineLength(route) : len(d);

@@ -10,7 +10,13 @@ import { cropFraction } from './render/crop';
 
 // ------------------------------------------------------------------ arrows
 
-type Curve = Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'elbow' | 'from' | 'to' | 'bez'>>;
+type Curve = Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'elbow' | 'from' | 'to' | 'bez' | 'equilibrium' | 'shaftSpacing'>>;
+
+/**
+ * Is this arrow drawn with square bends? One of two lines (equilibrium, retrosynthetic) is drawn straight,
+ * whatever `elbow` says: a drawing saved before the Shafts list cleared it can have both.
+ */
+export const isElbow = (r: Partial<Pick<Arrow, 'elbow' | 'equilibrium' | 'shaftSpacing'>>): boolean => !!r.elbow && !r.equilibrium && !r.shaftSpacing;
 
 /** Is this a curved arrow: an arc, or Bézier curves (an S-shaped arrow)? */
 export const isCurved = (r: Pick<Arrow, 'sweep'> & Partial<Pick<Arrow, 'bez'>>): boolean => !!r.sweep || !!r.bez?.length;
@@ -401,7 +407,7 @@ export function sweepThrough(tail: Vec, head: Vec, p: Vec): number {
 
 /** Points along an arrow's line (two for a straight arrow), for highlighting and bounds. */
 export function arrowPoints(r: Curve, steps = 24): Vec[] {
-  if (r.elbow) return elbowRoute(r);
+  if (isElbow(r)) return elbowRoute(r);
   const bz = bezPoints(r);
   if (bz) {
     const n = (bz.length - 1) / 3;
@@ -426,7 +432,7 @@ export function arrowBox(r: Arrow): Rect {
 }
 
 export function arrowHit(r: Arrow, p: Vec, tol: number): boolean {
-  if (r.elbow) {
+  if (isElbow(r)) {
     const pts = elbowRoute(r);
     for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
     return false;
@@ -630,7 +636,7 @@ export function arrowHandles(r: Arrow): Handle[] {
   const bz = bezPoints(r);
   if (bz) return [h('tail', r.tail), h('head', r.head), ...bz.slice(1, -1).map((p, i) => h(`b${i}`, p))];
   // an elbow connector's bends follow its ends, so it has no middle handle
-  if (r.elbow) return [h('tail', r.tail), h('head', r.head)];
+  if (isElbow(r)) return [h('tail', r.tail), h('head', r.head)];
   // a curved arrow also gets the width diamond (its middle is already its height)
   const cf = r.sweep ? arcSpan(r) : null;
   return [h('tail', r.tail), h('head', r.head), h('mid', arrowMid(r)), ...(cf ? [h('ea', arcShoulder(cf))] : [])];

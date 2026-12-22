@@ -9,7 +9,7 @@
 import { applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
-import { arrowBox, boxOf } from '../objects';
+import { arrowBox, boxOf, isElbow } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
@@ -115,7 +115,7 @@ export function arrowKind(r: Arrow): ArrowKind {
 
 /** The kind an arrow's look gives it, whatever was chosen by hand. */
 export function drawnKind(r: Arrow): ArrowKind {
-  if (r.from || r.to || r.elbow || r.reagentFor !== undefined) return 'plain';
+  if (r.from || r.to || isElbow(r) || r.reagentFor !== undefined) return 'plain';
   const h = r.headStyle !== 'none', t = r.tailStyle !== 'none';
   if (r.sweep || r.bez?.length) return r.step ? 'reaction' : h || t ? 'mechanism' : 'plain';
   if (!h && !t) return 'plain';
@@ -133,7 +133,7 @@ export function isReactionArrow(r: Arrow): boolean {
 
 /** A straight arrow that is not a reaction step (resonance, retrosynthetic): it only lines up with what is before and after it. */
 export function isSequenceArrow(r: Arrow): boolean {
-  if (r.sweep || r.bez?.length || r.from || r.to || r.elbow || r.reagentFor !== undefined) return false;
+  if (r.sweep || r.bez?.length || r.from || r.to || isElbow(r) || r.reagentFor !== undefined) return false;
   if (r.headStyle === 'none' && r.tailStyle === 'none') return false;
   return arrowKind(r) === 'plain';
 }
