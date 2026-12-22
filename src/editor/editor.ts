@@ -2331,7 +2331,7 @@ export class Editor {
       // nothing goes past a fixed edge of the page grid
       const walls = this.walls?.();
       if (walls) {
-        if (!d.wallBox) { const b = this.selBox(); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
+        if (!d.wallBox) { const b = this.movingBox(d.brackets); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
         if (d.wallBox) to = clampMove(d.wallBox, to, walls);
       }
       this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
@@ -7233,6 +7233,11 @@ export class Editor {
     }
   }
 
+  /** The box of what moves with the selection: with the repeat brackets that go with its structures (`brackets`, or those round them now), picked or not. */
+  private movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
+    return brackets.some((id) => !this.sel.shapes.has(id)) ? selectionBox(this.doc, { ...this.sel, shapes: new Set([...this.sel.shapes, ...brackets]) }, this.measure()) : this.selBox();
+  }
+
   private movedLast: { doc: Doc; at: number[]; brackets: number[] } | null = null;
 
   /**
@@ -7263,7 +7268,9 @@ export class Editor {
       const now = sit(last.brackets);
       if (now.length === last.at.length && now.every((v, i) => Math.abs(v - last.at[i]) < 1e-3)) return last.brackets;
     }
-    const brackets = repeatBracketsOf(doc)(atoms);
+    // (empty brackets that were there before structures just put down inside them stay where they are)
+    const fresh = ids.every((id) => doc.addedNow('a', id));
+    const brackets = repeatBracketsOf(doc)(atoms).filter((id) => !fresh || doc.addedNow('s', id));
     this.movedLast = { doc, at: sit(brackets), brackets };
     return brackets;
   }
@@ -7448,14 +7455,20 @@ export class Editor {
     }
   }
 
-  /** Remove a bond and any bare carbon left on its own. */
+  /**
+   * Remove a bond and any bare carbon left on its own. The bond to a multicentre point selected
+   * alone, as a Variable Attachment drag leaves it, takes the point and keeps the atom it was
+   * dragged from, as the Delete key does (goesWithSelection; coordinators #1628).
+   */
   private removeBondAndOrphans(id: number): void {
     const doc = this.doc;
     const b = doc.bonds.get(id);
     if (!b) return;
+    const point = this.goesWithSelection({ kind: 'bond', id });
     doc.removeBond(id);
     for (const aid of [b.a1, b.a2]) {
       const a = doc.atoms.get(aid);
+      if (point && !a?.multi) continue;
       if (a && doc.degree(aid) === 0 && !a.label && a.z === 6) doc.removeAtom(aid);
     }
   }
@@ -7981,8 +7994,9 @@ export class Editor {
       if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = rule(b); if (to !== b.display) turned.push([id, to]); }
       return { m, atoms, bonds, turned };
     });
-    // (each as it is before any is turned, with its own repeat brackets round it)
-    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure()));
+    // (each as it is before any is turned, with its own repeat brackets round it, those read once for all of them)
+    const bracketsOf = repeatBracketsOf(doc);
+    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure(), bracketsOf));
     doc.edit(name, () => {
       for (const [k, { m, atoms, turned }] of plans.entries()) {
         const snap = snaps[k];
@@ -8074,6 +8088,7 @@ export class Editor {
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
+    this.bracketsHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
     if (!options.length) return false;
     const cycle = { version: -1, key, options, k: 0 };
@@ -8111,10 +8126,12 @@ export class Editor {
     if (of < 2) return false;
     // (a layout that can't keep the repeat brackets round the same atoms is passed over)
     // (with every other one passed over, the one on the page stays the one the next turn starts from)
+    const was = this.bracketsHeld, from = c.k;
     for (let n = 1; n < of; n++) {
-      const k = (c.k + n) % of;
+      const k = (from + n) % of;
       if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
     }
+    if (c.k === from) this.bracketsHeld = was;
     c.version = this.doc.version;
     return { k: c.k, of, label: c.options[c.k][0].label };
   }
@@ -8487,6 +8504,7 @@ export class Editor {
   smartCleanScheme(seeds: Map<number, Vec>[] = []): 'tidied' | 'matched' | 'fitted' | false {
     const key = this.stepsKey(this.selectedSteps());
     const c = this.reactionCycle;
+    this.bracketsHeld = false;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
     const tidied = this.cleanUp(seeds);
     if (!tidied || tidied === 'kept' || tidied === 'brackets') return this.cleanUpReaction();
@@ -9265,7 +9283,7 @@ export class Editor {
       this.changed();
       return true;
     }
-    const walls = this.walls?.(), b = walls && this.selBox();
+    const walls = this.walls?.(), b = walls && this.movingBox();
     if (walls && b) ({ x: dx, y: dy } = clampMove(b, { x: dx, y: dy }, walls));
     if (!dx && !dy) return true;
     this.doc.edit('Nudge', () => this.moveSelection(dx, dy));
