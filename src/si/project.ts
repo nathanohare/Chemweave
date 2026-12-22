@@ -2643,12 +2643,17 @@ export class SiProject {
 
   reference(id: string): Json | undefined { return this.references.find((r) => r.id === id); }
 
-  /** Add a reference (from My Library, or typed): it gets an id of its own; one already there with the same DOI is used instead. */
+  /** Add a reference (from My Library, or typed): it gets an id of its own; one already there with the same DOI, or for one with no DOI the same details, is used instead. */
   async addReference(ref: Json): Promise<string> {
     this.checkWritable();
     if (this.referencesHeld) throw new SiProjectError(this.referencesHeld);
     const doi = str(ref.doi).trim().toLowerCase();
-    const same = doi ? this.references.find((r) => str(r.doi).trim().toLowerCase() === doi) : undefined;
+    // duplicate-ok: what tells two references apart, not every field a reference has (its note and typed text are compared below)
+    const details = (r: Json): string => JSON.stringify(['type', 'authors', 'title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'].map((k) => (Array.isArray(r[k]) ? (r[k] as unknown[]) : [r[k]]).map((x) => String(x ?? '').trim())));
+    // (a note or a text of one's own that the one there doesn't have makes it another entry)
+    const own = (r: Json): boolean => ['note', 'typed'].every((k) => !str(ref[k]).trim() || str(ref[k]).trim() === str(r[k]).trim());
+    const said = str(ref.title).trim() || str(ref.journal).trim() ? details(ref) : null;
+    const same = doi ? this.references.find((r) => str(r.doi).trim().toLowerCase() === doi) : said ? this.references.find((r) => details(r) === said && own(r)) : undefined;
     if (same) return str(same.id);
     const id = newId('r');
     this.references.push({ ...ref, id });

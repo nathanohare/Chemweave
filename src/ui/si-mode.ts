@@ -74,7 +74,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
-import { SiRichBox } from './si-rich';
+import { KEEP_TAGS, SiRichBox, selectionHasTag, typeInto } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -89,6 +89,7 @@ import { nextMisspelled, setSiDictionary } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
+import { cloneJson } from '../si/pyjson';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable, tableFileName } from '../si/tables';
 import { nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
@@ -1772,7 +1773,11 @@ export class SiMode {
     if (!p) return Promise.resolve();
     // (read-only: nothing changes, and the tab shows it so again)
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); this.placeState(); this.figurePlaceState(); return Promise.resolve(); }
-    return this.act(async () => { f(); await p.saveSettings(); }, false).then(() => { this.placeState(); this.figurePlaceState(); });
+    return this.act(async () => {
+      // (a save that fails leaves the settings as they were: the preview shows what is saved, and the next save doesn't write this)
+      const was = cloneJson(p.settings);
+      try { f(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
+    }, false).then(() => { this.placeState(); this.figurePlaceState(); });
   }
 
   /** A structure's or figure's own Position or Wrap Text (a choice the same as the project's is not kept as its own). */
@@ -1899,13 +1904,13 @@ export class SiMode {
 
   /** A Font group command on the Live Preview's selection (si-preview.ts format). */
   private async formatPreview(pv: SiPreview, cmd: string, value?: string): Promise<void> {
+    // (Undo names the command)
+    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Grow Font', shrink: 'Shrink Font', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
+    const TOGGLES = { bold: 'bold', italic: 'italic', underline: 'underline', strike: 'strike', subscript: 'sub', superscript: 'sup', 'small-caps': 'smallCaps' } as const;
+    if (Object.hasOwn(TOGGLES, cmd)) { await pv.toggleLook(TOGGLES[cmd as keyof typeof TOGGLES], names[cmd]); pv.input.focus(); return; }
     if (!(await pv.ready())) return;
-    const toggle = (k: 'bold' | 'italic' | 'underline' | 'strike' | 'sub' | 'sup'): FormatLook => ({ [k]: !pv.selectionHas(k) });
     let look: FormatLook | 'clear' | null = null;
     switch (cmd) {
-      case 'bold': case 'italic': case 'underline': case 'strike': look = toggle(cmd); break;
-      case 'subscript': look = toggle('sub'); break;
-      case 'superscript': look = toggle('sup'); break;
       case 'clear': look = 'clear'; break;
       case 'font': look = value?.trim() ? { font: value.trim() } : null; break;
       case 'size': { const n = Number(value); look = n > 0 && n <= 400 ? { size: n } : null; break; }
@@ -1919,14 +1924,11 @@ export class SiMode {
         break;
       }
       case 'color': look = value ? { color: value } : null; break;
-      case 'small-caps': look = { smallCaps: !pv.selectionHas('smallCaps') }; break;
       case 'highlight': look = { highlight: pv.selectionHas('highlight') ? '' : '#ffff00' }; break;
       default:
         this.host.flash('In the Live Preview: Bold, Italic, Underline, Strikethrough, Subscript, Superscript, Small Caps, Highlight, Font, Size, Color and Clear All Formatting. Other changes are made on the SI page.', 7000);
         return;
     }
-    // (Undo names the command)
-    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Grow Font', shrink: 'Shrink Font', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
     if (look) await pv.format(look, names[cmd] ?? 'Format');
     pv.input.focus();
   }
@@ -2090,7 +2092,7 @@ export class SiMode {
     if (t === null) return;
     if (pv) { pv.pasteText(t); return; }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
-    document.execCommand('insertText', false, t);
+    typeInto(this.typing!, t, (m) => this.host.flash(m));
   }
 
   /** Insert ▸ Link and Insert ▸ Equation, in the Live Preview's text (greyed on the SI page, whose fields hold neither). */
@@ -2220,8 +2222,11 @@ export class SiMode {
 
   /** Type text (a symbol) where the person was typing; false when no SI text box was being typed in. */
   insertText(text: string): boolean {
+    // (typed in the Live Preview last: at its caret)
+    const pv = this.previewTyped;
+    if (pv) return pv.pasteText(text);
     if (!this.restoreTyping()) { this.host.flash('Click in a text box first, then choose the symbol.'); return false; }
-    document.execCommand('insertText', false, text);
+    typeInto(this.typing!, text, (m) => this.host.flash(m));
     return true;
   }
 
@@ -3580,7 +3585,7 @@ export class SiMode {
     if (!rel) return;
     const id = newId('f');
     await this.act(async () => {
-      const file = await pics.writePending();
+      const file = await pics.writePending(rel);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
@@ -3606,7 +3611,7 @@ export class SiMode {
       const got = await reading;
       if (!got) return;
       // (text after all, such as a SMILES with no drawing to be found: typed in as text, as a paste of text is)
-      if (got.kind === 'text') { document.execCommand('insertText', false, got.text.replace(/\uFFFC/g, '')); return; }
+      if (got.kind === 'text') { const box = document.activeElement?.closest<HTMLElement>('.si-rich'); if (box) typeInto(box, got.text, (m) => this.host.flash(m)); return; }
       rel = await pics.fromPasted(got);
       if (!rel && got.kind !== 'picture') this.host.flash('The clipboard has no picture or drawing. Copy a structure in ChemDraw or Chemweave, or a picture, first.');
     } catch (err) { this.host.flash(`The picture could not be added: ${err instanceof Error ? err.message : String(err)}`); return; }
@@ -3618,7 +3623,7 @@ export class SiMode {
     await this.act(async () => {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
-      const file = await pics.writePending();
+      const file = await pics.writePending(rel);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
       await p.writeSectionText(s, text);
     });
@@ -3707,7 +3712,7 @@ export class SiMode {
       const go = await askChoice('Structure to Name', `Replace the name “${compoundName(todo[0])}” with the structure’s IUPAC name?`, [{ value: 'go', label: 'Replace Name', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go') return;
     }
-    let named = 0, why = '';
+    let named = 0, why = '', failed = false;
     for (const c of todo) {
       const mol = await p.readStructure(c).catch(() => '');
       const got = await this.host.nameStructure(mol).catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }));
@@ -3716,7 +3721,10 @@ export class SiMode {
       if (!p.compounds.includes(c) || (await p.readStructure(c).catch(() => '')) !== mol) { why = 'The structure changed while it was being named, so the name was not used.'; continue; }
       if (!got.ok) { why = got.message; continue; }
       const v = valuesOf(c).name;
-      await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; });
+      failed = true;
+      await this.act(async () => { if (!fieldKeys(c).includes('name')) await p.addField(c, { key: 'name' }); await p.setValue(c, 'name', { ...(v && typeof v === 'object' && !Array.isArray(v) ? v : {}), text: capitalizeName(got.name) }); named++; failed = false; });
+      // (not saved: the reason is on the screen, and the rest would fail too)
+      if (failed) return;
     }
     if (todo.length === 1) this.host.flash(named ? 'Named from its structure; you can change the name.' : why || 'No name found.', named ? 3000 : 6000);
     else this.host.flash(`Named ${named} of ${todo.length} compounds${named < todo.length ? '; the others have no name the namer could confirm' : ''}.`, 6000);
@@ -3773,10 +3781,11 @@ export class SiMode {
     const now = sectionDefaults(s);
     // (a setting that decides whether other controls are there: the page is drawn again, so they follow it)
     const SHOWS_OTHERS: (keyof SpectrumLayout)[] = ['spectrum_frame', 'struct_frame', 'caption', 'link_style'];
-    const save = (key: keyof SpectrumLayout, value: unknown): void => void this.act(async () => {
-      // (every setting, in SI Assistant's order and form, so either program reads the file the same)
+    const save = (key: keyof SpectrumLayout, value: unknown): Promise<void> => this.act(async () => {
+      // (every setting, in SI Assistant's order and form, so either program reads the file the same; put back when it can't be saved)
+      const had = 'defaults' in s.data, was = s.data.defaults;
       s.data.defaults = defaultsJson({ ...sectionDefaults(s), [key]: value });
-      await p.saveSection(s);
+      try { await p.saveSection(s); } catch (e) { if (had) s.data.defaults = was; else delete s.data.defaults; throw e; }
     }, SHOWS_OTHERS.includes(key));
     const card = el('div', 'si-card');
     const h = el('h3', 'si-sub', 'How spectra are printed');
@@ -3790,7 +3799,7 @@ export class SiMode {
       const sel = el('select');
       for (const [v, t] of options) { const o = el('option', '', t); o.value = v; sel.append(o); }
       sel.value = String(now[key]);
-      sel.addEventListener('change', () => save(key, key === 'per_page' ? Number(sel.value) : sel.value));
+      sel.addEventListener('change', () => void save(key, key === 'per_page' ? Number(sel.value) : sel.value));
       cell.append(sel);
       r.append(cell);
     };
@@ -3800,7 +3809,7 @@ export class SiMode {
       const box = el('input');
       box.type = 'checkbox';
       box.checked = !!now[key];
-      box.addEventListener('change', () => save(key, box.checked));
+      box.addEventListener('change', () => void save(key, box.checked));
       cell.append(box, el('span', '', label));
       r.append(cell);
     };
@@ -3813,8 +3822,15 @@ export class SiMode {
       box.min = String(min);
       box.max = String(max);
       if (step) box.step = step;
-      box.value = String(Math.round(Number(now[key]) * k * 100) / 100);
-      this.bind(box, () => { const v = Number(box.value); if (Number.isFinite(v)) save(key, v / k); }, false);
+      const shown = (l: SpectrumLayout): string => String(Math.round(Number(l[key]) * k * 100) / 100);
+      box.value = shown(now);
+      const showSaved = this.bind(box, () => {
+        // (an emptied box changes nothing; and the box shows the value saved, held within its limits, unless more was typed in it meanwhile)
+        const typed = box.value;
+        const v = typed.trim() ? Number(typed) : NaN;
+        const back = (): void => { if (box.value === typed) showSaved(shown(sectionDefaults(s))); };
+        if (Number.isFinite(v)) void save(key, v / k).then(back); else back();
+      }, false);
       cell.append(box);
       if (suffix) cell.append(el('span', 'si-plabel', suffix));
       r.append(cell);
@@ -3826,7 +3842,7 @@ export class SiMode {
       const box = el('input');
       box.type = 'color';
       box.value = String(now[key]);
-      box.addEventListener('change', () => save(key, box.value));
+      box.addEventListener('change', () => void save(key, box.value));
       cell.append(box);
       r.append(cell);
     };
@@ -3876,8 +3892,10 @@ export class SiMode {
         await this.act(async () => {
           for (const c of p.compounds) {
             let touched = false;
+            const was = cloneJson(c.data);
             for (const [, i] of spectrumItems(c)) if (i.layout || i.pages) { delete i.layout; delete i.pages; touched = true; }
-            if (touched) await p.saveCompound(c);
+            // (put back when it can't be saved)
+            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); throw e; }
           }
         });
       })());
@@ -4770,6 +4788,9 @@ export class SiMode {
     this.pane.classList.toggle('si-live-off', shut);
   }
 
+  /** Ctrl+Shift+L and View ▸ Live Preview: hidden when it shows, shown when it doesn't (folded on a page with nothing to preview, too). */
+  private toggleLive(): void { this.setLive(this.live.el.classList.contains('off')); }
+
   /** Show or fold the live preview (remembered on this computer). */
   private setLive(on: boolean): void {
     this.liveOn = on;
@@ -4830,12 +4851,14 @@ export class SiMode {
   private liveStay = false;
   /** The number of the last page before the Spectra section, as last laid out (null: not since a change): the spectra's go on from it. */
   private wholeLast: number | null = null;
+  /** Changes the preview had to show so far (a page number worked out before the last one isn't kept). */
+  private liveChanges = 0;
   /** The pages of each PDF spectrum, by its bytes' fingerprint (counted once). */
   private pdfCounts = new Map<string, Promise<number | null>>();
 
   /** Update the live preview in `ms` (edits close together make one update); `dirty`: something changed, compile again. */
   private liveSoon(ms = 1000, dirty = true): void {
-    if (dirty) { this.liveDirty = true; this.wholeLast = null; }
+    if (dirty) { this.liveDirty = true; this.wholeLast = null; this.liveChanges++; }
     // (every spectrum read again: changes close together wait for one another a little longer)
     if (dirty && this.spectraAllFor && ms > 0) ms = Math.max(ms, 2500);
     if (!this.liveOn || !this.project) return;
@@ -4990,11 +5013,13 @@ export class SiMode {
   private async wholeLastPage(p: SiProject): Promise<number | null> {
     if (this.wholeLast !== null) return this.wholeLast;
     // (what prints before the Spectra section: the sections after it and the references print after its pages)
+    const changes = this.liveChanges;
     const got = await compileSi(p, this.liveHost(0), { kind: 'whole', beforeSpectra: true });
     const { DocFile } = await import('../document/doc-file');
     const lay = new DocFile({ ...got.doc, drawingStyle: { ...this.host.siStyle() } }).layout();
-    this.wholeLast = lay.pages[lay.pages.length - 1]?.n ?? null;
-    return this.wholeLast;
+    const last = lay.pages[lay.pages.length - 1]?.n ?? null;
+    if (changes === this.liveChanges && this.project === p) this.wholeLast = last;
+    return last;
   }
 
   /** A PDF's number of pages (counted once for each file's bytes). */
@@ -5489,6 +5514,9 @@ export class SiMode {
     const big = todo.filter((f) => sizeOf(f) > MAX_REPORT_BYTES && !vendorRawKind(f.name));
     if (big.length) this.host.flash(`${big.map((f) => f.name).join(', ')}: kept, but too large to read numbers from.`, 6000);
     const failed: string[] = [];
+    const found = (): string => { const v = valuesOf(c).hrms as Json | undefined; return v && foundIsFromReport(v) ? `${String(v.found)} filled from ${String((v[FOUND_FROM_KEY] as Json).file)}` : ''; };
+    const before = found();
+    let done = false;
     await this.act(async () => {
       // (the field and the reports are one step of Undo)
       if (!fieldKeys(c).includes('hrms')) await p.addField(c, { key: 'hrms' });
@@ -5497,10 +5525,17 @@ export class SiMode {
         try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${dropFailureReason(e)})`); continue; }
         await p.addHrmsReport(c, f.name, bytes, async () => { await this.syncFound(c); });
       }
+      done = true;
     });
-    if (failed.length) this.host.flash(notAdded(failed), 10000);
-    const v = valuesOf(c).hrms as Json | undefined;
-    if (v && foundIsFromReport(v)) this.host.flash(`Found m/z ${String(v.found)} filled from ${String((v[FOUND_FROM_KEY] as Json).file)}.`);
+    // (not when one could not be saved: the reason is on the screen)
+    if (!done) return;
+    // (one message: the window shows one at a time; and only a value these reports filled in)
+    const now = found(), v = valuesOf(c).hrms as Json | undefined;
+    const said = [
+      ...(failed.length ? [notAdded(failed)] : []),
+      ...(now && now !== before ? [`Found m/z ${now}${v && foundIsFromReport(v) ? ` filled from ${String((v[FOUND_FROM_KEY] as Json).file)}` : ''}.`] : []),
+    ];
+    if (said.length) this.host.flash(said.join(' '), failed.length ? 10000 : undefined);
   }
 
   /** The found-m/z note and the "differs" warning, once the reports are read; fills Found when it should be. */
@@ -6171,7 +6206,7 @@ export class SiMode {
       const stored = Object.keys(vals).find((x) => x.toLowerCase().split(/\s+/).join(' ') === k) ?? name;
       const cell = el('label', 'si-part si-gp-part');
       cell.append(el('span', 'si-plabel', name));
-      const box = new SiRichBox(partText(vals[stored]), {
+      const box: SiRichBox = new SiRichBox(partText(vals[stored]), {
         label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m),
         // (from the compound as it is when saved: the other boxes' values typed since the page was drawn are kept)
         changed: (t) => void this.act(() => {
@@ -6179,7 +6214,7 @@ export class SiMode {
           const cur = now && typeof now === 'object' && !Array.isArray(now) ? (now as Json) : {};
           const curVals = (cur.values && typeof cur.values === 'object' && !Array.isArray(cur.values) ? cur.values : {}) as Json;
           return p.setValue(c, 'procedure', { ...cur, values: { ...curVals, [stored]: t } });
-        }, false, c),
+        }, false, c, () => box),
       }, false, AUTO[k] ? `auto: ${AUTO[k]}` : '');
       this.boxes.push(box);
       cell.append(box.el);
@@ -6561,9 +6596,10 @@ export class SiMode {
   /**
    * A plain input saved as it is typed in: 0.7 s after the last key (`live`), when it is left,
    * and by commitAll (a tab switched or closed, the window closing) while it still has the keys.
-   * Inputs whose change draws the page again are not `live`.
+   * Inputs whose change draws the page again are not `live`. Gives a way to show the value as it was
+   * saved (held within its limits), which is then what a change is told from.
    */
-  private bind(input: HTMLInputElement, save: () => void, live = true): void {
+  private bind(input: HTMLInputElement, save: () => void, live = true): (saved: string) => void {
     let last = input.value;
     let timer = 0;
     const flush = (): void => {
@@ -6577,6 +6613,7 @@ export class SiMode {
     if (live) input.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
     input.addEventListener('change', flush);
     this.flushers.push(flush);
+    return (saved) => { last = saved; input.value = saved; };
   }
 
   /** A read-only project's fields can be read and copied, not changed. */
@@ -6595,7 +6632,7 @@ export class SiMode {
     const inText = (e.target as HTMLElement).closest('input, select, textarea, [contenteditable="true"]');
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); void this.run('new-compound'); return; }
     if (e.key === 'F7' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); void this.run('spelling'); return; }
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); this.setLive(!this.liveOn); return; }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); this.toggleLive(); return; }
     // (Find and Go To from anywhere in the pane; the Live Preview takes its own Ctrl+F first)
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.defaultPrevented && ['f', 'g', 'h'].includes(e.key.toLowerCase())) {
       e.preventDefault();
@@ -6947,7 +6984,13 @@ export class SiMode {
     if (this.compiling || this.project !== p) return;
     this.compiling = true;
     // a window with how far along it is and Cancel: a large SI takes a while
-    const { compileProgress, CompileCancelled } = await import('./si-progress');
+    let progress: typeof import('./si-progress');
+    try { progress = await import('./si-progress'); } catch (e) {
+      this.compiling = false;
+      this.host.flash(`Could not compile the SI: ${e instanceof Error ? e.message : String(e)}`, 6000);
+      return;
+    }
+    const { compileProgress, CompileCancelled } = progress;
     const bar = compileProgress(pdf ? 'Compile to PDF' : 'Compile', ['Reading the project…', 'Laying out the pages…', ...(pdf ? ['Writing the PDF…'] : [])]);
     let got;
     try {
@@ -7467,7 +7510,7 @@ export class SiMode {
         return;
       }
       case 'live-preview':
-        this.setLive(!this.liveOn);
+        this.toggleLive();
         return;
       case 'new-comment': await this.newComment(); return;
       case 'comment-prev': case 'comment-next': {
@@ -7546,9 +7589,13 @@ export class SiMode {
         // a project file: opened again from the file (its unsaved changes dropped, once the person agrees)
         if ((p.file !== null || p.fileName !== null) && this.host.reloadFile) { this.forgetStructure(); await this.host.reloadFile(p); return; }
         this.forgetStructure();
-        await this.act(() => p.reload());
-        this.host.changed();
-        this.host.flash('Read the project folder again.');
+        {
+          let read = false;
+          await this.act(async () => { await p.reload(); read = true; });
+          this.host.changed();
+          // (not when it could not be read: the reason is on the screen)
+          if (read) this.host.flash('Read the project folder again.');
+        }
         return;
       case 'project-settings':
         this.projectSettings();
@@ -7637,6 +7684,8 @@ export class SiMode {
       if (box?.contentEditable === 'false') { const r = document.createRange(); r.selectNodeContents(box); const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(r); } else document.execCommand('selectAll');
       return;
     }
+    // (a cut from a button reaches the box with no beforeinput to refuse it)
+    if (cmd === 'cut' && this.typing && selectionHasTag(this.typing)) { this.host.flash(KEEP_TAGS); return; }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();
@@ -7650,7 +7699,7 @@ export class SiMode {
       at.dispatchEvent(ev);
       if (ev.defaultPrevented) return;
     }
-    document.execCommand('insertText', false, got.plain.replace(/\uFFFC/g, ''));
+    typeInto(this.typing!, got.plain, (m) => this.host.flash(m));
   }
 
   /** The copied text, with its HTML when there is some; null (said why) when the clipboard can't be read from a button. */
@@ -8070,7 +8119,7 @@ export class SiMode {
         const now = valuesOf(c).references;
         const v: Json = now && typeof now === 'object' && !Array.isArray(now) ? (now as Json) : { text: '', refs: [] };
         const refs = Array.isArray(v.refs) ? (v.refs as string[]) : [];
-        await p.setValue(c, 'references', { ...v, refs: [...refs, ...ids.filter((i) => !refs.includes(i))] });
+        await p.setValue(c, 'references', { ...v, refs: [...refs, ...new Set(ids.filter((i) => !refs.includes(i)))] });
       }
       done = true;
     });
@@ -8095,6 +8144,12 @@ export function formulaNode(f: string): Node {
   }
   if (ch) span.append(el('sup', '', (ch[2] ?? ch[3]).replace('-', '−')));
   return span;
+}
+
+/** Put an object's own values back as they were (`was`, a copy): the object stays the same one, as others hold it. */
+function putBack(o: Json, was: Json): void {
+  for (const k of Object.keys(o)) if (!(k in was)) delete o[k];
+  Object.assign(o, was);
 }
 
 /** The fields shown with `k` shown too: just before the first field shown that comes after it in the full list (the order chosen is kept). */
