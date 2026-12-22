@@ -14,7 +14,6 @@ Fixed: Files: Open Their Version says so when the other person's file can't be r
 Fixed: Files: after a colleague's lock file took the place of yours and was removed, yours is written again, so others are told that you have the file open.
 Fixed: Files: with files changed on disk reloading by themselves, one that can't be opened, or still can't be read after half a minute, shows its error once for each change, and is then offered like any other change. The error came back every five seconds.
 Fixed: Files: a file reopened after a crash keeps its own AutoSave switch. AutoSave switched off for that file came back on and wrote over it.
-Fixed: Desktop app: switching recovery copies off no longer loses track of the lock files still in place, so they are cleaned up at the next start after a crash.
 Fixed: Files: the message that a file is open in Word, Excel or PowerPoint gives the person's name as they wrote it. It could show Chinese characters instead.
 Fixed: Web version: recovery copies and Version History go on working after the browser closes its storage or fails to open it once. They stopped until the page was reloaded.
 Fixed: Files: a lock file that was deleted while you still have its file open is written again within about 15 seconds, so others are told that you have it open.

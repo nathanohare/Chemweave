@@ -3,7 +3,7 @@ Fixed: Files: a list of SMILES whose lines end the old Mac way (a carriage retur
 Fixed: Slides: opening a damaged PowerPoint file whose table has a wide grid and thousands of empty rows no longer uses up the memory: the table is cut to its first rows, and the notes on opening say so.
 Fixed: Files: a CDXML file whose diagram has Windows line ends in its outline opens after one of its texts was changed in ChemDraw, instead of stopping with an error.
 Fixed: Document: Spelling and Grammar finds a word written twice when it starts or ends in an accented or Greek letter ("état état"), and no longer takes the end of one word and the start of the next for the same word ("thé hé").
-Fixed: SI Project: Import SI keeps a figure or table whose caption holds a line separator character (U+2028), and shows the whole caption.
+Fixed: SI Project: Import SI keeps a figure or table whose caption holds a line separator character (U+2028).
 Fixed: SI Project: a number alone after the dot of a typed formula ("C6H6·3") is shown as typed, not as a subscript.
 Under the hood: Checks: five of the project's own checks and a test helper catch forms they missed, such as copied code after a template string, a comment inside a list of frozen values, a number from a file with a cap on only part of it or only a lower limit, a loop with a condition in several parts, and a pattern whose overlapping repeats are in groups.
 Under the hood: Text patterns the stricter checks found that slowed down sharply on a very long run of one character (in formulas, charges, adducts, field codes, file and author names and the like) are rewritten, and a font file that names the same characters thousands of times is read only as far as Unicode has characters.

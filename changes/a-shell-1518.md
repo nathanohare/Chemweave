@@ -1,5 +1,4 @@
 Fixed: Drawing Style: "Use this style for new canvases" (and Set as Default in Settings) keeps the numbers you changed: an edited style is saved among your custom styles under a name of its own, such as "ACS Document 1996 (custom)", and new tabs start in it. Before, they started in the unedited one. Editing that copy again changes it, unless another kind of tab starts in it or another open tab is in it.
-Fixed: Drawing Style: the gray default size of the Results text, and its gap under the arrow, follow the size of the arrow text and the captions as you change them.
 Fixed: Settings: in the web version, choosing another AI service shows whether that service's saved key is remembered, so saving doesn't move the key between this tab and the browser's storage unless you change the box.
 Fixed: Settings: the AI model test accepts an Ollama model typed without its tag (llama3.2 for llama3.2:latest), and a model missing from the service's list that answers when asked.
 Fixed: Style panel: the color menu opens above its button when there is no room for it below, so More Colors… can always be reached.
