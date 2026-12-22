@@ -3958,7 +3958,7 @@ class DocxReader {
     const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
     if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float, undefined, turn, keep)) return;
     const px = imageSize(bytes, mime) ?? undefined;
-    this.emitObject(ctx, { kind: 'picture', src: pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(ext)), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
+    this.emitObject(ctx, { kind: 'picture', src: pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(ext) ?? part.ext), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
 
   /** Older (VML) pictures, and embedded objects with their picture (ChemDraw's too, until opened to be changed). */

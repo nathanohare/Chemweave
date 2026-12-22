@@ -1991,8 +1991,9 @@ class DocxWriter {
     if (o.kind === 'picture' && o.embed) return this.embedded(main, id, o, o.embed, rPr);
     // a structure saved as a ChemDraw object: one that came from a ChemDraw object, or any when
     // structures are saved as ChemDraw objects (in the line only: as Word keeps objects). One
-    // turned or flipped stays an object only when it came from one, its shape turned (objectXml), as Word's other objects are
-    if (o.kind === 'drawing' && !floatOf(o) && (o.ole || (!o.rot && !o.flipH && !o.flipV)) && !o.frame && !lookOf(o)) {
+    // turned stays an object only when it came from one, its shape turned (objectXml), as Word's other objects are. A flipped one goes as a
+    // picture: the object's own drawing isn't flipped, so with wedge bonds the page would show one enantiomer and ChemDraw open the other
+    if (o.kind === 'drawing' && !floatOf(o) && (o.ole || !o.rot) && !o.flipH && !o.flipV && !o.frame && !lookOf(o)) {
       const prog = o.ole ?? (this.deps.chemdrawObjects && o.contents.atoms.length ? chemdrawProg() : undefined);
       const got = prog ? await this.chemdrawDrawing(main, id, o, prog, rPr) : null;
       if (got) return got;

@@ -67,8 +67,8 @@ export function canonicalPicture(mime: string): string {
 export function picturePart(mime: string | undefined, sourceExt?: string, bytes?: Uint8Array): { ext: string; type: string; byDefault: boolean } | null {
   let m = canonicalPicture(mime ?? '');
   const se = sourceExt?.toLowerCase();
-  // (a compressed metafile, whatever type its file gives it: saved as .emf, its zipped bytes would be read as no metafile)
-  if (se === 'emz' || se === 'wmz') m = EXT_OTHER[se];
+  // (a compressed metafile (a gzip file, RFC 1952), whatever type its file gives it: saved as .emf, its zipped bytes would be read as no metafile)
+  if ((se === 'emz' || se === 'wmz') && (!bytes || (bytes[0] === 0x1f && bytes[1] === 0x8b))) m = EXT_OTHER[se];
   if (!PICTURE_EXT[m] && !m.startsWith('image/')) {
     // (no picture type given: by its name, else by its first bytes, else by its name among the other
     // kinds Office files hold, as a preview read with its extension only is: HD Photo's .wdp)

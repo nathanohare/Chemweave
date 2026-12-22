@@ -420,16 +420,19 @@ function switchArg(words: { text: string; quoted: boolean }[], name: string): st
 export function parseXe(instr: string): IndexMark | null {
   const w = fieldWords(instr);
   if (w[0]?.text.toUpperCase() !== 'XE' || !w[1]) return null;
-  // levels are split at colons not escaped (\:)
-  const levels = w[1].text.split(notAfter(/:/, /\\/)).map((x) => x.replace(/\\:/g, ':').trim());
-  if (!levels[0]) return null;
   const see = switchArg(w, 't');
+  return indexMark(w[1].text, { ...(typeof see === 'string' && see ? { see } : {}), ...(switchArg(w, 'b') ? { bold: true } : {}), ...(switchArg(w, 'i') ? { italic: true } : {}) });
+}
+
+/** An index entry from its text as Word has it ("main:sub"), or null for an empty one. */
+export function indexMark(text: string, more: Omit<IndexMark, 'main' | 'sub'> = {}): IndexMark | null {
+  // levels are split at colons not escaped (\:)
+  const levels = text.split(notAfter(/:/, /\\/)).map((x) => x.replace(/\\:/g, ':').trim());
+  if (!levels[0]) return null;
   return {
     main: levels[0],
     ...(levels.length > 1 && levels.slice(1).join(', ') ? { sub: levels.slice(1).join(', ') } : {}),
-    ...(typeof see === 'string' && see ? { see } : {}),
-    ...(switchArg(w, 'b') ? { bold: true } : {}),
-    ...(switchArg(w, 'i') ? { italic: true } : {}),
+    ...more,
   };
 }
 

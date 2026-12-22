@@ -64,6 +64,26 @@ describe('pictures in Word files (#1378)', () => {
     }
   });
 
+  it('saves back a picture of an unknown kind whose part has a name of another kind (.bin), as it says it does', async () => {
+    const files = unzipSync(await docxPicture('bin', new Uint8Array([1, 2, 3, 4])));
+    const types = '[Content_Types].xml', path = Object.keys(files).find((p) => p.startsWith('word/media/'))!;
+    files[types] = strToU8(strFromU8(files[types]).replace('</Types>', `<Override PartName="/${path}" ContentType="image/x-thing"/></Types>`));
+    const { doc, warnings } = await readDocx(zipSync(files));
+    expect(warnings.join(' ')).toContain('kept');
+    const said: string[] = [], saved = unzipSync(await writeDocx(doc, { ...deps, warn: (w) => said.push(w) }));
+    expect(Object.keys(saved).filter((p) => p.startsWith('word/media/')).map((p) => [...saved[p]])).toEqual([[1, 2, 3, 4]]);
+    expect(said).toEqual([]);
+  });
+
+  it('takes a picture named .emz that is no compressed file by its own type', async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const files = unzipSync(await docxPicture('emz', png));
+    const types = '[Content_Types].xml', path = Object.keys(files).find((p) => p.startsWith('word/media/'))!;
+    files[types] = strToU8(strFromU8(files[types]).replace('</Types>', `<Override PartName="/${path}" ContentType="image/png"/></Types>`));
+    const o = objects((await readDocx(zipSync(files))).doc)[0];
+    expect(o.kind === 'picture' && fromDataUrl(o.src).mime).toBe('image/png');
+  });
+
   it('shows a bitmap with no BMP file header (.dib) as the BMP file it is the body of', async () => {
     const { doc } = await readDocx(await docxPicture('dib', dib()));
     const o = objects(doc)[0];
@@ -89,14 +109,20 @@ describe('drawings in Word files (#1378)', () => {
     expect(strFromU8(files[MAIN])).toContain(`<w:hyperlink r:id="${id}"`);
   });
 
-  it('keeps a drawing that came from a ChemDraw object an object when it is turned or flipped', async () => {
-    const t = one({ kind: 'drawing', contents: new Doc().contents(), ole: 'ChemDraw.Document.6.0', rot: 30, flipH: true });
+  it('keeps a drawing that came from a ChemDraw object an object when it is turned, and saves a flipped one as a picture of what it shows', async () => {
+    const t = one({ kind: 'drawing', contents: new Doc().contents(), ole: 'ChemDraw.Document.6.0', rot: 30 });
     const files = unzipSync(await writeDocx(t, { ...deps, cdx: () => new Uint8Array([1, 2, 3]) }));
     const xml = strFromU8(files[MAIN]);
     expect(xml).toContain('<o:OLEObject');
-    // (VML: ECMA-376 Part 4, the shape's style: rotation in degrees, flip x or y)
+    // (VML: ECMA-376 Part 4, the shape's style: rotation in degrees)
     expect(xml).toMatch(/<v:shape [^>]*rotation:30/);
-    expect(xml).toMatch(/<v:shape [^>]*flip:x/);
+    // (the object would hold the drawing as it was before the flip: with wedge bonds, the other enantiomer)
+    for (const flip of [{ flipH: true }, { flipV: true }]) {
+      const f = one({ kind: 'drawing', contents: new Doc().contents(), ole: 'ChemDraw.Document.6.0', ...flip });
+      const out = strFromU8(unzipSync(await writeDocx(f, { ...deps, cdx: () => new Uint8Array([1, 2, 3]) }))[MAIN]);
+      expect(out).not.toContain('<o:OLEObject');
+      expect(out).toMatch(/flip[HV]="1"/);
+    }
   });
 });
 
@@ -144,17 +170,60 @@ describe('RTF files (#1378)', () => {
     }
   });
 
+  const field = (code: string, lines: string) => `{\\field{\\*\\fldinst ${code}}{\\fldrslt ${lines}}}`;
+  const H1 = '\\pard\\outlinelevel0 ', P = '\\pard\\plain ';
+
   it('opens a table of contents, a table of figures, an index and a table of authorities as live ones, without the old lines, and saves them back', async () => {
-    const codes = ['TOC \\\\o "1-2" \\\\h', 'TOC \\\\h \\\\c "Figure"', 'INDEX \\\\c "2"', 'TOA \\\\c 1'];
-    const { doc } = rtf(codes.map((c) => `{\\field{\\*\\fldinst ${c}}{\\fldrslt old line\\tab 1\\par {\\*\\bkmkstart Gone}{\\*\\bkmkend Gone}another}}\\par `).join('') + 'After\\par');
-    expect(objects(doc).map((o) => o.kind)).toEqual(['toc', 'tof', 'index', 'toa']);
+    // (each line of theirs is a heading, a caption, an entry or a citation of the text, with a page number)
+    const text = `${H1}Methods\\par ${H1}Results\\par ${P}Figure {\\field{\\*\\fldinst SEQ Figure}{\\fldrslt 1}}. Setup\\par ` +
+      `Solvents{\\v{\\xe{Solvents:Water}}}{\\field{\\*\\fldinst TA \\\\l "Doe v. Roe" \\\\s "Doe" \\\\c 1}{\\fldrslt}}\\par `;
+    const lists: [string, string][] = [
+      ['TOC \\\\o "1-2" \\\\h', 'Methods\\tab 1\\par {\\*\\bkmkstart Gone}{\\*\\bkmkend Gone}Results\\tab 2'], ['TOC \\\\h \\\\c "Figure"', 'Figure 1. Setup\\tab 2'],
+      ['INDEX \\\\c "2"', 'Solvents\\par Water, 2, 3'], ['TOA \\\\c 1', 'Cases\\par Doe v. Roe\\tab 2'],
+    ];
+    const { doc } = rtf(lists.map(([c, l]) => `${field(c, l)}\\par `).join('') + text + 'After\\par');
+    expect(objects(doc).map((o) => o.kind)).toEqual(['toc', 'tof', 'index', 'toa', 'seq']);
     expect(objects(doc)[0]).toEqual({ kind: 'toc', levels: 2 });
     expect(objects(doc)[1]).toEqual({ kind: 'tof', name: 'Figure' });
-    expect(plain(doc)).not.toMatch(/old|another/);
-    expect(plain(doc).split('\n')).toHaveLength(5);
+    expect(plain(doc).split('\n').slice(4)).toEqual(['Methods', 'Results', 'Figure \uFFFC. Setup', 'Solvents', 'After']);
+    expect(doc.paras[7].xe).toEqual([{ main: 'Solvents', sub: 'Water' }]);
     expect(doc.paras.some((p) => p.marks?.includes('Gone'))).toBe(false);
     const again = readRtf(await writeRtf(doc)).doc;
     expect(objects(again)).toEqual(objects(doc));
+  });
+
+  it('keeps the lines of a contents or index that lists more than the headings, captions or entries read', () => {
+    const lists: [string, string][] = [
+      // (Word's field codes: TOC \\f lists TC entries, \\t paragraphs of other styles, \\o levels, \\b a part of the text; INDEX \\f entries of one kind)
+      ['TOC \\\\f \\\\h', 'By hand\\tab 1'], ['TOC \\\\t "My Style,1"', 'Styled\\tab 1'], ['TOC \\\\o "1-4"', 'Methods\\tab 1\\par Fourth level\\tab 2'],
+      ['TOC \\\\b Part \\\\o "1-3"', 'Methods\\tab 1'], ['INDEX \\\\c "1"', 'Unmarked, 1'], ['INDEX \\\\f "a"', 'Water, 1'], ['TOC \\\\c "Figure"', 'Figure 1. Typed\\tab 1'],
+    ];
+    for (const [code, lines] of lists) {
+      const { doc } = rtf(`${field(code, `${lines}\\par `)}${H1}Methods\\par ${P}Water{\\xe Water}\\par`);
+      expect(objects(doc), code).toEqual([]);
+      for (const line of lines.split('\\par ')) expect(plain(doc).split('\n'), code).toContain(line.replace('\\tab ', '\t'));
+      // (and the entry is no text of the paragraph it marks)
+      expect(plain(doc), code).toMatch(/\nWater$/);
+    }
+  });
+
+  it('keeps the paragraph after a contents or index apart from it, with its style, and one that starts in a line of text as its lines, once', () => {
+    const { doc } = rtf(`${field('TOC \\\\o "1-3"', 'Methods\\tab 1\\par ')}{\\*\\bkmkstart Here}{\\*\\bkmkend Here}${H1}\\qc Methods\\par ${P}Body\\par`);
+    expect(plain(doc).split('\n')).toEqual(['\uFFFC', 'Methods', 'Body']);
+    expect(doc.paras[0]).toEqual({});
+    expect(doc.paras[1]).toMatchObject({ style: 'Heading1', align: 'center', marks: ['Here'] });
+    const after = rtf(`\\trowd\\cellx900\\pard\\intbl Cell\\cell\\row ${P}${field('TOC \\\\o "1-3"', 'Methods\\tab 1\\par ')}${H1}Methods\\par`).doc;
+    expect(objects(after).map((o) => o.kind)).toEqual(['table', 'toc']);
+    expect(plain(after).split('\n')).toEqual(['\uFFFC', '\uFFFC', 'Methods']);
+    const mid = rtf(`Intro ${field('TOC \\\\o "1-3"', 'Methods\\tab 1\\par Results\\tab 2\\par ')}After\\par ${H1}Methods\\par Results\\par`).doc;
+    expect(objects(mid)).toEqual([]);
+    expect(plain(mid).split('\n').slice(0, 3)).toEqual(['Intro Methods\t1', 'Results\t2', 'After']);
+  });
+
+  it('reads index entries marked as RTF\'s own \\xe, with their subentry, cross-reference and page number\'s look', () => {
+    const { doc } = rtf('Ice{\\v{\\xe\\bxe {\\b Water:Ice}}} and{\\xe Aqua{\\txe See Water}}{\\tc Entry} more\\par');
+    expect(plain(doc)).toBe('Ice and more');
+    expect(doc.paras[0].xe).toEqual([{ main: 'Water', sub: 'Ice', bold: true }, { main: 'Aqua', see: 'See Water' }]);
   });
 });
 
@@ -228,9 +297,70 @@ describe('OpenDocument files (#1378)', () => {
     expect(objects(readOdt(bytes).doc)).toEqual([{ kind: 'seq', name: 'Figure' }, { kind: 'seq', name: 'Figure' }]);
   });
 
+  it('keeps caption numbers as the file shows them where counting here would give others', async () => {
+    const t = doc(['Figure FIVE', 'Figure SIX', 'Table ONE'], [{}, {}, {}]);
+    const files = unzipSync(await writeOdt(t));
+    const seq = (name: string, n: number, f: string) => `<text:sequence text:name="${name}" text:formula="ooow:${f}" style:num-format="1">${n}</text:sequence>`;
+    files['content.xml'] = strToU8(strFromU8(files['content.xml']).replace('FIVE', seq('Figure', 5, '5')).replace('SIX', seq('Figure', 6, 'Figure+1')).replace('ONE', seq('Table', 1, 'Table+1')));
+    const back = readOdt(zipSync(files)).doc;
+    expect(plain(back).split('\n')).toEqual(['Figure 5', 'Figure 6', 'Table \uFFFC']);
+  });
+
   it('keeps index entries', async () => {
     const xe = [{ main: 'Solvents', sub: 'Water' }, { main: 'Yields' }];
-    expect(readOdt(await writeOdt(doc(['Text'], [{ xe }]))).doc.paras[0].xe).toMatchObject(xe);
+    const bytes = await writeOdt(doc(['Text'], [{ xe }]));
+    // (ODF 1.3 Part 3, 19.827 and 19.877: the first key in text:key1, the text the index shows in text:string-value)
+    expect(strFromU8(unzipSync(bytes)['content.xml'])).toContain('<text:alphabetical-index-mark text:string-value="Water" text:key1="Solvents"/>');
+    expect(readOdt(bytes).doc.paras[0].xe).toEqual(xe);
+  });
+
+  it('reads index entries round a word and under two keys, and leaves out a cross-reference with a note', async () => {
+    const files = unzipSync(await writeOdt(doc(['Boil the WATER now'], [{}])));
+    const start = (id: string, more = '') => `<text:alphabetical-index-mark-start text:id="${id}"${more}/>`, end = (id: string) => `<text:alphabetical-index-mark-end text:id="${id}"/>`;
+    files['content.xml'] = strToU8(strFromU8(files['content.xml']).replace('WATER', `${start('a')}hot ${start('b', ' text:key1="Solvents"')}<text:span>wa</text:span>ter${end('a')}${end('b')}${start('c')}` +
+      '<text:alphabetical-index-mark text:string-value="Ice" text:key1="Solvents" text:key2="Water"/>'));
+    const back = readOdt(zipSync(files)).doc;
+    expect(plain(back)).toBe('Boil the hot water now');
+    expect(back.paras[0].xe).toEqual([{ main: 'hot water' }, { main: 'Solvents', sub: 'water' }, { main: 'Solvents', sub: 'Water, Ice' }]);
+    const warned: string[] = [];
+    const see = readOdt(await writeOdt(doc(['Text'], [{ xe: [{ main: 'Aqua', see: 'See Water' }, { main: 'Water' }] }]), { warn: (w) => warned.push(w) })).doc;
+    expect(see.paras[0].xe).toEqual([{ main: 'Water' }]);
+    expect(warned.join(' ')).toContain('Index entries that refer to another entry');
+  });
+
+  it('keeps the lines of a table of contents that lists more than the headings read', async () => {
+    const t = doc([], [{}, { style: 'Heading1' }]);
+    t.runs = [objectRun(1, N()), { ...N(), text: '\nMethods' }];
+    t.objects = { 1: { kind: 'toc', levels: 3 } };
+    const files = unzipSync(await writeOdt(t));
+    const more = (lines: string) => { const f = { ...files }; f['content.xml'] = strToU8(strFromU8(f['content.xml']).replace('</text:index-body>', `${lines}</text:index-body>`)); return readOdt(zipSync(f)).doc; };
+    const kept = more('<text:p>Marked by hand<text:tab/>2</text:p>');
+    expect(objects(kept)).toEqual([]);
+    expect(plain(kept)).toMatch(/^Methods\t.*\nMarked by hand\t2\nMethods$/);
+    expect(objects(more('<text:p>1.<text:tab/>Methods<text:tab/>4</text:p>'))).toEqual([{ kind: 'toc', levels: 3 }]);
+  });
+
+  it('keeps the page number a table starts at, at the document\'s start and further on, with its title or without', async () => {
+    for (const title of [undefined, [{ text: 'Yields' }]]) {
+      const table: TableData = { cols: [90], head: 0, lines: 'grid', rows: [[{ runs: [{ text: 'A' }] }]], ...(title ? { title } : {}) };
+      const t = doc([], [{}, {}, { section: { kind: 'nextPage', restart: 7 } }, {}, { pageBreak: true }]);
+      t.runs = [objectRun(1, N()), { ...N(), text: '\nBetween\n' }, objectRun(2, N()), { ...N(), text: '\nMore\n' }, objectRun(3, N())];
+      t.objects = { 1: { kind: 'table', table }, 2: { kind: 'table', table }, 3: { kind: 'table', table } };
+      t.hf = { ...t.hf, start: 4 };
+      const back = readOdt(await writeOdt(t)).doc;
+      expect(back.hf.start).toBe(4);
+      expect(back.paras[2].section).toMatchObject({ kind: 'nextPage', restart: 7 });
+      expect(back.paras.map((p) => !!p.pageBreak)).toEqual([false, false, false, false, true]);
+      expect(objects(back)[0]).toMatchObject({ kind: 'table', ...(title ? { table: { title } } : {}) });
+    }
+  });
+
+  it('keeps page numbers that start at 0', async () => {
+    const t = doc(['One', 'Two'], [{}, { section: { kind: 'nextPage', restart: 0 } }]);
+    t.hf = { ...t.hf, start: 0 };
+    const back = readOdt(await writeOdt(t)).doc;
+    expect(back.hf.start).toBe(0);
+    expect(back.paras[1].section).toMatchObject({ restart: 0 });
   });
 
   it('keeps a section\'s new page with its page number, and the number the pages start at', async () => {

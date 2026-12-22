@@ -31,8 +31,8 @@ import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { TOC_INDENT, captionSwitch, listsAll, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -79,7 +79,7 @@ interface CharState {
   /** A footnote nested too deep (MAX_NOTE_NESTING), read as the text of the one round it: its \\ftnalt is not that one's. */
   flatNote?: boolean;
   /** What the group's text goes to. */
-  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv';
+  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv' | 'xe' | 'txe';
 }
 
 interface ParaState {
@@ -93,7 +93,7 @@ interface ParaState {
 const clonePs = (p: ParaState): ParaState => (p.tabs ? { ...p, tabs: [...p.tabs] } : { ...p });
 
 /** Destinations whose text isn't the document's. */
-const SKIP = new Set(['info', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'filetbl', 'object', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
+const SKIP = new Set(['info', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'filetbl', 'object', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'tc', 'tcn', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
 
 /** The Windows code page of each font character set (\\fcharsetN, RTF 1.9.1's font table). */
 // (0, ANSI, is left out: it means the file's own \\ansicpgN, not always 1252)
@@ -144,7 +144,10 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
   const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) src += String.fromCharCode(...bytes.subarray(i, i + CH));
   if (!/^\s*\{\\rtf/.test(src)) throw new Error('Not an RTF file');
-  return new RtfReader(src).read();
+  const reader = new RtfReader(src), got = reader.read();
+  // (read again with the lists that can be worked out here in place of their lines: which ones is known only with the whole text read)
+  const live = reader.liveLists(got.doc);
+  return live.size ? new RtfReader(src, live).read() : got;
 }
 
 export { isRtf } from './doc-sniff';
@@ -168,14 +171,22 @@ interface ShapeState {
   crop?: { l?: number; t?: number; r?: number; b?: number };
 }
 
+interface ListLines { at: number; o: Extract<DocObject, { kind: 'toc' | 'tof' | 'index' | 'toa' }>; /** Its paragraphs: the first, and the one after the last. */ from: number; to: number }
+/** The most list fields looked at to be made live (each is worked out from the whole text); the rest keep their lines. */
+const MAX_LISTS = 100;
+
 interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
   /** In the instruction of another field (or in that field's result): what it shows belongs to that instruction, not to the text. */
   inCode?: boolean;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
-  /** A contents, an index or another list put in as this program's own (listField). */
-  list?: boolean;
+  /** Its place in the file. */
+  at: number;
+  /** Its result has begun, or it was put in as a list (listField): it isn't asked again at the field's end. */
+  asked?: boolean;
+  /** A contents, an index or another list whose lines are being read as text (listField). */
+  list?: ListLines;
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
   seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The number the hidden result cached, which a later \\s or \\r reads. */ cache?: string; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
@@ -424,7 +435,8 @@ class RtfReader {
   /** The page number fields read in headers and footers. */
   private pageFields = new Set<number>();
 
-  constructor(private src: string) {
+  /** `live`: the list fields (by their place in the file) put in as this program's own; none on a first reading (see liveLists). */
+  constructor(private src: string, private live: ReadonlySet<number> = new Set()) {
     this.lookWork = lookBudget(src.length);
     this.own = src.includes('{\\*\\generator Chemweave;}');
   }
@@ -529,18 +541,62 @@ class RtfReader {
    */
   private listField(): boolean {
     const f = this.field;
-    if (!f || f.outer || f.inCode || this.note || this.ps.intbl || this.st.hidden || this.row.length || this.b.hasText) return false;
+    if (!f || f.asked) return false;
+    f.asked = true;
+    if (f.outer || f.inCode || this.note || this.ps.intbl || this.st.hidden || this.row.length || this.b.hasText) return false;
     const ins = f.inst.trim();
     const index = parseIndex(ins), toa = index ? null : parseToa(ins);
-    const o: DocObject | null = index ? { kind: 'index', ...index } : toa ? { kind: 'toa', ...toa } : parseToc(ins);
-    if (!o) return false;
+    const o: ListLines['o'] | null = index ? { kind: 'index', ...index } : toa ? { kind: 'toa', ...toa } : parseToc(ins);
+    // (one that lists something else than every heading, caption or entry: marked items (TOC \f), part of the text (\b), captions without
+    // their numbers (TOC \a), some entries only (INDEX \f and \p))
+    if (!o || (index ? /\\[bfp]\b/i : toa ? /\\b\b/i : /\\[abf]\b/i).test(ins)) return false;
+    // (a table before it is over: the list's paragraphs are counted from here)
+    this.flushTable();
+    if (!this.live.has(f.at)) {
+      if (this.listFields.length < MAX_LISTS) this.listFields.push((f.list = { at: f.at, o, from: this.b.paraCount, to: this.b.paraCount }));
+      return false;
+    }
+    const ps: ParaStyle = { ...(this.ps.pageBreak && !this.soft ? { pageBreak: true } : {}), ...(this.marks.length ? { marks: this.marks } : {}), ...(this.xe.length ? { xe: this.xe } : {}), ...(this.ta.length ? { ta: this.ta } : {}) };
+    this.marks = []; this.xe = []; this.ta = [];
     this.place(o, this.look());
-    this.listPara = true;
-    f.list = true;
+    this.listPara = ps;
     return true;
   }
-  /** The paragraph being read holds a list field's object: its indents and tab stops are its last line's, not kept. */
-  private listPara = false;
+  /** The list fields met whose lines were read as text. */
+  private listFields: ListLines[] = [];
+  /** The paragraph being read holds a list field's object, and what the paragraph has: its indents and tab stops are its lines', not kept. */
+  private listPara: ParaStyle | null = null;
+
+  /** The list's paragraph is over where something other than a paragraph's end follows its field: the paragraph after it is one of its own. */
+  private leaveList(): void {
+    const ps = this.listPara;
+    if (!ps) return;
+    this.listPara = null;
+    this.counter.step(ps);
+    this.b.endPara(ps);
+    this.soft = false;
+  }
+
+  /** The list fields (by their place in the file) that a live list can take the place of: every line they show is a heading, caption or entry in the text read. */
+  liveLists(doc: DocText): Set<number> {
+    const out = new Set<number>();
+    if (!this.listFields.length) return out;
+    const paras = splitParagraphs(doc.runs), inList = new Set<number>();
+    for (const l of this.listFields) for (let p = l.from; p < l.to; p++) inList.add(p);
+    const shown = fieldTexts(doc), none = () => '', known = new Map<string, string[]>();
+    const itemsOf = (o: ListLines['o']): string[] => {
+      const entries = (es: ReturnType<typeof tocEntries>) => es.flatMap((e) => (inList.has(e.para) ? [] : [e.text, `${e.num ?? ''} ${e.text}`]));
+      const items = (es: ListItem[]) => es.flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text, `${e.text} ${e.see ?? ''}`]));
+      return o.kind === 'toc' ? entries(tocEntries(doc, o.levels)) : o.kind === 'tof' ? entries(tofEntries(doc, o.name, shown)) : items(o.kind === 'index' ? indexItems(doc, none, true) : toaItems(doc, o.cat, none));
+    };
+    for (const { at, o, from, to } of this.listFields) {
+      const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
+      let items = known.get(key);
+      if (!items) known.set(key, (items = itemsOf(o)));
+      if (listsAll(paras.slice(from, to).map((rs) => rt.plainText(rs)), items)) out.add(at);
+    }
+    return out;
+  }
 
   private groupOpened(): void {
     // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
@@ -579,11 +635,13 @@ class RtfReader {
       this.name = ''; this.curStyleAlign = undefined; this.styleNum = 0;
     }
     if (d === 'pict' && parent !== 'pict') this.endPicture();
+    if (d === 'xe' && parent !== 'xe') this.endEntry();
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
     if (this.field && this.stack.length === this.field.depth) {
       // (a contents or an index with no result text)
-      if (!this.field.list) this.listField();
+      this.listField();
+      if (this.field.list) this.field.list.to = this.b.paraCount + (this.b.hasText ? 1 : 0);
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
@@ -599,6 +657,14 @@ class RtfReader {
       this.field = this.field.outer;
     }
     if (this.shape && this.stack.length === this.shape.depth) this.shapes.pop();
+  }
+
+  /** An index entry (RTF 1.9.1, Index Entries: {\\xe text}, with \\bxe and \\ixe for a bold or italic page number and {\\txe text} in place of one), as Word's XE field has it. */
+  private entry: { text: string; see: string; bold?: boolean; italic?: boolean } = { text: '', see: '' };
+  private endEntry(): void {
+    const { text, see, bold, italic } = this.entry;
+    const m = this.note ? null : indexMark(text, { ...(see.trim() ? { see: see.trim() } : {}), ...(bold ? { bold } : {}), ...(italic ? { italic } : {}) });
+    if (m) this.xe.push(m);
   }
 
   private endFont(): void {
@@ -697,6 +763,8 @@ class RtfReader {
     if (d === 'skip' || d === 'listtbl' || d === 'shpbody') return;
     if (d === 'leveltxt') { this.levelText += t; return; }
     if (d === 'bkmk') { this.bkmkName += t; return; }
+    if (d === 'xe') { this.entry.text += t; return; }
+    if (d === 'txe') { this.entry.see += t; return; }
     if (d === 'listtxt') { this.listText += t; return; }
     if (d === 'fonttbl' || d === 'stylesheet') { this.name += t; if (d === 'fonttbl' && t.includes(';') && this.stack[this.stack.length - 1]?.dest !== 'fonttbl') this.endFont(); return; }
     if (d === 'colortbl') {
@@ -742,6 +810,7 @@ class RtfReader {
     this.settleMaybe();
     if (this.row.length) this.endRow();
     this.flushTable();
+    if (t.trim()) this.leaveList();
     this.b.text(t, look);
   }
 
@@ -865,12 +934,12 @@ class RtfReader {
       return;
     }
     this.flushTable();
-    const own = this.paraStyle(true);
-    const ps: ParaStyle = !this.listPara ? own : own.pageBreak ? { pageBreak: true } : {};
-    this.listPara = false;
-    if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
-    if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
-    if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
+    const ps = this.listPara ?? this.paraStyle(true);
+    if (this.listPara) this.counter.step(ps);
+    this.listPara = null;
+    if (this.marks.length) { ps.marks = [...(ps.marks ?? []), ...this.marks]; this.marks = []; }
+    if (this.xe.length) { ps.xe = [...(ps.xe ?? []), ...this.xe]; this.xe = []; }
+    if (this.ta.length) { ps.ta = [...(ps.ta ?? []), ...this.ta]; this.ta = []; }
     // (the mark is deleted or inserted only when \par itself is, as in the cell and note paths above)
     this.b.endPara(ps, this.look().rev);
     this.soft = soft;
@@ -1016,6 +1085,18 @@ class RtfReader {
       else if (w === 'bin') this.skipBin(n);
       return;
     }
+    if (st.dest === 'xe' || st.dest === 'txe') {
+      if (w === 'txe') st.dest = 'txe';
+      else if (w === 'bxe') this.entry.bold = on;
+      else if (w === 'ixe') this.entry.italic = on;
+      // (the bookmark of a range of pages, and an entry's pronunciation)
+      else if (w === 'rxe' || w === 'yxe' || w === 'pxe' || SKIP.has(w)) st.dest = 'skip';
+      else if (w === 'uc') st.uc = n ?? 1;
+      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.chars(String.fromCharCode(code)); this.skipFallback(st.uc); }
+      else if (w === 'bin') this.skipBin(n);
+      else if (SYMBOLS[w] !== undefined) this.chars(SYMBOLS[w]);
+      return;
+    }
     // a style's own alignment in the stylesheet, kept for the paragraphs that name it
     // Normal's font and size (style 0, the one a paragraph with no \\sN has), which a plain header's text is shown in
     if (st.dest === 'stylesheet') {
@@ -1054,7 +1135,8 @@ class RtfReader {
       case 'colortbl': st.dest = 'colortbl'; return;
       case 'stylesheet': st.dest = 'stylesheet'; this.sheetDepth = this.stack.length; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '', bins: [] }; return;
-      case 'field': this.field = { inst: '', depth: this.stack.length, outer: this.field, ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
+      case 'xe': if (st.dest === 'text') { st.dest = 'xe'; this.entry = { text: '', see: '' }; } return;
+      case 'field': this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
       case 'fldinst': st.dest = 'fldinst'; return;
       // a HYPERLINK field's result is the text of a link (RTF 1.9.1, Fields: \fldrslt); another field in it is in the link too
       case 'fldrslt': {
@@ -1535,6 +1617,7 @@ class RtfReader {
     if (outer) { this.flushHfTable(); outer.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
     this.flushTable();
+    this.leaveList();
     this.b.object(o, look);
   }
 
@@ -1812,6 +1895,7 @@ class RtfReader {
     // (a row whose last cell has ended with no \\row is over where something else begins)
     if (this.row.length) this.endRow();
     if (!this.rows.length) { this.putHeld(); return; }
+    this.leaveList();
     this.b.table({ kind: 'table', table: this.takeTable() });
     this.putHeld();
     // (the table is over: a \\intbl after it is a cell only when a \\cell and a \\row follow: see settleMaybe)
