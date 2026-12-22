@@ -14,7 +14,7 @@
 import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
 import { parsePyJson } from '../pyjson';
-import { differences, flagIn, hasSeen, rename, type Conflict, type Entry, type State, type Ver } from './engine';
+import { differences, fieldsOf, flagIn, hasSeen, rename, type Conflict, type Entry, type State, type Ver } from './engine';
 import { atKey, dec, fileKeyOf, filesOf, itemsOf, ownerOf, type Blobs, type Items } from './items';
 import { commentedOn, flagOf, HOLDERS, inTrash, isObj, kindAt, placeOf, type Reg } from './registers';
 
@@ -99,7 +99,7 @@ function* notBefore(all: readonly Ver[]): Generator<Ver> {
     if (new Set(v.over.map((o) => o.value)).size < 2 && !(v.over.length && !v.over.some((o) => o.entry?.who === e.who) && stays(all, v, back, by))) continue;
     const named = new Set((e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).filter(([k]) => k === v.key).map(([, id]) => id));
     // (or shown in it as the text itself: references that are one)
-    const texts = (e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).flatMap(([k, , t]) => (k === v.key && t ? [new Set(said(t, true, true))] : [])), isShown = (t: string): boolean => texts.length > 0 && t.startsWith('{') && ((l) => l.length > 0 && texts.some((x) => l.every((y) => x.has(y))))(said(t, true, true));
+    const texts = (e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).flatMap(([k, , t]) => (k === v.key && t ? [fieldsOf(t) ?? {}] : [])), isShown = (t: string): boolean => texts.length > 0 && t.startsWith('{') && ((l) => l.length > 0 && texts.some((x) => l.every(([k, y]) => JSON.stringify(x[k]) === JSON.stringify(y))))(Object.entries(fieldsOf(t) ?? {}).filter(([k, y]) => k !== 'id' && y !== ''));
     for (const o of v.over) if (o.value !== null && o.value !== v.value && !o.weak && count.get(o) === 1 && !named.has(o.entry?.id ?? '') && !named.has(o.origin.entry?.id ?? '') && !isShown(o.value) && !o.entry?.decisions?.some((d) => e.decisions?.some((x) => x.conflict === d.conflict))) yield o;
   }
 }

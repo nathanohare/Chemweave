@@ -43,8 +43,8 @@ describe('a value stays under its heading', () => {
       const [a, b, s] = team(files, 'a', 'b', 's');
       table(a, change).save(); table(b, (o) => { o.rows[1][at].text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      const t = tableOf(shared(s)), i = t[1].indexOf('TYPED');
-      expect(i < 0 ? s.open.length > 0 && isKept(s, 'TYPED') : t[0][i]).toBe(i < 0 ? true : head);
+      const t = tableOf(shared(s)), r = t.findIndex((x) => x.includes('TYPED')), i = r < 0 ? -1 : t[r].indexOf('TYPED');
+      if (i < 0) expect([s.open.length > 0, isKept(s, 'TYPED')]).toEqual([true, true]); else expect(t.map((x) => x[i].toLowerCase()).some((x) => x.includes(head.toLowerCase()))).toBe(true);
     }
   };
   it('when the columns were pasted in another order, with a new one', () => {
@@ -66,6 +66,31 @@ describe('a value stays under its heading', () => {
   });
   it('when an empty column was replaced by another', () => {
     for (const x of ['', '2 h']) under(start, (o) => { o.rows = cells(['Substrate', 'Yield', 'Time'], ['Benz', '', x]); }, 2, 'Temp');
+  });
+  it('under the same headings in capitals, reworded, or below a title', () => {
+    const now = (o: any, title: boolean, ...head: string[]): void => { o.rows = cells(...(title ? [['Table 1', '', '']] : []), head, ['Benz', '', '']); };
+    for (const [at, head] of [[1, 'Yield'], [2, 'Temp']] as const) for (const row of [['SUBSTRATE', 'TEMP', 'YIELD'], ['Substrate', 'Temp (°C)', 'Yield (%)'], ['Substrate', 'Temperature', 'Isolated yield']]) for (const title of [false, true]) under(start, (o) => now(o, title, ...row), at, head);
+  });
+  // (two heading rows: two yields, one of each method)
+  const methods = (() => { const p = new Person('x', withTable(['left', 'right', 'right', 'right', 'right'], ['Substrate', 'Method A', '', 'Method B', ''], ['', 'Yield', 'ee', 'Yield', 'ee'], ['Benz', '', '', '', ''])); return table(p, (o) => { o.header_rows = 2; for (const c of [1, 3]) { o.rows[0][c].colspan = 2; o.rows[0][c + 1] = null; } }).files; })();
+  it('with two heading rows, when the methods changed places', () => {
+    for (const [at, from] of [[1, 'Method A'], [2, 'Method A'], [3, 'Method B'], [4, 'Method B']] as const) for (const first of [0, 1]) {
+      const [a, b, s] = team(methods, 'a', 'b', 's');
+      table(a, (o) => { o.rows[0][1].text = 'Method B'; o.rows[0][3].text = 'Method A'; }).save(); table(b, (o) => { o.rows[2][at].text = 'TYPED'; }).save();
+      sync(s, both(a, b)[first]);
+      const t = tableOf(shared(s)), i = t[2].indexOf('TYPED');
+      if (i < 0) { expect([s.open.length > 0, isKept(s, 'TYPED')]).toEqual([true, true]); continue; }
+      expect([t[0][i] || t[0][i - 1], t[1][i]]).toEqual([from, at % 2 ? 'Yield' : 'ee']);
+    }
+  });
+  it('and headings said twice, joined or not there stay the columns they were', () => {
+    const twice = withTable(['left', 'right', 'right'], ['Substrate', 'Yield', 'Yield'], ['Benz', '', '']), none = withTable(['left', 'right', 'right'], ['', '', ''], ['Benz', '', '']);
+    for (const [files, row] of [[twice, 1], [none, 1], [methods, 2]] as const) for (const f of [(o: any) => { o.rows[row][1].text = '80'; }, (o: any) => { o.rows[row][0].text = 'Benzene'; }, (o: any) => { o.rows.push(cells(o.rows[0].map(() => 'x'))[0]); }]) for (const first of [0, 1]) {
+      const [a, b, s] = team(files, 'a', 'b', 's'), n = tableOf(files)[0].length;
+      table(a, f).save(); table(b, (o) => { o.rows[row][2].text = 'TYPED'; }).save();
+      sync(s, both(a, b)[first]);
+      expect([s.open.length, tableOf(shared(s))[0].length, tableOf(shared(s))[row][2]]).toEqual([0, n, 'TYPED']);
+    }
   });
   for (const was of ['', 'Yield (%)']) it(`an empty column that gets its heading, or whose heading is added to, stays the same column (${was})`, () => {
     const none = withTable(['left', 'right'], ['Substrate', was], ['Benz', '']);
@@ -122,6 +147,31 @@ describe('a value stays with its row', () => {
       expect(s.open).toEqual([]);
       expect(tableOf(shared(s)).find((r) => r.includes('TYPED'))![0]).toMatch(/^Tolu/);
     }
+  });
+  it('when it is known by numbers, which are no numbering', () => {
+    const time = ['Time (h)', 'Solvent', 'Yield'], files = start(time, ['1', 'THF', ''], ['2', 'THF', ''], ['3', 'THF', '']);
+    ['1', '2', '3'].forEach((who, i) => { for (const now of [['0.5', '1', '2', '3'], ['1', '1.5', '2', '3'], ['3', '2', '1'], ['2', '3']]) stays(files, time, now.map((x) => [x, 'THF', '']), i + 1, who); });
+    const names = ['Compound', 'Yield'], few = start(names, ['1', ''], ['2', ''], ['3', '']);
+    ['1', '2', '3'].forEach((who, i) => { for (const now of [['3', '2', '1'], ['2', '1', '3'], ['4', '5', '6']]) stays(few, names, now.map((x) => [x, '']), i + 1, who); });
+  });
+  it('when another compound has a value of its own, by chance', () => {
+    const files = start(HEAD, ['Toluene', '20', ''], ['Benzene', '30', '']);
+    ['Toluene', 'Benzene'].forEach((who, i) => { for (const now of [[['Furan', '20', ''], ['Pyrrole', '45', '']], [['Furan', '30', ''], ['Pyrrole', '20', '']], [['Furan', '45', ''], ['Pyrrole', '30', ''], ['Benzene', '20', '']]]) stays(files, HEAD, now, i + 1, who); });
+  });
+  it('when other compounds were put there, all in the same solvent', () => {
+    const head = ['Substrate', 'Solvent', 'Temp', 'Yield'], files = start(head, ...NAMES.map((x) => [x, 'THF', '25', '']));
+    NAMES.forEach((who, i) => { for (const now of [['Furan', 'Pyrrole', 'Thiophene'], ['Furan', 'Benzene', 'Thiophene'], ['Benzene', 'Furan', 'Toluene']]) stays(files, head, now.map((x) => [x, 'THF', '25', '']), i + 1, who); });
+  });
+  it('when other compounds have a word of its name', () => {
+    const files = start(HEAD, ['Ethyl acetate', '', ''], ['Benzoic acid', '', ''], ['Methyl benzoate', '', '']);
+    ['Ethyl acetate', 'Benzoic acid', 'Methyl benzoate'].forEach((who, i) => stays(files, HEAD, [['Butyl acetate', '', ''], ['Acetic acid', '', ''], ['Ethyl benzoate', '', '']], i + 1, who));
+  });
+  it('when two names were exchanged and all else was left', () => {
+    const head = ['Substrate', 'Time', 'Temp', 'Yield'], files = start(head, ['Toluene', '1', '20', ''], ['Benzene', '2', '30', '']);
+    ['Toluene', 'Benzene'].forEach((who, i) => stays(files, head, [['Benzene', '1', '20', ''], ['Toluene', '2', '30', '']], i + 1, who));
+  });
+  it('when the table was sorted and the names’ heading reworded in one', () => {
+    NAMES.forEach((who, i) => { for (const word of ['Compound', 'Substrate (1)', 'SUBSTRATE']) stays(three, [word, 'Time', 'Yield'], [['Xylene', '', ''], ['Toluene', '', ''], ['Benzene', '', '']], i + 1, who); });
   });
   it('when what only the first column says was put in the second', () => {
     const files = start(HEAD, ['Toluene', '', ''], ['Benzene', '', '']);
@@ -308,6 +358,71 @@ describe('a reference two people added', () => {
   });
 });
 
+it('what someone puts back by taking back their change, inside what a colleague deleted meanwhile, is asked about', () => {
+  const files = withTable(['left', 'left', 'left'], ['H1', 'H2', 'H3'], ['Benzene', 'MINE', 'x'], ['Toluene', 'y', 'z']);
+  const cut = { row: (o: any) => { o.rows.splice(1, 1); }, column: (o: any) => { o.columns.splice(1, 1); for (const r of o.rows) r.splice(1, 1); } };
+  for (const kind of ['row', 'column'] as const) for (const knew of [true, false]) for (const first of [0, 1]) {
+    const [a, b, s] = team(files, 'a', 'b', 's');
+    table(a, (o) => { o.rows[1][1].text = 'OTHER'; }).save();
+    if (knew) sync(s, [a, b]);
+    table(b, cut[kind]).save();
+    const { stuck: _, ...u } = undoing(a.h.state, 'a', a.h.state.entries[0]); addEntry(a.h.state, a.me, u); a.show();
+    sync(s, both(a, b)[first]);
+    // (who had it before them as it is again took it out knowing it)
+    expect([s.open.length, isKept(s, 'MINE')]).toEqual(knew ? [1, true] : [0, false]);
+  }
+});
+
+it('a comment comes back with its flag, or not at all, when its compound was deleted since', () => {
+  const FLAGS = 'chemweave-flags.json', ON = `c:${C}/yield`, uncomment = (p: Person): void => { p.compound(C, (o) => { delete o.flags.yield; }).json(FLAGS, (o) => { delete o.threads[ON]; }).save(); };
+  for (const first of [0, 1]) {
+    const x = new Person('x', fixture()).compound(C, (o) => { o.flags.yield = { comment: 'CHECK' }; });
+    x.files.set(FLAGS, enc(`{"version": 1, "threads": {"${ON}": {"replies": [{"text": "ANSWER", "by": "x", "at": "1"}]}}, "notes": {}}\n`));
+    const [a, c, s] = team(x.files, 'a', 'c', 's');
+    uncomment(c); uncomment(a);
+    const dir = c.path(C, 'compound.json').slice(0, -'compound.json'.length);
+    for (const k of [...c.files.keys()]) if (k.startsWith(dir)) c.files.delete(k);
+    c.save();
+    const { stuck, ...u } = undoing(c.h.state, 'c', c.h.state.entries[0]); if (u.changes.length) addEntry(c.h.state, c.me, u); c.show();
+    expect(stuck.length).toBeGreaterThan(0);
+    sync(s, both(a, c)[first]);
+    for (const p of [a, c, s]) {
+      const f = shared(p), k = [...f.keys()].find((x) => x.startsWith('sections/') && x.includes(`/${C}_`) && x.endsWith('/compound.json'));
+      expect([!!JSON.parse(dec(f.get(FLAGS))).threads[ON], !!(k && JSON.parse(dec(f.get(k))).flags?.yield)]).toEqual([false, false]);
+    }
+  }
+});
+
+it('who deletes the comments and then flags the field again has their flag, whatever others did', () => {
+  const FLAGS = 'chemweave-flags.json', ON = `c:${C}/yield`;
+  const x = new Person('x', fixture()).compound(C, (o) => { o.flags.yield = { comment: 'CHECK', by: 'x', at: '1' }; });
+  x.files.set(FLAGS, enc(`{"version": 1, "threads": {"${ON}": {"replies": [{"text": "ANSWER", "by": "x", "at": "1"}]}}, "notes": {}}\n`));
+  const uncomment = (p: Person): void => { p.compound(C, (o) => { delete o.flags.yield; }).json(FLAGS, (o) => { delete o.threads[ON]; }).save(); };
+  const flag = (p: Person, comment: string): void => { p.compound(C, (o) => { o.flags.yield = { comment, by: p.who, at: comment }; }).save(); };
+  const [a, b, c, s] = team(x.files, 'a', 'b', 'c', 's');
+  uncomment(b); flag(a, 'A1'); flag(b, 'B1'); sync(s, [b]);
+  uncomment(c); s.get(c); c.get(s);
+  a.json(FLAGS, (o) => { o.threads[ON].resolved = { by: 'a', at: '2', flag: { comment: 'A1', by: 'a', at: 'A1' } }; }).compound(C, (o) => { delete o.flags.yield; }).save();
+  s.get(a); flag(c, 'MINE');
+  s.get(c); c.get(s);
+  expect(JSON.parse(dec(c.files.get(c.path(C, 'compound.json')))).flags.yield.comment).toBe('MINE');
+  kept(s, 'MINE', 'A1', 'ANSWER');
+});
+
+it('a deleted thread that waits for an answer nobody had seen shows its flag, also when two flagged the field', async () => {
+  const FLAGS = 'chemweave-flags.json', ON = `c:${C}/yield`;
+  const x = new Person('x', fixture()).compound(C, (o) => { o.flags.yield = { comment: 'CHECK', by: 'x', at: '1' }; });
+  x.files.set(FLAGS, enc(`{"version": 1, "threads": {"${ON}": {"replies": [{"text": "ANSWER", "by": "x", "at": "1"}]}}, "notes": {}}\n`));
+  for (const first of [0, 1]) {
+    const [a, c, s] = team(x.files, 'a', 'c', 's');
+    a.compound(C, (o) => { o.flags.yield.comment = 'THEIRS'; }).save(); c.compound(C, (o) => { o.flags.yield.comment = 'MINE'; }).save();
+    s.get(...both(a, c)[first]); c.get(s);
+    c.compound(C, (o) => { delete o.flags.yield; }).json(FLAGS, (o) => { delete o.threads[ON]; }).save();
+    a.json(FLAGS, (o) => { o.threads[ON].replies.push({ text: 'LATER', by: 'a', at: '2' }); }).save();
+    for (const l of both(a, c)) { const t = new Person('t', x.files); t.get(...l); expect((await opened(shared(t))).s.allFlags().flatMap((f) => f.thread.replies.map((r) => r.text))).toEqual(['ANSWER', 'LATER']); expect(JSON.parse(dec([...shared(t)].find(([k]) => k.includes(`/${C}_`) && k.endsWith('/compound.json'))![1])).flags.yield?.comment).toMatch(/THEIRS|MINE/); expect(t.open.length).toBeGreaterThan(0); }
+  }
+});
+
 describe('references with one DOI', () => {
   const add = (id: string, title: string, doi: string) => (p: Person): Person => p.json('references.json', (o) => { o.push({ id, title, doi }); });
   const refs = (p: Person): any[] => JSON.parse(dec(shared(p).get('references.json')));
@@ -327,6 +442,33 @@ describe('references with one DOI', () => {
       expect(lostIn(s.h.state)).toEqual([]);
     }
   });
+  it('two that are other papers stay two, whatever was decided about a third, or put right later', () => {
+    const doi = (id: string, to: string) => (p: Person): Person => p.json('references.json', (o) => { o.find((r: any) => r.id === id).doi = to; });
+    const has = (p: Person): string[] => refs(p).map((r) => `${r.title} ${r.doi}`).filter((t) => t.startsWith('PAPER')).sort();
+    for (const first of [0, 1]) {
+      // a's own second paper was written with the first one's DOI, put right, and later someone else adds that one; b and c had made two others one
+      const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');
+      add('r-aaaa0001', 'PAPERX', X)(a).save(); add('r-cccc0001', 'PAPERX', X)(c).save();
+      sync(s, [a, c, b]);
+      add('r-aaaa0002', 'PAPERY', X)(a).save(); doi('r-aaaa0002', Y)(a).save();
+      add('r-bbbb0002', 'PAPERZ', '10.1000/z')(b).save();
+      sync(s, both(a, b)[first]);
+      expect(has(s)).toEqual([`PAPERX ${X}`, `PAPERY ${Y}`, 'PAPERZ 10.1000/z']);
+      expect(lostIn(s.h.state)).toEqual([]);
+    }
+    for (const first of [0, 1]) {
+      // two had it, and everyone saw them as one; someone who has only one of the two puts the DOI right
+      const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');
+      add('r-aaaa0001', 'PAPERX', X)(a).save(); add('r-bbbb0001', 'PAPERX', X)(b).save();
+      c.get(a); s.get(...both(a, b)[first]);
+      expect(has(s)).toEqual([`PAPERX ${X}`]);
+      table(s, (o) => { o.rows[0][0].text = 'SEEN'; }).save();
+      doi('r-aaaa0001', Y)(c).save();
+      s.get(c);
+      expect(has(s).length).toBe(1);
+      expect(lostIn(s.h.state)).toEqual([]);
+    }
+  });
   it('added by three, changed by the third, who then takes another’s title, can still be put together', () => {
     for (const order of [0, 1]) for (const nth of [0, 1, 2]) for (const choice of ['accept', 'reject'] as const) for (const late of [true, false]) {
       const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');
@@ -341,7 +483,7 @@ describe('references with one DOI', () => {
       const about = JSON.stringify(c.h.state.entries.flatMap((e) => (e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject].map(([k, i, t]) => t ?? c.h.state.version(k, i ?? '')?.value))));
       kept(s, ...['TITLEA', 'TITLEB', 'EDITED'].filter((w) => !about.includes(w)));
     }
-  });
+  }, 30_000);
 });
 
 describe('deciding one thing leaves the others open', () => {

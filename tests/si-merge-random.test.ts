@@ -55,6 +55,8 @@ class Run {
   refs = new Map<string, Set<string>>();
   /** The heading a value was typed under. */
   under = new Map<string, string[]>();
+  /** What was put under another heading since: it is under one of the two, as long as nobody typed over either. */
+  moved = new Set<string>();
   /** What was said in the row a value was typed in, and in no other row. */
   beside = new Map<string, string[]>();
   isBeside(v: string, rows: readonly (readonly any[])[], row: readonly any[], at: number): void { const said = (l: readonly any[]): string[] => words(l.map((x) => x?.text ?? '').join(' ')), others = new Set(rows.filter((x) => x !== row).flatMap(said)); this.beside.set(v, said(row.filter((_, i) => i !== at)).filter((w) => !others.has(w))); }
@@ -101,6 +103,8 @@ class Run {
     const ids = whole ? [whole] : scheme && page ? [scheme, ...((JSON.parse(dec(before.get(page))).children ?? []) as string[])] : [];
     // (and who deletes a thread, the answers in it that they had before them)
     if (what === 'deletes the comments') for (const w of [...words(dec(other.get(FLAGS))), ...open.filter((c) => c.key.includes(FLAGS)).flatMap((c) => this.saidBy(p, JSON.stringify(c)))]) if (!all.has(w)) this.removed.add(w);
+    // (and who takes out a column, what waited in it in a row that they had taken out)
+    if (/^(columns|a very long row)/.test(what)) for (const v of p.h.state.entries.flatMap((e) => e.changes.flatMap((c) => p.h.state.version(c.key, e.id) ?? []))) { const col = /^(.*@)x\/[^/]+\/([^/]+)$/.exec(v.key); if (col && p.h.state.view(p.who).val(`${col[1]}c/${col[2]}`) === null) for (const w of words(v.value ?? '')) if (!all.has(w)) this.removed.add(w); }
     if (ids.length) for (const w of wordsIn(new Map([...other].filter(([k]) => ids.some((x) => k.includes(x)))))) if (!all.has(w)) this.removed.add(w);
     expect(waits.filter((w) => !all.has(w) && !this.removed.has(w)), `what waited still waits after ${what}`).toEqual([]);
     this.look(p);
@@ -232,7 +236,7 @@ class Run {
       // its rows in another order, sometimes with a new column, or with what was still empty filled in
       [2, () => { if (!tab) return; const x = r(); let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], body = l.slice(1), n = o.columns.length; if (body.length < 2 || l.some((w) => w.length !== n || w.some((k) => !k || k.colspan))) return; ok = true; for (let i = body.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [body[i], body[j]] = [body[j], body[i]]; } if (x < 0.4) for (const w of body) { const i = w.findIndex((k) => !k.text); if (i > 0) { const v = this.word(); this.under.set(v, words(l[0][i].text)); this.isBeside(v, l, w, i); w[i].text = v; } } o.rows = [l[0], ...body]; if (x > 0.7) { o.columns.push('center'); for (const w of o.rows) w.push({ text: this.word() }); } }); return ok ? 'sorts the table' : undefined; }],
       // what is in two columns exchanged, under their headings
-      [0.7, () => { if (!tab) return; let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], n = o.columns.length; if (n < 2 || l.some((w) => w.length !== n || w.some((k) => !k || k.colspan))) return; ok = true; const i = Math.floor(r() * n), j = (i + 1 + Math.floor(r() * (n - 1))) % n; for (const w of l.slice(1)) { for (const [k, to] of [[i, j], [j, i]]) for (const v of words(w[k].text)) if (this.under.has(v)) this.under.set(v, [...this.under.get(v)!, ...words(l[0][to].text)]); [w[i], w[j]] = [w[j], w[i]]; } }); return ok ? 'exchanges two columns’ cells' : undefined; }],
+      [0.7, () => { if (!tab) return; let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], n = o.columns.length; if (n < 2 || l.some((w) => w.length !== n || w.some((k) => !k || k.colspan))) return; ok = true; const i = Math.floor(r() * n), j = (i + 1 + Math.floor(r() * (n - 1))) % n; for (const w of l.slice(1)) { for (const [k, to] of [[i, j], [j, i]]) for (const v of words(w[k].text)) if (this.under.has(v)) { this.under.set(v, [...this.under.get(v)!, ...words(l[0][to].text)]); this.moved.add(v); } [w[i], w[j]] = [w[j], w[i]]; } }); return ok ? 'exchanges two columns’ cells' : undefined; }],
       [0.7, () => { if (!tab) return; p.json(tab, (o) => { for (const w of (o.rows as any[][]).slice(1)) for (const k of w.slice(1)) if (k) k.text = ''; }); return 'empties the cells'; }],
       // one row very long, which makes the table one piece, and short again
       [0.7, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const l = o.rows as any[][], i = l.findIndex((w) => w.length > 100); if (i >= 0) l[i].splice(o.columns.length); else this.pick(l).push(...Array.from({ length: 150 }, () => ({ text: '' })), { text: v }); }); return `a very long row ${v}`; }],
@@ -319,7 +323,7 @@ class Run {
         const o = read(f, TEXT, TABLE), heads = o.rows[0].map((x: any) => words(x?.text ?? '')) as string[][];
         // (cells that were joined say what others said)
         const joined = this.log.some((l) => l.includes('joins or'));
-        if (!joined && o.header_rows !== 0) for (const row of o.rows.slice(1)) row.forEach((x: any, i: number) => { for (const w of words(x?.text ?? '')) { const own = this.under.get(w) ?? []; if (heads.some((h) => h.some((y) => own.includes(y)))) expect(heads[i]?.some((y) => own.includes(y)), `${name}: ${w} is under its heading ${own}`).toBe(true); } });
+        if (!joined && o.header_rows !== 0) for (const row of o.rows.slice(1)) row.forEach((x: any, i: number) => { for (const w of words(x?.text ?? '')) { const own = this.under.get(w) ?? []; if (this.moved.has(w) ? own.every((y) => heads.some((h) => h.includes(y))) : heads.some((h) => h.some((y) => own.includes(y)))) expect(heads[i]?.some((y) => own.includes(y)), `${name}: ${w} is under its heading ${own}`).toBe(true); } });
         const said = (o.rows as any[][]).slice(1).map((x) => words(x.map((k) => k?.text ?? '').join(' ')));
         if (!joined) for (const [w, own] of this.beside) { const at = said.filter((x) => x.includes(w)); if (at.length && said.some((x) => own.some((y) => x.includes(y)))) expect(at.some((x) => own.some((y) => x.includes(y))), `${name}: ${w} is in the row that says ${own}`).toBe(true); }
         if (!this.log.some((l) => l.includes('very long row'))) expect(o.rows.map((x: unknown[]) => x.length), `${name}: every row has all columns`).toEqual(o.rows.map(() => o.columns.length));

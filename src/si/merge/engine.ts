@@ -395,7 +395,7 @@ export class State {
     for (const v of had.slice().reverse()) if (v.undo && !back.has(v)) back.add(v.undo);
     const heads = had.filter((v) => !v.undo && !back.has(v) && !v.weak && !had.some((x) => !x.undo && !back.has(x) && replaces(x, v)));
     if (heads.length < 2) return [];
-    const says = (v: Ver): string | null => (type === 'resolved' && v.value !== null ? flagIn(v.value) : v.value), shown = heads.filter((v) => v.entry?.who === e.who).at(-1) ?? heads[0];
+    const says = (v: Ver): string | null => (type === 'resolved' && v.value !== null ? flagIn(v.value) : v.value), shown = lastOf(heads, e.who) ?? heads[0];
     // (what the entry itself replaced there was the one shown)
     const named = new Set(e.changes.filter((c) => c.key === key).flatMap((c) => c.over));
     return heads.filter((v) => v.entry && v.value !== null && v.entry.who !== e.who && says(v) !== says(shown) && !named.has(idOf(v)));
@@ -417,8 +417,8 @@ export class State {
     let again: Entry | null = null;
     for (const d of g.of) for (const v of this.versions(d.key)) if (v.undo && v.ord > d.ord && (v.undo.undo === d || (!v.undo.undo && replaces(v.undo, d))) && (!again || v.entry!.n > again.n)) again = v.entry;
     const unseen = (e: Entry | null): boolean => apart(e, g.entry) || apart(e, again) || (!!e && also(e));
-    // (taking back that something was taken out puts it there, as typing it does)
-    const puts = (v: Ver): boolean => !!v.undo && !v.undo.undo && v.undo.value === null && v.undo.entry !== g.entry && v.reg.type !== 'in';
+    // (taking back that something was taken out puts it there, as typing it does; and so does taking back what whoever deleted it had before them)
+    const puts = (v: Ver): boolean => !!v.undo && !v.undo.undo && v.undo.entry !== g.entry && v.reg.type !== 'in' && (v.undo.value === null || (!!v.undo.entry && hasSeen(g.entry, v.undo.entry) && v.undo.over.some((o) => o.value !== v.undo!.value)));
     const look = (key: string, which: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && unseen(v.entry) && (v.undo ? puts(v) && v.undo.over.some((o) => o.value !== null && which(o)) : which(v))) out.add(v); if (!g.d.decided) for (const v of this.#waitingFor(g.entry, key)) if (which(v)) out.add(v); };
     for (const v of g.with) if (v.reg.type !== 'pos') look(v.key, (x) => x.value !== null);
     if (g.kind === 'folder') {
@@ -448,11 +448,11 @@ export class State {
     return [...out];
   }
 
-  /** The DOI a reference has for whoever does not know of `other`: what its own people made of it apart. */
+  /** The DOI a reference has for whoever does not know of `other`: what its own people made of it apart, before anyone had both. */
   #doiApart(v: Ver, other: Ver): string {
     const all = this.versions(v.key), taken = new Set(all.flatMap((u) => (u.undo ? [u.undo] : [])));
-    let text = v.undo ? null : v.value;
-    for (const x of all) if (x.ord > v.ord && x.value?.startsWith('{') && !x.undo && !taken.has(x) && x.entry && other.entry && !hasSeen(x.entry, other.entry) && x.entry !== other.entry) text = x.value;
+    let text = v.undo ? (v.undo.over.find((o) => o.value?.startsWith('{'))?.value ?? null) : v.value;
+    for (const x of all) if (x.ord > v.ord && x.value?.startsWith('{') && !x.undo && !taken.has(x) && x.entry && other.entry && !hasSeen(x.entry, other.entry) && x.entry !== other.entry && !this.entries.some((e) => sawBoth(e, v, other) && !hasSeen(e, x.entry!))) text = x.value;
     const doi = text ? fieldsOf(text)?.doi : null;
     return typeof doi === 'string' ? normaliseDoi(doi).toLowerCase() : '';
   }
@@ -469,8 +469,9 @@ export class State {
       const doi = text?.startsWith('{') ? fieldsOf(text)?.doi : null;
       if (typeof doi === 'string' && doi) add(byDoi, normaliseDoi(doi).toLowerCase(), v);
     }
-    // (one whose DOI was put right before its people knew of the other is another paper, unless someone decided that they are one)
-    const isStill = (x: Ver, y: Ver): boolean => [x, y].some((v) => v.undo || this.versions(v.key).some((u) => u.value?.startsWith('='))) || this.#doiApart(x, y) === this.#doiApart(y, x);
+    // (one whose DOI was put right before its people knew of the other is another paper, unless someone made them one)
+    const idIn = (v: Ver): string => dec(v.key.slice(REFS.length + 1)), points = (v: Ver, to: Ver): boolean => this.versions(v.key).some((u) => u.value === `=${idIn(to)}`);
+    const isStill = (x: Ver, y: Ver): boolean => points(x, y) || points(y, x) || this.#doiApart(x, y) === this.#doiApart(y, x);
     const out = new Map<string, string[]>();
     for (const l of byDoi.values()) {
       const left = l.sort((a, b) => a.ord - b.ord || (a.key < b.key ? -1 : 1));
@@ -484,7 +485,9 @@ export class State {
     return (this.#aliases = out);
   }
 }
-const fieldsOf = (text: string): Record<string, unknown> | null => { const v = jsonValue(text).v; return isObj(v) ? v : null; };
+const lastOf = (l: readonly Ver[], who: string): Ver | undefined => l.reduce<Ver | undefined>((a, v) => (v.entry?.who === who && (!a || v.ord > a.ord) ? v : a), undefined);
+const sawBoth = (e: Entry, a: Ver, b: Ver): boolean => [a, b].every((v) => !v.entry || v.entry === e || hasSeen(e, v.entry));
+export const fieldsOf = (text: string): Record<string, unknown> | null => { const v = jsonValue(text).v; return isObj(v) ? v : null; };
 const stable = (v: unknown): string => JSON.stringify(v);
 
 /** Several versions of one reference as one: the first, with what only the others say. `clash`: whose say something else. */
@@ -617,7 +620,8 @@ export class View {
     if (FIRST.has(r.type)) return all.find((v) => v.value !== null) ?? all[0];
     return this.#mine(all) ?? all[0];
   }
-  #mine(l: readonly Ver[]): Ver | undefined { return this.who === null ? undefined : l.filter((v) => v.entry?.who === this.who).at(-1); }
+  /** The last thing this person made of it (heads keep the place of what they replaced). */
+  #mine(l: readonly Ver[]): Ver | undefined { return this.who === null ? undefined : lastOf(l, this.who); }
   /** A place counts only in the list the thing is in. */
   #fits(r: Reg | undefined, v: Ver | undefined): boolean {
     if (!v || r?.type !== 'pos' || r.file || v.value === null) return true;
@@ -848,7 +852,7 @@ export class View {
   }
 }
 export const BLANK = oneText([{ text: '' }], 0);
-const NONE = oneText([null], 0);
+export const NONE = oneText([null], 0);
 /** A row of the ID table without an ID of its own. */
 export const NO_ID = oneText([''], 0);
 const isLive = (v: Ver): boolean => v.value !== null && !inTrash(placeOf(v.value));

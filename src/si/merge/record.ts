@@ -4,9 +4,9 @@
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
 import { BLANK, differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
-import { parsePyJson } from '../pyjson';
 import { SNAPSHOTS_DIR } from '../snapshot';
-import { flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, isObj, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
+import { flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
+import { columnsOf, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
 /** What an entry does, before it is one. */
@@ -248,8 +248,9 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     while (cur.cols.length && view.val(cur.cols.at(-1)!) === '-' && cur.cells.every((r) => r.at(-1) === '-')) { cur.cols.pop(); for (const r of cur.cells) r.pop(); }
     if (view.val(`${item}@cols`) !== g.head) w.write(`${item}@cols`, g.head);
     // its columns
-    const heads = now.get(item.replace(/rows$/, 'header_rows'))?.value;
-    const colKeys: (string | null)[] = columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, !heads || Number(jsonValue(heads).v) !== 0).map((i) => (i === null ? null : cur.cols[i]));
+    const headRows = (v: string | undefined): number => { const x = v === undefined ? 1 : Number(jsonValue(v).v); return Number.isFinite(x) ? Math.max(0, Math.floor(x)) : 1; }, at = item.replace(/rows$/, 'header_rows');
+    const heads = [headRows(view.items.get(at)?.value), headRows(now.get(at)?.value)] as const;
+    const colKeys: (string | null)[] = columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, heads).map((i) => (i === null ? null : cur.cols[i]));
     const column = (key: string): number => cur.cols.indexOf(key);
     const movedCols = movedIn(cur.cols, colKeys.filter((k) => k !== null));
     let prev = '';
@@ -266,8 +267,9 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     });
     for (const k of cur.cols) if (!colKeys.includes(k)) { w.write(k, null); w.deletions.push({ of: [k], with: [], ids: [] }); }
     // its rows, by the columns there were
-    const both = oldCols.flatMap((i, j) => (i < 0 ? [] : [[i, j] as const])), row = (r: readonly string[], n: 0 | 1): string[] => both.map((x) => r[x[n]]);
-    const olds = cur.cells.map((r) => row(r, 0)), news = g.rows.map((r) => row(r, 1)), had = cur.rows.map((key, i) => ({ key, text: JSON.stringify(olds[i]) })), after = news.map((r) => JSON.stringify(r)), rows = rowsOf(olds, news);
+    const text = (r: readonly string[], of: readonly number[]): string => JSON.stringify(of.map((i) => r[i])), both = oldCols.flatMap((i, j) => (i < 0 ? [] : [[i, j] as const]));
+    const had = cur.rows.map((key, i) => ({ key, text: text(cur.cells[i], both.map((x) => x[0])) })), after = g.rows.map((r) => text(r, both.map((x) => x[1])));
+    const rows = rowsOf(cur.cells, g.rows, oldCols.map((i) => (i < 0 ? null : i)), heads);
     const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); }, (i) => (rows.instead.has(i) ? `instead ${had[rows.instead.get(i)!].key}` : `${own} ${after[i]}`), false, rows.from);
     rowKeys.forEach((rk, i) => colKeys.forEach((ck, j) => {
       const key = `${item}@x/${regOf(rk!)!.part}/${regOf(ck!)!.part}`, r = cur.rows.indexOf(rk!), c = oldCols[j];
@@ -348,117 +350,6 @@ function withThreads(w: Writer): void {
 /** Two paragraphs with different tables, figures… in them are not one, changed. */
 function fits(a: string, b: string): boolean { const m = (t: string): string => /^!\w+\{([^}]*)\}/.exec(t)?.[1] ?? ''; return m(a) === m(b); }
 
-/** What a cell says, without its spaces at the ends. */
-function wordsOf(t: string | undefined): string {
-  const x = t === undefined || t === '-' ? null : (parsePyJson(t) as unknown[])[0], s = isObj(x) ? x.text : x;
-  return typeof s === 'string' || typeof s === 'number' ? String(s).trim() : '';
-}
-/** Whether one heading is the other with something added or taken out: it has a word of it. */
-function isReworded(a: string | undefined, b: string | undefined): boolean {
-  const wordsIn = (t: string | undefined): string[] => wordsOf(t).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-  const of = new Set(wordsIn(a));
-  return wordsIn(b).some((w) => of.has(w));
-}
-
-/**
- * Which of a table's columns each one is now (null: a new one), wherever it is put: by its heading
- * and its cells. One whose cells and heading say nothing is known only by its place between two
- * others. When that is not certain it is a new one, and the old one is taken out: what someone
- * else typed there meanwhile then waits, and is not put under another heading. `headed`: whether its
- * first row is a heading; without one there is none to be under, and place alone will do.
- */
-function columnsOf(from: readonly string[][], to: readonly string[][], n: number, m: number, headed: boolean): (number | null)[] {
-  const same = from.length === to.length, none = (t: string | undefined): boolean => t === undefined || t === BLANK || t === '-';
-  const column = (l: readonly string[][], i: number): string[] => l.map((r) => r[i]);
-  const olds = Array.from({ length: n }, (_, i) => column(from, i)), news = Array.from({ length: m }, (_, j) => column(to, j));
-  const out = new Array<number | null>(m).fill(null);
-  if (n === m && olds.every((c, i) => JSON.stringify(c) === JSON.stringify(news[i]))) return out.map((_, j) => j);
-  const said = (c: readonly string[]): number => c.filter((t) => !none(t)).length;
-  const like = (a: readonly string[], b: readonly string[]): number => {
-    const all = new Set(b);
-    const got = a.filter((t, r) => !none(t) && (same ? b[r] === t : all.has(t))).length, head = headed && !none(a[0]) && a[0] === b[0];
-    return head || (got && 2 * got >= Math.min(said(a), said(b))) ? got + (head ? 1 : 0) : 0;
-  };
-  // (under a heading that only one has, before and now, whatever is in it)
-  const left = new Set(olds.keys());
-  if (headed) olds.forEach((a, i) => { if (none(a[0]) || olds.some((x, k) => k !== i && x[0] === a[0])) return; const l = news.flatMap((b, j) => (b[0] === a[0] ? [j] : [])); if (l.length === 1) { out[l[0]] = i; left.delete(i); } });
-  const score = olds.map((a) => news.map((b) => like(a, b)));
-  // each with the one it is most like, when there is no other like that
-  for (let more = true; more;) {
-    more = false;
-    for (const i of left) {
-      const row = score[i].map((x, j) => (out[j] === null ? x : 0)), top = Math.max(0, ...row), j = row.indexOf(top);
-      if (!top || row.indexOf(top, j + 1) >= 0 || [...left].some((k) => k !== i && score[k][j] >= top)) continue;
-      out[j] = i; left.delete(i); more = true;
-    }
-  }
-  // the others by their place: as many as there were between the same two
-  for (let j = 0; j < m; j++) if (out[j] === null) {
-    let end = j;
-    while (end < m && out[end] === null) end++;
-    const before = j ? out[j - 1]! : -1, after = end < m ? out[end]! : n, k = after - before - 1, between = Array.from({ length: Math.max(0, k) }, (_, x) => before + 1 + x);
-    const plain = between.every((i) => !said(olds[i])) && news.slice(j, end).every((c) => !said(c));
-    // (one that said something and is another now: written anew, or another one put in its place? nobody knows)
-    if (between.length && between.every((i) => left.has(i)) && (k === end - j || plain)) between.slice(0, end - j).forEach((i, x) => { if (headed && said(olds[i]) && said(news[j + x]) && (!isReworded(olds[i][0], news[j + x][0]) || between.some((o) => o !== i && isReworded(olds[o][0], news[j + x][0])))) return; out[j + x] = i; left.delete(i); });
-    j = end;
-  }
-  return out;
-}
-
-/**
- * Which of a table's rows each one is now (null: a new one), wherever it is put: the one that most
- * of what only it says is in. When its cells say different things about that (numbered rows whose
- * contents were sorted), or nothing does (another compound in its place), it is a new one, and the
- * old one is taken out: what someone else typed there meanwhile then waits, and is not given to
- * another compound. `instead`: the ones that were written in the place of an old one, so that two
- * people's are two versions of one row, not one after the other's.
- */
-function rowsOf(olds: readonly (readonly string[])[], news: readonly (readonly string[])[]): { from: (number | null)[]; instead: Map<number, number> } {
-  const instead = new Map<number, number>(), out = new Array<number | null>(news.length).fill(null), width = olds[0]?.length ?? 0, texts = (l: readonly (readonly string[])[]): string[] => l.map((r) => JSON.stringify(r));
-  // (a column that only counts the rows says nothing about what is in one)
-  const counts = (l: readonly (readonly string[])[], c: number): boolean => { const n = l.slice(1).flatMap((r) => { const t = wordsOf(r[c]); return t ? [t] : []; }); return n.length > 0 && n.every((t, i) => /^\d{1,6}\W?$/.test(t) && parseInt(t, 10) === parseInt(n[0], 10) + i); };
-  const isCount = Array.from({ length: width }, (_, c) => counts(olds, c) && counts(news, c)), name = Math.max(0, isCount.indexOf(false));
-  const none = (t: string | undefined, c: number): boolean => t === undefined || t === BLANK || t === '-' || isCount[c];
-  const said = (r: readonly string[]): number => r.filter((t, c) => !none(t, c)).length;
-  // what is as it was
-  const left = new Set(olds.keys()), [from, to] = [texts(olds), texts(news)];
-  const pair = (i: number, j: number): void => { out[j] = i; left.delete(i); };
-  // what is in one row of each only, column by column
-  const votes = olds.map(() => new Map<number, number>()), back = news.map(() => new Map<number, number>());
-  const vote = (i: number, j: number): void => { votes[i].set(j, (votes[i].get(j) ?? 0) + 1); back[j].set(i, (back[j].get(i) ?? 0) + 1); };
-  for (let c = 0; c < width; c++) {
-    const at = (l: readonly (readonly string[])[]): Map<string, number> => { const m = new Map<string, number>(); l.forEach((r, i) => { if (!none(r[c], c)) m.set(r[c], m.has(r[c]) ? -1 : i); }); return m; };
-    const now = at(news);
-    for (const [t, i] of at(olds)) { const j = now.get(t) ?? -1; if (i >= 0 && j >= 0) vote(i, j); }
-  }
-  // (or in one row of the whole table, in another column now)
-  const once = (l: readonly (readonly string[])[]): Map<string, [number, number] | null> => { const m = new Map<string, [number, number] | null>(); l.forEach((r, i) => r.forEach((t, c) => { if (!none(t, c)) m.set(t, m.has(t) ? null : [i, c]); })); return m; };
-  const there = once(news);
-  for (const [t, a] of once(olds)) { const b = there.get(t); if (a && b && a[1] !== b[1]) vote(a[0], b[0]); }
-  const top = (m: ReadonlyMap<number, number>): number | null => { const l = [...m].sort((a, b) => b[1] - a[1]); return l.length && (l.length === 1 || l[0][1] > l[1][1]) ? l[0][0] : null; };
-  for (const x of stretches(from, to)) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1 && from[x.b0] === to[x.x0]) pair(x.b0, x.x0);
-  news.forEach((_, j) => { const i = out[j] === null ? top(back[j]) : null; if (i !== null && left.has(i) && top(votes[i]) === j) pair(i, j); });
-  // the others by their place, when nothing in them says otherwise
-  for (let j = 0; j < news.length; j++) if (out[j] === null) {
-    let end = j;
-    while (end < news.length && out[end] === null) end++;
-    const before = j ? out[j - 1]! : -1, after = end < news.length ? out[end]! : olds.length, gap: number[] = [];
-    for (let i = before + 1; i < after; i++) if (left.has(i)) gap.push(i);
-    const one = gap.length === 1 && end - j === 1;
-    const isOne = (a: string, b: string): boolean => {
-      const [i, k] = [from.indexOf(a, before + 1), to.indexOf(b, j)], x = olds[i], y = news[k];
-      if ([...votes[i].keys()].some((v) => v !== k) || [...back[k].keys()].some((v) => v !== i)) return false;
-      const same = x.filter((t, c) => !none(t, c) && t === y[c]).length, changed = x.filter((t, c) => !isCount[c] && t !== y[c]).length;
-      return !said(x) || !said(y) || width === 1 || (same > 0 && 2 * same >= Math.min(said(x), said(y))) || (one && changed === 1) || isReworded(x[name], y[name]);
-    };
-    for (const x of stretches(gap.map((i) => from[i]), to.slice(j, end), isOne)) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1 && isOne(from[gap[x.b0]], to[j + x.x0])) pair(gap[x.b0], j + x.x0);
-    const were = gap.filter((i) => left.has(i));
-    for (let k = j; k < end && were.length; k++) if (out[k] === null && said(news[k])) instead.set(k, were.shift()!);
-    j = end;
-  }
-  return { from: out, instead };
-}
-
 /** What was deleted together, and what went with it: its copy in the Trash, and what says it is there. */
 function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, dropped: readonly string[]): void {
   const trashOf = (key: string): string | null => /^:trash\/([^/]+)\//.exec(key)?.[1] ?? null;
@@ -507,14 +398,14 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
   for (const { files, entry } of groups) w.deletions.push({ of: files.map((f) => `${f}@file`), with: [...(entry ? inEntry.get(entry)! : []), ...files.flatMap((f) => naming(w, view, f, (c) => c.after === null))], ids: [] });
   // (still waiting, as what they deleted of it before does)
   for (const d of w.deletions) if (d.of.some((k) => { const v = view.shown(k); return !!v?.group?.contested && v.group.entry.who === view.who; })) d.waits = true;
-  // a thread, with the flag it is about
+  // a thread, with the flag it is about (as long as the thread waits, the flag that waited beside theirs does too)
   for (const d of w.deletions) {
     // (all of them, when their file is)
     if (d.of.includes(`${FLAGS_FILE}@file`)) for (const c of w.changes.values()) if (c.after === null && c.undo === undefined && threadOn(c.key) && !d.with.includes(c.key) && !hasOther(w, c)) d.with.push(c.key);
     const r = regOf(d.of[0])!;
     if (!r.item.startsWith(':chemweave-flags.json#/threads/')) continue;
     const flag = flagOf(r.item);
-    if (w.changes.get(flag)?.after === null && !d.with.includes(flag) && !hasOther(w, w.changes.get(flag)!)) d.with.push(flag);
+    if (w.changes.get(flag)?.after === null && !d.with.includes(flag)) d.with.push(flag);
   }
 }
 /** The changes of the entries of lists, and paragraphs, that say a file is there. */
@@ -686,6 +577,8 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   }
   // (a comment that can't go back to its field stays with its thread)
   for (const k of [...w.changes.keys()]) { const v = s.version(k, e.id); if (v?.reg.type === 'resolved' && v.value && flagIn(v.value) && stuck.has(flagOf(v.reg.item))) { w.changes.delete(k); stuck.add(k); } }
+  // (and a deleted one comes back with its flag, or not at all)
+  for (const k of [...w.changes.keys()]) if (k.startsWith(':chemweave-flags.json#/threads/') && regOf(k)!.type === 'value' && s.version(k, e.id)?.value === null && stuck.has(flagOf(k))) { w.changes.delete(k); stuck.add(k); }
   // (and one is not taken from its field for a thread that was deleted since)
   for (const k of [...w.changes.keys()]) {
     const r = regOf(k)!, at = r.type === 'resolved' && view.val(r.item) === null && !w.changes.has(r.item) ? flagOf(r.item) : null;

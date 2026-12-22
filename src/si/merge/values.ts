@@ -1,4 +1,4 @@
-// Which paragraph, row or entry of a list became which when someone saved it: told once, by the
+// Which paragraph or entry of a list became which when someone saved it: told once, by the
 // one who changed it, against what they had before them (record.ts).
 
 import { diff } from '../../document/compare';
@@ -23,13 +23,6 @@ export const alikeText: Alike = (a, b) => {
   while (post < short - pre && a[a.length - 1 - post] === b[b.length - 1 - post]) post++;
   return short > 0 && (pre + post) * 2 > short;
 };
-/** Two table rows are one, changed, when at least half of their cells are the same. */
-export const alikeRow: Alike = (a, b) => {
-  const [x, y] = [JSON.parse(a), JSON.parse(b)] as unknown[];
-  if (!Array.isArray(x) || !Array.isArray(y) || !x.length) return false;
-  return x.filter((c, i) => JSON.stringify(c) === JSON.stringify(y[i])).length * 2 >= Math.max(x.length, y.length);
-};
-
 /** Above this many pairs, a stretch that was rewritten isn't searched for entries that are alike. */
 const MOST_PAIRS = 10_000;
 
