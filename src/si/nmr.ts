@@ -604,6 +604,8 @@ export function couplings(text: string): Coupling[] {
 export const carbonSignalCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.length;
 /** Sum of the integrations: "(m, 5H)" + "(d, 1H)" = 6. */
 export const protonCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.reduce((n, p) => n + (integration(p) ?? 0), 0);
+/** The peaks with no integration: 0 H each in protonCount. */
+export const noIntegral = (read: readonly Peak[]): Peak[] => read.filter((p) => integration(p) === null);
 
 // ---------------------------------------------------------------- solvent and impurity peaks
 

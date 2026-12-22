@@ -59,8 +59,8 @@ Chemweave older than 0.1.257 (**Help ▸ About Chemweave**) keeps projects as fo
 With the project open in Chemweave and Live Link on, Chemweave's MCP server gives you these tools (the chemist allows you the first time). Their values are in the form the files keep them in, described in the rest of this guide.
 
 - `app_read_si`: sections, general procedures, each compound's internal id, printed ID, name and fields (key, label, kind, value, flag), and the Warnings page's warnings. Pass `compound` or `section` to read only one, or `brief`.
-- `app_set_si_field` (`compound`, `field`, `value`, `replace`, and optionally `tab`): one field, as in [Fields](#fields): a parts field as an object of its parts (strings; `hrms` also takes `species` and `formula`), a text field as its text in [markup](#text-markup) (mentions and citations must name something in the project), `procedure` as its text or `{text, gp, values}`, `nmr` as a list, `structure` as a V2000 or V3000 molfile, a SMILES or a name. What `app_read_si` gives can be set back as it is (passing `structure` back as it is changes nothing: give a molfile to set it; `hrms` `reports`, `ion_label`, `print_reports` and `found_from` are left as they are, and can't be changed here). Files (spectra, additional files, HRMS reports, stored files) are added by the chemist.
-- `app_add_si_nmr` (`compound`, `nucleus`, `text`, or `reports` for many compounds at once; `id`; `replace`; `tab`): fills an empty report of that nucleus first, else adds one; with `replace`, replaces the report of that nucleus instead. When a compound has two or more reports of that nucleus, give the `id` of the one to fill or replace, as `app_read_si` lists it.
+- `app_set_si_field` (`compound`, `field`, `value`, `replace`, and optionally `tab`): one field, as in [Fields](#fields): a parts field as an object of its parts (strings; `hrms` also takes `species` and `formula`), a text field as its text in [markup](#text-markup) (mentions and citations must name something in the project), `procedure` as its text or `{text, gp, values}`, `nmr` as a list, `structure` as a V2000 or V3000 molfile, a SMILES or a name. What `app_read_si` gives can be set back as it is (passing `structure` back as it is changes nothing: give a molfile to set it; `hrms` `reports`, `ion_label`, `print_reports`, `found_from` and `adduct_typed` are left as they are, and can't be changed here). Files (spectra, additional files, HRMS reports, stored files) are added by the chemist.
+- `app_add_si_nmr` (`compound`, `nucleus`, `text`, or `reports` for many compounds at once; `label`; `id`; `replace`; `tab`): fills an empty report of that nucleus first, else adds one, with the optional `label` ("major rotamer") that tells two reports of one nucleus apart and is printed in the heading; with `replace`, replaces the report of that nucleus instead. When a compound has two or more reports of that nucleus, give the `id` of the one to fill or replace, as `app_read_si` lists it (or its `label`, when only one has it).
 - `app_flag_si_field` (`compound`, `field`, `comment`, or `resolve`; `replace` for a field flagged already; `tab`): the flag described in [Data integrity](#data-integrity), with your name as `by`. One flag holds every item of a field, so a replacing comment keeps what still applies. Resolve only your own flags, unless the chemist agreed (`replace`).
 
 Compounds are named by printed ID ("2a") or internal id; an unknown or shared ID is an error that lists the closest. Only the SI Project tab in front is changed (`tab` makes sure it is the one you mean), not while the chemist is typing in it (try again in a moment), each call is one Undo step, and a value with problems (a unit not offered, a number that isn't one, an adduct that can't be read, a marker in a box) saves nothing and says why. Text already in a field is never replaced unless you pass `replace: true`: do so only when the chemist agreed. A project open read-only can't be changed. Sections, general procedures, references and text sections are still made by the chemist in the app, or in the files while the project is closed.
@@ -247,8 +247,8 @@ Text files, GP sentences and the values filled into them, NMR report texts, tabl
 | `# Heading`, `## Heading` | headings, at the start of a line |
 | `@{c-5e6f7a8b}` | a compound's printed ID; also `@{t-…}`, `@{f-…}`, `@{k-…}` for a table's, figure's or scheme's label (a scheme page prints `??` unless its **Label and caption** is on) |
 | `@cite{r-1a2b3c4d,r-5e6f7a8b}` | citations |
-| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own). Chemweave moves the caption into the table's file or the figure's entry (`"caption"`) on import (or with the first change to the section's text), so writing it on the line is fine; a table or figure placed twice with different captions keeps each on its line |
-| `!align{center} text` | alignment (`left`, `center`, `right`, `justify`) |
+| `!table{t-…} Caption` / `!figure{f-…} Caption` | puts a table or figure there (a line of its own). Chemweave moves the caption into the table's file or the figure's entry (`"caption"`) on import (or with the first change to the section's text), so writing it on the line is fine; a table or figure placed twice with different captions keeps each on its line. To show a picture again as a figure of its own, give the second an id, an entry and a picture file of its own |
+| `!align{center} text` | alignment (`left`, `center`, `right`, `justify`); before a `!table{…}` or `!figure{…}`, any number of spaces can follow it |
 
 - Escape a literal `*`, `\`, `^{`, `_{`, a `}` inside a super- or subscript, or a `#` at the start of a line with `\`. Write `(R\*)` and `L\*`. A single `_` is fine; two in a row start underlining, so a file name with `__` needs `\_\_`, and a blank left as "\_\_\_\_" in a draft becomes a [MISSING] marker.
 - In JSON a backslash is doubled (`"L\\*"`). Check after any script or shell step that backslashes and line ends survived.
@@ -258,7 +258,7 @@ Text files, GP sentences and the values filled into them, NMR report texts, tabl
 
 ## Sections
 
-`section.json` needs `id`, `type` and `name`. Types: `text` (Custom), `data`, `file` (Attachment), `xray` and `spectra`. The Spectra section can be left out: Chemweave adds one when the project is first opened for editing (the example below has one so that it is complete). Let the chemist add X-ray structures (they need a CIF), attachments and scheme pages in the app; write those only by copying the form of ones the app made.
+`section.json` needs `id`, `type` and `name`. Types: `text` (Custom), `data`, `file` (Attachment), `xray` and `spectra`. The Spectra section can be left out: Chemweave adds one when the project is first opened for editing (the example below has one so that it is complete). Let the chemist add X-ray structures (they need a CIF), attachments and scheme pages in the app; write those only by copying the form of ones the app made. An X-ray structure's `"anchored": true` prints it under the compound in its `"compound"` instead of as a section of its own (**Crystal Structure ▸ Under the Compound**; it is then not in `section_tree`), and `"anchor_order"` (1, 2, …) orders several under one compound.
 
 ### Custom sections, tables and figures
 
@@ -561,14 +561,14 @@ This project opens with no reading problems and three warnings that it should ha
 | `yield` | `{"percent", "mass", "mass_unit", "note"}`: mg, g, µg |
 | `physical_state` | `{"text"}` |
 | `nmr` | list of `{"id", "nucleus", "label", "text"}`; nucleus 1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn, 195Pt |
-| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}` |
+| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}`; `"adduct_typed": true` is kept beside an adduct that was typed or chosen in Chemweave, so nothing fills over it (leave it as it is) |
 | `spectra` | list of `{"file", "type", "title", "struct_caption"}` in `spectra/` |
 | `files` | list of `{"file", "caption", "placement", "label"}` in `files/`; placement `inline`, `appendix` or `exclude` |
 | `mp` | `{"value": "113–115", "solvent": ""}` |
 | `rf` | `{"value": "0.35", "eluent": "30% EtOAc/hexanes", "visualization": "UV"}` |
 | `purification` | `{"method": "flash column chromatography", "phase": "SiO₂", "eluent": "10% EtOAc/hexanes", "sentence": ""}`; prints a sentence at the end of the procedure (`"sentence"` replaces it), so use it on import only if the chemist agrees to that wording, and take the sentence out of `procedure.txt` |
 | `ir` | `{"method": "ATR", "bands": "2925, 1715"}` |
-| `rotation` | `{"value": "+23.5", "temperature": "20", "c": "1.0", "solvent": "CHCl3"}`; the sign prints as typed |
+| `rotation` | `{"value": "+23.5", "wavelength": "", "temperature": "20", "c": "1.0", "solvent": "CHCl3"}`; the sign prints as typed; `wavelength` in nm ("546" prints [α]₅₄₆), empty for the sodium D line ([α]D). Versions from before `wavelength` print [α]D for any |
 | `ee` | `{"value": "94% ee", "method": "HPLC", "column": "Chiralpak AD-H", "eluent": "10% iPrOH/hexanes", "flow": "1.0", "wavelength": "254", "t_major": "12.3", "t_minor": "14.8"}`; or `"97:3 er"` |
 | `dr` | `{"value": "10:1", "method": "1H NMR of the crude mixture"}` |
 | `ea` | `{"calcd": "C, 65.21; H, 5.47", "found": "C, 65.03; H, 5.52", "formula": ""}` |
@@ -582,7 +582,7 @@ This project opens with no reading problems and three warnings that it should ha
 
 A custom field is `{"key": "custom_purity", "custom": {"label": "Purity", "type": "short_text"}}`. Types and values: `short_text` → `{"text"}`; `number_unit` → `{"value", "unit"}`; `long_text` → `<key>.txt`; `file` → as `files`.
 
-Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min", "d.r. =", "calcd for"): don't type them in the boxes. `ee`'s value is typed "94%" or "97:3" ("ee" and "er" are added) or with them. An `hrms` field with a structure and no found value still prints the calculated m/z (for [M+H]+ when no adduct is given): flag it. Don't put data that has a field (NMR, HRMS, yield) in `procedure.txt` too. Use `si_text` only if the chemist wants the original wording kept exactly.
+Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min", "d.r. =", "calcd for"): don't type them in the boxes. `ee`'s value is typed "94%" or "97:3" ("ee" and "er" are added) or with them. An `hrms` field with a structure and no found value still prints the calculated m/z (when no adduct is given, for [M+H]+, or [M−H]− for negative-mode ESI and [M]+• for EI): flag it. Don't put data that has a field (NMR, HRMS, yield) in `procedure.txt` too. Use `si_text` only if the chemist wants the original wording kept exactly.
 
 ## Importing each kind of data
 
@@ -612,7 +612,7 @@ Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min
 
 Processing raw NMR data is not part of this guide; chemists do that themselves.
 
-- **Peak reports:** copy the existing text (from MestReNova or the draft) into `nmr[].text`, starting "1H NMR (400 MHz, CDCl3) δ …". Plain text; Chemweave formats it. Keep the digits. Use one entry per spectrum, with the right `nucleus`.
+- **Peak reports:** copy the existing text (from MestReNova or the draft) into `nmr[].text`, starting "1H NMR (400 MHz, CDCl3) δ …" (not "1h nmr" or "H NMR", which isn't read as a heading and prints under a second one). Plain text; Chemweave formats it. Keep the digits. Use one entry per spectrum, with the right `nucleus`.
 - **A required nucleus with no peak list in the sources** (and any other nucleus a source names, or has a spectrum of, without one): write an entry whose text is the marker, and flag the `nmr` field: `{"id": "r-<8 hex digits>", "nucleus": "1H", "label": "", "text": "[MISSING: 1H NMR peak list]"}`. Make a new random id (`r-` and eight hex digits) for each entry; never copy one from this page, since ids must be unique in the project. The required nuclei are the ones the chemist named in step 1; by default 1H and 13C, plus 19F for a fluorinated compound. Chemweave itself gives every compound it makes an empty 1H and a 13C entry, so the editor shows a box for each; **never write `"nmr": []` for a compound that needs NMR data**, or the editor shows no box at all. (The Dashboard counts a field with a marker entry as filled, and the warning for a missing nucleus goes away, so the flag is what keeps it on the list.) A nucleus that is not required and that no source mentions: no entry. Don't read peaks off a picture.
 - **Spectra:** PDFs or pictures in `spectra/`; `type` is 1H, 13C, 19F, 31P, 11B, `Other NMR`, `2D NMR`, `HPLC/SFC`, `IR` or `Other`. Leave `title` empty for the automatic header.
 - Keep `.mnova` files and raw data in `private/`.

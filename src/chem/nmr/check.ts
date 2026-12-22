@@ -526,13 +526,13 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // totals
   const structureTotal = rows.reduce((t, r) => t + r.n, 0);
   const extraUnits = extras.reduce((t, e) => t + e.n, 0);
-  // (a 1H peak without an integral adds the H matched to it; left over, it is an extra of its own)
+  // (a 1H peak without an integral counts as 0 H, as the SI Project's check counts it, and is said below: maintainer, 2026-12-21)
   const listTotal = nuc === '1H'
-    ? (hasN ? peaks.reduce((t, p, pi) => t + (counted(p) ? p.n! : used[pi]), 0) - extras.reduce((t, e) => t + (counted(peaks[e.peak]) ? e.n : 0), 0) : null)
+    ? (hasN ? peaks.reduce((t, p) => t + (counted(p) ? p.n! : 0), 0) - extras.reduce((t, e) => t + (counted(peaks[e.peak]) ? e.n : 0), 0) : null)
     : peaks.reduce((t, p) => t + (p.n ?? 1), 0) - extraUnits;
   const visible = rows.map((_, k) => k).filter((k) => !rows[k].exchangeable);
   const found = visible.filter((k) => out[k].peak !== null).length;
-  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal, used), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
+  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
 }
 
 // (with the minus sign, ui-style S27, and none on a value that rounds to zero: 0.00, not −0.00;
@@ -545,7 +545,14 @@ function peakName(p: MeasuredPeak, nuc: CheckNucleus): string {
   return bits.length ? `${where} (${bits.join(', ')})` : where;
 }
 
-function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], found: number, expected: number, listTotal: number | null, structureTotal: number, matched: number[] = []): Finding[] {
+/** "7.26 has no integral, so it counts as 0 H in the total.": said by Check NMR Data and the SI Project's check alike. */
+export function noIntegralText(names: readonly string[]): string {
+  const more = names.length - 5;
+  const shown = more > 1 ? `${names.slice(0, 5).join(', ')} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  return names.length === 1 ? `The peak at ${shown} has no integral, so it counts as 0 H in the total.` : `The peaks at ${shown} have no integral, so they count as 0 H in the total.`;
+}
+
+function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], found: number, expected: number, listTotal: number | null, structureTotal: number): Finding[] {
   const nuc = list.nuc, unit = nuc === '1H' ? 'H' : 'C';
   const out: Finding[] = [];
   const sig = nuc === '1H' ? 'signals' : 'carbons';
@@ -567,10 +574,11 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     else if (x.status === 'missing' && r.exchangeable) out.push({ severity: 'info', row: k, text: `${r.label} not listed: it exchanges, so it is often broad or not seen.` });
   });
   m.forEach((x, k) => { if (x.pattern) out.push({ severity: 'info', row: k, peak: x.peak ?? undefined, text: `${peakName(list.peaks[x.peak!], nuc)}: ${x.pattern}.` }); });
-  // (peaks without an integral in a list with integrals: their H are counted as what was matched to them, so say so)
-  // (named by shift; one matched to nothing is an extra peak, said above)
-  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p, pi) => p.n === undefined && (matched[pi] ?? 0) > 0) : [];
-  if (bare.length) out.push({ severity: 'info', text: `${bare.map((p) => peakName(p, nuc)).join(', ')} ${bare.length === 1 ? 'has' : 'have'} no integral: the total counts the H matched to ${bare.length === 1 ? 'it' : 'them'}.` });
+  // (peaks without an integral in a list with integrals: they count as 0 H, so say so)
+  // (one that is a solvent's or impurity's is named as that above)
+  const named = new Set(extras.filter((e) => e.maybe).map((e) => e.peak));
+  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p, pi) => p.n === undefined && !named.has(pi)) : [];
+  if (bare.length) out.push({ severity: 'info', text: noIntegralText(bare.map((p) => peakName(p, nuc))) });
   if (listTotal !== null && Math.abs(listTotal - structureTotal) >= 1 && nuc === '1H') {
     const exch = rows.filter((r, k) => r.exchangeable && m[k].peak === null).reduce((t, r) => t + r.n, 0);
     if (Math.abs(listTotal + exch - structureTotal) >= 1) out.push({ severity: 'warn', text: `The integrals add up to ${+listTotal.toFixed(1)}H; the structure has ${structureTotal}H.` });
