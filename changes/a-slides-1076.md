@@ -21,4 +21,4 @@ Fixed: Slides: an equation has its letters resized with its box when it is paste
 Fixed: Design: colors, fonts and line widths changed by hand on a structure in an energy diagram stay when the diagram is redrawn.
 Fixed: Design: Fill Ground State in an MO diagram no longer puts one atomic orbital's electrons in two levels made from it.
 Fixed: Design: Animate Reaction's saved pairing file gives every atom a number of its own, also when a copied structure came with the numbers of the original.
-Fixed: Canvas: what is worked out from a drawing (reaction steps, drawing order, arrows to edges) no longer stays from a change that was given up.
+Fixed: Canvas: what is calculated from a drawing (reaction steps, drawing order, arrows to edges) no longer stays from a change that was given up.
