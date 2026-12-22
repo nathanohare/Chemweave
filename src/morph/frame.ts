@@ -245,9 +245,15 @@ function lerpLook(a: BondLook, b: BondLook, t: number): BondLook {
   return { line: lerp(a.line, b.line, t), bold: lerp(a.bold, b.bold, t), hash: lerp(a.hash, b.hash, t), gap: lerp(a.gap, b.gap, t), wedge: lerp(a.wedge, b.wedge, t), len: lerp(a.len, b.len, t) };
 }
 
-/** `doubleSide` of a product bond, put in terms of the start bond's direction. */
+/** The side a double bond's second line is on, or a triple bond's dashed one (0: neither). */
+function sideOf(sc: MScene, bid: string, P: Map<string, Vec>): number {
+  const b = sc.bonds.get(bid)!;
+  return b.order === 2 ? doubleSide(sc, bid, P) : b.order === 3 && b.second ? b.side || -1 : 0;
+}
+
+/** `sideOf` a product bond, put in terms of the start bond's direction. */
 function sideFor(B: MScene, bidB: string, PB: Map<string, Vec>, aBegin: string, nmap: NodeMap): number {
-  const s = doubleSide(B, bidB, PB);
+  const s = sideOf(B, bidB, PB);
   return nmap.get(aBegin) !== B.bonds.get(bidB)!.b ? -s : s;
 }
 
@@ -281,11 +287,11 @@ function lanesOf(order: number, side: number, cross: boolean, flip: boolean, mos
   const s = Math.sign(side);
   if (most <= 2) return [lane(0, 'main'), order === 2 ? lane(s, 'second', 1) : lane(0)];
   if (most === 3) {
-    if (order === 3) return [lane(0, 'main'), lane(1, 'plain'), lane(-1, 'plain')];
+    if (order === 3) return [lane(0, 'main'), lane(1, s > 0 ? 'second' : 'plain'), lane(-1, s < 0 ? 'second' : 'plain')];
     return [lane(0, 'main'), order === 2 && s > 0 ? lane(1, 'second', 1) : lane(1), order === 2 && s < 0 ? lane(-1, 'second', 1) : lane(-1)];
   }
   if (order >= 4) return [lane(0.5, 'plain'), lane(-0.5, 'plain'), lane(1.5, 'plain'), lane(-1.5, 'plain')];
-  if (order === 3) return [lane(0, 'main'), lane(0), lane(1, 'plain'), lane(-1, 'plain')];
+  if (order === 3) return [lane(0, 'main'), lane(0), lane(1, s > 0 ? 'second' : 'plain'), lane(-1, s < 0 ? 'second' : 'plain')];
   if (order === 2) return s > 0 ? [lane(1, 'second', 1), lane(0, 'main'), lane(1), lane(0)] : [lane(0, 'main'), lane(-1, 'second', 1), lane(0), lane(-1)];
   return [lane(0, 'main'), lane(0), lane(0), lane(0)];
 }
@@ -437,7 +443,7 @@ function drawBond(lines: Stroke[], sc: MScene, bid: string, P: Map<string, Vec>,
     });
     return;
   }
-  const side = b.order === 2 ? doubleSide(sc, bid, P) : 0, main = mainOf(sc, bid, P), p0 = P.get(b.b)!;
+  const side = sideOf(sc, bid, P), main = mainOf(sc, bid, P), p0 = P.get(b.b)!;
   const own = b.order > 2 || (b.order === 2 && !side) ? lanesOf(b.order, side, main.cross, false, b.order) : null, looks = own && looksOf(main, b.w, secondOf(b), look, p0);
   emit(lines, {
     p0, p1: P.get(b.e)!, side, color: b.color, z, alpha, w: b.w, ends: [key(b.b), key(b.e)], grp,
@@ -603,10 +609,10 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     const col = lerpC(a.color, bb.color, t), wid = lerp(a.w, bb.w, t), look = lerpLook(lookOf(A, a), lookOf(B, bb), t);
     const most = Math.max(a.order, bb.order);
     let second = a.order >= 2 ? 1 : 0;
-    let side = a.order === 2 ? doubleSide(A, aid, PA) : 0;
+    let side = sideOf(A, aid, PA);
     const [near, other] = t < 0.5 ? [a, bb] : [bb, a];
     let from = near.order === 2 ? near : other;
-    const sideA = side, sideB = bb.order === 2 ? sideFor(B, tgt, PB, first, nmap) : 0;
+    const sideA = side, sideB = sideFor(B, tgt, PB, first, nmap);
     const kek = !sh && !!opt.kekule?.[0].has(aid);
     const mainA = mainOf(A, aid, PA, p0), mainB = { ...mainOf(B, tgt, PB, along ? p0 : p1), fromEnd: !along };
     // the lines of a bond of three or four, or of a pair centred on it (crossed or not), each go
