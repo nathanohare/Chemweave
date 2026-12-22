@@ -5,7 +5,7 @@ Fixed: Canvas: a bond stops clear of an accented letter such as É or Č in an a
 Fixed: Canvas: Draw Next Intermediate keeps a polymer's repeat brackets and a counter-ion drawn in them. The brackets go round what takes a leaving group's place on the repeat unit, and the leaving group is drawn outside.
 Fixed: Canvas: the structures drawn from a generic structure keep its repeat brackets.
 Fixed: Canvas: 3-D Rotation takes a structure's repeat brackets along, so they stay round the same atoms.
-Fixed: Canvas: turning a structure with 3-D Perspective takes its repeat brackets along, so they stay round the same atoms.
+Fixed: Canvas: rotating a structure with 3-D Perspective takes its repeat brackets along, so they stay round the same atoms.
 Fixed: Canvas: redrawing a ring as a chair, boat or other view takes repeat brackets on the structure along.
 Fixed: Canvas: when a new triple bond straightens a chain, the repeat brackets on the side that swings go with it.
 Fixed: Canvas: a diagram item leaves room for a structure's repeat brackets, so tall ones no longer stick out of it.

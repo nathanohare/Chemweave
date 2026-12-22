@@ -159,6 +159,18 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
   }
 }
 
+/** Some of a drawing's atoms with the bonds between them, and these shapes, as a drawing of their own (ids kept). */
+function partOf(doc: Doc, atoms: ReadonlySet<number>, shapes: Iterable<Shape> = []): Doc {
+  const out = new Doc();
+  out.style = { ...doc.style };
+  out.bulk(() => {
+    for (const id of atoms) { const a = doc.atoms.get(id); if (a) out.addAtom(a.x, a.y, a.z, structuredClone(a)); }
+    for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+    for (const s of shapes) out.addShape(structuredClone(s));
+  });
+  return out;
+}
+
 /** Some atoms with those of every structure that shares a pair of repeat brackets with them (a polymer's counter-ions). */
 export function heldWith(doc: Doc, atoms: ReadonlySet<number>): Set<number> {
   const out = new Set(atoms), groups = heldGroups(doc);
@@ -177,14 +189,7 @@ export function heldWith(doc: Doc, atoms: ReadonlySet<number>): Set<number> {
 export function bracketedCopy(doc: Doc, some: ReadonlySet<number>): Doc | null {
   const atoms = heldWith(doc, some), ids = repeatBracketsOf(doc)(atoms);
   if (!ids.length) return null;
-  const out = new Doc();
-  out.style = { ...doc.style };
-  out.bulk(() => {
-    for (const id of atoms) { const a = doc.atoms.get(id); if (a) out.addAtom(a.x, a.y, a.z, structuredClone(a)); }
-    for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
-    for (const id of ids) out.addShape(structuredClone(doc.shapes.get(id)!));
-  });
-  return out;
+  return partOf(doc, atoms, ids.map((id) => doc.shapes.get(id)!));
 }
 
 /** Which of these bonds (each named by its two atoms) cross which of a group's brackets. */
@@ -260,13 +265,7 @@ export interface BracketsAt {
  * keeps those (a turn that puts the chain's atoms one over another); their brackets go with the middle of the atoms they enclosed.
  */
 export function bracketsAt(before: Doc, after: Doc, how: BracketsAt = {}): { ends: Map<number, Ends>; left: number } {
-  const now = new Doc(), L = before.style.bondLength;
-  now.style = { ...before.style };
-  now.bulk(() => {
-    for (const a of after.atoms.values()) now.addAtom(a.x, a.y, a.z, structuredClone(a));
-    for (const b of after.bonds.values()) now.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
-    for (const s of before.shapes.values()) now.addShape(structuredClone(s));
-  });
+  const now = partOf(after, new Set(after.atoms.keys()), before.shapes.values()), L = before.style.bondLength;
   // (the innermost first: a bracket round another group goes round its brackets too)
   const groups = repeatGroups(before).map((g) => {
     const inner = innerAfter(before, now, g).filter((id) => now.atoms.has(id)), stay = g.inner.filter((id) => now.atoms.has(id) && inner.includes(id));
@@ -326,12 +325,7 @@ export function bracketsAt(before: Doc, after: Doc, how: BracketsAt = {}): { end
 export function followBrackets(doc: Doc, before: Doc | null, how?: BracketsAt): number {
   if (!before) return 0;
   // (the atoms the brackets were read with, and what is bonded to them now)
-  const ids = structuresOf(doc, [...before.atoms.keys()].filter((id) => doc.atoms.has(id))), now = new Doc();
-  now.style = { ...doc.style };
-  now.bulk(() => {
-    for (const id of ids) { const a = doc.atoms.get(id)!; now.addAtom(a.x, a.y, a.z, structuredClone(a)); }
-    for (const b of doc.bonds.values()) if (ids.has(b.a1) && ids.has(b.a2)) now.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
-  });
+  const now = partOf(doc, structuresOf(doc, [...before.atoms.keys()].filter((id) => doc.atoms.has(id))));
   const { ends, left } = bracketsAt(before, now, how);
   for (const [id, e] of ends) if (doc.shapes.has(id)) doc.updateShape(id, e);
   return left;
