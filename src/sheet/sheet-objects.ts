@@ -256,19 +256,19 @@ export function objectSvg(o: SheetObject): string {
     } else parts.push(img);
   }
   const shape = o.kind === 'picture' ? 'rect' : o.shape ?? 'rect';
+  // mirrored about the center of the box (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6), then turned: a picture whole,
+  // its clip shape too; a shape its outline, not its text (drawn over this); a line's ends are the flipped ones already (lineEnds)
+  const flip = !isLine(o) && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
   if (isSheetInk(o)) {
     parts.push(`<path d="${sheetInkPath(o)}" fill="none" stroke="${line}" stroke-width="${n(lw)}" stroke-linecap="round" stroke-linejoin="round"${o.clear ? ` stroke-opacity="${n(1 - o.clear)}"` : ''}/>`);
   } else if (o.kind !== 'picture' || look.line !== 'none') {
-    const d = clip ?? shapePath(shape, o.w, o.h, o.flipV);
+    const d = clip ?? shapePath(shape, o.w, o.h);
     const lineish = isLine(o);
     parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"${lineish ? ' data-ink="1"' : ''}/>`);
     const head = arrowHead(o, o.w, o.h, lw);
     if (head) parts.push(`<path d="${head}" fill="${line}" data-ink="1"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
-  // a flipped picture is mirrored whole, its clip shape too (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6: about the
-  // center of the box), then turned
-  const flip = o.kind === 'picture' && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
   const body = flip ? `<g${flip}>${parts.join('')}</g>` : parts.join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible">${defs}<g${rot}>${body}</g></svg>`;
 }

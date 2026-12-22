@@ -12,6 +12,7 @@ import { imagePixels } from '../render/images';
 import type { ReadPixels } from '../render/emf';
 import type { TextMeasure } from '../render/renderer';
 import { fxDrawingReady } from '../render/fx-ready';
+import { stereoReady } from '../chem/off-screen-stereo';
 import { FIGURE_MARGIN } from '../document/figures';
 import { structureDoc } from '../sheet/structure-doc';
 import { writeCdxml } from './cdxml-write';
@@ -85,6 +86,7 @@ export function pptxOptionsWith(deps: OfficePictureDeps): PptxOptions {
     picture: async (d, want) => {
       // (pictures with effects shown with them, not as the whole original still decoding: as embeddedPicture, clipboard.ts)
       await fxDrawingReady(d);
+      await stereoReady([d]);
       const pic = recordPicture(d, PPTX_PICTURE_MARGIN, undefined, deps.measure);
       if (!pic) return null;
       const png = await deps.png(d, pic, PPTX_FALLBACK_DPI);
@@ -111,6 +113,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
     picture: async (contents, style, frame) => {
       const d = structureDoc(contents, style);
       await fxDrawingReady(d);
+      await stereoReady([d]);
       const drawn = recordPicture(d, FIGURE_MARGIN, undefined, deps.measure);
       // a figure: a picture of its whole area (an empty one is clear), never cutting off what reaches past it
       const fb = frame && { x1: frame.x, y1: frame.y, x2: frame.x + frame.w, y2: frame.y + frame.h };

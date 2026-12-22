@@ -136,7 +136,7 @@ describe('pictures left out of a PDF or printout', () => {
   const tab = { name: 'Figure 1', mode: 'draw' };
   const pic = { items: [], box: { x1: 0, y1: 0, x2: 10, y2: 10 }, missed: 1 };
   const common = {
-    ws: { active: tab }, focusTab: () => tab, docActive: () => false, tabPictures: () => [], fxPicturesReady: async () => {},
+    ws: { active: tab }, focusTab: () => tab, docActive: () => false, tabPictures: () => [], fxPicturesReady: async () => {}, drawnLabelsReady: async () => true, stereoReady: async () => true,
     saveFileDialog: async (n: string) => ({ ref: null, name: n }), withExtension: (n: string, e: string) => `${n}.${e}`, writeFile: async () => {}, leftOutOfPages,
     PDF: { extension: 'pdf' }, SVG: { extension: 'svg' }, EMF: { extension: 'emf' }, EPS: { extension: 'eps' }, TIFF: { extension: 'tiff' }, PICTURE: { extension: 'png' },
     takeForExport: () => ({ pic, snap: {}, inside: null, note: '' }), recordPicture: () => ({ ...pic, missed: 0 }),

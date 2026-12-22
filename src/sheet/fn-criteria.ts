@@ -5,6 +5,7 @@
 import { Arg, Block, FnDef, asBlock, at, isBlock, omitted, scalar } from './args';
 import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, maxOf, readTyped, sigFigs15 } from './values';
 import { MAX_COLS, MAX_ROWS } from './refs';
+import { cellsHolding, type IndexKey } from './block-index';
 import { readWithUnit } from './units';
 
 /** The most runs of * a wildcard pattern may have (more than Excel's 255-character criteria can hold). */
@@ -133,8 +134,8 @@ function wildcardCompiled(src: string, flags: string): RegExp {
 
 export const hasWildcards = (s: string): boolean => /[*?~]/.test(s);
 
-/** A number written in criteria text ("5", "1.5E3", "25%"), or null. */
-function criteriaNumber(s: string): number | null {
+/** A number written in criteria text ("5", "1.5E3", "25%", "1,000", "10/1/2026"), or null. */
+export function criteriaNumber(s: string): number | null {
   const trimmed = s.trim();
   if (trimmed === '') return null;
   const t = readTyped(trimmed);
@@ -148,7 +149,9 @@ function asNumber(v: Value): number | null {
   return null;
 }
 
-const sameNumber = (a: number, b: number): boolean => sigFigs15(a) === sigFigs15(b);
+/** Two numbers compared at 15 significant figures (as compareValues does), rounding them only when they are close enough for that to matter. */
+const compareNumbers = (a: number, b: number): number => (Math.abs(a - b) > 1e-13 * (Math.abs(a) + Math.abs(b)) ? a - b : sigFigs15(a) - sigFigs15(b));
+const sameNumber = (a: number, b: number): boolean => compareNumbers(a, b) === 0;
 
 /** A condition as Excel's *IF functions read it. */
 export function criterion(c: Value): (v: Value) => boolean {
@@ -169,7 +172,7 @@ export function criterion(c: Value): (v: Value) => boolean {
   const n = criteriaNumber(operand);
   if (n !== null) {
     if (op === '' || op === '=' || op === '<>') return negate((v) => { const x = asNumber(v); return x !== null && sameNumber(x, n); });
-    return (v) => typeof v === 'number' && compares(op, compareValues(v, n));
+    return (v) => typeof v === 'number' && compares(op, compareNumbers(v, n));
   }
   const up = operand.toUpperCase();
   if (up === 'TRUE' || up === 'FALSE') {
@@ -188,6 +191,45 @@ export function criterion(c: Value): (v: Value) => boolean {
   return (v) => typeof v === 'string' && compares(op, compareValues(v, operand));
 }
 
+/**
+ * Text as a regular expression ignoring capitals compares it, one UTF-16 unit at a time: two
+ * texts match (criterion's /^…$/i) when these are the same.
+ */
+function foldCase(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (/^[\x00-\x7f]*$/.test(s)) return s.toUpperCase();
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const up = s[i].toUpperCase();
+    out += up.length !== 1 || (s.charCodeAt(i) >= 128 && up.charCodeAt(0) < 128) ? s[i] : up;
+  }
+  return out;
+}
+
+/** What a cell can be found by in an index of a block: its number (text that reads as one too), its text, TRUE or FALSE. */
+function cellKeys(v: Value): IndexKey[] {
+  if (typeof v === 'boolean') return [v];
+  const n = asNumber(v);
+  const keys: IndexKey[] = n === null ? [] : [sigFigs15(n)];
+  if (typeof v === 'string') keys.push(foldCase(v));
+  return keys;
+}
+
+/** The one value a condition asks for ("Pd", "=7", TRUE), as cellKeys gives it; undefined for any other condition (">5", "<>x", "P*", blanks, errors). */
+function oneValueKey(c: Value): IndexKey | undefined {
+  if (c === null) return 0;
+  if (typeof c === 'number') return sigFigs15(c);
+  if (typeof c === 'boolean') return c;
+  if (isError(c) || /^[<>]/.test(c)) return undefined;
+  const operand = c.startsWith('=') ? c.slice(1) : c;
+  if (operand === '') return undefined;
+  const n = criteriaNumber(operand);
+  if (n !== null) return sigFigs15(n);
+  const up = operand.toUpperCase();
+  if (up === 'TRUE' || up === 'FALSE') return up === 'TRUE';
+  return up.startsWith('#') || hasWildcards(operand) ? undefined : foldCase(operand);
+}
+
 function compares(op: string, c: number): boolean {
   switch (op) {
     case '<': return c < 0;
@@ -197,38 +239,60 @@ function compares(op: string, c: number): boolean {
   }
 }
 
+/** The longest row of each block read: kept, as thousands of formulas count in one (its rows are never changed). */
+const widths = new WeakMap<Value[][], number>();
+function widthOf(rows: Value[][]): number {
+  let w = widths.get(rows);
+  if (w === undefined) widths.set(rows, (w = maxOf(rows.map((row) => row.length), 0)));
+  return w;
+}
+
 /**
  * The cells (row, column within the blocks) where every condition holds, for ranges the same
  * size. `blankRest` counts the cells past what any block holds (all empty) when the conditions
  * hold for empty cells, as COUNTIFS counts them.
  */
-function matching(ranges: Block[], tests: ((v: Value) => boolean)[], target: Block | null = null): { cells: [number, number][]; blankRest: number } {
+function matching(ranges: Block[], conditions: Value[], target: Block | null = null): { cells: [number, number][]; blankRest: number } {
   const h = ranges[0].h, w = ranges[0].w;
+  const tests = conditions.map(criterion);
   // the part held by any range or by the cells to total (a condition on empty cells picks numbers
   // there past the end of an empty condition column, #382)
   const all = target ? [...ranges, target] : ranges;
-  const hr = Math.min(h, Math.max(...all.map((r) => r.block.length))), wr = Math.min(w, Math.max(...all.map((r) => maxOf(r.block.map((row) => row.length), 0))));
+  const hr = Math.min(h, Math.max(...all.map((r) => r.block.length))), wr = Math.min(w, Math.max(...all.map((r) => widthOf(r.block))));
   const cells: [number, number][] = [];
-  for (let i = 0; i < hr; i++) for (let j = 0; j < wr; j++) {
+  // a condition that asks for one value ("Pd", 7): only the cells holding it are gone through, by the shortest such list
+  let few: readonly number[] | undefined;
+  conditions.forEach((c, k) => {
+    const key = oneValueKey(c);
+    const list = key === undefined || ranges[k].beyond ? undefined : cellsHolding(ranges[k].block, key, cellKeys);
+    if (list && (!few || list.length < few.length)) few = list;
+  });
+  if (few) {
+    for (const p of few) {
+      const i = Math.floor(p / MAX_COLS), j = p % MAX_COLS;
+      if (i < hr && j < wr && tests.every((t, k) => t(at(ranges[k], i, j)))) cells.push([i, j]);
+    }
+  } else for (let i = 0; i < hr; i++) for (let j = 0; j < wr; j++) {
     if (tests.every((t, k) => t(at(ranges[k], i, j)))) cells.push([i, j]);
   }
-  const blankRest = tests.every((t) => t(null)) ? h * w - hr * wr : 0;
+  // (past them an array of whole columns holds one value to the foot of the sheet, and a range nothing)
+  const blankRest = tests.every((t, k) => t(hr < h ? at(ranges[k], hr, 0) : null)) ? h * w - hr * wr : 0;
   return { cells, blankRest };
 }
 
 /** The (range, condition) pairs of a *IFS function from its arguments, checking every range is the size of the first. */
-function conditionPairs(args: Arg[], from: number, size: Block | null): { ranges: Block[]; tests: ((v: Value) => boolean)[] } | CellError {
+function conditionPairs(args: Arg[], from: number, size: Block | null): { ranges: Block[]; conditions: Value[] } | CellError {
   if ((args.length - from) % 2 !== 0 || args.length - from < 2) return ERR.value('Give each range with its condition: range, condition, range, condition…');
-  const ranges: Block[] = [], tests: ((v: Value) => boolean)[] = [];
+  const ranges: Block[] = [], conditions: Value[] = [];
   for (let i = from; i < args.length; i += 2) {
     const r = asBlock(args[i]);
     const c = scalar(args[i + 1]);
     const ref = size ?? ranges[0];
     if (ref && (r.h !== ref.h || r.w !== ref.w)) return ERR.value('The ranges must all be the same size');
     ranges.push(r);
-    tests.push(criterion(c));
+    conditions.push(c);
   }
-  return { ranges, tests };
+  return { ranges, conditions };
 }
 
 type Total = 'sum' | 'average' | 'max' | 'min';
@@ -265,7 +329,7 @@ const oneCondition = (kind: Total): FnDef => ({
       const R = { r1, c1, r2: Math.min(MAX_ROWS - 1, r1 + range.h - 1), c2: Math.min(MAX_COLS - 1, c1 + range.w - 1) };
       target = { block: host.block(target.sheet, R), h: R.r2 - r1 + 1, w: R.c2 - c1 + 1, at: { r: r1, c: c1 }, ...(target.sheet !== undefined ? { sheet: target.sheet } : {}) };
     }
-    const { cells } = matching([range], [criterion(c)], target);
+    const { cells } = matching([range], [c], target);
     return total(kind, target, cells);
   },
 });
@@ -277,7 +341,7 @@ const manyConditions = (kind: Total): FnDef => ({
     const target = asBlock(args[0]);
     const p = conditionPairs(args, 1, target);
     if (isError(p)) return p;
-    return total(kind, target, matching(p.ranges, p.tests, target).cells);
+    return total(kind, target, matching(p.ranges, p.conditions, target).cells);
   },
 });
 
@@ -286,7 +350,7 @@ export const CRITERIA_FUNCTIONS: Record<string, FnDef> = {
     min: 2, max: 2,
     fn: (args) => {
       if (!isBlock(args[0])) return ERR.value('The first argument must be a range of cells');
-      const m = matching([args[0]], [criterion(scalar(args[1]))]);
+      const m = matching([args[0]], [scalar(args[1])]);
       return m.cells.length + m.blankRest;
     },
   },
@@ -295,7 +359,7 @@ export const CRITERIA_FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const p = conditionPairs(args, 0, null);
       if (isError(p)) return p;
-      const m = matching(p.ranges, p.tests);
+      const m = matching(p.ranges, p.conditions);
       return m.cells.length + m.blankRest;
     },
   },

@@ -7,7 +7,7 @@
 // in xtb.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
-import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, NOT_RELAXED, symmetryOps, withPopulations, type SearchOptions } from './conformer-rank';
+import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
 
@@ -261,10 +261,11 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
   found.sort((p, q) => (p.energy ?? 0) - (q.energy ?? 0));
   const e0 = found[0].energy;
   const kept: (Conformer & { profile: number[][]; forms: number[][] })[] = [];
+  const each = heavyByMolecule(model);
   let ops: ReturnType<typeof symmetryOps> | undefined;
   // each different equivalent form counts once (finding the same form again doesn't)
   const addForms = (k: { forms: number[][] }, c: Conformer) => {
-    for (const x of c.forms ?? [c.xyz]) if (!k.forms.some((f) => fittedRmsd(f, x, heavy) < opts.rmsd)) k.forms.push(x);
+    for (const x of c.forms ?? [c.xyz]) if (!k.forms.some((f) => worstRmsd(f, x, each) < opts.rmsd)) k.forms.push(x);
   };
   for (const c of found) {
     if (e0 !== null && c.energy !== null && c.energy - e0 > opts.window) break;

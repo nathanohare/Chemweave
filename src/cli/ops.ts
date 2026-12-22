@@ -32,7 +32,7 @@ import { dataUrl, fromDataUrl } from '../render/images';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
-import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
@@ -709,11 +709,12 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
+  const labels = CHEMISTRY_ONLY.has(format) ? [] : await labelsReady(out.doc);
   const w = await writeDrawingAs(out, format, png, o);
   // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
   // one the writer couldn't draw out is in its own notes)
   const turned = figureTransformNote(d, format);
-  const notes = [...w.notes, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
+  const notes = [...w.notes, ...labels, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 

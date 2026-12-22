@@ -9,6 +9,7 @@ import { chemDrawNotes, readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf, snapshotOf } from './picture-embed';
+import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { cdxmlToCdx, chemDrawText } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
@@ -262,6 +263,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   // (pictures with effects still loading would go into a picture plain)
   if (format === 'svg' || format === 'png') await fxPicturesReady(decodedPictures(d, true));
+  if (format !== 'mol' && !await stereoReady([d])) notes?.push(STEREO_LEFT_OUT);
   switch (format) {
     case 'cdxml': return writeCdxml(d, { notes });
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);

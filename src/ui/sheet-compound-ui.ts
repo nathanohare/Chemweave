@@ -120,6 +120,8 @@ export class SheetCompounds {
     this.busy = true;
     const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number }[] = [];
     const missed: string[] = [];
+    /** Why the lookup stopped partway, and how many it left (empty when it reached the end). */
+    let stopped = '';
     try {
       for (let i = 0; i < list.length; i++) {
         const t = list[i];
@@ -130,8 +132,9 @@ export class SheetCompounds {
         try {
           card = await pubchemCard(t.q, want);
         } catch (e) {
-          this.host.flash(e instanceof PubChemError ? e.message : 'Could not reach PubChem.', 8000);
-          if (!found.length) return;
+          const left = list.length - i;
+          stopped = `${e instanceof PubChemError ? e.message : 'Could not reach PubChem.'}${list.length > 1 ? ` ${left} of ${list.length} cells ${left === 1 ? 'was' : 'were'} not looked up.` : ''}`;
+          if (!found.length) { this.host.flash(stopped, 8000); return; }
           break;
         }
         if (card) found.push({ ...t, card: { ...card, name: t.shown } });
@@ -161,9 +164,9 @@ export class SheetCompounds {
       }
     });
     if (!wrote) return;
-    if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.', 6000); return; }
+    if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.' + (stopped && ` ${stopped}`), stopped ? 9000 : 6000); return; }
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote || stopped ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {

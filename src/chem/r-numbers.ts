@@ -49,7 +49,8 @@ export function rNumberDigits(text: string): number[] {
       if (!toks || toks.join('') !== letters) continue;
       let lead = 0;
       while (lead < toks.length && GROUPS.has(toks[lead])) lead++;
-      const atoms = toks.slice(lead);
+      // (deuterium and tritium are hydrogens: ND in NDR2 as NH in NHR2)
+      const atoms = toks.slice(lead).map((a) => (a === 'D' || a === 'T' ? 'H' : a));
       // (a word, not atoms: left alone; a group alone before R, AcR1 or PhR1, is R¹: the group has
       // no room for R groups to count)
       if (atoms.some((a) => elementNumber(a) === undefined && !GROUPS.has(a))) continue;
