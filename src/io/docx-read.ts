@@ -203,9 +203,9 @@ const WARN = {
   pictureKinds: 'Some pictures are in a format that can\'t be shown here, or their file is missing, and were left out.',
   moves: 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.',
   propChanges: 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).',
+  rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
-  rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
 };
 
 type Pos = 'base' | 'sub' | 'sup';
@@ -4140,10 +4140,10 @@ class DocxReader {
       for (const tc of this.cellsOf(tr)) {
         const tcPr = kid(tc, 'tcPr');
         const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
+        if (textDirection(this.a(kid(tcPr, 'textDirection')))) this.warn('turnedLost');
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         const shd = this.shadeFill(kid(tcPr, 'shd'));
-        if (textDirection(this.a(kid(tcPr, 'textDirection')))) this.warn('turnedLost');
         row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
       }
       grid.push(row);
