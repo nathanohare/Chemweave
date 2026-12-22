@@ -359,7 +359,7 @@ For legal writing (cases, statutes, rules and other authorities), as Word does i
 - **Insert Endnote** (Ctrl+Alt+D) does the same with a note after the end of the text.
 - Click a note to change it; double-click a number in the text to go to its note. Delete a note by deleting its number.
 - **Note Options…** chooses how footnotes and endnotes are numbered (1, 2, 3; i, ii, iii; a, b, c; *, †, ‡) and turns all footnotes into endnotes or back. Right-click a number to convert just that one.
-- A line and its footnote stay on the same page. In Draft, Web Layout and Outline the footnotes show after the text.
+- A line and its footnote stay on the same page. In columns, a footnote is at the foot of the column its number is in (one too tall for a column goes under all of them). In Draft, Web Layout and Outline the footnotes show after the text.
 - Word files keep them as Word's own footnotes and endnotes, both ways, with any citations in them (as Zotero, Mendeley and EndNote put citations in footnotes).
 
 ## Links and bookmarks
@@ -464,6 +464,8 @@ The **View** tab has Word's ways of looking at a document. The text is the same 
 - **Web Layout** wraps the text to the width of the window, with no pages, the way a web page shows it.
 - **Outline** shows the headings indented by level, each with the text under it. A **⊕** beside a heading means there is something under it, **⊖** means there is nothing, and a dot marks body text. Click a **⊕** to pick the heading with everything under it. Double-click it to fold or unfold the heading; a folded heading is underlined in gray. The **Outlining** tab that appears has Promote (Alt+Shift+←) and Demote (Alt+Shift+→), the level of the paragraph, Move Up (Alt+Shift+↑) and Move Down (Alt+Shift+↓), Expand (Alt+Shift++) and Collapse (Alt+Shift+−), **Show Level** (Alt+Shift+1 to 9, or Alt+Shift+A for all), **Show Text Formatting** and **Show First Line Only**. A folded heading moves, promotes and demotes together with everything under it. Headings are paragraphs in the Heading 1 to 9 styles.
 - **Draft** (Ctrl+Alt+N) shows the text on one long page at its printed width, without headers and footers. Page and column breaks show as dotted lines.
+
+In Web Layout, Outline and Draft, a table of contents, an index and page number fields show the page numbers of the printed pages, brought up to date a moment after you stop typing. A figure placed from the margin or the page shows at its own paragraph there and is dragged sideways only; move it up or down in Print Layout.
 
 **Page Movement** sets how the pages sit in Print Layout: **Vertical**, one under another, or **Side to Side**, two at a time in a row that the mouse wheel scrolls across. Under **Zoom**, **One Page** fits a whole page in the window, **Multiple Pages** puts two pages in each row, and **Page Width** fits the page across the window.
 
