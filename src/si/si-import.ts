@@ -37,6 +37,7 @@ export interface ImportedGP {
   original: string;       // as printed (plain), for the review window
   keep: boolean;
   end: [number, number];  // PDF: [page, bottom in pt] where its text ends
+  glued?: boolean;        // its heading is "GPC", Procedure C and not gel permeation chromatography
 }
 
 export interface ImportedCompound {
@@ -113,11 +114,24 @@ const COMPOUND_WORD = rx(`^(?:Compound|Product)\\s+(?P<id>${ID})\\s*[.:]?\\s*$`,
 const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
-const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP)(?P<rest>.*)$', 's');
+// ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
+const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP(?![A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|data|traces?|chromato|curves?|measurements?|instrument|conditions?|mals|sec|ri|uv|molecular\\s+weight)))(?P<rest>.*)$', 's');
 const GP_LABEL = rx('^\\s*[-–—]?\\s*\\(?(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)?(?=[\\s:.,)–—-]|$)');
 const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
-const CAPTION = rx('^(?:Scheme|Figure|Fig\\.|Table|Chart)\\s+S?\\d+[A-Za-z]?\\b');
+// the verbs of a sentence about a figure; those that can be nouns in a caption ("plots of", "reports") only before an article
+const SENTENCE_VERB = /(?:^|[\s,)])(?:(?:shows?|showed|shown|is|are|was|were|has|have|had|depicts?|illustrates?|presents?|gives?|gave|summari[sz]es?|compares?|contains?|describes?|provides?|demonstrates?|indicates?|reveals?|confirms?|suggests?|supports?|represents?|includes?|can|may|should|will|must)(?![\p{L}\d-])|(?:lists?|plots?|reports?|displays?|details?|outlines?)\s+(?:the|an?|all|both|how|our|its|these|those|this|that)\s)/u;
+/**
+ * Whether the text after a figure's or table's number goes on as a sentence ("Figure S2 shows the curve", "Figure S2a–c,
+ * below, show …"): no caption. A caption can start in lower case too ("Figure S1 cyclic voltammogram of 2a") or with a
+ * comma ("Figure S2, related to Figure 1"): a sentence has its verb near its start.
+ */
+export const goesOnAsSentence = (rest: string): boolean => {
+  const said = rest.replace(/^\s?[–—-]\s?(?:S?\d{1,3}[a-z]?|[a-z])(?![\p{L}\d-])/u, '').replace(/^\s[a-z](?=\s)/, '').replace(/^\s*\([^()]{0,60}\)/, '');
+  if (!/^\s*(?:,\s*)?\p{Ll}/u.test(said)) return false;
+  return SENTENCE_VERB.test((/^[^.:;]{0,120}/.exec(said)?.[0] ?? '').split(/\s+/).slice(0, 9).join(' ') + ' ');
+};
+const CAPTION = rx('^(?:Scheme|Figure|Fig\\.|Table|Chart)\\s+S?\\d+[A-Za-z]?\\b', '', (m, t) => !goesOnAsSentence(t.slice(m.index + m[0].length)), false);
 
 /** A compound's name rather than a sentence or a heading. */
 export function looksLikeName(text: string): boolean {
@@ -207,12 +221,12 @@ export const KEYS: [string, RegExp][] = [
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
   ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)')],
   ['rf', rx('\\bR\\s?f\\b(?=\\s*[=:(]|\\s+\\d|\\s*\\()')],
-  ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
+  ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
-  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|\\d+(?:\\.\\d+)?\\s*%\\s*ee\\b|\\b(?:ee|er|e\\.r\\.)\\s*[=:]', '',
-    // (a percentage ee does not go on from a word or a point)
-    (m, t) => !/^\d/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
+  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:%\\s?ee\\b|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?r\\.)(?=\\s*[=:]|\\s(?:[>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
+    // (a percentage ee, or a ratio before er, does not go on from a word or a point)
+    (m, t) => !/^[\d>≥]/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
   ['dr', rx('(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()', '', notFollowing(WORD))],
   ['xray', rx('\\bCCDC\\b')],
@@ -353,9 +367,21 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
-  const m = match(rx('\\s*\\((?P<ion>[^()]{1,60})\\)'), rest);
-  if (m) {
-    value.ionization = strip(m.group('ion')!);
+  // ("HRMS-ESI (m/z)", "HRMS (m/z)", "HRMS (ESI, m/z)": the method after the hyphen, and m/z says none)
+  const after = match(rx('\\s*[-–]\\s*(?P<method>(?:ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)(?:[-/](?:Q-?TOF|TOF|FT|Orbitrap))?[+−-]?)(?![A-Za-z])'), rest);
+  // (nor do the adduct and a mass written there, "(m/z, [M+H]+)"; after "(m/z)" alone, the next brackets can: "(m/z) (ESI)")
+  let brackets = '';
+  for (let left = after ? rest.slice(after.end) : rest, k = 0; !brackets && k < 3; k++) {
+    const m = match(rx('\\s*\\((?P<ion>[^()]{1,60})\\)'), left);
+    if (!m) break;
+    brackets = strip(sub(rx('\\bm\\s?/\\s?z\\b\\s?[:=]?|\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?|\\b\\d+\\.\\d{3,}', 'i'), '', m.group('ion')!), ' ,;');
+    left = left.slice(m.end);
+  }
+  if (after) {
+    const method = after.group('method')!;
+    value.ionization = !brackets ? method : brackets.includes(method) ? brackets : `${method}, ${brackets}`;
+  } else if (brackets) {
+    value.ionization = brackets;
     // (a head that says EI, with only the voltage or the like in brackets, "HREIMS (70 eV)": EI kept with it)
     if (head && eiIonization(head[0]) && !eiIonization(value.ionization)) value.ionization = `EI, ${value.ionization}`;
   } else if (head) {
@@ -364,7 +390,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   }
   const a = search(ADDUCT, text);
   if (a) value.adduct = adductIn(a[0]);
-  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s*(?:m/z)?\\s*[:=]?\\s*(?P<v>\\d+\\.\\d+)', 'i'), text);
+  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
@@ -599,7 +625,10 @@ export function parseYield(text: string): [Values, string, boolean] {
   return [value, state, /[A-Za-z]{3}/.test(rest)];
 }
 
-export function parseMp(textIn: string): Values {
+export const parseMp = (text: string): Values => readMp(text).value;
+
+/** A melting point, and what stands after it that isn't its solvent ("(lit. 99–101 °C)", ", lit. 99 °C"), which no box holds. */
+function readMp(textIn: string): { value: Values; left: string } {
   // (a hyphen or en dash touching the label, "mp-85 °C" or "mp–120–122 °C", is a separator, never a sign;
   // a true minus sign, "mp−20 °C", is one)
   // (only the dash right after the label, before the first number; a range whose other end has a sign,
@@ -613,13 +642,23 @@ export function parseMp(textIn: string): Values {
   const text = at > 1 && '-–'.includes(textIn[at - 1]) && label && !signedRange && (!spaced || range) ? `${textIn.slice(0, at - 1)} ${textIn.slice(at)}` : textIn;
   // (a melting point below zero keeps its sign, "-20 °C" or "−20 to −15 °C": written with a true minus sign;
   // the match starts at the first number or the sign before it, so a range's own dash is never taken for one)
-  const m = search(rx('(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
-  if (!m) return {};
+  // (">250 °C" is a limit, not a melting point: its sign stays with it)
+  const m = search(rx('(?:(?P<limit>[<>]=|[<>≤≥])\\s?)?(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
+  if (!m) return { value: {}, left: '' };
   const minus = (sign: string | null | undefined) => (sign ? '−' : '');
-  const value: Values = { value: minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
-  const [inside] = paren(lstrip(text.slice(m.end), ' .,;'), 0);
-  if (inside && !/\d/.test(inside)) value.solvent = strip(inside);
-  return value;
+  const value: Values = { value: (m.group('limit') ?? '').replace('>=', '≥').replace('<=', '≤') + minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
+  // (the first brackets that hold no other temperature are the solvent: "(CH2Cl2/hexane)")
+  const left: string[] = [];
+  let tail = lstrip(text.slice(m.end), ' .,;');
+  while (/^[([]/.test(tail)) {
+    const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
+    const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
+    if (!value.solvent && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
+    else if (strip(inside)) left.push(strip(tail.slice(0, end)));
+    tail = lstrip(tail.slice(end), ' .,;');
+  }
+  if (/^lit\b/i.test(tail)) left.push(strip(tail));
+  return { value, left: left.join(' ') };
 }
 
 export function parseRotation(textIn: string): Values {
@@ -681,6 +720,9 @@ export function parseDr(textIn: string): Values {
 const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phenomenex)[^,;.]*?(?:\\([^()]*\\))?(?=\\s*[,;.]\\s|\\s*$|\\s*,)', 'i');
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*)*');
 
+/** An er written after its ratio: "97:3 er", "97:3 e.r.". */
+const RATIO_ER = rx('(?P<v>(?:[>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', notFollowing(WORD_POINT));
+
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -689,7 +731,8 @@ export function parseEe(textIn: string): Values {
   let m = search(rx('(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
   if (m) value.value = m.group('v')!.replace(/\s+/g, '') + '% ee';
   else {
-    m = search(rx('\\b(?:ee|er|e\\.r\\.)\\s*[=:]\\s*(?P<v>\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))'), text)
+    m = search(rx('\\b(?:ee|er|e\\.\\s?r\\.)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))'), text)
+      ?? search(RATIO_ER, text)
       ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), text);
     if (m) {
       const v = m.group('v')!.replace(/\s+/g, '');
@@ -723,6 +766,23 @@ export function parseCcdc(text: string): Values {
 /** The most characters at a sentence's end read as its citation numbers ("[3-5, 12]", "3,4"). */
 const CITE_REACH = 400;
 
+/**
+ * Whether the numbers at a sentence's end cite references rather than belong to it ("J. Org. Chem. 2010, 75,
+ * 1234-1240", "reported in 2015"; the 3 of "in CDCl3"): of one to three digits, in brackets, or touching the text
+ * before them as a superscript does. A PDF's superscript can have a space before it: read after a full stop, or a
+ * word that says the data are in the literature.
+ */
+function citesReferences(bracketed: string | undefined, bare: string | undefined, all: string, before: string): boolean {
+  if (/\d{4}/.test(bracketed ?? bare ?? '')) return false;
+  if (bare === undefined) return !(/^\s*\(/.test(all) && /\d\s*$/.test(before));      // ("75 (12)": an issue number; "compound 12 [3]" cites 3)
+  if (/^\s/.test(all)) return /(?:^|\s)(?!(?:vol|coll|ser|suppl|fig|eq|pt|chap|no)\.)[a-z]{3,}[.)]$/.test(before)
+    || /(?:^|[\s(])(?:literature|reported|described|published|previously|before|earlier|elsewhere|reports?|refs?\.?|references?|al\.?|works?|stud(?:y|ies))$/i.test(before);
+  const word = /\S*$/.exec(before)![0];
+  // (a formula's count, not a superscript: CDCl3, Pd(PPh3)4, DMSO-d6)
+  if (!word.endsWith('.') && (/[A-Z][^.]*[A-Z]/.test(word) || /^[A-Z][a-z]?$/.test(word) || /-d$/.test(word))) return false;
+  return /[a-z.)]$/.test(before);
+}
+
 /** [the sentence without its citation numbers, the numbers]: "…literature.3,4" → ["…literature.", ["3", "4"]]. */
 export function citations(textIn: string): [string, string[]] {
   // (the text as it was given, its spaces and line breaks kept: the pattern below is only tried in its
@@ -741,7 +801,7 @@ export function citations(textIn: string): [string, string[]] {
   // (looked for in the last CITE_REACH characters: tried from each place before, a long run of
   // "1,1,1…" took seconds, and the numbers at a sentence's end are never that long)
   const m = search(rx('(?:\\s*(?:\\[|\\()\\s*(?P<a>\\d+(?:\\s*[-–,]\\s*\\d+)*)\\s*(?:\\]|\\))|\\s?(?P<b>\\d+(?:\\s*[-–,]\\s*\\d+)*))\\s*\\.?\\s*$', '',
-    (m, t) => m.groups!.b === undefined || /[a-z.)]$/.test(t.slice(0, m.index)), false), text, Math.max(0, text.length - CITE_REACH));
+    (m, t) => citesReferences(m.groups!.a, m.groups!.b, m[0], t.slice(Math.max(0, m.index - 40), m.index)), false), text, Math.max(0, text.length - CITE_REACH));
   if (m) {
     cites = numbers(m.group('a') ?? m.group('b')!);
     text = rstrip(text.slice(0, m.index));
@@ -809,6 +869,9 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     const ym = match(YIELD_WORD, rest);
     if (sm) {
       setState(values, sm.group('state')!, sm.group('inside') ?? '');
+      // (an ee or er there that couldn't be read is shown, not lost: "(45 mg, 90%, er not determined)")
+      const unread = values.ee ? undefined : (sm.group('inside') ?? '').split(/[,;]/).find((t) => search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?r\\.'), t));
+      if (unread) into.unrecognised.push(strip(unread));
       rest = strip(rest.slice(sm.end));
     } else if (ym) {
       const got = insideValues(ym.group('inside')!);
@@ -843,8 +906,8 @@ function setState(values: Values, state: string, inside: string): void {
     const y = (values.yield ??= {});
     for (const [k, v] of Object.entries(got)) if (!(k in y)) y[k] = v;
   }
-  const ee = search(rx('(\\d+(?:\\.\\d+)?)\\s*%\\s*ee'), inside);
-  if (ee && !('ee' in values)) values.ee = { value: `${ee.group(1)}% ee` };
+  const ee = parseEe(inside).value;
+  if (ee && !('ee' in values)) values.ee = { value: ee };
   const dr = search(DR_LABELLED, inside);
   if (dr && !('dr' in values)) values.dr = { value: dr.group('v')!.replace(/\s+/g, '') };
 }
@@ -950,8 +1013,18 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   }
   if (kind in PARSERS) {
     const value = PARSERS[kind](piece);
-    if (!Object.keys(value).length || kind in values) return false;
+    if (!Object.keys(value).length) return false;
+    if (kind in values) {
+      // (the ee or er printed with the yield, then how it was measured: the HPLC line fills in the rest)
+      const had = values[kind];
+      if (kind !== 'ee' || Object.entries(value).some(([k, v]) => k in had && had[k] !== v)) return false;
+      Object.assign(had, value);
+      return true;
+    }
     values[kind] = value;
+    // (what was read of it is kept; what no box holds, or an ee or er that couldn't be read, is shown with the unrecognized text)
+    if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
+    if (kind === 'ee' && !value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?r\\.|enantiomeric', 'i'), piece)) into.unrecognised.push(piece);
     return true;
   }
   if (kind === 'references') {
@@ -1184,7 +1257,7 @@ export function analyse(paras: Para[]): ImportPlan {
       const [label, title] = blk.head;
       const gp: ImportedGP = {
         key: `gp${gpCount}`, name: label ? `General Procedure ${label}` : 'General Procedure', title, text: blk.paras.map(paraMarkup).join('\n'), label,
-        sentence: '', original: [blk.headingPara, ...blk.paras].filter((p): p is Para => !!p).map(paraText).join('\n'), keep: true, end: endOf(blk),
+        sentence: '', original: [blk.headingPara, ...blk.paras].filter((p): p is Para => !!p).map(paraText).join('\n'), keep: true, end: endOf(blk), glued: blk.headingPara !== null && /\bGPC\b/.test(paraText(blk.headingPara).slice(0, 40)),
       };
       plan.gps.push(gp);
       plan.sequence.push(['gp', gp]);
@@ -1265,6 +1338,7 @@ export function sentences(markup: string): string[] {
 export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boolean {
   const plain = sentence.replace(/[*^_{}\\]/g, '');
   for (const m of finditer(rx('\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*\\(?(?P<label>[A-Z]{1,2}\\b|\\d{1,2}\\b|[IVX]{1,4}\\b)?', 'i'), plain)) {
+    if (m[0] === 'GPC' && !gp.glued) continue;      // (gel permeation chromatography)
     const label = m.group('label') ?? '';
     if (gp.label && label.toUpperCase() === gp.label.toUpperCase()) return true;
     if (onlyOne && (!label || ['a', 'an', 'the'].includes(label.toLowerCase()))) return true;
@@ -1504,11 +1578,12 @@ export function purificationFromText(c: ImportedCompound): void {
   c.procedure = rstrip(c.procedure.slice(0, c.procedure.lastIndexOf(parts[parts.length - 1])));
 }
 
-/** The GP's own name in its compound sentence becomes {GP}. */
+/** The GP's own name in its compound sentence becomes {GP}. ("GPC" names one only when its heading does.) */
 function gpPlaceholder(sentence: string, gp: ImportedGP): string {
   if (!gp.label) return sentence;
   const pattern = rx(`\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*(?:\\*\\*)?\\(?${escapeRe(gp.label)}\\)?(?:\\*\\*)?(?![\\w])`, 'i');
-  return sub(pattern, () => '{GP}', sentence, 1);
+  let done = false;
+  return sub(pattern, (m) => { if (done || (m[0] === 'GPC' && !gp.glued)) return m[0]; done = true; return '{GP}'; }, sentence);
 }
 
 function link(c: ImportedCompound, gp: ImportedGP, sentence: string, values: Record<string, string>): void {
