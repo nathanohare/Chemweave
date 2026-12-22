@@ -8,10 +8,10 @@ Fixed: Canvas: NiPr2 and PtBu3 in brackets of their own ([NiPr2], (NiPr2), [PtBu
 Fixed: Canvas: Expand Label on a label with two or more bonds no longer puts a hydrogen on top of an atom close by that it has no bond to.
 Fixed: Copy and paste: a CXSMILES typed or pasted now names its atom properties, and any field the app doesn't read, among the parts left out of the drawing.
 Fixed: Copy and paste: pasting a ChemDraw copy with an abbreviation whose group has stereochemistry now gives the same note about it as opening the file does.
-Fixed: Copy and paste: pasting a ChemDraw copy now also says when an abbreviation loses the stereochemistry of its group, and when the copy uses the name of one of your own abbreviations for another group, as opening the file does.
-Fixed: Settings: AutoFormat alkyl isomer prefixes now changes the dash of your own abbreviation when its other spelling is the same group written another way (a ring written aromatic or with alternating bonds, or hydrogens written out).
+Fixed: Copy and paste: pasting a ChemDraw copy now also says when an abbreviation loses the stereochemistry of its group, and when the copy uses the name of one of your custom abbreviations for another group, as opening the file does.
+Fixed: Settings: AutoFormat alkyl isomer prefixes now changes the dash of a custom abbreviation when its other spelling is the same group written another way (a ring written aromatic or with alternating bonds, or hydrogens written out).
 Fixed: Analysis panel: an acetate (OAc) label bridging two metals is now counted X to one metal and L to the other, as a bridging Cl is, instead of X to both, and a charge drawn on it is counted against the metal it is X to, so both metals of a Pd(II) dimer with two OAc− bridges are Pd(II).
-Fixed: Files: opening a file with many copies of one abbreviation works out the abbreviation's ring bonds once, instead of once for each copy, so such files open faster.
+Fixed: Files: opening a file with many copies of one abbreviation calculates the abbreviation's ring bonds once, instead of once for each copy, so such files open faster.
 Fixed: Files: a label with two of one larger group on one end of its double bond (CH=CEt2, CH=CPh2, CH=C(OMe)2) is no longer saved as "either cis or trans", as CH=CMe2 already wasn't.
 Fixed: Canvas: a chain label written with its deuteriums first and no bond, such as D5C2+ or D6C2, is now read as C2D5+ and C2D6 are, instead of with deuteriums bonded to nothing; one that doesn't fill its chain, such as D5C2 with no bond, is left as a label that can't be read.
 Fixed: Analysis panel: the electron count now reads VOSO4 as vanadium(IV) and TiOSO4 as titanium(IV), their O as an oxide beside the sulfate.
