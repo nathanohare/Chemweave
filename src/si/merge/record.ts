@@ -506,6 +506,8 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     }
     const isIn = reg.type === 'in' || (reg.type === 'pos' && !reg.file);
     if (!isIn && ((reg.owner && view.where(reg.owner) === 'gone' && !holders.some((h) => h.reg.type === 'in' && h.reg.owner === reg.owner)) || (reg.file && reg.type !== 'file' && view.form(reg.file) === null && !holders.some((h) => h.key === `${reg.file}@file`)))) { stuck.add(key); continue; }
+    // (a reply in a thread that they deleted since: it went with that)
+    if ((reg.type === 'reply' || reg.type === 'pos') && reg.item.startsWith(':chemweave-flags.json#/threads/') && view.val(reg.item) === null && !which.some((c) => c.key === reg.item)) { stuck.add(key); continue; }
     if (goes.has(v)) {
       const to = before(v)?.value ?? null;
       w.write(key, to);
