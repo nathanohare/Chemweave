@@ -10,7 +10,7 @@
 // or asked for again; web pages can be read only where the site allows it.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { answeredWithError, webHost } from '../web-error';
+import { answeredWithError, shownUrl, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow } from './tool-window';
@@ -347,7 +347,7 @@ export class SheetQueries {
     const url = ans?.url.trim();
     if (!url || url === 'https://') return;
     if (!isUrl(url)) { this.host.flash('Give an address starting with http:// or https://.', 5000); return; }
-    this.host.flash(`Reading ${url}…`, 30000);
+    this.host.flash(`Reading ${shownUrl(url)}…`, 30000);
     let bytes: Uint8Array;
     try {
       bytes = await fetchWebSource(url);
@@ -357,7 +357,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = url.replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+    const name = shownUrl(url).replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
