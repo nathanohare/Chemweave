@@ -12,7 +12,7 @@
 import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Measure, Selection } from '../editor/arrange';
-import { fillFrameMembers } from '../editor/frames';
+import { fillFrameMembers, frameMembers, isFigureFrame } from '../editor/frames';
 import { followIds, READING_IDS, remapField, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
 import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
@@ -1458,7 +1458,7 @@ class Reader {
       ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
-      ['frames', null, () => fillFrameMembers(doc, this.slideMeasure(doc))],
+      ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc); }],
     ];
   }
 
@@ -3948,9 +3948,10 @@ class Reader {
    * for it. `told`: whether the file was saved with the action in PowerPoint's own markup too.
    */
   private ownClick(sh: Omit<Shape, 'id'>, cNvPr: Element | null, told: boolean): void {
-    const was = this.asSaved(sh.link);
+    const was = this.asSaved(sh.link), link = this.hlinkOf(kid(cNvPr, 'hlinkClick'));
+    // (one PowerPoint has no place for isn't in its markup: an action there was given in PowerPoint since)
+    if (was === null && link) sh.link = link;
     if (was !== GONE && (!told || was === null)) return;
-    const link = this.hlinkOf(kid(cNvPr, 'hlinkClick'));
     if (was !== GONE && (was ?? null) === link) return;
     if (link) sh.link = link; else delete sh.link;
   }
@@ -4103,15 +4104,15 @@ class Reader {
       if (ref && ref.getAttribute('idx') !== '0') fill = this.color(ref);
     }
     const ln = kid(spPr, 'ln');
+    // (what the outline doesn't say itself is the theme line's that its style names, ECMA-376 Part 1, 20.1.4.2.19
+    // lnRef, idx counted from 1; and a line's width is 9525 EMU, 0.75 pt, where nothing gives one, 20.1.2.2.24 ln)
+    const themed = kids(kid(this.themeFills, 'lnStyleLst'), 'ln')[Number(kid(style, 'lnRef')?.getAttribute('idx') ?? 0) - 1] ?? null;
     let line: string | null = null, lineClear = 0;
     if (kid(ln, 'solidFill')) { line = this.color(kid(ln, 'solidFill')); lineClear = fillClear(ln); }
     else if (!kid(ln, 'noFill')) {
       const ref = kid(style, 'lnRef');
-      if (ref && ref.getAttribute('idx') !== '0') { line = this.color(ref); lineClear = clearOf(clrOf(ref)); }
+      if (ref && ref.getAttribute('idx') !== '0') { line = this.color(ref); lineClear = clearOf(clrOf(ref)) || fillClear(themed); }
     }
-    // (what the outline doesn't say itself is the theme line's that its style names, ECMA-376 Part 1, 20.1.4.2.19
-    // lnRef, idx counted from 1; and a line's width is 9525 EMU, 0.75 pt, where nothing gives one, 20.1.2.2.24 ln)
-    const themed = kids(kid(this.themeFills, 'lnStyleLst'), 'ln')[Number(kid(style, 'lnRef')?.getAttribute('idx') ?? 0) - 1] ?? null;
     const w = ln?.getAttribute('w') ?? themed?.getAttribute('w');
     const own = kid(ln, 'prstDash') ?? kid(ln, 'custDash');
     const dash = (own ?? kid(themed, 'prstDash'))?.getAttribute('val');
@@ -4615,6 +4616,23 @@ function hideArrows(doc: Doc, from: number, pane: { name?: string; hidden?: bool
   if (pane.name && arrows.length > 1) return false;
   for (const r of arrows) doc.updateArrow(r.id, { hidden: true, ...(pane.name ? { name: pane.name } : {}) });
   return arrows.length > 0;
+}
+
+/**
+ * What a hidden figure (an energy diagram, a Newman projection) holds, saved hidden object by object for PowerPoint
+ * (split-slide), is hidden by the figure again and not on its own, so showing the figure shows all of it.
+ */
+function figureParts(doc: Doc): void {
+  for (const s of [...doc.shapes.values()]) {
+    if (!s.hidden || !isFigureFrame(s)) continue;
+    const held = frameMembers(doc, s.frame!);
+    for (const id of held.captions) if (doc.captions.get(id)?.hidden) doc.updateCaption(id, { hidden: undefined });
+    for (const id of held.arrows) if (doc.arrows.get(id)?.hidden) doc.updateArrow(id, { hidden: undefined });
+    for (const id of held.atoms) {
+      const ole = doc.atoms.get(id)?.ole;
+      if (ole?.plain && ole.hidden && !ole.name) doc.updateAtom(id, { ole: undefined });
+    }
+  }
 }
 
 /** Read a PowerPoint file. Throws only when the file is not a PowerPoint file at all. */

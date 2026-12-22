@@ -7,6 +7,7 @@ import type { Rect } from '../geom';
 import { layoutText, PPT_SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
 import { arrowPoints, shapeBox, boxOf, shapeOrder, isElbow } from '../objects';
+import { figureHeld } from '../editor/frames';
 import type { Selection } from '../editor/editor';
 import type { StackItem } from '../editor/stacking';
 
@@ -26,6 +27,8 @@ export interface SlideParts {
   drawings: Selection[];
   /** The drawings that are ChemDraw objects from PowerPoint (saved back as ChemDraw objects). */
   chemdraw: Map<Selection, OleMark>;
+  /** Text, arrows and shapes each saved as an object of their own: a frame's picture leaves out those it holds. */
+  apart: Pick<Selection, 'captions' | 'arrows' | 'shapes'>;
   /** SmartArt-style diagrams: their frame (which keeps the text), shapes and connectors, each saved as one group. */
   diagrams: SlideDiagram[];
 }
@@ -67,7 +70,7 @@ const hiddenWith = (sh: Shape): Shape => (sh.ole?.hidden && !sh.hidden ? { ...sh
  * What hides a hidden arrow PowerPoint has no line for (a curved or equilibrium arrow): it goes in a
  * picture of its own, which is hidden and has its name, as a hidden plain structure's (OleMark.plain).
  */
-const hiddenArrow = (r: Arrow): OleMark | undefined => (r.hidden && !isObject(r.ole) ? { id: -r.id, prog: '', plain: true, ...(r.name?.trim() ? { name: r.name.trim() } : {}), hidden: true } : r.ole);
+const hiddenArrow = (r: Arrow, hide = !!r.hidden): OleMark | undefined => (hide && !isObject(r.ole) ? { id: -r.id, prog: '', plain: true, ...(r.name?.trim() ? { name: r.name.trim() } : {}), hidden: true } : r.ole);
 
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 
@@ -80,6 +83,9 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   const L = doc.style.bondLength;
   const gap = 0.75 * L;
   type Item = { box: Rect; chem: boolean; add: (s: Selection) => void; text?: Caption; shape?: Shape; piece?: number; ole?: OleMark };
+  // (what a hidden figure holds is hidden with it, though it has no Hide of its own; the reader gives it back to the figure:
+  // pptx-read's figureParts)
+  const held = figureHeld(doc).hidden;
   const items: Item[] = [];
   const texts: Caption[] = [];
   const pictures: Shape[] = [];
@@ -91,7 +97,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
     const pad = doc.style.labelSize * 0.6;
     const piece = pts.find((a) => a.piece !== undefined)?.piece;
     // a structure drawn onto one from a ChemDraw object (a bond added to it) is part of that object
-    const ole = pts.find((a) => isObject(a.ole))?.ole ?? pts.find((a) => a.ole)?.ole;
+    const ole = pts.find((a) => isObject(a.ole))?.ole ?? pts.find((a) => a.ole)?.ole ?? (held.atoms.has(pts[0].id) ? { id: -pts[0].id, prog: '', plain: true, hidden: true } : undefined);
     items.push({
       box: { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad }, chem: true, ...(piece !== undefined ? { piece } : {}), ...(ole ? { ole } : {}),
       add: (s) => {
@@ -107,8 +113,8 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   // (and lines drawn in PowerPoint stay PowerPoint lines, while they are ones PowerPoint can draw)
   // (a plain structure's arrows as any structure's, unless it is hidden: OleMark.plain)
   const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || isElbow(r)) || pptLine(r));
-  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(r);
-  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(hiddenArrow(r) ? { ole: hiddenArrow(r) } : {}) });
+  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(held.arrows.has(r.id) && !r.hidden ? { ...r, hidden: true } : r);
+  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(hiddenArrow(r, held.arrows.has(r.id)) ? { ole: hiddenArrow(r, held.arrows.has(r.id)) } : {}) });
   for (const sh of doc.shapes.values()) {
     if (sh.picture) continue; // a stand-in for a picture from a ChemDraw file
     if (dia.shapes.has(sh.id)) continue;
@@ -135,6 +141,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
     // (and hidden text, kept hidden in PowerPoint rather than left out of a structure's picture;
     // and linked text, such as a compound number linking back to where it was first shown, whose
     // link would be lost in a picture even when it sits under its structure)
+    if (!inPicture(c.ole) && held.captions.has(c.id)) { texts.push(c.hidden ? c : { ...c, hidden: true }); continue; }
     if (!inPicture(c.ole) && (c.ph || c.wrap !== undefined || c.hidden || c.runs.some((r) => r.link))) { texts.push(c); continue; }
     const lay = layoutText({ ...c, single: PPT_SINGLE }, doc.style.captionSize, measure);
     items.push({ box: { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 }, chem: inPicture(c.ole), add: (s) => s.captions.add(c.id), text: c, ...(c.piece !== undefined ? { piece: c.piece } : {}), ...(c.ole ? { ole: c.ole } : {}) });
@@ -184,7 +191,13 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   // top to bottom, then left to right, as people read (and as PowerPoint tabs through them; a ChemDraw object that is only text has its text's place)
   const top = (s: Selection) => Math.min(...[...s.atoms].map((id) => doc.atoms.get(id)!.y), ...[...s.arrows].map((id) => doc.arrows.get(id)!.tail.y), ...[...s.shapes].map((id) => doc.shapes.get(id)!.y1), ...[...s.captions].map((id) => doc.captions.get(id)!.y));
   drawings.sort((a, b) => top(a) - top(b));
-  return { texts, pictures, shapes: shapeOrder([...shapes, ...geos]), tables, drawings, chemdraw, connectors, diagrams: dia.diagrams };
+  const apart = {
+    captions: new Set(texts.map((c) => c.id)),
+    arrows: new Set([...connectors.map((r) => r.id), ...dia.arrows]),
+    shapes: new Set([...[...pictures, ...shapes, ...geos, ...tables].map((s) => s.id), ...dia.shapes]),
+  };
+  for (const [s, ole] of chemdraw) if (ole.id < 0) for (const id of s.arrows) apart.arrows.add(id);
+  return { texts, pictures, shapes: shapeOrder([...shapes, ...geos]), tables, drawings, chemdraw, connectors, apart, diagrams: dia.diagrams };
 }
 
 /** About where an object is on the slide (to tell whether two overlap), or null when it has no size. */

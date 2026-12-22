@@ -463,8 +463,20 @@ export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean
   const held = o.keepHidden ? new Set<number>() : figureHeld(doc).hidden.arrows;
   // (not an arrow hidden in the Selection Pane, which isn't drawn, unless for a file)
   for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && (o.keepHidden || !isHidden(r)) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
-  linkRows(all, items, doc.style.bondLength);
-  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
+  linkShownRows(doc, all, items);
+  // (a stored step with a starting material and a product, one of which is found no more, is not one now: what was before
+  // a row's first arrow, in a file, goes when the row above is hidden)
+  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step && (arrow.step.manual || !isStep(arrow.step)));
+}
+
+/**
+ * linkRows for steps that may hold hidden ones (a file keeps what is hidden): a row that shows goes on only from a row
+ * that shows, as if the hidden arrows were not there, and a hidden row from either.
+ */
+export function linkShownRows(doc: Doc, steps: { arrow: Arrow; roles: StepRoles }[], items: Item[]): void {
+  const shown = steps.filter((x) => isShownStep(doc, x.arrow));
+  linkRows(shown, items, doc.style.bondLength);
+  if (shown.length < steps.length) linkRows(steps, items, doc.style.bondLength, (r) => !shown.some((x) => x.arrow === r));
 }
 
 /**
@@ -472,9 +484,9 @@ export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean
  * goes on from the last product of the row above, as a chemist reads it, but only when that
  * product ends the row directly above (the next row up, not far off, its arrows above the top of
  * this row) and lies to the right of where the arrow starts. Never a step set by hand. Changes
- * the roles given (copies, never an arrow's stored ones).
+ * the roles given (copies, never an arrow's stored ones). `only`: the arrows to go on from the row above, else all.
  */
-export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Item[], bond = 30): void {
+export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Item[], bond = 30, only?: (r: Arrow) => boolean): void {
   // (a stored role can name a structure by any of its atoms, not only the one its ref has)
   const find = itemFinder(items);
   const boxOf = (ref: string) => find(ref)?.box;
@@ -483,6 +495,7 @@ export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Ite
   const across = (r: Arrow) => Math.abs(r.head.x - r.tail.x) > 2 * Math.abs(r.head.y - r.tail.y);
   for (const st of steps) {
     const { arrow, roles } = st;
+    if (only && !only(arrow)) continue;
     // (roles set by hand are kept as set: a starting material taken out stays out)
     if (roles.manual || roles.reactants.length || !roles.products.length || !across(arrow)) continue;
     // (the row above lies wholly above this row: its arrows over the top of this arrow's products)

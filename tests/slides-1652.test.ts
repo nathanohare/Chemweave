@@ -16,8 +16,14 @@ vi.mock('../src/deck/slide-view', async (orig) => ({
   drawScreen: () => undefined,
 }));
 
+vi.mock('../src/render/picture', async (orig) => ({
+  ...(await orig<typeof import('../src/render/picture')>()),
+  pictureCanvas: () => ({ canvas: { width: 1, height: 1 }, dpi: 150 }),
+  canvasPng: async () => new Blob([]),
+}));
+
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { Doc, type Arrow, type Contents, type Shape } from '../src/model';
+import { Doc, type Arrow, type Caption, type Contents, type Shape } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { SlideFrames } from '../src/deck/playback';
 import { hasOutline } from '../src/render/fills';
@@ -27,7 +33,11 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { figureHeld } from '../src/editor/frames';
-import { isShownStep } from '../src/chem/reaction';
+import { isShownStep, plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
+import { newAnim } from '../src/deck/animation';
+import { copyDrawing, setSmilesMaker } from '../src/io/clipboard';
+import { equivSigns } from '../src/morph/clip';
+import { ENERGY_DEFAULTS, ENERGY_PRESETS, putEnergy, type EnergyData } from '../src/design/energy';
 import { pushArrowsOf } from '../src/chem/push-electrons';
 import { writeRxnFile } from '../src/io/chem-formats';
 import { LayersPanel } from '../src/ui/layers-panel';
@@ -259,6 +269,133 @@ describe('what else reads a hidden arrow, a plain box with an action and a see-t
     [...section.querySelectorAll('button')].find((b) => /Hide All/.test(b.title + b.textContent))!.click();
     expect(doc.shapes.get(frame)!.hidden).toBe(true);
     expect(doc.arrows.get(arrow)!.hidden).toBeFalsy();
+  });
+
+  /** A wrapped scheme of one-atom molecules: F to Cl, and under it an arrow to O that starts the next row. */
+  const wrapped = (hidden: boolean) => made((x) => {
+    step(x, 60, 9, 17, hidden || undefined);
+    x.addAtom(200, 120, 8);
+    x.addArrow({ ...ARROW, tail: { x: 60, y: 120 }, head: { x: 170, y: 120 } });
+  });
+  const steps = (d: Doc) => reactionSteps(d, schemeItems(d, plainMeasure(d)));
+
+  it('a row that shows does not go on from a hidden one, here or in a file', () => {
+    expect(steps(wrapped(false))).toHaveLength(2);
+    const d = wrapped(true);
+    expect(steps(d)).toHaveLength(0);
+    expect(steps(cdxml(d))).toHaveLength(0);
+    // the RXN file: a row that shows, then one going on from it, with a hidden reaction between them
+    const between = (h: boolean) => made((x) => {
+      if (h) step(x, 60, 9, 17, true);
+      x.addAtom(200, 120, 8);
+      x.addArrow({ ...ARROW, tail: { x: 60, y: 120 }, head: { x: 170, y: 120 } });
+      step(x, 400, 7, 16);
+    });
+    const body = (t: string) => t.split('\n').slice(4).join('\n');
+    expect(body(writeRxnFile(between(true)).text)).toBe(body(writeRxnFile(between(false)).text));
+  });
+
+  it('a file\'s second row is no step when its first row is hidden', () => {
+    const d = cdxml(wrapped(false));
+    expect(steps(d)).toHaveLength(2);
+    const first = [...d.arrows.values()].find((r) => r.tail.y < 90)!;
+    d.edit('Hide', () => d.updateArrow(first.id, { hidden: true }));
+    expect(steps(d)).toHaveLength(0);
+  });
+
+  it('a frame does not hold a second copy of its hidden arrow, box with an action or hidden text after each save', async () => {
+    const d = made((x) => {
+      const a = x.addAtom(100, 200).id, b = x.addAtom(130, 200).id;
+      x.addBond(a, b, 1);
+      const r = x.addArrow({ ...ARROW, tail: { x: 160, y: 200 }, head: { x: 260, y: 200 }, hidden: true }).id;
+      const box = x.addShape({ ...BOX, x1: 280, y1: 180, x2: 330, y2: 220, link: '#next' }).id;
+      const c = x.addCaption({ x: 180, y: 240, runs: [{ text: 'Example' }], align: 'left', hidden: true } as Omit<Caption, 'id'>).id;
+      x.addShape({ kind: 'bracket', bracket: 'square', x1: 60, y1: 150, x2: 360, y2: 280, color: '#000000', frame: { atoms: [a, b], captions: [c], arrows: [r], shapes: [box], padX: 4, padY: 4, fit: false } } as unknown as Omit<Shape, 'id'>);
+    });
+    let c = d.contents();
+    for (let k = 0; k < 3; k++) {
+      c = open(await save(c));
+      expect([c.arrows.length, c.captions.length, c.shapes.filter((s) => s.link).length, c.atoms.length]).toEqual([1, 1, 1, 2]);
+      expect(c.arrows[0].hidden).toBe(true);
+    }
+  });
+
+  it('a hidden energy diagram is hidden whole in PowerPoint, and shown whole when it is shown again here', async () => {
+    const d = new Doc();
+    const id = d.edit('Energy', () => putEnergy(d, plainMeasure(d), { ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data } as EnergyData, { x: 100, y: 80 }))!;
+    d.edit('Hide', () => { d.updateShape(id, { hidden: true }); for (const s of d.shapes.get(id)!.frame!.shapes) d.updateShape(s, { hidden: true }); });
+    const n = d.captions.size, arrows = d.arrows.size;
+    expect(n).toBeGreaterThan(0);
+    let c = d.contents();
+    for (let k = 0; k < 2; k++) {
+      const bytes = await save(c);
+      const names = [...slideXml(bytes).matchAll(/<p:(?:nvSpPr|nvPicPr|nvCxnSpPr)><p:cNvPr [^>]*>/g)].map((m) => m[0]);
+      expect(names.filter((x) => !x.includes('hidden="1"'))).toEqual([]);
+      c = open(bytes);
+      expect([c.captions.length, c.arrows.length]).toEqual([n, arrows]);
+      expect([...c.captions, ...c.arrows].some((x) => x.hidden)).toBe(false);
+      const back = new Doc();
+      back.restoreContents(c);
+      expect(figureHeld(back).hidden.captions.size).toBe(n);
+    }
+  });
+
+  it('a click in an oval\'s corner is not on the oval, and a hidden arrow sets nothing off', () => {
+    const at = (hidden?: true) => {
+      const doc = made((x) => { x.addShape({ ...BOX, kind: 'oval', link: '#next' }); x.addShape({ ...BOX, x1: 400, x2: 450 }); x.addArrow({ ...ARROW, ...(hidden ? { hidden } : {}) }); });
+      const [arrow] = doc.arrows.keys(), [, box] = doc.shapes.keys();
+      return new SlideFrames(Deck.design(new Doc(), { w: 720, h: 405 }).page(0), doc, [{ ...newAnim({ kind: 'shape', id: box }, 'fade'), trigger: { kind: 'arrow', id: arrow } }], 720, 405, 1, '#fff');
+    };
+    expect(at().shapeActionAt(180, 140)?.link).toBe('#next');
+    expect(at().shapeActionAt(103, 103)).toBeNull();
+    expect(at().triggerAt(130, 300, new Map())).not.toBeNull();
+    expect(at(true).triggerAt(130, 300, new Map())).toBeNull();
+  });
+
+  it('a copy\'s SMILES text has no hidden reaction', async () => {
+    const put: Record<string, Blob | Promise<Blob>>[] = [];
+    vi.stubGlobal('ClipboardItem', class { static supports() { return false; } constructor(items: Record<string, Blob | Promise<Blob>>) { put.push(items); } });
+    const was = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async () => undefined } });
+    setSmilesMaker(async () => 'X');
+    try {
+      const text = async (d: Doc, sel: Selection | null) => { await copyDrawing(d, sel); const blob = await put.pop()!['text/plain']; return new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsText(blob); }); };
+      const d = made((x) => { step(x, 60, 9, 17); });
+      const [id] = d.arrows.keys();
+      const all: Selection = { atoms: new Set(d.atoms.keys()), bonds: new Set(), captions: new Set(), arrows: new Set([id]), shapes: new Set() };
+      expect(await text(d, null)).toContain('>>');
+      d.edit('Hide', () => d.updateArrow(id, { hidden: true }));
+      expect(await text(d, null)).toBe('X');
+      expect(await text(d, all)).toBe('X');
+    } finally {
+      setSmilesMaker(null);
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: was });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('an action given in PowerPoint to a box with an action PowerPoint has no place for is taken', async () => {
+    const bytes = await save(made((x) => x.addShape({ ...BOX, link: '#grid' })).contents());
+    expect(open(bytes).shapes[0].link).toBe('#grid');
+    const now = change(bytes, (x) => x.replace(/(<p:cNvPr id="\d+" name="Rectangle[^"]*")\/>/, '$1><a:hlinkClick xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="" action="ppaction://hlinkshowjump?jump=endshow"/></p:cNvPr>'));
+    expect(open(now).shapes[0].link).toBe('#end');
+  });
+
+  it('an outline as see-through as its theme line says', () => {
+    const style = '<p:style><a:lnRef idx="2"><a:schemeClr val="tx2"/></a:lnRef><a:fillRef idx="0"><a:schemeClr val="tx2"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="tx2"/></a:effectRef><a:fontRef idx="minor"/></p:style>';
+    const sp = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Hexagon 1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(100, 100, 160, 40)}<a:prstGeom prst="hexagon"><a:avLst/></a:prstGeom></p:spPr>${style}</p:sp>`;
+    const files = unzipSync(powerPointDeck(() => sp));
+    const theme = Object.keys(files).find((k) => /theme\/theme1\.xml$/.test(k))!;
+    const ln = (alpha: string) => `<a:ln w="12700"><a:solidFill><a:schemeClr val="phClr">${alpha}</a:schemeClr></a:solidFill></a:ln>`;
+    files[theme] = strToU8(strFromU8(files[theme]).replace('<a:fmtScheme name="Office"/>', `<a:fmtScheme name="Office"><a:lnStyleLst>${ln('')}${ln('<a:alpha val="25000"/>')}${ln('')}</a:lnStyleLst></a:fmtScheme>`));
+    expect(strFromU8(files[theme])).toContain('<a:alpha val="25000"/>');
+    expect(readPptx(zipSync(files)).slides[0].contents.shapes[0].lineTransparency).toBeCloseTo(0.75, 5);
+  });
+
+  it('two hidden bars are no equivalency sign', () => {
+    const bars = (hidden?: true) => made((x) => { for (const y of [100, 104]) x.addArrow({ ...ARROW, headStyle: 'none', tail: { x: 100, y }, head: { x: 112, y }, ...(hidden ? { hidden } : {}) }); });
+    expect(equivSigns(bars())).toHaveLength(1);
+    expect(equivSigns(bars(true))).toHaveLength(0);
   });
 
   it('a transparency out of range in a saved file is brought into range', async () => {

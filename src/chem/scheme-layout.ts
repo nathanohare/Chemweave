@@ -289,13 +289,13 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
     for (const o of over) if (o !== ref) s.add(o);
   };
   for (const r of doc.arrows.values()) {
+    if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
     if (r.step) {
       const over = [...r.step.above, ...r.step.below];
       for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
         for (const ref of refs) note(stored, ref, over);
       }
     }
-    if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
     if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
     const { above, below } = rolesOf(r, items, bond, doc);
     for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);

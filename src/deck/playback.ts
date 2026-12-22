@@ -6,7 +6,7 @@
 // an animation on a layer of its own. A frame of the show is then those pictures put together
 // (faded, wiped or moved as the animations say), so even big slides play smoothly.
 
-import { Doc, applyBase, captionBase, flipsFreely, frozenStereo, pictureRadius, type Caption, type Media, type Shape } from '../model';
+import { Doc, applyBase, captionBase, flipsFreely, frozenStereo, pictureRadius, type Arrow, type Caption, type Media, type Shape } from '../model';
 import { shapeDef } from '../render/picture-fx';
 import { flatten, insideOutline, isPenId, moveSteps } from '../design/geo';
 import { playableUrl, playWindow, volumeAt } from './media';
@@ -445,10 +445,11 @@ export class SlideFrames {
   readonly triggers = new Map<string, { part: Part; steps: Step[] }>();
 
   private partHidden(part: Part): boolean {
-    if (part.sel.atoms.size || part.sel.arrows.size) return false;
+    if (part.sel.atoms.size) return false;
+    const arrows = [...part.sel.arrows].map((id) => this.doc.arrows.get(id)).filter((r): r is Arrow => !!r);
     const caps = [...part.sel.captions].map((id) => this.doc.captions.get(id)).filter((c): c is Caption => !!c);
     const shapes = [...part.sel.shapes].map((id) => this.doc.shapes.get(id)).filter((s): s is Shape => !!s);
-    return caps.length + shapes.length > 0 && caps.every((c) => !!c.hidden) && shapes.every((s) => !!s.hidden);
+    return caps.length + shapes.length + arrows.length > 0 && caps.every((c) => !!c.hidden) && shapes.every((s) => !!s.hidden) && arrows.every(isHidden);
   }
 
   /** The trigger at a point on the canvas (CSS pixels): its key, when it has clicks still to play (`fired` says how many have). */
@@ -573,8 +574,9 @@ export class SlideFrames {
   shapeActionAt(px: number, py: number, done = 0, fired?: Map<string, { done: number; t: number }>): { link: string; zoom?: Shape['zoom']; rect: Rect } | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
+    // (an oval's box has corners the oval isn't in: a click there is not on it)
     // (a picture, table or filled shape in front of a shape with an action covers it there: the click is the one in front's, as in PowerPoint)
-    const hits = this.shapesAt(p, done, fired).filter(({ s, q }) => s.link || covers(s, q)).map(({ s }) => s);
+    const hits = this.shapesAt(p, done, fired).filter(({ s, q }) => (s.link && (s.kind !== 'oval' || shapeHit({ ...s, filled: true }, q, 0))) || covers(s, q)).map(({ s }) => s);
     if (!hits.some((s) => s.link)) return null;
     const rank = hits.length > 1 ? this.stackRank() : new Map<string, number>();
     const top = hits.sort((a, b) => (rank.get(`shape:${a.id}`) ?? 0) - (rank.get(`shape:${b.id}`) ?? 0)).pop();

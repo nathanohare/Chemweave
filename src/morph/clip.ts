@@ -64,7 +64,7 @@ export function equivSigns(doc: Doc): Vec[] {
     const L = Math.hypot(x2 - x1, y2 - y1);
     if (L > 1e-6 && L <= SIGN_BAR) mids.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2, turn: Math.atan2(y2 - y1, x2 - x1) });
   };
-  for (const r of doc.arrows.values()) if (r.headStyle === 'none' && r.tailStyle === 'none' && !r.sweep) bar(r.tail.x, r.tail.y, r.head.x, r.head.y);
+  for (const r of doc.arrows.values()) if (!isHidden(r) && r.headStyle === 'none' && r.tailStyle === 'none' && !r.sweep) bar(r.tail.x, r.tail.y, r.head.x, r.head.y);
   for (const sh of doc.shapes.values()) if (sh.kind === 'line') bar(sh.x1, sh.y1, sh.x2, sh.y2);
   // (parallel to within 10 degrees, whichever way each was drawn: a plus sign drawn as two crossing lines is none)
   const parallel = (a: { turn: number }, b: { turn: number }) => Math.abs(Math.sin(a.turn - b.turn)) <= Math.sin(Math.PI / 18);

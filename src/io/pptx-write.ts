@@ -1510,7 +1510,12 @@ class Writer {
     // holds just what the picture shows, picture-embed.ts. A hidden text or shape is never in a structure's selection:
     // split-slide saves it as a hidden shape of its own, as PowerPoint keeps one, so the two are the same here in practice)
     // (a ChemDraw object hidden in PowerPoint's Selection Pane is saved whole, its picture drawn with all its parts: its frame's hidden="1" hides it)
-    const part = shownOle(extractDrawing(d, sel));
+    // (what a frame holds that is an object of its own on the slide, a box with an action or a hidden arrow, is not in the
+    // frame's picture as well: it would be there twice when the file is opened)
+    const framed = [...sel.shapes].some((x) => d.shapes.get(x)?.frame);
+    const but = (k: 'captions' | 'arrows' | 'shapes') => new Set(framed ? [...parts.apart[k]].filter((x) => !sel[k].has(x)) : []);
+    const without = { captions: but('captions'), arrows: but('arrows'), shapes: but('shapes') };
+    const part = shownOle(extractDrawing(d, sel, without));
     // (a hidden arrow in a picture of its own, split-slide's hiddenArrow: the picture is what is hidden)
     if (sel.arrows.size && !sel.atoms.size && !sel.captions.size && !sel.shapes.size) for (const r of part.arrows.values()) delete r.hidden;
     // a ChemDraw object not changed here goes back as the file had it, picture and all
@@ -1530,7 +1535,7 @@ class Writer {
     }
     // highlights animated on their own go in pictures of their own, under the structure
     const moving = highlightParts(d, sel).filter((h) => (anims ?? []).some((a) => partHolds(h, a.target)));
-    const bare = moving.length ? shownOle(extractDrawing(d, sel)) : part;
+    const bare = moving.length ? shownOle(extractDrawing(d, sel, without)) : part;
     for (const h of moving) {
       for (const a of h.sel.atoms) { const x = bare.atoms.get(a); if (x) { delete x.highlight; delete x.hl; } }
       for (const b of h.sel.bonds) { const x = bare.bonds.get(b); if (x) { delete x.highlight; delete x.hl; } }
@@ -1541,7 +1546,7 @@ class Writer {
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706; nor one with
     // R/S or E/Z labels, which the file's picture may have been made without)
-    const kept = moving.length || prog || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
+    const kept = moving.length || prog || framed && without.captions.size + without.arrows.size + without.shapes.size || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
     // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
     // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)
@@ -1562,7 +1567,7 @@ class Writer {
     }
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
-      const only = shownOle(extractDrawing(d, sel));
+      const only = shownOle(extractDrawing(d, sel, without));
       only.onlyHighlights = true;
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }

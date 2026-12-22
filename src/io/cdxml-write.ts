@@ -10,7 +10,7 @@ import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
-import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
+import { interpretArrow, isStepArrow, isStepArrowAmong, linkShownRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
@@ -3468,7 +3468,7 @@ class CdxmlWriter {
       if (!linked) {
         items ??= schemeItems(doc, plainMeasure(doc), { keepHidden: true });
         const all = [...doc.arrows.values()].filter((a) => isStepArrow(doc, a)).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength, doc) }));
-        linkRows(all, items, doc.style.bondLength);
+        linkShownRows(doc, all, items);
         linked = new Map(all.map((x) => [x.arrow.id, x.roles]));
       }
       return linked.get(r.id) ?? interpretArrow(r, items!, doc.style.bondLength);
