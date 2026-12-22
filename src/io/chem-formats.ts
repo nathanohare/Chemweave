@@ -3209,8 +3209,8 @@ function scaled(scene: FScene, bond: number, yDown = false): FScene {
 
 const att = (v: string | number, instead?: string) => xmlChars(String(v), instead).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** A label as an attribute: a character XML has no place for becomes U+FFFD, as leaving it out of "D\u0001" would make the label deuterium. */
-// (a vertical tab or form feed, a space elsewhere in a text, at an end of the label too: a reader takes that space off, "T\u000B" would be tritium)
-const attLabel = (v: string) => att(v.replace(/^[\v\f]+|[\v\f]+$/g, '\ufffd'), '\ufffd');
+// (and the space a vertical tab became at the end of "T\u000B", which a reader takes off, leaving tritium)
+const attLabel = (v: string) => att(/^\s*[DT]\s*$/.test(v) && v.length > 1 ? v.replace(/\s/g, '\ufffd') : v, '\ufffd');
 
 /**
  * CML-style molecule XML (MRV and CML both use it), atoms numbered from `first`; `used` is how

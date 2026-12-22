@@ -1,6 +1,7 @@
 // Atom labels: reading label text ("OMe", "CO2Et", "NHBoc"), choosing which way it runs
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
+import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { lineOffsets } from './double-bond-side';
@@ -3823,4 +3824,52 @@ export const CARBONYL_AS_DRAWN: MiniGraph = parseSmiles('C#O');
  */
 export function labelOverValent(label: string, ext = 1, charge = 0): OverValent[] {
   return buildLabel(label, ext, charge).over;
+}
+
+/**
+ * A label with one hydrogen fewer, for a new bond that takes its place: O for OH, HN for H2N, NBoc for NHBoc, BocHN or
+ * BocNH (`group`: a nitrogen with groups, not one element with its hydrogens). Null where the label has none
+ * to give (OMe, NO2), or what would be left can't be read as the same group (labelKeepsNH tells the two apart).
+ */
+export function labelLessOneH(label: string, z: number): { label: string; group: boolean } | null {
+  const t = label.trim();
+  // (a typed HN or H3N+ is kept under its first letter, the H: it is the nitrogen's)
+  if (z === 1) z = elementNumber(/^H\d*([A-Z][a-z]?)[+\-−\d]*$/.exec(t)?.[1] ?? 'H') ?? 1;
+  const bare = labelWithoutCharge(t, z), own = labelHydrogens(bare, z);
+  if (own !== null) {
+    if (!own) return null;
+    const sym = SYMBOLS[z], sign = t.slice(bare.length);
+    return { label: `${bare.startsWith(sym) ? hLabel(z, own - 1) : `${own > 1 ? 'H' : ''}${own > 2 ? own - 1 : ''}${sym}`}${sign}`, group: false };
+  }
+  const was = labelGraph(t, 1);
+  // (one this program can't read, NH-Ph: its H is all there is to go by)
+  if (!was) return /^NH(?![a-z\d])/.test(t) ? { label: `N${t.slice(2)}`, group: true } : null;
+  if (!labelKeepsNH(t)) return null;
+  // (the nitrogen first, NHBoc, or last, BocHN and BocNH, where one group stands before it; else the
+  // label with that H taken out: HNBoc, N(H)Boc, N(Boc)H, PhCH2HN)
+  const rest = /^NH(?!\d)(.+)$/.exec(t)?.[1] ?? /^((?:[a-z]-?)?[A-Z][a-z]{0,4})(?:HN|NH)$/.exec(t)?.[1];
+  const tries = [...(rest ? [`N${rest}`, `N(${rest})`] : []), t.replace('N(H)', 'N'), t.replace(/^HN/, 'N'), t.replace(/HN$/, 'N'), t.replace(/NH$/, 'N'), t.replace(/\)H$/, ')')];
+  const same = graphElements(was);
+  for (const next of tries) {
+    const g = next !== t && labelGraph(next, 2);
+    if (g && g.atoms[0]?.z === 7 && graphElements(g) === same && !labelOverValent(next, 2, 0).length) return { label: next, group: true };
+  }
+  return null;
+}
+
+/** Whether a label with groups is joined through a nitrogen that still has a hydrogen (NHBoc, HNBoc; not NMe2 or NO2). */
+export function labelKeepsNH(label: string): boolean {
+  const g = labelGraph(label.trim(), 1), n = g?.atoms[0];
+  if (!g || n?.z !== 7 || g.atoms.length < 2) return false;
+  if (n.hCount) return true;
+  // (an H the reader leaves to the valence rule: N(H)Boc, PhCH2HN)
+  const used = g.bonds.reduce((sum, b) => sum + (b.a === 0 || b.b === 0 ? b.order : 0), 1);
+  return used < (n.charge > 0 ? 4 : 3) && /^HN|HN$|^NH|NH$|N\(H\)/.test(label.trim());
+}
+
+/** The elements of a label's atoms and of the pairs its bonds join, to tell whether two labels are the same group. */
+function graphElements(g: MiniGraph): string {
+  const z = (i: number) => g.atoms[i].z;
+  return `${g.atoms.map((x) => x.z).filter((x) => x !== 1).sort((x, y) => x - y).join()};${g.bonds.filter((b) => z(b.a) !== 1 && z(b.b) !== 1)
+    .map((b) => `${Math.min(z(b.a), z(b.b))}-${Math.max(z(b.a), z(b.b))}-${b.order}`).sort().join()}`;
 }
