@@ -48,7 +48,7 @@ import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
 import { hasLabelStereo, hasStereoMarks } from '../chem/label-stereo';
-import { maxOf, minOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
 import { clearOfUnits, KET_MAX_COUNT, MAX_REPEAT_UNITS, placeRepeatUnits, unitsFit, type RepeatUnit } from './repeat-units';
 import { bridgeOrder } from '../chem/diatomic-bridge';
 
