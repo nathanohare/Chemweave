@@ -90,13 +90,13 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
-import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
+import { captionPlaces, fragmentRuns, fragmentSource, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
 import { flipChangedMolecule, flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from './chem/flip-mirror';
@@ -136,6 +136,7 @@ import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
+import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
@@ -262,7 +263,7 @@ import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templ
 import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
-import { countSaltElectrons, electronPrefs } from './chem/electrons';
+import { countSaltElectrons, electronPrefs, genericMetalNotes } from './chem/electrons';
 import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
@@ -1684,13 +1685,13 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (pick === 'cancel' || here.left()) return 'cancelled';
     const keep = pick === 'keep';
     const before = historyMark();
-    // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file says them)
-    const listNote = pastedElementListNote(got.doc);
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
     const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage()); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
-    const said = [done.note, listNote].filter(Boolean).join(' ');
+    // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
+    // says them: those of the drawing pasted, the CDXML copy's when that went in instead)
+    const said = [done.note, done.listNote].filter(Boolean).join(' ');
     if (said) flash(said, 8000);
     editor.changed();
     await keepPasteInside();
@@ -4386,15 +4387,12 @@ async function assistantItems(): Promise<SendItem[] | null> {
   // (what is read below waits for the chemistry engine: if another tab, slide or page comes to the front meanwhile, none of it is used)
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
-  const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
-    // (numbered repeat groups drawn out; one too large to draw out is left out, as Copy as SMILES gives none)
-    // (with its and/or stereo groups and Rac or Rel flag: a racemate is sent as one, &1, not as an enantiomer)
-    const ex = drawnOutMolfile(doc, atoms, { enhanced: true });
-    return ex.generic.length || ex.repeatLeft ? null : chem.molToSmiles(ex.molblock).catch(() => null);
-  };
+  // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
+  // drawn out; one that can't be sent is left out: assistantSmilesEach)
+  const smilesOf = async (frags: Set<number>[]) => (await assistantSmilesEach(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x);
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
-    const got = (await Promise.all(picked.map(smilesOf))).filter((s): s is string => !!s);
+    const got = await smilesOf(picked);
     if (gone()) return null;
     if (got.length) items.push({ id: 'selection', label: got.length === 1 ? 'the selected structure as SMILES' : `the ${got.length} selected structures as SMILES`, text: got.join('\n'), on: true });
   }
@@ -4433,7 +4431,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
       for (const x of f) seen.add(x);
       frags.push(f);
     }
-    const got = (await Promise.all(frags.map(smilesOf))).filter((s): s is string => !!s);
+    const got = await smilesOf(frags);
     if (gone()) return null;
     if (got.length) items.push({ id: 'drawing', label: got.length === 1 ? 'the structure in the drawing as SMILES' : `the ${got.length} structures in the drawing as SMILES`, text: got.join('\n'), on: true });
   }
@@ -4479,8 +4477,11 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
     const atoms = old.flatMap((f) => [...f]);
     const xs = atoms.map((id) => doc.atoms.get(id)!.x), ys = atoms.map((id) => doc.atoms.get(id)!.y);
     const c = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    // (the ions typed as text that are sent with these structures go too: the proposal has its own)
+    const ions = assistantIonsEach(doc, old, editor.measure()).flat();
     doc.edit('Assistant: Replace Structure', () => {
       for (const id of atoms) doc.removeAtom(id);
+      for (const c of ions) doc.removeCaption(c.id);
       ids = addMolfile(doc, mb, c.x, c.y);
     });
   } else {
@@ -4564,10 +4565,10 @@ const liveHost: LiveHost = {
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
     // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
-    const shown = d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
-    const mols = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size).map((f) => drawnOutMolfile(shown, f, { enhanced: true })).filter((ex) => !ex.generic.length && !ex.repeatLeft).map((ex) => ex.molblock) : [];
-    const selected: string[] = [];
-    if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
+    // (with the ions typed as text and grouped with each: assistantSmilesEach, which takes all it needs from the drawing before it waits)
+    const shown = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
+    const frags = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
+    const selected = shown ? (await assistantSmilesEach(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x) : [];
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
   },
   insert: async (cdxml, replace, who, notes = []) => {
@@ -4586,6 +4587,8 @@ const liveHost: LiveHost = {
     // (in place of the selected structures, centred where they were; else where a paste goes)
     const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
     const old = frags.flatMap((f) => [...f]);
+    // (with the ions typed as text that are read with them, so a salt put in place of a salt has its counterion once)
+    const ions = assistantIonsEach(doc, frags, editor.measure()).flat();
     let at = pastePoint();
     if (old.length) {
       const xs = old.map((id) => doc.atoms.get(id)!.x), ys = old.map((id) => doc.atoms.get(id)!.y);
@@ -4595,6 +4598,7 @@ const liveHost: LiveHost = {
     doc.begin(`${old.length ? 'Replace' : 'Add'} (${who})`);
     try {
       for (const id of old) doc.removeAtom(id);
+      for (const c of ions) doc.removeCaption(c.id);
       editor.sel = insertDrawing(doc, src, at);
       if (!old.length) editor.placeClear(placingPage());
       doc.commit();
@@ -4820,7 +4824,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   // (what was left out and what was narrowed in one message, so neither replaces the other)
   const narrowed = queryNotes(query);
   const told = [
-    ...(leftOut.length ? [`its CXSMILES fields ${leftOut.join(', ')} were omitted, as they do not belong to a single structure`] : []),
+    ...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} could not be carried to the separate structures and were left out`] : []),
     ...narrowed,
   ];
   finishTyping();
@@ -18115,13 +18119,17 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const first = doc.bonds.get(bondIds[0])!;
   const frag = doc.fragmentOf(first.a1);
   const bonds = bondIds.map((id) => doc.bonds.get(id)!).filter((b) => frag.has(b.a1));
-  const ex = toMolfile(doc, frag);
-  const index = new Map<number, number>();
-  ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
-  const cuts = bonds.map((b) => [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined])
-    .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
-  // (a line across only hapto bonds, to a ring's or allyl's middle, or a variable attachment's, which aren't broken here, draws nothing)
-  if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
+  // (a group on a variable attachment weighed on one of its ring's atoms: in the ring's piece, wherever it goes)
+  const src = fragmentSource(doc, frag, bonds.map((b) => b.id));
+  if (src.refused) {
+    flash(src.refused === 'ring'
+      ? 'The line breaks the ring a variable attachment is on, so which piece its group is in isn’t drawn. Use Expand Generic Structure to draw the group in place first.'
+      : 'A group on a variable attachment has no hydrogen left on its ring to take the place of, so the pieces’ formulas can’t be calculated. Check the group and its ring.', 8000);
+    return;
+  }
+  const { ex, cuts, broken } = src;
+  // (a line across only hapto bonds, to a ring's or allyl's middle, which aren't broken here, draws nothing)
+  if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
   const here = sameDrawing('The fragments');
   // (where the broken bonds' atoms are: the dashed line is drawn where they were)
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
@@ -18134,7 +18142,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
   // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too;
   // other atoms may have moved, but not a broken bond's, which the line was drawn across)
-  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || JSON.stringify(haptoJoins(doc, ex)) !== JSON.stringify(joins) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock, bondIds) || JSON.stringify(haptoJoins(doc, ex)) !== JSON.stringify(joins) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {
@@ -18154,7 +18162,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   editor.changed();
   const ring = res.length === 1 ? ' The bonds broken are in a ring, so the structure stays in one piece.' : '';
   const summary = pieces.map(({ runs }) => runs.map((run) => run.text.trim()).filter(Boolean).join(' ')).join(', ');
-  flash(`Broke ${cuts.length} bond${cuts.length === 1 ? '' : 's'}: ${summary}.${ring}`);
+  flash(`Broke ${broken} bond${broken === 1 ? '' : 's'}: ${summary}.${ring}`);
 }
 
 // ---------------------------------------------------------------- analysis (background chemistry)
@@ -18482,7 +18490,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
-type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[]; groups: RepeatGroup[]; joins: [number, number][] };
+type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number][]>; names: string[]; groups: RepeatGroup[]; joins: [number, number][] };
 
 /**
  * A structure as the Analysis panel and Attach Descriptors weigh it: its ion text boxes in, and
@@ -18500,9 +18508,7 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const ex = toMolfile(x.doc, x.ids, '', species);
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
-  const at = new Map(ex.map.map((id, k) => [id, k]));
-  const moved = new Map<number, [number, number]>();
-  for (const [bond, [p, q]] of x.moved) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  const moved = movedCuts(x, ex);
   return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
 }
 
@@ -18778,7 +18784,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     return analysisHtml(r, i, adductSel.value, {
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
-      electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids)) : '',
+      electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids), genericMetalNotes(doc, ids)) : '',
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,

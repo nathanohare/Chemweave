@@ -12,6 +12,7 @@ import { Doc } from '../src/model';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import * as molfile from '../src/chem/molfile';
 import { massFragments } from '../src/chem/props';
+import { fragmentCuts } from '../src/chem/polymer';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -31,8 +32,7 @@ function pieces(doc: Doc, bondIds: number[]) {
   const index = new Map<number, number>();
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const joins = molfile.haptoJoins(doc, ex);
-  const cuts = bondIds.map((id) => doc.bonds.get(id)!).map((b) => [index.get(b.a1), index.get(b.a2)])
-    .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+  const cuts = fragmentCuts(bondIds.map((id) => doc.bonds.get(id)!), index, ex.bondAt);
   const f = massFragments(RDKit, ex.molblock, cuts, joins);
   if ('error' in f) throw new Error(f.error);
   return f.map((x) => x.formula).sort();
@@ -139,7 +139,7 @@ describe('after the outside review', () => {
       crossing = doc.addBond(ids[1], ids[2]).id;
     });
     // molfile atoms 0, 1 inside the brackets; 2, 3 outside; one join inside, one outside, one across
-    const ex = { molblock: 'mb', map: ids, joins: [[0, 1], [2, 3], [1, 3]] as [number, number][] };
+    const ex = { molblock: 'mb', map: ids, bondAt: new Map<number, [number, number]>([[crossing, [1, 2]]]), joins: [[0, 1], [2, 3], [1, 3]] as [number, number][] };
     const group = { text: '3', count: 3, inner: [ids[0], ids[1]], crossing: [{ bond: crossing, inner: ids[1], spine: 0 }] } as never;
     let asked = 0;
     const weighed = await weighLeftUnits(doc, ex, [group], async () => { asked++; return []; });

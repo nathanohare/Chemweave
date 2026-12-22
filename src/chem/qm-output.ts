@@ -285,6 +285,21 @@ function routeMethod(route: string): string {
   return w ? w.slice(0, w.indexOf('/')) : route;
 }
 
+/**
+ * Words of a route that are no method: job types, settings and basis sets (Gaussian 16 keywords, gaussian.com/keywords,
+ * their usual short forms too), with or without options, or a setting's bracket on its own.
+ */
+const NOT_METHOD = /^(?:p?opt|freq|sp|scf|scrf|guess|geom|pop|density|(?:no)?denfit|fmm|int|integral|iop|chk\w*|gen|genecp|pseudo|units|(?:no)?symm\w*|temp\w*|press\w*|scale|em|empiricaldispersion|test|output|punch|prop|nmr|polar|force|irc|ircmax|scan|stable|volume|counterpoise|field|charge|sparse|maxdisk|cphf|transformation|window|admp|bomd|td|tda|cis|zindo|gfinput|gfprint|gfoldprint|extra\w*|name|archive|restart|[56]d|7f|10f|sto-\w+|\d-\d[^(=]*|(?:\w+-)?cc-p\w+|(?:ma-)?def2\w*|lanl\w*|sdd\w*|d95\w*|cep-\w+)?(?=$|[=(])/i;
+
+/**
+ * The method's name as a message gives it, without its options: XDH-DBL of "xdh-dbl(maxcyc=100)/def2tzvp", and of a
+ * route with no "/", "opt(tight) xdh-dbl chkbasis", the first word that is no other keyword. '' when none names it.
+ */
+function methodNamed(route: string): string {
+  const w = routeWords(route).some((x) => x.includes('/') && !/^iop\b/i.test(x)) ? routeMethod(route) : routeWords(route, true).find((x) => !NOT_METHOD.test(x)) ?? '';
+  return w.replace(/=?\(.*$/, '');
+}
+
 /** HF and density functionals (the usual Gaussian keywords): an SCF method, whose energy is the SCF energy. */
 const SCF_METHOD = /^(?:r|u|ro)?(?:hf|b3lyp|b3pw91|b3p86|blyp|bp86|pbe\w*|pw91\w*|m0\w*|m1\w*|mn1\w*|sogga\w*|wb97\w*|cam-b3lyp|lc-\w+|b97\w*|tpss\w*|revtpss|apfd|x3lyp|bmk|o3lyp|hse\w*|hcth\w*|svwn\w*|lsda|b1lyp|mpw\w*|scan|r2scan\w*|am1|pm[367]|dftb\w*|n12\w*)$/i;
 
@@ -665,7 +680,9 @@ function readGaussianJob(text: string, name: string): QmResult {
       if (found && e !== null && !scfJob) { scf = e; energyFrom = found.name; }
       else if (found && e !== null) note = `The log also has a ${found.name} energy that its route (${method}) doesn't ask for: not used.`;
       else if (other) missing = other[1].toUpperCase();
-      else if (!scfJob && CORR_LINE.test(text)) missing = (method || 'post-SCF').toUpperCase();
+      // (named without its options, as below: XDH-DBL, not XDH-DBL(MAXCYC=100); its whole name
+      // otherwise, as a hyphen in it need not be a dispersion suffix)
+      else if (!scfJob && CORR_LINE.test(text)) missing = (methodNamed(route) || 'post-SCF').toUpperCase();
       // (a double hybrid this reader doesn't know, named like a DFT method, PBE… or mPW…: its own
       // E2(…) line says so)
       else if (scfJob && bare && hasE2Line(text, bare)) missing = bare.toUpperCase();
