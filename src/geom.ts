@@ -153,6 +153,12 @@ export function arcCenter(tail: Vec, head: Vec, sweep: number): { center: Vec; r
   return { center, radius };
 }
 
+/** Do two straight pieces, a to b and c to d, cross? */
+export function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
+  const cr = (o: Vec, p: Vec, q: Vec) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+  return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
+}
+
 /** Is a point inside a polygon? */
 // duplicate-ok: moved here from chem/untangle.ts; insideOutline (design/geo.ts) takes several outlines at once, holes included
 export function inPolygon(p: Vec, poly: Vec[]): boolean {

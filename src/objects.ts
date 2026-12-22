@@ -92,13 +92,6 @@ export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, a
   return out;
 }
 
-/** An arrow's ellipse seen in a mirror along the line between its ends, or `turned` round with its ends changed over. */
-export function flipEllipse(e: Arrow['ellipse'], turned = false): Arrow['ellipse'] {
-  if (!e) return undefined;
-  const f = (q: Vec): Vec => ({ x: turned ? 1 - q.x : q.x, y: -q.y });
-  return { ...e, center: f(e.center), major: f(e.major), minor: f(e.minor) };
-}
-
 /** Which way round (1: as u turns toward v, with `det` their cross product) an AngularSize goes: positive is anticlockwise, on a page whose y runs down. */
 const wayOf = (angularSize: number, det: number): 1 | -1 => (angularSize > 0) === (det < 0) ? 1 : -1;
 
@@ -110,7 +103,8 @@ const wayOf = (angularSize: number, det: number): 1 | -1 => (angularSize > 0) ==
  */
 export function arrowEllipse(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'ellipse'>): { center: Vec; major: Vec; minor: Vec; angularSize: number; way: 1 | -1 } | null {
   const e = r.ellipse;
-  if (!e || !r.bez?.length) return null;
+  // (one from a damaged file or clipboard may lack a point)
+  if (!e?.center || !e.major || !e.minor || !r.bez?.length) return null;
   const P = (q: Vec) => chordPoint(r.tail, r.head, q);
   const center = P(e.center), major = P(e.major), minor = P(e.minor);
   const u = sub(major, center), v = sub(minor, center), bez = r.bez.map(P);

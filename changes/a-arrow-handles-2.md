@@ -6,4 +6,3 @@ Fixed: Canvas: dragging the height handle of a nearly flat curved arrow sideways
 Fixed: Canvas: a half head on the tail of a curved arrow keeps its side when the bend is dragged across and back.
 Fixed: Canvas: Shift with a curved arrow tool on the selected arrow's middle dot bends it in 15° steps instead of starting another arrow.
 Fixed: Canvas: pressing Ctrl after deleting a curved arrow whose handle was under the pointer no longer causes an error.
-Fixed: Canvas: a curved arrow drawn along an ellipse keeps its width and height handles, and is saved as ChemDraw's arc, after Flip or Reverse Arrow Direction.
