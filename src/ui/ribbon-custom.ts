@@ -477,3 +477,11 @@ function menuTick(cmd: string): boolean | null {
   const role = b?.getAttribute('role');
   return role === 'menuitemcheckbox' || role === 'menuitemradio' ? b!.getAttribute('aria-checked') === 'true' : null;
 }
+
+/**
+ * A right-click that is for the ribbon itself (its tabs, a group's name): not one that something in
+ * the row, a file tab or the Quick Access Toolbar, has shown its own menu for.
+ */
+export function ribbonMenuWanted(e: MouseEvent): boolean {
+  return !e.defaultPrevented && !!(e.target as Element).closest('.rb-tabs, .rb-label, .rb-fold-btn');
+}

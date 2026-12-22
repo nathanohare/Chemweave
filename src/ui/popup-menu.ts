@@ -19,12 +19,21 @@ export function popupMenu(x: number, y: number, items: ([string, () => void, boo
   const m = document.createElement('div');
   m.className = 'menu popup-menu';
   m.setAttribute('role', 'menu');
+  // (an item whose words start with a tick is a checked item, its tick in the column every item of the
+  // menu then leaves free, so their words line up; not beside pictures, which have that place)
+  const pics = items.some((it) => it?.[3]);
   for (const it of items) {
     if (!it) { m.append(document.createElement('hr')); continue; }
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
-    b.textContent = it[0];
+    if (!pics && it[0].startsWith('✓ ')) {
+      b.setAttribute('role', 'menuitemcheckbox');
+      b.setAttribute('aria-checked', 'true');
+      const name = document.createElement('span');
+      name.textContent = it[0].slice(2);
+      b.append(name);
+    } else b.textContent = it[0];
     if (it[3]) { const ic = document.createElement('span'); ic.className = 'pm-ic'; ic.innerHTML = it[3]; b.prepend(ic); }
     b.disabled = it[2] === false;
     b.addEventListener('click', () => { dismiss(); it[1](); });

@@ -308,6 +308,8 @@ header > button, header > select { white-space: nowrap; flex-shrink: 0; }
 .recent-files button > span { overflow: hidden; text-overflow: ellipsis; }
 .recent-files small.muted { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
 button:focus-visible, select:focus-visible, #overlay:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* (inside its edge: the row of tabs cuts off what reaches past it) */
+.rb-tabs :is([role='tab'], button):focus-visible, .tab-strip .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #side-content td, .cr-lent td { font-family: var(--mono-font); font-size: var(--fs-sm); }
 label.check { display: inline-flex; align-items: center; gap: 4px; color: var(--text); cursor: pointer; }
 
@@ -895,7 +897,7 @@ details.style-group > :not(summary) { margin-left: 12px; }
 .style-row .seg.seg-align button { padding: 1px 2px; display: inline-flex; align-items: center; }
 .style-row .seg.seg-align button svg { width: 14px; height: 14px; }
 .style-row .seg.seg-align button.own[aria-checked='true'] { background: var(--accent); color: var(--accent-ink, #fff); }
-.style-row select, .style-row input[type='number'], .style-row input.style-font { width: 100%; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
+.style-row select, .style-row input:is([type='number'], [type='text']) { width: 100%; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 .style-row input.style-font { padding-right: 18px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 4'%3E%3Cpath d='M0 0h6L3 4z' fill='%234f5768'/%3E%3C/svg%3E") no-repeat right 6px center / 6px 4px; }
 .style-row input.style-font:hover, .style-row input.style-font:focus-visible { border-color: var(--accent); }
 :root[data-theme='dark'] .style-row input.style-font { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 4'%3E%3Cpath d='M0 0h6L3 4z' fill='%239aa3b5'/%3E%3C/svg%3E"); }
@@ -2046,7 +2048,7 @@ body.ribbon-collapsed .ribbon > .rb-panel { display: none; }
 body.ribbon-collapsed .ribbon > .rb-tabs [role='tab'][aria-selected='true'] { background: transparent; color: #fff; text-decoration: underline; text-underline-offset: 4px; }
 body.ribbon-collapsed .ribbon.rb-peek > .rb-panel:not([hidden]) { display: flex; position: absolute; top: 100%; left: 0; right: 0; z-index: 45; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 6px 16px rgb(0 0 0 / 0.2); }
 body.ribbon-collapsed .ribbon.rb-peek > .rb-tabs [role='tab'][aria-selected='true'] { background: var(--panel); color: var(--accent); text-decoration: none; }
-.doc-ribbon .rb-col > button, .si-ribbon .rb-col > button { align-self: flex-start; }
+.ribbon .rb-col > button { align-self: flex-start; }
 .ribbon input.rb-text { font: var(--fs-sm) var(--ui-font); padding: 2px 5px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
 .ribbon input.rb-font { width: 150px; }
 .ribbon input.rb-num { width: 48px; }
@@ -4388,7 +4390,7 @@ dialog.balance-dialog { width: min(92vw, 420px); }
 .calc-subhint { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
 /* 2-column Reagent grid: fixed input + unit tracks so vertical pairs align on both left and right edges */
 .calc-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; }
-.calc-grid-2 .calc-row { display: grid; grid-template-columns: minmax(0, 1fr) 46px 44px; align-items: center; gap: 3px; margin: 0; min-width: 0; }
+.calc-grid-2 .calc-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; gap: 3px; margin: 0; min-width: 0; }
 .calc-pane[data-look='compact'] .calc-grid-2 .calc-row { grid-template-columns: minmax(0, 1fr) 42px 44px; }
 .calc-grid-2 .calc-row .calc-name { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 1-column stacked lists (Known input, Scale, Solution, Guided Dilution): identical right-side [input][unit] tracks */
@@ -4632,8 +4634,6 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .rb-fly { position: relative; display: flex; align-items: stretch; }
 .rb-fly-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); }
 .rb-fly-menu[hidden] { display: none; }
-/* (the ribbon's panel is a layer of its own, under the floating toolboxes and the Side Panel: an open list lifts it over them) */
-.ribbon > .rb-panel:has(.rb-fly-menu:not([hidden])) { z-index: 61; }
 .ribbon .rb-fly-menu button, .ribbon .rb-fly-menu button.rb-big { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; width: 100%; padding: 4px 8px 4px 6px; text-align: left; line-height: 20px; font-size: var(--fs-sm); }
 .rb-fly-menu .rb-icon { height: 20px; line-height: 20px; font-size: 16px; width: 20px; flex: none; }
 .rb-fly-menu .rb-icon .ci-ic { width: 20px; height: 20px; }
@@ -4796,7 +4796,7 @@ body:not(.slides-mode, .design-mode, .sheet-mode, .doc-mode) #side-content > :is
 .rb-live-cmd:hover { background: var(--accent-soft); }
 
 /* a narrow window's second step (src/ui/ribbon-fit.ts): a group of large buttons becomes small buttons with their words, three to a column */
-.rb-group.rb-small > .rb-row { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, auto); align-content: center; column-gap: 2px; row-gap: 1px; }
+.rb-group.rb-small > .rb-row { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, auto); align-content: center; column-gap: 2px; row-gap: 1px; justify-items: start; }
 .rb-group.rb-small > .rb-row > .rb-fly { display: flex; }
 .rb-group.rb-small > .rb-row > .rb-col { display: contents; }
 .ribbon .rb-group.rb-small button.rb-big { flex-direction: row; align-items: center; justify-content: flex-start; gap: 4px; min-width: 0; padding: 1px 5px; line-height: 17px; }
@@ -4817,6 +4817,8 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 /* (review round 2, item 24, the maintainer's pick A) the panel runs the window's full width and meets the page
    directly: no band of the chrome tone under or beside it, only its shadow (kept above the page) */
 .ribbon.tabbed > .rb-panel:not([hidden]), .doc-ribbon > .rb-panel:not([hidden]) { position: relative; z-index: 2; margin: 0; background: var(--rb-surface); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: var(--rb-shadow); }
+/* (over the floating toolboxes and the Side Panel while a list or a folded group is open from it) */
+.ribbon > .rb-panel:not([hidden]):has(.rb-fly-menu:not([hidden]), > .rb-group.rb-popped) { z-index: 61; }
 .ribbon.tabbed > .rb-panel .rb-group, .doc-ribbon > .rb-panel .rb-group { background: transparent; }
 #formula-bar { background: var(--pane); }
 .dock, aside { background: var(--pane); }
@@ -5196,7 +5198,7 @@ dialog.newman-dialog { width: min(96vw, 640px); max-height: 92vh; }
 .np-left .ask-row.np-turn { grid-template-columns: 6.2em 1fr 2.6em; }
 .np-textrow { display: flex; gap: 3px; min-width: 0; }
 .np-textrow select { flex: 1 1 auto; min-width: 0; }
-.np-textrow input { width: 3.6em; flex: none; }
+.np-textrow input { width: 5.4em; flex: none; }
 .np-face { padding: 0 6px; min-width: 1.7em; }
 .np-face[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
 .np-list { border: 1px solid var(--line); height: 104px; overflow-y: auto; font-size: 12px; }
@@ -7382,7 +7384,7 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .smart-gallery.smart-studio .sg-cats { display: flex; flex-wrap: wrap; gap: 3px; }
 .smart-gallery.smart-studio .sg-cat { height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-size: var(--fs-xs); cursor: pointer; }
 .smart-gallery.smart-studio .sg-cat[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.smart-gallery.smart-studio .sg-search { width: 175px; height: 24px; padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-xs); }
+.smart-gallery.smart-studio .sg-search { width: 215px; height: 24px; padding: 1px 7px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-xs); }
 .smart-gallery.smart-studio .sg-cycles-split { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(320px, 1.2fr); gap: 10px; align-items: start; }
 .smart-gallery.smart-studio .sg-cycles-split .sg-cycles { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 465px; overflow-y: auto; padding: 1px; }
 .smart-gallery.smart-studio .sg-card.selected,

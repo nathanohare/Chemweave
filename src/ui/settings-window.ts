@@ -226,8 +226,9 @@ export class SettingsWindow {
       if (e.key !== 'Enter') return;
       e.preventDefault();
       const found = findPages(this.pages, this.search.value);
-      if (this.search.value.trim() && found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id);
-      else this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+      const enter = () => this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+      if (this.search.value.trim() && found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id).then(enter);
+      else enter();
     });
     // a page's own Save (or the bar's Apply, which presses it) applies it: note how things stood first
     this.pane.addEventListener('submit', () => {

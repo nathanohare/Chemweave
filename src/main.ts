@@ -4,6 +4,7 @@
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
 import './ui/modal-guard';
+import { watchWindowOrder } from './ui/window-order';
 import { onWindowOpen } from './ui/window-open';
 // the developer tools' first look at every pointer and key event: before any other module, so before
 // any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
@@ -21,7 +22,7 @@ import { boxLendsTab } from './ui/drawing-box';
 import { editorPausedAfterShow, showSlideViewButtons } from './ui/slide-view-buttons';
 import { answeredWithError } from './web-error';
 import { SI_FOLDER_IN_BROWSER, SI_NO_SAVE_WHY } from './si/messages';
-import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, type Side as SplitSide } from './ui/split-screen';
+import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, tabMark, type Side as SplitSide } from './ui/split-screen';
 import './commands/menus';
 // every mode's Font group, the same controls in the same order (G5-26), before anything looks for them
 import './ui/font-groups-install';
@@ -36,12 +37,12 @@ import type { MethylStyle } from './chem/hydrogens';
 import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
-import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
+import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
-import { readRibbons, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
+import { readRibbons, ribbonMenuWanted, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
@@ -993,6 +994,7 @@ const canvasRibbon = new CanvasRibbon({
 }, $('#sheet-ribbon'));
 refreshDistributeTips();
 refreshAlignTips();
+watchWindowOrder();
 const analysisBox = new AnalysisBox($('#analysis-section'));
 const warningsBox = new WarningsBox($('#warnings-section'));
 canvasRibbon.bodyEnd.append(analysisBox.el);
@@ -8259,7 +8261,7 @@ function renderTabs(): void {
       if (to !== null) {
         e.preventDefault();
         const n = ws.tabs[(to + ws.tabs.length) % ws.tabs.length];
-        if (n !== ws.active) ws.activate(n);
+        if (n !== focusTab()) showTab(n);
         keepTabFocus();
       } else if (e.key === 'Delete') {
         e.preventDefault();
@@ -8335,7 +8337,7 @@ new ResizeObserver(() => showTabArrows()).observe(tabStrip);
 const menuAt = (b: HTMLElement) => { const r = b.getBoundingClientRect(); return [Math.max(4, r.right - 220), r.bottom + 2] as const; };
 tabList.addEventListener('click', () => {
   const [x, y] = menuAt(tabList);
-  showContextMenu(x, y, ws.tabs.map((t) => ({ cmd: `tab-show:${t.id}`, label: `${t === ws.active ? '✓ ' : ''}${ws.label(t)}${t.dirty ? ' •' : ''}` })), {
+  showContextMenu(x, y, ws.tabs.map((t) => ({ cmd: `tab-show:${t.id}`, label: `${ws.label(t)}${t.dirty ? ' •' : ''}`, checked: t === focusTab() })), {
     run: (cmd) => { const t = ws.tabs.find((x) => `tab-show:${x.id}` === cmd); if (t) showTab(t); },
     key: () => undefined,
   });
@@ -15678,6 +15680,7 @@ function layoutSplit(): void {
   icon.className = 'tab-icon';
   icon.innerHTML = TAB_ICONS[st.other.mode][0];
   splitName.replaceChildren(icon, ws.label(st.other));
+  splitName.className = `tab-${st.other.mode}`; // (its icon in the color of its kind, as on its tab)
   splitName.title = `${ws.label(st.other)} (${TAB_ICONS[st.other.mode][1]})`;
   splitBody.title = live ? '' : `Click to work on ${ws.label(st.other)}`;
   const pair = insertPair(st);
@@ -15701,8 +15704,13 @@ function splitTabMark(el: HTMLElement): void {
   const sp = ws.split;
   const side = t && sp ? (sp.left === t ? 'left' : sp.right === t ? 'right' : null) : null;
   el.dataset.split = side ?? '';
-  // the tab on the other side of the split showing: shaded, between an active tab and the rest
-  el.classList.toggle('tab-beside', !!t && !!splitState() && ws.besideOf(ws.active) === t);
+  // the tab being worked on is the highlighted one (the canvas beside a document or sheet, while it has the keys),
+  // and the tab on the other side of the split showing is shaded, between an active tab and the rest
+  const m = tabMark(t, focusTab(), ws.active, splitState() ? ws.besideOf(ws.active) : null);
+  el.classList.toggle('active', m.on);
+  el.setAttribute('aria-selected', String(m.on));
+  el.tabIndex = m.on ? 0 : -1;
+  el.classList.toggle('tab-beside', m.beside);
 }
 
 /** What the picture side shows now, so it is drawn again only when that changes. */
@@ -17511,7 +17519,7 @@ function currentSettings(): Settings {
     slideThemes,
     askWholeDrawing,
     palettes: getPalettes(),
-    toolboxes: toolboxState,
+    toolboxes: withoutAuto(toolboxState, contextBoxes.auto),
     ribbons: ribbonPrefs,
     quickBar: quickPrefs,
     myStyles: ownStyles,
@@ -17882,6 +17890,9 @@ function applySettings(s: Settings): void {
     editor.changed();
   }
   toolboxes.render();
+  // (one that came out for the selection isn't in the settings: out again while that is still selected)
+  contextBoxes.auto.clear();
+  contextBoxes.follow();
   tickToolboxes();
   placeSidePanel();
   tickMethylStyle();
@@ -21192,7 +21203,8 @@ ribbonLive.install();
 // right-click a ribbon's tabs (or a group's name) to customize it
 function ribbonContextMenu(mode: string, el: HTMLElement): void {
   el.addEventListener('contextmenu', (e) => {
-    if (!(e.target as Element).closest('.rb-tabs, .rb-label, .rb-fold-btn')) return;
+    // (the file tabs and the Quick Access Toolbar sit in the ribbon's row of tabs, with menus of their own)
+    if (!ribbonMenuWanted(e)) return;
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
       { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
@@ -21706,7 +21718,7 @@ function pageEdgesMenu(): MenuItem | null {
   if (!p || !p.grow) return null;
   const w = wallsOf(p);
   return { label: 'Page Edges', items: [
-    ...SIDES.map((s) => ({ cmd: `page-edge:${s}`, label: `${w[s] !== undefined ? '✓ ' : ''}Fix ${SIDE_NAMES[s][0].toUpperCase()}${SIDE_NAMES[s].slice(1)} Edge` })),
+    ...SIDES.map((s) => ({ cmd: `page-edge:${s}`, label: `Fix ${SIDE_NAMES[s][0].toUpperCase()}${SIDE_NAMES[s].slice(1)} Edge`, checked: w[s] !== undefined })),
     null, { cmd: 'page-setup' }, { cmd: 'page-grid-settings' },
   ] };
 }
