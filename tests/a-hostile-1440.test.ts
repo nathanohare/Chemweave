@@ -118,7 +118,7 @@ describe('long runs of one character', () => {
     for (const t of ['ee = ' + '1'.repeat(100_000) + ' x', 'HPLC: tR = ' + '1'.repeat(100_000), 'HRMS (ESI) calcd for C9H8O4 [M+H]+ ' + '1'.repeat(100_000) + ', found ' + '2'.repeat(100_000)]) {
       expect(timed(() => { parseEe(t); eeDiffer(t); parseHrms(t); parseYield(t); parseDr(t); })).toBeLessThan(BUDGET);
     }
-    // (a long number is read as written, not from its last digits)
+    // (a long number is read as written, not from its last digits; no source needed: a yield as typed, not a mass)
     expect(parseYield('1234567890123 mg')[0]).toMatchObject({ mass: '1234567890123' });
     expect(JSON.stringify(parseYield('12.5 mg, 94.7368421052632%')[0])).toContain('94.7368421052632');
   }, 120_000);
