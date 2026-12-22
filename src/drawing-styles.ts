@@ -9,6 +9,7 @@ import { Doc, type Atom, type Bond, type Contents } from './model';
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
+import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
 import { TINY_BOND, typicalLength } from './geom';
 
 export interface StylePreset {
@@ -184,8 +185,14 @@ function showsLabel(doc: Doc, a: Atom): boolean {
 export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
   const old = doc.style;
   if (how === 'restyle') {
-    for (const frag of doc.fragments()) {
+    // (each structure's repeat brackets are resized with it, so they go on enclosing the same atoms)
+    const bracketsOf = repeatBracketsOf(doc);
+    // (structures in one pair, a salt's two ions, are resized as one)
+    const frags = doc.fragments(), to = joinedByBrackets(doc, frags);
+    to.forEach((k, i) => { if (k !== i) for (const id of frags[i]) frags[k].add(id); });
+    for (const frag of frags.filter((_, i) => to[i] === i)) {
       const ids = [...frag];
+      const brackets = bracketsOf(frag);
       const lengths: number[] = [];
       for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
@@ -202,6 +209,7 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
           for (const id of ids) { const a = doc.atoms.get(id)!; x1 = Math.min(x1, a.x); y1 = Math.min(y1, a.y); x2 = Math.max(x2, a.x); y2 = Math.max(y2, a.y); }
           const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
           for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * f, y: cy + (a.y - cy) * f }); }
+          for (const id of brackets) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: cx + (s.x1 - cx) * f, y1: cy + (s.y1 - cy) * f, x2: cx + (s.x2 - cx) * f, y2: cy + (s.y2 - cy) * f }); }
         }
       }
       // (the widths, spacings and lengths a bond or atom keeps of its own, and an atom label's font and bold, as "new work
