@@ -2535,7 +2535,8 @@ class LabelBuilder {
       const at = (j: number) => this.g.bonds.filter((b) => b.a === j || b.b === j);
       const own = at(i), to = own.length === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
       if (!c || c.dummy || c.charge || this.body.has(to) || this.body.has(i)) return;
-      if (a.charge > 0 && c.z === 6) return;
+      // (nor where there is no such ion: the + takes one of its bonding electrons, so PF6+ has one bond too many; NF4+ gives a lone pair)
+      if (a.charge > 0 && !isMetal(c.z) && (c.z === 6 || this.used(to) > (c.z === 7 ? 4 : (maxValence(c.z) ?? 0) - a.charge))) return;
       if (a.z !== 8) { [c.charge, a.charge] = [a.charge, 0]; return; }
       const q = -a.charge;
       // (not the oxygen the structure is bonded by, R–OPO3 2−)
