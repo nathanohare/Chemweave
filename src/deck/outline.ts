@@ -3,7 +3,7 @@
 // line's level is how far in it is (tabs at its start in the outline's text).
 
 import type { Caption, Doc, ParaStyle, TextRun } from '../model';
-import { normalizeRuns, plainText, retextRuns, styleOf } from '../richtext';
+import { fieldOf, movedText, normalizeRuns, plainText, retextRuns, styleOf } from '../richtext';
 import { carriedPara } from '../text/paragraphs';
 
 export interface OutlineLine { text: string; level: number }
@@ -118,9 +118,40 @@ export function holdOutline(doc: Doc, title: TextRun[], body: TextRun[][]): void
   put(bodyOf(doc), body.flatMap((l, i) => (i ? [{ text: '\n' }, ...l] : l)));
 }
 
+/**
+ * Looks set on part of a citation or a field put on all of it, as they are on the slide: it is one
+ * thing, and cut in two each half would be filled in again with the whole number.
+ */
+function wholeFieldLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): (OutlineLook | undefined)[] {
+  const out = [...looks];
+  for (let i = 0, at = 0; i < runs.length;) {
+    const unit = fieldOf(runs[i]), start = at;
+    const had: TextRun[] = [];
+    do { for (let k = 0; k < runs[i].text.length; k++) had.push(runs[i]); at += runs[i].text.length; i++; } while (unit !== null && i < runs.length && fieldOf(runs[i]) === unit);
+    if (unit === null) continue;
+    const now = had.map((r, k): OutlineLook => ({ ...(looks[start + k] ?? r) }));
+    for (const key of LOOK_KEYS) {
+      // (what was changed on any of it is changed on all of it)
+      const changed = now.find((l, k) => !!l[key] !== !!had[k][key]);
+      if (changed) { const on = !!changed[key]; for (const l of now) l[key] = on; }
+    }
+    now.forEach((l, k) => { out[start + k] = l; });
+  }
+  return out;
+}
+
+/** The looks of an edited text's characters, in the order retextRuns writes them: text typed inside a citation or field goes after it, and its looks with it. */
+function movedLooks<L>(runs: TextRun[], text: string, looks: L[], head?: number): L[] {
+  const m = movedText(runs, text, head);
+  if (!m) return looks;
+  const out = [...looks];
+  out.splice(m.to, 0, ...out.splice(m.from, m.count));
+  return out;
+}
+
 /** Runs with these looks on their characters (the rest of each character's look as it is). */
-function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun[] {
-  const text = plainText(runs);
+function withLooks(runs: TextRun[], given: (OutlineLook | undefined)[]): TextRun[] {
+  const text = plainText(runs), looks = wholeFieldLooks(runs, given);
   const out: TextRun[] = [];
   let at = 0;
   for (const r of runs) {
@@ -174,6 +205,22 @@ function withBreaks(raw: string, edited: string, kept?: TitleKept): string {
 
 const sameRuns = (a: TextRun[], b: TextRun[]) => JSON.stringify(normalizeRuns(a)) === JSON.stringify(normalizeRuns(b));
 
+/** Each character's look in an edited title, and in each edited body line (none for a line break moved with its text). */
+export interface OutlineLooks { title?: OutlineLook[]; body?: (OutlineLook | undefined)[][] }
+
+/** The looks given to applyOutline, each with its character where that is written: text typed inside a citation goes after it. */
+function looksAsWritten(doc: Doc, title: string | null, body: OutlineLine[] | null, looks: OutlineLooks, kept?: TitleKept, bodyHead?: number): OutlineLooks {
+  const t = titleOf(doc), b = bodyOf(doc);
+  const out: OutlineLooks = { ...looks };
+  if (t && title && looks.title) out.title = movedLooks(t.runs, withBreaks(plain(t), title, kept), looks.title, kept?.head);
+  if (b && body?.length && looks.body) {
+    const text = body.map((l) => l.text).join('\n');
+    // (only when text moved: then as one list, a line break having no look, since a break may have moved too)
+    if (movedText(b.runs, text, bodyHead)) out.body = [movedLooks(b.runs, text, looks.body.flatMap((l, i) => (i ? [undefined, ...l] : l)), bodyHead)];
+  }
+  return out;
+}
+
 /**
  * The paragraphs of a body whose lines changed from `was` to `now`: the lines the same at its start
  * and end keep their own formatting, those changed between them take it one by one, and each line
@@ -199,12 +246,14 @@ function linesParas(paras: ParaStyle[] | undefined, was: string[], now: OutlineL
  * Write a title and body lines into a slide's placeholders (inside an edit of `doc`). Only what
  * changed is written, so a placeholder's own formatting stays when its text did not change.
  * `looks` (from Outline View) gives each character's bold, italic, underline and position, by
- * the title's characters and by each body line's. Returns whether anything changed.
+ * the title's characters and by each body line's; `titleKept` and `bodyHead` say where the edits
+ * were made, when known (`bodyHead`: how much of the body's text, its lines' levels left out, is before them). Returns whether anything changed.
  */
-export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[] | null, looks?: { title?: OutlineLook[]; body?: OutlineLook[][] }, titleKept?: TitleKept): boolean {
+export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[] | null, looks?: OutlineLooks, titleKept?: TitleKept, bodyHead?: number): boolean {
   const was = slideOutline(doc);
   let changed = false;
   const t = titleOf(doc);
+  if (looks) looks = looksAsWritten(doc, title, body, looks, titleKept, bodyHead);
   if (t && title !== null) {
     // (the characters that stayed keep their own look: an italic word in a title stays italic)
     let runs = title !== was.title ? (title ? retextRuns(t.runs, withBreaks(plain(t), title, titleKept), t.runs[0] ? styleOf(t.runs[0]) : {}) : []) : t.runs;
