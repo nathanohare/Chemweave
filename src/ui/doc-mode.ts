@@ -117,7 +117,7 @@ import { DocParagraphUI } from './doc-paragraph-ui';
 import { DocArrangeUI } from './doc-arrange-ui';
 import { defaultTabOf, type DocDesign, type SiLink } from '../document/document';
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
-import { groupOf, turnOf, unaligned, withFloats } from '../document/arrange';
+import { groupOf, inLine, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
 import { blockCells, blockTable, joinTexts, partTexts } from '../document/cell-block';
 import { FigureOffer } from './doc-figure-offer';
@@ -144,7 +144,7 @@ import { BREAK_NAMES, changeSection, differentFirstPage, firstPageOf, hasOddEven
 import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, savedFieldTexts, flatRuns, objectOffsets, usedObjects, inlineMove,
-  floatOf, lookExtent, lookOf, cellHolding, inBoxOrNote, innerObjects, emptyContents, traceOf, type TraceLook,
+  floatOf, withFloat, lookExtent, lookOf, cellHolding, inBoxOrNote, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearBoxPara, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, pageRefusal, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
@@ -327,6 +327,27 @@ export const WRAPS: [WrapKind | 'inline', string, string][] = [
 
 const lookExtentOf = (o: DocObject) => lookExtent(lookOf(o));
 /** A figure's width with its frame and shadow, as it is lined up in the margins (the layout's). */
+/** A floating figure's box (its frame and shadow included) from its top left corner, in the layout's coordinates; `unseen` for one not shown. */
+interface FloatBoxAt { id: number; x: number; y: number; unseen?: boolean }
+
+/** Where floating figures' boxes are on the pages (for one hidden in the Selection Pane, where it would be). */
+const boxesOf = (f: DocFile, ids: number[]): FloatBoxAt[] => ids.flatMap((id): FloatBoxAt[] => {
+  const lay = f.layout();
+  const o = lay.objects.find((x) => x.id === id);
+  const [l, t] = lookExtentOf(f.t.objects[id]);
+  if (o) return [{ id, x: o.x - l, y: o.y - t }];
+  const fl = floatOf(f.t.objects[id]), at = objectOffsets(f.t.runs).get(id);
+  const top = at !== undefined ? lay.floatTops[paraAt(f.ed.text, at)] : undefined;
+  const pg = top && lay.pages[top.page];
+  if (!fl || !pg) return [];
+  const y = fl.yFrom === 'page' ? pg.top : fl.yFrom === 'margin' ? pg.top + pg.setup.top : top.y;
+  const x = unaligned(fl, boxWidth(f.t.objects[id], lay.sizes.get(id)?.w ?? 0), pg.setup).x;
+  return [{ id, x: pg.x + (fl.xFrom === 'page' ? 0 : pg.setup.left) + x, y: y + fl.y, unseen: true }];
+});
+
+/** The page a point is on (the one above, between two pages). */
+const pageAtY = (lay: DocLayout, y: number): number => lay.pages.reduce((at, p, i) => (p.top <= y ? i : at), 0);
+
 const boxWidth = (o: DocObject | undefined, w: number): number => { const [l, , r] = lookExtent(lookOf(o)); return w + l + r; };
 
 /** A document tab's place while another tab shows: zoom and scroll, its view (View > Views), and the split pane's. */
@@ -354,6 +375,10 @@ const OWN_KIND = 'chem-illustrator-document';
 const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 /** Said when Paste finds nothing a document takes. */
 const NOTHING_TO_PASTE = 'There is nothing to paste here.';
+
+/** The commands that set a paragraph's style or level, or fold a heading: for the document's own text. */
+const STYLE_COMMANDS = /^(style-(id:|normal$|title$|h\d$|caption$)|outline-(promote|demote|heading1|body|up|down|expand|collapse)$)/;
+const STYLE_IN_BOX = 'Styles and levels are for the text of the document: click it first (not inside a table cell, text box or note)';
 
 /**
  * The figures and fields a header or footer, a note or a text box takes back when its own text is
@@ -447,7 +472,7 @@ export class DocumentMode {
     | { kind: 'text' }
     | { kind: 'box' }
     | { kind: 'resize'; id: number; w0: number; h0?: number; scale0: number; x0: number; left?: boolean; top?: boolean; float?: Float; /** Set once the drag has made its undo step (the moves after it join that step). */ recorded?: boolean }
-    | { kind: 'move'; id: number; from: { x: number; y: number }; float: Float; moved: boolean; others: [number, Float][] }
+    | { kind: 'move'; id: number; from: { x: number; y: number }; float: Float; moved: boolean; others: [number, Float][]; boxes?: FloatBoxAt[]; to?: { x: number; y: number } }
     | { kind: 'inline'; id: number; from: { x: number; y: number }; to: number | null }
     | { kind: 'paint'; drag: PaintDrag }
     | { kind: 'column'; edge: ColumnEdge; press: PointerEvent; from: number; /** How far it is dragged (points), and how far it can go. */ dx: number; reach: [number, number]; /** Points each point of the drag changes the column by (a centered table grows on both sides). */ by: number; moved: boolean }
@@ -724,8 +749,21 @@ export class DocumentMode {
         this.view.revealTop({ x1: c.x, y1: c.y1, x2: c.x, y2: c.y2 });
         this.changed('selection');
       },
+      unpick: () => {
+        const f = this.file;
+        if (f && this.pickedObject() !== null) { f.textEd.select(f.textEd.end, f.textEd.end); this.changed('selection'); }
+      },
       float: (id) => this.setWrap(id, 'square'),
       changed: () => this.typingAgain(),
+      keepOnPage: (page, ids) => {
+        const f = this.file;
+        if (!f) return;
+        const lay = f.layout(), to = lay.pages[page];
+        const now = lay.objects.find((o) => o.id === ids[0]) ?? boxesOf(f, [ids[0]])[0];
+        const from = now && lay.pages[pageAtY(lay, now.y)];
+        if (!to || !from || from === to) return;
+        this.floatOnPage(page, boxesOf(f, ids).map((b) => ({ ...b, x: b.x - from.x + to.x, y: b.y - from.top + to.top })));
+      },
       flash: (msg, ms) => this.host.flash(msg, ms),
     });
     this.proofing = new DocProofingUI({
@@ -3578,7 +3616,7 @@ export class DocumentMode {
    */
   private styleInBox(): boolean {
     if (!this.file?.box) return false;
-    this.host.flash('Styles are for the text of the document: click it first (not inside a table cell, text box or note)');
+    this.host.flash(STYLE_IN_BOX, 7000);
     return true;
   }
 
@@ -3641,6 +3679,10 @@ export class DocumentMode {
     const level = r.querySelector<HTMLSelectElement>('#doc-outline-level');
     const L = outlineLevel(f.t, f.ed.currentPara());
     if (level && document.activeElement !== level) level.value = String(L);
+    if (level) {
+      level.disabled = !!f.box;
+      level.title = f.box ? STYLE_IN_BOX : 'The outline level of the paragraph';
+    }
     const show = r.querySelector<HTMLSelectElement>('#doc-outline-show');
     if (show && document.activeElement !== show) show.value = String(o.level);
     const fmt = r.querySelector<HTMLInputElement>('#doc-outline-format');
@@ -3828,7 +3870,8 @@ export class DocumentMode {
         if (down * this.view.zoom >= 3 && down > Math.abs(p.x - d.from.x)) this.host.flash('This figure is placed on the printed page. Use Print Layout to move it up or down.');
       }
       // (a group's other members too, to the same paragraph as the one dragged, so the group moves with the text as one)
-      if (d?.kind === 'move' && d.moved) this.reanchor(d.id, d.others.map(([x]) => x));
+      // (dropped on another page than its paragraph's: to a paragraph there)
+      if (d?.kind === 'move' && d.moved && !this.dropOnPage(d.id, d.boxes, d.from, d.to)) this.reanchor(d.id, d.others.map(([x]) => x));
       if (d?.kind === 'offer') this.figureOffer.up();
       if (d?.kind === 'figure') { this.view.sketch = null; if (d.geo) this.placeShape(d.geo, rectOf(d.from, d.to)); else this.insertFigure(rectOf(d.from, d.to)); }
       if (d?.kind === 'inline') this.dropInline(d.id, d.to);
@@ -4237,7 +4280,11 @@ export class DocumentMode {
         // (a group moves together; Alt-drag moves one of it on its own, as a Canvas label is)
         // (one lined up in the margins moves from where that put it)
         const free = (x: number, g: Float): Float => unaligned(g, boxWidth(f.t.objects[x], f.layout().sizes.get(x)?.w ?? 0), this.objectPage(x));
-        if (fl) { this.dragging = { kind: 'move', id, from: p, float: free(id, fl), moved: false, others: e.altKey ? [] : groupOf(f.t, id).filter((x) => x !== id).map((x) => [x, free(x, floatOf(f.t.objects[x])!)]) }; s.setPointerCapture(e.pointerId); }
+        if (fl) {
+          const others = e.altKey ? [] : groupOf(f.t, id).filter((x) => x !== id);
+          this.dragging = { kind: 'move', id, from: p, float: free(id, fl), moved: false, others: others.map((x) => [x, free(x, floatOf(f.t.objects[x])!)]), boxes: boxesOf(f, [id, ...others]) };
+          s.setPointerCapture(e.pointerId);
+        }
         // one in line with the text is dragged to another place in the text, as in Word
         else if (obj?.kind !== 'table' && !f.box) { this.dragging = { kind: 'inline', id, from: p, to: null }; s.setPointerCapture(e.pointerId); }
         return;
@@ -4365,6 +4412,7 @@ export class DocumentMode {
         f2.ed.update(moved, d.moved ? null : 'Move');
       } else this.setFloat(d.id, { ...d.float, x: d.float.x + dx, y: d.float.y + dy }, d.moved ? null : 'Move');
       d.moved = true;
+      d.to = p;
       return;
     }
     if (d.kind === 'inline') {
@@ -4952,15 +5000,17 @@ export class DocumentMode {
     const o = f.t.objects[id];
     if (!o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) return;
     if (!fl && o.kind === 'textbox') return;
-    if (fl && cellHolding(f.t, id)) { this.host.flash('A structure or picture in a table cell stays in its line.'); return; }
-    if (fl && inBoxOrNote(f.t, id)) { this.host.flash('A structure or picture in a text box or note stays in its line.'); return; }
+    const why = fl && staysInLine(f.t, id);
+    if (why) { this.host.flash(why); return; }
     // already so (Wrap Text's choice it has): no step of Undo
     const cur = floatOf(o);
     if (JSON.stringify(cur ?? null) === JSON.stringify(fl)) return;
     // (placed across by hand: no longer lined up in the margins)
     if (fl?.align && cur && (fl.x !== cur.x || fl.xFrom !== cur.xFrom)) fl = { ...fl, align: undefined };
-    const next = { ...o, float: fl ?? undefined } as DocObject;
+    // (into or out of its line: its name and hidden mark in the Selection Pane go with it)
+    const next = fl && cur ? { ...o, float: fl } as DocObject : withFloat(o, fl ?? undefined);
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, kind);
+    if (!cur && floatOf(next)?.hidden) this.host.flash('This figure is hidden in Word. Show it in the Selection Pane.');
     if (kind !== null) this.typingAgain();
   }
 
@@ -4983,8 +5033,11 @@ export class DocumentMode {
     const o = f.t.objects[id];
     if (!o) return;
     const cur = floatOf(o);
-    if (wrap === 'inline') { if (cur) this.setFloat(id, null); return; }
-    if (o.kind === 'picture' && o.embed) { this.host.flash('Embedded objects stay in line with the text, as Word keeps them.'); return; }
+    if (wrap === 'inline') {
+      // (a group goes into the text together, as Word's does)
+      if (cur && o.kind !== 'textbox') f.ed.update(inLine(f.t, id), 'Wrap text');
+      return;
+    }
     if (cur) { this.setFloat(id, { ...cur, wrap }); return; }
     // from its line: keep it where it is, measured from the top of its paragraph and the left margin
     const lay = f.layout();
@@ -4992,10 +5045,115 @@ export class DocumentMode {
     const at = objectOffsets(f.t.runs).get(id);
     const para = at !== undefined ? paraAt(f.ed.text, at) : 0;
     const [el, et] = lookExtentOf(o);
-    const top = lay.paraTops[para];
+    const top = lay.floatTops[para];
     const x = placed ? placed.x - el - this.pageLeft(lay, placed.page) : 0;
     const y = placed && top ? placed.y - et - top.y : 0;
     this.setFloat(id, { wrap, x, y });
+    // (in a line on a later page than its paragraph starts on: to a paragraph that starts there, as a figure is on its paragraph's page)
+    if (placed && top && placed.page !== top.page && floatOf(f.t.objects[id])) this.floatOnPage(placed.page, [{ id, x: placed.x - el, y: placed.y - et }]);
+  }
+
+  /** The paragraph starting on a page that is beside a height (the last one above it, else the page's first), past paragraph `after`; -1 for none. */
+  private paraOnPage(lay: DocLayout, page: number, y: number, after = -1): number {
+    let to = -1;
+    lay.floatTops.forEach((pt, i) => { if (i > after && pt.page === page && (to < 0 || (pt.y <= y + 0.5 && pt.y > lay.floatTops[to].y))) to = i; });
+    return to;
+  }
+
+  /** The paragraph a figure drawn at a point belongs to: the one beside it, or, when that starts on another page, one starting on the point's page. */
+  private paraBeside(lay: DocLayout, x: number, y: number): number {
+    const para = paraAt(this.file!.ed.text, offsetAt(lay.text, x, y));
+    const page = pageAtY(lay, y);
+    if (!lay.floatTops[para] || lay.floatTops[para].page === page) return para;
+    const to = this.paraOnPage(lay, page, y);
+    if (to < 0) this.noParaOn(page);
+    return to < 0 ? para : to;
+  }
+
+  private noParaOn(page: number): void {
+    this.host.flash(`No paragraph that starts on page ${page + 1} can hold the figure, so it stays on its own paragraph's page.`, 6000);
+  }
+
+  /** A dragged figure (and its group) let go over another page than it is on: put there. False when it is on that page already, or can't go there. */
+  private dropOnPage(id: number, boxes: FloatBoxAt[] | undefined, from: { x: number; y: number }, to: { x: number; y: number } | undefined): boolean {
+    const f = this.file;
+    if (!f || !to || boxes?.[0]?.id !== id) return false;
+    const lay = f.layout();
+    const page = pageAtY(lay, to.y);
+    const now = lay.objects.find((x) => x.id === id);
+    if (!now || now.page === page) return false;
+    return this.floatOnPage(page, boxes.map((b) => ({ ...b, x: b.x + to.x - from.x, y: b.y + to.y - from.y })));
+  }
+
+  /**
+   * Put floating figures (the first one picked, the rest its group) on a page, with their boxes
+   * where given, or as near as the page holds them: they go to a paragraph that starts on that
+   * page, in the step of Undo before. False, with nothing changed, when no paragraph can hold them there.
+   */
+  private floatOnPage(page: number, boxes: FloatBoxAt[]): boolean {
+    const f = this.file!;
+    const was = f.t, sel = [f.ed.start, f.ed.end] as const;
+    const lay0 = f.layout();
+    const pg = lay0.pages[page];
+    if (!pg || !boxes.length) return false;
+    // the whole group is kept on the page (text goes round figures only above the bottom margin)
+    const fromPara = (fl: Float) => !fl.yFrom || fl.yFrom === 'para';
+    const all = boxes.flatMap((b) => {
+      const o = f.t.objects[b.id], fl = floatOf(o), size = lay0.sizes.get(b.id);
+      if (!fl || !size) return [];
+      const [, t, , u] = lookExtentOf(o);
+      return [{ ...b, w: boxWidth(o, size.w), h: size.h + t + u, beside: fromPara(fl) && (fl.wrap === 'square' || fl.wrap === 'topBottom') }];
+    });
+    const seen = all.filter((b) => !b.unseen);
+    const x1 = Math.min(...seen.map((b) => b.x)), y1 = Math.min(...seen.map((b) => b.y));
+    const x2 = Math.max(...seen.map((b) => b.x + b.w)), y2 = Math.max(...seen.map((b) => b.y + b.h));
+    const foot = pg.top + pg.setup.h - (seen.some((b) => b.beside) ? pg.setup.bottom : 0);
+    const dx = Math.max(pg.x - x1, Math.min(0, pg.x + pg.setup.w - x2)), dy = Math.max(pg.top - y1, Math.min(0, foot - y2));
+    let after = -1;
+    // (moving a figure lets the text it was in the way of move up, which can take the paragraph
+    // chosen to the page before, or shift it: looked at again until the figure is where it was put)
+    for (let k = 0; k < 8; k++) {
+      const lay = f.layout();
+      const p = lay.pages[page];
+      const y = (all[0]?.y ?? 0) + dy;
+      const to = p ? this.paraOnPage(lay, page, y, after) : -1;
+      if (!p || to < 0) break;
+      const top = lay.floatTops[to].y;
+      const r = (v: number) => Math.round(v * 100) / 100;
+      this.anchorTo(to, all.map((b) => {
+        const { align: _a, ...fl } = floatOf(f.t.objects[b.id])!;
+        const y0 = fromPara(fl) ? top : p.top + (fl.yFrom === 'margin' ? p.setup.top : 0);
+        return { id: b.id, fl: { ...fl, x: r(b.x + dx - (fl.xFrom === 'page' ? p.x : this.pageLeft(lay, page))), y: r(b.y + dy - y0) } };
+      }));
+      const now = boxesOf(f, [all[0].id])[0];
+      if (!now) return true;
+      if (pageAtY(f.layout(), now.y) !== page) after = to;
+      else if (k >= 5 || Math.abs(now.y - y) < 0.5) return true;
+    }
+    f.ed.update(was, null, ...sel);
+    this.noParaOn(page);
+    return false;
+  }
+
+  /** Move floating figures' characters to the start of a paragraph, each floating as given (the first one put first, and picked), in the step of Undo before. */
+  private anchorTo(para: number, items: { id: number; fl: Float }[]): void {
+    const f = this.file!;
+    const offsets = objectOffsets(f.t.runs);
+    let runs = f.t.runs;
+    const moving = items.filter((m) => offsets.has(m.id)).sort((a, b) => offsets.get(b.id)! - offsets.get(a.id)!).map((m) => {
+      const at = offsets.get(m.id)!;
+      const run = rt.sliceRuns(runs, at, at + 1);
+      runs = rt.replaceRange(runs, at, at + 1, []);
+      return { m, run };
+    });
+    const target = paraRange(rt.plainText(runs), para).start;
+    const objects = { ...f.t.objects };
+    // (the first one put in last, first in the paragraph, so it stays selected)
+    for (const { m, run } of [...moving.filter((v) => v.m !== items[0]), ...moving.filter((v) => v.m === items[0])]) {
+      runs = rt.replaceRange(runs, target, target, run);
+      objects[m.id] = { ...objects[m.id], float: m.fl } as DocObject;
+    }
+    f.ed.update({ ...f.t, runs, objects } as DocText, null, target, target + 1);
   }
 
   /**
@@ -5014,35 +5172,23 @@ export class DocumentMode {
       const placed = lay.objects.find((p) => p.id === x);
       const at = offsets.get(x);
       if (!fl || (fl.yFrom && fl.yFrom !== 'para') || !placed || at === undefined) return [];
-      return [{ x, o: o!, fl, at, from: paraAt(text, at), topY: placed.y - lookExtentOf(o!)[1], page: placed.page }];
+      return [{ x, fl, from: paraAt(text, at), topY: placed.y - lookExtentOf(o!)[1], page: placed.page }];
     });
     const lead = members.find((m) => m.x === id);
     if (!lead) return;
     // the paragraph whose top is the last one above the dragged figure's top on its page
     let to = lead.from;
     let best = -Infinity;
-    lay.paraTops.forEach((pt, i) => { if (pt.page === lead.page && pt.y <= lead.topY + 0.5 && pt.y > best) { best = pt.y; to = i; } });
+    lay.floatTops.forEach((pt, i) => { if (pt.page === lead.page && pt.y <= lead.topY + 0.5 && pt.y > best) { best = pt.y; to = i; } });
     if (best === -Infinity) {
       // above every paragraph's top on its page: the first paragraph on the page
-      const first = lay.paraTops.findIndex((pt) => pt.page === lead.page);
+      const first = lay.floatTops.findIndex((pt) => pt.page === lead.page);
       if (first >= 0) to = first;
     }
     // (the group's other members to that paragraph too, in the same step, so the group never comes apart)
     if (members.every((m) => m.from === to)) return;
-    let runs = f.t.runs;
-    const moving = [...members].sort((a, b) => b.at - a.at).map((m) => {
-      const run = rt.sliceRuns(runs, m.at, m.at + 1);
-      runs = rt.replaceRange(runs, m.at, m.at + 1, []);
-      return { m, run };
-    });
-    const target = paraRange(rt.plainText(runs), to).start;
-    const objects = { ...f.t.objects };
-    // (the dragged figure put in last, first in the paragraph, so it stays selected)
-    for (const { m, run } of [...moving.filter((v) => v.m !== lead), ...moving.filter((v) => v.m === lead)]) {
-      runs = rt.replaceRange(runs, target, target, run);
-      objects[m.x] = { ...m.o, float: { ...m.fl, y: m.topY - lay.paraTops[to].y } } as DocObject;
-    }
-    f.ed.update({ ...f.t, runs, objects } as DocText, null, target, target + 1);
+    // (the dragged figure first in the paragraph, so it stays selected)
+    this.anchorTo(to, [lead, ...members.filter((m) => m !== lead)].map((m) => ({ id: m.x, fl: { ...m.fl, y: m.topY - lay.floatTops[to].y } })));
   }
 
   /** Insert > Shapes: a shape from the library, as a drawing in the text at the caret (double-click to change it). */
@@ -5078,9 +5224,9 @@ export class DocumentMode {
     const w = drawn ? r.x2 - r.x1 : def.size[0], h = drawn ? r.y2 - r.y1 : def.size[1];
     const lay = f.layout();
     const ed = f.ed;
-    const para = paraAt(ed.text, offsetAt(lay.text, r.x1, r.y1));
+    const para = this.paraBeside(lay, r.x1, r.y1);
     const start = paraRange(ed.text, para).start;
-    const top = lay.paraTops[para];
+    const top = lay.floatTops[para];
     const rd = (x: number) => Math.round(x * 100) / 100;
     const id = nextObjectId(f.t);
     const N = styleOf(f.t, {});
@@ -5106,7 +5252,7 @@ export class DocumentMode {
     this.focus();
   }
 
-  /** Insert > Text Box: a box of text on the page, at the left margin beside the paragraph the caret is in. */
+  /** Insert > Text Box: a box of text on the page, at the left margin beside the paragraph the caret is in (beside the caret's line, when that is on a later page than the paragraph starts on). */
   insertTextBox(): void {
     const f = this.file!;
     this.stopBox();
@@ -5114,6 +5260,10 @@ export class DocumentMode {
     const text = ed.text;
     const p = paraAt(text, ed.start);
     const start = paraRange(text, p).start;
+    const lay = f.layout();
+    let line: (typeof lay.text.lines)[number] | undefined;
+    for (const l of lay.text.lines) if (l.para === p && l.start <= ed.start) line = l;
+    const page = line ? pageAtY(lay, line.y) : 0;
     const id = nextObjectId(f.t);
     const N = styleOf(f.t, {});
     const box: DocObject = {
@@ -5122,6 +5272,7 @@ export class DocumentMode {
     };
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: box } } as DocText, 'Insert Text Box');
     ed.replace(start, start, [objectRun(id, ed.typingStyle())], undefined, null);
+    if (line && lay.floatTops[p] && lay.floatTops[p].page !== page) this.floatOnPage(page, [{ id, x: this.pageLeft(lay, page), y: line.y - (line.above ?? line.ascent) }]);
     this.startBox(id);
   }
 
@@ -5137,11 +5288,11 @@ export class DocumentMode {
     const lay = f.layout();
     const ed = f.ed;
     // in the paragraph beside where it was drawn
-    const para = paraAt(ed.text, offsetAt(lay.text, r.x1, r.y1));
+    const para = this.paraBeside(lay, r.x1, r.y1);
     const start = paraRange(ed.text, para).start;
     const id = nextObjectId(f.t);
     const rd = (x: number) => Math.round(x * 100) / 100;
-    const top = lay.paraTops[para];
+    const top = lay.floatTops[para];
     const fig: DocObject = {
       kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] },
       frame: { x: 0, y: 0, w: rd(w), h: rd(h) },
@@ -5189,7 +5340,9 @@ export class DocumentMode {
 
   /** Why a command can't run now (its greyed button's and menu item's reason), null when it can, undefined when it has no check. */
   cannotRun(cmd: string): string | null | undefined {
-    return whyNotInHeader(cmd, this.file);
+    const why = whyNotInHeader(cmd, this.file);
+    if (why || !STYLE_COMMANDS.test(cmd)) return why;
+    return this.file?.box ? STYLE_IN_BOX : null;
   }
 
   /** Run a command from the ribbon, the menus or a key. False when it doesn't apply here. */
@@ -5201,7 +5354,6 @@ export class DocumentMode {
     if (why) { this.host.flash(why, 7000); this.focus(); return true; }
     // (a citation picked in a note, text box or cell is the one Insert Citation and Zotero edit, though they leave it)
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
-    if (/^(style-(id:|normal$|title$|h\d$|caption$)|outline-(promote|demote|heading1|body|up|down)$)/.test(cmd) && this.styleInBox()) { this.focus(); return true; }
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd)) && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
     if (BLOCK_COMMANDS.test(cmd)) {

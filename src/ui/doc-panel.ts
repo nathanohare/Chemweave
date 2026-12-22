@@ -6,10 +6,11 @@
 import { isInkObject } from '../document/ink-objects';
 import { addInfo, setInfo } from './info-tip';
 import type { Justify, ParaStyle } from '../model';
+import { groupOf, unaligned, withFloats } from '../document/arrange';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, modifyStyle, setParaStyle, styleOf,
+  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, lookExtent, lookOf, modifyStyle, setParaStyle, styleOf,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numberFirstPage, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
@@ -230,9 +231,24 @@ export class DocPanel {
       const cur = id !== null ? floatOf(f?.t.objects[id]) : undefined;
       if (id !== null && cur) this.host.setFloat(id, { ...cur, ...patch });
     };
-    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = fieldLength(v, 'in'); if (n !== null) fl({ x: n }); }), 'From the left of the margin (or of the page)');
+    // Across and Down: a group's other figures move as far as the one picked, as when it is dragged
+    const move = (axis: 'x' | 'y', to: number) => {
+      const id = this.host.picked();
+      const f = this.host.file();
+      const cur = id !== null ? floatOf(f?.t.objects[id]) : undefined;
+      if (!f || id === null || !cur) return;
+      const others = groupOf(f.t, id).filter((x) => x !== id);
+      const by = to - (axis === 'x' ? this.across(f, id, cur).x : cur.y);
+      if (!others.length) { fl(axis === 'x' ? { x: to, align: undefined } : { y: to }); return; }
+      if (!by) return;
+      this.change('Move', (t) => withFloats(t, [id, ...others].map((x): [number, Partial<Float>] => {
+        const g = floatOf(t.objects[x])!;
+        return [x, axis === 'x' ? { x: x === id ? to : this.across(f, x, g).x + by, align: undefined } : { y: x === id ? to : g.y + by }];
+      })));
+    };
+    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = fieldLength(v, 'in'); if (n !== null) move('x', n); }), 'From the left of the margin (or of the page)');
     this.row(s, '… from', this.select('fig-xfrom', [['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('x', v)));
-    this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = fieldLength(v, 'in'); if (n !== null) fl({ y: n }); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
+    this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = fieldLength(v, 'in'); if (n !== null) move('y', n); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
     this.row(s, '… from', this.select('fig-yfrom', [['para', 'Paragraph'], ['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('y', v)));
     this.row(s, 'Text gap (pt)', this.input('fig-gap', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) fl({ gap: Math.max(0, n), gapTop: undefined, gapBottom: undefined, gapRight: undefined }); }), `Room kept between it and the text around it (Word's is ${FLOAT_GAP} pt, 0.13 in)`);
     const look = (patch: Partial<FigureLook>) => { const id = this.host.picked(); if (id !== null) this.host.setLook(id, patch); };
@@ -272,26 +288,37 @@ export class DocPanel {
     const pg = lay.pages[placed.page]?.setup ?? f.t.page;
     const pageTop = lay.pages[placed.page]?.top ?? 0;
     if (axis === 'x') {
-      const abs = cur.xFrom === 'page' ? cur.x : cur.x + pg.left;
-      this.host.setFloat(id, { ...cur, xFrom: from === 'page' ? 'page' : undefined, x: from === 'page' ? abs : abs - pg.left });
+      const at = this.across(f, id, cur);
+      const abs = cur.xFrom === 'page' ? at.x : at.x + pg.left;
+      this.host.setFloat(id, { ...at, xFrom: from === 'page' ? 'page' : undefined, x: from === 'page' ? abs : abs - pg.left });
       return;
     }
-    const at = [...lay.paraTops.entries()].find(([, t]) => t.page === placed.page);
+    const at = [...lay.floatTops.entries()].find(([, t]) => t.page === placed.page);
     // y on the page, then from the new place
     const at0 = (() => {
       if (cur.yFrom === 'page') return cur.y;
       if (cur.yFrom === 'margin') return cur.y + pg.top;
       const para = this.anchorPara(f, id);
-      const top = para !== null ? lay.paraTops[para] : at?.[1];
+      const top = para !== null ? lay.floatTops[para] : at?.[1];
       return (top ? top.y - pageTop : pg.top) + cur.y;
     })();
     if (from === 'page') this.host.setFloat(id, { ...cur, yFrom: 'page', y: at0 });
     else if (from === 'margin') this.host.setFloat(id, { ...cur, yFrom: 'margin', y: at0 - pg.top });
     else {
       const para = this.anchorPara(f, id);
-      const top = para !== null ? lay.paraTops[para] : null;
+      const top = para !== null ? lay.floatTops[para] : null;
       this.host.setFloat(id, { ...cur, yFrom: undefined, y: at0 - (top ? top.y - pageTop : pg.top) });
     }
+  }
+
+  /** A floating figure's place with its `x` where it is shown: one lined up in the margins or on the page keeps an old one. */
+  private across(f: DocFile, id: number, fl: Float): Float {
+    if (!fl.align) return fl;
+    const lay = f.layout();
+    const placed = lay.objects.find((o) => o.id === id);
+    const [l, , r] = lookExtent(lookOf(f.t.objects[id]));
+    const page = (placed ? lay.pages[placed.page]?.setup : undefined) ?? f.t.page;
+    return unaligned(fl, (lay.sizes.get(id)?.w ?? 0) + l + r, page);
   }
 
   /** The paragraph a floating figure belongs to (where its character is). */
@@ -600,7 +627,7 @@ export class DocPanel {
       put('fig-wrap', fl?.wrap ?? 'inline');
       if (isBox) { put('fig-width', showLength(o.w, 'in')); put('fig-fill', o.fill ?? '#ffffff'); }
       if (fl) {
-        put('fig-x', showLength(fl.x, 'in'));
+        put('fig-x', showLength(this.across(f, id, fl).x, 'in'));
         put('fig-xfrom', fl.xFrom ?? 'margin');
         put('fig-y', showLength(fl.y, 'in'));
         put('fig-yfrom', fl.yFrom ?? 'para');

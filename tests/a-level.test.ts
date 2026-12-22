@@ -55,6 +55,28 @@ describe('the Outlining tab\'s Level box', () => {
 });
 
 describe('styles and Promote chosen in a table cell', () => {
+  it('are gray there with the reason in the tooltip, and again as they were in the text', async () => {
+    const { p } = await inCell();
+    const promote = document.querySelector<HTMLButtonElement>('button[data-doc="outline-promote"]')!;
+    const box = document.querySelector<HTMLSelectElement>('#doc-outline-level')!;
+    const tip = 'The outline level of the paragraph';
+    expect([promote.getAttribute('aria-disabled'), box.disabled]).toEqual(['true', true]);
+    expect(promote.title).toContain('click it first');
+    expect(box.title).toContain('click it first');
+    p.stopBox();
+    expect([promote.getAttribute('aria-disabled'), box.disabled, box.title]).toEqual([null, false, tip]);
+    expect(promote.title).not.toContain('click it first');
+  });
+  it('Collapse from a cell leaves the headings as they were', async () => {
+    const { p, f, said } = await inCell();
+    p.stopBox();
+    f.ed.setCaret(0);
+    levelBox('1');
+    p.startCell(1, 0, 0);
+    p.run('outline-collapse');
+    expect(p.outline().collapsed).toEqual([]);
+    expect(said.join(' ')).toContain('click it first');
+  });
   it('don\'t change the paragraph the document\'s caret was left in', async () => {
     for (const cmd of ['style-h1', 'style-id:Title', 'outline-promote', 'outline-heading1', 'outline-down']) {
       const { p, f, said } = await inCell();

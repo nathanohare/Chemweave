@@ -127,7 +127,7 @@ Pick a structure, picture or text box, then use **Layout** tab ▸ **Wrap Text**
 | **Top and Bottom** | Text only above and below |
 | **Behind Text** / **In Front of Text** | Floats over or under the text |
 
-A floating item can be dragged anywhere and moves with the paragraph it is dropped beside. One in line with the text is dragged to another place in the text, as in Word: the cursor shows where it will land (Ctrl+Z restores it).
+A floating item can be dragged anywhere, to another page too, and moves with the paragraph it is dropped beside. (A page that one long paragraph fills has no paragraph starting on it to hold the item: a message says so, and it stays on its own page.) One in line with the text is dragged to another place in the text, as in Word: the cursor shows where it will land (Ctrl+Z restores it).
 
 **Insert** tab ▸ **Text Box** (also on the **Layout** tab) puts a box at the left margin with the text wrapping around it. Type in it, then press Esc to pick the box. Drag its edge to move it and its corner to make it wider. Fill color, frame and wrapping are in the panel.
 
@@ -135,10 +135,10 @@ A floating item can be dragged anywhere and moves with the paragraph it is dropp
 
 On the **Layout** tab, **Arrange** (folded into one **Arrange ▾** button when the window is narrow):
 
-- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line.
+- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line (not offered for a text box, which always floats). A group goes to the place as one; **In Line with Text** puts all its figures in the text, and a text box in it stays floating. A figure in a table cell, header, footer, note or text box stays in its line, as does an embedded object.
 - **Bring Forward ▾** and **Send Backward ▾** put one floating figure over or under another, a step at a time or to the front or back of all.
 - **Rotate ▾** turns a picture 90° right or left, flips it, or turns it by any angle (**More Rotation Options…**).
-- **Selection Pane** lists every floating figure, front first. Click a name to pick it, Ctrl+click to pick more, double-click to rename it. The eye hides a figure from its page (it stays in the document); **Show All** and **Hide All** do every one; ▲ and ▼ change the order.
+- **Selection Pane** lists every floating figure, front first. Click a name to pick it, Ctrl+click to pick more, double-click to rename it. The eye hides a figure from its page (it stays in the document); **Show All** and **Hide All** do every one; ▲ and ▼ change the order of the figure selected in the list.
 - **Group ▾** joins the figures selected in the Selection Pane so they move together; **Ungroup** parts them.
 
 Word gets the position, order, rotation, names and hidden figures as its own; groups come back as groups when the file opens here again.
