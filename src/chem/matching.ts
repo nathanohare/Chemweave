@@ -7,11 +7,11 @@ export function maximumMatching(adj: number[][]): number[] {
   const used = new Array<boolean>(n).fill(false), blossom = new Array<boolean>(n).fill(false);
   const lca = (a: number, b: number) => {
     const seen = new Array<boolean>(n).fill(false);
-    for (;;) { a = base[a]; seen[a] = true; if (match[a] < 0) break; a = p[match[a]]; }
-    for (;;) { b = base[b]; if (seen[b]) return b; b = p[match[b]]; }
+    for (;;) { a = base[a]; seen[a] = true; if (match[a] < 0) break; a = p[match[a]]; } // bounded: each turn goes a step up the search tree, to its unmatched root
+    for (;;) { b = base[b]; if (seen[b]) return b; b = p[match[b]]; } // bounded: up the same tree, whose root is in `seen`
   };
   const markPath = (v: number, b: number, child: number) => {
-    while (base[v] !== b) {
+    while (base[v] !== b) { // bounded: up the search tree from v, to its ancestor b
       blossom[base[v]] = blossom[base[match[v]]] = true;
       p[v] = child; child = match[v]; v = p[match[v]];
     }
@@ -44,7 +44,7 @@ export function maximumMatching(adj: number[][]): number[] {
   for (let v = 0; v < n; v++) {
     if (match[v] >= 0) continue;
     let u = findPath(v);
-    while (u >= 0) { const pv = p[u], ppv = match[pv]; match[u] = pv; match[pv] = u; u = ppv; }
+    while (u >= 0) { const pv = p[u], ppv = match[pv]; match[u] = pv; match[pv] = u; u = ppv; } // bounded: along the augmenting path, to the root
   }
   return match;
 }
