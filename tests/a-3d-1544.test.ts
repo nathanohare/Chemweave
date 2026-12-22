@@ -149,7 +149,7 @@ describe('1544: a coordination bond in the 3-D molfile', () => {
     // (a metal's lone pair on boron, a Z-type ligand: Green, J. Organomet. Chem. 1995, 500, 127)
     for (const [bond, says] of [[[1, 2, 9], '1 2'], [[2, 1, 9], '2 1']] as const) {
       const drawn = flat(['Pt', 'B', 'F', 'F', 'F'], [[...bond], [2, 3, 1], [2, 4, 1], [2, 5, 1]]);
-      for (const m of [buildModel(drawn, 1, 1)!, searchModel(drawn, { starts: 2, window: 10, rmsd: 0.5 })!]) expect(molfile3d(m, 0)).toMatch(new RegExp(`^M {2}V30 \\d+ 9 ${says}$`, 'm'));
+      for (const m of [buildModel(drawn, 1, 1)!, searchModel(drawn, { starts: 2, window: 10, rmsd: 0.5 })!]) expect(molfile3d(m, 0).match(/^M {2}V30 \d+ 9 \d+ \d+$/gm)?.map((l) => l.split(' 9 ')[1])).toEqual([says]);
     }
   });
   it('a metal held by coordination bonds alone keeps them: Ni(CO)4', () => {
