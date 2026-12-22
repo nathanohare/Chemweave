@@ -24,7 +24,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -520,7 +520,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   // carbons with ShowTerminalCarbonLabels or ShowNonTerminalCarbonLabels, their own or from their
   // fragment, page or document: shown by their bonds once all are read (terminal: one bond; non-terminal: two or more)
   const pendingCarbonShow: { atom: Atom; terminal: boolean; nonTerminal: boolean }[] = [];
-  const ownCarbonAnyBonds = ['Chemweave', 'Chem Illustrator'].includes(root.getAttribute('CreationProgram') ?? '');
+  const ownFile = ['Chemweave', 'Chem Illustrator'].includes(root.getAttribute('CreationProgram') ?? '');
   const inheritedYes = (el: Element, attr: string): boolean => {
     for (let p: Element | null = cellOrig.get(el) ?? el; p; p = p.parentElement) {
       const v = p.getAttribute(attr);
@@ -698,7 +698,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const atom = doc.addAtom(x, y, z, extra);
       // (a file this program wrote before it wrote both settings gave Show Carbon as the node's own
       // ShowTerminalCarbonLabels, whatever its bonds: still read so)
-      if (z === 6 && ownCarbonAnyBonds && (n.getAttribute('ShowTerminalCarbonLabels') === 'yes' || n.getAttribute('ShowNonTerminalCarbonLabels') === 'yes')) atom.showCarbon = true;
+      if (z === 6 && ownFile && (n.getAttribute('ShowTerminalCarbonLabels') === 'yes' || n.getAttribute('ShowNonTerminalCarbonLabels') === 'yes')) atom.showCarbon = true;
       else if (z === 6) {
         const terminal = inheritedYes(n, 'ShowTerminalCarbonLabels');
         const nonTerminal = inheritedYes(n, 'ShowNonTerminalCarbonLabels');
@@ -1919,6 +1919,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // (one letter is written the same whichever way it runs: the file can't say which)
         if ([...text].length <= 1) atom.just = 'auto';
         const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, doc.valenceSum(atom.id), doc.degree(atom.id), !atom.hideCharge, !!atom.showCarbon);
+        // (an earlier version of this program wrote a lone HCl as ClH; one set by hand has LabelDisplay)
+        if (spec && ownFile && loneHydrogenFirst(spec, doc.degree(atom.id))) atom.just = 'auto';
         if (spec) {
           const look = { ...spec, ...labelLook(atom) }, dirs = labelBonds(doc, atom);
           if (atom.just !== 'auto' && labelDir(look, dirs, atom.just) === labelDir(look, dirs, 'auto')) atom.just = 'auto';

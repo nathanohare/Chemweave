@@ -15,6 +15,10 @@ import { clearOffset, moveUnit, joinLoose, units } from '../src/editor/arrange';
 import { type PageLook, DEFAULT_PAGE_LOOK, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces } from '../src/page-grid';
 import * as grid from '../src/page-grid';
 import { emptyTable } from '../src/table';
+import { labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** Top-level functions of main.ts made runnable, with what they use from the rest of the app passed in. */
@@ -232,5 +236,72 @@ describe('the mouse and the keys after another part of the window', () => {
     expect(ran.length).toBe(1);
     press(box('checkbox'), 'Delete');
     expect(doc.atoms.size).toBe(0);
+  });
+});
+
+describe('the label of an atom with no bonds', () => {
+  const shown = (doc: Doc, id: number) => {
+    const a = doc.atoms.get(id)!;
+    const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id), !a.hideCharge, !!a.showCarbon)!;
+    return layoutLabel(spec, labelBonds(doc, a), 10, (t, z) => t.length * z * 0.6, a.just).runs.sort((p, q) => p.dx - q.dx).map((r) => r.text).join('');
+  };
+  // Hydrogen first or last: IUPAC, Nomenclature of Inorganic Chemistry (Red Book), 2005, IR-4.4.2.1 with
+  // Table VI, and as written there: H2S and HO− or OH− (IR-4.4.3.1), HCl, HBr, HI, H2O, H2Se, H3O+, HS−, NH3,
+  // CH4, PH3 (chapter IR-6 and Table IX)
+  const FORMULAS: [number, number, string][] = [
+    [17, 0, 'HCl'], [9, 0, 'HF'], [35, 0, 'HBr'], [53, 0, 'HI'], [8, 0, 'H2O'], [16, 0, 'H2S'], [34, 0, 'H2Se'],
+    [8, 1, 'H3O+'], [16, -1, 'HS−'], [8, -1, 'OH−'], [7, 0, 'NH3'], [7, 1, 'NH4+'], [6, 0, 'CH4'], [15, 0, 'PH3'], [17, -1, 'Cl−'],
+  ];
+
+  const lone = () => {
+    const doc = new Doc();
+    doc.edit('Build', () => FORMULAS.forEach(([z, charge], i) => { doc.addAtom(40 * i + 30, 100, z, { charge, ...(z === 6 ? { showCarbon: true } : {}) }); }));
+    return doc;
+  };
+
+  it('is the usual formula: HCl, H2O, H2S, H3O+, but NH3, CH4 and OH−', () => {
+    const doc = lone();
+    expect([...doc.atoms.keys()].map((id) => shown(doc, id))).toEqual(FORMULAS.map((f) => f[2]));
+  });
+
+  it('stays the element first once it has a bond on its left, and as typed when typed', () => {
+    const doc = new Doc();
+    let o = 0, t = 0;
+    doc.edit('Build', () => {
+      const c = doc.addAtom(100, 100, 6);
+      o = doc.addAtom(114, 100, 8).id; t = doc.addAtom(200, 100, 8).id;
+      doc.addBond(c.id, o, 1);
+      doc.updateAtom(t, { label: 'OH2' });
+    });
+    expect(shown(doc, o)).toBe('OH');
+    expect(shown(doc, t)).toBe('OH2');
+  });
+
+  it('is written the same in CDXML and CDX, and reads back as an automatic label', () => {
+    const doc = lone();
+    const xml = writeCdxml(doc, { name: 'a.cdxml' });
+    const texts = [...new DOMParser().parseFromString(xml.replace(/<!DOCTYPE[^>]*>/, ''), 'application/xml').querySelectorAll('n > t')].map((t) => t.textContent!.replace('-', '−'));
+    expect(texts).toEqual(FORMULAS.map((f) => f[2]));
+    for (const text of [xml, cdxToCdxml(cdxmlToCdx(xml))]) {
+      const back = readCdxml(text).doc, atoms = [...back.atoms.values()];
+      expect(atoms.map((a) => [a.z, a.charge, a.label])).toEqual(FORMULAS.map((f) => [f[0], f[1], null]));
+      expect(atoms.map((a) => shown(back, a.id))).toEqual(FORMULAS.map((f) => f[2]));
+      expect(atoms.map((a) => a.just ?? 'auto')).toEqual(FORMULAS.map(() => 'auto'));
+    }
+  });
+
+  it('one saved as ClH by an earlier version opens as HCl; one set by hand to run right stays', () => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Build', () => { id = doc.addAtom(100, 100, 17).id; });
+    const old = writeCdxml(doc, { name: 'a.cdxml' }).replace('>HCl<', '>ClH<').replace(/(LabelJustification|LabelAlignment)="Right"/g, '$1="Left"').replace(/ Justification="Right"/, '');
+    expect(old).toContain('>ClH<');
+    const was = readCdxml(old).doc, a = [...was.atoms.values()][0];
+    expect([a.z, a.label, was.atoms.size]).toEqual([17, null, 1]);
+    expect(shown(was, a.id)).toBe('HCl');
+    doc.edit('Set', () => doc.updateAtom(id, { just: 'right' }));
+    const hand = readCdxml(writeCdxml(doc, { name: 'a.cdxml' })).doc, b = [...hand.atoms.values()][0];
+    expect(shown(hand, b.id)).toBe('ClH');
+    expect(shown(readCdxml(writeCdxml(hand, { name: 'a.cdxml' })).doc, [...hand.atoms.keys()][0])).toBe('ClH');
   });
 });

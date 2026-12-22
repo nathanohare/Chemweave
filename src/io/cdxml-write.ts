@@ -1185,7 +1185,8 @@ class CdxmlWriter {
     const h = spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '';
     // ChemDraw turns a label it lays out itself (OH reads HO where it runs left). One set to run a
     // way has LabelDisplay, and ChemDraw then draws the text as written.
-    const left = !!h && this.forcedDir(a) === 'left';
+    // One with no bonds is written as it is drawn too (HCl), as ChemDraw has no bond to turn it by.
+    const left = !!h && (this.forcedDir(a) === 'left' || (this.doc.degree(a.id) === 0 && labelDir({ ...spec, ...labelLook(a) }, [], a.just) === 'left'));
     return { text: (left ? h + sym : sym + h) + chargeText, hCount: spec.hCount, body: left ? h + sym : sym + h };
   }
 
