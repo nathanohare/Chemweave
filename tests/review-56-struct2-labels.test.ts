@@ -118,6 +118,8 @@ describe('an N2 or O2 label between two atoms has a bond on each of its atoms', 
     expect(labelTip('N2', labelTipBonds(d, l), undefined, labelTipJoins(d, l))!.formula).toBe('N2');
     const [p, q] = [...d.atoms.values()].filter((a) => !a.label);
     // CH3–N=N– from its N, and round it from the other CH3: no hydrogen on nitrogen
+    // (diazene is HN=NH and its substituted forms R–N=N–R′: IUPAC Blue Book 2013, P-68.3.1.3.2,
+    // DOI 10.1039/9781849733069).
     expect(selectedGroup(d, [l.id, q.id])).toMatchObject({ smiles: 'N=NC' });
     expect(selectedGroup(d, [p.id, l.id, q.id])).toMatchObject({ smiles: 'CN=NC' });
   });

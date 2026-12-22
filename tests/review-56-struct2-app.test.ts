@@ -22,6 +22,9 @@ import { Renderer } from '../src/render/renderer';
 import { NEWMAN_LOOK, structureKey, type NewmanData } from '../src/design/newman';
 import * as attached from '../src/editor/attached';
 
+// jsdom has no Path2D, and an editor made here paints on the next frame.
+(globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 const fn = (head: string) => { const i = main.indexOf(head); expect(i, head).toBeGreaterThan(0); return main.slice(i, main.indexOf('\n}\n', i) + 2); };
 function run<T>(src: string, name: string, deps: Record<string, unknown>): T {
