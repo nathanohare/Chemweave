@@ -10,6 +10,8 @@ export interface ChartPaneHandle {
   close(): void;
   /** The page changed: close the pane, writing nothing, if its chart is gone from the page. */
   check(): void;
+  /** Undo or Redo changed the page: the pane shows the chart as it is there now (closed if it is gone). */
+  reload?(): void;
 }
 
 let handle: ChartPaneHandle | null = null;
@@ -21,6 +23,9 @@ export function flushChartPaneNow(): void { handle?.flush(); }
 
 /** Close the chart pane, its last change put on the page first (nothing when it has never been opened). */
 export function closeChartPaneNow(): void { handle?.close(); }
+
+/** Undo or Redo changed the page: the chart pane shows its chart as it is there now (nothing when it is closed or has never been opened). */
+export function reloadChartPaneNow(): void { handle?.reload?.(); }
 
 /**
  * The page changed (a Document's text, say): the chart pane closes, writing nothing, if the chart it
