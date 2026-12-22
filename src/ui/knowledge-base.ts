@@ -528,6 +528,7 @@ export class KnowledgeBaseWindow {
   /** The table list on the left, each with how many rows match the search. */
   private showList(): void {
     const q = this.search.value.trim();
+    const had = this.list.contains(document.activeElement);
     this.list.replaceChildren(...this.tables.map((t) => {
       const n = q && !t.noSearch ? this.matches(t, false).length : t.rows.length;
       const b = el('button', { type: 'button', className: `kb-tab${t === this.current ? ' on' : ''}`, title: prettyChem(t.about) },
@@ -539,6 +540,8 @@ export class KnowledgeBaseWindow {
       b.addEventListener('click', () => { this.current = t; this.picked = {}; this.sort = null; this.showList(); this.showTable(); });
       return b;
     }));
+    // (the list is made again: the keys stay on the table picked in it)
+    if (had) this.list.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
   }
 
   /** The rows matched for each table and search, so one key typed matches each table once (the counts on the left and the table showing ask for the same). */

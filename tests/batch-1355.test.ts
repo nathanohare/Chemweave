@@ -545,7 +545,7 @@ describe('a molfile typed or pasted into a spreadsheet cell or a structure box',
     const body = (start: string) => { const i = main.indexOf(start); expect(i).toBeGreaterThan(0); return main.slice(i, main.indexOf('\n}\n', i)); };
     // a spreadsheet cell, a diagram or table cell (textToStructure), From Name or SMILES
     expect(body('async function textToStructure(')).toContain('fromFile: own }');
-    expect(main).toContain('fromFile: ownMolfile(name, mb)');
+    expect(main).toMatch(/const own = ownMolfile\(name, mb\);[\s\S]{0,400}fromFile: own \}/);
     // and what draws a molfile on its own passes it on
     expect(body('function molContents(')).toMatch(/addNamed\(\{ mb, attach, fromFile \}/);
     expect(body('function addNamed(')).toMatch(/fromFile: true/);

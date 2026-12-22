@@ -229,7 +229,7 @@ const HOTSPOT_ACTIONS: Record<string, string> = {
 };
 
 export const COMMAND_NAMES: Record<string, string> = {
-  'ink-pen': 'Pen', 'ink-highlighter': 'Highlighter', 'ink-eraser': 'Ink Eraser', 'pen-draws-ink': 'Pen Always Draws Ink',
+  'ink-pen': 'Pen', 'ink-highlighter': 'Highlighter', 'ink-eraser': 'Ink Eraser', 'ink-snap': 'Snap to Text', 'pen-draws-ink': 'Pen Always Draws Ink',
   new: 'New Canvas', open: 'Open…', save: 'Save', 'save-as': 'Save As…', 'export-mol': 'Export Molfile…',
   undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste',
   'copy-smiles': 'Copy as SMILES', 'paste-smiles': 'Paste SMILES', 'copy-mol': 'Copy as Molfile', 'copy-cdxml': 'Copy as CDXML Text', 'copy-svg': 'Copy as SVG',

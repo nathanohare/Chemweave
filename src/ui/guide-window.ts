@@ -8,6 +8,7 @@ import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
 import { dragPress } from './drag-press';
 import { onFootChange, placeAboveFoot } from './float-box';
+import { windowOpened } from './window-open';
 export { guideSpot } from './guide-spot';
 
 // the pages load the first time the guide opens; pictures are files beside the program. Only the
@@ -184,6 +185,7 @@ export class GuideWindow {
     this.build();
     this.el!.hidden = false;
     this.keepAboveBar();
+    windowOpened(this.el!);
     await this.loadAll();
     this.history = [];
     await this.show(page, anchor);

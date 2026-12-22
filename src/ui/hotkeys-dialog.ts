@@ -147,7 +147,7 @@ export class HotkeysDialog {
     this.ensureDemoEditor();
     this.syncDemoVisibility();
     requestAnimationFrame(() => this.resizeDemo(false));
-    this.search.focus();
+    if (!this.d.classList.contains('embedded')) this.search.focus();
   }
 
   private isCanvasDemoCtx(ctx: KeyContext): boolean {

@@ -8,7 +8,6 @@ Fixed: Customize Ribbon: up to 60 commands added to one of the ribbon's built-in
 Fixed: Compound Library: importing an SD file no longer gives a compound its own long ID as its name when the ID is also the record's title.
 Fixed: Print (Windows app): a page range with a comma left out, such as "1 2", is refused with a message. It used to be read as page 12.
 Fixed: Guides: a tick spacing smaller or larger than a file can keep is set to the nearest one it can, and the box shows it. It used to go back to the usual spacing when the file was opened again.
-Fixed: Format Picture: cropping to the whole picture's proportions keeps the exact shape of a very wide or very tall picture.
 Fixed: Templates: pictures of templates show bold, dashed and other styled double bonds, and bold triple bonds, with all their lines.
 Fixed: Peptides: a FASTA record whose lines are all capitals is always read as one-letter codes, so short lines such as ALA and GLY are no longer read as three-letter codes.
 Fixed: Library Location: if this setting is damaged, the message now has a Forget This Setting button, so you can use the library on this computer or choose its folder again. No library file is deleted. If the library is already open from a folder, the setting names that folder again.

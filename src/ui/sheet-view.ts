@@ -513,7 +513,7 @@ export class SheetView {
     let h = 0;
     if (c.structure) {
       // a structure in a column narrower than it shrinks, and needs less height
-      h = structureHeight(this.host.structureBox(c.structure), s.colWidths.get(col) ?? DEFAULT_COL_W);
+      h = structureHeight(this.boxAway ? this.boxAway(c.structure) : this.host.structureBox(c.structure), s.colWidths.get(col) ?? DEFAULT_COL_W);
     } else if (style?.wrap && c.input) {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
@@ -550,6 +550,21 @@ export class SheetView {
     // rows Excel fitted itself, where nothing here fits them
     for (const [r, px] of s.fittedRows) if (!out.has(r)) out.set(r, px);
     return out;
+  }
+
+  /** How autoHeightsIn measures structures while it works. */
+  private boxAway: ((s: Structure) => { w: number; h: number }) | null = null;
+
+  /**
+   * autoHeights for a sheet of any workbook, also one whose tab isn't showing (its file is written
+   * for a recovery copy while the person works in another tab): with that workbook's theme font, and
+   * its structures measured by `box`, never in the drawing style of the workbook showing, if any does.
+   */
+  autoHeightsIn(book: Workbook, s: Sheet, box: (st: Structure) => { w: number; h: number }): Map<number, number> {
+    const was = this.wb, wasBox = this.boxAway;
+    this.wb = book;
+    this.boxAway = box;
+    try { return this.autoHeights(s); } finally { this.wb = was; this.boxAway = wasBox; }
   }
 
   /** A border is being dragged (`col`: the column whose width changes, or -1 for a row, which changes nothing here): remember what the other cells need. */
@@ -941,6 +956,46 @@ export class SheetView {
     return { row, col, dx: Math.max(0, (sheetX - this.cols.pos(col)) / this.zoom), dy: Math.max(0, (sheetY - this.rows.pos(row)) / this.zoom) };
   }
 
+  /** The column of the cell whose text shows at `x` in this cell: its own, or for an empty one that of a text to its left too long for its cell (as drawText runs it on). */
+  private spilledFrom(row: number, col: number, x: number): number {
+    const s = this.sheet!, empty = (c: number) => { const v = s.values.get(keyOf(row, c)); return (v === undefined || v === null || v === '') && !s.cell(row, c)?.structure && !s.mergeAt(row, c); };
+    let c = col;
+    // (a hidden column shows none of its text)
+    while (c > 0 && col - c < 60 && (empty(c) || (c !== col && s.hiddenCols.has(c)))) c--; // bounded: 60 columns, as far as a text runs on
+    const v = s.values.get(keyOf(row, c)), style = s.shownStyleAt(row, c);
+    if (c === col || typeof v !== 'string' || !v || style?.wrap || style?.rotate || s.mergeAt(row, c)) return col;
+    const shown = formatValue(v, style?.numFmt);
+    if ((style?.align ?? shown.align) !== 'left') return col;
+    return x <= this.cols.pos(c) + 3 * this.zoom + this.textWidth(shown.text.replace(/\n/g, ' '), this.font(style)) ? c : col;
+  }
+
+  /** The cells with something in them that a line on the sheet is over (its points evenly apart, in the sheet's own pixels), merged ones whole; none where less than half of it is over such cells. */
+  cellsUnder(stroke: { x: number; y: number }[]): Range[] {
+    const s = this.sheet, by = new Map<string, { area: Range; n: number }>();
+    if (!s || stroke.length < 2) return [];
+    // (a chart, picture or shape is over the cells: a line on it is a mark on it)
+    const boxOf = (o: Chart | SheetObject): Box => ({ x: this.cols.pos(o.at.col) + o.at.dx * this.zoom, y: this.rows.pos(o.at.row) + o.at.dy * this.zoom, w: o.w * this.zoom, h: o.h * this.zoom });
+    const charts = s.charts.map(boxOf), objects = this.objectsShown().filter((o) => !isSheetInk(o)).map((o) => ({ o, b: boxOf(o) }));
+    for (const p of stroke) {
+      const x = p.x * this.zoom, y = p.y * this.zoom;
+      if (charts.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || objects.some(({ o, b }) => this.onObject(o, b, x, y))) continue;
+      const { row, col: on } = this.anchorAt(x, y), col = this.spilledFrom(row, on, x), area = s.mergeAt(row, col) ?? { r1: row, c1: col, r2: row, c2: col };
+      const key = `${area.r1},${area.c1}`, had = by.get(key);
+      if (had) had.n++; else by.set(key, { area, n: 1 });
+    }
+    let len = 0, on = 0;
+    for (let i = 1; i < stroke.length; i++) len += Math.hypot(stroke[i].x - stroke[i - 1].x, stroke[i].y - stroke[i - 1].y);
+    const out: Range[] = [];
+    for (const { area, n } of by.values()) {
+      const cell = s.cell(area.r1, area.c1);
+      if (!cell?.structure && !s.shownText(area.r1, area.c1)) continue;
+      // (a corner only brushed past is not one it was drawn over)
+      const w = this.cols.pos(area.c2 + 1) - this.cols.pos(area.c1), h = this.rows.pos(area.r2 + 1) - this.rows.pos(area.r1);
+      if ((n / stroke.length) * len * this.zoom >= Math.min(w, h, len * this.zoom) * 0.3) { out.push(area); on += n; }
+    }
+    return on * 2 >= stroke.length ? out : [];
+  }
+
   /** A new chart moved down below any chart it would cover. */
   clearOfCharts(c: Chart, sheet = this.sheet!, widths?: Map<number, number>): Chart {
     // (another sheet than the one showing: by its own columns and rows, not this one's; with the
@@ -1320,30 +1375,33 @@ export class SheetView {
       for (const [hx, hy, how] of this.objectHandles(sel, this.chartBox(sel))) if (Math.abs(x - hx) <= HANDLE && Math.abs(y - hy) <= HANDLE) return { o: sel, how };
     }
     for (let i = list.length - 1; i >= 0; i--) {
-      const o = list[i], b = this.chartBox(o);
-      if (isLine(o)) {
-        const [x1, y1, x2, y2] = lineEnds(o, b.w, b.h);
-        const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
-        const t = Math.max(0, Math.min(1, ((x - b.x - x1) * dx + (y - b.y - y1) * dy) / len2));
-        if (Math.hypot(b.x + x1 + t * dx - x, b.y + y1 + t * dy - y) <= 5) return { o, how: 'move' };
-        continue;
-      }
-      // (ink is clicked on its line, so the cells under its box can still be clicked)
-      if (isSheetInk(o)) {
-        const k = 0.75 / this.zoom, at = { x: (x - b.x) * k, y: (y - b.y) * k };
-        if (lineNear(turnedInk(o), sheetInkLine(o).width, at, 4 * k)) return { o, how: 'move' };
-        continue;
-      }
-      // a point turned back by the object's turn, to test against its box
-      let px = x, py = y;
-      if (o.rot) {
-        const cx = b.x + b.w / 2, cy = b.y + b.h / 2, a = (-o.rot * Math.PI) / 180;
-        px = cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a);
-        py = cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a);
-      }
-      if (px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h) return { o, how: 'move' };
+      const o = list[i];
+      if (this.onObject(o, this.chartBox(o), x, y)) return { o, how: 'move' };
     }
     return null;
+  }
+
+  /** Whether a point is on an object whose box is `b`: on a line's own line, and in any other's box as it is turned. */
+  private onObject(o: SheetObject, b: Box, x: number, y: number): boolean {
+    if (isLine(o)) {
+      const [x1, y1, x2, y2] = lineEnds(o, b.w, b.h);
+      const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - b.x - x1) * dx + (y - b.y - y1) * dy) / len2));
+      return Math.hypot(b.x + x1 + t * dx - x, b.y + y1 + t * dy - y) <= 5;
+    }
+    // (ink is clicked on its line, so the cells under its box can still be clicked)
+    if (isSheetInk(o)) {
+      const k = 0.75 / this.zoom, at = { x: (x - b.x) * k, y: (y - b.y) * k };
+      return lineNear(turnedInk(o), sheetInkLine(o).width, at, 4 * k);
+    }
+    // a point turned back by the object's turn, to test against its box
+    let px = x, py = y;
+    if (o.rot) {
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2, a = (-o.rot * Math.PI) / 180;
+      px = cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a);
+      py = cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a);
+    }
+    return px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h;
   }
 
   /** A view point as a point on the sheet (pixels at this zoom), for an object at `at`. */
@@ -1380,6 +1438,13 @@ export class SheetView {
     const b = this.scroller.getBoundingClientRect();
     const p = this.toSheet({ ...pane, dx: 0, dy: 0 }, clientX - b.left, clientY - b.top);
     return { x: p.x / this.zoom, y: p.y / this.zoom };
+  }
+
+  /** A point on the sheet measured in `pane` (sheetPoint), measured instead in the pane it is seen in: a line drawn from frozen rows or columns out over the others. */
+  pointSeen(p: { x: number; y: number }, pane: { row: number; col: number }): { x: number; y: number } {
+    const b = this.scroller.getBoundingClientRect(), { fr, fc, FX, FY, x0, y0 } = this.frozen();
+    const vx = p.x * this.zoom - FX + (pane.col < fc ? this.HW : x0 - this.scroller.scrollLeft), vy = p.y * this.zoom - FY + (pane.row < fr ? this.HH : y0 - this.scroller.scrollTop);
+    return this.sheetPoint(b.left + vx, b.top + vy);
   }
 
   /** A point on the sheet (pixels at 100%) in the window. */
