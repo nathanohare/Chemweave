@@ -11,6 +11,7 @@ import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
+import { metalOxide } from './metal-oxides';
 import { labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -3297,6 +3298,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   }
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
+  // (a metal's oxide alone, Mn2O7 or Fe3O4: its atoms as they are, with no hydrogens; one not read is left so)
+  const oxide = ext === 0 && !charge && !mass && !nick ? metalOxide(label) : undefined;
+  if (oxide !== undefined) { r.g = oxide; return r; }
   const whole = nick ? undefined : WHOLE_FORMULAS[label.replace('−', '-')];
   if (whole) {
     r.g = parseSmiles(whole);

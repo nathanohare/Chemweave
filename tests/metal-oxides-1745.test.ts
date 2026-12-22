@@ -1,0 +1,88 @@
+// Neutral metal oxides and dioxyhalides typed alone (#1745). The formulas are the compounds' own, as
+// N. N. Greenwood and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, gives them in each group's
+// section on oxides; molar masses are from the CRC Handbook of Chemistry and Physics, 97th ed., section 4,
+// "Physical Constants of Inorganic Compounds".
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { toMolfile } from '../src/chem/molfile';
+import { formulaFromJson } from '../src/chem/formula';
+import { labelGraph } from '../src/chem/labels';
+import { readSpecies, speciesFormula } from '../src/chem/species';
+import { groupFormula } from '../src/chem/group-formula';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+/** The formula and molar mass the chemistry engine gives a label drawn alone. */
+function engine(label: string): { formula: string; mass: number } {
+  const doc = new Doc();
+  doc.edit('p', () => doc.addAtom(0, 0, 6, { label }));
+  const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock);
+  try { return m?.is_valid() ? { formula: formulaFromJson(m.get_json()).formula, mass: JSON.parse(m.get_descriptors()).amw } : { formula: 'INVALID', mass: 0 }; } finally { m?.delete(); }
+}
+const drawn = (label: string) => engine(label).formula;
+
+/** A formula's elements in Hill order without carbon: by the alphabet. */
+const hill = (f: string) => [...f.matchAll(/[A-Z][a-z]?\d*/g)].map((x) => x[0]).sort().join('');
+
+const OXIDES = ['Mn2O7', 'Re2O7', 'Tc2O7', 'Ta2O5', 'Nb2O5', 'Au2O3', 'Bi2O3', 'Fe3O4', 'Co3O4', 'Mn3O4', 'Pb3O4', 'Mn2O3', 'Rh2O3',
+  'In2O3', 'Ga2O3', 'Tl2O3', 'La2O3', 'Y2O3', 'Sc2O3', 'V2O3', 'Ti2O3', 'V2O4', 'U3O8', 'ReO3', 'UO3', 'Sb2O3', 'Sb2O5', 'Sb2O4', 'Pb2O3', 'As2O3', 'As2O5', 'B2O3',
+  'Fe2O3', 'Al2O3', 'Cr2O3', 'V2O5', 'CrO3', 'OsO4', 'Fe2S3', 'Al2S3', 'Bi2S3', 'Sb2S3'];
+
+describe('a neutral metal oxide typed alone has no hydrogens', () => {
+  it.each(OXIDES)('%s', (label) => {
+    expect(drawn(label)).toBe(hill(label));
+    const g = labelGraph(label, 0);
+    expect(g && groupFormula(g, 0)).toBe(hill(label));
+    expect(speciesFormula(readSpecies(label)!)).toBe(hill(label));
+  });
+
+  it('with the molar mass in the CRC Handbook', () => {
+    const mass = { Mn2O7: 221.872, Ta2O5: 441.893, Bi2O3: 465.959, Fe3O4: 231.533, Co3O4: 240.798, Nb2O5: 265.81 };
+    for (const [f, m] of Object.entries(mass)) expect(Math.abs(engine(f).mass - m), f).toBeLessThan(0.02);
+  });
+
+  it('is one molecule, the metals of dimanganese heptoxide and magnetite in their known states', () => {
+    // (Mn(VII) on both; Fe(II) once and Fe(III) twice)
+    const states = (label: string) => {
+      const g = labelGraph(label, 0)!;
+      return g.atoms.flatMap((a, i) => (a.z === 8 ? [] : [g.bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0)])).sort();
+    };
+    expect(states('Mn2O7')).toEqual([7, 7]);
+    expect(states('Fe3O4')).toEqual([2, 3, 3]);
+    expect(states('V2O4')).toEqual([4, 4]);
+    expect(states('U3O8')).toEqual([5, 5, 6]);
+  });
+});
+
+describe('dioxyhalides', () => {
+  it.each(['CrO2Cl2', 'MoO2Cl2', 'WO2Cl2', 'UO2Cl2', 'CrO2F2'])('%s is one molecule with its halogens on the metal', (label) => {
+    const g = readSpecies(label)!.graph;
+    expect(drawn(label)).toBe(hill(label));
+    expect(g.bonds.map((b) => [b.a, b.order])).toEqual([[0, 2], [0, 2], [0, 1], [0, 1]]);
+  });
+});
+
+describe('peroxides', () => {
+  it.each(['MgO2', 'CaO2', 'BaO2'])('%s is the metal ion and a peroxide', (label) => {
+    expect(drawn(label)).toBe(hill(label));
+    expect(readSpecies(label)!.graph.atoms.map((a) => a.charge)).toEqual([2, -1, -1]);
+  });
+});
+
+describe('what is not a neutral oxide', () => {
+  it('an oxide of more metals than are drawn is left unread, not given hydrogens', () => {
+    for (const l of ['V6O13', 'Ti4O7', 'Mo8O23']) { expect(labelGraph(l, 0), l).toBeNull(); expect(readSpecies(l), l).toBeNull(); }
+  });
+  it('an ion with its charge missing still asks for it', () => {
+    expect(readSpecies('MnO4')?.expected).toBe(-1);
+    expect(labelGraph('MnO4', 0)!.atoms).toHaveLength(5);
+  });
+  it('acetic anhydride and dipropyl ether are not oxides of actinium and praseodymium', () => {
+    expect(speciesFormula(readSpecies('Ac2O')!)).toBe('C4H6O3');
+    expect(speciesFormula(readSpecies('Pr2O')!)).toBe('C6H14O');
+  });
+});
