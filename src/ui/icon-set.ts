@@ -336,6 +336,7 @@ export const ICON_SET: Record<string, IconDef> = {
   'space-after': { hue: 'gray', d: '<path d="M8.75 2.75h12.5M8.75 6.75h12.5M8.75 10.75h8"/><path class="a" d="M4.75 12.75v8.5M2.5 15l2.25-2.25L7 15M2.5 19l2.25 2.25L7 19"/><path class="a" d="M8.75 17.5h12.5" stroke-dasharray="2 2"/>' },
   'text-direction': { hue: 'blue', d: '<path d="M3.75 20.25V8.25M3.75 8.25l-1.5 2M3.75 8.25l1.5 2" class="a"/><path d="M9.5 19.5l4.5-13.5h1l4.5 13.5M11 15h7"/>' },
   'text-box-columns': { hue: 'blue', d: '<rect class="p" x="2.75" y="3.75" width="18.5" height="16.5" rx="2"/><path class="a" d="M6 7.75h4.5M6 11h4.5M6 14.25h4.5M13.5 7.75h4.5M13.5 11h4.5M13.5 14.25h3"/>' },
+  'align-text': { hue: 'blue', d: '<path class="p" d="M4 3.75h16M4 20.25h16"/><path d="M8 10.5h8M8 13.5h8"/><path class="a" d="M12 5.5v2.75M10.75 7.25l1.25 1.25 1.25-1.25M12 18.5v-2.75M10.75 16.75L12 15.5l1.25 1.25"/>' },
   autofit: { hue: 'blue', d: '<rect class="p" x="2.75" y="3.75" width="18.5" height="16.5" rx="2" stroke-dasharray="3 2"/><path d="M7 9.5h10M7 13h7"/><path class="a" d="M17.5 16.5l2.5 2.5M20 16.25v2.75h-2.75"/>' },
   'text-orientation': { hue: 'blue', d: '<path d="M3.5 14.5l4.25-10h1l4.25 10M5.25 10.75h5.5" transform="rotate(-40 8.25 9.5)"/><path class="a" d="M8.75 20.75l11.5-11.5M20.25 9.25h-4.25M20.25 9.25v4.25"/>' },
   // ---------------------------------------------------------------- group pictures for the dropdowns that hold several commands
