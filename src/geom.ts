@@ -169,3 +169,40 @@ export function inPolygon(p: Vec, poly: Vec[]): boolean {
   }
   return inside;
 }
+
+/** The outline of a piece of label or a sign: a convex polygon, as x, y, x, y… */
+export type Ink = readonly number[];
+
+/** A box as such an outline. */
+export const boxInk = (r: Rect): Ink => [r.x1, r.y1, r.x2, r.y1, r.x2, r.y2, r.x1, r.y2];
+
+/**
+ * How far along s→e (0 to 1) a bond from s starts so that it clears the ink by `margin`: none of the ink
+ * is within `margin` past its end, in a band `half` wide on either side of it (as wide as the margin,
+ * unless said otherwise). 0 when there is no ink in its way.
+ */
+export function inkCut(s: Vec, e: Vec, inks: readonly Ink[], margin: number, half = margin): number {
+  half = Math.max(half, 0);
+  const l = Math.hypot(e.x - s.x, e.y - s.y);
+  if (!inks.length || !(l > 1e-9)) return 0;
+  const ux = (e.x - s.x) / l, uy = (e.y - s.y) / l;
+  let cut = 0;
+  for (const ink of inks) {
+    let lo = Infinity, hi = -Infinity;
+    const take = (a: number) => { if (a < lo) lo = a; if (a > hi) hi = a; };
+    const n = ink.length;
+    let px = ink[n - 2] - s.x, py = ink[n - 1] - s.y;
+    let pa = px * ux + py * uy, pc = py * ux - px * uy;
+    for (let i = 0; i < n; i += 2) {
+      px = ink[i] - s.x; py = ink[i + 1] - s.y;
+      const a = px * ux + py * uy, c = py * ux - px * uy;
+      if (Math.abs(c) <= half) take(a);
+      // where this side crosses the edges of the band
+      if ((pc < half) !== (c < half)) take(pa + ((a - pa) * (half - pc)) / (c - pc));
+      if ((pc < -half) !== (c < -half)) take(pa + ((a - pa) * (-half - pc)) / (c - pc));
+      pa = a; pc = c;
+    }
+    if (hi > 0 && lo < l) cut = Math.max(cut, hi + margin);
+  }
+  return Math.min(1, cut / l);
+}

@@ -5,13 +5,12 @@
 // whichever way it points; measured to a box around the letter it would lose more at 45°, where the box's
 // corner sticks out past the round O, and its visible length would swing as the structure is rotated.
 
-import type { Vec } from '../geom';
+import { inkCut, type Ink, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { INK_TABLE } from '../text/font-ink';
 import { CAP, type GlyphRun, type LabelLayout } from './labels';
 
-/** The outline of a piece of label: a convex polygon of `SIDES` corners, as x, y, x, y… */
-export type Ink = readonly number[];
+export { inkCut, type Ink };
 
 const SIDES = 16;
 const COS = Array.from({ length: SIDES }, (_, i) => Math.cos((2 * Math.PI * i) / SIDES));
@@ -125,37 +124,6 @@ export const placeInk = (ink: Ink, at: Vec, k = 1): Ink => ink.map((v, i) => (i 
 
 /** Between two outlines, `t` of the way from a to b. */
 export const lerpInk = (a: Ink, b: Ink, t: number): Ink => a.map((v, i) => v + (b[i] - v) * t);
-
-/**
- * How far along s→e (0 to 1) a bond from s starts so that it clears the ink by `margin`: none of the ink
- * is within `margin` past its end, in a band `half` wide on either side of it (as wide as the margin,
- * unless said otherwise). 0 when there is no ink in its way.
- */
-export function inkCut(s: Vec, e: Vec, inks: readonly Ink[], margin: number, half = margin): number {
-  half = Math.max(half, 0);
-  const l = Math.hypot(e.x - s.x, e.y - s.y);
-  if (!inks.length || !(l > 1e-9)) return 0;
-  const ux = (e.x - s.x) / l, uy = (e.y - s.y) / l;
-  let cut = 0;
-  for (const ink of inks) {
-    let lo = Infinity, hi = -Infinity;
-    const take = (a: number) => { if (a < lo) lo = a; if (a > hi) hi = a; };
-    const n = ink.length;
-    let px = ink[n - 2] - s.x, py = ink[n - 1] - s.y;
-    let pa = px * ux + py * uy, pc = py * ux - px * uy;
-    for (let i = 0; i < n; i += 2) {
-      px = ink[i] - s.x; py = ink[i + 1] - s.y;
-      const a = px * ux + py * uy, c = py * ux - px * uy;
-      if (Math.abs(c) <= half) take(a);
-      // where this side crosses the edges of the band
-      if ((pc < half) !== (c < half)) take(pa + ((a - pa) * (half - pc)) / (c - pc));
-      if ((pc < -half) !== (c < -half)) take(pa + ((a - pa) * (-half - pc)) / (c - pc));
-      pa = a; pc = c;
-    }
-    if (hi > 0 && lo < l) cut = Math.max(cut, hi + margin);
-  }
-  return Math.min(1, cut / l);
-}
 
 /** The outlines of a drawn label's letters, its charge too, where they are on the page (a mark with no letters, as the renderer drew it). */
 export const labelLetters = (drawn: { layout: LabelLayout | null; allInk: Ink[] }, a: Vec): Ink[] =>
