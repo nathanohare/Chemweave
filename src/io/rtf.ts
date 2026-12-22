@@ -35,7 +35,7 @@ import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber,
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
-import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -1825,15 +1825,15 @@ class RtfReader {
 
   /**
    * A header or footer as plain text (left, centre and right, and where its page number is), as
-   * docx-read reads Word's: one line of unformatted text in Normal's font, at Normal's size or
-   * 10 pt (as saved here), its parts at the paragraph's alignment and after each tab, at most one
+   * docx-read reads Word's: one line of unformatted text in Normal's font, all at Normal's size or
+   * all at 10 pt (as saved here), and the same size as those read before it (`size1`), its parts at the paragraph's alignment and after each tab, at most one
    * page number, at the end of its part after its prefix ("S" for S1), and no blank paragraph
    * above it (or below it, in a footer). Null when it is more, and is kept as its paragraphs.
    */
-  private plainHf(b: HfBody, footer: boolean): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
-    // how the three places' text is shown, as docx-read has Word's: in Normal's font, at 10 pt at most (as saved here) or at Normal's size
+  private plainHf(b: HfBody, footer: boolean, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+    // how the three places' text is shown, as docx-read has Word's: in Normal's font, at 10 pt at most (as saved here) or all at Normal's size
     const normalFont = this.fonts.get(this.normalFont ?? this.defaultFont) || 'Times New Roman', normalSize = this.normalSize ?? 12;
-    const zoneSize = Math.min(10, normalSize);
+    const mine = new OneSize();
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
     // (as docx-read: one line of text; a blank paragraph above it moves it down, and in a footer one below lifts it up, so those stay as they are)
@@ -1863,8 +1863,10 @@ class RtfReader {
           continue;
         }
         // (text in another font or size than the three places show)
-        const size = r.size ?? 12;
-        if (r.text.trim() && ((r.font ?? normalFont) !== normalFont || (Math.abs(size - zoneSize) > 0.25 && Math.abs(size - normalSize) > 0.25))) return null;
+        if (r.text.trim()) {
+          const full = sizeKind(r.size ?? 12, normalSize);
+          if ((r.font ?? normalFont) !== normalFont || full === null || !mine.takes(full)) return null;
+        }
         for (const ch of r.text) {
           if (ch === '\t') { zone++; if (zone > 2) return null; continue; }
           // (text after the page number in its part)
@@ -1875,7 +1877,7 @@ class RtfReader {
       if (own.some((x) => x.trim())) { lines++; texted = true; blankBelow = 0; } else if (!field) { if (texted) blankBelow++; else blankAbove++; } else { texted = true; blankBelow = 0; }
       own.forEach((x, i) => { if (x.trim()) texts[i] = x; });
     }
-    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer)) return null;
+    if (lines > 1 || (texted && blankAbove > 0) || (texted && blankBelow > 0 && footer) || !size1.takes(mine.full)) return null;
     return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
   }
 
@@ -1898,6 +1900,7 @@ class RtfReader {
     let firstUsed = false, evenUsed = false, numberedFirst = false;
     /** First page headers and footers the same as the other pages' but for the number, and the kinds with something else in it. */
     const unnumbered: ['firstHeader' | 'firstFooter', HfBody][] = [], ownFirst = new Set<'header' | 'footer'>();
+    const size1 = new OneSize();
     const places = ['left', 'center', 'right'] as const;
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
@@ -1905,7 +1908,7 @@ class RtfReader {
       const b = got.get(kind) ?? (this.facing ? undefined : got.get(`even${Kind}`));
       let page: { zone: number; prefix: string } | null = null;
       if (b) {
-        const p = this.plainHf(b, kind === 'footer');
+        const p = this.plainHf(b, kind === 'footer', size1);
         // (one page number shows in a plain header or footer: a second one keeps its paragraphs)
         if (p && !(p.page && hf.numbers !== 'none')) {
           hf[kind] = p.zones;
@@ -1918,9 +1921,10 @@ class RtfReader {
       if (sec.titlePg && b && !bodyEmpty(b)) firstUsed = true;
       // (kept without Different First Page too, as docx-read does: a section linked to this one may show it)
       if (fb) {
-        const p = this.plainHf(fb, kind === 'footer');
         const b0 = bodies[kind];
-        if (sec.titlePg && b0 && onlyWithoutNumber(fb, b0, this.b.objects)) unnumbered.push([`first${Kind}`, fb]);
+        const alike = !!sec.titlePg && !!b0 && onlyWithoutNumber(fb, b0, this.b.objects);
+        const p = alike ? null : this.plainHf(fb, kind === 'footer', size1);
+        if (alike) unnumbered.push([`first${Kind}`, fb]);
         else if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
@@ -1930,7 +1934,7 @@ class RtfReader {
       const eb = this.facing ? got.get(`even${Kind}`) : undefined;
       if (eb) {
         evenUsed = true;
-        const p = this.plainHf(eb, kind === 'footer');
+        const p = this.plainHf(eb, kind === 'footer', size1);
         // (plain, with the page number, if any, on the other side from odd pages')
         const mirrored = !!p && ((!p.page && !page) || (!!p.page && !!page && p.page.zone === 2 - page.zone && p.page.prefix === page.prefix));
         if (p && mirrored) even[kind] = p.zones;
@@ -1945,6 +1949,7 @@ class RtfReader {
     if (sec.titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; for (const [key, b] of unnumbered) bodies[key] = b; }
     else if (!sec.titlePg && ownFirst.size) hf.first = first;
     if (evenUsed) { hf.oddEven = true; hf.even = even; }
+    if (size1.full) hf.fullSize = true;
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return hf;
   }
@@ -2581,7 +2586,7 @@ class RtfWriter {
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels)) this.tocTargets.add(e.para);
+      if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.fields)) this.tocTargets.add(e.para);
       if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.fields)) this.tocTargets.add(e.para);
     }
     // (a link to a heading by its paragraph, as the link window picks one: to the same bookmark)
@@ -2916,7 +2921,7 @@ class RtfWriter {
     // (no page numbers here, so the field is marked to be worked out again, \\flddirty, as docx-write's w:dirty)
     const fieldAt = (instr: string, result: string) => this.field(instr, result, true) + last;
     if (o.kind === 'toc' || o.kind === 'tof') {
-      const entries = o.kind === 'toc' ? tocEntries(t, o.levels) : tofEntries(t, o.name, this.fields);
+      const entries = o.kind === 'toc' ? tocEntries(t, o.levels, this.fields) : tofEntries(t, o.name, this.fields);
       const links = o.kind === 'tof' || !o.noLinks;
       const instr = o.kind === 'toc' ? ` TOC \\o "1-${o.levels}"${links ? ' \\h' : ''} \\z \\u ` : o.name ? ` TOC \\h \\z \\c "${captionSwitch(o.name)}" ` : ' TOC \\h \\z \\t "Caption,1" ';
       return fieldAt(instr, lines(entries.map((e) => {
@@ -3358,7 +3363,7 @@ class RtfWriter {
       for (const kind of ['header', 'footer'] as const) {
         // (a formatted one without its page number fields, as such a first page shows it here)
         const own = hf.bodies?.[kind];
-        const b = own ? withoutPageFields(own, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
+        const b = own ? withoutPageFields(own, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t, hf), textW, newField);
         const whole = this.t;
         if (own) this.t = boxesWithoutPageFields(whole, own);
         try { await put(`${kind}f`, bodyEmpty(b) ? null : b, true); } finally { this.t = whole; }

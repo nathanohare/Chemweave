@@ -2197,7 +2197,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
   // (a structure or equation in text copied from a document isn't pasted with it: said, never dropped silently)
   const left = plain ? '' : leftOutNote(html);
   if (!runs.length) { flash(left || 'There is nothing to paste.', left ? 8000 : undefined); return; }
-  const paras = rich && rich.paras.length > 1 ? rich.paras : undefined;
+  const paras = rich && (rich.paras.length > 1 || rich.paras[0]?.list) ? rich.paras : undefined;
   finishTyping();
   renderer.useStyle(doc);
   const c = pastePoint(), under = !!editor.mouseOnPage;
@@ -9028,6 +9028,7 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
       if (pic?.incomplete) flash(`A picture on the first page of ${name} could not be read and is missing from what the object shows. The PDF itself is kept whole.`, 8000);
       return pic;
     },
+    measure: measureText,
   });
 }
 
@@ -12501,7 +12502,7 @@ function loadSiMode(): Promise<SiMode> {
       siFacts: (mols) => siFactsOf(mols),
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
-      openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: () => notedDocx(t.document!.t, t.name) })),
+      openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => { t.document!.printLayout(); return notedDocx(t.document!.t, t.name); } })),
       saveSnapshotDocx: async (p) => { if (siWebStates.has(p)) flash(SI_WEB_NO_SNAPSHOT, 8000); else await (await siSnapshotKeeper()).saveNow(p); },
       openCompiled: async (doc, name, pdf, watch) => {
         ws.showDocument({ ...doc, drawingStyle: { ...siStyleNow() } }, name.replace(/[\\/:*?"<>|]/g, '-'));
@@ -14138,13 +14139,13 @@ function pickedFigureDoc(): Doc | null {
 
 /**
  * The picture picked in the document, as SVG to give away (a picture that isn't SVG goes inside
- * one; one cut to a shape or with its background removed as shown, documentPictureSvgToShare).
+ * one; one cropped, turned, cut to a shape or with its background removed as shown, documentPictureSvgToShare).
  */
 function pickedPictureSvg(): Promise<{ svg: string; missed: number } | null> {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  if (o?.kind !== 'picture' || o.crop || o.rot) return Promise.resolve(null);
+  if (o?.kind !== 'picture') return Promise.resolve(null);
   return documentPictureSvgToShare(o);
 }
 
