@@ -5,13 +5,14 @@
 // sheets, where each sheet was scrolled to and what was selected, sort and calculation settings),
 // kept from the file read to write back. All follow ECMA-376 part 1 and Microsoft's published [MS-XLSX] extensions.
 
-import { xml, xmlAttr, hex6, kids, kid } from './ooxml';
+import { xml, xmlAttr, hex6, kids, kid, bareFormula } from './ooxml';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import type { SheetViewOpts, CustomView, CustomSheetView } from '../sheet/views';
 import { SparklineGroup, SparkKind, SparkAxisLimit, SPARK_DEFAULTS, newSparkId } from '../sheet/sparklines';
 import { WorkbookTheme, SCHEME_ELEMENTS, readThemeParts, DEFAULT_THEME, sameTheme } from '../sheet/themes';
 import { cellName, quoteSheet, parseRange } from '../sheet/refs';
 import type { RichValues } from './xlsx-rich';
+import { systemColorHex } from './dml-color';
 
 const DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 export const X14_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
@@ -132,7 +133,7 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
       return undefined;
     };
     const items = Array.from(el.getElementsByTagNameNS(X14_NS, 'sparkline')).flatMap((sp) => {
-      const f = sp.getElementsByTagNameNS(XM_NS, 'f')[0]?.textContent?.trim() ?? '';
+      const f = bareFormula(sp.getElementsByTagNameNS(XM_NS, 'f')[0]?.textContent).trim();
       const ref = sp.getElementsByTagNameNS(XM_NS, 'sqref')[0]?.textContent?.trim() ?? '';
       const m = /^([A-Z]+)(\d+)$/.exec(ref.replace(/\$/g, ''));
       if (!f || !m) return [];
@@ -259,7 +260,7 @@ export function themeXml(t: WorkbookTheme): string {
  * without one the window's white and black for the rest (as PowerPoint's reader has them), not its name.
  */
 export function themeSlotHex(c: Element): string | undefined {
-  if (c.localName === 'sysClr') return c.getAttribute('lastClr') ?? (c.getAttribute('val') === 'window' ? 'FFFFFF' : '000000');
+  if (c.localName === 'sysClr') return systemColorHex(c);
   return c.getAttribute('val') ?? undefined;
 }
 

@@ -4,8 +4,8 @@
 // _xlnm.Print_Titles, 18.2.5), and pictures, shapes and text boxes in the sheet's drawing part
 // (SpreadsheetML drawing, 20.5).
 
-import { xml, xmlAttr, hex6, kids, kid, rAttr } from './ooxml';
-import { applyColorMods, dmlFraction } from './dml-color';
+import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula } from './ooxml';
+import { applyColorMods, dmlFraction, systemColorHex } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
@@ -181,7 +181,7 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
     const name = d.getAttribute('name');
     if (name !== '_xlnm.Print_Area' && name !== '_xlnm.Print_Titles') continue;
     const local = d.getAttribute('localSheetId');
-    const refs = refList(d.textContent ?? '');
+    const refs = refList(bareFormula(d.textContent).trimStart());
     if (local !== null ? Number(local) !== sheetIndex : !refs.some((r) => r.sheet === sheetName)) continue;
     const blocks = refs.filter((r) => local !== null || r.sheet === sheetName).map((r) => readBlock(r.ref)).filter((R): R is Range => !!R);
     if (name === '_xlnm.Print_Area') {
@@ -357,7 +357,7 @@ export function drawingColour(el: Element | null, theme: string[]): string | und
   const v = el.getAttribute('val');
   if (el.localName === 'srgbClr') hex = v ?? undefined;
   else if (el.localName === 'schemeClr') hex = v && SCHEME[v] !== undefined ? theme[SCHEME[v]] : undefined;
-  else if (el.localName === 'sysClr') hex = el.getAttribute('lastClr') ?? (v === 'window' ? 'FFFFFF' : '000000');
+  else if (el.localName === 'sysClr') hex = systemColorHex(el);
   // (every preset ECMA-376 names: ST_PresetColorVal, Part 1, 20.1.10.48)
   else if (el.localName === 'prstClr') hex = presetColorHex(v ?? '') ?? undefined;
   if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return undefined;
