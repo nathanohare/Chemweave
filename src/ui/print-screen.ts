@@ -137,7 +137,7 @@ export class PrintScreen {
   /** The pages are being made for the printer. */
   private busy = false;
   /** The page shown, with its pictures made, so zooming and resizing don't make them again. */
-  private shown: { sheets: object; at: number; html: string } | null = null;
+  private shown: { sheets: object; at: number; pick: string; html: string } | null = null;
   private side: HTMLElement;
   private view: HTMLElement;
   private stage: HTMLElement;
@@ -582,11 +582,13 @@ export class PrintScreen {
     const g = this.gen;
     const at = this.at;
     const html = s.pages[at];
-    const turned = this.shown?.at !== at;
+    // (which pages are picked: Odd Pages puts another page in the same place)
+    const pick = JSON.stringify([this.o.which, this.o.range, this.o.parity, this.o.perSheet, this.o.slideLayout]);
+    const turned = this.shown?.at !== at || this.shown.pick !== pick;
     if (this.shown?.sheets !== s || this.shown.at !== at) {
       const [made] = await picturesForPrint([html], s.w, s.h, this.o.pictureDpi, this.o.color);
       if (g !== this.gen || at !== this.at || s !== this.sheets || !this.el.open) return;
-      this.shown = { sheets: s, at, html: made };
+      this.shown = { sheets: s, at, pick, html: made };
     }
     const shown = this.shown.html;
     // the page at the zoom asked for (1 pt = 4/3 CSS px)
