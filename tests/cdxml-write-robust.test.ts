@@ -464,7 +464,7 @@ describe('our tags carry what was written beside them (CDXML audit E1–E5)', ()
     doc.edit('Add', () => { doc.addShape({ kind: 'geo', geo: 'star5', x1: 0, y1: 0, x2: 40, y2: 40, filled: true, color: '#1f5fbf' } as never); });
     const g = all(parse(writeCdxml(doc)), 'group')[0];
     const curve = all(g, 'curve')[0];
-    expect(tagOf(g, GEO_TAG).seen).toEqual({ curve: curve.getAttribute('CurvePoints') });
+    expect(tagOf(g, GEO_TAG).seen).toEqual({ curve: curve.getAttribute('CurvePoints'), curves: 2, fill: [0, '#1f5fbf'], line: [1, '#1f5fbf', 1, null] });
   });
 
   it('a curved arrow\'s tag holds the CurveType written (E2)', () => {

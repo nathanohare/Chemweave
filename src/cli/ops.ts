@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom, type Contents, type Shape } from '../model';
+import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
@@ -324,7 +324,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
   if (officeKindOf(ext)) {
     // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
     const warnings: string[] = [];
-    const all = await readOffice(file, bytes, stem, warnings);
+    const all = await readOffice(file, bytes, stem, warnings, inPage);
     // (what the Office reader noted, such as macros or hidden text, as opening the file in the app says: notes,
     // not unread drawings, since most are about the file's own text; at most 10, with how many more)
     const seen = [...new Set(warnings)].map((w) => `${file}: ${w.replace(/\.$/, '')}`);
@@ -687,6 +687,23 @@ export interface WriteOptions {
 /** The formats that hold structures (and some arrows and text) only. */
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
+/**
+ * What a drawing read from a Word file loses of how Word shows it, as a note: the drawing is written as it
+ * was drawn. (Only a Word file can hold how Word shows a whole figure.)
+ */
+export function figureTransformNote(d: Drawing, format: OutFormat): string[] {
+  if (format === 'docx') return [];
+  const { scale = 1, rot: turn = 0, flipH, flipV } = d.figureTransform ?? {};
+  const rot = (((Math.round(turn * 10) / 10) % 360) + 360) % 360;
+  const how = [
+    ...(Math.abs(scale - 1) > 0.005 ? [`scaled to ${Math.round(scale * 100)}%`] : []), ...(rot ? [`rotated by ${Math.round(rot * 10) / 10}°`] : []),
+    ...(flipH ? ['flipped horizontally'] : []), ...(flipV ? ['flipped vertically'] : []),
+  ];
+  // (flipped once, a drawing shows its mirror image: its wedges stand for the other enantiomer in Word)
+  const mirrored = !!flipH !== !!flipV && [...d.doc.bonds.values()].some((b) => isWedge(b.display));
+  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here as it was drawn, without that${mirrored ? ', so its stereocenters are those drawn and not the mirror image Word shows' : ''}`] : [];
+}
+
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
@@ -695,7 +712,8 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   const w = await writeDrawingAs(out, format, png, o);
   // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
   // one the writer couldn't draw out is in its own notes)
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
+  const turned = figureTransformNote(d, format);
+  const notes = [...w.notes, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
@@ -793,7 +811,7 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
     // (nothing to write is said, not written as an empty file)
     if (w.data === '') throw new Error([...w.notes, ...note].join('; ') || 'no structure to write.');
-    return { ...w, notes: [...w.notes, ...note] };
+    return { ...w, notes: [...w.notes, ...drawings.flatMap((d) => figureTransformNote(d, format).map((x) => (drawings.length > 1 ? `${d.name}: ${x}` : x))), ...note] };
   }
   if (drawings.length !== 1) throw new Error(`a ${format} file holds one drawing, not ${drawings.length}`);
   return writeDrawing(drawings[0], format, png, o);

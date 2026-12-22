@@ -148,9 +148,10 @@ const fromCdxml = (text: string, s: DocStyle, warnings: string[]) => {
 
 /**
  * The drawings in a PowerPoint file (one per slide, null for a slide that holds nothing) or a Word file (one per
- * drawing, picture of a drawing, or ChemDraw object in it), read as the app opens them.
+ * drawing, picture of a drawing, or ChemDraw object in it), read as the app opens them. Charts are drawn only in those
+ * `wanted` (by place, from 0): drawing one takes a while, and most calls want one slide.
  */
-export async function readOffice(file: string, bytes: Uint8Array, stem: string, warnings: string[] = []): Promise<(Drawing | null)[]> {
+export async function readOffice(file: string, bytes: Uint8Array, stem: string, warnings: string[] = [], wanted: (k: number) => boolean = () => true): Promise<(Drawing | null)[]> {
   installDom();
   const { chartPng } = await import('./figures');
   // (with no canvas here, the readers give a chart a blank picture: it is drawn again as chart figures are)
@@ -171,7 +172,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
       if (!c.atoms.length && !c.captions.length && !c.arrows.length && !c.shapes.length) return null;
       return { name: r.slides.length > 1 ? `${stem} slide ${i + 1}` : stem, doc: structureDoc(c, { ...r.master.drawing ?? style() }) };
     });
-    for (const d of slides) for (const s of d?.doc.shapes.values() ?? []) if (s.chart) await chartPicture(s, s.x2 - s.x1, s.y2 - s.y1);
+    for (const [i, d] of slides.entries()) if (wanted(i)) for (const s of d?.doc.shapes.values() ?? []) if (s.chart) await chartPicture(s, s.x2 - s.x1, s.y2 - s.y1);
     return slides;
   }
   const { readDocx } = await import('../io/docx-read');
@@ -195,7 +196,7 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
       });
     } else if (o.kind === 'picture') {
       // a picture alone (not a drawing): kept as one picture, so a comparison can say a figure became a picture
-      if (o.chart) await chartPicture(o, o.w, o.h);
+      if (o.chart && wanted(k)) await chartPicture(o, o.w, o.h);
       const d = new Doc();
       d.style = { ...(t.drawingStyle ?? style()) };
       d.bulk(() => {
