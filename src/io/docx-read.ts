@@ -3680,8 +3680,9 @@ class DocxReader {
         // (no text, or Word's own error, says nothing of what it was to show)
         if (!was || was === label || /^Error!/.test(was)) return true;
         // (another number of the same kind: Word had not brought it up to date)
-        const tail = /^\d+$/.test(num) ? /\d+$/ : /^(?:[ivxlcdm]+|[a-z])$/i.test(num) ? /(?:[ivxlcdm]+|[a-z])$/i : null;
-        const end = tail?.exec(was.slice(-20))?.[0];
+        const digits = /^\d+$/.test(num), near = was.slice(-20);
+        const run = digits || /^(?:[ivxlcdm]+|[a-z])$/i.test(num) ? near.slice(trimEndWhere(near, (c) => (digits ? /\d/ : /[ivxlcdm]/i).test(c)).length) : '';
+        const end = run || (!digits && /^(?:[ivxlcdm]+|[a-z])$/i.test(num) && /[a-z]/i.test(near.slice(-1)) ? near.slice(-1) : '');
         if (!end || !label.endsWith(num)) return false;
         const lead = label.slice(0, -num.length), wasLead = was.slice(0, -end.length);
         // (after another caption number in its paragraph: the label since that one)
