@@ -3615,7 +3615,9 @@ export class SheetView {
     const hx = rect.x + rect.w, hy = rect.y + rect.h;
     const m = this.sheet!.mergeAt(R.r2, R.c2);
     if (m) return false;
-    return Math.abs(x - hx) <= 5 && Math.abs(y - hy) <= 5 && R.r2 < MAX_ROWS - 1;
+    // (a cell on the last row has one, to fill it right, left or up, as in Excel; whole columns have none, as no fill
+    // of them fits: the sheet's every row)
+    return Math.abs(x - hx) <= 5 && Math.abs(y - hy) <= 5 && !(R.r1 === 0 && R.r2 >= MAX_ROWS - 1);
   }
 
   private onDown(e: PointerEvent): void {

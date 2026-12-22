@@ -98,9 +98,26 @@ export class NotesPageView {
       // (only what was typed in the box is written: a note Undo changed meanwhile is not written back)
       const box = { slide: s, seen: s.notes };
       this.boxes.set(ta, box);
+      // (each character's look, followed at every keystroke with the caret, which says which of two alike characters
+      // changed: deleting the first a of "aa" keeps the second's look; compared only when the box is left, the two
+      // texts can't tell them apart. `from` and `look` are the note and formatting the looks started from: ones Undo changed start again)
+      const run = { from: s.notes, look: s.notesLook, text: s.notes, looks: notesCharLooks(s.notes, s.notesLook) };
+      const current = () => run.from === s.notes && run.look === s.notesLook;
+      const restart = () => { run.from = run.text = s.notes; run.look = s.notesLook; run.looks = notesCharLooks(s.notes, s.notesLook); };
+      ta.addEventListener('input', () => {
+        if (!current()) restart();
+        if (ta.value === run.text) return;
+        const caret = ta.selectionStart === ta.selectionEnd ? ta.selectionEnd : undefined;
+        run.looks = spliceLooks(run.text, ta.value, run.looks, null, caret);
+        run.text = ta.value;
+      });
       const typed = () => {
         const k = d.slides.indexOf(s);
-        if (ta.value !== box.seen && ta.value !== s.notes && k >= 0) d.setNotes(ta.value, k, notesLookOf(ta.value, spliceLooks(s.notes, ta.value, notesCharLooks(s.notes, s.notesLook))));
+        if (ta.value !== box.seen && ta.value !== s.notes && k >= 0) {
+          const looks = current() && run.text === ta.value ? run.looks : spliceLooks(s.notes, ta.value, notesCharLooks(s.notes, s.notesLook));
+          d.setNotes(ta.value, k, notesLookOf(ta.value, looks));
+          restart();
+        }
         box.seen = ta.value;
       };
       ta.addEventListener('change', typed);
