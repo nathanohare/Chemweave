@@ -1182,7 +1182,8 @@ export function placeInLine(lay: TextLayout, li: number, x: number): Place {
   const pieces = textPieces(l);
   if (!pieces.length) return { offset: l.start, upstream: false };
   for (const g of pieces) {
-    for (let k = 0; k <= g.text.length; k++) consider(g.start + k, g.x + placeX(lay, g, k));
+    // (never between the two halves of one character, as an emoji or a math letter is kept)
+    for (let k = 0; k <= g.text.length; k++) if (!/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(g.text.slice(Math.max(0, k - 1), k + 1)) || !k) consider(g.start + k, g.x + placeX(lay, g, k));
   }
   return { offset: best, upstream: !l.last && best === l.end && best > l.start };
 }

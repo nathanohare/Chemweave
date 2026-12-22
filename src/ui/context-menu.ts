@@ -24,6 +24,21 @@ export type MenuItem =
   | { row: MenuRowButton[] }
   | null;
 
+/**
+ * The webview's own right-click menu (Back, Refresh, Save as, Inspect) is no use in the desktop app, and
+ * its Refresh reloads it: left out wherever the app gives no menu of its own, except in text boxes
+ * (cut, copy, paste and spelling there). Caught on the way in, before anything over the slide
+ * (a shape's own handler, say) can stop it reaching the window (laptop bench pp-effects-masters).
+ * So in the desktop app every other right-click arrives with defaultPrevented already set.
+ */
+export function leaveOutWebviewMenu(w: Window): void {
+  w.addEventListener('contextmenu', (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t?.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
+    e.preventDefault();
+  }, true);
+}
+
 export interface MenuHooks {
   run(cmd: string): void;
   /** The key that runs a command, to show beside it (else the program's own key for it). */

@@ -311,7 +311,7 @@ export function captionMoreIn(c: Caption, v: Record<string, unknown>, at: string
  * edited or replaced there never gets them on the wrong letters (maintainer, F8a item 8).
  */
 /** A text's print as kept in the tag: a short hash of it and its length. */
-function textPrint(t: string): string {
+export function textPrint(t: string): string {
   return `${hash(t)}:${t.length}`;
 }
 

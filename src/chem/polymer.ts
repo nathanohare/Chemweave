@@ -5,7 +5,7 @@
 
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
-import { perp, norm, sub, add, mul } from '../geom';
+import { perp, norm, sub, add, mul, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -112,16 +112,8 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   return best ? { other: best.other, spine: spineOf(best.other) } : null;
 }
 
-function inside(p: Vec, poly: Vec[]): boolean {
-  let c = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i], b = poly[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
-  }
-  return c;
-}
-
-function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
+/** Whether the line from a to b crosses the line from c to d. */
+export function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
   const cr = (o: Vec, p: Vec, q: Vec) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
   return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
 }
@@ -130,32 +122,38 @@ function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'bracket' || !s.repeat) continue;
-    const pr = partner(doc, s);
-    if (!pr) continue;
-    const a = spineOf(s), b = pr.spine;
-    // the four ends in order round the region (the spines run opposite ways when facing)
-    const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
-    const poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
-    const inner = [...doc.atoms.values()].filter((at) => inside(at, poly)).map((at) => at.id);
-    const inSet = new Set(inner);
-    const crossing: RepeatGroup['crossing'] = [];
-    const seen = new Set<number>();
-    for (const id of inner) {
-      for (const bid of doc.adj.get(id) ?? []) {
-        if (seen.has(bid)) continue;
-        seen.add(bid);
-        const bond = doc.bonds.get(bid) as Bond;
-        const outer = bond.a1 === id ? bond.a2 : bond.a1;
-        if (inSet.has(outer)) continue;
-        const p = doc.atoms.get(id)!, q = doc.atoms.get(outer)!;
-        const spine = crosses(p, q, a[0], a[1]) ? 0 : crosses(p, q, b[0], b[1]) ? 1 : 0;
-        crossing.push({ bond: bid, inner: id, spine });
-      }
-    }
-    out.push({ label: s, other: pr.other, text: s.repeat, count: repeatCount(s.repeat), poly, spines: [a, b], inner, crossing });
+    const g = repeatGroupOf(doc, s);
+    if (g) out.push(g);
   }
   return out;
+}
+
+/** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
+export function repeatGroupOf(doc: Doc, s: Shape): RepeatGroup | null {
+  if (s.kind !== 'bracket' || !s.repeat) return null;
+  const pr = partner(doc, s);
+  if (!pr) return null;
+  const a = spineOf(s), b = pr.spine;
+  // the four ends in order round the region (the spines run opposite ways when facing)
+  const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
+  const poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
+  const inner = [...doc.atoms.values()].filter((at) => inPolygon(at, poly)).map((at) => at.id);
+  const inSet = new Set(inner);
+  const crossing: RepeatGroup['crossing'] = [];
+  const seen = new Set<number>();
+  for (const id of inner) {
+    for (const bid of doc.adj.get(id) ?? []) {
+      if (seen.has(bid)) continue;
+      seen.add(bid);
+      const bond = doc.bonds.get(bid) as Bond;
+      const outer = bond.a1 === id ? bond.a2 : bond.a1;
+      if (inSet.has(outer)) continue;
+      const p = doc.atoms.get(id)!, q = doc.atoms.get(outer)!;
+      const spine = crosses(p, q, a[0], a[1]) ? 0 : crosses(p, q, b[0], b[1]) ? 1 : 0;
+      crossing.push({ bond: bid, inner: id, spine });
+    }
+  }
+  return { label: s, other: pr.other, text: s.repeat, count: repeatCount(s.repeat), poly, spines: [a, b], inner, crossing };
 }
 
 /** Where a bracket's label goes: by its lower end, outside the brackets. Returns the text's left baseline point. */
