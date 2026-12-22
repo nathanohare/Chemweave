@@ -5,7 +5,7 @@
 
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
-import { perp, norm, sub, add, mul, inPolygon } from '../geom';
+import { perp, norm, sub, add, mul, crosses, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -144,12 +144,6 @@ export function labelBrackets(doc: Doc, ids: Iterable<number>, text: string): nu
     doc.updateShape(on.id, { repeat: text || undefined, ...(text && look ? { repeatLook: look } : {}) });
     return on.id;
   });
-}
-
-/** Whether the line from a to b crosses the line from c to d. */
-export function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
-  const cr = (o: Vec, p: Vec, q: Vec) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
-  return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
 }
 
 /** Every labeled repeat group in the drawing. */
