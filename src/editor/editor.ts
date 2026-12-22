@@ -186,6 +186,7 @@ export const TOOLS: Record<string, Tool> = {
   'bond-single': { kind: 'bond', order: 1, display: 'solid' },
   'bond-double': { kind: 'bond', order: 2, display: 'solid' },
   'bond-double-dash': { kind: 'bond', order: 2, display: 'solid', line2: 'dash' },
+  'bond-triple-dash': { kind: 'bond', order: 3, display: 'solid', line2: 'dash' },
   'bond-double-bold': { kind: 'bond', order: 2, display: 'solid', line2: 'bold' },
   'bond-triple': { kind: 'bond', order: 3, display: 'solid' },
   'bond-quadruple': { kind: 'bond', order: 4, display: 'solid' },
@@ -2867,9 +2868,9 @@ export class Editor {
    * drawn over again is plain.
    */
   private secondLine(t: Extract<Tool, { kind: 'bond' }>, a: number, b: number): void {
-    if (t.order !== 2) return;
+    if (t.order !== 2 && t.order !== 3) return;
     const bond = this.doc.bondBetween(a, b);
-    if (bond && bond.order === 2 && bond.line2 !== t.line2) this.doc.updateBond(bond.id, { line2: t.line2 });
+    if (bond && bond.order === t.order && bond.line2 !== t.line2) this.doc.updateBond(bond.id, { line2: t.line2 });
   }
 
   private clickBond(id: number, t: Extract<Tool, { kind: 'bond' }>, p: Vec): void {
@@ -2890,7 +2891,9 @@ export class Editor {
         doc.updateBond(id, { dpos: next[b.dpos] });
       }
     } else if (t.order === 3) {
-      doc.updateBond(id, { order: 3, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
+      // (used on a bond with a dashed third line, that tool moves the line to the other side)
+      if (t.line2 && b.order === 3 && b.line2 === t.line2 && !b.fileOrder) doc.updateBond(id, { dpos: b.dpos === 'right' ? 'left' : 'right' });
+      else doc.updateBond(id, { order: 3, display: 'solid', line2: t.line2, ...(b.order !== 3 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
     } else if (t.order === 4) {
       // (a 4.5 to 6 shown as quadruple: the first click makes it a plain quadruple bond)
       doc.updateBond(id, { order: b.order === 4 && !b.fileOrder ? 1 : 4, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
@@ -3555,7 +3558,7 @@ export class Editor {
           // (drawn from one end to the other of a bond it would change, a Double or Triple Bond changes it as
           // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
           // would turn its second line to another side)
-          else if ((t.order === 2 || t.order === 3) && t.display === 'solid' && (ex.fileOrder || ex.order !== t.order || ex.display !== 'solid' || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
+          else if ((t.order === 2 || t.order === 3) && t.display === 'solid' && (ex.fileOrder || ex.order !== t.order || ex.display !== 'solid' || ex.line2 !== t.line2)) this.clickBond(ex.id, t, p);
         }
         this.secondLine(t, a.id, to.id);
         this.lastEdited = to.id;

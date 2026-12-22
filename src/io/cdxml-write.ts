@@ -2230,13 +2230,14 @@ class CdxmlWriter {
       let display = DISPLAY[b.display] ?? null;
       if (b.display === 'hydrogen' || b.display === 'ionic') { display = 'Dash'; look.display = b.display; }
       else if (b.display === 'wavyWedge') { display = 'Wavy'; look.display = b.display; }
-      const line2 = b.order === 2 && b.display !== 'dative' && !look.display ? b.line2 : undefined;
+      // (a triple bond's dashed third line only in our tag: ChemDraw has none, and draws a plain triple bond)
+      const line2 = (b.order === 2 || b.order === 3) && b.display !== 'dative' && !look.display ? b.line2 : undefined;
       if (line2) look.line2 = line2;
       // (a dative, hydrogen or ionic look takes the place of a partial bond's order)
       if (b.order === PARTIAL && (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic')) look.order = PARTIAL;
       this.set(e, 'Order', b.display === 'dative' ? 'dative' : b.display === 'hydrogen' || b.display === 'ionic' ? null : (b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : orderAttr(b.order)));
       this.set(e, 'Display', display);
-      this.set(e, 'Display2', dashed || line2 === 'dash' ? 'Dash' : null);
+      this.set(e, 'Display2', dashed || (b.order === 2 && line2 === 'dash') ? 'Dash' : null);
       for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG) e.removeChild(c);
       if (look.display || look.line2 || look.order) e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     }
@@ -2246,7 +2247,7 @@ class CdxmlWriter {
     const fileDisplay = e.getAttribute('Display');
     if (fileDisplay && /^(Wedge|WedgedHash|HollowWedge|WavyWedge)End$/.test(fileDisplay)) e.setAttribute('Display', fileDisplay.replace(/End$/, 'Begin'));
     // (ChemDraw's Right is on the left of B to E as drawn, y running down)
-    const dp = b.order === 2 || b.order === 1.5 ? { left: 'Right', right: 'Left', center: 'Center', auto: null }[b.dpos] : null;
+    const dp = b.order === 2 || b.order === 1.5 || (b.order === 3 && b.line2) ? { left: 'Right', right: 'Left', center: 'Center', auto: null }[b.dpos] : null;
     this.set(e, 'DoublePosition', dp);
     this.set(e, 'color', this.colorAttr(b.color));
     this.bondWidthAttrs(e, b);

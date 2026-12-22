@@ -240,6 +240,42 @@ describe('drawing the set', () => {
     expect(text).toBe(2);
     expect([...d.atoms.values()].every((a) => !a.charge)).toBe(true);
   });
+
+  /** For each dashed line of a hybrid, which way it lies from its bond: the angle on the page, in whole degrees. */
+  const dashes = (d: Doc) => [...d.bonds.values()].filter((b) => b.order === 1.5 || b.line2).map((b) => {
+    const p = d.atoms.get(b.a1)!, q = d.atoms.get(b.a2)!, sd = b.dpos === 'right' ? 1 : -1;
+    expect(['left', 'right']).toContain(b.dpos);
+    return { b, n: { x: -(q.y - p.y) * sd, y: (q.x - p.x) * sd }, mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } };
+  });
+  it('a carboxylate hybrid has both dashed lines in the angle between its C–O bonds', () => {
+    const { doc, ids } = acetate(), r = res(doc), d = hybridDrawing(r, r.list), [me, c] = ids.map((id) => d.atoms.get(id)!);
+    // (into that angle is away from the methyl)
+    const list = dashes(d);
+    expect(list).toHaveLength(2);
+    for (const x of list) expect(x.n.x * (c.x - me.x) + x.n.y * (c.y - me.y)).toBeGreaterThan(0);
+  });
+  it('a chain’s hybrid has its dashed line on one side all along', () => {
+    const { doc } = acrolein(), r = res(doc), list = dashes(hybridDrawing(r, r.list));
+    expect(list).toHaveLength(3);
+    // (the chain runs left to right, so one side is up or down for all three)
+    expect(new Set(list.map((x) => Math.sign(x.n.y))).size).toBe(1);
+  });
+  it('three partial bonds round an atom have one dashed line in each angle', () => {
+    const { doc, ids } = build([[0, 0], [-C30, 0.5, 7], [C30, 0.5, 7], [0, -1, 7, { charge: 1 }]], [[0, 1], [0, 2], [0, 3, 2]]);
+    const r = res(doc), d = hybridDrawing(r, r.list);
+    const turn = dashes(d).map(({ b }) => (b.a1 === ids[0]) === (b.dpos === 'right'));
+    expect(turn).toHaveLength(3);
+    expect(new Set(turn).size).toBe(1);
+  });
+  it('a bond between double and triple is a triple bond with a dashed third line, and CO₂ stays symmetrical', () => {
+    // methyl azide's hybrid: N–N between single and double, N–N(end) between double and triple
+    const az = build([[0, 0], [C30, 0.5, 7], [C30 + 1, 0.5, 7, { charge: 1 }], [C30 + 2, 0.5, 7, { charge: -1 }]], [[0, 1], [1, 2, 2], [2, 3, 2]]);
+    const r = res(az.doc), d = hybridDrawing(r, r.list), b = (i: number, j: number) => d.bondBetween(az.ids[i], az.ids[j])!;
+    expect([b(1, 2).order, b(2, 3).order, b(2, 3).line2]).toEqual([1.5, 3, 'dash']);
+    const co2 = build([[-1, 0, 8], [0, 0], [1, 0, 8]], [[0, 1, 2], [1, 2, 2]]), s = res(co2.doc), h = hybridDrawing(s, s.list);
+    expect([...h.bonds.values()].map((x) => [x.order, x.line2])).toEqual([[2, undefined], [2, undefined]]);
+    expect(h.captions.size).toBe(0);
+  });
 });
 
 describe('practice', () => {

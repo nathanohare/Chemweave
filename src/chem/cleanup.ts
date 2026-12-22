@@ -479,7 +479,7 @@ function optionLook(doc: Doc, o: CleanUpOption, cache: LookCache): { kind: strin
     const key = `${id}|${d}`;
     const known = cache.bonds.get(key);
     if (known !== undefined) { out.push({ kind: known, p: sub(mul(add(p, r), 0.5), c) }); continue; }
-    const line2 = b.order === 2 ? b.line2 ?? '' : '';
+    const line2 = b.line2 ?? '';
     const wide = d === 'bold' || d === 'hash' || isWedge(d) || line2 === 'bold' || line2 === 'hash' ||
       doc.atoms.get(b.a1)?.attach === 'Wavy' || doc.atoms.get(b.a2)?.attach === 'Wavy';
     const style = JSON.stringify([b.color ?? '', b.s ?? 1, line2, b.order === 1.5 ? [!!b.circle, !!b.plain] : 0,

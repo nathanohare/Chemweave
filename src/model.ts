@@ -493,6 +493,9 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
   };
 }
 
+/** Whether a bond of this order can have its second (or third) line drawn this way: a double bond any way, a triple bond dashed. */
+export const line2Fits = (order: number, line2: Bond['line2']): boolean => !line2 || order === 2 || (order === 3 && line2 === 'dash');
+
 export interface Bond {
   id: number;
   a1: number;
@@ -539,7 +542,8 @@ export interface Bond {
   crossing?: number[];
   /**
    * How a double bond's second line is drawn, where it isn't a plain line (ChemDraw's Display2):
-   * dashed (a partial double bond, as in an amide's resonance form), bold or hashed.
+   * dashed (a partial double bond, as in an amide's resonance form), bold or hashed. A triple bond's third
+   * line may be dashed too (a bond between double and triple, as in an azide's resonance hybrid).
    */
   line2?: 'dash' | 'bold' | 'hash';
   /** Which character of a1's label the bond meets, counted from 0 (ChemDraw's BeginAttach; unset is the default). */
@@ -2918,8 +2922,8 @@ export class Doc {
     const id = extra.id ?? this.newId();
     this.touch('b', id);
     const b: Bond = { id, a1, a2, order, display, dpos: 'auto', ...extra };
-    // (a second line is a double bond's: one given for another order is not kept, as updateBond has it)
-    if (b.order !== 2) delete b.line2;
+    // (a second line's style given for an order that has none is not kept, as updateBond has it)
+    if (!line2Fits(b.order, b.line2)) delete b.line2;
     this.rawSet('b', id, b);
     return b;
   }
@@ -2941,8 +2945,8 @@ export class Doc {
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
-    // (a dashed, bold or hashed second line is a double bond's: a bond given another order loses it, so it doesn't come back when the bond is made double again)
-    if (('order' in patch || 'line2' in patch) && next.order !== 2 && next.line2) delete next.line2;
+    // (a dashed, bold or hashed second line is a double bond's, and a dashed third line a triple bond's: a bond given another order loses it, so it doesn't come back when the bond is changed back)
+    if (next.line2 && (!line2Fits(next.order, next.line2) || (next.order !== b.order && !('line2' in patch)))) delete next.line2;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);

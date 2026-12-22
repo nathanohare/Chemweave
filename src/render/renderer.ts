@@ -13,7 +13,7 @@ import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
 import { FADE, tint } from '../colours';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
+import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -627,12 +627,34 @@ export class Renderer {
       }
       c.side = side;
       if (side !== 0) {
-        c.trim1 = this.trimAt(doc, p, q, side);
-        c.trim2 = this.trimAt(doc, q, p, -side);
+        c.trim1 = this.dashJoin(doc, b, p, q, side) ?? this.trimAt(doc, p, q, side);
+        c.trim2 = this.dashJoin(doc, b, q, p, -side) ?? this.trimAt(doc, q, p, -side);
       }
     }
     this.bondCache.set(b.id, c);
     return c;
+  }
+
+  /**
+   * How far to pull back a partial double bond's dashed line (or, where it is negative, carry it on) at bare
+   * atom `at` to run into the dashed line of the next such bond, on the same side, with a mitred corner;
+   * null where there is none, or its side is not set.
+   */
+  private dashJoin(doc: Doc, b: Bond, at: Atom, other: Atom, side: number): number | null {
+    if (b.order !== 1.5 || b.dpos === 'auto' || this.atomInfo(doc, at).boxes.length) return null;
+    const way = angleOf(sub(other, at));
+    let next: Bond | null = null, turn = Infinity;
+    for (const id of doc.adj.get(at.id) ?? []) {
+      const o = doc.bonds.get(id)!;
+      if (o.id === b.id) continue;
+      const t = normAngle(side * (angleOf(sub(doc.atoms.get(o.a1 === at.id ? o.a2 : o.a1)!, at)) - way));
+      if (t < turn) { turn = t; next = o; }
+    }
+    if (!next || next.order !== 1.5 || next.circle || next.plain || (next.dpos !== 'left' && next.dpos !== 'right')) return null;
+    if ((next.dpos === 'right') !== ((next.a1 === at.id ? -side : side) > 0)) return null;
+    if (turn < 30 * DEG || turn > 330 * DEG) return null;
+    const w = bondWidths(doc.style, b), notch = w.lineWidth / 2 / doubleBondGap({ ...doc.style, ...w });
+    return (1 - Math.sign(Math.PI - turn) * notch) / Math.tan(turn / 2);
   }
 
   /** How far to pull back the inner line of a double bond at atom `at` (fraction of the gap). */
@@ -1810,8 +1832,11 @@ export class Renderer {
     if (b.order === 3) {
       // (Triple ▸ Bold: the middle line is the bold one, as the main line of a bold double bond is)
       line(b.display === 'bold' ? bold : thin, s, e);
-      offLine(piLines && piLines.n >= 2 ? piLines.bb.thin : thin, add(s, mul(nrm, gap)), add(e, mul(nrm, gap)));
-      offLine(piLines && piLines.n >= 1 ? piLines.bb.thin : thin, sub(s, mul(nrm, gap)), sub(e, mul(nrm, gap)));
+      // (a dashed third line is on the left of a1→a2 unless set to the right)
+      const dash = b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
+      const third = (n: number, sg: number) => { const to = piLines && piLines.n >= n ? piLines.bb : bb; return dash === sg ? to.dashed : to.thin; };
+      offLine(third(2, 1), add(s, mul(nrm, gap)), add(e, mul(nrm, gap)));
+      offLine(third(1, -1), sub(s, mul(nrm, gap)), sub(e, mul(nrm, gap)));
       return;
     }
 

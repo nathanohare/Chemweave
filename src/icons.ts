@@ -81,6 +81,7 @@ export const ICONS: Record<string, string> = {
   'bond-single': svg('<line x1="5" y1="18" x2="19" y2="6"/>'),
   'bond-double': svg('<line x1="4" y1="16" x2="17" y2="5"/><line x1="7" y1="19" x2="20" y2="8"/>'),
   'bond-double-dash': svg('<line class="a" x1="4" y1="16" x2="17" y2="5"/><line class="a" x1="7" y1="19" x2="20" y2="8" stroke-dasharray="2.4 2"/>'),
+  'bond-triple-dash': svg('<line class="a" x1="5.5" y1="17.5" x2="18" y2="7"/><line class="a" x1="3.5" y1="15" x2="15.5" y2="4.5"/><line class="a" x1="8.5" y1="19.5" x2="20.5" y2="9" stroke-dasharray="2.4 2"/>'),
   'bond-double-bold': svg('<line class="a" x1="4" y1="15.5" x2="17" y2="4.5"/><line class="a" x1="7.5" y1="19" x2="20" y2="8.5" stroke-width="3.4" stroke-linecap="butt"/>'),
   'bond-triple': svg('<line x1="3.5" y1="15" x2="15.5" y2="4.5"/><line x1="5.5" y1="17.5" x2="18" y2="7"/><line x1="8.5" y1="19.5" x2="20.5" y2="9"/>'),
   'bond-wedge': svg('<path d="M5 18L18.4 4.6 20 6.4z" fill="currentColor"/>'),

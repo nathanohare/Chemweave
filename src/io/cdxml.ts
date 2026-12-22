@@ -803,6 +803,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (d2 === 'Dash' && (ord === '2' || (ord === '1.5' && look.line2 === 'dash'))) { order = 2; line2 = 'dash'; }
       else if (order === 2 && (d2 === 'Bold' || d2 === 'Hash')) line2 = d2 === 'Bold' ? 'bold' : 'hash';
       else if (order === 2 && !d2 && (look.line2 === 'bold' || look.line2 === 'hash')) line2 = look.line2;
+      else if (order === 3 && ord === '3' && !d2 && look.line2 === 'dash') line2 = 'dash';
       let dpos: Bond['dpos'] = 'auto';
       const dp = b.getAttribute('DoublePosition');
       // (ChemDraw's Right is on the left of B to E as drawn, y running down, whichever way the bond runs: measured from its pictures)
@@ -2813,7 +2814,7 @@ function ringFromTag(n: Element, nodeIds: Map<string, number>): number[] | null 
  * A bond's look from our tag: what ChemDraw 25 has no way to keep (it ignores Order hydrogen and
  * ionic, Display WavyWedge and Display2 Bold and Hash, in CDXML and CDX, and draws a plain bond).
  * Written beside the nearest ChemDraw has (Display Dash for hydrogen and ionic, Wavy for the wavy
- * wedge, Display2 Dash for a dashed second line, a plain double bond for the others), and used
+ * wedge, Display2 Dash for a dashed second line, a plain double or triple bond for the others), and used
  * only while those words stand.
  */
 function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | 'ionic' | 'wavyWedge' | 'solid'; as?: string; line2?: 'dash' | 'bold' | 'hash'; partial?: boolean } {

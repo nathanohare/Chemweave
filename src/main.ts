@@ -765,6 +765,7 @@ const MULTIPLE_BONDS: PaletteDef = {
     { name: 'bond-double-dash', title: 'Double bond with a dashed second line (a partial double bond, as in a resonance form). Used on one, it moves the dashed line' },
     { name: 'bond-double-bold', title: 'Double bond with a bold second line. Used on one, it moves the bold line' },
     { name: 'bond-triple', title: 'Triple bond' },
+    { name: 'bond-triple-dash', title: 'Tautomeric Triple Bond: a triple bond with a dashed third line (between double and triple, as in the hybrid of an azide). Used on one, it moves the dashed line. ChemDraw shows it as a plain triple bond' },
     { name: 'bond-quadruple', title: 'Quadruple bond (metal–metal)' },
   ],
   columns: 3,
@@ -19974,7 +19975,9 @@ function bondMenu(): MenuItem[] {
         { label: 'Second Line Position', items: (['auto', 'left', 'center', 'right'] as const).map((v): MenuItem => ({ cmd: `bond-pos:${v}`, label: { auto: 'Automatic', left: 'Left', center: 'Centered', right: 'Right' }[v], checked: all((b) => b.dpos === v) })) },
       ] : []),
     ] },
-    { label: 'Triple', items: [as(3, 'solid', 'Plain'), as(3, 'bold', 'Bold')] },
+    { label: 'Triple', items: [as(3, 'solid', 'Plain'), as(3, 'bold', 'Bold'),
+      ...(all((b) => b.order === 3) ? [null, { cmd: 'bond-line2:plain', label: 'Solid Third Line', checked: all((b) => !b.line2) }, { cmd: 'bond-line2:dash', label: 'Dashed Third Line (Tautomeric)', checked: all((b) => b.line2 === 'dash') }] : []),
+    ] },
     { label: 'Other', items: [
       as(4, 'solid', 'Quadruple'), as(1.5, 'solid', 'Aromatic'), as(PARTIAL, 'dash', 'Partial (Transition State)'), null,
       as(1, 'hydrogen', 'Hydrogen Bond'), as(1, 'ionic', 'Ionic Bond'),
@@ -19991,8 +19994,8 @@ function bondFromMenu(name: string): boolean {
   const [kind, a, b2] = name.split(':');
   doc.edit('Bond Type', () => {
     for (const b of bonds) {
-      // (a second line is a double bond's: a bond of another order has none to style)
-      if (kind === 'bond-line2') { if (b.order === 2) doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] }); }
+      // (a second line is a double bond's, a third a triple bond's: a bond of another order has none to style)
+      if (kind === 'bond-line2') { if (b.order === 2 || b.order === 3) doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] }); }
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;

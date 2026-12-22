@@ -2,7 +2,7 @@
 // resonance hybrid, and the whole set laid out beside the drawn structure with double-headed
 // arrows between and square brackets round it, made of ordinary objects that can be edited.
 
-import type { Arrow, Doc, Shape } from '../model';
+import type { Arrow, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing } from '../model';
 import type { Rect, Vec } from '../geom';
 import { angleOf, DEG, fromAngle, normAngle, passParam, sub } from '../geom';
@@ -71,7 +71,7 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
   const near = d.atomsNear(a, 3 * L), boxes = near.flatMap((o) => m.atomBoxes(o));
   for (const o of d.captions.values()) if (o.id !== c.id) boxes.push(m.captionBox(o));
   // (a double bond's second line is beside it)
-  const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = d.bonds.get(x)!; return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.2 * L : 0.06 * L }; });
+  const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = d.bonds.get(x)!; return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.28 * L : 0.06 * L }; });
   const bonds = d.neighbors(id).map((n) => angleOf(sub(n, a)));
   let best = { x: a.x, y: a.y - L }, least = Infinity;
   for (let k = 0; k < 24; k++) for (const r of [0.35, 0.45, 0.55, 0.65, 0.75, 0.9, 1.05]) {
@@ -88,6 +88,85 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
 }
 
 /**
+ * Which side of its solid line each partial double bond of a hybrid has its dashed line on. Left to
+ * themselves the two bonds of a carboxylate are drawn centred, each pair of lines across the other's. With
+ * the solid lines on the bonds, two dashed lines in the angle between their bonds run into each other, those
+ * of a chain keep to one side, and three round an atom go one in each angle. A ring's are inside it.
+ */
+function dashedSides(d: Doc, ids: readonly number[]): void {
+  const list = ids.map((id) => d.bonds.get(id)!).filter((b) => (b.order === 1.5 || b.line2 === 'dash') && !b.circle && !d.ringThroughBond(b.id));
+  const all = new Set(ids.filter((id) => { const b = d.bonds.get(id)!; return b.order === 1.5 || b.line2 === 'dash'; }));
+  const side = new Map<number, 1 | -1>(list.map((b) => [b.id, 1]));
+  const at = (id: number) => d.atoms.get(id)!;
+  /** Which way round atom `v` from its bond the dashed line is: +1 clockwise on the page. */
+  const turn = (b: Bond, v: number, sd: number) => (b.a1 === v ? sd : -sd);
+  const cost = (b: Bond, sd: number): number => {
+    let bad = 0;
+    for (const v of [b.a1, b.a2]) {
+      const c = at(v), way = (x: Bond) => angleOf(sub(at(x.a1 === v ? x.a2 : x.a1), c));
+      const round = (d.adj.get(v) ?? []).filter((x) => x !== b.id).map((x) => d.bonds.get(x)!);
+      const mine = turn(b, v, sd);
+      // the next bond round on this side, and how far round it is
+      const next = round.map((x) => ({ x, off: normAngle(mine * (way(x) - way(b))) })).sort((p, q) => p.off - q.off)[0];
+      if (!next) continue;
+      const dashed = round.filter((x) => all.has(x.id));
+      const other = side.get(next.x.id), facing = all.has(next.x.id) && other !== undefined && turn(next.x, v, other) === -mine;
+      if (dashed.length === 1) {
+        // two in a row: in the angle between them, or both round the outside, never one on each side
+        const o = side.get(dashed[0].id);
+        if (o !== undefined && turn(dashed[0], v, o) === mine) bad += 1;
+        else if (dashed[0] === next.x) bad += next.off < Math.PI + 1e-6 ? 0 : 0.4;
+        else bad += 0.45;
+      } else if (dashed.length > 1 && facing) bad += 0.6;
+      // (the narrower angles have the least room)
+      if (next.off < 80 * DEG) bad += 0.3;
+    }
+    return bad;
+  };
+  const total = () => list.reduce((t, b) => t + cost(b, side.get(b.id)!), 0);
+  if (list.length <= 9) {
+    // few enough to try them every way
+    let best = 0, least = Infinity;
+    const put = (k: number) => list.forEach((b, i) => side.set(b.id, (k >> i) & 1 ? -1 : 1));
+    for (let k = 0; k < 1 << list.length; k++) { put(k); const c = total(); if (c < least - 1e-9) { least = c; best = k; } }
+    put(best);
+  } else for (let pass = 0; pass < 8; pass++) {
+    let changed = false;
+    for (const b of list) {
+      const was = side.get(b.id)!, now = total();
+      side.set(b.id, -was as 1 | -1);
+      if (total() < now - 1e-9) changed = true; else side.set(b.id, was);
+    }
+    if (!changed) break;
+  }
+  for (const b of list) d.updateBond(b.id, { dpos: side.get(b.id)! > 0 ? 'right' : 'left' });
+}
+
+/**
+ * The structures with those shown once for two or three alike ends (carbon dioxide's oxygens, a nitro
+ * group's) written for each of them, so the hybrid's ends come out alike too.
+ */
+function everyTwin(r: Resonance, of: readonly Lewis[]): readonly Lewis[] {
+  const { frame: f, base } = r, groups: { site: number; link: number }[][] = [];
+  f.sites.forEach((x, i) => {
+    const ends = new Map<string, { site: number; link: number }[]>();
+    for (const n of x.nbrs) {
+      const e = f.sites[n.to], a = base.atoms.get(e.id)!;
+      if (e.nbrs.length !== 1 || base.neighbors(e.id).length !== 1) continue;
+      const k = `${e.z},${e.hydrogens},${a.isotope}`, link = f.links.findIndex((l) => (l.i === i && l.j === n.to) || (l.j === i && l.i === n.to));
+      ends.set(k, [...ends.get(k) ?? [], { site: n.to, link }]);
+    }
+    for (const g of ends.values()) if (g.length === 2 || g.length === 3) groups.push(g);
+  });
+  if (!groups.length) return of;
+  return Array.from({ length: 6 }, (_, k) => of.map((s) => {
+    const t = { ...s, nb: [...s.nb], pi: [...s.pi] };
+    for (const g of groups) g.forEach((e, n) => { const from = g[(n + k) % g.length]; t.nb[e.site] = s.nb[from.site]; t.pi[e.link] = s.pi[from.link]; });
+    return t;
+  })).flat();
+}
+
+/**
  * The resonance hybrid of some of the structures: a bond that is double in some and single in
  * others drawn with a dashed second line, and δ+ or δ− on each atom charged in some of them.
  */
@@ -95,22 +174,25 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
   const { base, frame: f } = r;
   const d = structureCopy(base, new Set(base.atoms.keys()));
   if (of.length < 2) return d;
+  of = everyTwin(r, of);
+  const weight = of.map((s) => ((s as Partial<Contributor>).grade === 'minor' ? 1 : 3)), whole = weight.reduce((t, w) => t + w, 0);
   d.bulk(() => {
     f.links.forEach((l, k) => {
       const all = of.map((s) => s.pi[k]), lo = Math.min(...all), hi = Math.max(...all);
       const b = d.bonds.get(l.id)!;
-      const mean = all.reduce((t, n) => t + n, 0) / all.length;
-      // (a bond between double and triple has no look of its own: it is drawn double)
-      const order = hi === lo ? lo + 1 : lo === 0 && mean < 1 ? 1.5 : 2;
-      if (order !== b.order) d.updateBond(l.id, { order, dpos: 'auto', circle: undefined, plain: undefined, line2: undefined, ...(b.display !== 'bold' ? { display: 'solid' } : {}) });
+      const mean = all.reduce((t, n, i) => t + n * weight[i], 0) / whole;
+      // (between single and double, and between double and triple, with a dashed line; 2 on average is double)
+      const order = hi === lo ? lo + 1 : mean < 1 - 1e-9 ? 1.5 : mean > 1 + 1e-9 ? 3 : 2, partial = order === 3 && lo < 2 ? 'dash' as const : undefined;
+      if (order !== b.order || partial !== b.line2) d.updateBond(l.id, { order, dpos: 'auto', circle: undefined, plain: undefined, line2: partial, ...(b.display !== 'bold' ? { display: 'solid' } : {}) });
     });
+    dashedSides(d, f.links.map((l) => l.id));
     const signs: { id: number; text: '+' | '−' | '•' }[] = [];
     f.sites.forEach((x, i) => {
       const q = of.map((s) => chargeOf(f, s, i)), odd = of.map((s) => s.nb[i] % 2);
       const a = d.atoms.get(x.id)!;
       const same = q.every((c) => c === q[0]), stays = odd.every((c) => c === odd[0]);
       // (the better structures count for more: carbon monoxide's carbon is δ−)
-      const mean = q.reduce((t, c, k) => t + c * ((of[k] as Partial<Contributor>).grade === 'minor' ? 1 : 3), 0);
+      const mean = q.reduce((t, c, k) => t + c * weight[k], 0);
       // (a charge every structure has stays a full one)
       if (!same) { if (mean) signs.push({ id: x.id, text: mean > 0 ? '+' : '−' }); }
       if (!stays) signs.push({ id: x.id, text: '•' });
