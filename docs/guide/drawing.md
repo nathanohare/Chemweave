@@ -13,7 +13,7 @@ If you use ChemDraw, most of this will feel familiar: the keyboard shortcuts are
 Above the drawing, a compact ribbon holds the clipboard and text formatting commands and the chemistry commands that have no toolbox of their own. Its tabs are:
 
 - **Home**: Clipboard, Font, Paragraph, Format Favorites, Clean Up (**Smart Clean** and **Number Compounds**), then **Align**, **Rotate**, **Order** and **Focal Point**. Align holds the six Align commands (the **▸** beside Align Center and Align Middle picks Automatic, Box Centers or Focal Points), Distribute Horizontally and Vertically (the **▸** beside each picks Automatic, Equal Gaps or Equal Focal Point Spacing) and Arrange in a Row, Column or Grid; Rotate holds Rotate Right and Left 90°, Rotate… and the two flips; Order brings forward or sends back. The **Arrange** toolbox (**View ▸ Toolboxes**) has all of them as buttons, if you'd rather keep them in view.
-- **Insert**: **Structure From…** (Structure from Name or SMILES, Structures from Picture, Structure from Sequence), Crystal Structure (CIF), Ligand Library and Compound Library; **Schemes** (Smart Scheme, Convert to Smart Scheme, Show Reaction Roles, Stoichiometry Table, Check Balance, Map Atoms); **Diagrams**; Mechanism (Animate, Check Arrows, Draw Next Intermediate, Homolysis Arrows, Transition State Brackets, Orbital, 3-D Model); and Lab (TLC Plate, Table, R-Group Table, Expand Generic Structure).
+- **Insert**: **Structure From…** (Structure from Name or SMILES, Structures from Picture, Structure from Sequence), Crystal Structure (CIF), Ligand Library and Compound Library; **Schemes** (Smart Scheme, Convert to Smart Scheme, Show Reaction Roles, Stoichiometry Table, Check Balance, Map Atoms); **Diagrams**; Mechanism (Animate, Check Arrows, Draw Next Intermediate, Homolysis Arrows, Resonance Structures, Transition State Brackets, Orbital, 3-D Model); and Lab (TLC Plate, Table, R-Group Table, Expand Generic Structure).
 - **Draw**: Select, Lasso Select, Ink Eraser, **Pen** and **Highlighter**, with their color, thickness and transparency, and **Pen Always Draws Ink** ([Drawing and highlighting by hand](#drawing-and-highlighting-by-hand)).
 - **Chemistry**: Structure, Reaction, **Predict NMR** (where NMR prediction is offered) and Look Up.
 - **View**: Zoom, Show and 3-D (the Perspective tools, 3-D Rotation… and Flatten).
@@ -189,6 +189,21 @@ To make a custom template, select a structure and click the first button on the 
 - **Brackets**: square, round and curly, transition-state brackets (square, with ‡ at the upper right), and a single left or right bracket. Drag a box to put brackets around it, or click a structure to bracket it.
 
 Select any arrow, shape or bracket to change its line width, color, dashes, fill, corners and shadow in the **Style** panel. When the Style panel floats over the canvas, it hides itself while nothing is selected, rather than sitting there empty, and comes back when you select something or open another of its sections.
+
+### Resonance structures
+
+<!-- index: Resonance structures, Resonance hybrid, Practice resonance structures -->
+
+Select a structure (or draw only one) and choose **Chemistry ▸ Resonance Structures ▸ Resonance Structures…** (**Alt+R**) to see its resonance structures on a small card beside it. Nothing is added to the drawing until you choose **Draw**.
+
+- **Step through** them with ← and → (or click a small picture). The curved arrows on each show the electrons that move to give the next: pairs with full heads, single electrons (a radical's) with fishhooks. Atoms, hydrogens and single bonds never move.
+- **Major, minor or equivalent** is written under each, with the reason behind the **i**. Structures are compared in this order: full octets, less charge separation, negative charge on the more electronegative atom (positive on the less), unpaired electrons likewise, whole benzene rings, then how substituted a charged carbon is. Structures that break a rule (more than an octet on C, N, O or F, a nitrogen or oxygen with only six electrons, a double bond at a small ring's bridgehead) are never shown, nor are very poor ones.
+- **Hybrid**, the last picture, blends the checked structures: dashed lines for partial double bonds, and δ+, δ− or δ• for shared charges and unpaired electrons. It treats every checked structure alike when it draws a dashed line, though better structures count for more in the real molecule.
+- **Draw** (**Enter**) places the checked structures beside yours with double-headed arrows, curved arrows and square brackets, as one undo step. Uncheck any you don't want; check the hybrid to add it, and **Labels** to write Major, Minor or Equivalent under each. Everything drawn is ordinary structures, arrows and brackets, so you can change it. If something is in the way, the whole set goes in the nearest free space. **Chemistry ▸ Resonance Structures ▸ Draw Resonance Structures** does this at once with all of them.
+- **Practice** (also **Chemistry ▸ Resonance Structures ▸ Practice Resonance Structures**) puts a copy beside your structure to change with the usual bond and charge tools. **Check** says whether it is a resonance structure and, if not, what is wrong (an atom moved, five bonds on carbon, a charge left out, electrons gained or lost). **Hint** says which electrons to move, then draws the arrows; **Show Answers** opens the card.
+- **On hover:** check **Show resonance structures when pointing at a structure** in **Edit ▸ Settings ▸ Structure Drawing** to see them in a tooltip. It is off to begin with.
+
+At most 12 structures are shown, and five of the ways to alternate a ring system's double bonds; the **i** by the title says what was left out. Labels such as OMe and NMe₂ take part through their first atom, while NO₂ or CO₂Et has to be expanded first (**Expand Label**). Structures bonded to a metal aren't looked at, and S=O and P=O are shown both ways, without calling either better.
 
 ## Keyboard shortcuts on atoms and bonds
 

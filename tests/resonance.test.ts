@@ -1,0 +1,274 @@
+// @vitest-environment jsdom
+//
+// Resonance structures: which ones are found, how they are graded, the curved arrows between them,
+// the set Draw places, and what practice mode says about a wrong one. The structures are built here.
+//
+// Which structures a molecule has, and the order of the rules that rank them (octets first, then
+// charge separation, then where the charges sit), are those of organic chemistry textbooks:
+// J. Clayden, N. Greeves, S. Warren, Organic Chemistry, 2nd ed., Oxford 2012, ch. 7 (allyl, amide,
+// carboxylate, nitro group, benzene); IUPAC Gold Book, "resonance", R05326, and "contributing
+// structure", C01309. Kekulé structure counts: S. J. Cyvin, I. Gutman, Kekulé Structures in
+// Benzenoid Hydrocarbons, Springer 1988 (naphthalene 3, anthracene 4, phenanthrene 5, coronene 20).
+
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Doc } from '../src/model';
+import { headBend } from '../src/objects';
+import { plainMeasure } from '../src/chem/reaction';
+import { arrowsBetween, chargeOf, drawLewis, resonanceOf, type NoResonance, type Resonance } from '../src/chem/resonance';
+import { checkAttempt, hintFor, matchAtoms } from '../src/chem/resonance-check';
+import { contributorDrawing, hybridDrawing } from '../src/chem/resonance-draw';
+import { drawHint, drawResonance, placePracticeCopy } from '../src/editor/resonance-place';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+beforeAll(() => { window.requestAnimationFrame = () => 0; });
+
+const L = new Doc().style.bondLength;
+type A = [x: number, y: number, z?: number, more?: object];
+type B = [a: number, b: number, order?: 1 | 2 | 3 | 1.5];
+/** Atoms in bond lengths, y up; bonds by the atoms' places in the list. */
+function build(atoms: A[], bonds: B[]) {
+  const doc = new Doc();
+  const ids = doc.edit('build', () => {
+    const at = atoms.map(([x, y, z = 6, more = {}]) => doc.addAtom(200 + x * L, 200 - y * L, z, more).id);
+    for (const [a, b, order = 1] of bonds) doc.addBond(at[a], at[b], order);
+    return at;
+  });
+  return { doc, ids };
+}
+const C30 = Math.sqrt(3) / 2;
+const hexagon = (cx = 0, cy = 0): A[] => Array.from({ length: 6 }, (_, k): A => [cx + Math.cos((k * 60 + 30) * Math.PI / 180), cy + Math.sin((k * 60 + 30) * Math.PI / 180)]);
+const kekule: B[] = [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0]];
+const res = (doc: Doc, ids: number[] = [...doc.atoms.keys()]): Resonance => {
+  const r = resonanceOf(doc, ids);
+  if (typeof r === 'string') throw new Error(`no resonance structures: ${r}`);
+  return r;
+};
+/** Each structure's charges as "O−1 C+1", by element, in the order of the list. */
+const NAME: Record<number, string> = { 6: 'C', 7: 'N', 8: 'O', 16: 'S' };
+const charges = (r: Resonance): string[] => r.list.map((c) => r.frame.sites.map((s, i) => [s.z, chargeOf(r.frame, c, i)]).filter(([, q]) => q).map(([z, q]) => `${NAME[z]}${q > 0 ? '+' : '−'}${Math.abs(q)}`).sort().join(' '));
+const grades = (r: Resonance) => r.list.map((c) => c.grade);
+
+const acetate = () => build([[0, 0], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0, 8, { charge: -1 }]], [[0, 1], [1, 2, 2], [1, 3]]);
+const acetamide = () => build([[0, 0], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0, 7]], [[0, 1], [1, 2, 2], [1, 3]]);
+const acrolein = () => build([[0, 0, 8], [C30, 0.5], [2 * C30, 0], [3 * C30, 0.5]], [[0, 1, 2], [1, 2], [2, 3, 2]]);
+
+describe('which resonance structures a molecule has', () => {
+  it('allyl cation: two equivalent, the charge on either end', () => {
+    const r = res(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { charge: 1 }]], [[0, 1, 2], [1, 2]]).doc);
+    expect(grades(r)).toEqual(['equivalent', 'equivalent']);
+    expect(charges(r)).toEqual(['C+1', 'C+1']);
+  });
+
+  it('an allyl radical moves one electron at a time, with fishhooks', () => {
+    const r = res(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { radical: 'doublet' }]], [[0, 1, 2], [1, 2]]).doc);
+    expect(r.list).toHaveLength(2);
+    const flows = arrowsBetween(r.frame, r.list[0], r.list[1])!;
+    expect(flows).toHaveLength(3);
+    expect(flows.every((f) => f.k === 1)).toBe(true);
+    const drawn = contributorDrawing(r, r.list[0], r.list[1]);
+    expect([...drawn.arrows.values()].every((a) => a.headStyle === 'halfLeft' || a.headStyle === 'halfRight')).toBe(true);
+    // (the barb on the outside of the curve)
+    expect([...drawn.arrows.values()].every((a) => (a.headStyle === 'halfLeft') === (headBend(a) >= 0))).toBe(true);
+  });
+
+  it('acetate: two equivalent structures and never a carbon with six electrons', () => {
+    const r = res(acetate().doc);
+    expect(grades(r)).toEqual(['equivalent', 'equivalent']);
+    expect(charges(r)).toEqual(['O−1', 'O−1']);
+  });
+
+  it('an amide: the neutral structure major, C=N⁺ with O⁻ minor, and why', () => {
+    const r = res(acetamide().doc);
+    expect(grades(r)).toEqual(['major', 'minor']);
+    expect(charges(r)).toEqual(['', 'N+1 O−1']);
+    expect(r.list[1].why).toMatch(/charge separation/);
+  });
+
+  it('an enolate: the minus on O major, on C minor', () => {
+    const r = res(build([[0, 0, 8, { charge: -1 }], [C30, 0.5], [2 * C30, 0]], [[0, 1], [1, 2, 2]]).doc);
+    expect(charges(r)).toEqual(['O−1', 'C−1']);
+    expect(grades(r)).toEqual(['major', 'minor']);
+    expect(r.list[1].why).toBe('The negative charge is on carbon, which is less electronegative than oxygen.');
+  });
+
+  it('an enone has its plus on the carbonyl carbon and on the β carbon', () => {
+    const { doc, ids } = acrolein(), r = res(doc);
+    const plus = r.list.flatMap((c) => r.frame.sites.flatMap((s, i) => chargeOf(r.frame, c, i) > 0 ? [s.id] : []));
+    expect(plus.sort()).toEqual([ids[1], ids[3]].sort());
+    expect(grades(r)).toEqual(['major', 'minor', 'minor']);
+  });
+
+  it('phenol: O⁺ with the minus on both ortho carbons and the para carbon, never meta', () => {
+    const { doc, ids } = build([...hexagon(), [2 * C30, 1, 8]], [...kekule, [0, 6]]), r = res(doc);
+    const minus = new Set(r.list.flatMap((c) => r.frame.sites.flatMap((s, i) => chargeOf(r.frame, c, i) < 0 ? [s.id] : [])));
+    expect(minus).toEqual(new Set([ids[1], ids[5], ids[3]]));
+  });
+
+  it('nitrobenzene: the plus on ortho and para carbons', () => {
+    const { doc, ids } = build([...hexagon(), [2 * C30, 1, 7, { charge: 1 }], [2 * C30, 2, 8], [3 * C30, 0.5, 8, { charge: -1 }]], [...kekule, [0, 6], [6, 7, 2], [6, 8]]), r = res(doc);
+    const plus = new Set(r.list.flatMap((c) => r.frame.sites.flatMap((s, i) => s.z === 6 && chargeOf(r.frame, c, i) > 0 ? [s.id] : [])));
+    expect(plus).toEqual(new Set([ids[1], ids[5], ids[3]]));
+  });
+
+  it('naphthalene has its three Kekulé structures, and coronene five of its twenty with a note', () => {
+    const naph = build([...hexagon(), ...[[2, 0], [3, 0]].flatMap(() => [])], kekule);
+    expect(res(naph.doc).list).toHaveLength(2); // (benzene)
+    // naphthalene: rings side by side, sharing the bond of atoms 0 and 5
+    const w = 2 * C30;
+    const ten = build([...hexagon(), [w, 1], [w + C30, 0.5], [w + C30, -0.5], [w, -1]], [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0], [0, 6], [6, 7, 2], [7, 8], [8, 9, 2], [9, 5]]);
+    expect(res(ten.doc).list).toHaveLength(3);
+    const r = res(coronene());
+    expect(r.list).toHaveLength(5);
+    expect(r.notes.join(' ')).toContain('can alternate in 20 ways; 5 are shown');
+  });
+
+  it.each<[string, () => Doc, NoResonance]>([
+    ['ethane', () => build([[0, 0], [1, 0]], [[0, 1]]).doc, 'none'],
+    ['butadiene (its other structures have charges on carbon)', () => build([[0, 0], [C30, 0.5], [2 * C30, 0], [3 * C30, 0.5]], [[0, 1, 2], [1, 2], [2, 3, 2]]).doc, 'none'],
+    ['a carbon with five bonds', () => build([[0, 0, 6, { charge: 0 }], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0, 8]], [[0, 1], [1, 2, 2], [1, 3, 2]]).doc, 'none'],
+  ])('%s has none', (_name, make, why) => {
+    const doc = make(), r = resonanceOf(doc, doc.atoms.keys());
+    expect(typeof r).toBe('string');
+    if (why !== 'none') expect(r).toBe(why);
+  });
+
+  it('never puts a double bond at a bridgehead (Bredt’s rule; F. S. Fawcett, Chem. Rev. 1950, 47, 219)', () => {
+    // norbornan-2-one's enolate towards C1, the bridgehead: a carbanion there can't share with C=O
+    const { doc } = build([[0, 0, 6, { charge: -1 }], [1, 0.5], [2, 0.5], [3, 0], [2, -0.7], [1, -0.7], [1.5, 1.2], [1, 1.5, 8]], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [0, 6], [6, 3], [1, 7, 2]]);
+    const r = res(doc);
+    expect(r.list).toHaveLength(2); // (the ketone's own C⁺–O⁻ only)
+    expect(r.list.every((c) => c.nb[0] === 2)).toBe(true);
+  });
+
+  it('keeps every structure’s electrons, charge, atoms and single bonds', () => {
+    for (const { doc } of [acetate(), acetamide(), acrolein()]) {
+      const r = res(doc), sum = (c: { nb: number[]; pi: number[] }) => c.nb.reduce((t, n) => t + n, 0) + 2 * c.pi.reduce((t, n) => t + n, 0);
+      for (const c of r.list) {
+        expect(sum(c)).toBe(sum(r.list[0]));
+        const d = drawLewis(r, c);
+        expect(d.atoms.size).toBe(doc.atoms.size);
+        expect([...d.bonds.values()].every((b) => b.order >= 1)).toBe(true);
+        expect([...d.atoms.values()].reduce((t, a) => t + a.charge, 0)).toBe([...doc.atoms.values()].reduce((t, a) => t + a.charge, 0));
+      }
+    }
+  });
+});
+
+/** Coronene: seven hexagons, one in the middle, its double bonds placed by matching. */
+function coronene(): Doc {
+  const pts: [number, number][] = [], links = new Set<string>();
+  const at = (x: number, y: number) => { let k = pts.findIndex((p) => Math.hypot(p[0] - x, p[1] - y) < 0.1); if (k < 0) k = pts.push([x, y]) - 1; return k; };
+  for (const [cx, cy] of [[0, 0], ...Array.from({ length: 6 }, (_, k) => [2 * C30 * Math.cos(k * Math.PI / 3), 2 * C30 * Math.sin(k * Math.PI / 3)])]) {
+    const h = hexagon(cx, cy).map(([x, y]) => at(x, y));
+    h.forEach((a, k) => { const b = h[(k + 1) % 6]; links.add(a < b ? `${a},${b}` : `${b},${a}`); });
+  }
+  const bonds = [...links].map((s) => s.split(',').map(Number)), mate = new Map<number, number>();
+  const fill = (): boolean => {
+    const a = pts.findIndex((_p, k) => !mate.has(k));
+    if (a < 0) return true;
+    for (const [p, q] of bonds) {
+      const b = p === a ? q : q === a ? p : -1;
+      if (b < 0 || mate.has(b)) continue;
+      mate.set(a, b); mate.set(b, a);
+      if (fill()) return true;
+      mate.delete(a); mate.delete(b);
+    }
+    return false;
+  };
+  fill();
+  return build(pts, bonds.map(([a, b]): B => [a, b, mate.get(a) === b ? 2 : 1])).doc;
+}
+
+describe('drawing the set', () => {
+  it('adds the others with a double-headed arrow between, brackets and curved arrows, and one undo takes it all away', () => {
+    const { doc, ids } = acetate(), r = res(doc);
+    const sel = drawResonance(doc, r, r.list, {}, plainMeasure);
+    expect(doc.fragments()).toHaveLength(2);
+    expect([...doc.arrows.values()].filter((a) => a.headStyle === 'full' && a.tailStyle === 'full')).toHaveLength(1);
+    expect([...doc.arrows.values()].filter((a) => a.tailStyle === 'none')).toHaveLength(2);
+    expect([...doc.shapes.values()].filter((s) => s.kind === 'bracket').length).toBeGreaterThan(0);
+    expect(ids.every((id) => sel.atoms.has(id))).toBe(true);
+    doc.undo();
+    expect(doc.atoms.size).toBe(4);
+    expect([doc.arrows.size, doc.shapes.size, doc.captions.size]).toEqual([0, 0, 0]);
+  });
+
+  it('leaves out an unticked structure, and joins its neighbors with their own arrows', () => {
+    const { doc } = acrolein(), r = res(doc);
+    drawResonance(doc, r, [r.list[0], r.list[2]], { labels: true, hybrid: true }, plainMeasure);
+    expect(doc.fragments()).toHaveLength(3); // (two structures and the hybrid)
+    expect([...doc.captions.values()].map((c) => c.runs.map((x) => x.text).join('')).filter((t) => /Major|Minor|Hybrid/.test(t)).sort()).toEqual(['Hybrid', 'Major', 'Minor']);
+  });
+
+  it('goes to a free place, whole, where something is in the way', () => {
+    const { doc, ids } = acetate();
+    doc.edit('wall', () => { for (let k = 0; k < 6; k++) doc.addAtom(200 + (4 + k) * L, 200, 7); });
+    const before = ids.map((id) => ({ ...doc.atoms.get(id)! }));
+    drawResonance(doc, res(doc, ids), res(doc, ids).list, {}, plainMeasure);
+    expect(ids.map((id) => ({ ...doc.atoms.get(id)! }))).toEqual(before);
+    expect(doc.fragments().filter((f) => f.size === 4)).toHaveLength(3);
+  });
+
+  it('comes back from CDXML as it was drawn', () => {
+    const { doc } = acetamide(), r = res(doc);
+    drawResonance(doc, r, r.list, { labels: true, hybrid: true }, plainMeasure);
+    const back = readCdxml(writeCdxml(doc)).doc;
+    const facts = (d: Doc) => ({
+      atoms: [...d.atoms.values()].map((a) => `${a.z}${a.charge}`).sort(), orders: [...d.bonds.values()].map((b) => `${b.order}${b.display}`).sort(),
+      heads: [...d.arrows.values()].map((a) => `${a.headStyle}/${a.tailStyle}`).sort(), captions: [...d.captions.values()].map((c) => c.runs.map((x) => x.text).join('')).sort(),
+      shapes: [...d.shapes.values()].map((s) => s.kind).sort(),
+    });
+    expect(facts(back)).toEqual(facts(doc));
+  });
+
+  it('the hybrid has partial bonds and δ signs where the structures differ', () => {
+    const r = res(acetate().doc), d = hybridDrawing(r, r.list);
+    const text = [...d.shapes.values()].filter((s) => s.kind === 'symbol').length + d.captions.size;
+    expect(text).toBe(2);
+    expect([...d.atoms.values()].every((a) => !a.charge)).toBe(true);
+  });
+});
+
+describe('practice', () => {
+  const start = () => { const { doc, ids } = acetate(), r = res(doc); return { doc, ids, r, map: placePracticeCopy(doc, r, plainMeasure).map }; };
+  const bondOf = (doc: Doc, a: number, b: number) => doc.bondBetween(a, b)!.id;
+
+  it('knows the answer, the starting structure and five bonds on carbon', () => {
+    const { doc, ids, r, map } = start(), [, c, o1, o2] = ids.map((id) => map.get(id)!);
+    expect(checkAttempt(r, doc, map)).toMatchObject({ ok: false, text: expect.stringContaining('started from') });
+    doc.edit('x', () => { doc.updateBond(bondOf(doc, c, o2), { order: 2 }); doc.updateAtom(o2, { charge: 0 }); });
+    const five = checkAttempt(r, doc, map);
+    expect(five).toMatchObject({ ok: false, atoms: [c] });
+    expect(five.text).toContain('five bonds');
+    doc.edit('x', () => { doc.updateBond(bondOf(doc, c, o1), { order: 1 }); doc.updateAtom(o1, { charge: -1 }); });
+    expect(checkAttempt(r, doc, map)).toMatchObject({ ok: true, match: 1 });
+  });
+
+  it('tells a missing charge, a broken single bond and a missing atom apart', () => {
+    const a = start(), [me, c, o1, o2] = a.ids.map((id) => a.map.get(id)!);
+    a.doc.edit('x', () => { a.doc.updateBond(bondOf(a.doc, c, o1), { order: 1 }); a.doc.updateBond(bondOf(a.doc, c, o2), { order: 2 }); a.doc.updateAtom(o2, { charge: 0 }); });
+    expect(checkAttempt(a.r, a.doc, a.map).text).toMatch(/Hydrogens stay put/);
+    a.doc.undo();
+    a.doc.edit('x', () => { a.doc.removeBond(bondOf(a.doc, me, c)); });
+    expect(checkAttempt(a.r, a.doc, a.map).text).toMatch(/single bond is broken/);
+    a.doc.undo();
+    a.doc.edit('x', () => { a.doc.removeAtom(me); });
+    expect(checkAttempt(a.r, a.doc, a.map).text).toMatch(/is missing/);
+  });
+
+  it('finds the same skeleton in a structure drawn from nothing', () => {
+    const { r } = start(), other = acetate();
+    expect(matchAtoms(r.base, other.doc)?.size).toBe(4);
+    expect(matchAtoms(r.base, acetamide().doc)).toBeNull();
+  });
+
+  it('hints in words, then with the arrows', () => {
+    const { doc, r } = start(), flows = arrowsBetween(r.frame, r.list[0], r.list[1])!;
+    expect(hintFor(r, flows)).toMatch(/^Move a lone pair on oxygen into the (O–C|C–O) bond/);
+    const n = doc.arrows.size;
+    expect(drawHint(doc, flows, plainMeasure)).toHaveLength(2);
+    expect(doc.arrows.size).toBe(n + 2);
+  });
+});

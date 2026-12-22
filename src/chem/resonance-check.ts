@@ -45,6 +45,9 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
   const { s, hydrogens, charges, unread } = read;
+  // (a carbon with five bonds has fewer electrons to give than it has bonds, so it can't be counted)
+  const five = unread.filter((id) => { const a = attempt.atoms.get(id)!; return !a.label && a.z >= 5 && a.z <= 9 && attempt.bondOrderSum(id) > 4; });
+  if (five.length) return no(`${cap(an(elementWord(attempt.atoms.get(five[0])!.z)))} here has ${attempt.bondOrderSum(five[0]) === 5 ? 'five' : 'more than four'} bonds, so more than eight electrons. When a new π bond forms, another bond or lone pair has to give way.`, five);
   if (unread.length) return no('This atom’s label can’t be read. Keep the labels as they were.', unread);
   // five bonds before anything else: it is the usual slip
   const at = (sites: number[]) => sites.map((i) => map.get(f.sites[i].id)!);

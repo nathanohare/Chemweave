@@ -384,6 +384,7 @@ import { StructurePictures } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
+import { extent } from './chem/resonance-draw';
 import { drawHint, drawResonance, placePracticeCopy } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
@@ -19546,6 +19547,9 @@ function pickedResonance(): Resonance | null {
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
   if (!atoms.size) { const all = doc.fragments(); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
   if (!atoms.size) { flash(WHY.structure); return null; }
+  // (a counterion picked with it, Na⁺ say, has nothing to show)
+  const more = [...atoms].filter((id) => doc.neighbors(id).length);
+  if (more.length && more.length < atoms.size) { atoms.clear(); for (const id of more) atoms.add(id); }
   const first = [...atoms][0], own = doc.fragmentOf(first);
   if ([...atoms].some((id) => !own.has(id))) { flash('Select one structure at a time to see its resonance structures.'); return null; }
   const r = resonanceOf(doc, atoms);
@@ -19566,8 +19570,9 @@ function previewResonance(given?: Resonance): void {
   const r = given ?? pickedResonance();
   if (!r) return;
   const room = canvasRoom(), box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
-  for (const a of r.base.atoms.values()) {
-    const p = renderer.toScreen(a);
+  const e = extent(r.base, measureOf(r.base));
+  for (const c of [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x1, y: e.y2 }, { x: e.x2, y: e.y2 }]) {
+    const p = renderer.toScreen(c);
     box.x1 = Math.min(box.x1, p.x + room.x1); box.x2 = Math.max(box.x2, p.x + room.x1);
     box.y1 = Math.min(box.y1, p.y + room.y1); box.y2 = Math.max(box.y2, p.y + room.y1);
   }

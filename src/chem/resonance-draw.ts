@@ -7,7 +7,7 @@ import { Doc as Drawing } from '../model';
 import type { Rect, Vec } from '../geom';
 import { angleOf, DEG, fromAngle, normAngle, passParam, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { boxOf as boxOfPoints, bracketsAround, padRect, unionRect } from '../objects';
+import { boxOf as boxOfPoints, bracketsAround, padRect, unionRect, headBend } from '../objects';
 import { chargesByAtoms } from './charge-signs';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { hLabel } from './hydrogen-count';
@@ -39,7 +39,7 @@ export function addFlows(doc: Doc, flows: readonly Flow[], measure: MeasureOf = 
       ...(st.arrowWidth !== undefined ? { lineWidth: st.arrowWidth } : {}), ...(pin ? { pin } : {}),
     };
     // (a fishhook's one barb is on the outside of its curve)
-    if (f.k === 1 && !push.bez && push.sweep < 0) arrow.headStyle = 'halfRight';
+    if (f.k === 1 && headBend(arrow) < 0) arrow.headStyle = 'halfRight';
     made.push(doc.addArrow(arrow).id);
   }
   return made;

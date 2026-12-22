@@ -231,7 +231,8 @@ export function showPracticeCard(r: Resonance, host: PracticeHost): void {
       if (!map) { done = true; check.textContent = 'New Copy'; tell('The copy is gone. Choose New Copy to try again.', 'wrong'); return; }
     }
     const v = checkAttempt(r, doc, map);
-    host.point(v.atoms);
+    // (with nothing to point at, the selection stays on the copy)
+    if (v.atoms.length) host.point(v.atoms);
     if (!v.ok) { tell(v.text, 'wrong'); return; }
     if (v.match !== undefined && found.has(v.match)) { tell('Right, but you have already found this one. Try to move the electrons further.', 'wrong'); return; }
     if (v.match !== undefined) found.add(v.match); else extra++;

@@ -520,17 +520,22 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>): Resonance | NoRe
   return { base, frame: f, list: inOrder(f, { ...drawn, drawn: true }, rest), notes };
 }
 
-/** One structure for each place the electrons can be, and the drawn one's other ring alternations where they are few. */
+/** One structure for each place the electrons can be, and a few of the drawn one's other ring alternations. */
 function choose(f: Frame, found: Lewis[], notes: string[]): Lewis[] {
   const groups = new Map<string, Lewis[]>();
   for (const s of found) { const k = s.nb.join(',') + f.sites.map((_x, i) => piAt(f, s, i)).join(''); groups.set(k, [...groups.get(k) ?? [], s]); }
   const out: Lewis[] = [];
   for (const g of groups.values()) {
     const own = g.includes(f.drawn);
-    if (own && g.length <= MAX_KEKULE) { out.push(...g); continue; }
+    if (own) {
+      // the nearest first, and of those the ones with the most whole benzene rings
+      const near = [...g].sort((a, b) => bondsMoved(a, f.drawn) - bondsMoved(b, f.drawn) || compare(scoreOf(f, a), scoreOf(f, b)));
+      out.push(...near.slice(0, MAX_KEKULE));
+      if (g.length > MAX_KEKULE) notes.push(`The rings’ double bonds can alternate in ${g.length} ways; ${MAX_KEKULE} are shown.`);
+      continue;
+    }
     // (the one that moves the fewest bonds; where they tie, the one with the most whole benzene rings)
-    out.push(own ? f.drawn : g.reduce((a, b) => (bondsMoved(b, f.drawn) - bondsMoved(a, f.drawn) || compare(scoreOf(f, b), scoreOf(f, a))) < 0 ? b : a));
-    if (own) notes.push(`The rings’ double bonds can alternate in ${g.length} ways; one is shown.`);
+    out.push(g.reduce((a, b) => (bondsMoved(b, f.drawn) - bondsMoved(a, f.drawn) || compare(scoreOf(f, b), scoreOf(f, a))) < 0 ? b : a));
   }
   // a nitro group's or carboxylate's two forms are shown once, not again with every other structure
   const twins = new Map<string, Lewis>();
