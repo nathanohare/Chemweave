@@ -1,6 +1,6 @@
 // SVG pictures of a drawing, from the same recorded shapes and text as the EMF pictures.
 
-import { Item, Seg, ImageItem, parseColor } from './vector';
+import { Item, Seg, ImageItem, itemBounds } from './vector';
 import { EmfBox, placed, type EmfPixels } from './emf';
 import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
@@ -22,8 +22,9 @@ const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'
  * opacity, which every SVG reader takes (PowerPoint's and Word's don't all read rgba()).
  */
 function paint(attr: 'fill' | 'stroke', colour: string): string {
-  if (!/^rgba?\(/i.test(colour.trim())) return `${attr}="${esc(colour)}"`;
-  const { r, g, b, a } = parseColor(colour);
+  // (#rrggbbaa too)
+  if (!/^(rgba?\(|#([0-9a-f]{4}|[0-9a-f]{8})$)/i.test(colour.trim())) return `${attr}="${esc(colour)}"`;
+  const [r, g, b, a] = colorChannels(colour) ?? [0, 0, 0, 1];
   const hex = '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
   return `${attr}="${hex}"${a < 1 ? ` ${attr}-opacity="${n(Math.max(0, a))}"` : ''}`;
 }
@@ -32,7 +33,7 @@ function paint(attr: 'fill' | 'stroke', colour: string): string {
  * A clip's name from its own outline (a hash of it): the same outline always has the same name, so a drawing's SVG is the
  * same each time it is made, and two pictures put on one page never share a name for different outlines.
  */
-function clipName(prefix: string, outline: string): string {
+export function clipName(prefix: string, outline: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < outline.length; i++) h = Math.imul(h ^ outline.charCodeAt(i), 0x01000193);
   return `${prefix}${(h >>> 0).toString(36)}`;
@@ -132,68 +133,46 @@ export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: 
   return missed;
 }
 
-/** The most pieces a marked path is written in, and the longest color repeated on each (a damaged file's can be any length). */
-const MAX_PIECES = 2000, MAX_COLOR = 64;
-
 /**
- * A marked path in its separate pieces: all the bonds of one color are recorded as one path, and
- * each must be looked at where it is (one molecule on a dark shape, another beside it). Pieces that
- * would look different apart stay together: all of a see-through color (where two cross would show
- * darker), and a filled piece with the ones inside it (its holes).
+ * The items a page shows, for printing: what lies outside its box is left out, so a drawing over many pages isn't written whole
+ * on each. All the bonds of one color are recorded as one path: of a path, only the pieces on the page.
  */
-function inkPieces(segs: Seg[], color: string, filled: boolean): Seg[][] {
-  const a = colorChannels(color)?.[3];
-  if (a === undefined || a < 1 || color.length > MAX_COLOR) return [segs];
-  const all: Seg[][] = [];
-  let closed = false;
-  for (const s of segs) {
-    if (s.k === 'M') all.push([]);
-    // (going on after closing: from the start of the piece before)
-    else if (closed || !all.length) return [segs];
-    all[all.length - 1].push(s);
-    closed = s.k === 'Z';
+function onPage(items: readonly Item[], box: EmfBox): Item[] {
+  const out: Item[] = [];
+  const shows = (it: Item) => {
+    const b = itemBounds([it]);
+    // (room for what the bounds leave out: a miter's point, and letters lower or higher than most)
+    const past = 1 + (it.kind === 'text' ? it.size : it.kind === 'path' ? (it.stroke?.width ?? 0) * 2 : 0);
+    // (one whose place isn't known, a damaged file's, is left in)
+    return !b || !(b.x1 > box.x2 + past || b.x2 < box.x1 - past || b.y1 > box.y2 + past || b.y2 < box.y1 - past);
+  };
+  for (const it of items) {
+    if (!shows(it)) continue;
+    if (it.kind !== 'path') { out.push(it); continue; }
+    const pieces: Seg[][] = [];
+    for (const s of it.segs) { if (s.k === 'M' || !pieces.length) pieces.push([]); pieces[pieces.length - 1].push(s); }
+    const kept = pieces.filter((segs) => shows({ ...it, segs }));
+    out.push(kept.length === pieces.length ? it : { ...it, segs: kept.flat() });
   }
-  const drawn = all.filter((p) => p.length > 1);
-  if (drawn.length < 2) return drawn;
-  if (!filled) {
-    // (a great many, a page of dashed lines: several to a path)
-    const step = Math.ceil(drawn.length / MAX_PIECES);
-    return step === 1 ? drawn : Array.from({ length: Math.ceil(drawn.length / step) }, (_, i) => drawn.slice(i * step, (i + 1) * step).flat());
-  }
-  if (drawn.length > MAX_PIECES) return [segs];
-  const boxes = drawn.map((p) => {
-    const b = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
-    for (const s of p) if (s.k !== 'Z') { b.x1 = Math.min(b.x1, s.x); b.x2 = Math.max(b.x2, s.x); b.y1 = Math.min(b.y1, s.y); b.y2 = Math.max(b.y2, s.y); }
-    return b;
-  });
-  const area = (b: (typeof boxes)[number]) => (b.x2 - b.x1) * (b.y2 - b.y1);
-  // (largest first, so each piece meets the outermost one it is inside)
-  const bySize = boxes.map((_b, i) => i).sort((p, q) => area(boxes[q]) - area(boxes[p]) || p - q);
-  const groups: { box: (typeof boxes)[number]; at: number[] }[] = [];
-  for (const i of bySize) {
-    const b = boxes[i], g = groups.find(({ box: c }) => b.x1 >= c.x1 && b.x2 <= c.x2 && b.y1 >= c.y1 && b.y2 <= c.y2);
-    if (g) g.at.push(i); else groups.push({ box: b, at: [i] });
-  }
-  return groups.map((g) => g.at.sort((p, q) => p - q)).sort((p, q) => p[0] - q[0]).map((at) => at.flatMap((i) => drawn[i]));
+  return out;
 }
 
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
-export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts). */ markInk = false): string {
+export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts), and only what is on the page is written. */ markInk = false): string {
   const W = box.x2 - box.x1, H = box.y2 - box.y1;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
   const clips = new Map<string, string>();
   const clipsDone = new Set<string>();
-  for (const it of items) {
+  for (const it of markInk ? onPage(items, box) : items) {
     const at = out.length;
     if (it.kind === 'path') {
       const ink = markInk && it.ink ? ' data-ink="1"' : '';
       if (!it.segs.some((s) => s.k !== 'M')) continue;
-      const pieces = ink ? inkPieces(it.segs, it.fill ?? it.stroke?.color ?? '', !!it.fill) : [it.segs];
-      if (it.fill) for (const d of pieces) out.push(`<path d="${pathData(d)}" ${paint('fill', it.fill)}${ink}/>`);
+      if (it.fill) out.push(`<path d="${pathData(it.segs)}" ${paint('fill', it.fill)}${ink}/>`);
       else if (it.stroke) {
         const st = it.stroke;
-        for (const d of pieces) out.push(`<path d="${pathData(d)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"${ink}/>`);
+        out.push(`<path d="${pathData(it.segs)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"${ink}/>`);
       }
     } else if (it.kind === 'image') {
       // turned about its middle, and flipped about it (Arrange ▸ Flip) before turning, as the PDF has it

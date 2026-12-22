@@ -107,18 +107,21 @@ const MAX_SHEET_CELLS = 1_000_000;
 /** Whether odd and even count slides (a slide's own number), not the pages printed (handouts, the outline). */
 const bySlide = (o: PrintOptions) => o.slideLayout === '1' || o.slideLayout === 'notes';
 
+interface SheetFrom { place: number; page: LogicalPage }
+
 /** The sheets as they print: the pages picked, on the paper, in the colors chosen (pictures apart). */
-export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 'slides' | 'sheet'>): { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null } | { error: string } {
-  let pages = job.pages;
+export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 'slides' | 'sheet'>): { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null; /** The first page on each sheet, and its place among the pages made. */ from: SheetFrom[] } | { error: string } {
+  let places = job.pages.map((_p, i) => i);
   // (slides were picked when the pages were made; a sheet's choices are its own page setup)
   if (!src.slides) {
     // (what is selected was made by itself: all its pages)
-    const got = pickPages(pages.length, o, job.current ?? 0);
+    const got = pickPages(places.length, o, job.current ?? 0);
     if ('error' in got) return got;
-    pages = got.pages.map((i) => job.pages[i]);
+    places = got.pages;
   } else if (o.parity !== 'all' && !bySlide(o)) {
-    pages = pages.filter((_p, i) => (i % 2 === 0) === (o.parity === 'odd'));
+    places = places.filter((i) => (i % 2 === 0) === (o.parity === 'odd'));
   }
+  const pages = places.map((i) => job.pages[i]);
   if (!pages.length) return { error: 'There are no pages to print with these choices.' };
   if (src.sheet && pages.length > MAX_SHEET_PAGES) return { error: `That is ${pages.length.toLocaleString('en-US')} pages, more than can be printed at once: set a smaller print area, or choose Custom Print and up to ${MAX_SHEET_PAGES.toLocaleString('en-US')} pages.` };
   if (src.sheet) {
@@ -127,7 +130,8 @@ export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 
   }
   const layout = src.sheet ? { ...sheetLayout({ ...o, paper: 'setup', margins: 'none', scaling: 'fit', orientation: 'auto' }), paper: null } : { ...sheetLayout(o, job.setupPaper), ownMargins: job.ownMargins };
   const out = layOutSheets(pages, layout);
-  return { ...out, pages: out.pages.map((p) => recolorMarkup(p, o.color)), layout: src.sheet ? null : layout };
+  const from = out.pages.map((_p, i) => { const k = i * Math.max(1, layout.perSheet); return { place: places[k], page: pages[k] }; });
+  return { ...out, pages: out.pages.map((p) => recolorMarkup(p, o.color)), layout: src.sheet ? null : layout, from };
 }
 
 let open: PrintScreen | null = null;
@@ -147,7 +151,7 @@ export class PrintScreen {
   /** The pages are being made for the printer. */
   private busy = false;
   /** The page shown, with its pictures made, so zooming and resizing don't make them again. */
-  private shown: { sheets: object; at: number; pick: string; html: string } | null = null;
+  private shown: { sheets: object; at: number; pick: string; from: SheetFrom; html: string } | null = null;
   private side: HTMLElement;
   private view: HTMLElement;
   private stage: HTMLElement;
@@ -161,7 +165,7 @@ export class PrintScreen {
   private printer = '';
   /** The pages made, for the choices they were made for (makeKey). */
   private made: { key: string; job: PrintJob } | null = null;
-  private sheets: { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null } | null = null;
+  private sheets: { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null; from: SheetFrom[] } | null = null;
   private at = 0;
   private gen = 0;
   private timer = 0;
@@ -597,13 +601,16 @@ export class PrintScreen {
     const g = this.gen;
     const at = this.at;
     const html = s.pages[at];
-    // (which pages are picked: Odd Pages puts another page in the same place)
-    const pick = JSON.stringify([this.o.which, this.o.range, this.o.parity, this.o.perSheet, this.o.slideLayout]);
-    const turned = this.shown?.at !== at || this.shown.pick !== pick;
+    // whether another page shows than did: with the same choices of pages, one from another place; with others (Odd Pages puts
+    // another page in the same place, or leaves the first where it was), one that isn't the same page
+    const { which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat } = this.o;
+    const pick = JSON.stringify([which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat]);
+    const from = s.from[at], was = this.shown;
+    const turned = !was || (was.pick === pick ? was.from.place !== from.place : was.from.page.html !== from.page.html);
     if (this.shown?.sheets !== s || this.shown.at !== at) {
       const [made] = await picturesForPrint([html], s.w, s.h, this.o.pictureDpi, this.o.color);
       if (g !== this.gen || at !== this.at || s !== this.sheets || !this.el.open) return;
-      this.shown = { sheets: s, at, pick, html: made };
+      this.shown = { sheets: s, at, pick, from, html: made };
     }
     const shown = this.shown.html;
     // the page at the zoom asked for (1 pt = 4/3 CSS px)

@@ -74,6 +74,32 @@ describe('the Print screen', () => {
     s.close?.();
   });
 
+  it('keeps its scroll place for the same page, and starts another page put in its place at the top', async () => {
+    // (a drawing whose page 1 is blank: Skip Blank Pages puts page 2 in its place)
+    const make = async (o: { skipBlank: boolean }) => ({ pages: [1, 2, 3, 4].slice(o.skipBlank ? 1 : 0).map((i) => page(i)), current: 0 });
+    const s = openPrintScreen(source({ mode: 'drawing', pageGrid: true, makeKey: (o) => String(o.skipBlank), make }), { print: vi.fn(), flash: vi.fn() });
+    const top = vi.fn();
+    s.el.querySelector<HTMLElement>('.ps-stage')!.scrollTo = top as never;
+    await wait();
+    const skip = [...s.el.querySelectorAll('label')].find((l) => /Skip Blank Pages/.test(l.textContent ?? ''))!.querySelector('input')!;
+    if (skip.checked) { skip.checked = false; skip.dispatchEvent(new Event('change')); await wait(); }
+    top.mockClear();
+    // page 1 is the first of the odd pages too
+    choose(s, 'Odd/Even', 'odd');
+    await wait();
+    expect(s.el.querySelector('.ps-paper')!.textContent).toBe('Page 1');
+    expect(top).not.toHaveBeenCalled();
+    choose(s, 'Odd/Even', 'all');
+    await wait();
+    const now = [...s.el.querySelectorAll('label')].find((l) => /Skip Blank Pages/.test(l.textContent ?? ''))!.querySelector('input')!;
+    now.checked = true;
+    now.dispatchEvent(new Event('change'));
+    await wait();
+    expect(s.el.querySelector('.ps-paper')!.textContent).toBe('Page 2');
+    expect(top).toHaveBeenCalledWith(0, 0);
+    s.close?.();
+  });
+
   it('opens on the current page and prints just what it previews', async () => {
     const print = vi.fn(), src = source();
     const s = openPrintScreen(src, { print, flash: vi.fn() });
