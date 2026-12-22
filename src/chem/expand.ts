@@ -9,7 +9,7 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -18,6 +18,7 @@ import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pai
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
+import { aloneGraph } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -133,6 +134,12 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
   return miniSmiles(at >= 0 && ([5, 13].includes(g.atoms[at].z) || (at > 0 && !!g.atoms[0].hCount)) ? { ...charged, bonds: g.bonds } : g);
 }
 
+/** The atoms Expand Label draws a label with no bond, or one that takes none of its valence, as: aloneGraph, its charge in it. */
+const aloneOf = (doc: Doc, a: Atom): MiniGraph | null => {
+  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  return bonds.length < 2 && bonds.every(outsideValence) ? aloneGraph(a, bonds.length) : null;
+};
+
 /**
  * The SMILES Expand Label draws a label with one bond (or none) out from: labelSmiles, except that a
  * label whose bond meets another of its characters (ChemDraw's BeginAttach or EndAttach: O on the
@@ -143,6 +150,9 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
  */
 export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
+  const alone = aloneOf(doc, a);
+  if (alone) return miniSmiles(alone);
+  if (a.label && !a.group && unreadIon(a.label, deg, a.charge)) return null;
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
@@ -419,7 +429,7 @@ function tookPlace(doc: Doc, a: Atom, ids: readonly number[]): void {
   nameInPlaceOf(doc, 'a' + a.id, ids);
 }
 
-interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number }[]; bonds: [number, number, number, number?][] }
+interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number; rad?: number }[]; bonds: [number, number, number, number?][] }
 
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
@@ -453,19 +463,19 @@ function readMolblock(mb: string): RawMol {
     const st = parseInt(l.slice(9, 12), 10);
     bonds.push([parseInt(l.slice(0, 3), 10) - 1, parseInt(l.slice(3, 6), 10) - 1, parseInt(l.slice(6, 9), 10), st === 1 || st === 6 || (st === 3 && l.slice(6, 9).trim() === '2') ? st : 0]);
   }
-  // charges and isotopes (CTfile format: M  CHG and M  ISO, each a count then atom–value pairs; the first M  ISO line drops
+  // charges and isotopes (CTfile format: M  CHG, M  ISO and M  RAD, each a count then atom–value pairs; the first M  ISO line drops
   // the atom block's mass differences, as the file reader does), read after the counts line only: a title that reads
   // "M  CHG" is not one
   for (const l of lines.slice(4)) {
-    const chg = l.startsWith('M  CHG'), iso = l.startsWith('M  ISO');
-    if (!chg && !iso) continue;
+    const chg = l.startsWith('M  CHG'), iso = l.startsWith('M  ISO'), rad = l.startsWith('M  RAD');
+    if (!chg && !iso && !rad) continue;
     if (iso) for (const a of massDiff.splice(0)) delete a.iso;
     const n = parseInt(l.slice(6, 9), 10);
     for (let k = 0; k < n; k++) {
       const at = atoms[parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1];
       const v = parseInt(l.slice(14 + k * 8, 17 + k * 8), 10);
       if (!at || !Number.isFinite(v)) continue;
-      if (chg) at.chg = v; else at.iso = v;
+      if (chg) at.chg = v; else if (iso) at.iso = v; else at.rad = v;
     }
   }
   return { atoms, bonds };
@@ -635,13 +645,14 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // the label's own charge (kept apart from its text: PPh3 with a +) goes on its first atom, or a
   // negative one on the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻; review F398)
   // (none to add where its SMILES has it already, [N+]#N, a carboxylate's [O-] or a borate's [B-]: labelSmiles)
-  const q = (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || (a.charge === -1 && !a.group && !!a.label && !labelCharge(a.label) && raw.atoms.reduce((t, p) => t + p.chg, 0) === -1) ? 0 : a.charge ?? 0;
+  const alone = aloneOf(doc, a);
+  const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || (a.charge === -1 && !a.group && !!a.label && !labelCharge(a.label) && raw.atoms.reduce((t, p) => t + p.chg, 0) === -1) ? 0 : a.charge ?? 0;
   const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
     const z = elementNumber(p.sym);
     const charge = p.chg + (i === site.at ? q : 0);
-    ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(a.color ? { color: a.color } : {}) }).id);
+    ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(alone && p.rad ? { radical: p.rad === 1 ? 'singlet' : p.rad === 2 ? 'doublet' : 'triplet' } : {}), ...(a.color ? { color: a.color } : {}) }).id);
   });
   // (a wedge or hashed wedge as the engine drew it, from its first atom, swapped when the group
   // is placed mirrored so each centre keeps its configuration (@ or / marks in a nickname's SMILES)

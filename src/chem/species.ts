@@ -16,7 +16,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, maxValence, metalFormul
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
@@ -470,6 +470,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     return { body, written: 0, charge: parts.reduce((s, p) => s + p.charge, 0), graph: joined(parts.map((p) => p.graph)), kind: 'reagent', name: parts.map((p) => p.name ?? p.body).join(' · '), ...drawn };
   }
   if (!written) {
+    // (KO2 is potassium superoxide and KO3 its ozonide, IUPAC Red Book 2005, table IX, not a K–O–O radical)
+    const m = /^(Li|Na|K|Rb|Cs)(O2|O3)$/.exec(body), ion = m && chargedDiatomic(m[2], 0, -1);
+    if (m && ion) {
+      const z = elementNumber(m[1])!;
+      return { body, written: 0, charge: 0, graph: joined([{ atoms: [{ z, charge: 1, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, ion]), name: `${elementName(m[1])} ${m[2] === 'O2' ? 'superoxide' : 'ozonide'}`, kind: 'reagent' };
+    }
     const salt = readSalt(body);
     if (salt) return salt;
   }
@@ -832,4 +838,19 @@ export function loneIon(label: string, charge: number): MiniGraph | null {
   if (Math.abs(q) < 2 || Math.abs(q) > 4 || (charge && labelCharge(label))) return null;
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
   return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
+}
+
+/**
+ * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts
+ * in its valence) and is read as an inorganic molecule or ion: O2 with a −, KO2, Na2O2, ozone, SO4 with a 2−. Expand
+ * Label draws these, as the molfile writer writes them. Null for any other label, and for one with carbon or
+ * with a metal's neutral ligands, drawn out from its text.
+ */
+export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>, bonds: number): MiniGraph | null {
+  if (!a.label || a.group || a.isotope || a.radical || isGenericLabel(a.label)) return null;
+  const ion = chargedDiatomic(a.label, 0, a.charge);
+  if (ion || bonds) return ion ?? null;
+  const read = a.charge ? null : readSpecies(a.label, { fragments: true });
+  const g = a.charge ? loneIon(a.label, a.charge) : read && !read.expected && !read.drawn && read.kind !== 'radical' ? read.graph : null;
+  return g && g.atoms.length > 1 && !g.atoms.some((x) => x.dummy || x.z === 6) && !g.bonds.some((b) => b.order === 9) ? g : null;
 }

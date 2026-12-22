@@ -12,7 +12,7 @@ import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { diatomicBridge } from './diatomic-bridge';
-import { atomLabelGraph, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
+import { atomLabelGraph, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { givenPairs } from './given-pairs';
@@ -223,7 +223,7 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (N2 or O2 between two atoms, one bond on each of its atoms: within their valences)
     else if (diatomicBridge(doc, a)) { /* nothing to say */ }
-    else if (!atomLabelGraph(a, ext)) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
+    else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
       // (a bridging OMe or Cl may go past its valence by its bonds to metals)

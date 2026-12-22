@@ -9,7 +9,7 @@ import { metalCarbonyl } from './hapto';
 import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, labelGraph, labelJoinAt, laterAtom, readAsWritten, MiniGraph } from './labels';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, MiniGraph } from './labels';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
@@ -1402,6 +1402,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (superoxide, peroxide and the like with their charges, unpaired electron and no hydrogens)
       const charged2 = !a.group && !charged.get(id) ? chargedDiatomic(a.label, own - later, a.charge) : undefined;
       if (charged2) { g = charged2; inGraph = true; }
+      else if (!a.group && unreadIon(a.label, own - later, a.charge)) g = null;
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)

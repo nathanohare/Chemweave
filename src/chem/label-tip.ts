@@ -5,7 +5,7 @@
 import { groupFormula } from './group-formula';
 import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
 import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
-import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
@@ -78,7 +78,9 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const pair = !own && ext.length === 2 && joins?.length === 2 && joins[0] + joins[1] === 1 && ext[0] === ext[1] ? bridgeOrder(text, ext[0]) : 0;
   // (a charge beside the label, N2 or SO2 from the charge tool, is read with it and shown on its atom, as in a saved file)
   const plain = charge ? atomLabelGraph({ label: text, charge }, Math.round(sum), ext.length) : labelGraph(text, Math.round(sum), ext.length);
-  const read = plain && withLabelCharge(plain, text, charge, sum);
+  // (superoxide, a disulfide ion and the like on a dative bond, as the molfile writer has them)
+  const ion = !own && sum === 0 ? chargedDiatomic(text, 0, charge) : undefined;
+  const read = ion ?? (plain && withLabelCharge(plain, text, charge, sum));
   const g = own ? atomLabelGraph({ label: text, group }, 0) : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;

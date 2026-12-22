@@ -387,7 +387,8 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   const most = maxValence(atoms[head].z, q);
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
   // (nor S or Se with an oxo and an OH, a sulfinic acid's: its O takes the charge)
-  const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && u === 4;
+  // (nor one with two single bonds, a disulfide's: the last S of CH3–S2 −, the acid O of SCH2CO2 −)
+  const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || u === 2);
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
   // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
   const open = (z: readonly number[]) => atoms.findIndex((x, i) => i !== head && z.includes(x.z) && !x.charge && hasH(i));
