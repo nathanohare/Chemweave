@@ -10,6 +10,7 @@ import { htmlToRich } from '../text/html';
 import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { bibliography, type BibEntry } from '../document/references';
 import { plainText } from '../richtext';
+import { pushAll } from './min-max';
 import { readRtf } from './rtf';
 
 export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'>;
@@ -119,7 +120,7 @@ function bibliographyAsText(t: DocText): ChunkText {
     // (most often alone in its paragraph)
     for (const l of [...(bib && entries.length && !plainText(rest) ? [] : [rest]), ...(bib ? entries.map((e) => look(e, bib)) : [])]) {
       if (paras.length) runs.push({ text: '\n' });
-      runs.push(...l);
+      pushAll(runs, l);
       paras.push({ ...t.paras[i] });
     }
   });
