@@ -4,9 +4,9 @@
 // RXN file has a place for it, the structural repeat unit S-group (SRU: BIOVIA CTfile Formats 2020, M  STY, M  SMT,
 // M  SDI; V3000 SGROUP SRU), as a MOL file does; CML and ChemDoodle JSON as written here have none, and say so.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeRxnFile, writeSdfFile } from '../src/io/chem-formats';
-import { repeatGroups } from '../src/chem/polymer';
+import * as polymer from '../src/chem/polymer';
 import { bracketsAround } from '../src/objects';
 import { ACS_1996 } from '../src/style';
 import { Doc, type Arrow } from '../src/model';
@@ -27,7 +27,7 @@ function drawing(...parts: ((d: Doc) => void)[]): Doc {
   return d;
 }
 const open = (fmt: 'sdf' | 'rxn', text: string) => sceneToDoc(readScene(fmt, text)!, ACS_1996, null, { fromFile: true }).doc;
-const units = (d: Doc) => repeatGroups(d).map((g) => [g.text, g.inner.length, g.crossing.length]).sort();
+const units = (d: Doc) => polymer.repeatGroups(d).map((g) => [g.text, g.inner.length, g.crossing.length]).sort();
 const LOST = /1 repeat unit written without its brackets and label \(this file keeps no brackets/;
 
 describe('a polymer\'s repeat unit in files of several structures', () => {
@@ -49,10 +49,46 @@ describe('a polymer\'s repeat unit in files of several structures', () => {
     });
   }
 
-  it('keeps its brackets round it beside a numbered group drawn out, which moves it over', () => {
-    // (CH3-[CH2CH2]12-CH3 is drawn out to 26 carbons in the file, so the polymer right of it moves clear)
-    const d = open('sdf', writeSdfFile(drawing((x) => chain(x, 100, '12'), (x) => chain(x, 160, 'n'))).text);
-    expect(units(d)).toContainEqual(['n', 2, 2]);
+  for (const v3000 of [false, true]) {
+    it(`moves its brackets with it beside a numbered group drawn out, ${v3000 ? 'V3000' : 'V2000'}`, () => {
+      // (CH3-[CH2CH2]12-CH3 is drawn out to 26 carbons in the file, growing left, so the polymer left of it moves clear)
+      const sdf = writeSdfFile(drawing((x) => chain(x, 100, 'n'), (x) => chain(x, 160, '12')), { v3000 });
+      const rxn = writeRxnFile(drawing((x) => chain(x, 100, 'n'), (x) => x.addArrow(ARROW), (x) => chain(x, 260, '12')), 'x', { v3000 });
+      for (const [fmt, w] of [['sdf', sdf], ['rxn', rxn]] as const) {
+        const m = readScene(fmt, w.text)!.mols.find((q) => q.repeats?.some((g) => g.label === 'n'))!;
+        const xs = m.atoms.map((a) => a.x), bx = m.repeats![0].brackets.map((b) => b[0]);
+        // (each bracket crosses one of the chain's end bonds)
+        expect(Math.min(...bx), fmt).toBeGreaterThan(Math.min(...xs)); expect(Math.max(...bx), fmt).toBeLessThan(Math.max(...xs));
+        expect(units(open(fmt, w.text)), fmt).toEqual([['12', 2, 2], ['n', 2, 2]]);
+      }
+    });
+  }
+
+  it('keeps a numbered group inside it, and a group numbered 1, as a MOL file does', () => {
+    // CH3-[CH2-[CH2]3-CH2]n-CH3
+    const d = drawing((x) => {
+      const a = [0, 1, 2, 3, 4].map((i) => x.addAtom(100 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 4; i++) x.addBond(a[i].id, a[i + 1].id, 1);
+      for (const [x1, x2, y, label] of [[106, 143, 80, 'n'], [118.5, 131, 88, '3']] as const) {
+        const [l, r] = bracketsAround({ x1, y1: y, x2, y2: 192 - y }, 'square');
+        x.addShape(l); x.addShape({ ...r, repeat: label });
+      }
+    });
+    expect(units(d)).toEqual([['3', 1, 2], ['n', 3, 2]]);
+    for (const v3000 of [false, true]) {
+      const w = writeSdfFile(d, { v3000 });
+      expect(w.notes).toEqual([]);
+      expect(units(open('sdf', w.text))).toEqual([['3', 1, 2], ['n', 3, 2]]);
+    }
+    expect(units(open('sdf', writeSdfFile(drawing((x) => chain(x, 100, '1'))).text))).toEqual([['1', 2, 2]]);
+  });
+
+  it('works the groups out once for a drawing of many', () => {
+    const d = drawing((x) => { for (let i = 0; i < 40; i++) chain(x, 100 + i * 60, 'n'); });
+    const all = vi.spyOn(polymer, 'repeatGroups');
+    writeSdfFile(d);
+    expect(all.mock.calls.length).toBeLessThan(5);
+    all.mockRestore();
   });
 
   it('is said to be left out of a CML or ChemDoodle JSON file', () => {

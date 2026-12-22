@@ -100,7 +100,8 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   const connectors: Arrow[] = [];
   // (and lines drawn in PowerPoint stay PowerPoint lines, while they are ones PowerPoint can draw)
   // (a plain structure's arrows as any structure's, unless it is hidden: OleMark.plain)
-  const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || isElbow(r)) || pptLine(r));
+  // (and one with a wavy line that joins no shapes goes in a picture: PowerPoint has no wavy line)
+  const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || (isElbow(r) && r.line !== 'wavy')) || pptLine(r));
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(r);
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(r.ole ? { ole: r.ole } : {}) });
   for (const sh of doc.shapes.values()) {

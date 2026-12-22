@@ -144,6 +144,11 @@ export interface FMol {
    * those not drawn out (a polymer's n, a count too large to draw out).
    */
   units?: RepeatUnit[];
+  /**
+   * In a scene made from a drawing for an SD or RXN file: every repeat group with its brackets and all
+   * its atoms, as Save As MOL writes them (a number drawn out as a multiple group, any other as a repeat unit).
+   */
+  groups?: MRepeat[];
   /** Repeat groups of the file with no brackets here (placeRepeatUnits), for the note. */
   unitsLeft?: number;
   /** Copolymer, modification and other bracketed groups of the file, which a drawing has none of, for the note. */
@@ -695,9 +700,9 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
 }
 
 /** The repeat units a drawing's own molfile holds, not drawn out (repeatsToWrite), for a writer whose file keeps them. */
-function keptUnits(mul: MulGroup[]): Pick<FMol, 'units'> {
-  const units = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label, ...(repeatCount(g.label) !== null ? { multiple: true } : {}), brackets: g.brackets, ...(g.round ? { round: true } : {}) }));
-  return units.length ? { units } : {};
+function keptUnits(mul: MulGroup[]): Pick<FMol, 'units' | 'groups'> {
+  const units = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label, ...(repeatCount(g.label) !== null ? { multiple: true } : {}) }));
+  return { ...(units.length ? { units } : {}), ...(mul.length ? { groups: mul } : {}) };
 }
 
 /**
@@ -733,7 +738,7 @@ const bracketPlace = (v: number): boolean => Math.abs(v) < 1e5;
  * the count, or a structural repeat unit (SRU) with its atoms and label; its brackets and whether
  * they are round.
  */
-interface MulGroup { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number[]; mult: number; label: string; brackets: [number, number, number, number][]; round?: boolean }
+type MulGroup = MRepeat;
 
 /**
  * A molecule written here with its repeat groups' brackets (MolfileOptions.repeats) read back as
@@ -2102,7 +2107,7 @@ function layOutReaction(scene: FScene, unit: number): void {
     const b = molBox(m);
     const dx = left - b.x1, dy = midY - (b.y1 + b.y2) / 2;
     for (const a of m.atoms) { a.x += dx; a.y += dy; }
-    for (const r of [...m.repeats ?? [], ...m.units ?? []]) r.brackets = r.brackets?.map(([x1, y1, x2, y2]) => [x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
+    for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
     return b.x2 - b.x1;
   };
   let x = 0;
@@ -2956,7 +2961,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
       }
     }
     // (a group not drawn out, a polymer's n or a count too large, goes with its atoms to a file that keeps it)
-    const keep = o.repeatUnits && whole.length ? repeatsToWrite(doc, it.atoms, x).filter((g) => g.kind === 'SRU') : [];
+    // (an SD or RXN file keeps every one, as a MOL file does: the numbered ones drawn out too)
+    const keep = o.repeatUnits && (o.repeatUnits === 'mol' ? repeats : whole).length ? repeatsToWrite(doc, it.atoms, x, undefined, repeats).filter((g) => o.repeatUnits === 'mol' || g.kind === 'SRU') : [];
     const reps = keep.length ? { repeats: keep } : {};
     // (`groupsAcross`: a Rac or Rel flag's and/or group numbered across the drawing, each flagged
     // structure its own, as Marvin, Ketcher and CML documents keep one numbering for the whole
@@ -2973,7 +2979,11 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     // (the numbered ones the file won't keep: one whose units can't be told apart in the molfile isn't in it)
     // (nor one the format has no place for: unitsFit)
     const kept = new Set<number>();
-    if (mol?.units && o.repeatUnits) {
+    if (mol && o.repeatUnits === 'mol') {
+      const left = keep.filter((g) => g.kind === 'SRU'), got = (mol.groups ?? []).filter((g) => g.kind === 'SRU' && g.atoms.length);
+      if (got.length === left.length) for (const g of left) kept.add(g.id!);
+      delete mol.units;
+    } else if (mol?.units && o.repeatUnits && o.repeatUnits !== 'mol') {
       const fits = unitsFit(mol, o.repeatUnits);
       if (mol.units.length === keep.length) keep.forEach((g, k) => { if (fits[k]) kept.add(g.id!); });
       mol.units = mol.units.filter((_, k) => fits[k]);
@@ -3070,7 +3080,7 @@ function moveClearOfGrown(scene: FScene, grown: { was: { x1: number; y1: number;
     const { dx, dy } = moves[i];
     if (!dx && !dy) return;
     for (const a of m.atoms) { a.x += dx; a.y += dy; }
-    for (const r of m.repeats ?? []) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
+    for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
   });
   for (const r of scene.arrows) {
     const t = shift(r.x1, r.y1), h = shift(r.x2, r.y2);
@@ -3129,8 +3139,7 @@ function ctabOf(mols: FMol[]): [MAtom[], MBond[], CtabExtra] {
         ...(b.endpts ? { endpts: b.endpts.map((k) => k + o), attach: b.attach === 'any' ? 'ANY' as const : 'ALL' as const } : {}) });
     }
     for (const g of m.sup ?? []) sgroups.push({ atoms: g.atoms.map((k) => k + o), label: g.label });
-    // (a repeat unit not drawn out, a polymer's n, with its brackets: as Save As MOL writes it)
-    for (const u of m.units ?? []) if (u.brackets?.length) repeats.push({ kind: 'SRU', atoms: u.atoms.map((k) => k + o), parents: [], mult: 0, label: u.label, brackets: u.brackets, ...(u.round ? { round: true } : {}) });
+    for (const g of m.groups ?? []) repeats.push({ ...g, atoms: g.atoms.map((k) => k + o), parents: g.parents.map((k) => k + o) });
     if (m.chiral) chiral = true;
   }
   return [atoms, bonds, { sgroups, chiral, ...(repeats.length ? { repeats } : {}) }];

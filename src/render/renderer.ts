@@ -2545,7 +2545,9 @@ export class Renderer {
     ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
     const from = a0 + (hasTail ? s * back : 0), to = a1 - (hasHead ? s * back : 0);
-    if (r.line === 'wavy') traceWave(ctx, [start, ...Array.from({ length: 49 }, (_, i) => add(center, fromAngle(from + ((to - from) * i) / 48, radius))), end], ctx.lineWidth);
+    // (along the sweep itself: the two angles can lie either side of the turn from 180° to −180°)
+    const run = sweep - s * back * (+hasTail + +hasHead);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...Array.from({ length: 49 }, (_, i) => add(center, fromAngle(from + (run * i) / 48, radius))), end], ctx.lineWidth);
     else {
       ctx.moveTo(start.x, start.y);
       ctx.arc(center.x, center.y, radius, from, to, sweep < 0);
@@ -3702,22 +3704,19 @@ function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurv
   const total = polylineLength(pts);
   if (total < 1e-6) return;
   const waves = Math.min(MAX_HASHES, Math.max(2, Math.round(total / (lw * 3.5)))), half = total / waves / 2;
+  // (lower on a line too short for whole waves)
+  const high = Math.min(lw * 4, half * 2.5);
   // (walked once along the line: every other stop is a wave's middle)
   let i = 1, gone = 0;
   const next = (want: number): { at: Vec; n: Vec } => {
-    for (;;) {
-      const l = dist(pts[i - 1], pts[i]);
-      if ((want <= gone + l && l > 1e-9) || i === pts.length - 1) {
-        const dir = l > 1e-9 ? mul(sub(pts[i], pts[i - 1]), 1 / l) : { x: 0, y: 0 };
-        return { at: add(pts[i - 1], mul(dir, Math.min(l, want - gone))), n: perp(dir) };
-      }
-      gone += l; i++;
-    }
+    while (i < pts.length - 1 && want > gone + dist(pts[i - 1], pts[i])) { gone += dist(pts[i - 1], pts[i]); i++; }
+    const l = dist(pts[i - 1], pts[i]), dir = l > 1e-9 ? mul(sub(pts[i], pts[i - 1]), 1 / l) : { x: 0, y: 0 };
+    return { at: add(pts[i - 1], mul(dir, Math.min(l, want - gone))), n: perp(dir) };
   };
   ctx.moveTo(pts[0].x, pts[0].y);
-  for (let w = 0; w < waves; w++) {
+  for (let w = 0; w < waves; w++) { // bounded: at most MAX_HASHES waves
     const mid = next((2 * w + 1) * half), end = next((2 * w + 2) * half);
-    const c = add(mid.at, mul(mid.n, (w % 2 ? -1 : 1) * lw * 4));
+    const c = add(mid.at, mul(mid.n, (w % 2 ? -1 : 1) * high));
     ctx.quadraticCurveTo(c.x, c.y, end.at.x, end.at.y);
   }
 }

@@ -432,7 +432,7 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
 
 export function arrowBox(r: Arrow): Rect {
   // (a bent double arrow's outer shaft and its head stick out past the curve by both; a wavy line's waves by 2.5 line widths)
-  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + (r.line === 'wavy' ? 2.5 * (r.lineWidth ?? 1) : 0);
+  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + (r.line === 'wavy' ? 2.5 * (r.lineWidth ?? 2) : 0);
   return padRect(boxOf(arrowPoints(r)), pad);
 }
 

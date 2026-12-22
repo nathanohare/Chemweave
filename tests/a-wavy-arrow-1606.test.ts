@@ -6,7 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { Renderer } from '../src/render/renderer';
 import { arrowBox } from '../src/objects';
-import type { Arrow } from '../src/model';
+import { Doc, type Arrow } from '../src/model';
+import { splitSlide } from '../src/deck/split-slide';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 const LW = 0.6;
@@ -45,6 +46,32 @@ describe('a wavy reaction arrow', () => {
     for (const w of waves) {
       expect(w.mid.x).toBeGreaterThan(b.x1 + LW / 2); expect(w.mid.x).toBeLessThan(b.x2 - LW / 2);
       expect(w.mid.y).toBeGreaterThan(b.y1 + LW / 2); expect(w.mid.y).toBeLessThan(b.y2 - LW / 2);
+    }
+  });
+
+  it('goes round a curved arrow\'s own arc, whichever way it points and turns', () => {
+    for (let k = 0; k < 16; k++) for (const sweep of [0.4, -0.4, 1.5, -1.5, 3, -3, 5, -5]) {
+      const a = (k * Math.PI) / 8, { r, waves } = drawn({ head: { x: 60 * Math.cos(a), y: 60 * Math.sin(a) }, sweep });
+      const b = arrowBox(r);
+      const out = waves.filter((w) => w.mid.x < b.x1 || w.mid.x > b.x2 || w.mid.y < b.y1 || w.mid.y > b.y2);
+      expect(out, `${k} ${sweep}`).toEqual([]);
+      // (an arc's length is its radius, half the chord over the sine of half the sweep, times the sweep; less the head)
+      const arc = (30 / Math.abs(Math.sin(sweep / 2))) * Math.abs(sweep);
+      expect(waves.length * LW * 3.5, `${k} ${sweep}`).toBeGreaterThan(arc - 9);
+      expect(waves.length * LW * 3.5, `${k} ${sweep}`).toBeLessThan(arc + 3);
+    }
+  });
+
+  it('has low waves on a line too short for whole ones', () => {
+    const { waves } = drawn({ head: { x: 0.8, y: 0 }, headStyle: 'none' });
+    for (const w of waves) expect(Math.abs(w.mid.y)).toBeLessThan(0.3);
+  });
+
+  it('goes to a slide in its structure\'s picture, not as a PowerPoint connector, which has no wavy line', () => {
+    for (const [line, n] of [['wavy', 0], ['solid', 1]] as const) {
+      const d = new Doc();
+      d.edit('d', () => { const { id: _id, ...a } = drawn({ line, elbow: true, head: { x: 60, y: 40 } }).r; d.addArrow(a); });
+      expect(splitSlide(d).connectors.length, line).toBe(n);
     }
   });
 
