@@ -218,16 +218,6 @@ describe('Newman and Torsion Settings ▸ the sample butane chart', () => {
   });
 });
 
-describe('A document linked to an SI project that could not be read', () => {
-  it('is read afresh by Update from SI, and one that was read is not', async () => {
-    const { siWasUnread } = await fresh<typeof import('../src/si/unread-link')>('../src/si/unread-link');
-    expect(await siWasUnread({ view: Promise.resolve(null) })).toBe(true);
-    expect(await siWasUnread({ view: Promise.reject(new Error('offline')) })).toBe(true);
-    expect(await siWasUnread({ view: Promise.resolve({ title: 'Example' }) })).toBe(false);
-    expect(await siWasUnread(undefined)).toBe(false);
-  });
-});
-
 describe('Assistant ▸ the whole document’s text', () => {
   it('is the whole text, so what is cut from it is said', () => {
     const text = 'word '.repeat(8000);

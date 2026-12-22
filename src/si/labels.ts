@@ -11,7 +11,7 @@ import { compoundName, fieldsOf, valuesOf, type Json, type SiCompound, type SiPr
 import { displayId, type IdReport } from './compound-ids';
 import { fieldDef, partText } from './fields';
 import { parseMarkup } from './markup';
-import { safeFilename } from './ids';
+import { ownValue, tableFile } from './tables';
 import { schemeLayout } from './scheme-draw';
 import { countText, type CountStyle } from './heading-format';
 
@@ -83,9 +83,6 @@ export function textObjects(text: string): TextObject[] {
   return parseMarkup(text).flatMap((p): TextObject[] => (p.figure ? [{ kind: 'figure', id: p.figure }] : p.table ? [{ kind: 'table', id: p.table }] : p.image ? [{ kind: 'image', id: p.image }] : []));
 }
 
-/** A table file's path from the project folder (an owner's tables/<id>.json). */
-export const tablePath = (ownerFolder: string, id: string): string => [ownerFolder, 'tables', `${safeFilename(id)}.json`].filter(Boolean).join('/');
-
 async function readJson(p: SiProject, rel: string): Promise<unknown> {
   const t = await p.folder.readText(rel);
   if (t === null) return null;
@@ -117,9 +114,9 @@ export async function computeLabels(p: SiProject, live: Record<string, string> =
     for (let index = 0; index < found.length; index++) {
       const o = found[index];
       if (o.kind === 'table') {
-        const t = await readJson(p, tablePath(folder, o.id));
+        const t = await readJson(p, await tableFile(p.folder, folder, o.id));
         add('table', o.id, key, index, isObj(t) ? t.label : '', name, place);
-      } else add('figure', o.kind === 'figure' ? o.id : '', key, index, o.kind === 'figure' ? dict(figs[o.id]).label : '', name, place);
+      } else add('figure', o.kind === 'figure' ? o.id : '', key, index, o.kind === 'figure' ? dict(ownValue(figs, o.id)).label : '', name, place);
     }
   };
 

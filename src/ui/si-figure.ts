@@ -30,6 +30,8 @@ export interface SiFigureHost extends SiPictureHost {
   captionStep?(save: () => Promise<void>): Promise<void>;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
+  /** Its label was typed and saved. */
+  labelChanged?(): void;
   /** Show where the figure is in the text (Go To Text). */
   goToText?(id: string): void;
   /** The caption's source in the compiled SI (source-map.ts), linking the Caption box to the Live Preview. */
@@ -60,11 +62,11 @@ export class SiFigureEditor {
     const h = el('h3', 'si-sub');
     h.append(this.title);
     this.title.textContent = title;
-    addInfo(h, `The figure as it prints, about its printed size${host.caption ? '' : '; its caption is the line under it in the text'}. Double-click it to draw it again; click it for the Figure tab on the ribbon to change the picture or set its width.`);
+    addInfo(h, `The figure as it prints, about its printed size${host.caption ? '' : '; its caption is the line under it in the text'}. Double-click it to draw it again; click it for the Picture Format tab on the ribbon to change the picture or set its width.`);
     if (host.goToText) h.append(goToTextButton('figure', () => host.goToText!(id)));
     const lab = el('label', 'si-part');
     this.labelBox.placeholder = 'Automatic';
-    this.labelBox.addEventListener('change', () => void this.save({ label: this.labelBox.value.trim() }));
+    this.labelBox.addEventListener('change', () => void this.save({ label: this.labelBox.value.trim() }).then((ok) => { if (ok) this.host.labelChanged?.(); }));
     lab.append('Label', this.labelBox);
     lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
     const row = el('div', 'si-objrow');
@@ -151,7 +153,7 @@ export class SiFigureEditor {
     if (this.gone) return;
     const st = this.state;
     this.labelBox.value = String(this.entry.label ?? '');
-    this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width, shownEdit(this.entry)) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Figure tab’s Change Picture or Paste Picture.'));
+    this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width, shownEdit(this.entry)) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Picture Format tab’s Change Picture or Paste Picture.'));
   }
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */

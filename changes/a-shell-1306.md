@@ -17,7 +17,6 @@ Fixed: Assistant: the "Will send" list is read again when you click in the quest
 Fixed: Assistant: an item you left out of the "Will send" list stays left out for its tab while you go to other tabs and back. When the page can't be read, the list stays and the question isn't sent without it.
 Fixed: Canvas: a pinch or pan goes on from the new view when a zoom command changes the view meanwhile, and text being typed then is measured at the new zoom.
 Fixed: Document: a document linked to an SI project notices a changed section text, table, picture or spectrum PDF in the project's folder, not only changed structures and data.
-Fixed: Document: Update from SI reads an SI project again when it could not be read the time before, such as from a cloud folder that was offline.
 Fixed: Import Structures: closing the structure reader while it is starting leaves nothing running, and what was waiting for it is told.
 Fixed: Newman Projection: xTB calculations for a method or bond you have left start no more conformers or angles, and going back to the method works them all out.
 Fixed: Spreadsheet: cells pasted from another window are checked first. A structure that can't be read is left out with a message, instead of going into the sheet damaged.

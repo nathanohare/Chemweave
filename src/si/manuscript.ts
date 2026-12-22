@@ -17,8 +17,9 @@ import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
-import { isQuant, isRacemic } from './ms-parse';
+import { headerField, isQuant, isRacemic, parseValues, yieldKinds } from './ms-parse';
 import { notAfter } from '../regex-behind';
+import { letterId } from '../chem/compound-numbers';
 
 /** What the manuscript needs from the SI: its targets (compounds and labels) and the page each is on. */
 export interface SiView {
@@ -93,7 +94,12 @@ const ID_TOKEN = notAfter(/(\d{1,3})([a-z]{0,2}[′'″]{0,2})(?![\p{L}\p{N}′'
 /** The letters typed after a compound number field (2 + "a"). */
 const LETTERS = /^[a-z]{1,2}[′'″]{0,2}(?![\p{L}\p{N}])/u;
 /** Words a bold number after them is a label or an entry, not a compound. */
-const NOT_COMPOUND = /\b(?:table|figure|fig\.|scheme|chart|equation|eq\.|entry|entries|step|ref\.?|page|section)\s*$/i;
+const NOT_COMPOUND = /\b(?:tables?|figures?|figs?\.|figs|schemes?|charts?|equations?|eqs?\.|eqs|entry|entries|step|refs?\.?|pages?|sections?)\s*$/i;
+/**
+ * The same for a plain number joined to the first by "and", "or", "to", "&" or a dash: "Figures 1 and 2",
+ * "Tables 1–3". After a comma or with a letter it can be a compound: "Table 2, entries 1–3, 3a", "In Schemes 1, 2, 3a".
+ */
+const NOT_COMPOUND_NEXT = /\b(?:tables|figures|figs\.?|schemes|charts|equations|eqs\.?|entries|refs\.?|pages|sections)\s?\d{1,3}(?:\s?[–—-]\s?\d{1,3})?\s?(?:[–—-]|(?:and|or|to|&)\s)\s?$/i;
 
 const normId = (s: string): string => s.replace(/\s+/g, '').replace(/['″]/g, (m) => (m === '″' ? '′′' : '′')).toLowerCase();
 
@@ -165,8 +171,8 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: numb
       const a = starts[i] + m.index!, b = a + m[0].length;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
-      const before = full.slice(Math.max(0, a - 24), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
-      if (NOT_COMPOUND.test(before)) continue;
+      const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
+      if (NOT_COMPOUND.test(before) || (!m[2] && NOT_COMPOUND_NEXT.test(before))) continue;
       const after = full.slice(b, b + 12);
       // a decimal, or part of one: 2.1, 1,5, 0.25
       if (/\d[.,]$/.test(before) || /^[.,]\d/.test(after)) continue;
@@ -372,15 +378,18 @@ export function compoundNumbers(t: DocText): { seq: number; number: string; si: 
   return out.sort((a, b) => Number(a.number) - Number(b.number));
 }
 
-/** The next free letter of a compound number (a, b, … after those linked or mentioned). */
+/** The next free letter of a compound number (a, b, … z, aa, ab … after those linked or mentioned). */
 export function nextLetter(t: DocText, seq: number, view: SiView): string {
   const used = new Set<string>();
   const o = t.objects[seq];
   if (o?.kind === 'seq') for (const l of Object.keys(o.si ?? {})) used.add(l);
   const c = ctxOf(t, view);
   for (const m of allMentions(t, c)) if (m.seq === seq && m.letters) used.add(m.letters);
-  for (let i = 0; i < 26; i++) { const l = String.fromCharCode(97 + i); if (!used.has(l)) return l; }
-  return 'aa';
+  // (past z, aa, ab … as Number Compounds counts letters: never one already used)
+  // (one more letter than there are used always has a free one among them)
+  let l = letterId(1);
+  for (let i = 2; i <= used.size + 1 && used.has(l); i++) l = letterId(i);
+  return l;
 }
 
 // ---------------------------------------------------------------- the check
@@ -444,6 +453,13 @@ export function sameDr(a: string, b: string): boolean {
 type Col = 'yield' | 'ee' | 'dr';
 const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.r\./i]];
 
+/**
+ * A column of NMR, GC or HPLC yields, not of the isolated yield the SI gives: read as Manuscript
+ * Check reads a header (ms-parse.ts). One that names two, "Isolated yield (NMR yield)" or
+ * "Yield (%) (NMR yield)", isn't.
+ */
+const notIsolated = (header: string): boolean => headerField(header) === 'yield_nmr' && yieldKinds(header)[1] !== 'yield';
+
 /** A table's label ("Table 1"), from the caption paragraph just before or after it. */
 function tableName(lines: readonly string[], para: number, n: number): string {
   for (const p of [para - 1, para - 2, para + 1]) {
@@ -504,7 +520,9 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
     for (let r = 0; r < Math.min(headRows, rows.length); r++) {
       rows[r].forEach((cell, k) => {
         const s = textOf(cell.runs, c);
-        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k)) cols.set(k, col);
+        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k) && !(col === 'yield' && notIsolated(s))) cols.set(k, col);
+        // (the method in a row of its own, under a "Yield (%)" over several columns)
+        if (cols.get(k) === 'yield' && s.trim() && !/yield/i.test(s) && notIsolated(`Yield ${s}`)) cols.delete(k);
       });
     }
     const name = tableName(paraLines ??= textOf(t.runs, c).split('\n'), paraOf.get(tid) ?? 0, tableNo);
@@ -537,6 +555,8 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
         if (!/\d/.test(text) && !(col === 'yield' && isQuant(text)) && !(col === 'ee' && isRacemic(text))) continue;
         const mine = si[col]?.trim() ?? '';
         const at = valueAt(cell, c, col, tid, r, k);
+        // (a racemic compound's ee box is left empty: nothing to compare, as the Manuscript Check has it)
+        if (!mine && col === 'ee' && isRacemic(text)) continue;
         if (!mine) { out.push({ level: 'problem', key, id, what: col, manuscript: text, si: 'empty', where, message: `${id}: ${where} gives ${label(col)} ${text}, but the SI's ${label(col)} is empty.` }); continue; }
         const agree = col === 'yield' ? agreeYield(text, mine) : col === 'ee' ? sameEe(text, mine) : sameDr(text, mine);
         if (!agree) out.push({ level: 'problem', key, id, what: col, manuscript: text, si: mine, where, message: `${id}: ${label(col)} ${withPct(text, col)} here, ${withPct(mine, col)} in the SI.`, ...(at ? { at } : {}) });
@@ -563,7 +583,7 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
         const si = view.data.get(m.key)!;
         if (said.has(m.key) || !si.yield || agreeYield(value, si.yield)) continue;
         said.add(m.key);
-        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: `${value}%`, si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${value}% in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
       }
     }
   });
@@ -589,14 +609,21 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     const after = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 40));
     // "2a in 94% yield", "2c, 92%", "2b (91%)"
     const near = /^\s*(?:\)?\s*(?:,|\(|in|was\s+obtained\s+in|was\s+isolated\s+in))\s*(?:(\d+(?:\.\d+)?)\s*%(?!\s*(?:ee|de|er|dr|conv))|(quant\.?))/i.exec(after);
-    if (near) out.push({ m, value: near[1] ?? near[2] });
+    // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
+    // (of "in 95% NMR yield (85% isolated)" the second is)
+    if (!near) return;
+    if (!nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
+    else { const own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(after); if (own) out.push({ m, value: own[1] }); }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
     const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);
-    if (y) out.push({ m: ms[0], value: y[1] });
+    if (y && !nmrYield(text)) out.push({ m: ms[0], value: y[1] });
   }
   return out;
 }
+
+/** Whether words give an NMR, GC or HPLC yield and no other (read as Manuscript Check reads them). */
+const nmrYield = (words: string): boolean => { const v = parseValues(words); return v.yield_nmr !== undefined && v.yield === undefined; };
 
 /** A yield as printed, with a % sign when it is a bare number. */
 const withPct = (v: string, col: string): string => (col === 'yield' && /^\s*[<>≥≤]?\s*\d+(\.\d+)?\s*$/.test(v) ? `${v.trim()}%` : v);
