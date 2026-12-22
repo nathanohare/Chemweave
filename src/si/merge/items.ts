@@ -21,7 +21,8 @@
 
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
 import { sha } from '../../sha';
-import { TRASH_DIR } from '../project';
+import { isAppFile } from '../folder';
+import { PRIVATE_DIR, TRASH_DIR } from '../project';
 
 export type Files = Map<string, Uint8Array>;
 export type Kind =
@@ -94,16 +95,16 @@ export const fileNameOf = (key: string): string => nameOf(decPath(fileKeyOf(key)
 
 const ENTITY = /^([sck]-[0-9A-Za-z]+)(?:_|$)/;
 
-/** Files that are not part of the project's content: hidden ones, what was built from it, and the history itself. */
-const skipped = (p: string): boolean => p.split('/').some((x) => x.startsWith('.')) || p.startsWith('build/') || p === HISTORY_FILE || p.startsWith(HISTORY_DIR + '/');
+/** Files that are not part of the project's content: hidden ones, the program's own temporary ones, what was built from it, and the history itself. */
+const skipped = (p: string): boolean => p.split('/').some((x) => x.startsWith('.') || isAppFile(x)) || p.startsWith('build/') || p === HISTORY_FILE || p.startsWith(HISTORY_DIR + '/');
 const inTrash = (p: string): boolean => p.startsWith(TRASH_DIR + '/');
 
-/** The folders that belong to an ID: one each (a second folder with the same ID stays plain files), the one outside the Trash first. */
+/** The folders that belong to an ID: one each (a second folder with the same ID stays plain files), the one outside the Trash first (none in a private folder, where people keep files of their own). */
 function ownedFolders(paths: readonly string[]): Map<string, string> {
   const found = new Map<string, string>();
   for (const p of paths) {
     const parts = p.split('/');
-    for (let i = 0; i < parts.length - 1; i++) {
+    for (let i = 0; i < parts.length - 1 && parts[i] !== PRIVATE_DIR; i++) {
       const id = ENTITY.exec(parts[i])?.[1];
       if (!id) continue;
       const folder = parts.slice(0, i + 1).join('/'), was = found.get(id);
@@ -111,6 +112,22 @@ function ownedFolders(paths: readonly string[]): Map<string, string> {
     }
   }
   return new Map([...found].map(([id, folder]) => [folder, id]));
+}
+
+/** Whether a path is one a project's piece can have: inside the project, and nothing that is left out of it. */
+const isContent = (p: string): boolean => !!p && !p.split(/[\\/]/).some((x) => !x || x === '.' || x === '..') && !skipped(p);
+/** Whether a piece read from a history is one that itemsOf could have made (an entry is another person's, and names files that are written). */
+export function isPiece(key: string, kind: Kind, values: readonly (string | null)[]): boolean {
+  const id = ownerOf(key);
+  if (id && !/^[sck]-[0-9A-Za-z]+$/.test(id)) return false;
+  if (kind === 'at' || key === atKey(id)) return !!id && kind === 'at' && key === atKey(id) && values.every((v) => {
+    if (v === null) return true;
+    const i = v.indexOf(':'), up = v.slice(0, i), rel = v.slice(i + 1);
+    return i >= 0 && up !== id && (!up || /^[sck]-[0-9A-Za-z]+$/.test(up)) && isContent(rel) && ENTITY.exec(nameOf(rel))?.[1] === id;
+  });
+  const file = fileKeyOf(key).slice(id.length + 1);
+  if (!key.includes(':') || !isContent(decPath(file))) return false;
+  return kind !== 'blob' || values.every((v) => v === null || (JSON.parse(v) as BlobValue).every(([name]) => !name.includes('/') && isContent(name)));
 }
 
 /** The nearest owned folder a path is in: its ID and the rest of the path. */
@@ -131,6 +148,7 @@ function utf8(b: Uint8Array): string | null {
 const DEEP: Record<string, readonly string[]> = {
   'compound.json': ['values', 'flags', 'dismissed'],
   'section.json': ['figures'],
+  'front.json': ['figures'],
   'chemweave-flags.json': ['threads', 'notes'],
 };
 const LIST_IDS = ['id', 'file', 'key'] as const;
@@ -171,6 +189,19 @@ export function jsonValue(text: string): { holder: Json; key: string; v: unknown
   return { holder, key, v: holder[key] };
 }
 
+/** A value read from an item, to change (the numbers written as they were). */
+export function copyValue(x: { holder: Json; key: string; v: unknown }): { holder: Json; key: string; v: unknown } {
+  return jsonValue(jsonText(x.holder, x.key, x.v));
+}
+
+/** A table's rows as text, with its columns: they are one thing, as every row has a cell for each. */
+export function rowsText(o: Json, holder: object): string {
+  const one: Json = { rows: o.rows };
+  if ('columns' in o) one.columns = o.columns;
+  copyFloats(holder, one);
+  return dumpPyJson(one);
+}
+
 function splitJson(out: Items, base: string, file: string, root: unknown): void {
   const list = (prefix: string, v: unknown[], id: string): void => {
     out.set(`${prefix}@order`, { kind: 'order', value: JSON.stringify(v.map((x) => (x as Json)[id])) });
@@ -178,14 +209,16 @@ function splitJson(out: Items, base: string, file: string, root: unknown): void 
   };
   const object = (prefix: string, path: string[], o: Json): void => {
     out.set(`${prefix}@obj`, { kind: 'obj', value: '{}' });
+    const grid = !path.length && 'rows' in o && kindOf(file, ['rows'], o.rows) === 'rows';
     for (const k of Object.keys(o)) {
+      if (grid && k === 'columns') continue;
       const v = o[k], key = `${prefix}/${enc(k)}`, p = [...path, k];
       const id = Array.isArray(v) ? listId(v) : null;
       if (id && kindOf(file, p, v) === 'json') list(key, v as unknown[], id);
       else if (!path.length && isObj(v) && (DEEP[nameOf(file)] ?? []).includes(k)) object(key, p, v);
       else {
         const kind = kindOf(file, p, v);
-        out.set(key, { kind, value: kind === 'order' ? JSON.stringify(v) : jsonText(o, k, v) });
+        out.set(key, { kind, value: kind === 'order' ? JSON.stringify(v) : kind === 'rows' ? rowsText(o, o) : jsonText(o, k, v) });
       }
     }
   };
@@ -274,6 +307,7 @@ function joinJson(base: string, items: readonly [string, Item][]): unknown {
     const o: Json = {};
     for (const k of kids) {
       const got = at(k), name = dec(k.slice(prefix.length + 1));
+      if (byKey.get(k)?.kind === 'rows' && got.holder && 'columns' in got.holder) { define(o, 'columns', got.holder.columns); copyFloats(got.holder, o); }
       define(o, name, got.v);
       if (got.holder && got.key === name) copyFloats(got.holder, o);
     }

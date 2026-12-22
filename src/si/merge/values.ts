@@ -13,13 +13,66 @@ export interface Merged<T> { out: T[]; regions: Region<T>[] }
 /** A text's paragraphs, and back with join('\n') (a "\r" stays at its paragraph's end). */
 export const splitText = (t: string): string[] => t.split('\n');
 
-/** For each entry of `a`, where it is in `b` (-1: not there). */
-function matches(a: readonly string[], b: readonly string[]): number[] {
-  const out: number[] = [];
-  let j = 0;
-  for (const op of diff(a as string[], b as string[])) {
-    if (op === 'eq') out.push(j++); else if (op === 'del') out.push(-1); else j++;
+/**
+ * How one version of a list became another, stretch by stretch: entries [b0, b1) of the first are
+ * [x0, x1) of the second. One entry to one (the same, or changed), one to none (taken out), none
+ * to some (added), or, where it can't be told which became which, several to several.
+ */
+interface Stretch { b0: number; b1: number; x0: number; x1: number }
+/** Whether two entries are one, changed. */
+export type Alike = (a: string, b: string) => boolean;
+
+/** Two paragraphs are one, changed, when most of the shorter one is still at the start and end of the other. */
+export const alikeText: Alike = (a, b) => {
+  const short = Math.min(a.length, b.length);
+  let pre = 0, post = 0;
+  while (pre < short && a[pre] === b[pre]) pre++;
+  while (post < short - pre && a[a.length - 1 - post] === b[b.length - 1 - post]) post++;
+  return short > 0 && (pre + post) * 2 > short;
+};
+/** Two table rows are one, changed, when at least half of their cells are the same. */
+export const alikeRow: Alike = (a, b) => {
+  const [x, y] = [JSON.parse(a), JSON.parse(b)] as unknown[];
+  if (!Array.isArray(x) || !Array.isArray(y) || !x.length) return false;
+  return x.filter((c, i) => JSON.stringify(c) === JSON.stringify(y[i])).length * 2 >= Math.max(x.length, y.length);
+};
+
+/** Above this many pairs, a stretch that was rewritten isn't searched for entries that are alike. */
+const MOST_PAIRS = 10_000;
+
+function stretches(from: readonly string[], to: readonly string[], alike?: Alike): Stretch[] {
+  const out: Stretch[] = [];
+  const changed = (b0: number, b1: number, x0: number, x1: number, like?: Alike): void => {
+    const n = b1 - b0, m = x1 - x0;
+    if (n && !m) for (let i = b0; i < b1; i++) out.push({ b0: i, b1: i + 1, x0, x1: x0 });
+    else if (n === m) for (let i = 0; i < n; i++) out.push({ b0: b0 + i, b1: b0 + i + 1, x0: x0 + i, x1: x0 + i + 1 });
+    else if (!n) out.push({ b0, b1, x0, x1 });
+    else if (!like || n * m > MOST_PAIRS) out.push({ b0, b1, x0, x1 });
+    else {
+      // the most pairs that are alike, in order (best[i][j]: from entry i and j on)
+      const is = Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_x, j) => like(from[b0 + i], to[x0 + j])));
+      const best = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+      for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], is[i][j] ? 1 + best[i + 1][j + 1] : 0);
+      let i0 = 0, j0 = 0, i = 0, j = 0;
+      while (i < n && j < m && best[i][j]) {
+        if (is[i][j] && best[i][j] === 1 + best[i + 1][j + 1]) {
+          changed(b0 + i0, b0 + i, x0 + j0, x0 + j);
+          out.push({ b0: b0 + i, b1: b0 + i + 1, x0: x0 + j, x1: x0 + j + 1 });
+          i0 = ++i; j0 = ++j;
+        } else if (best[i + 1][j] === best[i][j]) i++; else j++;
+      }
+      changed(b0 + i0, b1, x0 + j0, x1);
+    }
+  };
+  let i = 0, j = 0, i0 = 0, j0 = 0;
+  for (const op of diff(from as string[], to as string[])) {
+    if (op === 'del') { i++; continue; }
+    if (op === 'ins') { j++; continue; }
+    changed(i0, i, j0, j, alike);
+    out.push({ b0: i, b1: i + 1, x0: j, x1: j + 1 });
+    i0 = ++i; j0 = ++j;
   }
+  changed(i0, i, j0, j, alike);
   return out;
 }
 
@@ -30,58 +83,56 @@ const startsWith = (a: readonly string[], b: readonly string[]): boolean => b.le
  * Three versions of a list merged entry by entry. `one` merges an entry both changed, when that
  * can be done (a table's row): the entry, and the other's version of it when parts still conflict.
  */
-export function mergeList<T>(before: readonly T[], cur: readonly T[], after: readonly T[], keyOf: (x: T) => string = String, one?: (b: T, c: T, a: T) => { out: T; other?: T }): Merged<T> {
+export function mergeList<T>(before: readonly T[], cur: readonly T[], after: readonly T[], keyOf: (x: T) => string = String, alike?: Alike, one?: (b: T, c: T, a: T) => { out: T; other?: T }): Merged<T> {
   const B = before.map(keyOf), C = cur.map(keyOf), A = after.map(keyOf);
   if (same(B, C) || same(C, A)) return { out: [...(same(B, C) ? after : cur)], regions: [] };
   if (same(B, A)) return { out: [...cur], regions: [] };
-  const inC = matches(B, C), inA = matches(B, A);
+  const inC = stretches(B, C, alike), inA = stretches(B, A, alike);
   const out: T[] = [], regions: Region<T>[] = [];
   const conflict = (base: T[], kept: T[], other: T[]): void => { regions.push({ at: out.length, base, kept, other }); out.push(...kept); };
-  const entry = (b: number, c: number, a: number): void => {
-    if (C[c] === A[a] || A[a] === B[b]) out.push(cur[c]);
-    else if (C[c] === B[b]) out.push(after[a]);
-    else {
-      const got = one?.(before[b], cur[c], after[a]);
-      if (got && got.other === undefined) out.push(got.out);
-      else conflict([before[b]], [got ? got.out : cur[c]], [got ? got.other! : after[a]]);
-    }
-  };
-  // the entries between two that nobody changed
-  const between = (b0: number, b1: number, c0: number, c1: number, a0: number, a1: number): void => {
-    const b = B.slice(b0, b1), c = C.slice(c0, c1), a = A.slice(a0, a1);
-    if (same(b, a) || same(c, a)) { out.push(...cur.slice(c0, c1)); return; }
-    if (same(b, c)) { out.push(...after.slice(a0, a1)); return; }
+  let c = 0, a = 0;
+  /** The entries added at a place. */
+  const added = (list: Stretch[], k: number, at: number): [number, number] | null => (list[k] && list[k].b0 === at && list[k].b1 === at ? [list[k].x0, list[k].x1] : null);
+  for (let at = 0; at <= B.length;) {
+    const newC = added(inC, c, at), newA = added(inA, a, at);
+    if (newC) c++;
+    if (newA) a++;
+    const cs = newC ? cur.slice(...newC) : [], as = newA ? after.slice(...newA) : [], cKeys = cs.map(keyOf), aKeys = as.map(keyOf);
     // (added in one place by both: both stay, the first first, unless one is the start of the other)
-    if (!b.length) {
-      if (startsWith(c, a)) out.push(...cur.slice(c0, c1));
-      else if (startsWith(a, c)) out.push(...after.slice(a0, a1));
-      else out.push(...cur.slice(c0, c1), ...after.slice(a0, a1));
-      return;
+    if (startsWith(cKeys, aKeys)) out.push(...cs);
+    else if (startsWith(aKeys, cKeys)) out.push(...as);
+    else out.push(...cs, ...as);
+    if (at === B.length) break;
+    // the shortest stretch that ends at one place in both
+    const c0 = c, a0 = a;
+    let stop = 0;
+    for (let endC = inC[c++].b1, endA = inA[a++].b1; !stop;) {
+      if (endC === endA) stop = endC;
+      else if (endC < endA) endC = inC[c++].b1;
+      else endA = inA[a++].b1;
     }
-    // each entry of one side stands for the same entry of `before` (some of them changed, none added or taken out)
-    const level = (m: number[], n: number, from: number): boolean => n === b.length && b.every((_, i) => m[b0 + i] < 0 || m[b0 + i] === from + i);
-    const all = (m: number[]): boolean => b.every((_, i) => m[b0 + i] >= 0);
-    const levelC = level(inC, c.length, c0), levelA = level(inA, a.length, a0);
-    if (levelC && levelA) { b.forEach((_, i) => entry(b0 + i, c0 + i, a0 + i)); return; }
-    // one only added entries, the other only changed some: both, each in its place
-    if (levelC && all(inA)) { const at = new Map(b.map((_, i) => [inA[b0 + i], c0 + i])); for (let k = a0; k < a1; k++) out.push(at.has(k) ? cur[at.get(k)!] : after[k]); return; }
-    if (levelA && all(inC)) { const at = new Map(b.map((_, i) => [inC[b0 + i], a0 + i])); for (let k = c0; k < c1; k++) out.push(at.has(k) ? after[at.get(k)!] : cur[k]); return; }
-    conflict(before.slice(b0, b1), cur.slice(c0, c1), after.slice(a0, a1));
-  };
-  let b0 = 0, c0 = 0, a0 = 0;
-  for (let i = 0; i <= B.length; i++) {
-    const end = i === B.length;
-    if (!end && (inC[i] < 0 || inA[i] < 0)) continue;
-    const c1 = end ? C.length : inC[i], a1 = end ? A.length : inA[i];
-    between(b0, i, c0, c1, a0, a1);
-    if (!end) out.push(cur[c1]);
-    b0 = i + 1; c0 = c1 + 1; a0 = a1 + 1;
+    const [cx, cy, ax, ay] = [inC[c0].x0, inC[c - 1].x1, inA[a0].x0, inA[a - 1].x1];
+    const b = B.slice(at, stop), cc = C.slice(cx, cy), aa = A.slice(ax, ay);
+    if (same(b, aa) || same(cc, aa)) out.push(...cur.slice(cx, cy));
+    else if (same(b, cc)) out.push(...after.slice(ax, ay));
+    else {
+      const got = b.length === 1 && cc.length === 1 && aa.length === 1 ? one?.(before[at], cur[cx], after[ax]) : undefined;
+      if (got && got.other === undefined) out.push(got.out);
+      else conflict(before.slice(at, stop), got ? [got.out] : cur.slice(cx, cy), got ? [got.other!] : after.slice(ax, ay));
+    }
+    at = stop;
   }
   return { out, regions };
 }
 
 /** One table row, cell by cell; `other`: the row with the later person's cells where both changed one. */
 export function mergeRow(before: unknown[], cur: unknown[], after: unknown[]): { out: unknown[]; other?: unknown[] } {
+  if (before.length === cur.length && cur.length === after.length) {
+    // (a cell is the same one by its place)
+    const [B, C, A] = [before, cur, after].map((l) => l.map((x) => JSON.stringify(x)));
+    const out = cur.map((x, i) => (C[i] === B[i] ? after[i] : x)), clash = A.some((x, i) => x !== B[i] && C[i] !== B[i] && x !== C[i]);
+    return clash ? { out, other: out.map((x, i) => (A[i] !== B[i] ? after[i] : x)) } : { out };
+  }
   const m = mergeList(before, cur, after, (x) => JSON.stringify(x));
   if (!m.regions.length) return { out: m.out };
   const other = [...m.out];
@@ -89,7 +140,7 @@ export function mergeRow(before: unknown[], cur: unknown[], after: unknown[]): {
   return { out: m.out, other };
 }
 export const mergeRows = (before: unknown[], cur: unknown[], after: unknown[]): Merged<unknown> =>
-  mergeList(before, cur, after, (x) => JSON.stringify(x), (b, c, a) => (Array.isArray(b) && Array.isArray(c) && Array.isArray(a) ? mergeRow(b, c, a) : { out: c, other: a }));
+  mergeList(before, cur, after, (x) => JSON.stringify(x), alikeRow, (b, c, a) => (Array.isArray(b) && Array.isArray(c) && Array.isArray(a) ? mergeRow(b, c, a) : { out: c, other: a }));
 
 /** The IDs that were moved among the ones both lists have. */
 export function movedIn(before: readonly string[], after: readonly string[]): Set<string> {
@@ -236,32 +287,20 @@ function grown(f: Flat, up = ''): Node[] {
 /** The IDs of every section in a tree. */
 export const treeIds = (tree: unknown): string[] => [...flat(tree).nodes.keys()];
 
+export interface Place { at: number; n: number }
 /**
- * Where entries [at, at + n) of `from` are in `to`, after other changes: what replaced them
- * counts as them, what was added just before or after them does not.
+ * Where entries [at, at + n) of `from` are in `to`, after other changes. What was added just
+ * before or after them is not part of them. `wide`: they were rewritten together with entries
+ * beside them, and it can't be told which became which: all of those, before and after; the
+ * place is then after them, with nothing in it.
  */
-export function follow(from: readonly string[], to: readonly string[], at: number, n: number): { at: number; n: number } {
+export function follow(from: readonly string[], to: readonly string[], at: number, n: number, alike?: Alike): Place & { wide?: { from: Place; to: Place } } {
   const stop = at + n;
-  let i = 0, j = 0, start = -1, end = -1;
-  const ops = diff(from as string[], to as string[]);
-  for (let k = 0; k <= ops.length;) {
-    // one stretch that changed (it may be empty), then the entries that didn't
-    const i0 = i, j0 = j;
-    while (k < ops.length && ops[k] !== 'eq') { if (ops[k] === 'del') i++; else j++; k++; }
-    const place = (x: number, last: boolean): number => {
-      if (i === i0) return last ? j0 : j; // (only added here)
-      if (x === i0) return j0;
-      if (x === i) return j;
-      return i - i0 === j - j0 ? j0 + (x - i0) : last ? j : j0;
-    };
-    if (start < 0 && at >= i0 && at <= i) start = place(at, false);
-    if (end < 0 && stop >= i0 && stop <= i) end = place(stop, true);
-    if (k >= ops.length) break;
-    while (k < ops.length && ops[k] === 'eq') {
-      i++; j++; k++;
-      if (start < 0 && at === i && ops[k] === 'eq') start = j;
-      if (end < 0 && stop === i && ops[k] === 'eq') end = j;
-    }
-  }
-  return { at: Math.max(0, start), n: Math.max(0, end - Math.max(0, start)) };
+  const all = stretches(from, to, alike);
+  const inside = all.filter((x) => (x.b0 === x.b1 ? x.b0 > at && x.b0 < stop : n ? x.b0 < stop && x.b1 > at : x.b0 < at && x.b1 > at));
+  if (!inside.length) return { at: all.find((x) => x.b1 > x.b0 && x.b0 >= at)?.x0 ?? to.length, n: 0 };
+  const first = inside[0], last = inside[inside.length - 1];
+  if (first.b0 >= at && last.b1 <= stop) return { at: first.x0, n: last.x1 - first.x0 };
+  const b0 = Math.min(first.b0, at), b1 = Math.max(last.b1, stop);
+  return { at: last.x1, n: 0, wide: { from: { at: b0, n: b1 - b0 }, to: { at: first.x0, n: last.x1 - first.x0 } } };
 }

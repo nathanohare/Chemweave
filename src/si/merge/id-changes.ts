@@ -3,6 +3,7 @@
 // someone added or moved gives the ones after it other IDs: said, never changed back.
 
 import { assignIds } from '../compound-ids';
+import { idOverride, type SiCompound } from '../project';
 import { atKey, jsonKey, jsonValue, type Items } from './items';
 
 export interface IdChange { compound: string; from: string | null; to: string | null }
@@ -17,7 +18,7 @@ export function printedIds(items: Items): Map<string, string | null> {
     if (it.kind !== 'at' || !key.startsWith('s-') || !it.value.startsWith(':sections/')) continue;
     const section = key.slice(0, -3);
     const ids = list(jsonKey(section, 'section.json', 'compound_order')).flatMap((id) => (id.startsWith('k-') ? list(jsonKey(id, 'scheme.json', 'children')) : [id])).filter((id) => items.has(atKey(id)));
-    const own = ids.map((id) => { const v = value(jsonKey(id, 'compound.json', 'id_override')); return typeof v === 'string' ? v : null; });
+    const own = ids.map((id) => idOverride({ data: { id_override: value(jsonKey(id, 'compound.json', 'id_override')) } } as unknown as SiCompound));
     const got = assignIds(own, value(jsonKey(section, 'section.json', 'id_table')));
     ids.forEach((id, i) => out.set(id, got[i]));
   }
