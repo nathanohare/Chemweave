@@ -313,8 +313,8 @@ const counts = (doc: Doc, ids: readonly number[]): string => ids.map((id) => imp
 export function splitHapto(doc: Doc, bondId: number): number[] {
   const b = doc.bonds.get(bondId);
   if (!b) return [];
-  const c = centreEnd(doc, b);
-  // (a variable attachment point's bond says where a group may be: it isn't a hapto bond to split)
+  // (a variable attachment's bond goes to one of its atoms, not to all of them)
+  const c = haptoEnd(doc, b);
   if (!c) return [];
   const metal = c.id === b.a1 ? b.a2 : b.a1;
   const display = b.display === 'dative' ? 'solid' : b.display;
