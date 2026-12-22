@@ -117,6 +117,9 @@ function olType(marker: string | null, n: number | undefined): string {
 
 interface ParasHtmlOpts { justify?: Justify; defaultSize?: number | null; font?: string | null; objectHtml?: (r: TextRun) => string | null }
 
+/** Whether pasted HTML holds the text as copied here, which htmlToRich reads in place of the rest (without its tables). */
+export const hasOwnText = (html: string): boolean => html.includes(`${OWN_ATTR}=`);
+
 /** HTML for a styled text, for Word and other programs (and for pasting back here exactly). */
 export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[] } = {}): string {
   const html = parasHtml(text, opts);

@@ -29,7 +29,7 @@ import type { ObjectLook, TextLook } from '../format-painter';
 import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
-import { htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { hasOwnText, htmlToRich, richToHtml, richToPlain } from '../text/html';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
@@ -67,6 +67,7 @@ import { askReviewName } from './review-name';
 import { askEquation } from './equation-dialog';
 import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
+import { citeRefs } from '../document/live-cites';
 import { citeSuper, formatOf, refsAsHere, shownTextFor } from '../document/references';
 import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
@@ -2648,7 +2649,11 @@ export class DocumentMode {
       if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? r.paras : undefined);
       else if (t) box.ed.pastePlain(t);
       // (this window's copy from the document's text: its fields and tables came as their text)
-      if (own && !plain && kind && !this.pasteRefused(f, box.ed, before, !!(r ? rt.plainText(r.runs) : t))) { const made = own; this.sayLeftOut(made, kind, (id) => !NOT_AS_TEXT.includes(made.objects[id]?.kind)); }
+      if (own && !plain && kind && !this.pasteRefused(f, box.ed, before, !!(r ? rt.plainText(r.runs) : t))) {
+        // (a table is in the copy's text for other programs, but not in the text kept for here)
+        const made = own, noTables = !!r && hasOwnText(h);
+        this.sayLeftOut(made, kind, (id) => { const k = made.objects[id]?.kind; return !NOT_AS_TEXT.includes(k) && !(noTables && k === 'table'); });
+      }
       return;
     }
     // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
@@ -2799,14 +2804,16 @@ export class DocumentMode {
 
   /** Say what a paste of this window's own copy left out of the header, note, text box or table cell typed into (`kept`: what went in, itself or as its text). */
   private sayLeftOut(own: OwnCopy, kind: OwnBox | 'cell', kept: (id: number) => boolean): void {
+    const hidden = new Set(own.hidden);
     const out = new Set(own.runs.flatMap((r) => {
       const o = r.obj === undefined ? undefined : own.objects[r.obj];
-      return o && !own.hidden?.includes(r.obj!) && !kept(r.obj!) ? [LEFT_OUT_NAMES[o.kind] ?? 'fields'] : [];
+      return o && !hidden.has(r.obj!) && !kept(r.obj!) ? [LEFT_OUT_NAMES[o.kind] ?? 'fields'] : [];
     }));
     if (!out.size) return;
     const names = [...out].sort();
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-    const numbers = kind !== 'cell' && out.has('citations') ? ' The numbers of the citations went in as text.' : '';
+    const numbered = kind === 'cell' ? [] : ['citations', 'notes'].filter((x) => out.has(x));
+    const numbers = numbered.length ? ` The numbers of the ${numbered.join(' and ')} went in as text.` : '';
     this.host.flash(`Left out of the paste into ${BOX_NAMES[kind]}: ${list}.${numbers}`, 6000);
   }
 
@@ -3304,8 +3311,8 @@ export class DocumentMode {
     if (!f || f.box || f.view.kind !== 'outline') return;
     const o = this.outline();
     if (!o.level || hiddenParas(f.t, o).size < paraCount(f.ed.text)) return;
-    f.view = { ...f.view, outline: { ...o, level: 0, collapsed: [] } };
-    this.host.flash('No heading has the level shown, so every level is shown now.');
+    f.view = { ...f.view, outline: { ...o, level: 0, collapsed: [], firstLine: false } };
+    this.host.flash(`No heading has the level shown, so every level is shown now${o.firstLine ? ', with all its lines' : ''}.`);
   }
 
   /** Outline: folded headings stay on their paragraphs when paragraphs are added or taken away before them. */
@@ -6160,7 +6167,7 @@ export class DocumentMode {
     this.focus();
     if (!refs || this.file !== f) return;
     if (cur && f.t.objects[cur.id]?.kind === 'cite') {
-      ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: { kind: 'cite', refs } } } as DocText, 'Edit Citation');
+      ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: citeRefs(cur.o, refs) } } as DocText, 'Edit Citation');
       f.textEd.setCaret(f.textEd.end);
       return;
     }

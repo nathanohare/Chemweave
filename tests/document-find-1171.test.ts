@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TextRun } from '../src/model';
 import * as rt from '../src/richtext';
-import { findAll, findIn, replaceable } from '../src/document/find';
+import { findAll, findIn, findToReplace, replaceable } from '../src/document/find';
 import { findRows, type KbTable } from '../src/kb/tables';
 
 const find = (runs: TextRun[], q: string, opts = {}) => findIn(runs, runs.map((r) => r.text).join(''), q, opts);
@@ -26,14 +26,28 @@ describe('Find: raised and lowered letters', () => {
     expect(find(runs, 'nBuLi', { matchCase: true })).toEqual([[0, 5]]);
   });
   it('Replace All leaves the matches a plain letter found in a raised or lowered one', () => {
-    const left = (text: string, q: string) => replaceable(text, q, find([{ text }], q)).map(([a, b]) => text.slice(a, b));
+    const left = (text: string, q: string) => replaceable([{ text }], text, q, find([{ text }], q)).map(([a, b]) => text.slice(a, b));
     expect(find([{ text: '98ᵃ a' }], 'a')).toEqual([[2, 3], [4, 5]]);
-    expect(replaceable('98ᵃ a', 'a', [[2, 3], [4, 5]])).toEqual([[4, 5]]);
+    expect(replaceable([{ text: '98ᵃ a' }], '98ᵃ a', 'a', [[2, 3], [4, 5]])).toEqual([[4, 5]]);
     expect(left('nBuLi ⁿBuLi', 'NBuLi')).toEqual(['nBuLi']);
     expect(left('nBuLi ⁿBuLi', 'ⁿBuLi')).toEqual(['ⁿBuLi']);
     expect(left('H₂O H2O', 'H2O')).toEqual(['H₂O', 'H2O']);
     // (an astral letter before it: places are code units, the search's letters whole ones)
-    expect(replaceable('\u{1D6FF}ᵃ', '\u{1D6FF}a', [[0, 3]])).toEqual([]);
+    expect(replaceable([{ text: '\u{1D6FF}ᵃ' }], '\u{1D6FF}ᵃ', '\u{1D6FF}a', [[0, 3]])).toEqual([]);
+  });
+  it('Replace All of one letter leaves one set in superscript or subscript, and a word set so is replaced', () => {
+    const all = (runs: TextRun[], q: string) => findToReplace(runs, runs.map((r) => r.text).join(''), q);
+    expect(all([{ text: '98' }, { text: 'a', sup: true }, { text: ' and a' }], 'a')).toEqual([[4, 5], [8, 9]]);
+    expect(all([{ text: 'λ' }, { text: 'max', sub: true }, { text: ' max' }], 'max')).toEqual([[1, 4], [5, 8]]);
+    // (a match left as it is does not hide the one it overlaps)
+    expect(all([{ text: 'ᵃaa' }], 'aa')).toEqual([[1, 3]]);
+  });
+  it('a letter or digit raised or lowered by some points counts as raised or lowered', () => {
+    expect(find([{ text: 'n', raise: 4 }, { text: 'BuLi' }], 'ⁿBuLi')).toEqual([[0, 5]]);
+    expect(find([{ text: 'O' }, { text: '2', raise: -3 }, { text: '-', raise: 4 }], 'O²⁻')).toEqual([]);
+  });
+  it('a raised k does not find the Kelvin sign', () => {
+    expect(find([{ text: '5 \u212A' }], 'ᵏ')).toEqual([]);
   });
   it('a raised letter finds a letter set in superscript, not one on the line or lowered', () => {
     const runs: TextRun[] = [{ text: 'n', sup: true }, { text: 'BuLi, nBuLi, ' }, { text: 'n', sub: true }, { text: 'BuLi, ⁿBuLi' }];

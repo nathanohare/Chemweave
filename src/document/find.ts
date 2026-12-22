@@ -74,6 +74,9 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
 
 type Place = 'base' | 'sub' | 'sup';
 
+/** Where a run is set by hand: subscript or superscript, or lowered or raised by a point or more (Word's Position); null for neither. */
+const placed = (r: TextRun): Place | null => (r.sub || (r.raise ?? 0) <= -1 ? 'sub' : r.sup || (r.raise ?? 0) >= 1 ? 'sup' : null);
+
 /**
  * The places whose characters sit where the search's own subscript and superscript characters
  * say. findAll sees letters alone, so O²⁻ also finds an O2- whose 2 is set in subscript or
@@ -108,14 +111,14 @@ export function matchingScripts(runs: readonly TextRun[], query: string, hits: [
   // where a character is shown: its own sub or sup, else formula style's place, else on the line
   const placeOf = (i: number): Place => {
     const r = runs[runAt(i)];
-    return r.sub ? 'sub' : r.sup ? 'sup' : r.formula ? formulaPlace(i) : 'base';
+    return placed(r) ?? (r.formula ? formulaPlace(i) : 'base');
   };
   return hits.filter(([a]) => {
     let t = a, digitOnLine = false;
     for (let j = 0; j < qs.length; t += qs[j].length, j++) {
       const w = want[j];
       if (!w) { digitOnLine = false; continue; }
-      const c = full[t] ?? '', letter = /[a-z]/i.test(c), sign = /[+\-−\u2011–⁺⁻₊₋]/.test(c);
+      const c = full[t] ?? '', letter = /[a-z]/iu.test(c), sign = /[+\-−\u2011–⁺⁻₊₋]/.test(c);
       // (a subscript or superscript character in the text is already the right one: findAll saw to that)
       const place = letter || /[0-9+\-−\u2011–]/.test(c) ? placeOf(t) : w;
       if (place !== 'base' && place !== w) return false;
@@ -268,7 +271,14 @@ export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, n
  * text, so a place the checks drop never hides the one that overlaps it (²² in 222).
  */
 export function findIn(runs: TextRun[], text: string, query: string, opts: FindOptions = {}): [number, number][] {
-  const hits = withoutDeleted(runs, matchingScripts(runs, query, findAll(text, query, { ...opts, overlapping: true })));
+  return apart(foundIn(runs, text, query, opts));
+}
+
+const foundIn = (runs: TextRun[], text: string, query: string, opts: FindOptions): [number, number][] =>
+  withoutDeleted(runs, matchingScripts(runs, query, findAll(text, query, { ...opts, overlapping: true })));
+
+/** The places in order, each one that overlaps the one kept before it left out. */
+function apart(hits: [number, number][]): [number, number][] {
   const out: [number, number][] = [];
   for (const h of hits) if (!out.length || h[0] >= out[out.length - 1][1]) out.push(h);
   return out;
@@ -277,11 +287,23 @@ export function findIn(runs: TextRun[], text: string, query: string, opts: FindO
 /**
  * The found places Replace All changes: not those where a plain letter of the search found a raised
  * or lowered character (a search for "a" finds the footnote marker of 98ᵃ, which replacing every a
- * must not take away).
+ * must not take away); nor, for a search of one letter, a letter set in superscript or subscript.
  */
-export function replaceable(text: string, query: string, hits: [number, number][]): [number, number][] {
+export function replaceable(runs: readonly TextRun[], text: string, query: string, hits: [number, number][]): [number, number][] {
   const plain = [...query].map((c) => !letterPlace(c));
-  return hits.filter(([a, b]) => ![...text.slice(a, b)].some((c, i) => plain[i] && letterPlace(c) !== null));
+  const kept = hits.filter(([a, b]) => ![...text.slice(a, b)].some((c, i) => plain[i] && letterPlace(c) !== null));
+  if (!plain[0] || !/^\p{L}$/u.test(query)) return kept;
+  // (both in text order: the runs are passed once)
+  let k = 0, end = runs[0]?.text.length ?? 0;
+  return kept.filter(([a]) => {
+    while (k < runs.length - 1 && end <= a) end += runs[++k].text.length;
+    return !runs[k] || placed(runs[k]) === null;
+  });
+}
+
+/** The places Replace All changes: every one it may (replaceable), one place for each stretch of text, so one left as it is never hides another it overlaps. */
+export function findToReplace(runs: TextRun[], text: string, query: string, opts: FindOptions = {}): [number, number][] {
+  return apart(replaceable(runs, text, query, foundIn(runs, text, query, opts)));
 }
 
 /** Leave out places in text deleted while tracking changes (still there, struck through, but gone from what the text says). */

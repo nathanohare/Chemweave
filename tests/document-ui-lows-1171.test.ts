@@ -37,6 +37,14 @@ describe('Outline with no heading at the level shown', () => {
     dm.run('undo');
     expect(f.ed.text).toBe('Body one\nBody two');
   }, 60000);
+  it('shows all of each paragraph too, so what is typed next goes in the same place', async () => {
+    const { f, ta } = await docMode({ runs: [{ text: 'Body one\nBody ' + 'long '.repeat(80) }], paras: [{}, {}] });
+    f.view = { kind: 'outline', width: 400, outline: { ...newOutline(), level: 1, firstLine: true } };
+    f.ed.setCaret(f.ed.text.length);
+    typeText(ta, 'x');
+    typeText(ta, 'y');
+    expect(f.ed.text.endsWith('long xy')).toBe(true);
+  }, 60000);
   it('keeps the level while a heading shows', async () => {
     const { newDocument, paraFromStyle } = await import('../src/document/document');
     const { f, ta } = await docMode({ runs: [{ text: 'Results\nBody' }], paras: [paraFromStyle(newDocument().styles.Heading1, {}), {}] });
@@ -54,7 +62,7 @@ describe('Paste of this window\'s own copy where not all of it can go', () => {
     return docMode({
       runs: [{ text: 'See ' }, objectRun(3, { sup: true }), objectRun(7, {}), { text: ' here\n' }, objectRun(2, {})], paras: [{}, {}],
       objects: { 2: { kind: 'table', table }, 3: { kind: 'note', runs: [{ text: 'A note.' }] }, 7: { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 } } as never,
-    }, { flash });
+    }, { flash, copyPicture: async () => 'Copied.' });
   };
   const said = (flash: ReturnType<typeof vi.fn>) => flash.mock.calls.map((c) => String(c[0])).filter((m) => m.startsWith('Left out'));
   it('says what a header left out, and nothing when it takes it all', async () => {
@@ -73,7 +81,7 @@ describe('Paste of this window\'s own copy where not all of it can go', () => {
     ta.dispatchEvent(clipEvent('paste', copy.set).e);
     await settle();
     expect(f.box!.ed.text).toContain('here');
-    expect(said(flash)).toEqual(['Left out of the paste into a header or footer: notes and pictures.']);
+    expect(said(flash)).toEqual(['Left out of the paste into a header or footer: notes and pictures. The numbers of the notes went in as text.']);
   }, 60000);
   it('says what a table cell left out, not the picture it took', async () => {
     const flash = vi.fn();
@@ -112,7 +120,7 @@ describe('What a paste says it left out', () => {
     return docMode({
       runs: [{ text: 'See ' }, objectRun(4, { sup: true }), objectRun(7, {}), { text: ' here\n' }, objectRun(2, {}), { text: '\n' }, objectRun(3, { sup: true })], paras: [{}, {}, {}], references: [blankRef('article', 'r-a')],
       objects: { 2: { kind: 'table', table }, 3: { kind: 'note', runs: [{ text: 'A note.' }] }, 4: { kind: 'cite', refs: ['r-a'] }, 7: { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 } } as never, ...more,
-    }, calls);
+    }, { copyPicture: async () => 'Copied.', ...calls });
   };
   const said = (flash: ReturnType<typeof vi.fn>) => flash.mock.calls.map((c) => String(c[0])).filter((m) => m.startsWith('Left out'));
   const copied = (f: Awaited<ReturnType<typeof made>>['f'], ta: HTMLTextAreaElement, a: number, b: number) => {
@@ -134,6 +142,17 @@ describe('What a paste says it left out', () => {
       expect(said(flash)).toEqual([`Left out of the paste into ${name}: citations. The numbers of the citations went in as text.`]);
     }
   }, 60000);
+  it('names a table, which goes into a header without its text', async () => {
+    const flash = vi.fn();
+    const { dm, f, ta } = await made({ flash });
+    const set = copied(f, ta, 6, 13);
+    expect((dm as never as Private).startHf(0, 'header')).toBe(true);
+    ta.dispatchEvent(clipEvent('paste', set).e);
+    await settle();
+    expect(f.box!.ed.text).toContain('here');
+    expect(f.box!.ed.text).not.toContain('Cell');
+    expect(said(flash)).toEqual(['Left out of the paste into a header or footer: tables.']);
+  }, 60000);
   it('is nothing where a protected document turned the paste away', async () => {
     for (const open of [(p: Private) => p.startHf(0, 'header'), (p: Private) => p.startBox(3), (p: Private) => p.startCell(2, 0, 0)]) {
       // (words with a citation, a picture and a note; then a picture and a note alone)
@@ -154,7 +173,7 @@ describe('What a paste says it left out', () => {
   }, 60000);
   it('is not what the markup view hid when it was copied', async () => {
     const rev = revText({ kind: 'del', author: 'Researcher', date: '2026-01-01T00:00:00Z' });
-    for (const [mode, want] of [['none', []], ['all', ['Left out of the paste into a header or footer: notes and pictures.']]] as const) {
+    for (const [mode, want] of [['none', []], ['all', ['Left out of the paste into a header or footer: notes and pictures. The numbers of the notes went in as text.']]] as const) {
       const flash = vi.fn();
       const { dm, f, ta } = await made({ flash }, { runs: [{ text: 'See ' }, { ...objectRun(7, {}), rev }, { ...objectRun(3, { sup: true }), rev }, { text: ' here\n' }, objectRun(2, {})], paras: [{}, {}] });
       f.review = { mode };
@@ -214,6 +233,13 @@ describe('Insert Citation on a citation picked in a footnote', () => {
     expect(f.t.runs.filter((r) => r.obj !== undefined).map((r) => r.obj)).toEqual([3]);
     dm.run('undo');
     expect((f.t.objects[4] as { refs: string[] }).refs).toEqual(['r-a']);
+  }, 60000);
+  it('keeps the page numbers and words round each reference still cited', async () => {
+    const { dm, f } = await noted();
+    const live = { app: 'zotero', id: 'c1', items: { 'r-a': { locator: '7' }, 'r-b': { locator: '12', prefix: 'see ' } }, code: 'ITEM {}', text: '[1]', for: 'r-a r-b' };
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, 4: { kind: 'cite', refs: ['r-a', 'r-b'], live } } } as never, 'test');
+    dm.run('insert-citation');
+    await vi.waitFor(() => expect(f.t.objects[4]).toEqual({ kind: 'cite', refs: ['r-b'], live: { app: 'zotero', id: 'c1', items: { 'r-b': { locator: '12', prefix: 'see ' } } } }));
   }, 60000);
   it('is the one Zotero\'s Add/Edit Citation finds at the cursor', async () => {
     const answers: unknown[] = [];

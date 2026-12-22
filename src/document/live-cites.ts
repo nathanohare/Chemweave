@@ -383,6 +383,17 @@ export function placeRef(refs: Reference[], got: Reference): string {
 
 // ---------------------------------------------------------------- fields: writing
 
+/**
+ * A citation changed to cite `refs`, with what it said of each reference it still cites kept (its page
+ * numbers, and the words before and after it). Its manager's own code and text go with the change.
+ */
+export function citeRefs(was: { live?: CiteLive }, refs: string[]): { kind: 'cite'; refs: string[]; live?: CiteLive } {
+  if (!was.live) return { kind: 'cite', refs };
+  const { app, id, items } = was.live;
+  const kept = Object.fromEntries(Object.entries(items ?? {}).filter(([k]) => refs.includes(k)));
+  return { kind: 'cite', refs, live: { app, ...(id ? { id } : {}), ...(Object.keys(kept).length ? { items: kept } : {}) } };
+}
+
 /** How a citation is written for a manager: the field's instruction, and (EndNote) its data. */
 export interface CiteOut { instr: string; data?: string; tag?: string }
 

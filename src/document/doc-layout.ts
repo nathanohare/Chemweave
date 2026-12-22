@@ -920,7 +920,13 @@ export class DocLayouter {
         const s = secs[si];
         if (s.kind === 'continuous' && samePaper(s.page, page)) {
           evenColumns();
+          // (everything on the page is measured from the top margin and the left one: from the new section's from here on)
+          const { top, left } = page;
           useSection(si);
+          const dy = top - page.top, dx = left - page.left;
+          cursor += dy;
+          low += dy;
+          rects = rects.map((r) => ({ ...r, x1: r.x1 + dx, x2: r.x2 + dx, y1: r.y1 + dy, y2: r.y2 + dy }));
           if (s.restart !== undefined) restartAt = s.restart;
           regionTop = cursor;
           col = 0;
@@ -1119,7 +1125,11 @@ export class DocLayouter {
     // (a note whose number a tracked change took out of this view is left out, as at the foot of a page)
     // (nor one numbered in a paragraph Outline leaves out, while any of the text shows)
     const outOfView = only?.hidden;
-    const viewRuns = outOfView?.size && outOfView.size < n ? splitParagraphs(t.runs).filter((_r, p) => !outOfView.has(p)).flat() : t.runs;
+    const some = !!outOfView?.size && outOfView.size < n, cut = only?.firstLine;
+    // (nor one numbered past the first line, where that is all of the paragraph it shows)
+    const shownObjs = cut?.size ? new Set(lines.flatMap((l) => l.pieces.flatMap((g) => g.obj ?? []))) : null;
+    const viewRuns = some || shownObjs ? splitParagraphs(t.runs).filter((_r, p) => !some || !outOfView!.has(p))
+      .flat().filter((r) => !shownObjs || r.obj === undefined || t.objects[r.obj]?.kind !== 'note' || shownObjs.has(r.obj)) : t.runs;
     const inText = objectsInText(viewRuns.filter((r) => !goneInView(r, this.review)));
     const tail = (end: boolean) => inText.filter((id, i) => { const o = t.objects[id]; return o?.kind === 'note' && !!o.end === end && inText.indexOf(id) === i; });
     const lastLine = Math.max(0, lines.length - 1);

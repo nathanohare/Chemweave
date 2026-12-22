@@ -52,6 +52,28 @@ describe('Outline: notes numbered in text it hides', () => {
   });
 });
 
+describe('Outline: Show First Line Only', () => {
+  it('does not list a note numbered past the first line', () => {
+    const t: DocText = { ...d, paras: [N], objects: { 1: note('Shown.', true), 2: note('Past it.', true) }, runs: rt.normalizeRuns([{ ...n, text: 'One' }, objectRun(1, { ...n, sup: true }), { ...n, text: ' word'.repeat(100) }, objectRun(2, { ...n, sup: true })]) };
+    expect([...layouter().layout(t, { hidden: new Set(), firstLine: new Set([0]), notesAtEnd: true }).notes.keys()]).toEqual([1]);
+  });
+});
+
+describe('a Continuous section with other margins than the one above it', () => {
+  it('starts below what is on the page', () => {
+    for (const [top, above] of [[20, 150], [150, 20]]) {
+      const t: DocText = { ...d, page: { ...d.page, top: above }, runs: [{ ...n, text: 'A\tB\nC\tD\nEnd' }], paras: [N, N, { ...N, section: { kind: 'continuous', page: { ...d.page, top } } }] };
+      const lay = layouter().layout(textToTable(t, 0, 1, { sep: 'tab', width: 400 }).t);
+      const ys = lay.text.lines.map((l) => l.y);
+      expect(lay.pages).toHaveLength(1);
+      expect(ys).toEqual([...ys].sort((a, b) => a - b));
+      const [last, end] = lay.text.lines.slice(-2);
+      expect(end.y - end.ascent).toBeGreaterThanOrEqual(last.y - 0.01);
+      expect(end.y - last.y).toBeLessThan(60);
+    }
+  });
+});
+
 describe('Convert Text to Table: sections', () => {
   const wide = { ...d.page, w: 842, h: 595 };
   const zones = (header: string) => ({ ...d.hf, header: ['', header, ''] as [string, string, string] });
@@ -169,7 +191,9 @@ describe('Edit Link: a place the list does not have', () => {
   it('is named in words, and still the one picked', () => {
     expect(first('#slide=7')).toEqual(['A deleted slide (where it links now)', '#slide=7']);
     expect(first('#key=3')).toEqual(['A view on a Canvas slide (where it links now)', '#key=3']);
-    expect(first('#grid')).toEqual(['Slide picker (every slide) (where it links now)', '#grid']);
+    expect(first('#grid')).toEqual(['Slide picker (every slide, where it links now)', '#grid']);
+    // (in a document it is a bookmark's name)
+    expect(first('#grid', [{ link: '#_Ref1', label: 'Results' }])).toEqual(['grid (where it links now)', '#grid']);
     // (a document's or spreadsheet's list never has slides: not called deleted there)
     expect(first('#slide=7', [{ link: '#Sheet1', label: 'Sheet1' }])).toEqual(['A slide (where it links now)', '#slide=7']);
     expect(first('#slide=7', [])).toEqual(['A slide (where it links now)', '#slide=7']);

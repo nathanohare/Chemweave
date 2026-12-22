@@ -36,8 +36,12 @@ function placeLabel(link: string, places: LinkPlace[]): string {
   // (deleted only where the list has the slides: a document's or a spreadsheet's never does)
   if (slideOfLink(link) !== null) return places.some((p) => slideOfLink(p.link) !== null) ? 'A deleted slide' : 'A slide';
   if (keyOfLink(link) !== null) return 'A view on a Canvas slide';
-  return SHOW_TOOLS[link] ?? link.slice(1);
+  // (a slide show's own places only where the list has its slides: in a document #grid is a bookmark)
+  return (places.some((p) => slideOfLink(p.link) !== null) ? SHOW_TOOLS[link] : undefined) ?? link.slice(1);
 }
+
+/** A place's label with where the link goes now said after it (in the label's own parentheses, where it ends in some). */
+const hereLabel = (label: string): string => (label.endsWith(')') ? `${label.slice(0, -1)}, where it links now)` : `${label} (where it links now)`);
 
 export function setLinkHost(h: LinkHost): void {
   host = h;
@@ -278,7 +282,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const place = document.createElement('div');
     // a place the list doesn't show (a hidden bookmark Word made, _Ref or _Toc): kept, at the top,
     // so the link still goes there when only its text is changed
-    const shownPlaces = startKind === 'place' && start.length > 1 && !places.some((p) => p.link === start) ? [{ link: start, label: `${placeLabel(start, places)} (where it links now)` }, ...places] : places;
+    const shownPlaces = startKind === 'place' && start.length > 1 && !places.some((p) => p.link === start) ? [{ link: start, label: hereLabel(placeLabel(start, places)) }, ...places] : places;
     const list = document.createElement('select');
     list.size = Math.min(10, Math.max(4, shownPlaces.length));
     list.className = 'link-places';

@@ -9,7 +9,7 @@ import { OBJECT_CHAR } from '../document/document';
 import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
-import { findIn, lookPatch, replaceable, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
+import { findIn, findToReplace, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
 import { addInfo } from './info-tip';
 
 export interface DocFindHost {
@@ -51,13 +51,13 @@ export class DocFind {
   /** Finding only: no Replace row, and Ctrl+H does nothing. */
   private findOnly: boolean;
   /** Replacing done by the host (SI mode's Live Preview writes the fields the words come from): no look buttons. */
-  private replacer: ((ranges: [number, number][], with_: string) => Promise<number>) | null;
+  private replacer: ((ranges: [number, number][], with_: string, also?: string) => Promise<number>) | null;
   /** The host's text shown is its stored text again (false: it said why not). */
   private ready: () => Promise<boolean>;
   /** A host Replace is under way: another waits for it, never acting on text it has changed. */
   private busy = false;
 
-  constructor(parent: HTMLElement, private host: DocFindHost, opts: { findOnly?: boolean; replace?: (ranges: [number, number][], with_: string) => Promise<number>; ready?: () => Promise<boolean> } = {}) {
+  constructor(parent: HTMLElement, private host: DocFindHost, opts: { findOnly?: boolean; replace?: (ranges: [number, number][], with_: string, also?: string) => Promise<number>; ready?: () => Promise<boolean> } = {}) {
     this.findOnly = !!opts.findOnly;
     this.replacer = opts.replace ?? null;
     this.ready = opts.ready ?? (async () => true);
@@ -257,12 +257,12 @@ export class DocFind {
       if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
       const with_ = this.withBox.value;
       if (all) {
-        const { hits, left } = this.toReplace(f.ed.text);
+        const { hits, left } = this.toReplace(f.t.runs, f.ed.text);
         if (!hits.length) { this.host.flash(`Nothing replaced. ${left}`, 6000); return; }
-        const n = await this.replacer(hits, with_);
+        const n = await this.replacer(hits, with_, left);
         await this.ready();
         this.refresh();
-        // (the host says so itself when it left any of these)
+        // (the host says so itself, with this, when it left any of these)
         if (left && n === hits.length) this.host.flash(`Replaced ${n === 1 ? 'one match' : `${n} matches`}. ${left}`, 6000);
         return;
       }
@@ -287,8 +287,11 @@ export class DocFind {
   }
 
   /** What Replace All changes, and what to say of the matches it leaves (Replace still changes those, one at a time). */
-  private toReplace(text: string): { hits: [number, number][]; left: string } {
-    const hits = replaceable(text, this.findBox.value, this.hits), n = this.hits.length - hits.length;
+  private toReplace(runs: TextRun[], text: string): { hits: [number, number][]; left: string } {
+    const hits = findToReplace(runs, text, this.findBox.value, this.options());
+    // (left: those found that nothing replaced overlaps; both lists are in text order)
+    let k = 0;
+    const n = this.hits.filter(([a, b]) => { while (k < hits.length && hits[k][1] <= a) k++; return !(k < hits.length && hits[k][0] < b); }).length;
     return { hits, left: !n ? '' : `${n === 1 ? 'One match with a raised or lowered letter was' : `${n} matches with raised or lowered letters were`} left as ${n === 1 ? 'it is' : 'they are'}: use Replace to change ${n === 1 ? 'it' : 'them one at a time'}.` };
   }
 
@@ -298,7 +301,7 @@ export class DocFind {
     if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
     const with_ = this.withBox.value;
     if (this.replacer) { void this.hostReplace(true); return; }
-    const { hits, left } = this.toReplace(f.ed.text), n = hits.length;
+    const { hits, left } = this.toReplace(f.t.runs, f.ed.text), n = hits.length;
     if (!n) { this.host.flash(`Nothing replaced. ${left}`, 6000); return; }
     const keep = !with_ && lookPatch(this.look) !== null;
     const who = keep ? null : f.ed.track?.();
