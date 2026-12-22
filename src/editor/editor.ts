@@ -103,6 +103,8 @@ import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes,
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
 import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
+import { moveBelow, placeNumber } from './number-place';
+import type { TextsUnder } from '../chem/scheme-layout';
 import { ionCharge } from '../chem/species';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
@@ -8793,6 +8795,8 @@ export class Editor {
     if ((opts.style === 'roman' || opts.style === 'ROMAN') && plan.last > ROMAN_MOST) return 'past-roman';
     const bold = opts.bold ?? fullLook(doc.style, 'label').bold;
     const made: number[] = [];
+    // (the yields to go below the numbers put above them)
+    const moved: { number: number; under: TextsUnder; from?: number }[] = [];
     doc.edit('Number Compounds', () => {
       // the Bold box is the drawing style's ID label bold
       if (bold !== fullLook(doc.style, 'label').bold) {
@@ -8808,15 +8812,13 @@ export class Editor {
           const attach = c.attach ?? attachWhereItIs(doc, c, new Set(l.item.atoms), m, 'label') ?? undefined;
           doc.updateCaption(c.id, { runs: [{ ...c.runs[0], text: l.text, bold: bold || undefined }], attach });
           made.push(c.id);
+          if (l.under && !l.under.fixed) moved.push({ number: c.id, under: l.under, from: m.captionBox(doc.captions.get(c.id)!).y2 });
           continue;
         }
         // centred under the structure and tied to it
         const c = doc.addCaption({ ...lookCaption(doc, 'label', l.item.atoms, [{ text: l.text }]), x: l.at.x, y: l.at.y });
         placeAttached(doc, c, m);
-        // (below a yield or other text already under the structure, not over it)
-        const over = l.clear === undefined ? 0 : l.clear + 0.1 * doc.style.bondLength - m.captionBox(doc.captions.get(c.id)!).y1;
-        const tie = doc.captions.get(c.id)!.attach;
-        if (over > 0 && tie) { doc.updateCaption(c.id, { attach: { ...tie, gap: tie.gap + over } }); placeAttached(doc, doc.captions.get(c.id)!, m); }
+        if (placeNumber(doc, c.id, l.under, !!opts.above, m)) moved.push({ number: c.id, under: l.under! });
         this.sel.captions.add(c.id);
         made.push(c.id);
         // an arrow leaving from under the structure starts below the new number instead
@@ -8832,6 +8834,8 @@ export class Editor {
         }
       }
       if (opts.align ?? true) alignNumbers(doc, made, m);
+      // (texts under a number that was there make room only where lining up the row moved it down)
+      for (const { number, under, from } of moved) if (from === undefined || m.captionBox(doc.captions.get(number)!).y2 > from + 0.01) moveBelow(doc, under, number, m);
     });
     this.changed();
     return plan.labels.length;

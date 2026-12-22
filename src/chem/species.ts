@@ -43,6 +43,8 @@ export interface Species {
   expected?: number;
   /** Why the ion read is worth a second look (an antiaromatic ring ion), shown as a warning after its name. */
   caution?: string;
+  /** A note on its equivalents (SpeciesEntry.equivNote). */
+  equivNote?: string;
   /**
    * A metal formula's atoms and bonds as drawn (Expand Text): each neutral ligand's lone pair given
    * to its metal kept as a coordination bond (order 9) from its donor atom, where `graph`, which
@@ -146,6 +148,7 @@ function fromEntry(e: SpeciesEntry, body: string, written: number): Species {
   const sp: Species = { body, written, charge: natural, graph: g, name: e.name, kind: e.kind };
   if (natural && written !== natural) sp.expected = natural;
   if (e.caution) sp.caution = e.caution;
+  if (e.equivNote) sp.equivNote = e.equivNote;
   return sp;
 }
 
@@ -456,7 +459,8 @@ export interface ReadOptions {
  * one species; BF4 without its charge is still tetrafluoroborate (with `expected` set).
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
-  const raw = text.trim();
+  // (a trade name's ® or ™ says nothing about the compound: Oxone®)
+  const raw = text.trim().replace(/[®™]$/, '');
   if (!raw || raw.length > 40 || /[\n\r\t]/.test(raw)) return null;
   const split = splitCharge(raw);
   if (!split) return null;
