@@ -809,7 +809,7 @@ class Compiler {
    * page only, and says so.
    */
   private async pdfPictures(bytes: Uint8Array, name: string, where: string, room: { w: number; h: number }, widthPt?: number, most?: number): Promise<Extract<DocObject, { kind: 'picture' }>[]> {
-    if (this.preview && !this.whole) most = 1;
+    if (this.preview && !this.whole && !this.reportsOnly) most = 1;
     this.lastPdf = { failed: [], drawn: 0 };
     const pages = this.host.pdfPages ? await this.host.pdfPages(bytes, most).catch(() => null) : null;
     if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (omitted).`); return []; }

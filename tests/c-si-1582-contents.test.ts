@@ -41,13 +41,52 @@ const host = (): CompileHost => ({
 } as CompileHost);
 
 describe('the contents in the Live Preview', () => {
-  it('lists Spectra and gives what comes after it its printed page', async () => {
+  /** The contents as printed and in the preview, of the example with two PDF spectra (three pages each) and `edit` made to it. */
+  async function both(edit: (f: MemoryFolder) => void = () => {}, spectra = true): Promise<{ printed: string[]; preview: string[] }> {
     const f = folder();
-    f.files.set(`${C2A}/spectra/2a_1H.pdf`, new Uint8Array([37, 80, 68, 70]));
-    f.files.set(`${C2A}/spectra/2a_13C.pdf`, new Uint8Array([37, 80, 68, 70]));
+    if (spectra) for (const n of ['2a_1H.pdf', '2a_13C.pdf']) f.files.set(`${C2A}/spectra/${n}`, new Uint8Array([37, 80, 68, 70]));
+    edit(f);
     const p = await SiProject.open(f);
-    const printed = contents((await compileSi(p, host())).doc);
-    const preview = contents((await compileSi(p, host(), { kind: 'whole' })).doc);
+    return { printed: contents((await compileSi(p, host())).doc), preview: contents((await compileSi(p, host(), { kind: 'whole' })).doc) };
+  }
+  const lines = (c: string[]): string[] => c.filter((l) => /^(?:\d+\. )?(Spectra|References|HRMS)/.test(l));
+  const project = (change: (o: Json) => void) => (f: MemoryFolder): void => { const o = json(f, 'project.json'); change(o); put(f, 'project.json', o); };
+  /** An HRMS report (a PDF) on compound 2a. */
+  const report = (f: MemoryFolder): void => {
+    const rel = `${C2A}/compound.json`;
+    const c = json(f, rel);
+    ((c.values as Json).hrms as Json).reports = [{ file: '2a_hrms.pdf' }];
+    ((c.values as Json).hrms as Json).print_reports = true;
+    put(f, rel, c);
+    f.files.set(`${C2A}/hrms/2a_hrms.pdf`, new Uint8Array([37, 80, 68, 70]));
+  };
+
+  it('lists Spectra and gives what comes after it its printed page', async () => {
+    const { printed, preview } = await both();
+    expect(lines(printed)).toEqual(['Spectra S7', 'References S13']);
+    expect(preview).toEqual(printed);
+  });
+  it('is right with HRMS reports after the spectra', async () => {
+    const { printed, preview } = await both(report);
+    expect(lines(printed).length).toBe(3);
+    expect(preview).toEqual(printed);
+  });
+  it('is right with HRMS reports and no spectra', async () => {
+    const { printed, preview } = await both(report, false);
+    expect(lines(printed).length).toBeGreaterThan(1);
+    expect(preview).toEqual(printed);
+  });
+  it('is right with the Spectra section left out of the SI', async () => {
+    const { printed, preview } = await both(project((o) => { o.export_excluded = ['spectra']; }));
+    expect(lines(printed)).toEqual(['References S7']);
+    expect(preview).toEqual(printed);
+  });
+  it('is right in a project with no Spectra section, whose spectra print at the end', async () => {
+    const { printed, preview } = await both(project((o) => { o.section_tree = (o.section_tree as Json[]).filter((s) => s.id !== 's-d79a6040'); }));
+    expect(preview).toEqual(printed);
+  });
+  it('is right with numbered headings', async () => {
+    const { printed, preview } = await both(project((o) => { o.heading_format = { ...(o.heading_format as Json), numbered: true }; }));
     expect(preview).toEqual(printed);
   });
 });
