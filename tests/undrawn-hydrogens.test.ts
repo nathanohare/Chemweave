@@ -145,6 +145,6 @@ describe('a stereocentre\'s hydrogen', () => {
 
 // (a digit before the sign counts atoms after a group or hydrogens, and is the charge of an element on its own: IUPAC
 // Nomenclature of Inorganic Chemistry, 2005, IR-4.3 and IR-5.4)
-it.each([['NHMe2+', 7, 'NHMe2'], ['NBu4+', 7, 'NBu4'], ['NH3+', 7, 'NH3'], ['CO2−', 6, 'CO2'], ['BF4-', 5, 'BF4'], ['Fe3+', 26, 'Fe'], ['Fe+2', 26, 'Fe'], ['SO42−', 16, 'SO4'], ['O−', 8, 'O'], ['NMe2', 7, 'NMe2']])('%s without its charge', (label, z, bare) => {
+it.each([['NHMe2+', 7, 'NHMe2'], ['NBu4+', 7, 'NBu4'], ['NH3+', 7, 'NH3'], ['CO2−', 6, 'CO2'], ['BF4-', 5, 'BF4'], ['Fe3+', 26, 'Fe'], ['Fe+2', 26, 'Fe'], ['SO42−', 16, 'SO4'], ['CO32-', 6, 'CO3'], ['HPO42-', 15, 'HPO4'], ['H2PO4-', 15, 'H2PO4'], ['PO43-', 15, 'PO4'], ['Cr2O72-', 24, 'Cr2O7'], ['UO22+', 92, 'UO2'], ['S2O82-', 16, 'S2O8'], ['C2O42-', 6, 'C2O4'], ['Hg22+', 80, 'Hg2'], ['MnO4-', 25, 'MnO4'], ['B12H122-', 5, 'B12H12'], ['C5H11+', 6, 'C5H11'], ['O−', 8, 'O'], ['NMe2', 7, 'NMe2']])('%s without its charge', (label, z, bare) => {
   expect(labelWithoutCharge(label, z)).toBe(bare);
 });
