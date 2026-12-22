@@ -2,10 +2,13 @@
 // page of a PDF, a picture file itself, or an icon with the file's name for anything else
 // (and whenever the person asks for the icon).
 
+import { xmlChars } from '../io/xml';
 import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
+import type { Value } from '../sheet/values';
 import type { CellStyle, Workbook } from '../sheet/workbook';
-import { formatValue, generalFitting, turnedNumber } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
+import { themeOf } from '../sheet/themes';
 import { cellMarks } from '../sheet/print-marks';
 import { documentMeasure } from '../text/font-measure';
 import type { Measure } from '../text/layout';
@@ -14,7 +17,7 @@ import { arialWidth } from '../text-metrics';
 /** A picture for a document: its data URL and its size in points (`px` its pixels, for bitmaps). */
 export interface ObjectPicture { src: string; w: number; h: number; px?: { w: number; h: number } }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const svgUrl = (svg: string) => dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
 
 /** The extension of a file name, in lower case. */
@@ -86,37 +89,6 @@ const MAX_ROW_PX = 546;
 /** Text widths where the screen's aren't given: published ones, and Calibri's from Arial's (its digits are 0.507 em wide, Arial's 0.556). */
 const plainMeasure: Measure = documentMeasure((text, size, family, style) => arialWidth(text, size, /bold/.test(style)) * (/calibri|carlito/i.test(family) ? 0.507 / 0.556 : 1));
 
-/**
- * A cell's text broken into lines that fit a width, at spaces (inside a word only when it is wider
- * than that by itself). Each line measures only about as much text as fits in it, so a long text
- * without spaces (a sequence, a SMILES) takes time by its length, not its square.
- */
-function wrapCell(text: string, width: number, widthOf: (t: string) => number): string[] {
-  const out: string[] = [];
-  for (const para of text.split(/\r\n|\r|\n/)) {
-    let at = 0, guess = 8;
-    do { // bounded: each turn takes at least one character
-      const rest = para.length - at;
-      const fits = (n: number) => widthOf(para.slice(at, at + n).trimEnd()) <= width;
-      // the most characters that fit: about as many as in the line before, more while they do, then halving between
-      let lo = 0, hi = Math.min(guess, rest);
-      while (lo < hi && fits(hi)) { lo = hi; hi = Math.min(rest, hi * 2); }
-      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
-      let end = lo;
-      if (lo < rest) {
-        while (end > 0 && !/\s/.test(para[at + end - 1])) end--;
-        // (no space to break at: inside the word, not between the two halves of a letter of two code units)
-        if (!end) end = Math.max(1, lo);
-        if (/^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(para.slice(at + end - 1, at + end + 1))) end += end > 1 ? -1 : 1;
-      }
-      out.push(para.slice(at, at + end).trimEnd());
-      at += end;
-      guess = end + 8;
-    } while (at < para.length);
-  }
-  return out;
-}
-
 /** The cells in use on a workbook's active sheet (up to 40 rows and 15 columns), drawn as Excel shows them, with the gridlines unless they are turned off. */
 export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): ObjectPicture | null {
   const s = book.sheets[book.active] ?? book.sheets[0];
@@ -127,17 +99,22 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
   for (let c = 0; c < cols; c++) xs.push(xs[c] + (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? COL_PX));
   const sizeOf = (st: CellStyle | undefined) => (st?.size ?? 11) * (96 / 72);
   const lineOf = (st: CellStyle | undefined) => Math.round(sizeOf(st) * 1.22);
-  const widthIn = (st: CellStyle | undefined) => (t: string) => measure(t, sizeOf(st), `${cssFamily(st?.font || 'Calibri')}, Carlito, Arial, sans-serif`, `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}`);
+  /** A cell's font, the theme's body font where it has none, as in the grid. */
+  const body = book.theme ? themeOf(book.theme).minor : 'Calibri';
+  const familyOf = (st: CellStyle | undefined) => `${cssFamily(st?.font || body)}, Carlito, Arial, sans-serif`;
+  const widthIn = (st: CellStyle | undefined) => (t: string) => measure(t, sizeOf(st), familyOf(st), `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}`);
   const padOf = (st: CellStyle | undefined, align: string) => 3 + (align === 'center' ? 0 : 9 * (st?.indent ?? 0));
   const wrapped = new Map<string, string[]>();
-  /** The lines of a cell with Wrap Text on, `w` wide (a number is never wrapped). */
+  /** The lines of a cell with Wrap Text on, `w` wide. */
   const linesIn = (text: string, st: CellStyle | undefined, w: number) => {
     // (kept: the row's height and the drawing need the same lines)
     const key = JSON.stringify([w, st?.font, st?.size, st?.bold, st?.italic, text]);
     let got = wrapped.get(key);
-    if (!got) wrapped.set(key, got = wrapCell(text, w, widthIn(st)));
+    if (!got) wrapped.set(key, got = wrapWords(text, w, widthIn(st), true));
     return got;
   };
+  /** The same of a cell that may hold a number, broken only as the grid breaks one (a date between its words). */
+  const linesOf = (v: Value, text: string, st: CellStyle | undefined, w: number) => linesIn(typeof v === 'number' ? numberWrapping(v, text, st?.numFmt, w, widthIn(st)) : text, st, w);
   // (a row with no height of its own is as tall as its wrapped or turned text)
   const fitted = (r: number) => {
     let h = ROW_PX;
@@ -147,7 +124,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         const text = s.shownText(r, c), a = (st.rotate * Math.PI) / 180, line = lineOf(st);
         if (text) h = Math.max(h, (st.rotate === 255 ? [...text].length * line : Math.abs(widthIn(st)(text) * Math.sin(a)) + Math.abs(line * Math.cos(a))) + 6);
       }
-      if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && typeof s.value(r, c) === 'string') h = Math.max(h, linesIn(s.shownText(r, c), st, xs[c + 1] - xs[c] - 2 * padOf(st, st.align ?? 'left')).length * lineOf(st) + 4);
+      if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && s.shownText(r, c)) h = Math.max(h, linesOf(s.value(r, c), s.shownText(r, c), st, xs[c + 1] - xs[c] - 2 * padOf(st, st.align ?? 'left')).length * lineOf(st) + 4);
     }
     return Math.min(h, MAX_ROW_PX);
   };
@@ -210,29 +187,30 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       const x = align === 'right' ? right - pad : align === 'center' ? (left + right) / 2 : left + pad;
       const deco = [st?.underline ? 'underline' : '', st?.strike ? 'line-through' : ''].filter(Boolean).join(' ');
       const look = `${st?.bold ? ' font-weight="bold"' : ''}${st?.italic ? ' font-style="italic"' : ''}${deco ? ` text-decoration="${deco}"` : ''}`;
-      const face = `font-family="${esc(cssFamily(st?.font || 'Calibri'))}, Carlito, Arial, sans-serif" font-size="${size.toFixed(2)}" fill="${esc(shown.color ?? st?.color ?? '#000')}"`;
+      const face = `font-family="${esc(familyOf(st))}" font-size="${size.toFixed(2)}" fill="${esc(shown.color ?? st?.color ?? '#000')}"`;
       const clip = `clip-path="url(#k${r}_${c})"`;
       const clipTo = (x1: number, x2: number) => clips.push(`<clipPath id="k${r}_${c}"><rect x="${x1}" y="${top}" width="${x2 - x1}" height="${ch}"/></clipPath>`);
       if (st?.rotate) {
         // turned text stays in its cell: at an angle, or stacked a letter to a line (255)
         clipTo(left, right);
         text = text.replace(/\s*\n/g, ' ');
-        if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, { w: cw, h: ch, line: lineH }, widthOf);
+        const cell = { w: cw, h: ch, line: lineH, size, pad, align, valign: st.valign };
+        if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, cell, widthOf);
         const stacked = st.rotate === 255;
         const rows1 = stacked ? [...text] : [text];
-        const a = stacked ? 0 : (st.rotate * Math.PI) / 180;
-        const tw = stacked ? lineH : widthOf(text), th = rows1.length * lineH;
-        const bw = Math.abs(tw * Math.cos(a)) + Math.abs(th * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(th * Math.cos(a));
-        const cx = align === 'left' ? left + pad + bw / 2 : align === 'center' ? x : right - pad - bw / 2;
-        const cy = st.valign === 'top' ? top + 2 + bh / 2 : st.valign === 'middle' ? (top + bottom) / 2 : bottom - 2 - bh / 2;
-        const words = rows1.map((line, i) => `<text x="${cx}" y="${cy - th / 2 + i * lineH + lineH * 0.78}" ${face} text-anchor="middle"${look}${a ? ` transform="rotate(${-st.rotate!} ${cx} ${cy})"` : ''}>${esc(line)}</text>`);
+        const a = stacked ? 0 : st.rotate, tw = stacked ? lineH : widthOf(text), th = rows1.length * lineH;
+        const at = turnedPlace(st.rotate, tw, rows1.length, cell), cx = left + at.x, cy = top + at.y;
+        // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)
+        const fit = typeof v === 'number' && !stacked && tw > 0 ? ` textLength="${tw.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
+        const words = rows1.map((line, i) => `<text x="${cx}" y="${cy - th / 2 + i * lineH + lineH * 0.78}" ${face} text-anchor="middle"${look}${fit}${a ? ` transform="rotate(${-a} ${cx} ${cy})"` : ''}>${esc(line)}</text>`);
         texts.push(`<g ${clip}>${words.join('')}</g>`);
         continue;
       }
       const anchor = `text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${look} ${clip}`;
-      if (st?.wrap && typeof v !== 'number') {
+      const rowsOf = st?.wrap ? linesOf(v, text, st, cw - 2 * pad) : [];
+      // (a number on one line is fitted below)
+      if (st?.wrap && (typeof v !== 'number' || rowsOf.length > 1)) {
         clipTo(left, right);
-        const rowsOf = linesIn(text, st, cw - 2 * pad);
         const y0 = st.valign === 'top' ? top + 2 : st.valign === 'middle' ? (top + bottom - rowsOf.length * lineH) / 2 : bottom - rowsOf.length * lineH - 2;
         // (only the lines the cell shows, not those of a long text above or below it)
         rowsOf.forEach((line, i) => { const y = y0 + i * lineH; if (line && y + lineH > top && y < bottom) texts.push(`<text x="${x}" y="${y + lineH * 0.78}" ${face} ${anchor}>${esc(line)}</text>`); });
@@ -241,8 +219,8 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       // a number too wide for its column: fewer decimals (General), else #### as in Excel, never cut
       let fit = '';
       if (typeof v === 'number') {
-        const room = cw - 4 - (pad - 3), fits = (t: string) => widthOf(t) <= room;
-        if (!fits(text)) text = (!st?.numFmt || /^general$/i.test(st.numFmt) ? generalFitting(v, fits) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, widthOf('#')))));
+        const room = cw - 2 * pad;
+        text = numberFitting(v, text, st?.numFmt, room, widthOf);
         // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)
         const tw = widthOf(text);
         if (tw > 0.85 * room && room > 0) fit = ` textLength="${Math.min(tw, room).toFixed(2)}" lengthAdjust="spacingAndGlyphs"`;
@@ -251,7 +229,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       // text runs on over empty cells beside it, as in Excel, up to the first filled one (numbers,
       // and the text of a merged block, always stay in their cell)
       let from = c, to = c2;
-      if (typeof v !== 'number' && !block) {
+      if (typeof v !== 'number' && !block && !st?.wrap) {
         if (align !== 'right') while (to + 1 < cols && !filled(r, to + 1)) to++;
         if (align !== 'left') while (from > 0 && !filled(r, from - 1)) from--;
       }

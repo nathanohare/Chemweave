@@ -58,6 +58,11 @@ describe('heteroatoms, multiple bonds and letter case', () => {
     expect((await f.entries('BUILD')).map((e) => e.name)).toEqual(['new.json', 'undo.json']);
     await f.move('Build/new.json', 'Build/New.json');
     expect([...f.files.keys()].sort()).toEqual(['Build/New.json', 'Build/undo.json']);
+    // (a rename in other letters, through a folder also written in other letters, leaves the folder's name alone)
+    await f.move('build/new.json', 'build/NEW.json');
+    expect([...f.files.keys()].sort()).toEqual(['Build/NEW.json', 'Build/undo.json']);
+    expect((await f.entries('Build')).map((e) => e.name)).toEqual(['NEW.json', 'undo.json']);
+    await f.move('build/NEW.json', 'build/New.json');
     f.files.set('.lock', new Uint8Array());
     await f.remove('.LOCK');
     expect(f.files.has('.lock')).toBe(false);

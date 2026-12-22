@@ -52,6 +52,7 @@ import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
 import { hasWildcard } from '../chem/formula';
 import { notAfter } from '../regex-behind';
+import { splitDigits } from '../text/digits';
 import { pushAll } from '../io/min-max';
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'double' | 'dashed' | 'dotted';
@@ -5297,8 +5298,9 @@ export class Workbook {
 /** The next name in a series: "S1" → "S2", "2a" → "2b", "Entry 9" → "Entry 10", n steps on. Other text is copied. */
 /** The count at the end of a text (S12 → 12, 2b → 1), and what comes before it. */
 function textCount(text: string): { head: string; n: number } | null {
-  const num = /^(.*?)(\d+)$/.exec(text);
-  if (num) return { head: num[1] + '#', n: Number(num[2]) };
+  const [head, digits] = splitDigits(text);
+  // (text with a line break in it is copied, not counted on)
+  if (digits && !/[\r\n]/.test(head)) return { head: head + '#', n: Number(digits) };
   const letter = /^(.*\d)([a-z])$/i.exec(text);
   if (letter) return { head: letter[1] + (letter[2] === letter[2].toLowerCase() ? 'a' : 'A'), n: letter[2].toLowerCase().charCodeAt(0) - 97 };
   return null;
@@ -5314,11 +5316,11 @@ export function textSeriesStep(inputs: (string | undefined)[]): number | null {
 
 export function countOn(text: string, steps: number): string {
   if (!steps) return text;
-  const num = /^(.*?)(\d+)$/.exec(text);
-  if (num) {
-    const n = Number(num[2]) + steps;
+  const [head, digits] = splitDigits(text);
+  if (digits && !/[\r\n]/.test(head)) {
+    const n = Number(digits) + steps;
     if (n < 0) return text;
-    return num[1] + String(n).padStart(num[2].length, '0');
+    return head + String(n).padStart(digits.length, '0');
   }
   // a compound number with a letter: 2a, 2b … 2z
   const letter = /^(.*\d)([a-z])$/i.exec(text);

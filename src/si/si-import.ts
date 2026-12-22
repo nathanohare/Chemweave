@@ -310,7 +310,7 @@ export function adductText(raw: string): string {
   if (!t.startsWith('[')) {
     if (fullmatch(rx('M[+•]'), t)) return t === 'M+' ? '[M]+' : '[M]+•';
     t = superToPlain(t).replaceAll('-', '−');
-    const bare = /^(M(?:[+−]\d*[A-Z][A-Za-z0-9]*)+)(\d*[+−])?$/.exec(t);
+    const bare = /^(M(?:[+−]\d*[A-Z][A-Za-z0-9]*)+)([+−])?$/.exec(t);
     if (bare && bare[2]) t = `[${bare[1]}]${bare[2]}`;
     else {
       let z = 1;

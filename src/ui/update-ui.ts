@@ -4,7 +4,7 @@
 // the app opens them again after the restart (src/keep/restart.ts); it asks first only about a tab
 // that can't be kept.
 
-import { appVersion, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
+import { appVersion, compareVersions, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
 import { onFootChange, windowFoot } from './float-box';
 import { ask, askChoice } from './ask';
 
@@ -42,6 +42,9 @@ export class UpdateUI {
   /** Watches for the What's New card leaving the page some other way than its Close button. */
   private watch: MutationObserver | null = null;
   private busy = false;
+  /** The version being downloaded or installed, and a newer one a check found meanwhile. */
+  private installing: string | null = null;
+  private newer: { r: Release; channel: UpdateChannel } | null = null;
   /** Stops following the status bar (while a card shows). */
   private following: (() => void) | null = null;
   /** Tabs the person agreed to lose unsaved changes to (Install Anyway): not kept, and not a reason to stop. */
@@ -103,8 +106,11 @@ export class UpdateUI {
   private offer(r: Release, channel: UpdateChannel = this.host.channel()): void {
     // (an update being downloaded or installed keeps its card, showing even under What's New: another check
     // meanwhile leaves it as it is, as a new card would leave the download's progress and any failure writing
-    // into one no longer shown)
-    if (this.busy && this.box?.isConnected) return;
+    // into one no longer shown. One newer than what is being installed is said on that card)
+    if (this.busy && this.box?.isConnected) {
+      if (this.installing && compareVersions(r.version, this.newer?.r.version ?? this.installing) > 0) { this.newer = { r, channel }; this.sayNewer(); }
+      return;
+    }
     this.box?.remove();
     const box = document.createElement('div');
     box.className = 'update-box';
@@ -149,6 +155,24 @@ export class UpdateUI {
     if (this.news?.isConnected) this.news.style.bottom = `${offer && !offer.hidden ? foot + offer.getBoundingClientRect().height + 8 : foot}px`;
     if ((offer || this.news?.isConnected) && !this.following) this.following = onFootChange(() => this.placeCards());
     else if (!offer && !this.news?.isConnected) { this.following?.(); this.following = null; }
+  }
+
+  /** On the card of an update being installed: that a still newer version is out, to get after this one (it is offered at the next start), or now if this one failed. */
+  private sayNewer(): void {
+    const box = this.box, found = this.newer;
+    if (!box?.isConnected || !found) return;
+    let p = box.querySelector<HTMLParagraphElement>('.update-newer');
+    if (!p) { p = document.createElement('p'); p.className = 'muted update-newer'; box.append(p); }
+    p.replaceChildren(`Version ${found.r.version} is out too${this.busy ? ': it will be offered after this one is installed.' : '. '}`);
+    // (the card is taller now: the notes over it move up)
+    this.placeCards();
+    if (this.busy) return;
+    const get = document.createElement('button');
+    get.type = 'button';
+    get.textContent = `Get Version ${found.r.version}`;
+    get.addEventListener('click', () => { this.newer = null; this.offer(found.r, found.channel); });
+    p.append(get);
+    this.placeCards();
   }
 
   /**
@@ -263,6 +287,11 @@ export class UpdateUI {
     }
     this.unkeptAgreed = open;
     this.busy = true;
+    this.installing = r.version;
+    // (one newer than this, found before, is still said and still to be had should this fail again)
+    if (this.newer && compareVersions(this.newer.r.version, r.version) <= 0) this.newer = null;
+    this.box?.querySelector('.update-newer')?.remove();
+    this.sayNewer();
     row.hidden = true;
     bar.hidden = false;
     bar.textContent = 'Downloading…';
@@ -309,6 +338,9 @@ export class UpdateUI {
       this.placeCards();
     } finally {
       this.busy = false;
+      this.installing = null;
+      // (this one failed: the newer one can be had now)
+      if (at.stage !== 'closed') this.sayNewer();
     }
   }
 }
@@ -321,12 +353,22 @@ function restartWindow(text: string): HTMLDialogElement {
   const p = document.createElement('p');
   p.textContent = text;
   d.append(p);
-  // (Esc doesn't close it)
+  // (Esc doesn't close it: the key is stopped too, as Chromium lets a page refuse 'cancel' only once
+  // until the next click; and closed some other way, it shows again until endWindow() takes it away)
   d.addEventListener('cancel', (e) => e.preventDefault());
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); });
+  d.addEventListener('close', () => { if (d.isConnected && !d.open && !ended.has(d)) showWait(d); });
   document.body.append(d);
+  showWait(d);
+  return d;
+}
+
+/** Restart windows endWindow() has taken away: these stay closed. */
+const ended = new WeakSet<HTMLDialogElement>();
+
+function showWait(d: HTMLDialogElement): void {
   // (where windows can't be shown as modal, as in tests, it is just there)
   try { d.showModal(); } catch { d.setAttribute('open', ''); }
-  return d;
 }
 
 function restartText(d: HTMLDialogElement, text: string): void {
@@ -334,6 +376,7 @@ function restartText(d: HTMLDialogElement, text: string): void {
 }
 
 function endWindow(d: HTMLDialogElement): void {
+  ended.add(d);
   try { d.close(); } catch { /* not shown as modal */ }
   d.remove();
 }

@@ -8,6 +8,7 @@ import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
+import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
@@ -527,7 +528,9 @@ export class SheetData {
       if (R.r1 === R.r2 && R.c1 === R.c2 && sp === undefined && o.type !== 'auto') return 'With one cell selected, give a stop value (or select the cells to fill first).';
       if (typeof s.value(R.r1, R.c1) !== 'number' && o.type !== 'auto') return `The series starts from ${cellName(R.r1, R.c1)}: type a number (or a date) there first.`;
       let n = 0;
-      this.host.edit('Series', (sh) => { n = fillSeries(sh, R, o); });
+      const refused: SpillHit[] = [];
+      this.host.edit('Series', (sh) => { n = fillSeries(sh, R, o, refused); });
+      if (refused.length) { this.host.flash(spillText(refused[0]), 6000); return undefined; }
       const edge = R.r1 === R.r2 && R.c1 === R.c2 && n > 0 && n === (o.by === 'rows' ? MAX_COLS - 1 - R.c1 : MAX_ROWS - 1 - R.r1);
       this.host.flash(n ? `Filled ${n} cell${n === 1 ? '' : 's'}${edge ? `, up to the last ${o.by === 'rows' ? 'column' : 'row'} of the sheet` : ''}.`
         : o.type === 'auto' ? 'Nothing to fill: type the first values, then select them with the empty cells after them.'

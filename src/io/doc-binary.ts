@@ -722,6 +722,7 @@ class DocReader {
     at += 2;
     if (count === 0xffff) { count = this.u16(t, at); at += 2; }
     at += 2; // cbExtra
+    // budget: a 16-bit number, and each name takes a byte or more of the font table
     for (let i = 0; i < count && at < fc + lcb; i++) {
       const cb = t[at];
       const start = at + 1 + 39;
@@ -748,6 +749,7 @@ class DocReader {
     // the default fonts (rgftcStandardChpStsh): the first, for Latin text
     if (cbStshi >= 14) this.defaultFont = this.u16(t, fc + 2 + 12);
     let at = fc + 2 + cbStshi;
+    // budget: a 16-bit number, and each style takes 2 bytes or more of the style sheet
     for (let i = 0; i < cstd && at < fc + lcb; i++) {
       const cb = this.u16(t, at);
       at += 2;
@@ -771,6 +773,7 @@ class DocReader {
     const chpx = stk === 1 ? 1 : stk === 2 ? 0 : -1;
     let list: { ilfo?: number; level?: number; off?: boolean } | undefined;
     let own: Pap | undefined;
+    // budget: four bits, 15 at most
     for (let k = 0; k < cupx && p + 2 <= end; k++) {
       const n = this.u16(t, p);
       // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
@@ -863,6 +866,7 @@ class DocReader {
       const raw = this.u32(t, at + 4 * (count + 1) + 8 * i + 2);
       const packed = (raw & 0x40000000) !== 0;
       const start = packed ? (raw & ~0x40000000) / 2 : raw;
+      // budget: each pass adds a character, up to n (no more than the stream's bytes)
       for (let k = 0; k < cp1 - cp0 && out.length < n; k++) {
         const f = packed ? start + k : start + 2 * k;
         // a piece that runs past the end of the stream stops there

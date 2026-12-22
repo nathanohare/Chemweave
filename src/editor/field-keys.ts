@@ -111,7 +111,7 @@ export function watchFieldTyping(root: Document = document): void {
 
 /** What the Undo and Redo keys' handler needs from the app. */
 export interface HistoryKeyHooks {
-  /** Is something in front whose own keys don't undo (an SI project, Slide Sorter, a Notes Page view)? */
+  /** Is something in front whose own keys don't undo (an SI project, Slide Sorter, a Notes Page view), and the key for it, not for a window over it? */
   active(e: KeyboardEvent): boolean;
   /** Does the text box the keys are in answer the key itself? (Not given: always.) */
   fieldKeeps?(el: HTMLElement, redo: boolean): boolean;
