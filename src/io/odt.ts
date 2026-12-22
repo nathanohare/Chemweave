@@ -30,7 +30,7 @@ import { INK_WIDEST, inkId } from '../design/geo';
 import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
-import { DocBuilder, headingId, styleIdOf } from './doc-build';
+import { DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf, pushAll } from './min-max';
 import { linePoints, lineTimes } from '../text/line-spacing';
@@ -853,12 +853,14 @@ class OdtReader {
         case 'tab': out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); break;
         case 'line-break': out.push({ ...look, text: '\n' }); break;
         case 'note': {
-          const body = kid(c, 'note-body');
+          const body = kid(c, 'note-body'), cited = kid(c, 'note-citation');
+          // (a mark of its own in place of a number: text:label, ODF 1.3 Part 3, 19.848)
+          const mark = cited && attr(cited, 'text', 'label')?.trim();
           const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'note' };
           if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); break; }
           this.nest++;
           try { if (body) this.blocks(kids(body), { list: null }, inner); } finally { this.nest--; }
-          const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras };
+          const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras, ...(mark && mark.length <= MAX_NOTE_MARK ? { mark } : {}) };
           this.holdObject(note, out, look, cell);
           break;
         }
@@ -1596,7 +1598,7 @@ class OdtWriter {
     if (o.kind === 'note') {
       const paras = splitParagraphs(o.runs);
       const body = await this.paragraphs(paras, fitParas(o.paras, paras.length), () => `text:style-name="${o.end ? 'Endnote' : 'Footnote'}"`);
-      return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation/><text:note-body>${body}</text:note-body></text:note>`;
+      return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation${o.mark ? ` text:label="${esc(o.mark)}">${esc(o.mark)}</text:note-citation>` : '/>'}<text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
       // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)

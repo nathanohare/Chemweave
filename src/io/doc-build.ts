@@ -6,6 +6,9 @@ import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle } from '../document/document';
 
+/** The longest custom mark a note can have (Word takes ten characters at most). */
+export const MAX_NOTE_MARK = 10;
+
 /** Style ids for headings by level, and the title (as Word's and ours are). */
 export const headingId = (level: number): string => `Heading${Math.max(1, Math.min(9, Math.round(level)))}`;
 
@@ -18,6 +21,19 @@ export function styleIdOf(name: string | undefined): string | undefined {
   if (n === 'title') return 'Title';
   if (n === 'caption') return 'Caption';
   return undefined;
+}
+
+/** Take up to `count` characters off the end of `runs`, in place, stopping at an object or a paragraph's end; how many were. */
+export function cutRunsEnd(runs: TextRun[], count: number): number {
+  let left = count;
+  while (left > 0 && runs.length) {
+    const last = runs[runs.length - 1];
+    if (last.obj !== undefined || last.text.endsWith('\n')) break;
+    const n = Math.min(left, last.text.length);
+    if (n === last.text.length) runs.pop(); else runs[runs.length - 1] = { ...last, text: last.text.slice(0, -n) };
+    left -= n;
+  }
+  return count - left;
 }
 
 export class DocBuilder {
@@ -57,6 +73,14 @@ export class DocBuilder {
     this.length += OBJECT_CHAR.length;
     return id;
   }
+
+  /** Take characters off the end of the paragraph being read (a note's own mark, read as text before the note was). */
+  cutEnd(count: number): void {
+    this.length -= cutRunsEnd(this.runs, count);
+  }
+
+  /** The text runs read last. */
+  get lastRuns(): readonly TextRun[] { return this.runs; }
 
   /** An object kept by id but not in the text yet (a note's text holds its own objects). */
   reserve(o: DocObject): number {

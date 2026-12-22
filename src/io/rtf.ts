@@ -15,7 +15,7 @@ import { asLinked, hasFirst, hasTitlePg, linkedInFile, ownFirstPage, sectionsOf,
 import { COMPOUND, emptyContents, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
-import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
+import { DocBuilder, MAX_NOTE_MARK, cutRunsEnd, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
@@ -165,6 +165,8 @@ function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): P
 
 interface NoteState {
   runs: TextRun[]; depth: number; end: boolean; ps: ParaState; soft: boolean;
+  /** A footnote with Word's number in it (\chftn), so not a mark of its own. */
+  numbered?: boolean;
   /** A text box's text (\shptxt), not a footnote's: its paragraphs' formatting. */
   box?: boolean; paras: ParaStyle[];
   /** Its paragraph breaks so far, and the index entries and marked citations in it, each with the paragraph it is in. */
@@ -1124,6 +1126,7 @@ class RtfReader {
         return;
       }
       // an endnote, which RTF writes as a footnote marked \ftnalt
+      case 'chftn': if (this.note) this.note.numbered = true; return;
       case 'ftnalt': if (this.note && !st.flatNote) this.note.end = true; return;
       case 'deff': this.defaultFont = n ?? 0; return;
       case 'ansicpg': this.cp = n ?? 1252; return;
@@ -1686,6 +1689,33 @@ class RtfReader {
     return hf;
   }
 
+  /**
+   * A note's own mark (Custom mark), which RTF has as plain superscript text both before the note and at
+   * its start, where a numbered one has \\chftn: it is taken out of the text before the note. '' for none.
+   */
+  private ownMark(runs: TextRun[]): string {
+    let own = '';
+    for (const r of runs) {
+      if (r.obj !== undefined || (r.text.trim() && !r.sup)) break;
+      own += r.text;
+    }
+    own = own.trim();
+    if (!own || own.length > MAX_NOTE_MARK || own.includes('\n')) return '';
+    const outer = this.hfCell() ? null : this.note;
+    const into = outer ? outer.runs : this.ps.intbl ? this.cell.runs : null;
+    const before = into ?? this.b.lastRuns;
+    let text = '';
+    for (let i = before.length - 1; i >= 0 && text.trimEnd().length < own.length; i--) {
+      const r = before[i];
+      if (r.obj !== undefined || r.text.endsWith('\n') || (r.text.trim() && !r.sup)) break;
+      text = r.text + text;
+    }
+    if (!text.trimEnd().endsWith(own)) return '';
+    const cut = own.length + text.length - text.trimEnd().length;
+    if (into) cutRunsEnd(into, cut); else this.b.cutEnd(cut);
+    return own;
+  }
+
   private endNote(): void {
     if (this.note!.hf) { this.endHf(); return; }
     if (this.note!.box) { this.endBox(); return; }
@@ -1696,6 +1726,8 @@ class RtfReader {
     this.soft = n.soft;
     // the note's own mark at its start is shown by the note, not typed in it
     let runs = rt.normalizeRuns(n.runs);
+    const mark = n.numbered ? '' : this.ownMark(runs);
+    if (mark) runs = rt.sliceRuns(runs, rt.plainText(runs).indexOf(mark) + mark.length, rt.plainText(runs).length);
     let text = rt.plainText(runs);
     const lead = /^\s*/.exec(text)?.[0].length ?? 0;
     const cutLead = text.slice(0, lead);
@@ -1705,7 +1737,7 @@ class RtfReader {
     // (each paragraph after the first is after the break before it: the last breaks read, as those at the start and end are cut)
     const count = paraCount(rt.plainText(runs));
     const after = count > 1 ? n.paras.slice(0, n.paras.length - (text.length === rt.plainText(runs).length ? 0 : 1)).slice(-(count - 1)) : [];
-    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: withListed(fitParas([{}, ...after], count), n.listed, paraCount(cutLead) - 1), ...(n.end ? { end: true } : {}) };
+    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: withListed(fitParas([{}, ...after], count), n.listed, paraCount(cutLead) - 1), ...(n.end ? { end: true } : {}), ...(mark ? { mark } : {}) };
     this.place(o, { ...this.outerLook(), sup: undefined });
   }
 
@@ -2522,7 +2554,9 @@ class RtfWriter {
           for (const q of groups[k].slice(1)) inner += '\\line ' + this.markFields(noteParas[q]) + await this.runs(paras[q]);
         }
       } finally { this.nested--; }
-      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
+      // (its own mark, not \\chftn's number, which would be counted: RTF 1.9.1, Footnotes)
+      const mark = o.mark ? ` ${rtfText(o.mark)}` : '\\chftn';
+      return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}${mark}}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super${mark}} ${inner}}`;
     }
     if (o.kind === 'textbox') return await this.textBox(o, r);
     if (o.kind === 'picture') {
