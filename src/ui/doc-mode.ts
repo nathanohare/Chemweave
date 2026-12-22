@@ -5010,7 +5010,7 @@ export class DocumentMode {
   }
 
   /** Put a figure on the page at a place (or back in its line with null). Text boxes always float. */
-  setFloat(id: number, fl: Float | null, kind: string | null = 'Wrap text'): void {
+  setFloat(id: number, fl: Float | null, kind: string | null = 'Wrap Text'): void {
     const f = this.file!;
     const o = f.t.objects[id];
     if (!o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) return;
@@ -5050,7 +5050,7 @@ export class DocumentMode {
     const cur = floatOf(o);
     if (wrap === 'inline') {
       // (a group goes into the text together, as Word's does)
-      if (cur && o.kind !== 'textbox') f.ed.update(inLine(f.t, id), 'Wrap text');
+      if (cur && o.kind !== 'textbox') f.ed.update(inLine(f.t, id), 'Wrap Text');
       return;
     }
     if (cur) { this.setFloat(id, { ...cur, wrap }); return; }
