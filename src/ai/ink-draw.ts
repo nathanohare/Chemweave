@@ -2,21 +2,22 @@
 
 import type { Rect, Vec } from '../geom';
 import { rectsOverlap } from '../geom';
-import type { Doc, TextRun } from '../model';
+import { Doc, type Contents, type TextRun } from '../model';
 import { arrowTextFontOf, arrowTextSizeOf } from '../drawing-styles';
 import { atomsBox, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
+import { insertDrawing } from '../io/clipboard';
 import type { InkItem } from './ink-read';
 
-/** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line. */
-export interface InkThing { item: InkItem; box: Rect; molblock?: string | null; line?: { tail: Vec; head: Vec; sweep: number } }
+/** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
+export interface InkThing { item: InkItem; box: Rect; molblock?: string | null; line?: { tail: Vec; head: Vec; sweep: number }; contents?: Contents }
 
 /** A text's runs as it is written in a drawing, its formulas set as formulas. */
 const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => [{ text, formula: true, ...look }];
 
-interface Drawn { item: InkItem; /** Its ink's box, and the middle of it. */ ink: Rect; mid: Vec; /** The box it takes, round its own middle. */ box: Rect; to(at: Vec, ends?: [Vec, Vec]): void; /** An electron-pushing arrow's ends, where they were drawn. */ ends?: readonly [Vec, Vec] }
+interface Drawn { item: InkItem; /** Its ink's box, and the middle of it. */ ink: Rect; mid: Vec; /** The box it takes, round its own middle. */ box: Rect; to(at: Vec, ends?: [Vec, Vec]): void; /** An electron-pushing arrow's ends, where they were drawn. */ ends?: readonly [Vec, Vec]; /** Curved arrows alone: they may lie over the rest. */ over?: boolean }
 
 const middle = (r: Rect): Vec => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 });
 
@@ -39,8 +40,32 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
   const caption = (runs: TextRun[], justify: 'left' | 'center') => { const { id } = doc.addCaption({ x: 0, y: 0, runs, justify }); sel.captions.add(id); return id; };
   // (made before anything is drawn, so brackets already at the page's corner stay where they are)
   const move = structureMover(doc);
+  /** What the person made of a thing: it goes where the ink was, or an arrow's line, by its own middle. */
+  const edited = (item: InkItem, ink: Rect, c: Contents, line: InkThing['line']): Drawn[] => {
+    const src = new Doc();
+    src.style = { ...doc.style };
+    src.restoreContents(c);
+    let b = src.bounds();
+    if (!b) return [];
+    const sm = plainMeasure(src);
+    for (const r of [...(src.atoms.size ? [atomsBox(src, src.atoms.keys(), sm)] : []), ...[...src.captions.values()].map((x) => sm.captionBox(x))]) b = { x1: Math.min(b.x1, r.x1), y1: Math.min(b.y1, r.y1), x2: Math.max(b.x2, r.x2), y2: Math.max(b.y2, r.y2) };
+    const arrows = [...src.arrows.values()], over = arrows.length > 0 && !src.atoms.size && !src.shapes.size && arrows.every((a) => a.sweep);
+    // (an arrow is lined up by its line, not by the text at it)
+    const byLine = item.kind === 'arrow' && line && arrows.length === 1 ? arrows[0] : null;
+    const p = byLine ? middle({ x1: byLine.tail.x, y1: byLine.tail.y, x2: byLine.head.x, y2: byLine.head.y }) : middle(b);
+    const mid = byLine ? middle({ x1: line!.tail.x, y1: line!.tail.y, x2: line!.head.x, y2: line!.head.y }) : middle(ink);
+    // (insertDrawing goes by the middle of bounds())
+    const c0 = middle(src.bounds()!);
+    return [{ item, ink, mid, over, ...(byLine && over ? { ends: [byLine.tail, byLine.head] as const } : {}), box: { x1: b.x1 - p.x, y1: b.y1 - p.y, x2: b.x2 - p.x, y2: b.y2 - p.y }, to: (at, ends) => {
+      const to = ends ? middle({ x1: ends[0].x, y1: ends[0].y, x2: ends[1].x, y2: ends[1].y }) : at;
+      const got = insertDrawing(doc, src, { x: to.x + c0.x - p.x, y: to.y + c0.y - p.y }, 'Convert Ink');
+      if (ends) for (const id of got.arrows) doc.updateArrow(id, { tail: ends[0], head: ends[1] });
+      for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of got[k]) sel[k].add(id);
+    } }];
+  };
   // each thing drawn round the page's corner first, to see how much room it takes
-  const drawn = things.flatMap(({ item, box: ink, molblock, line }): Drawn[] => {
+  const drawn = things.flatMap(({ item, box: ink, molblock, line, contents }): Drawn[] => {
+    if (contents) return edited(item, ink, contents, line);
     const mid = middle(ink);
     if (item.kind === 'structure' && molblock) {
       const ids = addMolfile(doc, molblock, 0, 0), b = atomsBox(doc, ids, m), c = middle(b);
@@ -75,7 +100,7 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
       const side = (arc ? Math.abs(way.x) : 0) + off + wide / 2;
       const span = level ? { x: half, up: Math.max(Math.abs(way.y) + 2, above === null ? 0 : off + tall(above)), down: Math.max(Math.abs(way.y) + 2, below === null ? 0 : off + tall(below)) } : { x: Math.max(Math.abs(way.x) + 2, wide ? side + wide / 2 : 0), up: Math.abs(way.y), down: Math.abs(way.y) };
       const c = middle({ x1: line.tail.x, y1: line.tail.y, x2: line.head.x, y2: line.head.y });
-      return [{ item, ink, mid: c, ...(arc ? { ends: [line.tail, line.head] as const } : {}), box: { x1: -span.x, y1: -span.up, x2: span.x, y2: span.down }, to: (at: Vec, ends) => {
+      return [{ item, ink, mid: c, over: arc, ...(arc ? { ends: [line.tail, line.head] as const } : {}), box: { x1: -span.x, y1: -span.up, x2: span.x, y2: span.down }, to: (at: Vec, ends) => {
         doc.updateArrow(id, ends ? { tail: ends[0], head: ends[1] } : { tail: { x: at.x - way.x, y: at.y - way.y }, head: { x: at.x + way.x, y: at.y + way.y } });
         if (above !== null) put(above, level ? { x: at.x, y2: at.y - off } : { x: at.x - side, y: at.y });
         if (below !== null) put(below, level ? { x: at.x, y1: at.y + off } : { x: at.x + side, y: at.y });
@@ -85,7 +110,7 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
   });
   const pad = L * 0.2;
   // (an electron-pushing arrow lies over the structures it is about)
-  const solid = drawn.filter((d) => !d.ends);
+  const solid = drawn.filter((d) => !d.over);
   const boxes = (kx: number, ky: number) => solid.map((d): Rect => {
     const c = { x: from.x + (d.mid.x - from.x) * kx, y: from.y + (d.mid.y - from.y) * ky };
     return { x1: c.x + d.box.x1 - pad, y1: c.y + d.box.y1 - pad, x2: c.x + d.box.x2 + pad, y2: c.y + d.box.y2 + pad };
@@ -107,7 +132,7 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
   const by = solid.length ? { x: back(low('x1'), top('x2'), within.x1, within.x2), y: back(low('y1'), top('y2'), within.y1, within.y2) } : { x: 0, y: 0 };
   const at = (p: Vec): Vec => ({ x: from.x + (p.x - from.x) * best.kx + by.x, y: from.y + (p.y - from.y) * best.ky + by.y });
   // an end of an electron-pushing arrow stays at the same place on (or as far off) the structure it was drawn at
-  const structures = solid.filter((d) => d.item.kind === 'structure');
+  const structures = solid.filter((d) => d.item.kind !== 'arrow' && d.item.kind !== 'text');
   const off = (v: number, a: number, b: number) => (v < a ? v - a : v > b ? v - b : 0);
   const endAt = (p: Vec): Vec => {
     let near: Drawn | null = null, least = L * 2;

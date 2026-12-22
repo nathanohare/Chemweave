@@ -21,7 +21,7 @@ const DIRECTIONS: Record<string, Vec> = { right: { x: 1, y: 0 }, left: { x: -1, 
 interface Read { /** The marks it was read from, by number. */ marks: number[]; /** What the model said is unclear. */ note: string; /** False when the model wasn't sure of it. */ sure: boolean }
 export type InkItem =
   | Read & { kind: 'structure'; smiles: string }
-  | Read & { kind: 'arrow'; arrow: InkArrow; direction: Vec | null; /** Turned round by hand. */ flip?: boolean; above: string; below: string }
+  | Read & { kind: 'arrow'; arrow: InkArrow; direction: Vec | null; above: string; below: string }
   | Read & { kind: 'text'; text: string }
   /** Something it could not read, or didn't mention: it stays as ink. */
   | Read & { kind: 'other' };
@@ -273,7 +273,7 @@ export function arrowInk(item: InkItem, all: InkItem[], marks: InkMark[]): InkLi
  * that line bends in. The head drawn says which way it points; where none shows, the model does.
  * Null for a dot.
  */
-export function arrowLine(lines: InkLine[], item: { arrow: InkArrow; direction: Vec | null; flip?: boolean }): { tail: Vec; head: Vec; sweep: number } | null {
+export function arrowLine(lines: InkLine[], item: { arrow: InkArrow; direction: Vec | null }): { tail: Vec; head: Vec; sweep: number } | null {
   const curved = item.arrow === 'curved' || item.arrow === 'fishhook';
   const line = lines.reduce((a, b) => (size(boxOfPoints([b.pts])) > size(boxOfPoints([a.pts])) ? b : a));
   const { pts, head: own } = shaftOf(line);
@@ -285,7 +285,6 @@ export function arrowLine(lines: InkLine[], item: { arrow: InkArrow; direction: 
   const barbs = lines.filter((l) => l !== line && l.pts.length > 1), at = [0, 1].map((end) => (end === 1 && own) || barbs.some((l) => isBarb(l, pts, end as 0 | 1)));
   const run = sub(head, tail), said = item.direction ? run.x * item.direction.x + run.y * item.direction.y : 0;
   if (at[0] !== at[1] ? at[0] : said < -dist(tail, head) * 0.35) [tail, head] = [head, tail];
-  if (item.flip) [tail, head] = [head, tail];
   if (!curved) {
     const mid = { x: (tail.x + head.x) / 2, y: (tail.y + head.y) / 2 }, half = Math.max(8, dist(tail, head) / 2);
     const d = sub(head, tail), way = Math.abs(d.y) <= Math.abs(d.x) * LEVEL ? { x: Math.sign(d.x) || 1, y: 0 } : Math.abs(d.x) <= Math.abs(d.y) * LEVEL ? { x: 0, y: Math.sign(d.y) } : norm(d);

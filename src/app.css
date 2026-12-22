@@ -1784,6 +1784,17 @@ body.boxed-drawing[data-structure-size='fill'] #canvas-host { height: auto; alig
 body.boxed-drawing #structure-bigger { display: inline-block; }
 /* the pop-out drawing area has no scroll bars (the wheel and Space+drag move round it) */
 body.floating-drawing #canvas-host .scrollbar { display: none; }
+/* a result of Convert Ink with AI: its ink at the left half, the drawing area at the right, under one bar */
+#structure-beside { grid-area: host; z-index: 3; box-sizing: border-box; display: flex; align-items: center; justify-content: center; align-self: start; justify-self: start; width: calc(50% - var(--beside-left, 28px) / 2 - 18px); height: min(5in, calc(100% - 78px)); margin: 56px 0 0 var(--beside-left, 28px); padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--r-tab); box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28); }
+#structure-beside[hidden] { display: none; }
+#structure-beside > * { max-width: 100%; max-height: 100%; object-fit: contain; }
+body.drawing-beside.floating-drawing #canvas-host { align-self: start; justify-self: end; box-sizing: border-box; width: calc(50% - var(--beside-left, 28px) / 2 - 18px); height: min(5in, calc(100% - 78px)); margin: 56px 28px 0 0; }
+body.drawing-beside.floating-drawing #structure-bar { justify-self: stretch; width: auto; margin-left: var(--beside-left, 28px); }
+body.drawing-beside.floating-drawing #structure-bigger { display: none; }
+@media (max-width: 700px) {
+  #structure-beside { width: calc(100% - 16px); height: 30%; margin: 56px 8px 0; padding: 6px; }
+  body.drawing-beside.floating-drawing #canvas-host { align-self: end; justify-self: stretch; width: auto; height: calc(70% - 72px); margin: 0 8px 8px; }
+}
 body.floating-drawing #sheet-ribbon, body.floating-drawing #doc-ribbon, body.floating-drawing #si-ribbon { opacity: 0.55; pointer-events: none; }
 /* a document's structure drawn in place: a clear drawing layer exactly over the pages (placed from
    script), the page under it showing the structure as it is drawn; the bar floats over the page */
@@ -4233,9 +4244,11 @@ dialog.import-review[open] { display: flex; }
 .import-problem { color: var(--slow); font-size: var(--fs-sm); }
 dialog.ink-review .import-status { margin: 4px 0; }
 .ink-sent { display: block; max-width: 100%; max-height: 50vh; margin: 0 auto; object-fit: contain; }
-dialog.ink-review .import-side input, dialog.ink-review .import-side select { width: 100%; box-sizing: border-box; }
 .import-side button { align-self: flex-start; }
-.import-kind { display: flex; gap: 4px; }
+dialog.ink-review .import-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto; }
+dialog.ink-review .import-notes { grid-column: 2 / -1; }
+dialog.ink-review .import-notes:empty { display: none; }
+dialog.ink-review .import-result { user-select: none; }
 dialog.import-review .ask-buttons .grow { flex: 1; }
 dialog.import-pick { width: min(96vw, 900px); max-height: 92vh; display: flex; flex-direction: column; }
 dialog.import-pick[open] { display: flex; }

@@ -15,7 +15,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { molToSmiles, smilesToMol } from '../src/cli/engine';
 import { toMolfile } from '../src/chem/molfile';
-import { Doc } from '../src/model';
+import { Doc, type Contents } from '../src/model';
 import type { Vec } from '../src/geom';
 
 const ask = vi.hoisted(() => ({ asked: [] as unknown[], answer: '' as string | Error }));
@@ -134,7 +134,7 @@ describe('an arrow drawn by hand', () => {
   it('is turned by its head, not by writing at its other end or the model, and by hand', () => {
     const shaft = line([100, 50], [200, 50]), head = line([192, 44], [200, 50], [192, 56]), word = [line([98, 40], [104, 34]), line([99, 34], [105, 40])];
     const x = (lines: InkLine[], more: object = {}) => { const l = arrowLine(lines, { arrow: 'forward', direction: null, ...more })!; return Math.sign(l.head.x - l.tail.x); };
-    expect([x([shaft, ...word]), x([shaft, head, ...word], { direction: { x: -1, y: 0 } }), x([shaft, head], { flip: true })]).toEqual([1, 1, -1]);
+    expect([x([shaft, ...word]), x([shaft, head, ...word], { direction: { x: -1, y: 0 } })]).toEqual([1, 1]);
     expect(arrowLine([line([5, 5])], { arrow: 'curved', direction: null })).toBeNull();
   });
   it('that curves by more than half a circle ends where it was let go, or at the point of its head', () => {
@@ -205,6 +205,23 @@ describe('what was read, placed', () => {
     expect(Math.abs(r.tail.x - xs[5])).toBeLessThan(12);
     expect(Math.abs(r.head.x - xs[6])).toBeLessThan(12);
   });
+  it('puts what was changed by hand where its ink was: a structure by its middle, an arrow by its line, a curved one by its ends', () => {
+    const made = (draw: (d: Doc) => void) => { const d = new Doc(); d.edit('d', () => draw(d)); return d.contents(); };
+    const chain = made((d) => { const a = d.addAtom(500, 500, 6), b = d.addAtom(530, 500, 6); d.addBond(a.id, b.id); });
+    const item = { ...read, kind: 'arrow' as const, arrow: 'forward' as const, direction: null, above: '', below: '' };
+    const line = { tail: { x: 100, y: 200 }, head: { x: 160, y: 200 }, sweep: 0 };
+    const alone = (t: InkThing) => { const d = new Doc(); d.edit('d', () => drawThings(d, [t])); return d; };
+    const at = alone({ item: { ...read, kind: 'other' }, box: box(100, 100, 20, 20), contents: chain });
+    expect([...at.atoms.values()].map((q) => [q.x, q.y])).toEqual([[95, 110], [125, 110]]);
+    const straight = alone({ item, box: box(90, 180, 80, 40), line }), c = straight.contents();
+    c.captions.push({ ...made((d) => { d.addCaption({ x: 130, y: 190, runs: [{ text: 'heat' }] }); }).captions[0], id: 9001 });
+    const r = [...alone({ item, box: box(90, 180, 80, 40), line, contents: c }).arrows.values()][0], was = [...straight.arrows.values()][0];
+    expect([r.tail, r.head]).toEqual([was.tail, was.head]);
+    const bent = { ...line, sweep: 1.2 }, curve = alone({ item: { ...item, arrow: 'curved' }, box: box(90, 180, 80, 40), line: bent }).contents();
+    curve.arrows[0].head = { x: 170, y: 210 };
+    const [q] = alone({ item: { ...item, arrow: 'curved' }, box: box(90, 180, 80, 40), line: bent, contents: curve }).arrows.values();
+    expect([q.tail, q.head]).toEqual([{ x: 100, y: 200 }, { x: 170, y: 210 }]);
+  });
   it('puts text beside a sloping arrow clear of it', () => {
     const doc = new Doc(), t: InkThing = { item: { ...read, kind: 'arrow', arrow: 'forward', direction: null, above: 'K2CO3, acetone', below: '' }, box: box(100, 100, 60, 50), line: { tail: { x: 100, y: 150 }, head: { x: 160, y: 100 }, sweep: 0 } };
     doc.edit('c', () => drawThings(doc, [t]));
@@ -225,7 +242,7 @@ describe('the window', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,QUJD');
     const { openInkReview } = await import('../src/ui/ink-review');
     const convert = vi.fn<(t: InkThing[], ink: number[]) => void>();
-    const done = openInkReview({ lines, prefs, style: new Doc().style, chem, convert, ...extra });
+    const done = openInkReview({ lines, prefs, style: new Doc().style, chem, convert, edit: async () => null, ...extra });
     return { convert, done };
   };
   const rows = () => [...document.querySelectorAll<HTMLElement>('.ink-review .import-row')];
@@ -254,19 +271,54 @@ describe('the window', () => {
     expect(document.querySelector('.ink-review')).toBeNull();
   });
 
-  it('takes a SMILES corrected by hand, and offers none the chemistry engine can\'t read', async () => {
-    const { convert, done } = await open();
-    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'C1CC' }, { type: 'text', marks: [2, 3], text: 'x' });
+  /** A drawing of one structure, as the drawing tools give it back. */
+  const drawnAs = async (smiles: string) => { const d = new Doc(), t = await structure(smiles, box(0, 0)); d.edit('d', () => drawThings(d, [t])); return d.contents(); };
+  const read = () => wait(() => rows().length > 0 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
+
+  it('opens a result in the drawing tools beside its ink, and takes what it was made into', async () => {
+    const seen: { atoms: number | null; title: string; ink: boolean; open: boolean }[] = [], ethanol = await drawnAs('CCO');
+    const edit = vi.fn(async (c: Contents | null, title: string, ink: HTMLElement | null) => {
+      seen.push({ atoms: c && c.atoms.length, title, ink: !!ink, open: document.querySelector<HTMLDialogElement>('.ink-review')!.open });
+      return seen.length === 1 ? null : ethanol;
+    });
+    const { convert, done } = await open({ edit });
+    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'c1ccccc1', sure: false }, { type: 'structure', marks: [3], smiles: 'C1CC' });
     button(/^Send$/).click();
-    await wait(() => rows().length === 2 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
-    expect([ticks()[0].checked, ticks()[0].disabled]).toEqual([false, true]);
-    const smiles = rows()[0].querySelector<HTMLInputElement>('.import-smiles')!;
-    smiles.value = 'CCO';
-    smiles.dispatchEvent(new Event('change'));
-    await wait(() => ticks()[0].checked);
-    button(/^Replace 2 Items/).click();
+    await read();
+    // (nothing to type in, only drawings)
+    expect(document.querySelectorAll('.ink-review input:not([type=checkbox]), .ink-review select').length).toBe(0);
+    // canceled: as it was
+    rows()[0].querySelector('.import-result')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await wait(() => document.querySelector<HTMLDialogElement>('.ink-review')!.open);
+    expect([seen[0], ticks()[0].checked]).toEqual([{ atoms: 6, title: 'Item 1', ink: true, open: false }, false]);
+    // one that could not be read is drawn from nothing
+    expect([ticks()[1].disabled, rows()[1].querySelector('button')!.textContent]).toEqual([true, 'Draw']);
+    rows()[1].querySelector('button')!.click();
+    await wait(() => ticks()[1].checked);
+    expect([seen[1].atoms, rows()[1].textContent!.includes('⚠')]).toEqual([null, false]);
+    button(/^Replace 1 Item/).click();
     await done;
-    expect((convert.mock.calls[0][0][0].item as { smiles: string }).smiles).toBe('CCO');
+    const [[things, ink]] = convert.mock.calls, d = new Doc();
+    expect(ink).toEqual([lines[2].id]);
+    d.edit('c', () => drawThings(d, things));
+    // no source needed: the structure drawn by hand above, handed on unchanged
+    expect(await smilesOf(d)).toEqual(['CCO']);
+  });
+
+  it('converts nothing left empty, and closes when the page is not showing any more', async () => {
+    const empty: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+    let give: Contents | 'gone' = empty;
+    const { convert, done } = await open({ edit: async () => give });
+    ask.answer = items;
+    button(/^Send$/).click();
+    await read();
+    rows()[0].querySelector('button')!.click();
+    await wait(() => /Nothing is drawn/.test(rows()[0].textContent!));
+    expect([ticks()[0].checked, ticks()[0].disabled]).toEqual([false, true]);
+    give = 'gone';
+    rows()[1].querySelector('button')!.click();
+    await done;
+    expect([document.querySelector('.ink-review'), convert.mock.calls.length]).toEqual([null, 0]);
   });
 
   it('says why nothing was read, keeps Send, and does nothing when canceled', async () => {
@@ -303,11 +355,11 @@ describe('the window', () => {
 });
 
 describe('the window, where an item needs a closer look', () => {
-  it('leaves a curved arrow and an arrow it can\'t tell from a structure unchecked, reverses one, and says the answer was cut off', async () => {
+  it('leaves a curved arrow and an arrow it can\'t tell from a structure unchecked, and says the answer was cut off', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,QUJD');
     const { openInkReview } = await import('../src/ui/ink-review');
     const convert = vi.fn<(t: InkThing[], ink: number[]) => void>(), lines = [ring(50, 50), line([140, 50], [200, 50]), line([240, 50], [300, 50])];
-    const done = openInkReview({ lines, prefs: PREFS, style: new Doc().style, chem, convert });
+    const done = openInkReview({ lines, prefs: PREFS, style: new Doc().style, chem, convert, edit: async () => null });
     ask.answer = answer({ type: 'structure', marks: [1], smiles: 'c1ccccc1' }, { type: 'arrow', marks: [1], arrow: 'forward' }, { type: 'arrow', marks: [2], arrow: 'curved' }, { type: 'arrow', marks: [3], arrow: 'forward' }, { type: 'text', marks: [3], text: 'x' }).slice(0, -20);
     button(/^Send$/).click();
     const rows = () => [...document.querySelectorAll<HTMLElement>('.ink-review .import-row')], tick = (i: number) => rows()[i].querySelector<HTMLInputElement>('input[type=checkbox]')!;
@@ -315,13 +367,9 @@ describe('the window, where an item needs a closer look', () => {
     expect([0, 1, 2].map((i) => tick(i).checked)).toEqual([true, false, false]);
     expect([rows()[1].textContent!.includes('Drawn too close'), rows()[2].textContent!.includes('check which atoms')]).toEqual([true, true]);
     expect(document.querySelector('.import-status')!.textContent).toContain('cut off');
-    for (const i of [0, 3]) if (tick(i).checked) tick(i).click();
-    [...rows()[3].querySelectorAll('button')].find((b) => b.title === 'Reverse Direction')!.click();
-    await wait(() => tick(3).checked);
-    button(/^Replace 1 Item/).click();
+    button(/^Cancel$/).click();
     await done;
-    const l = convert.mock.calls[0][0][0].line!;
-    expect(l.head.x).toBeLessThan(l.tail.x);
+    expect(convert).not.toHaveBeenCalled();
   });
 });
 

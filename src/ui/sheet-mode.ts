@@ -409,14 +409,17 @@ export class SheetMode {
       cells.push({ row: r, col: c });
     }
     this.edit('Convert Ink', (s) => {
-      things.forEach(({ item, box, molblock }, i) => {
-        const { row: r, col: c } = cells[i];
+      things.forEach((thing, i) => {
+        const { row: r, col: c } = cells[i], { item, molblock, contents: made } = thing;
+        // (text changed by hand is still the cell's text while it is one line of text and nothing else)
+        const only = made && made.captions.length === 1 && !made.atoms.length && !made.arrows.length && !made.shapes.length ? made.captions[0].runs.map((x) => x.text).join('') : null;
+        const text = made ? only : item.kind === 'text' ? item.text : null;
         // (a number is a number; what the sheet would take for a formula or a date, such as compound 1-2, is kept as written)
-        if (item.kind === 'text') s.setInput(r, c, /^[=+@'-]/.test(item.text) || /^\d+\s*[-/:.]\s*[a-z\d]+(\s*[-/:.]\s*\d+|$)/i.test(item.text) && !/^\d+\.\d+$/.test(item.text) ? `'${item.text}` : item.text);
-        else if (item.kind === 'structure' && molblock) {
+        if (text !== null) s.setInput(r, c, /^[=+@'-]/.test(text) || /^\d+\s*[-/:.]\s*[a-z\d]+(\s*[-/:.]\s*\d+|$)/i.test(text) && !/^\d+\.\d+$/.test(text) ? `'${text}` : text);
+        else if (made || (item.kind === 'structure' && molblock)) {
           const doc = new Doc();
           doc.style = { ...style };
-          doc.edit('Read', () => { drawThings(doc, [{ item, box, molblock }]); });
+          doc.edit('Read', () => { drawThings(doc, [thing]); });
           s.setStructure(r, c, doc.contents());
         }
       });

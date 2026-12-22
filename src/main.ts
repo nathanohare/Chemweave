@@ -1188,6 +1188,12 @@ async function convertInk(): Promise<void> {
     lines, prefs: aiPrefs, chem,
     style: sheet ? sheetMode.book!.drawingStyle : page ? docStyle() : doc.style,
     ...(sheet ? { cannot: (i) => (i.kind === 'arrow' ? 'Cells hold structures and text: an arrow stays as ink.' : null) } : {}),
+    edit: async (contents, title, ink) => {
+      if (gone()) return 'gone';
+      const style = sheet ? sheetMode.book!.drawingStyle : page ? docStyle() : doc.style;
+      const got = await new Promise<Contents | null>((done) => editCellStructure(contents, title, done, { ...style }, undefined, undefined, ink));
+      return gone() ? 'gone' : got;
+    },
     convert: (things, ink) => {
       if (gone()) return;
       if (page) {
@@ -11681,7 +11687,7 @@ async function doneCellStructure(): Promise<void> {
   finishCellStructure(true);
 }
 
-function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null): void {
+function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null, beside?: HTMLElement | null): void {
   finishCellStructure(true);
   // (the tab the drawing area is for: a canvas live beside a document in split screen, once
   // clicked, rather than the document; asked before cellEdit is set, which gives the keys back)
@@ -11716,9 +11722,19 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   document.body.classList.add('floating-drawing');
   layoutSplit();
   $('#structure-title').textContent = title;
+  // (what it is drawn from, a handwritten structure's ink, stays in view at its left)
+  $('#structure-beside').replaceChildren(...(beside ? [beside] : []));
+  $('#structure-beside').hidden = !beside;
+  document.body.classList.toggle('drawing-beside', !!beside);
   $('#structure-bar').hidden = false;
   if (ws.active.mode === 'sheet' || ws.active.mode === 'si' || boxed) setStructureSize(0);
   showSheetParts();
+  if (beside) {
+    // (clear of a toolbox floating at the left, which would cover the ink)
+    document.body.style.setProperty('--beside-left', '0px');
+    const at = $('#structure-bar').getBoundingClientRect(), left = Math.max(28, ...[...document.querySelectorAll('.toolbox.floating')].map((t) => t.getBoundingClientRect()).filter((r) => r.width && r.right > at.left && r.left < at.left + at.width * 0.2 && r.right < at.left + at.width * 0.4).map((r) => r.right - at.left + 8));
+    document.body.style.setProperty('--beside-left', `${Math.round(left)}px`);
+  }
   editor.paused = false;
   editor.lastEdited = null;
   editor.cropping = null;
@@ -11810,7 +11826,9 @@ function finishCellStructure(keep: boolean): void {
   // the drawing beside is back as it was: not changed, at its own zoom
   if (ws.pane) ws.pane.seen = doc.version;
   renderer.view = e.view;
-  document.body.classList.remove('floating-drawing', 'boxed-drawing');
+  document.body.classList.remove('floating-drawing', 'boxed-drawing', 'drawing-beside');
+  $('#structure-beside').replaceChildren();
+  $('#structure-beside').hidden = true;
   $('#drawing-backdrop').hidden = true;
   $<HTMLDivElement>('#drawing-backdrop').style.backgroundImage = '';
   hideWithTips($('#structure-bar'));
