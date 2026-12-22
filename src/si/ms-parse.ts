@@ -187,7 +187,10 @@ function pyStr(v: unknown): string {
  * taken as the yield (the usual convention in scope schemes) and flagged, but only in short
  * label-like snippets: in running text a bare % is too ambiguous.
  */
-export function parseValues(text: string): Values {
+export const parseValues = (text: string): Values => valuesWithPlaces(text).found;
+
+/** parseValues, with the text it read (normalized) and the places in it that its values take up. */
+function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
   const t = oneSpace(normalize(text));
   const found: Values = {};
@@ -234,7 +237,7 @@ export function parseValues(text: string): Values {
     const ee = erToEe(String(found.er));
     if (ee !== null) found.ee_from_er = ee;
   }
-  return found;
+  return { found, t, spans };
 }
 
 const SELECTIVITY = COMPILED.filter(([k]) => ['ee', 'de', 'er', 'dr', 'rr', 'ez'].includes(k)).map(([, rx]) => rx);
@@ -285,13 +288,16 @@ const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
 export function annotateText(text: string): Rec {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
   const [clean, notes] = splitFootnotes(oneSpace(normalize(text)));
-  const vals = parseValues(clean);
+  const { found: vals, t, spans } = valuesWithPlaces(clean);
   let idText = clean;
   if ('alternative_results' in vals) idText = clean.replace(/\((?=[^()]*%)[^()]*\)/g, ' '); // IDs inside "(40% recovered 8c)" aren't the label
   let ids = findIds(idText);
   // drop tokens that are really numbers inside values ("95" of "95:5 er")
   const valueNums = new Set(Object.entries(vals).filter(([k]) => k !== 'yield_assumed').map(([, v]) => pyStr(v)).join(' ').match(/\d+(?:\.\d+)?/g) ?? []);
-  ids = ids.filter((i) => !valueNums.has(i));
+  // (unless it stands before them all: the label 1 of "1, 85%, 10:1 dr", not the count of "92%, 10:1 dr, 1 equiv")
+  const lead = t.slice(0, Math.min(t.length, ...spans.map(([a]) => a)));
+  const own = new Set(findIds(lead.replace(/\(?\b\d+(?:\.\d+)?\s?(?:equiv|eq\b|steps?\b|examples?\b|h\b|min\b|mL\b|mm?ol\b|m?g\b)[^,;()]{0,40}\)?/gi, ' ')));
+  ids = ids.filter((i) => !valueNums.has(i) || own.has(i));
   if (words(clean).length > 8) ids = ids.filter((i) => !/^\d+$/.test(i)); // running text: bare numbers are rarely labels
   const rec: Rec = { text, ids: rankIds(ids), ...vals };
   if (notes.length) rec.footnotes = notes;
@@ -425,12 +431,12 @@ export function groupLines(spansIn: Span[], ygap = 2.5): Line[] {
 
 // ---------------------------------------------------------------- tables
 
-const HEADER_KW = /^(entry|run|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
+const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de)\b|%\s*ee[a-h]\b|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
-  ['yield', /yield/i], ['ee', /^ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
+  ['yield', /yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
   ['dr', /^dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
@@ -524,6 +530,29 @@ function rowsByY(lines: Line[], tol = 3.0): Row[] {
   return rows;
 }
 
+/**
+ * The columns of each of a table's halves set side by side ("Entry, Product, Yield, Entry, Product, Yield"), as their
+ * numbers; all of them as one when it has no halves. A half starts at each repeat of the entry's or the product's column,
+ * with the columns that come before it in each half;
+ * a half can lack a column that the other has.
+ */
+export function columnBlocks(titles: readonly string[]): number[][] {
+  const fields = titles.map((t) => headerField(normalize(t)).replace(/\s+/g, ' ').trim().toLowerCase());
+  const all = fields.map((_, k) => k);
+  const first = all.find((k) => ['entry', 'product_id'].includes(fields[k]) && fields.indexOf(fields[k], k + 1) > 0);
+  if (first === undefined) return [all];
+  const repeats = all.filter((k) => fields[k] === fields[first]);
+  // (what stands before it in every half is the half's too: "Yield, Product, ee, Yield, Product, ee", "Substrate, Product, Yield, Substrate, …")
+  const gap = Math.min(first, ...repeats.slice(1).map((s, i) => s - repeats[i] - 1));
+  let lead = 0;
+  while (lead < gap && fields[first - lead - 1] && repeats.every((s) => fields[s - lead - 1] === fields[first - lead - 1])) lead++; // bounded: up to the columns between two halves
+  const starts = repeats.map((s) => s - lead);
+  const blocks = starts.map((s, i) => all.slice(i ? s : 0, starts[i + 1] ?? all.length));
+  const sets = blocks.map((b, i) => new Set(b.filter((k) => k >= starts[i] && fields[k]).map((k) => fields[k])));
+  const within = (a: Set<string>, b: Set<string>): boolean => [...a].every((x) => b.has(x));
+  return sets.every((x) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].some((f) => x.has(f)) && (within(x, sets[0]) || within(sets[0], x))) ? blocks : [all];
+}
+
 export interface TableRow { cells: Record<string, string>; fields: Values; bbox: [number, number, number, number] }
 export interface Table { columns: string[]; rows: TableRow[]; bbox: [number, number, number, number] }
 
@@ -564,17 +593,22 @@ export function findTables(lines: Line[]): Table[] {
       kept.push([j, row]);
     }
     const cellsIn = kept.flatMap(([, row]) => row.lines).filter((L) => xStarts[0] - 10 <= L.bbox[0] && L.bbox[0] <= xEnd);
-    const anchors = cellsIn.filter((L) => colOf(L) === 0).sort((a, b) => a.bbox[1] - b.bbox[1]);
-    const outRows = anchors.map((L) => ({ cells: { [names[0]]: L.text } as Record<string, string>, bbox: [...L.bbox] as [number, number, number, number], cy: (L.bbox[1] + L.bbox[3]) / 2, fields: {} as Values }));
-    for (const L of [...cellsIn].sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0])) {
-      const j = colOf(L);
-      if (j === 0 || !outRows.length) continue;
-      const cy = (L.bbox[1] + L.bbox[3]) / 2;
-      const r = outRows.reduce((m, x) => (Math.abs(x.cy - cy) < Math.abs(m.cy - cy) ? x : m));
-      const key = names[j];
-      r.cells[key] = key in r.cells ? `${r.cells[key]} ${L.text}` : L.text;
-      r.bbox = [Math.min(r.bbox[0], L.bbox[0]), Math.min(r.bbox[1], L.bbox[1]), Math.max(r.bbox[2], L.bbox[2]), Math.max(r.bbox[3], L.bbox[3])];
-    }
+    const inOrder = [...cellsIn].sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0]);
+    // (each half of a table set in two halves side by side has rows of its own)
+    const outRows = columnBlocks(names).flatMap((cols) => {
+      const anchors = cellsIn.filter((L) => colOf(L) === cols[0]).sort((a, b) => a.bbox[1] - b.bbox[1]);
+      const mine = anchors.map((L) => ({ cells: { [names[cols[0]]]: L.text } as Record<string, string>, bbox: [...L.bbox] as [number, number, number, number], cy: (L.bbox[1] + L.bbox[3]) / 2, fields: {} as Values }));
+      for (const L of inOrder) {
+        const j = colOf(L);
+        if (j === cols[0] || !cols.includes(j) || !mine.length) continue;
+        const cy = (L.bbox[1] + L.bbox[3]) / 2;
+        const r = mine.reduce((m, x) => (Math.abs(x.cy - cy) < Math.abs(m.cy - cy) ? x : m));
+        const key = names[j];
+        r.cells[key] = key in r.cells ? `${r.cells[key]} ${L.text}` : L.text;
+        r.bbox = [Math.min(r.bbox[0], L.bbox[0]), Math.min(r.bbox[1], L.bbox[1]), Math.max(r.bbox[2], L.bbox[2]), Math.max(r.bbox[3], L.bbox[3])];
+      }
+      return mine;
+    });
     const rows: TableRow[] = outRows.map((r) => ({ cells: r.cells, bbox: r.bbox, fields: rowFields(r.cells) }));
     if (rows.length) {
       for (const c of hdr.lines) c.in_table = true;
@@ -656,7 +690,12 @@ export function rowFields(cells: Record<string, string>): Values {
       if (other && !parsed[second]) parsed[second] = other;
       vv = a;
     }
-    if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
+    if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) {
+      // (with a decimal comma, "95,6", and an ee's minus, "−95", for the other enantiomer: a dash inside the cell is no sign)
+      const m = (f === 'ee' ? /[<>≥≤]?\s*\d+(?:,\d{1,2}(?!\d)|\.\d+)?/ : /[<>≥≤]?\s*\d+(?:,\d(?!\d)|\.\d+)?/).exec(vv);
+      const minus = f === 'ee' && m && /^[<>≥≤]?[-−–]$/.test(vv.slice(0, m.index).replace(/\s/g, ''));
+      if (m) vv = (minus ? (/^[<>≥≤]/.exec(vv.trim())?.[0] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
+    }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
@@ -1129,9 +1168,43 @@ export function reagents(text: string): Quantity[] {
   return out;
 }
 
-const WORKUP = /\b(?:cool(?:ed|ing)?|quench(?:ed|ing)?|extract(?:ed|ion|ions)?|wash(?:ed|ing)?|dried|drying|concentrat(?:ed|ion)|evaporat(?:ed|ion)|purif(?:ied|ication|y)|chromatograph\w*|column|filter(?:ed|ing)?|filtration|dilut(?:ed|ion)|work-?up|poured|recrystalli[sz]\w*|separated|brine|TLC|Rf|eluent|eluting|silica)\b/i;
+const WORKUP = /\b(?:quench(?:ed|ing)?|extract(?:ed|ion|ions)?|wash(?:ed|ing)?|dried|drying|concentrat(?:ed|ion)|evaporat(?:ed|ion)|purif(?:ied|ication|y)|chromatograph\w*|column|filter(?:ed|ing)?|filtration|dilut(?:ed|ion)|work-?up|poured|recrystalli[sz]\w*|separated|brine|TLC|Rf|eluent|eluting|silica)\b/i;
+
+const COOLED = /\bcool(?:ed|ing)?\b/i;
+// glassware dried before use ("an oven-dried 25 mL vial", "a flask was dried in an oven and charged with"), and dried
+// solvents: no work-up; a product that is "vacuum-dried at 60 °C" is
+const DRIED_BEFORE = [
+  /\b(?:(?:oven|flame|furnace|heat[- ]gun|vacuum|pre)[- ]?|freshly )?dried (?!(?:over|with|in|under|and|by|at|for|to|on) )(?:(?!and )[^\s,.;]+ ){0,5}?(?:flasks?|vials?|tubes?|vessels?|glassware|apparatus|Schlenk|reactors?|autoclave)\b/gi,
+  /\b(?:flasks?|vials?|tubes?|vessels?|glassware|apparatus|Schlenk|reactors?|autoclave)\b (?:was|were) (?:(?:oven|flame|furnace|vacuum|pre)[- ]?)?dried\b(?=[^.;]{0,120}\b(?:charged|added|cooled|evacuated|purged|equipped|filled)\b)/gi,
+  /\bdried (?:THF|DCM|CH2Cl2|dichloromethane|toluene|DMF|DMSO|MeCN|acetonitrile|Et2O|diethyl ether|dioxane|MeOH|EtOH|solvents?)\b/gi,
+];
+const ADDS = /\b(?:add(?:ed|ition)|charged|treated)\b/i;
+const DOSE = /\b(?:equiv\.?|mol\s*%|mmol)/i;
+const AQUEOUS = /\b(?:water|H2O|aq\.?|aqueous|sat\.?|saturated|brine|ice|NH4Cl|NaHCO3|Na2S2O3|NaHSO4|Rochelle|NaOH|KOH|LiOH|HCl|EtOAc|ethyl acetate|hexanes?|Et2O|(?:diethyl )?ether|internal standard)\b/i;
+// what only cools the mixture, or holds the reagent added: "in an ice bath", "(dry ice/acetone)", "2.5 M in hexanes", "HCl in dioxane"
+const NOT_ADDED = /\b(?:dry[- ])?ice(?:[-/ ](?:water|acetone|salt|NaCl))?(?:[- ]water)?[- ](?:bath|cooled|cold)\b|\bdry[- ]ice\b|\bHCl (?:\([^()]{0,20})?in (?:1,4-)?(?:dioxane|Et2O|ether|MeOH)\b|\bin (?:hexanes?|Et2O|(?:diethyl )?ether)\b/gi;
+// what ends a reaction, whatever its amount
+const QUENCH = /\b(?:(?:aq\.?|aqueous|sat\.?|saturated)(?=\s)|brine|NH4Cl|NaHCO3|Na2S2O3|NaHSO4|Rochelle)/i;
+// a cooling bath, whose solvent is not the reaction's: "(dry ice/acetone)", "in an ice/water bath"
+const BATH = /\(?\b(?:dry[- ])?ice[-/ ](?:water|acetone|salt|NaCl|MeOH|EtOH|i-?PrOH|MeCN)\b(?:[- ](?:bath|cooled|cold)\b)?\)?/gi;
+const ICE = /\bice\b|\bcooled (?:solution|mixture|suspension|flask|slurry)\b/i;
+
+/** Whether a sentence names a temperature below about 15 °C, or a cooling bath. */
+const isCold = (s: string): boolean => ICE.test(s) || [...s.matchAll(/([-−–]?)\s?(\d{1,3})\s?°/g)].some((m) => !!m[1] || Number(m[2]) < 15);
+
+/**
+ * Whether a sentence is about the work-up. One that cools the mixture and then adds a reagent is the reaction: with its
+ * amount ("n-BuLi (1.5 equiv) was added"), or in the cold with nothing that ends a reaction.
+ */
+function isWorkup(sentence: string): boolean {
+  const s = DRIED_BEFORE.reduce((t, re) => t.replace(re, ' '), oneSpace(sentence));
+  if (WORKUP.test(s)) return true;
+  if (!COOLED.test(s)) return false;
+  if (QUENCH.test(s) && ADDS.test(s)) return true;
+  return !(ADDS.test(s) && (DOSE.test(s) ? !/\binternal standard\b/i.test(s) : isCold(s) && !AQUEOUS.test(s.replace(NOT_ADDED, ' '))));
+}
 
 /** The sentences of a procedure that describe the reaction itself, without the work-up. */
 export function reactionPart(text: string): string {
-  return normalize(text).replace(/([.;])\s+/g, '$1\u0000').split(/\u0000|\n+/).filter((s) => s.trim() && !WORKUP.test(s)).join(' ');
+  return normalize(text).replace(/([.;])\s+/g, '$1\u0000').split(/\u0000|\n+/).filter((s) => s.trim() && !isWorkup(s)).join(' ').replace(BATH, ' ');
 }
