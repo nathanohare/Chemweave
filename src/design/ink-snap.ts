@@ -3,8 +3,8 @@
 // structure. A stroke mostly over nothing stays a freehand line.
 
 import type { Rect, Vec } from '../geom';
-import type { Atom, Doc } from '../model';
-import { offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
+import type { Atom, Bond, Doc } from '../model';
+import { ASCENT, DESCENT, offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
 import { lineNear, thinLine } from './ink';
 
 /** More points than this along a stroke tell nothing more. */
@@ -33,6 +33,13 @@ export function alongStroke(pts: Vec[], step = 1): Vec[] {
 /** Text a stroke is over: each stretch from its first character up to its end (more than one only where it runs across columns), and how much of the stroke is on it (0 to 1). */
 export interface InkText { spans: [number, number][]; share: number }
 
+/** How far a line reaches above and below its baseline at `x`: a picture's or an equation's height there, only the text's own beside one. */
+function reachAt(l: LaidLine, x: number): { ascent: number; descent: number } {
+  const ascent = Math.min(l.ascent, ASCENT * l.size), descent = Math.min(l.descent, DESCENT * l.size);
+  const tall = ascent < l.ascent || descent < l.descent;
+  return tall && l.pieces.some((g) => g.obj !== undefined && x >= g.x && x <= g.x + g.w) ? l : { ascent, descent };
+}
+
 /** The line of a text each of a stroke's points is on (-1: none), measured as the layout is; the nearest one's middle, where the lines' heights overlap. */
 function linesUnder(lay: TextLayout, stroke: Vec[], cell: boolean): (p: Vec) => number {
   let y1 = Infinity, y2 = -Infinity;
@@ -42,9 +49,9 @@ function linesUnder(lay: TextLayout, stroke: Vec[], cell: boolean): (p: Vec) => 
   return (p) => {
     let best = -1, far = Infinity;
     for (const { l, i } of lines) {
-      const m = Math.min(4, (l.ascent + l.descent) / 4);
-      if ((!cell && (p.x < l.x - m || p.x > l.x + l.width + m)) || p.y < l.y - l.ascent - m || p.y > l.y + l.descent + m) continue;
-      const d = Math.abs(p.y - (l.y + (l.descent - l.ascent) / 2));
+      const { ascent, descent } = reachAt(l, p.x), m = Math.min(4, (ascent + descent) / 4);
+      if ((!cell && (p.x < l.x - m || p.x > l.x + l.width + m)) || p.y < l.y - ascent - m || p.y > l.y + descent + m) continue;
+      const d = Math.abs(p.y - (l.y + (descent - ascent) / 2));
       if (d < far) { far = d; best = i; }
     }
     return best;
@@ -150,6 +157,14 @@ function alongBond(stroke: Vec[], p: Vec, q: Vec, r: number): number {
   return to - from;
 }
 
+/** The lines a bond is drawn as, end to end: one, or a hapto bond's from the metal to each atom (renderer.ts bondOrSpokes). */
+function drawnLines(doc: Doc, b: Bond, p: Atom, q: Atom): [Vec, Vec][] {
+  const c = b.spokes ? (q.multi ? q : p.multi ? p : null) : null;
+  if (!c) return [[p, q]];
+  const metal = c === q ? p : q;
+  return c.multi!.flatMap((id): [Vec, Vec][] => { const m = doc.atoms.get(id); return m ? [[metal, m]] : []; });
+}
+
 /**
  * The atoms and bonds a stroke is over (`ok` leaves out hidden, locked and covered ones): an atom it
  * passes over or whose label (`boxes`) it is on, and a bond it follows for more than half its length.
@@ -174,12 +189,17 @@ export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLengt
     labels.push(...on);
   }
   for (const b of doc.bonds.values()) {
-    const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
-    if (!p || !q || Math.max(p.x, q.x) < x1 || Math.min(p.x, q.x) > x2 || Math.max(p.y, q.y) < y1 || Math.min(p.y, q.y) > y2) continue;
-    let n = 0;
-    for (let k = 1; k < 10; k++) if (over({ x: p.x + ((q.x - p.x) * k) / 10, y: p.y + ((q.y - p.y) * k) / 10 })) n++;
-    // (along it, not only across it)
-    if (n > 5 && alongBond(stroke, p, q, r) > 0.5 && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); ends.push([p, q]); }
+    const a1 = doc.atoms.get(b.a1), a2 = doc.atoms.get(b.a2);
+    if (!a1 || !a2) continue;
+    // (a hapto bond drawn as a line to each atom is on the page where those lines are, not at the ring's middle)
+    const on = drawnLines(doc, b, a1, a2).filter(([p, q]) => {
+      if (Math.max(p.x, q.x) < x1 || Math.min(p.x, q.x) > x2 || Math.max(p.y, q.y) < y1 || Math.min(p.y, q.y) > y2) return false;
+      let n = 0;
+      for (let k = 1; k < 10; k++) if (over({ x: p.x + ((q.x - p.x) * k) / 10, y: p.y + ((q.y - p.y) * k) / 10 })) n++;
+      // (along it, not only across it)
+      return n > 5 && alongBond(stroke, p, q, r) > 0.5;
+    });
+    if (on.length && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); ends.push(...on); }
   }
   if (!ends.length) return null;
   const by = some.filter((p) => ends.some((e) => lineNear(e, width, p, near)) || labels.some((b) => inRect(b, p))).length;

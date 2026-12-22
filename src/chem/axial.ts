@@ -367,10 +367,14 @@ function ringBond(m: Mol, a: number, b: number, bond: number): boolean {
   return false;
 }
 
+/** Whether an atom is the end of an allene: double bonded to a carbon with two double bonds and nothing else. */
+const alleneEnd = (m: Mol, i: number) => m.nbrs[i].some((n) => n.order === 2 && m.nbrs[n.to].length === 2 && m.nbrs[n.to].every((x) => x.order === 2));
+
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
   if (g < 0) return 0;
   const sense = (b: MBond) => (b.stereo === 1 ? 1 : b.stereo === 6 ? -1 : 0);
-  for (const nb of m.nbrs[end]) {
+  // (a wedge from the end of an allene shows the allene's axis, not that of a single bond beside it, to an acyl group)
+  if (!(viaGroup && alleneEnd(m, end))) for (const nb of m.nbrs[end]) {
     const b = m.bonds[nb.bond];
     if (nb.to === g && b.a === end && sense(b)) return sense(b);
   }

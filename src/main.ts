@@ -5151,6 +5151,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when it left some of the structures as drawn for that and laid out the rest. */
+const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
+
 /** Structure > Clean Up Structure. Pressed again on the same structures, it steps through other ways of laying them out. */
 async function cleanUpStructures(): Promise<void> {
   // (the engine's layouts are for the drawing showing when it was asked: review F319)
@@ -5161,7 +5164,8 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
-  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
+  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
+  else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
 
 /**
@@ -5185,8 +5189,8 @@ async function smartClean(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left()) return;
   const r = editor.smartCleanScheme(seeds);
-  if (!r) flash('Nothing to clean up: the structures and the scheme are already tidy.');
-  else if (r === 'tidied') flash('Scheme tidied. Smart Clean again to fit each arrow to its own text.', 4000);
+  if (!r) flash(editor.bracketsHeld ? SOME_HELD : 'Nothing to clean up: the structures and the scheme are already tidy.', editor.bracketsHeld ? 6000 : undefined);
+  else if (r === 'tidied') flash(editor.bracketsHeld ? `Scheme tidied. ${SOME_HELD}` : 'Scheme tidied. Smart Clean again to fit each arrow to its own text.', editor.bracketsHeld ? 6000 : 4000);
   else if (r === 'fitted') flash('Each arrow fitted to its own text. Smart Clean again to make them all the same length.', 4000);
 }
 
@@ -5225,7 +5229,8 @@ async function cleanUpChoices(): Promise<void> {
   };
   const got = await askCleanUpOption(labels, preview);
   if (!got) return;
-  if (!editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror)) && editor.bracketsHeld) flash(BRACKETS_HELD, 5000);
+  const did = editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
+  if (editor.bracketsHeld) flash(did ? SOME_HELD : BRACKETS_HELD, did ? 6000 : 5000);
 }
 
 /**

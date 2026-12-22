@@ -20,6 +20,7 @@ import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { repeatBracketsIn, repeatBracketsOf } from '../chem/move-structure';
+import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { keepLabels, readLabels } from './frame-labels';
 import { maxOf, minOf } from '../io/min-max';
 import { freshGroups } from '../editor/groups';
@@ -1492,6 +1493,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const rest = [...stored];
       const nowBrackets = live.length || old.energy?.repeatsDrawn ? live.map((sh) => {
         const { id: _id, bracketPair, grp, ...look } = structuredClone(sh);
+        // (hidden or locked with the diagram, not by itself)
+        if (old.hidden) delete look.hidden;
+        if (old.locked) delete look.locked;
         const at = { x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y };
         const same = (o: Shape, tol: number) => (['x1', 'y1', 'x2', 'y2'] as const).every((k) => Math.abs(o[k] - at[k]) < tol);
         // (the stored one it is a copy of: the one where it sits, else one on the same side)
@@ -1951,6 +1955,15 @@ function speciesTracker(paths: { points: EnergyPoint[] }[]): (k: number, q: Ener
   };
 }
 
+/** The repeat groups of a stored structure. */
+function repeatsIn(c: Pick<Contents, 'atoms' | 'bonds'> & { shapes?: Contents['shapes'] }): RepeatGroup[] {
+  const brackets = c.shapes?.filter((s) => s.kind === 'bracket') ?? [];
+  if (!brackets.some((s) => s.repeat)) return [];
+  const d = new Doc();
+  d.restoreContents(structuredClone({ atoms: c.atoms, bonds: c.bonds, captions: [], arrows: [], shapes: brackets }));
+  return repeatGroups(d).filter((g) => g.inner.length);
+}
+
 /** Bond looks whose two ends are not alike (a wedge's narrow end, a dative bond's donor); every other look reads the same from either end. */
 const DIRECTED = new Set(['wedge', 'hashWedge', 'hash', 'hollowWedge', 'wavyWedge', 'dative']);
 
@@ -1958,10 +1971,11 @@ const DIRECTED = new Set(['wedge', 'hashWedge', 'hash', 'hollowWedge', 'wavyWedg
  * What makes one drawn structure another species than a second: its atoms (element, charge, isotope,
  * radical, label) and where they sit from its corner, and its bonds (order and look, a wedge's
  * direction), so ethane and ethene, or the two ways round a stereocenter, drawn on the same points
- * differ. With `labels` false the labels are left out (finding a structure in a drawing again: a file
+ * differ, and what its repeat brackets say and hold: CH3-[CH2]4-CH3 is not CH3-[CH2]6-CH3. With `labels` false
+ * the labels and the brackets are left out (finding a structure in a drawing again: a file
  * may write OH for an oxygen left unlabeled).
  */
-export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'>, labels = true): string {
+export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'> & { shapes?: Contents['shapes'] }, labels = true): string {
   if (!c.atoms.length) return '';
   const x0 = minOf(c.atoms.map((a) => a.x)), y0 = minOf(c.atoms.map((a) => a.y));
   // (the label is written with its length, so a ',' or '|' in it can't run into the next field)
@@ -1973,7 +1987,8 @@ export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'>, labels = true):
     const ends = !DIRECTED.has(b.display) && p > q ? `${q}>${p}` : `${p}>${q}`;
     return [`${ends}:${b.order}:${b.display}`];
   });
-  return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',');
+  const repeats = labels ? repeatsIn(c).map((g) => `${g.text.length}=${g.text}:${g.inner.map((id) => at.get(id)).sort().join(',')}`) : [];
+  return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',') + (repeats.length ? '|' + repeats.sort().join('|') : '');
 }
 
 /** How near (points) an atom must sit to where a structure's stored atom was drawn to be that atom. */

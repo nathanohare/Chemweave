@@ -2215,7 +2215,7 @@ export class Editor {
       // nothing goes past a fixed edge of the page grid
       const walls = this.walls?.();
       if (walls) {
-        if (!d.wallBox) { const b = this.selBox(); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
+        if (!d.wallBox) { const b = this.movingBox(d.brackets); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
         if (d.wallBox) to = clampMove(d.wallBox, to, walls);
       }
       this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
@@ -6654,6 +6654,11 @@ export class Editor {
     }
   }
 
+  /** The box of what moves with the selection: with the repeat brackets that go with its structures (`brackets`, or those round them now), picked or not. */
+  private movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
+    return brackets.some((id) => !this.sel.shapes.has(id)) ? selectionBox(this.doc, { ...this.sel, shapes: new Set([...this.sel.shapes, ...brackets]) }, this.measure()) : this.selBox();
+  }
+
   private movedLast: { doc: Doc; at: number[]; brackets: number[] } | null = null;
 
   /**
@@ -6684,7 +6689,9 @@ export class Editor {
       const now = sit(last.brackets);
       if (now.length === last.at.length && now.every((v, i) => Math.abs(v - last.at[i]) < 1e-3)) return last.brackets;
     }
-    const brackets = repeatBracketsOf(doc)(atoms);
+    // (empty brackets that were there before structures just put down inside them stay where they are)
+    const fresh = ids.every((id) => doc.addedNow('a', id));
+    const brackets = repeatBracketsOf(doc)(atoms).filter((id) => !fresh || doc.addedNow('s', id));
     this.movedLast = { doc, at: sit(brackets), brackets };
     return brackets;
   }
@@ -7381,8 +7388,9 @@ export class Editor {
       if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = rule(b); if (to !== b.display) turned.push([id, to]); }
       return { m, atoms, bonds, turned };
     });
-    // (each as it is before any is turned, with its own repeat brackets round it)
-    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure()));
+    // (each as it is before any is turned, with its own repeat brackets round it, those read once for all of them)
+    const bracketsOf = repeatBracketsOf(doc);
+    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure(), bracketsOf));
     doc.edit(name, () => {
       for (const [k, { m, atoms, turned }] of plans.entries()) {
         const snap = snaps[k];
@@ -7468,6 +7476,7 @@ export class Editor {
    */
   cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string } {
     const doc = this.doc;
+    this.bracketsHeld = false;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
     // stepping through other ways is for picked structures, not a whole drawing's worth
@@ -7887,6 +7896,7 @@ export class Editor {
   smartCleanScheme(seeds: Map<number, Vec>[] = []): 'tidied' | 'matched' | 'fitted' | false {
     const key = this.stepsKey(this.selectedSteps());
     const c = this.reactionCycle;
+    this.bracketsHeld = false;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
     const tidied = this.cleanUp(seeds);
     if (!tidied || tidied === 'kept' || tidied === 'brackets') return this.cleanUpReaction();
@@ -8593,7 +8603,7 @@ export class Editor {
       this.changed();
       return true;
     }
-    const walls = this.walls?.(), b = walls && this.selBox();
+    const walls = this.walls?.(), b = walls && this.movingBox();
     if (walls && b) ({ x: dx, y: dy } = clampMove(b, { x: dx, y: dy }, walls));
     if (!dx && !dy) return true;
     this.doc.edit('Nudge', () => this.moveSelection(dx, dy));

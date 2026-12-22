@@ -12,8 +12,9 @@ import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
-import { figureHeld, isFigureFrame } from '../editor/frames';
+import { figureHeld, frameMembers, isFigureFrame } from '../editor/frames';
 import { energyDrawn } from '../design/energy';
+import { repeatBracketsOf } from '../chem/move-structure';
 import { geoDef } from '../design/geo';
 import { foldIntoInfo } from './info-tip';
 import { dragPress } from './drag-press';
@@ -71,12 +72,15 @@ export function reorderLayers(frontToBack: number[], ids: number[], to: number):
 /**
  * The shapes a figure draws itself: an energy diagram's lines, a Newman projection's lines and
  * circle, a torsional energy chart's lines and box (isFigureFrame). They have no row of their own:
- * they go with the figure's row (its text and arrows go with it too: figureHeld). A shape put on an
- * energy diagram by hand keeps a row of its own.
+ * they go with the figure's row (its text and arrows go with it too: figureHeld), and so do the repeat
+ * brackets drawn with an energy diagram's structures. A shape put on an energy diagram by hand keeps a row of its own.
  */
 function figureShapes(doc: Doc, s: Shape): number[] {
   if (!isFigureFrame(s)) return [];
-  return s.frame!.shapes.filter((id) => { const x = doc.shapes.get(id); return !!x && (!s.energy || energyDrawn(x)); });
+  const own = s.frame!.shapes.filter((id) => doc.shapes.has(id));
+  if (!s.energy) return own;
+  const brackets = new Set(own.some((id) => doc.shapes.get(id)!.kind === 'bracket') ? repeatBracketsOf(doc)(frameMembers(doc, s.frame!).atoms) : []);
+  return own.filter((id) => energyDrawn(doc.shapes.get(id)!) || brackets.has(id));
 }
 
 export class LayersPanel {
