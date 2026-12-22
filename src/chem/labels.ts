@@ -2275,6 +2275,8 @@ class LabelBuilder {
       const q = t.charge ? signedCharge(t.charge) : 0;
       // (halogens so only with one bond to the structure or none, and not on O: C2F4 between two atoms, or the O2F2 of a formula, stays marked)
       const shares = z === 1 || (oneBond(z) && this.ext <= 1 && b >= 0 && this.g.atoms[b].z !== 8);
+      // (one place left over only where the label ends here, or with one H or halogen more: C2F4O names no such chain)
+      const ends = !more || (k === items.length - 2 && !!next && 'tok' in next && next.tok.kind === 'el' && Math.max(1, next.tok.count) === 1 && (isH(next) || oneBond(elementNumber(next.tok.text) ?? 0)));
       const dRooms = shares && n > 1 && chain.length > 1 && b === chain[chain.length - 1] && order === 1
         ? chain.map((at, r) => Math.max(0, (maxValence(this.g.atoms[at].z, r === chain.length - 1 && q ? q : this.g.atoms[at].charge) ?? 4) - this.used(at) - (r === chain.length - 1 && more ? 1 : 0)))
         : null;
@@ -2292,7 +2294,7 @@ class LabelBuilder {
           for (let r = oxo; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last); run.push(last); }
           this.backbone = last;
         } else for (let r = oxo; r < n; r++) { last = this.add(z, { ...extra }); this.bond(this.backbone, last); this.backbone = last; }
-      } else if (dRooms && [n, this.ext === 0 ? n + 1 : n].includes(dRooms.reduce((x, y) => x + y, 0))) {
+      } else if (dRooms && [n, this.ext === 0 && ends ? n + 1 : n].includes(dRooms.reduce((x, y) => x + y, 0))) {
         // C2D5, C2F5, C3F7: the deuteriums shared out along the chain, ends first, as C2H5's hydrogens are
         // (CD2CD3, not five D on the last carbon), on its own (C2D5 with no bond) with one place left; only where they fill the saturated chain, so
         // a ring or an unsaturated group (C6D5, C6D6, C3D5) isn't read as a chain with room left,
@@ -2342,7 +2344,7 @@ class LabelBuilder {
    */
   metalSulfate(items: Item[]): boolean {
     const [m, s, o] = items;
-    const el = (it: Item | undefined, most: number) => (it && 'tok' in it && it.tok.kind === 'el' && it.tok.count <= most && !it.tok.charge && !it.tok.mass ? it.tok : null);
+    const el = (it: Item | undefined, most: number) => (it && 'tok' in it && it.tok.kind === 'el' && it.tok.count >= 1 && it.tok.count <= most && !it.tok.charge && !it.tok.mass ? it.tok : null);
     const [mt, st, ot] = [el(m, 2), el(s, 1), el(o, 4)];
     if (this.ext || items.length !== 3 || !mt || !st || !ot || (ALKALI.has(mt.text) && mt.count !== 2) || st.text !== 'S' || ot.text !== 'O' || ot.count !== 4 || !isMetal(elementNumber(mt.text) ?? 0)) return false;
     const metals = Array.from({ length: Math.max(1, mt.count) }, () => this.add(elementNumber(mt.text)!, hasImplicitH(elementNumber(mt.text)!) ? { hCount: 0 } : {}));

@@ -268,11 +268,18 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
   HSO4: 1, SO4H: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
 });
 
-/** The longest of SPELLED_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
+/**
+ * Anions that stay outside a complex's coordination sphere unless drawn bonded to it, as in
+ * tetrakis(acetonitrile)copper(I) hexafluorophosphate, [Cu(MeCN)4]PF6 (Inorg. Synth. 1990, 28, 68):
+ * one written in a metal's label is its counterion, with a charge of 1− each, not a ligand.
+ */
+const COUNTER_ANIONS = new Set(['BF4', 'PF6', 'SbF6', 'AsF6', 'BPh4', 'BArF', 'BArF4']);
+
+/** The longest of SPELLED_ANIONS and COUNTER_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
 function spelledAnionAt(text: string): string | null {
   for (let len = Math.min(text.length, 7); len >= 3; len--) {
     const head = text.slice(0, len);
-    if (SPELLED_ANIONS[head] !== undefined && !/^[a-z0-9]/.test(text.slice(len))) return head;
+    if ((SPELLED_ANIONS[head] !== undefined || COUNTER_ANIONS.has(head)) && !/^[a-z0-9]/.test(text.slice(len))) return head;
   }
   return null;
 }
@@ -676,6 +683,17 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${unclearCharge(a) ? ' or its charge' : ''}.`);
       }
       metalZ.set(m, z);
+      // (a BF4 or PF6 written after the ligands is the complex's counterion: the complex has the opposite
+      // charge, unless one is given beside the label)
+      if (parts) {
+        const counter = parts.ligands.filter((l) => COUNTER_ANIONS.has(l));
+        if (counter.length) {
+          if (!chargeAt(m)) { metalCharge.set(m, counter.length); count(drawn, m, counter.length); }
+          notes.get(m)!.push(`${[...new Set(counter)].join(' and ')} is counted as a counterion, not as a ligand.`);
+          parts.orders = parts.orders.filter((_o, k) => !COUNTER_ANIONS.has(parts.ligands[k]));
+          parts.ligands = parts.ligands.filter((l) => !COUNTER_ANIONS.has(l));
+        }
+      }
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);

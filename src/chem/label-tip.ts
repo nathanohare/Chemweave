@@ -4,9 +4,11 @@
 
 import { groupFormula } from './group-formula';
 import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { isMetalLabel } from './elements';
 import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, nameStandsForGroup, NICKNAMES, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
+import { aloneGraph } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
@@ -64,7 +66,8 @@ export interface LabelTip {
  * The tooltip for a label, or null when there is nothing to show: a single atom (OH, Cl, NH2
  * still counts as one heavy atom), a group that stands for anything (R, Ar), or text that
  * can't be read as chemistry. `ext` lists the order of each bond the label makes to the
- * structure (all join at the label's first atom), 0 for a dative bond to a metal. `group` is the
+ * structure (all join at the label's first atom), 0 for a dative bond to a metal; none for a label that
+ * is a whole compound (labelTipBonds). `group` is the
  * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
  * propyl group), the tip shows the group, not the name's entry.
  */
@@ -72,7 +75,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const text = label.trim();
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
-  const sum = ext.length ? ext.reduce((s, o) => s + o, 0) : 1;
+  const sum = ext.reduce((s, o) => s + o, 0);
   const own = !!group && !nameStandsForGroup({ label: text, group });
   // (N2 or O2 between two atoms, a bond on each: labelTipJoins gives one of them its second atom)
   const pair = !own && ext.length === 2 && joins?.length === 2 && joins[0] + joins[1] === 1 && ext[0] === ext[1] ? bridgeOrder(text, ext[0]) : 0;
@@ -82,7 +85,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const taken = !own && ext.every((o) => o === 0) ? 0 : sum;
   if (!own && unreadIon(text, taken, charge)) return null;
   const ion = !own && taken === 0 ? chargedDiatomic(text, 0, charge) : undefined;
-  const read = ion ?? (plain && withLabelCharge(plain, text, charge, sum));
+  const read = ion ?? (ext.length || own ? null : aloneGraph({ label: text, charge, isotope: 0 }, 0)) ?? (plain && withLabelCharge(plain, text, charge, sum));
   const g = own ? atomLabelGraph({ label: text, group }, 0) : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
@@ -90,15 +93,15 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
   const given = givenPairs(g, text, { ext: Math.round(sum) });
   const formula = groupFormula(given ?? g, ion ? 0 : sum);
-  if (ion && !ext.length) return { smiles: graphSmilesOf(g), formula, name: undefined };
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
   // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
   // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
   const shown = given ? drawnComplex(g, text, Math.round(sum)) ?? given : g;
+  if (!ext.length) return { smiles: graphSmilesOf(shown), formula, name: undefined };
   // the bonds to the structure, as * atoms on the label's first atom, or on the atom a bond meets
   // (`joins`, labelTipJoins: the Cl of CH2Cl a metal's line is drawn to)
   const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
-  (ext.length ? ext : [1]).forEach((o, i) => {
+  ext.forEach((o, i) => {
     const j = joins?.[i];
     const on = j !== undefined && j >= 0 && j < shown.atoms.length ? j : 0;
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
@@ -187,5 +190,7 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
+  // (a metal's label with no bond, CuSO4, or a molecule with no room for one, C2F6, is the whole compound, not a group)
+  if (!bonds.length && a.label && !a.group && !NICKNAMES[a.label] && (isMetalLabel(a.label) || (labelOverValent(a.label, 1).length && !labelOverValent(a.label, 0).length))) return [];
   return [1];
 }
