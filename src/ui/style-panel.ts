@@ -31,7 +31,7 @@ import { GEOS, geoDef } from '../design/geo';
 import { drawGeoIcon } from './design-panel';
 import { nextNumber } from '../chem/sprouts';
 import { ringFillsOn } from '../chem/ring-fill';
-import { frameMembers } from '../editor/frames';
+import { frameMembers, holdsNothing } from '../editor/frames';
 import { methylState, writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import type { TableData } from '../model';
 import { canShowGuides, guidesOn } from '../chem/arrow-text';
@@ -1128,7 +1128,8 @@ export class StylePanel {
       this.number('Vertical Padding (pt)', round(f.padY, 10), 0.5, 0, 500, (v) => set('Frame Gap', { padY: v }),
         'Space between the frame and what it surrounds, above and below.');
     }
-    if (!f || !f.fit) {
+    // (one whose contents were all deleted, too: Fit Now takes what lies in it)
+    if (!f || !f.fit || holdsNothing(this.doc, sh)) {
       const row = document.createElement('div');
       row.className = 'style-buttons';
       const b = document.createElement('button');

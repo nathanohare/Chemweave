@@ -20,7 +20,7 @@ import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type 
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { arrowWave, bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
@@ -2316,7 +2316,8 @@ export class Renderer {
       ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
-      if (r.line === 'wavy') traceWave(ctx, [s, e], lw);
+      // (its waves stop where a head's barbs start; an equilibrium's two shafts, at both ends of both, so their waves run together)
+      if (r.line === 'wavy') traceWave(ctx, [s, e], arrowWave(r, lw), [r.equilibrium || tback ? hl - tback : 0, r.equilibrium || back ? hl - back : 0]);
       else { ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y); }
       ctx.stroke();
       ctx.setLineDash([]);
@@ -2400,8 +2401,11 @@ export class Renderer {
     ctx.lineJoin = 'miter';
     ctx.beginPath();
     const legs = [s0, ...pts.slice(1, n - 1), e];
-    // (a wave for each leg, so the corners stay where they are)
-    if (r.line === 'wavy') for (let i = 1; i < legs.length; i++) traceWave(ctx, [legs[i - 1], legs[i]], lw);
+    // (a wave for each leg, straight at the corners, so they stay where they are)
+    if (r.line === 'wavy') {
+      const wave = arrowWave(r, lw), end = (style: Arrow['headStyle']) => (style === 'none' ? 0 : hl * 0.3);
+      for (let i = 1; i < legs.length; i++) traceWave(ctx, [legs[i - 1], legs[i]], wave, [i === 1 ? end(r.tailStyle) : wave.length, i === legs.length - 1 ? end(r.headStyle) : wave.length], i > 1);
+    }
     else legs.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.stroke();
     ctx.setLineDash([]);
@@ -2426,7 +2430,7 @@ export class Renderer {
     ctx.beginPath();
     for (const k of [h, -h]) {
       const from = add(r.tail, mul(n, k)), to = add(stop, mul(n, k));
-      if (r.line === 'wavy') { traceWave(ctx, [from, to], lw); continue; }
+      if (r.line === 'wavy') { traceWave(ctx, [from, to], arrowWave(r, lw), [0, (hl * hw - hl * h) / hw]); continue; }
       ctx.moveTo(from.x, from.y);
       ctx.lineTo(to.x, to.y);
     }
@@ -2464,7 +2468,7 @@ export class Renderer {
     if (r.line === 'wavy') {
       const from = hasTail ? back : 0, span = Math.max(0, Math.abs(sweep) - from - (hasHead ? back : 0));
       const steps = Math.max(8, Math.ceil(span * 24));
-      traceWave(ctx, [start, ...Array.from({ length: steps + 1 }, (_, i) => add(center, fromAngle(a0 + s * (from + (span * i) / steps), radius))), end], ctx.lineWidth);
+      traceWave(ctx, [start, ...Array.from({ length: steps + 1 }, (_, i) => add(center, fromAngle(a0 + s * (from + (span * i) / steps), radius))), end], arrowWave(r, ctx.lineWidth), [hasTail ? r.headLength - into(r.tailStyle) : 0, hasHead ? r.headLength - into(r.headStyle) : 0]);
     } else {
       ctx.moveTo(start.x, start.y);
       ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
@@ -2499,7 +2503,7 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
     ctx.beginPath();
-    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path) : []), end], ctx.lineWidth);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path) : []), end], arrowWave(r, ctx.lineWidth), [hasTail ? r.headLength - into(r.tailStyle) : 0, hasHead ? r.headLength - into(r.headStyle) : 0]);
     else {
       ctx.moveTo(start.x, start.y);
       if (path.length) {
@@ -3401,17 +3405,24 @@ const MAX_HASHES = 400;
  */
 const hashDash = (g: number): number[] => { const d = Math.max(0.1, g); return [d, d]; };
 
-/** Trace a wavy line along these points (an arrow's shaft), its waves the size a wavy bond of the same line width has in the ACS style. */
-function traceWave(ctx: CanvasRenderingContext2D, pts: Vec[], lw: number): void {
+/**
+ * Trace a wavy line along these points (an arrow's shaft; see arrowWave), straight for `lead` at its start and end:
+ * into a head, and at an elbow's corners. `on`: carries on from the line traced so far, so the corner is joined.
+ */
+function traceWave(ctx: CanvasRenderingContext2D, pts: Vec[], wave: { length: number; height: number }, lead: [number, number], on = false): void {
   const total = polylineLength(pts), last = pts[pts.length - 1];
-  ctx.moveTo(pts[0].x, pts[0].y);
+  if (!on) ctx.moveTo(pts[0].x, pts[0].y);
   if (!(total > 1e-6)) { ctx.lineTo(last.x, last.y); return; }
-  const wide = Math.max(0.3, lw), waves = Math.min(MAX_HASHES, Math.max(2, Math.round(total / (wide * 2.64))));
+  const [t0, t1] = [Math.min(0.3, Math.max(0, lead[0]) / total), 1 - Math.min(0.3, Math.max(0, lead[1]) / total)];
+  // (whole waves, so two shafts traced from opposite ends run side by side)
+  const waves = 2 * Math.min(MAX_HASHES, Math.max(1, Math.round((total * (t1 - t0)) / (wave.length * 2))));
+  if (t0 > 0) { const p = polylineAt(pts, t0).at; ctx.lineTo(p.x, p.y); }
   for (let i = 0; i < waves; i++) {
-    const mid = polylineAt(pts, (i + 0.5) / waves), to = i === waves - 1 ? last : polylineAt(pts, (i + 1) / waves).at;
-    const m = add(mid.at, mul(perp(mid.dir), (i % 2 ? -1 : 1) * wide * 3.36));
+    const mid = polylineAt(pts, t0 + ((t1 - t0) * (i + 0.5)) / waves), to = polylineAt(pts, t0 + ((t1 - t0) * (i + 1)) / waves).at;
+    const m = add(mid.at, mul(perp(mid.dir), (i % 2 ? -1 : 1) * wave.height));
     ctx.quadraticCurveTo(m.x, m.y, to.x, to.y);
   }
+  if (t1 < 1) ctx.lineTo(last.x, last.y);
 }
 
 interface Tile {

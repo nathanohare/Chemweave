@@ -9,7 +9,7 @@
 import { applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
-import { arrowBox, boxOf } from '../objects';
+import { arrowBox, arrowPoints, boxOf } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
@@ -255,6 +255,16 @@ export function interpretArrow(r: Arrow, items: Item[], bond: number): StepRoles
   return out;
 }
 
+/** A curved arrow as a straight one running the way its curve does where it ends (`atHead`) or starts, for reading what is in line there. */
+function endTangent(r: Arrow, atHead: boolean): Arrow {
+  const fwd = r.headStyle !== 'none' || r.tailStyle === 'none';
+  const pts = arrowPoints(r, 48), way = fwd ? pts : pts.reverse(), n = way.length;
+  const [p, q] = atHead ? [way[n - 2], way[n - 1]] : [way[0], way[1]];
+  const u = norm(sub(q, p)), L = Math.max(1, Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y));
+  const [tail, head] = atHead ? [{ x: q.x - u.x * L, y: q.y - u.y * L }, q] : [p, { x: p.x + u.x * L, y: p.y + u.y * L }];
+  return { ...r, tail, head, sweep: 0, bez: undefined, headStyle: 'full', tailStyle: 'none' };
+}
+
 /** Is this a step with something on both sides of the arrow? */
 export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.reactants.length > 0 && s.products.length > 0;
 
@@ -281,9 +291,20 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
   const now = interpretArrow(r, items, bond);
   let out = st;
   if (open) {
-    const named = new Set([...st.reactants, ...st.products, ...st.above, ...st.below, ...(st.inside ?? [])]);
-    const at = (had: string[], refs: string[]) => (had.length ? had : refs.filter((ref) => !named.has(ref)));
-    out = { ...st, reactants: at(st.reactants, now.reactants), products: at(st.products, now.products) };
+    // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
+    const find = itemFinder(items);
+    const named = new Set<Item | string>();
+    for (const s of [st, ...[...(doc?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step ? [a.step] : []))]) {
+      for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
+    }
+    const at = (side: 'reactants' | 'products') => {
+      if (st[side].length) return st[side];
+      const free = (refs: string[]) => refs.filter((ref) => !named.has(find(ref) ?? ref));
+      // (in line with the arrow's two ends, or the way its curve runs at that end)
+      const straightOn = free(now[side]);
+      return straightOn.length ? straightOn : free(interpretArrow(endTangent(r, side === 'products'), items, bond)[side]);
+    };
+    out = { ...st, reactants: at('reactants'), products: at('products') };
   }
   if (straight) {
     const find = itemFinder(items);

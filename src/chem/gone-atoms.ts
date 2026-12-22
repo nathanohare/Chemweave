@@ -15,6 +15,7 @@
 import { isDataFrame, type Arrow, type Bond, type Doc, type Entity, type Frame, type MorphStep, type Shape, type StepRoles } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { moCaptionRoles } from '../design/mo';
+import { arrowKind } from './reaction';
 
 /** The lists of a reaction step's roles. */
 export const ROLE_LISTS = ['reactants', 'products', 'above', 'below', 'plusses', 'inside'] as const;
@@ -506,8 +507,12 @@ function forgetGoneParts(doc: Doc, gone0: { c: Set<number>; r: Set<number>; s: S
   };
   const listed = (l: unknown): l is string[] => Array.isArray(l);
   for (const r of [...doc.arrows.values()]) {
-    // (a cycle's small reagent arrow whose step's arrow is gone is an arrow of its own)
-    if (r.reagentFor !== undefined && gone.r.has(r.reagentFor)) doc.updateArrow(r.id, { reagentFor: undefined });
+    // (a cycle's small reagent arrow whose step's arrow is gone is an arrow of its own, still a plain one: with a
+    // head and a curve it would otherwise become a mechanism arrow, which Push Electrons reads)
+    if (r.reagentFor !== undefined && gone.r.has(r.reagentFor)) {
+      const own: Arrow = { ...r, reagentFor: undefined };
+      doc.updateArrow(r.id, { reagentFor: undefined, ...(arrowKind(own) !== 'plain' && arrowKind(r) === 'plain' ? { kind: 'plain' as const } : {}) });
+    }
     const st = r.step;
     if (!st || !ROLE_LISTS.some((k) => listed(st[k]) && st[k]!.some(goneRef))) continue;
     const next: StepRoles = { ...st };

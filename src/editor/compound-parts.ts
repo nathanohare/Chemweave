@@ -26,7 +26,8 @@ export function withCompoundParts(doc: Doc, sel: Selection): Selection {
     const mem = heldBy(doc, f);
     // (and what goes when its structures go: the text linked to them, and marks and arrows stuck
     // to them, lone pairs, charges, orbitals, so a cut copies all it deletes)
-    addStructureParts(doc, mem);
+    // (heldBy has added a diagram's)
+    if (!f.diagram) addStructureParts(doc, mem);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) {
       if (all[k].has(id)) continue;
       all[k].add(id);

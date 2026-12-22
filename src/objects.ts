@@ -420,8 +420,19 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
   return r.equilibrium ? 1.5 : r.shaftSpacing ? r.shaftSpacing / 2 : 0;
 }
 
+/**
+ * A wavy arrow's waves: each half wave's length and height in line widths (a wavy bond's in the ACS style), the height
+ * that of the curve's control point, so twice what the line reaches. Two shafts side by side have flatter ones, so they
+ * don't touch.
+ */
+export function arrowWave(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>, lw: number): { length: number; height: number } {
+  const w = Math.max(0.3, lw), off = shaftOffset(r);
+  return { length: w * 2.64, height: off ? Math.min(w * 3.36, off * 1.2) : w * 3.36 };
+}
+
 export function arrowBox(r: Arrow): Rect {
-  const pad = Math.max(r.headWidth, shaftOffset(r)) + 1;
+  const lw = r.lineWidth ?? 1, wave = r.line === 'wavy' ? arrowWave(r, lw).height / 2 + lw / 2 : 0;
+  const pad = Math.max(r.headWidth, shaftOffset(r) + wave) + 1;
   return padRect(boxOf(arrowPoints(r)), pad);
 }
 

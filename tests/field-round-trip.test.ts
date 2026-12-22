@@ -449,7 +449,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   BackgroundRemoval: { drop: { v: [[0.2, 0.3]] }, keep: { v: [[0.6, 0.5]] } },
   // (a metal's ligand types set by hand, by the ligand's name)
   ElectronCountSettings: { types: { v: { Cl: 'L', PPh3: 'L2X' } } },
-  Frame: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, arrows: { v: (i) => [i.arrow] }, captions: { v: [] }, shapes: { v: (i) => [i.shape] } },
+  Frame: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, arrows: { v: (i) => [i.arrow] }, captions: { v: [] }, shapes: { v: (i) => [i.shape] }, empty: { v: true, with: { atoms: [] } } },
   HighlightStyle: { pattern: { v: 'crosshatch' } },
   StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } } },
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },

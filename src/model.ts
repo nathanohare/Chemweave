@@ -2022,7 +2022,7 @@ export interface Frame {
   padX: number;
   padY: number;
   fit: boolean;
-  /** Everything it held was deleted: opened again it stays empty, not taking in what lies in its box, until Fit Frame. */
+  /** Everything it held was deleted: opened again it stays empty, not taking in what lies in its box, until Fit Now (Style panel). */
   empty?: boolean;
 }
 

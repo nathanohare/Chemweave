@@ -2,9 +2,9 @@
 // you choose. A frame that follows its contents is refitted at the end of every change, inside
 // the same undo step, so it grows when a structure grows and moves when its contents move.
 
-import type { Doc, Entity, Frame, Shape } from '../model';
+import { isDataFrame, type Doc, type Entity, type Frame, type Shape } from '../model';
 import type { Rect } from '../geom';
-import { selectionBox, POINTS, rememberingMeasure, units, type Measure, type Selection } from './arrange';
+import { carriesContents, selectionBox, POINTS, rememberingMeasure, units, type Measure, type Selection } from './arrange';
 import { shapeBox } from '../objects';
 
 /** The default gap round a frame's contents: half a bond length, as boxes round schemes are usually drawn. */
@@ -30,6 +30,13 @@ export function frameMembers(doc: Doc, f: Frame): Selection {
 export function frameBox(doc: Doc, f: Frame, m: Measure): Rect | null {
   const b = selectionBox(doc, frameMembers(doc, f), m);
   return b && { x1: b.x1 - f.padX, y1: b.y1 - f.padY, x2: b.x2 + f.padX, y2: b.y2 + f.padY };
+}
+
+/** Does a frame drawn by hand hold nothing any more (all it held was deleted)? Fit Now then takes what lies in it. */
+export function holdsNothing(doc: Doc, s: Shape): boolean {
+  if (!s.frame || isDataFrame(s)) return false;
+  const mem = frameMembers(doc, s.frame);
+  return !(mem.atoms.size + mem.captions.size + mem.arrows.size + mem.shapes.size);
 }
 
 /** A new frame shape round the selection (frames already in it are left out of what it surrounds). */
@@ -71,14 +78,23 @@ const same = (a: Rect, b: Rect) => Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1)
 export function refitFrames(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): void {
   for (const s of [...doc.shapes.values()]) {
     const f = s.frame;
-    if (!f?.fit) continue;
+    // (a diagram that says it doesn't follow its contents still takes them along: see below)
+    if (!f || !carriesContents(s)) continue;
     const mem = frameMembers(doc, f);
     const touched = (k: string, ids: Iterable<number>) => { for (const id of ids) if (before.has(k + id)) return true; return false; };
     // a removed atom of the structure no longer shows up in its fragment, so check the list as well
     const inside = touched('a', mem.atoms) || touched('a', f.atoms) || touched('b', mem.bonds) || touched('c', f.captions) || touched('r', f.arrows) || touched('s', f.shapes);
     const old = before.get('s' + s.id) as Shape | null | undefined;
+    if (!f.fit) {
+      // turned with its contents, it goes round them again if they now reach out of it
+      const now = old && inside && old.frame ? selectionBox(doc, mem, m) : null, o = shapeBox(s);
+      if (now && (now.x1 < o.x1 || now.y1 < o.y1 || now.x2 > o.x2 || now.y2 > o.y2)) refitTo(doc, s, frameBox(doc, f, m)!);
+      continue;
+    }
     // a new gap, or fitting switched on, refits it too
-    const settings = !!old && (old.frame?.padX !== f.padX || old.frame?.padY !== f.padY || !old.frame?.fit);
+    // (as does Fit Now on an emptied frame, which gives it other contents)
+    const lists = (x: Frame | undefined) => JSON.stringify([x?.atoms, x?.captions, x?.arrows, x?.shapes]);
+    const settings = !!old && (old.frame?.padX !== f.padX || old.frame?.padY !== f.padY || !old.frame?.fit || (!isDataFrame(s) && lists(old.frame) !== lists(f)));
     if (!inside && !settings) {
       if (old && !same(shapeBox(old), shapeBox(s))) doc.updateShape(s.id, { frame: { ...f, fit: false } });
       continue;

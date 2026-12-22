@@ -8,7 +8,8 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Doc, type Arrow, type Shape } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
+import { arrowKind, plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
+import { arrowBox } from '../src/objects';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { circleRings } from '../src/chem/aromatic';
@@ -92,6 +93,12 @@ describe('more than 5000 atoms selected', () => {
     ed.addFrame();
     const f = [...doc.shapes.values()][0];
     expect(f.x2 - f.frame!.padX).toBeGreaterThan(201);
+    // (and the next change made to them all, selected again, doesn't cut it back)
+    for (const id of doc.atoms.keys()) ed.sel.atoms.add(id);
+    ed.sel.shapes.clear();
+    ed.nudge(1, 0);
+    const g = [...doc.shapes.values()][0];
+    expect(g.x2).toBeCloseTo(f.x2 + 1);
   });
 });
 
@@ -102,6 +109,8 @@ describe('what names things that were deleted', () => {
     const small = doc.addArrow({ ...ARROW, tail: { x: 20, y: -30 }, head: { x: 40, y: 0 }, sweep: 0.6, reagentFor: main }).id;
     doc.edit('Delete', () => doc.removeArrow(main));
     expect(doc.arrows.get(small)!.reagentFor).toBeUndefined();
+    // (still a plain arrow, not one that pushes electrons)
+    expect(arrowKind(doc.arrows.get(small)!)).toBe('plain');
     doc.undo();
     expect(doc.arrows.get(small)!.reagentFor).toBe(main);
   });
@@ -130,6 +139,29 @@ describe('what names things that were deleted', () => {
     expect(step.roles).toMatchObject({ reactants: ['a' + a], products: ['a' + c] });
   });
 
+  // (the product where the arrow's curve leads, drawn on the arrow's own circle, however far round it goes)
+  it.each([0.7, 1.6, 2.5, Math.PI, -0.7, -1.6, -2.5, -Math.PI])('a curved arrow of sweep %f too, with the product drawn where the deleted one was', (sweep) => {
+    const doc = new Drawing(), R = 90, gap = 0.25 * Math.sign(sweep);
+    const on = (t: number) => ({ x: R * Math.cos(t), y: R * Math.sin(t) });
+    const p = on(-gap), q = on(sweep + gap);
+    const a = doc.addAtom(p.x, p.y, 6).id, b = doc.addAtom(q.x, q.y, 6).id;
+    doc.addArrow({ ...ARROW, tail: on(0), head: on(sweep), sweep, step: { reactants: ['a' + a], products: ['a' + b], above: [], below: [] } });
+    doc.edit('Delete', () => doc.removeAtom(b));
+    const c = doc.edit('Draw', () => doc.addAtom(q.x, q.y, 7).id);
+    expect(reactionSteps(doc, schemeItems(doc, plainMeasure(doc)))[0].roles).toMatchObject({ reactants: ['a' + a], products: ['a' + c] });
+  });
+
+  it('a curved arrow whose product was deleted does not take the next step\'s product instead', () => {
+    const doc = new Drawing();
+    const [a, b, c] = [0, 40, 80].map((x) => doc.addAtom(x, 0, 6).id);
+    const step = (from: number, to: number) => ({ reactants: ['a' + from], products: ['a' + to], above: [], below: [] });
+    const one = doc.addArrow({ ...ARROW, tail: { x: 10, y: 0 }, head: { x: 45, y: 0 }, sweep: 0.5, step: step(a, b) }).id;
+    doc.addArrow({ ...ARROW, tail: { x: 50, y: 0 }, head: { x: 70, y: 0 }, sweep: 0.5, step: step(b, c) });
+    doc.edit('Delete', () => doc.removeAtom(b));
+    const roles = () => reactionSteps(doc, schemeItems(doc, plainMeasure(doc))).find((s) => s.arrow.id === one)!.roles;
+    expect(roles().products).toEqual([]);
+  });
+
   describe('a frame emptied by deleting what it held', () => {
     const emptied = () => {
       const doc = new Drawing();
@@ -145,7 +177,29 @@ describe('what names things that were deleted', () => {
       expect(frameOf(once).frame!.atoms).toEqual([]);
       expect(frameOf(twice).frame!.atoms).toEqual([]);
     });
-    it('takes what lies in it with Fit Frame, and keeps it from then on', () => {
+    it('has Fit Now in the Style panel, which fills it, and which leaves an empty box marked empty', () => {
+      const { doc, id } = emptied();
+      const ed = editorOn(doc);
+      const press = () => {
+        const sec = document.createElement('section'), body = document.createElement('div');
+        sec.appendChild(body);
+        const panel = new StylePanel(sec, body, doc, () => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) }), () => {});
+        panel.frames = { add: () => {}, fit: (x) => ed.fitFrame(x) };
+        panel.refresh();
+        const b = [...body.querySelectorAll('button')].find((x) => x.textContent === 'Fit Now');
+        b?.click();
+        return !!b;
+      };
+      expect(press()).toBe(true);
+      expect(doc.shapes.get(id)!.frame).toMatchObject({ fit: true });
+      expect(doc.shapes.get(id)!.frame!.atoms).toHaveLength(1);
+      // (it follows what it holds again, so there is nothing to press)
+      expect(press()).toBe(false);
+      doc.edit('Clear', () => { for (const a of [...doc.atoms.keys()]) doc.removeAtom(a); });
+      expect(press()).toBe(true);
+      expect(doc.shapes.get(id)!.frame!.empty).toBe(true);
+    });
+    it('takes what lies in it with Fit Now, and keeps it from then on', () => {
       const { doc, id } = emptied();
       editorOn(doc).fitFrame(id);
       expect(doc.shapes.get(id)!.frame!.atoms).toHaveLength(1);
@@ -198,10 +252,33 @@ describe('wavy arrows', () => {
   const curves = (s: string) => (s.match(/[CQ]/g) ?? []).length;
   it.each<[string, Partial<Arrow>]>([
     ['straight', {}], ['equilibrium', { equilibrium: true }], ['retrosynthetic', { shaftSpacing: 3 }], ['elbow', { elbow: true, head: { x: 130, y: 90 } }],
-    ['arc', { sweep: 0.9 }], ['S-shaped', { bez: [{ x: 40, y: 0 }, { x: 100, y: 100 }] }],
+    ['arc', { sweep: 0.9 }], ['S-shaped', { bez: [{ x: 0.33, y: -0.4 }, { x: 0.67, y: 0.4 }] }],
   ])('a %s one has a wavy shaft', (_, extra) => {
     expect(curves(svg('wavy', extra))).toBeGreaterThan(curves(svg('solid', extra)) + 20);
     expect(svg('wavy', extra)).not.toContain('NaN');
+  });
+  it('an elbow one is a single line, joined at its corners', () => {
+    const elbow = { elbow: true, head: { x: 130, y: 90 } };
+    const starts = (s: string) => (s.match(/M/g) ?? []).length;
+    expect(starts(svg('wavy', elbow))).toBe(starts(svg('solid', elbow)));
+  });
+  it.each<[string, Partial<Arrow>]>([['with a small head', {}], ['retrosynthetic', { shaftSpacing: 5 }]])('a thick one %s has its waves inside its box', (_, extra) => {
+    const r: Arrow = { id: 1, ...ARROW, tail: { x: 0, y: 0 }, head: { x: 120, y: 0 }, line: 'wavy', lineWidth: 2, ...extra };
+    const scene = document.createElement('canvas');
+    const ys: number[] = [];
+    let at = 0;
+    const ctx = new Proxy<Record<string, unknown>>({}, {
+      get: (t, k: string) => (k in t ? t[k] : (...a: number[]) => {
+        // (a quadratic curve's middle: a quarter of each end and half of its control point)
+        if (k === 'quadraticCurveTo') { ys.push(at / 4 + a[1] / 2 + a[3] / 4); at = a[3]; } else if (k === 'moveTo' || k === 'lineTo') at = a[1];
+      }),
+      set: (t, k: string, v) => { t[k] = v; return true; },
+    });
+    new Renderer(scene, document.createElement('canvas')).drawArrow(ctx as never, r, 2);
+    expect(ys.length).toBeGreaterThan(10);
+    // (with half the line's width)
+    expect(arrowBox(r).y2).toBeGreaterThanOrEqual(Math.max(...ys) + 1);
+    expect(arrowBox(r).y1).toBeLessThanOrEqual(Math.min(...ys) - 1);
   });
 });
 
@@ -332,4 +409,18 @@ it('a diagram from a file that says it doesn\'t follow its contents still takes 
   expect(left()).toBeCloseTo(x + 10);
   // (put back in the middle of its box as drawn, so not by just 10)
   expect(d.atoms.get(atom)!.x).toBeGreaterThan(ax + 5);
+});
+
+it('turning a diagram that doesn\'t follow its contents keeps its frame round them', () => {
+  const d = new Drawing();
+  let id = 0;
+  d.edit('Diagram', () => { id = putDiagram(d, POINTS, newDiagram('blocks', 'Step A\nStep B\nStep C'), { x: 20, y: 20 }); });
+  d.edit('As the file has it', () => d.updateShape(id, { frame: { ...d.shapes.get(id)!.frame!, fit: false } }));
+  const ed = editorOn(d);
+  ed.sel.shapes.add(id);
+  ed.rotateBy(90);
+  const f = d.shapes.get(id)!, held = f.frame!.shapes.map((x) => d.shapes.get(x)!);
+  expect(f.frame!.fit).toBe(false);
+  expect(f.y1).toBeLessThanOrEqual(Math.min(...held.flatMap((x) => [x.y1, x.y2])));
+  expect(f.y2).toBeGreaterThanOrEqual(Math.max(...held.flatMap((x) => [x.y1, x.y2])));
 });
