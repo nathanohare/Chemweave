@@ -2,6 +2,8 @@
 // explanations never get a line of their own. Rest the pointer on it (or focus it with Tab) to
 // read the tip; click or tap it to pin the tip open, which is how it reads on a touch screen.
 
+import { keyForWindowOver } from './window-drop';
+
 /** The tip on screen: `pinned` when clicked (stays until a click elsewhere or Escape). */
 let open: { icon: HTMLElement; pop: HTMLElement; pinned: boolean } | null = null;
 let anchorObserver: MutationObserver | undefined;
@@ -72,7 +74,7 @@ function outside(e: Event): void {
 }
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && open) {
+  if (e.key === 'Escape' && open && !keyForWindowOver(e, open.pop)) {
     // (a tip whose "i" has gone lets the key through to whatever is on screen now)
     if (!anchorShown(open.icon)) { closeTip(); return; }
     e.stopPropagation();

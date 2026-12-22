@@ -6,7 +6,7 @@ import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { Doc, isOxideBond, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { haptoKekule } from './hapto-kekule';
+import { haptoKekule, lineLigands } from './hapto-kekule';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
@@ -929,11 +929,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     charged.set(c.id, -1);
     for (const b of metalBonds(c.id)) dative.add(b.id);
   }
+  // the ligands drawn with a line from a metal to each of their atoms (Split Hapto Bond)
+  const onLines = lineLigands(doc, ids, inSet);
+  const onLine = new Set(onLines.flatMap((l) => l.atoms));
   // an N-heterocyclic carbene (a carbon with two N, bonded to the metal) gives it its lone pair
   const carbene = new Set<number>();
   if (!files) for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    if (a.z !== 6 || a.label || a.charge || a.radical || isMetalAtom(a) || charged.has(id)) continue;
+    if (a.z !== 6 || a.label || a.charge || a.radical || isMetalAtom(a) || charged.has(id) || onLine.has(id)) continue;
     const mb = metalBonds(id);
     if (mb.length !== 1) continue;
     const rest = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== mb[0]);
@@ -946,7 +949,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // engine: one of its carbons −1, the metal +1 (Cp⁻ Fe²⁺ Cp⁻ for ferrocene), so it reads as the
   // aromatic ring or allyl it is and the formula comes out right.
   const centres = new Set(ids.flatMap((id) => [...(doc.centresOf.get(id) ?? [])]));
-  const { kekule, anions, bareEnds } = haptoKekule(doc, centres, inSet, charged, false, !!opts.onHaptic);
+  // (and one drawn with a line from the metal to each of its atoms: the lines are the same bond)
+  const { kekule, anions, bareEnds, spokes } = haptoKekule(doc, centres, inSet, charged, false, !!opts.onHaptic, onLines);
+  for (const bid of spokes) dative.add(bid);
   const hapticValence = new Map<number, number>();
   for (const [anion, { valence, metal }] of anions) {
     // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
@@ -956,7 +961,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // end, none on a pyrrolyl's N), not one more. (A neutral ring of aromatic bonds instead is one
     // RDKit, for one, can't read.) A file without them (`multicentres` false: Marvin, CML, KET)
     // keeps the engine's ionic form, Cp⁻ and Fe²⁺, which is whole without the bonds.
-    if (files && opts.multicentres !== false) hapticValence.set(anion, valence);
+    // (as does one whose lines to the metal are ionic or partial, which no file has)
+    const line = onLines.find((l) => l.metal === metal && l.lines.has(anion))?.lines.get(anion);
+    const unwritten = !!line && outsideValence(line) && line.display !== 'dative' && line.display !== 'hydrogen';
+    if (files && opts.multicentres !== false && !unwritten) hapticValence.set(anion, valence);
     else {
       charged.set(anion, -1);
       charged.set(metal, (charged.get(metal) ?? 0) + 1);
@@ -1033,8 +1041,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (!a.label || a.group || isMetalAtom(a)) continue;
-    const own = metalEnds(doc, id), mb = metalBonds(id);
-    if (!mb.length && !own.size) continue;
+    const own = metalEnds(doc, id), mb = metalBonds(id).filter((b) => !spokes.has(b.id));
+    if (!mb.length && ![...own.keys()].some((bid) => !spokes.has(bid))) continue;
     if (own.size) {
       for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
       continue;
@@ -1058,7 +1066,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of new Set([...wedgedFirst, ...ids])) {
     const a = doc.atoms.get(id)!;
     if (isMetalAtom(a) || charged.has(id)) continue;
-    const mb = metalBonds(id);
+    const mb = metalBonds(id).filter((b) => !spokes.has(b.id));
     if (!mb.length) continue;
     // (in a file too, a label's donor bond is a coordination bond, type 9: as an ordinary bond, a
     // reader gives PPh3's P or NH3's N one hydrogen more or less, and CO's carbon can't be read;
@@ -1097,7 +1105,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (files) continue;
     // as many as the atom's hydrogens were worked out with stay ordinary (see Doc.valenceSum)
     let own = 0;
-    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b)) own += kekule.get(bid) ?? b.order; }
+    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b) && !spokes.has(bid)) own += kekule.get(bid) ?? b.order; }
     let keep = doc.valenceSum(id) - own - radicalElectrons(a);
     // (a bridging atom's bond to boron, aluminum and the like is the one it gives, written below as
     // an ate complex, whichever order the bonds were drawn in: the Tebbe reagent's Cl keeps its
@@ -1125,6 +1133,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // written as an ordinary bond with the charges of an ate complex, Cl⁺–Al⁻
   for (const bid of [...dative]) {
     const b = doc.bonds.get(bid)!;
+    if (spokes.has(bid)) continue; // (an η-bonded ligand's, left out for the engine)
     const donor = isMetalAtom(doc.atoms.get(b.a1)) ? b.a2 : b.a1;
     const acceptor = donor === b.a1 ? b.a2 : b.a1;
     const d = doc.atoms.get(donor)!;
@@ -1474,14 +1483,20 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // A dative bond joins two molecules that are each whole (the formula is the same), so the
       // engine gets none; a file keeps it as a coordination bond from the donor (a1), and a
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
-      if (outside(b) && (files || !bridging.has(b.id))) {
-      if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
+      // (a line to an atom of an η-bonded ligand: a coordination bond from that atom in a file or for a 3-D model,
+      // whichever way an arrow was drawn, and left out for the engine otherwise, as a hapto bond is, so ferrocene
+      // is the same molecule drawn either way)
+      const spoke = spokes.has(b.id), spokeLeft = spoke && !files && !opts.coordination;
+      if (spokeLeft && !outsideValence(b)) continue;
+      if (outside(b) && !(spoke && b.display === 'dative') && (files || !bridging.has(b.id))) {
+        if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
         else if (b.display === 'ionic') ionicLeft++;
         else if (b.display !== 'dative' && b.display !== 'hydrogen') partialLeft++;
         continue;
       }
+      if (spokeLeft) continue;
       bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]);
       if (dative.has(b.id)) {
         // from the atom giving the bond to the metal (V2000 bond type 9, a coordination bond)

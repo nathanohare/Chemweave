@@ -16,5 +16,23 @@ export const INVISIBLE_START = /^[\p{Cc}\p{Cf}\p{DI}\u2800]+/u;
  */
 export const BLANK_START = /^[\s\p{Cc}\p{Cf}\p{DI}\u2800]+/u;
 
-/** One character (one UTF-16 unit) of BLANK_START's set: for trimming a text's end in a loop, which a regular expression would do by trying again from every character of a long run inside. */
+/** One character of BLANK_START's set: for trimming a text's end in a loop, which a regular expression would do by trying again from every character of a long run inside. */
 export const BLANK_CHAR = /^[\s\p{Cc}\p{Cf}\p{DI}\u2800]$/u;
+
+/**
+ * Where `t` ends once BLANK_START's set is trimmed from its end: the same characters as at its
+ * start, a character beyond U+FFFF (a tag character, U+E0020 to U+E007F) too, which is two UTF-16
+ * units and is tested whole.
+ */
+export function blankEnd(t: string): number {
+  let e = t.length;
+  // bounded: e falls by 1 or 2 each time round, from the text's length to 0
+  while (e > 0) {
+    // (a low surrogate after a high one: the two are one character)
+    const pair = e > 1 && /[\udc00-\udfff]/.test(t[e - 1]) && /[\ud800-\udbff]/.test(t[e - 2]);
+    const n = pair ? 2 : 1;
+    if (!BLANK_CHAR.test(t.slice(e - n, e))) break;
+    e -= n;
+  }
+  return e;
+}

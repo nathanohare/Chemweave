@@ -309,10 +309,11 @@ export class SlideComments {
         this.hooks.focus();
       },
       reply: async (text, runs) => {
-        if (!reviewAuthor() && !(await this.hooks.askName())) return;
+        if (!reviewAuthor() && !(await this.hooks.askName())) return false;
         this.active = id;
         this.patch(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment', at);
         this.update();
+        return true;
       },
       removeReply: (i) => { this.patch(id, (c) => { const replies = (c.replies ?? []).filter((_, k) => k !== i); const { replies: _, ...rest } = c; return replies.length ? { ...rest, replies } : rest; }, 'Delete Reply', at); this.update(); },
       resolve: (done) => { this.patch(id, (c) => { const { done: _, ...rest } = c; return done ? { ...rest, done: true } : rest; }, done ? 'Resolve Comment' : 'Reopen Comment', at); this.update(); },
