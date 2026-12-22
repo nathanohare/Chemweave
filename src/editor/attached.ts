@@ -30,7 +30,7 @@ export function defaultGap(doc: Doc): number {
 }
 
 /** The structure a caption is tied to, as it is now (empty when it is gone). */
-export function attachedAtoms(doc: Doc, a: Pick<Attachment, 'atoms' | 'role'>): Set<number> {
+export function attachedAtoms(doc: Doc, a: Attachment): Set<number> {
   // (the largest piece the listed atoms are in now, as the Eraser and Delete choose it: a structure cut in two, or
   // with an atom erased from its middle, keeps its label on the larger piece; the one with the lowest atom id on a tie, as the reaction step names it)
   // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may
