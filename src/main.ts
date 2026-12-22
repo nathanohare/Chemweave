@@ -443,7 +443,7 @@ import { UiInspector, devToolFor, isTypingTarget, setAppKeys, type DrawingObject
 import { drawingObject, type DrawingKind } from './ui/drawing-object';
 import { AnnotateWindow } from './ui/annotate-window';
 import { StyleCheck } from './ui/style-check';
-import type { FindInFilesWindow, FindInFilesHost, ListedFile } from './ui/find-in-files';
+import type { FindInFilesWindow, FindInFilesHost, Listing } from './ui/find-in-files';
 import { later, madeLater } from './lazy';
 
 // dialogs for slides, design and charts load the first time they open
@@ -9251,7 +9251,7 @@ const folderReaders: FileReaders = {
 const findHost = {
   flash,
   pickFolder: (start) => pickFolder(start),
-  listFolder: (path, extensions, sub) => invoke<{ files: ListedFile[]; complete: boolean }>('list_folder', { path, extensions, sub }),
+  listFolder: (path, extensions, sub) => invoke<Listing>('list_folder', { path, extensions, sub }),
   selected: async () => {
     const got = await selectedForLibrary();
     if (typeof got === 'string') return got;
@@ -12459,21 +12459,21 @@ async function openSiProject(create: boolean, at?: string): Promise<SiProjectT |
     if (create) {
       const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Create', note: `The project is one file (.chemsi) you can share or move like any other. ${canSaveBack() ? 'Save (Ctrl+S) chooses where to keep it.' : 'Save (Ctrl+S) downloads it.'}` });
       if (!got?.title.trim()) return null;
-      const { safeFilename } = await import('./si/ids');
-      return openSiWeb(null, `${safeFilename(got.title.trim())}.chemsi`, { kind: 'none' }, got.title.trim());
+      const { fitStem, safeFilename } = await import('./si/ids');
+      return openSiWeb(null, `${fitStem(safeFilename(got.title.trim()), '.chemsi')}.chemsi`, { kind: 'none' }, got.title.trim());
     }
     // (nothing awaited before the file picker: a browser shows it only straight after the click)
     const got = await openBytesDialog('SI projects', [CHEMSI], ['zip']).catch(async (e) => { await showError(String(e)); return null; });
     return got ? openSiWeb(got.bytes, got.name, got.ref, undefined, false, undefined, got.stamp) : null;
   }
   finishTab();
-  const [{ safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
+  const [{ fitStem, safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
   const files = await siFiles();
   if (create) {
     const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Choose Where to Save…', note: 'The project is one file (.chemsi) you can share or move like any other. Next, choose where to save it.' });
     if (!got?.title.trim()) return null;
     const title = got.title.trim();
-    const target = await saveFileDialog(`${safeFilename(title)}.${packed.SI_FILE_EXT}`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+    const target = await saveFileDialog(`${fitStem(safeFilename(title), `.${packed.SI_FILE_EXT}`)}.${packed.SI_FILE_EXT}`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target || target.ref.kind !== 'path') return null;
     const file = await siTarget(target.ref.path);
     if (!file) return null;
@@ -12984,7 +12984,7 @@ let siIds: typeof import('./si/ids') | null = null;
  */
 function siWebSaveName(tab: Tab, st: SiWebState): string {
   if (tab.si?.fileName || tab.name === st.name || !siIds) return st.name;
-  const stem = siIds.safeFilename(tab.name.trim());
+  const stem = siIds.fitStem(siIds.safeFilename(tab.name.trim()), `.${CHEMSI.extension}`);
   return stem ? `${stem}.${CHEMSI.extension}` : st.name;
 }
 

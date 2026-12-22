@@ -100,12 +100,17 @@ export class SiAttachmentPage {
 
   /** Done when every save of this page so far has been written. */
   settled(): Promise<void> { return this.saving; }
+  /** Whether a file of this name can be printed as the section (said when not). */
+  private usable(name: string): boolean {
+    if (ATTACHMENT_EXTS.includes((/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase())) return true;
+    this.host.flash(`${name} is not a PDF or a picture, so it can't be printed as a section.`, 6000);
+    return false;
+  }
 
   /** Use a file: copied into the section's folder; the one it replaces goes to the Trash. */
   use(name: string, bytes: Uint8Array): Promise<void> { return this.queued('Choose File', () => this.useNow(name, bytes)); }
   private async useNow(name: string, bytes: Uint8Array): Promise<void> {
-    const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
-    if (!ATTACHMENT_EXTS.includes(ext)) { this.host.flash(`${name} is not a PDF or a picture, so it can't be printed as a section.`, 6000); return; }
+    if (!this.usable(name)) return;
     try {
       forgetDrawn(`${this.s.folder}/`);
       const kept = await this.host.project.attachSectionFile(this.s, name, bytes);
@@ -275,6 +280,8 @@ export class SiAttachmentPage {
       e.preventDefault();
       markFilesTaken(e);
       if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+      // (one of another kind is refused before it is read into memory)
+      if (!this.usable(f.name)) return;
       // (a file that can't be read, deleted meanwhile or a folder dropped on Linux, says so)
       void f.arrayBuffer().then((b) => this.use(f.name, new Uint8Array(b)), (err) => this.host.flash(dropFailureMessage([{ name: f.name, why: dropFailureReason(err) }])!, 8000));
     });

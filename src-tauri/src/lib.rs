@@ -320,11 +320,25 @@ fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result
 
 /// The temporary file a save writes first: next to the target, under a hidden name of this app's
 /// own (".~saving.<name>.<process>-<n>.saving"), so it never looks like a file of the person's.
+/// A long name is cut in it (temp_stem).
 fn temp_beside(target: &std::path::Path, n: u32) -> PathBuf {
     let mut name = std::ffi::OsString::from(".~saving.");
-    name.push(target.file_name().unwrap_or_default());
+    let own = target.file_name().unwrap_or_default();
+    let shown = own.to_string_lossy();
+    let stem = temp_stem(&shown);
+    name.push(if stem.len() < shown.len() { std::ffi::OsStr::new(stem) } else { own });
     name.push(format!(".{}-{n}.saving", std::process::id()));
     target.with_file_name(name)
+}
+
+/// The part of a file's name its temporary file's name holds: at most 200 bytes, as that name is
+/// longer than the file's own and a disk holds 255 (a file with a name near that couldn't be saved).
+pub(crate) fn temp_stem(name: &str) -> &str {
+    let mut end = name.len().min(200);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 /// The person's settings file (key map and preferences): settings.json in the app's
@@ -749,6 +763,19 @@ mod tests {
         assert_eq!(text.len(), 100_000);
         assert!(text.chars().all(|c| c == text.chars().next().unwrap()));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_a_file_with_a_name_as_long_as_the_disk_holds() {
+        let dir = std::env::temp_dir().join(format!("ci-save-long-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [format!("{}.txt", "a".repeat(251)), format!("{}.txt", "β".repeat(125))] {
+            let path = dir.join(&name).to_string_lossy().into_owned();
+            super::write_bytes(&path, b"x").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"x");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

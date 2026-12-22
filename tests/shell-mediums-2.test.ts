@@ -17,6 +17,7 @@ import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
 import { htmlToRich } from '../src/text/html';
 import ts from 'typescript';
+import * as ids from '../src/si/ids';
 import { plainText } from '../src/richtext';
 import { planOf } from '../src/morph/clip';
 import { schemeCopy } from '../src/morph/scheme-clip';
@@ -219,7 +220,7 @@ describe('a document\'s own clipboard type from another window or program', () =
 
 describe('Save of a web SI project with no file yet', () => {
   const fn = (tab: unknown, st: unknown) => saveName()(tab, st);
-  const saveName = () => new Function('siIds', 'CHEMSI', `${ts.transpileModule(body('function siWebSaveName('), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return siWebSaveName;`)({ safeFilename: (n: string) => n.replace(/[/\\:]/g, '_') }, { extension: 'chemsi' }) as (tab: unknown, st: unknown) => string;
+  const saveName = () => new Function('siIds', 'CHEMSI', `${ts.transpileModule(body('function siWebSaveName('), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return siWebSaveName;`)(ids, { extension: 'chemsi' }) as (tab: unknown, st: unknown) => string;
   it('suggests the title typed for a project that has no file yet', () => {
     expect(fn({ name: 'Final SI', si: { fileName: null } }, { name: 'Draft.chemsi' })).toBe('Final SI.chemsi');
   });

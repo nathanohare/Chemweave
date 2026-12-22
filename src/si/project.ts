@@ -23,7 +23,7 @@
 import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
-import { newId, safeFilename, slugify } from './ids';
+import { newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
 import { squareUp, tableFile } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
@@ -1350,15 +1350,15 @@ export class SiProject {
     this.checkWritable();
     const s = { folder };
     const clean = safeFilename(name);
-    const dot = clean.lastIndexOf('.');
-    const stem = dot > 0 ? clean.slice(0, dot) : clean, ext = dot > 0 ? clean.slice(dot) : '';
+    const beside = Object.keys(others).map((e) => `.${e}`);
     // (every file there, whatever its extension: a .wmf or .webp of the same name is never written over)
     const taken = new Set((await this.folder.entries(join(s.folder, 'images'))).filter((e) => !e.folder).map((e) => {
       const d = e.name.lastIndexOf('.');
       return (d > 0 ? e.name.slice(0, d) : e.name).toLowerCase();
     }));
+    const { stem, ext } = newFilename(clean, 1, beside);
     let pick = stem;
-    for (let n = 2; taken.has(pick.toLowerCase()); n++) pick = `${stem} (${n})`;
+    for (let n = 2; taken.has(pick.toLowerCase()); n++) pick = newFilename(clean, n, beside).stem;
     await this.folder.writeBytes(join(s.folder, 'images', pick + ext), bytes);
     for (const [e, b] of Object.entries(others)) await this.folder.writeBytes(join(s.folder, 'images', `${pick}.${e}`), b);
     return `images/${pick}${ext}`;
@@ -1709,11 +1709,10 @@ export class SiProject {
       throw e;
     }
     const clean = safeFilename(name) || 'structure.cif';
-    const dot = clean.lastIndexOf('.');
-    const stem = dot > 0 ? clean.slice(0, dot) : clean, ext = dot > 0 ? clean.slice(dot) : '';
-    let pick = clean;
+    const named = (n: number): string => { const { stem, ext } = newFilename(clean, n); return stem + ext; };
+    let pick = named(1);
     try {
-      for (let n = 2; await this.folder.exists(join(s.folder, pick)); n++) pick = `${stem} (${n})${ext}`;
+      for (let n = 2; await this.folder.exists(join(s.folder, pick)); n++) pick = named(n);
       await this.folder.move(passing, join(s.folder, pick));
     } catch (e) {
       // (the old file comes back from the Trash, so the section still has the file it names)
@@ -1905,8 +1904,13 @@ export class SiProject {
   /** A compound's Manual ID ('' for the ID from the section's table). */
   async setIdOverride(c: SiCompound, id: string): Promise<void> {
     this.checkWritable();
+    const had = Object.hasOwn(c.data, 'id_override'), before = c.data.id_override;
     c.data.id_override = id.trim();
-    await this.saveCompound(c);
+    // (not saved, so not changed: a later save of something else would otherwise write it)
+    try { await this.saveCompound(c); } catch (e) {
+      if (had) c.data.id_override = before; else delete c.data.id_override;
+      throw e;
+    }
   }
 
   /**
@@ -2216,10 +2220,9 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const clean = safeFilename(name);
-    const dot = clean.lastIndexOf('.');
-    const stem = dot > 0 ? clean.slice(0, dot) : clean, ext = dot > 0 ? clean.slice(dot) : '';
-    let pick = clean;
-    for (let n = 2; await this.folder.exists(join(c.folder, subdir, pick)); n++) pick = `${stem} (${n})${ext}`;
+    const named = (n: number): string => { const { stem, ext } = newFilename(clean, n); return stem + ext; };
+    let pick = named(1);
+    for (let n = 2; await this.folder.exists(join(c.folder, subdir, pick)); n++) pick = named(n);
     await this.folder.writeBytes(join(c.folder, subdir, pick), bytes);
     return pick;
   }

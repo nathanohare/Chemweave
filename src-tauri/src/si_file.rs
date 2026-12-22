@@ -175,23 +175,38 @@ fn windows_safe_name(n: &str) -> String {
 /// A name cut to fit Windows' 255 characters (UTF-16 units) for a folder or file name, keeping its
 /// extension: a name made longer by renaming ("_" in front) still fits.
 fn fit_name(s: String) -> String {
+    fit_to(s, char::len_utf16)
+}
+
+/// A name as this system's disks can hold it, so a long name in another alphabet, or one from a zip
+/// made elsewhere, doesn't stop the whole file from opening: cut to 255 UTF-16 units on Windows
+/// (fit_name) and to 255 bytes elsewhere. 255 bytes is Linux's limit (NAME_MAX). Apple gives no one
+/// limit for macOS, as it differs by the disk's format (https://developer.apple.com/forums/thread/726970),
+/// so the shorter count is used there too: a name of 255 UTF-8 bytes is never over 255 UTF-16 units.
+fn fit_disk(s: String) -> String {
+    if cfg!(windows) { fit_name(s) } else { fit_to(s, char::len_utf8) }
+}
+
+/// A name cut to 255 of what `size` counts, keeping its extension.
+fn fit_to(s: String, size: fn(char) -> usize) -> String {
     const MOST: usize = 255;
-    if s.encode_utf16().count() <= MOST {
+    let count = |t: &str| t.chars().map(size).sum::<usize>();
+    if count(&s) <= MOST {
         return s;
     }
     let (stem, ext) = match s.rfind('.') {
         // (16 UTF-16 units at most, as unpack-memory.ts counts them)
-        Some(i) if i > 0 && s[i..].encode_utf16().count() <= 16 => (&s[..i], &s[i..]),
+        Some(i) if i > 0 && count(&s[i..]) <= 16 => (&s[..i], &s[i..]),
         _ => (s.as_str(), ""),
     };
-    let room = MOST.saturating_sub(ext.encode_utf16().count());
+    let room = MOST.saturating_sub(count(ext));
     let mut out = String::new();
     let mut used = 0;
     for c in stem.chars() {
-        if used + c.len_utf16() > room {
+        if used + size(c) > room {
             break;
         }
-        used += c.len_utf16();
+        used += size(c);
         out.push(c);
     }
     out.push_str(ext);
@@ -202,6 +217,17 @@ fn fit_name(s: String) -> String {
         out.push('_');
     }
     out
+}
+
+/// `base` told apart from a name already there, the `n`th try: `n` "_" in front, cut to fit again; or,
+/// once one more "_" no longer changes the cut name (all "_" by then), the count in front ("_1___…").
+/// (as ids.ts bumpedName)
+fn bumped_name(base: &str, n: usize, fit: fn(String) -> String) -> String {
+    if n == 0 {
+        return base.to_string();
+    }
+    let more = fit(format!("{}{base}", "_".repeat(n)));
+    if more == fit(format!("{}{base}", "_".repeat(n - 1))) { fit(format!("_{n}{base}")) } else { more }
 }
 
 /// One folder or file name as it is unpacked on Windows: made safe (windows_safe_name) and cut to
@@ -346,6 +372,9 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     // (how many "_" a renamed name last needed: the next of the same name starts there, so many
     // spellings of one name, "x/aux.txt", "x//aux.txt" ..., don't each try every count again)
     let mut bumps: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let fit: fn(String) -> String = if rename_devices { fit_name } else { fit_disk };
+    // (a name as it is unpacked: made safe on Windows; elsewhere only cut when the disk can't hold it)
+    let seg = |n: &str| if rename_devices { seg_name(n) } else { fit_disk(n.to_string()) };
     let mut active: Vec<usize> = (0..planned.len()).collect();
     let mut depth = 0usize;
     while !active.is_empty() {
@@ -353,7 +382,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let p = &planned[idx];
             let raw = &p.parts[depth];
             let is_seg_dir = p.is_dir || depth + 1 < p.parts.len();
-            let unchanged = !rename_devices || seg_name(raw) == *raw;
+            let unchanged = seg(raw) == *raw;
             if unchanged {
                 let child_key = join_key(&p.mapped_key, raw);
                 reserved.insert(child_key.clone());
@@ -369,42 +398,38 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             }
             let raw = planned[idx].parts[depth].clone();
             let parent_key = planned[idx].mapped_key.clone();
-            let chosen = if !rename_devices {
-                raw
+            let n = seg(&raw);
+            let chosen = if n == raw {
+                n
             } else {
-                let n = seg_name(&raw);
-                if n == raw {
-                    n
+                // (by the name's key, as unchanged folders merge: on Windows "NUL/" and "nul/" are one folder)
+                let map_key = (parent_key.clone(), key_of(&raw));
+                if let Some(existing) = dir_map.get(&map_key) {
+                    existing.clone()
                 } else {
-                    // (by the name's key, as unchanged folders merge: on Windows "NUL/" and "nul/" are one folder)
-                    let map_key = (parent_key.clone(), key_of(&raw));
-                    if let Some(existing) = dir_map.get(&map_key) {
-                        existing.clone()
+                    let base = n;
+                    let start_key = join_key(&parent_key, &base);
+                    let mut bump = bumps.get(&start_key).copied().unwrap_or(0);
+                    let mut found_dir: Option<(String, String)> = None;
+                    while bump <= 1000 {
+                        let cand = bumped_name(&base, bump, fit);
+                        let cand_key = join_key(&parent_key, &cand);
+                        let cand_path: PathBuf = planned[idx].mapped_dirs.iter().chain(std::iter::once(&cand)).collect();
+                        if !(into.join(&cand_path).exists() || reserved.contains(&cand_key)) {
+                            found_dir = Some((cand, cand_key));
+                            break;
+                        }
+                        bump += 1;
+                    }
+                    if let Some((cand, cand_key)) = found_dir {
+                        bumps.insert(start_key, bump);
+                        reserved.insert(cand_key.clone());
+                        mapped_dirs.insert(cand_key);
+                        dir_map.insert(map_key, cand.clone());
+                        cand
                     } else {
-                        let base = n;
-                        let start_key = join_key(&parent_key, &base);
-                        let mut bump = bumps.get(&start_key).copied().unwrap_or(0);
-                        let mut found_dir: Option<(String, String)> = None;
-                        while bump <= 1000 {
-                            let cand = if bump > 0 { fit_name(format!("{}{base}", "_".repeat(bump))) } else { base.clone() };
-                            let cand_key = join_key(&parent_key, &cand);
-                            let cand_path: PathBuf = planned[idx].mapped_dirs.iter().chain(std::iter::once(&cand)).collect();
-                            if !(into.join(&cand_path).exists() || reserved.contains(&cand_key)) {
-                                found_dir = Some((cand, cand_key));
-                                break;
-                            }
-                            bump += 1;
-                        }
-                        if let Some((cand, cand_key)) = found_dir {
-                            bumps.insert(start_key, bump);
-                            reserved.insert(cand_key.clone());
-                            mapped_dirs.insert(cand_key);
-                            dir_map.insert(map_key, cand.clone());
-                            cand
-                        } else {
-                            // (refused rather than left out, so a later save never loses the folder)
-                            return Err(format!("{} could not be opened: no name Windows can make was left for its folder \"{raw}\".", file.display()));
-                        }
+                        // (refused rather than left out, so a later save never loses the folder)
+                        return Err(format!("{} could not be opened: no name was left for its folder \"{raw}\".", file.display()));
                     }
                 }
             };
@@ -439,13 +464,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             rel
         } else {
             let orig_last = p.parts.last().unwrap();
-            let (safe_last, file_changed) = if rename_devices {
-                let n = seg_name(orig_last);
-                let changed = n != *orig_last;
-                (n, changed)
-            } else {
-                (orig_last.clone(), false)
-            };
+            let safe_last = seg(orig_last);
+            let file_changed = safe_last != *orig_last;
             let mut rel: PathBuf = p.mapped_dirs.iter().collect();
             rel.push(&safe_last);
             let rel_key = join_key(&p.mapped_key, &safe_last);
@@ -456,16 +476,16 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                     n = 1;
                 }
                 loop {
-                    let cand_last = if n > 0 { fit_name(format!("{}{safe_last}", "_".repeat(n))) } else { safe_last.clone() };
+                    let cand_last = bumped_name(&safe_last, n, fit);
                     rel.set_file_name(&cand_last);
                     chosen_key = join_key(&p.mapped_key, &cand_last);
                     if !(into.join(&rel).exists() || reserved.contains(&chosen_key) || written.contains(&chosen_key) || mapped_dirs.contains(&chosen_key)) {
                         break;
                     }
                     n += 1;
-                    // (a zip made to use up every name, or a name cut to 255 that no longer changes with
-                    // more "_": refused rather than left out, so a later save never loses the file)
-                    if n > 1000 || fit_name(format!("{}{safe_last}", "_".repeat(n))) == cand_last {
+                    // (a zip made to use up every name: refused rather than left out, so a later save
+                    // never loses the file)
+                    if n > 1000 {
                         return Err(format!("{} could not be opened: no name was left for its file \"{}\".", file.display(), p.parts.join("/")));
                     }
                 }
@@ -899,10 +919,16 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     }
     let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let base = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project.chemsi".into());
+    // (the temporary file's name is longer than the file's own, and must fit too)
+    let cut = crate::temp_stem(&base);
     // (a temporary file left by a save that a crash cut short goes first; one another save is
     // writing now, so changed lately, is left to it)
-    remove_stale_temps(dir, &base, SystemTime::now());
-    let temp = dir.join(format!(".{base}.saving-{}", fresh_id()));
+    // (an earlier version kept a long name whole in its temporary file's)
+    remove_stale_temps(dir, cut, SystemTime::now());
+    if cut != base {
+        remove_stale_temps(dir, &base, SystemTime::now());
+    }
+    let temp = dir.join(format!(".{cut}.saving-{}", fresh_id()));
     let result = (|| -> Result<u64, String> {
         // (with the old file's permissions, so a private project file stays private)
         let out = crate::folders::create_replacing(&temp, file).map_err(|e| format!("Could not write in {}: {e}", dir.display()))?;
@@ -1538,14 +1564,14 @@ mod tests {
         }
         let err = unpack(&deep, &base.join("open-deep"), true).unwrap_err();
         assert!(err.contains("64 or more folders deep"), "{err}");
-        // (one name spelled 300 ways, a//x, a///x ...: past 251 "_" the name cut to 255 stops changing)
+        // (one name spelled 1100 ways, a//x, a///x ...: more than are tried)
         let many = base.join("many.chemsi");
         {
             let mut z = ZipWriter::new(std::fs::File::create(&many).unwrap());
             z.start_file("project.json", SimpleFileOptions::default()).unwrap();
             z.write_all(b"{}").unwrap();
             let long = format!("{}.txt", "x".repeat(250));
-            for k in 1..=300 {
+            for k in 1..=1100 {
                 let name = format!("a{}{long}", "/".repeat(k));
                 z.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
                 z.write_all(b"x").unwrap();
@@ -1651,6 +1677,126 @@ mod tests {
         // (an empty folder entry renamed is said too)
         assert!(root.join("_AUX").is_dir());
         assert!(renamed.contains(&"AUX/ → _AUX/".to_string()), "{renamed:?}");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn tells_apart_two_names_of_underscores_cut_to_one() {
+        let base = tmp("underscores");
+        let file = base.join("p.chemsi");
+        let long = |n: usize, ext: &str| format!("{}{ext}", "_".repeat(n));
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in ["project.json".to_string(), long(300, ".txt"), long(301, ".txt"), long(255, ""), format!("{}  ", long(254, "")), format!("{}/a.txt", long(300, "")), format!("{}/a.txt", long(301, ""))] {
+                z.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        for (to, windows) in [("win", true), ("unix", false)] {
+            let (root, _) = unpack(&file, &base.join(to), windows).unwrap();
+            let files = files_of(&root, &[], None).unwrap();
+            assert_eq!(files.len(), 7, "{to}");
+            let held: std::collections::HashSet<Vec<u8>> = files.iter().map(|(_, p)| std::fs::read(p).unwrap()).collect();
+            assert_eq!(held.len(), 7, "{to}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn cuts_a_name_too_long_for_this_systems_disk() {
+        let base = tmp("long-name");
+        let file = base.join("p.chemsi");
+        // (100 Greek letters fit; 200 are 400 bytes, over Linux's 255; and 300 Latin ones fit nowhere)
+        let (short, greek, latin) = (format!("{}.txt", "β".repeat(100)), format!("{}.txt", "β".repeat(200)), format!("{}/a.txt", "a".repeat(300)));
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in ["project.json", short.as_str(), greek.as_str(), latin.as_str()] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (root, renamed) = unpack(&file, &base.join("open"), false).unwrap();
+        assert_eq!(std::fs::read(root.join(&short)).unwrap(), short.as_bytes());
+        assert_eq!(std::fs::read(root.join("a".repeat(255)).join("a.txt")).unwrap(), latin.as_bytes());
+        assert!(renamed.contains(&format!("{latin} → {}/a.txt", "a".repeat(255))), "{renamed:?}");
+        if cfg!(not(windows)) {
+            let cut = format!("{}.txt", "β".repeat(125));
+            assert_eq!(std::fs::read(root.join(&cut)).unwrap(), greek.as_bytes());
+            assert!(renamed.contains(&format!("{greek} → {cut}")), "{renamed:?}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Names alike in all but what is cut off, or in letter case, each keep their own files, folder by folder.
+    #[test]
+    fn keeps_apart_folders_and_files_alike_once_cut() {
+        let base = tmp("alike-cut");
+        let (a, g, u) = ("a".repeat(260), "β".repeat(200), "_".repeat(254));
+        let dirs = [format!("{a}-run1"), format!("{a}-run2"), format!("{g}1"), format!("{g}2"), format!("{u}a"), format!("{u}A"), "_".repeat(255), "a".repeat(255), format!("{a}-run1/{g}1"), format!("{a}-run1/{g}2")];
+        for (tag, windows) in [("win", true), ("unix", false)] {
+            for flat in [false, true] {
+                let file = base.join(format!("{tag}-{flat}.chemsi"));
+                // (Windows counts UTF-16 units, so its names in Greek don't fit a Linux disk this runs on;
+                // and a name can't be a file and a folder at once, so the files alone leave out the nested ones)
+                let dirs: Vec<&String> = dirs.iter().filter(|d| !(windows && cfg!(not(windows)) && d.contains('β')) && !(flat && d.contains('/'))).collect();
+                let names: Vec<String> = dirs.iter().flat_map(|d| if flat { [format!("private/{d}.txt"), format!("private/{d}")] } else { [format!("private/{d}/data.txt"), format!("private/{d}/other.txt")] }).collect();
+                {
+                    let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+                    z.start_file("project.json", SimpleFileOptions::default()).unwrap();
+                    z.write_all(b"{}").unwrap();
+                    for n in &names {
+                        z.start_file(n.as_str(), SimpleFileOptions::default()).unwrap();
+                        z.write_all(n.as_bytes()).unwrap();
+                    }
+                    z.finish().unwrap();
+                }
+                let (root, renamed) = unpack(&file, &base.join(format!("{tag}-{flat}")), windows).unwrap();
+                let files = files_of(&root, &[], None).unwrap();
+                assert_eq!(files.len(), names.len() + 1, "{tag} {flat}");
+                // (which folder in the zip each folder on the disk holds the files of: one each)
+                let mut from: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+                for (rel, path) in &files {
+                    if rel == "project.json" {
+                        continue;
+                    }
+                    let was = std::fs::read_to_string(path).unwrap();
+                    assert!(rel == &was || renamed.contains(&format!("{was} → {rel}")), "{was} is not said to be {rel}");
+                    let (now, old) = (rel.rsplit_once('/').unwrap().0, was.rsplit_once('/').unwrap().0);
+                    assert_eq!(from.entry(now.to_string()).or_insert_with(|| old.to_string()), old, "two folders in one");
+                }
+                assert_eq!(from.len(), if flat { 1 } else { dirs.len() });
+            }
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_save_removes_an_earlier_versions_temporary_file_with_a_long_name() {
+        let base = tmp("long-stale");
+        let root = base.join("SI");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        let name = format!("{}.chemsi", "a".repeat(205));
+        let stale = base.join(format!(".{name}.saving-4-5-6"));
+        std::fs::write(&stale, "half").unwrap();
+        aged(&stale, 2 * 60 * 60);
+        pack(&root, &base.join(&name), &[]).unwrap();
+        assert!(!stale.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn saves_a_project_file_with_a_name_as_long_as_the_disk_holds() {
+        let base = tmp("long-save");
+        let root = base.join("SI");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        let file = base.join(format!("{}.chemsi", "a".repeat(248)));
+        pack(&root, &file, &[]).unwrap();
+        assert!(file.is_file());
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 2);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
