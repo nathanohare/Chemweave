@@ -34,13 +34,16 @@ export function edgeTargets(doc: Doc, everything: boolean): PaintedThing[] {
   return everything ? list.concat(paintedObjects(doc, true)) : list;
 }
 
-/** How far right anything on the drawing reaches, hidden things too (they can be shown again): what is drawn past it covers nothing. -Infinity on an empty drawing. */
-export function rightOfEverything(doc: Doc, m: Measure): number {
-  let right = -Infinity;
+/**
+ * How far right anything on the drawing as it is now reaches between two heights, hidden things too (they can be shown
+ * again): what is drawn there past it covers nothing, and a title across the page above pushes nothing aside. -Infinity
+ * where nothing is.
+ */
+export function rightOfEverything(doc: Doc, m: Measure): (rows?: { y1: number; y2: number }) => number {
+  const boxes: { x2: number; y1: number; y2: number }[] = paintedObjects(doc).map((o) => o.box);
   for (const a of doc.atoms.values()) {
-    right = Math.max(right, a.x);
-    if (a.label || a.z !== 6) for (const b of m.atomBoxes(a)) right = Math.max(right, b.x2);
+    boxes.push({ x2: a.x, y1: a.y, y2: a.y });
+    if (a.label || a.z !== 6) for (const b of m.atomBoxes(a)) boxes.push(b);
   }
-  for (const o of paintedObjects(doc)) right = Math.max(right, o.box.x2);
-  return right;
+  return (rows = { y1: -Infinity, y2: Infinity }) => boxes.reduce((right, b) => (b.y2 >= rows.y1 && b.y1 <= rows.y2 ? Math.max(right, b.x2) : right), -Infinity);
 }

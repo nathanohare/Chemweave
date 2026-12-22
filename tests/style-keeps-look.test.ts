@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { Doc, type Arrow, type Shape } from '../src/model';
 import { ACS_1996, type DocStyle } from '../src/style';
 import { applyStyle, parseOwnStyles, presetLike, presetNamed, sameLook } from '../src/drawing-styles';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { recordPicture } from '../src/render/picture';
 
 const SLIDES = presetNamed('Slides (ACS 1996 × 2)')!.style;
@@ -52,6 +54,41 @@ describe('drawing styles', () => {
     d.undo();
     expect(d.arrows.get(ids.arrow)!.lineWidth).toBeUndefined();
     for (const id of ids.shapes) expect(d.shapes.get(id)!.lineWidth).toBeUndefined();
+  });
+
+  it('keeps a bold arrow as it looks when the file is saved and opened again', () => {
+    const d = new Doc();
+    d.edit('make', () => { d.addArrow({ ...ARROW, line: 'bold' }); });
+    d.edit('style', () => applyStyle(d, SLIDES, 'new-only'));
+    const back = [...readCdxml(writeCdxml(d)).doc.arrows.values()];
+    expect(back.find((r) => r.line === 'bold')).toMatchObject({ lineWidth: 0.6, boldWidth: 1.5 });
+  });
+
+  it('a later redraw takes kept widths off arrows and shapes too, and leaves one typed by hand', () => {
+    const d = new Doc();
+    const ids = d.edit('make', () => ({
+      arrow: d.addArrow({ ...ARROW, line: 'bold' }).id, byHand: d.addArrow({ ...ARROW, lineWidth: 0.95 }).id,
+      box: d.addShape({ kind: 'rect', x1: 0, y1: 20, x2: 40, y2: 40, rounded: true, shadow: true, dashed: true }).id,
+      bold: d.addShape({ kind: 'line', x1: 0, y1: 65, x2: 40, y2: 65, bold: true }).id,
+    }));
+    d.edit('keep', () => applyStyle(d, SLIDES, 'new-only'));
+    expect(d.shapes.get(ids.box)).toMatchObject({ lineWidth: 0.6, radius: expect.closeTo(3.6, 6), hashSpacing: expect.closeTo(1.8, 6) });
+    d.edit('redraw', () => applyStyle(d, SLIDES, 'restyle'));
+    for (const o of [d.arrows.get(ids.arrow)!, d.shapes.get(ids.box)!, d.shapes.get(ids.bold)!]) expect(o.lineWidth).toBeUndefined();
+    expect(d.arrows.get(ids.arrow)!.boldWidth).toBeUndefined();
+    const box = d.shapes.get(ids.box)!;
+    expect([box.radius, box.hashSpacing, box.shadowSize]).toEqual([undefined, undefined, undefined]);
+    expect(d.arrows.get(ids.byHand)!.lineWidth).toBe(0.95);
+  });
+
+  it('redraws a drawing of very many reaction arrows without looking at everything for each', () => {
+    const d = new Doc();
+    d.bulk(() => { for (let i = 0; i < 1500; i++) { d.addArrow({ ...ARROW, tail: { x: 60, y: i * 60 }, head: { x: 140, y: i * 60 } }); d.addCaption({ x: 85, y: i * 60 - 4, runs: [{ text: 'NaH', size: 8 }], justify: 'left' }); } });
+    d.style = { ...ACS_1996, arrowTextSize: 8 };
+    const t = performance.now();
+    d.edit('style', () => applyStyle(d, { ...SLIDES, arrowTextSize: 16 }, 'restyle'));
+    expect(performance.now() - t).toBeLessThan(4000);
+    expect([...d.captions.values()].every((c) => c.runs[0].size === 16)).toBe(true);
   });
 
   it('tells a style with bold labels from the preset with the same numbers', () => {

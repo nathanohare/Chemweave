@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { emptyTable } from '../src/table';
 import { plainMeasure } from '../src/chem/reaction';
+import { drawCopies } from '../src/chem/markush';
 import { edgeTargets, rightOfEverything } from '../src/live/painted';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -32,13 +33,29 @@ describe('where Expand Generic Structure draws its copies', () => {
     ['a long atom label', 40, (d: Doc) => { d.addAtom(30, 0, 6, { label: 'OTBDPS' }); }],
   ] as const)('is right of %s, not only of where it starts', (_what, least, add) => {
     const d = drawing(add);
-    expect(rightOfEverything(d, plainMeasure(d))).toBeGreaterThanOrEqual(least);
+    expect(rightOfEverything(d, plainMeasure(d))()).toBeGreaterThanOrEqual(least);
     expect(fnSource('async function expandGeneric(')).toContain('rightOfEverything(doc, editor.measure())');
+  });
+  it('is not pushed aside by a title across the page above, when the copies are drawn below it', () => {
+    const title = (d: Doc) => { d.addCaption({ x: 0, y: -200, runs: [{ text: LONG }], justify: 'left', wrap: 880 }); };
+    const d = drawing(title);
+    const chain = new Doc();
+    chain.bulk(() => { chain.addBond(chain.addAtom(0, 0).id, chain.addAtom(12, 7).id); });
+    let made: number[][] = [];
+    const m = plainMeasure(d);
+    const right = rightOfEverything(d, m);
+    expect(right()).toBeGreaterThan(800);
+    d.edit('copies', () => { made = drawCopies(d, d.atoms.keys(), [chain, chain], { right, top: 0 }, () => m); });
+    for (const id of made.flat()) expect(d.atoms.get(id)!.x).toBeLessThan(200);
+    // beside the rows the copies take, it still counts
+    const wide = drawing((x) => { x.addShape({ kind: 'rect', x1: 0, y1: 20, x2: 300, y2: 30 }); });
+    wide.edit('copies', () => { made = drawCopies(wide, wide.atoms.keys(), [chain, chain], { right: rightOfEverything(wide, m), top: 0 }, () => plainMeasure(wide)); });
+    for (const id of made.flat()) expect(wide.atoms.get(id)!.x).toBeGreaterThan(300);
   });
   it('copes with a drawing of very many atoms', () => {
     const d = new Doc();
     d.bulk(() => { for (let i = 0; i < 200000; i++) d.addAtom(i, 0); });
-    expect(rightOfEverything(d, plainMeasure(d))).toBe(199999);
+    expect(rightOfEverything(d, plainMeasure(d))()).toBe(199999);
   });
 });
 

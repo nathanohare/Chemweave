@@ -1,8 +1,8 @@
 Fixed: Settings: a drawing style of your own with a margin width of 0 is still there the next time the app starts.
-Fixed: Canvas: changing the drawing style with Keep Their Formatting leaves arrows, brackets, tables and other shapes as they look, their line width, dashes and shadows too, not only structures and text.
+Fixed: Canvas: changing the drawing style with Keep Their Formatting leaves arrows, brackets, tables and other shapes as they look, their line width, dashes and shadows too, not only structures and text. Redrawing later still brings them to the new style.
 Fixed: Canvas: Enlarge Small Text in the figure checks also enlarges small subscripts and charges in atom labels and the labels of repeat brackets, which it said were in a picture.
 Fixed: Canvas: text, tables and pictures that are pasted, dropped or inserted across a fixed page edge are moved inside it, as structures are, in the same step of Undo.
-Fixed: Canvas: Expand Generic Structure draws its structures clear of tables, pictures, brackets and long text boxes, not only of other structures.
+Fixed: Canvas: Expand Generic Structure draws its structures clear of tables, pictures, brackets and long text boxes, not only of other structures, and no longer far to the right because of a title above it.
 Fixed: Canvas: Check Accessibility reads faded, shaded and gradient fills as they are drawn, so black text on a faded box is no longer reported as unreadable.
 Fixed: Canvas: the color boxes offer every custom color in the drawing, including those in shape text, tables, gradients, patterns and shadows.
 Fixed: Settings: a style sheet that differs from a built-in style only by bold atom labels can be added as a style of its own.

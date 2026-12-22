@@ -10,7 +10,7 @@ import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, SCHEME_LIMITS, typ
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
 import { ARROW_SIDES, arrowTexts, textFont, textSize, type ArrowSide } from './chem/arrow-text';
-import { isStepArrow, plainMeasure, schemeItems } from './chem/reaction';
+import { isStepArrow, itemFinder, plainMeasure, schemeItems } from './chem/reaction';
 import { ringShadowSize } from './render/fills';
 import { tableSize } from './table';
 import { TINY_BOND, typicalLength } from './geom';
@@ -189,10 +189,34 @@ function showsLabel(doc: Doc, a: Atom): boolean {
 }
 
 const differs = (x: number, y: number) => Math.abs(x - y) > 1e-6 * Math.max(1, Math.abs(x));
+/** The same size, to the hundredth of a point a file keeps. */
+const same = (x: number | undefined, y: number | undefined) => x !== undefined && y !== undefined && Math.abs(x - y) < 0.0051;
 
 /** What an arrow or shape is given of its own to keep the look it had from `old` once the drawing is in `next`. */
 function keptArrowLook(r: Arrow, old: DocStyle, next: DocStyle): Partial<Arrow> {
-  return r.lineWidth === undefined && differs(old.lineWidth, next.lineWidth) ? { lineWidth: old.lineWidth } : {};
+  if (r.lineWidth !== undefined || !differs(old.lineWidth, next.lineWidth)) return {};
+  // (a bold shaft's width too, which a file otherwise takes from the drawing's style when opened)
+  return { lineWidth: old.lineWidth, ...(r.line === 'bold' && r.boldWidth === undefined ? { boldWidth: 2.5 * old.lineWidth } : {}) };
+}
+
+/** The line widths of the drawing styles, which Keep Their Formatting may have given an arrow or shape (keptArrowLook, keptShapeLook). */
+const styleWidths = (old: DocStyle, more: readonly DocStyle[]) => [old, ...STYLE_PRESETS.map((p) => p.style), ...more].map((s) => s.lineWidth);
+
+/**
+ * What an arrow or shape kept from an earlier style, taken off again so it follows the drawing's style: a line width that is
+ * a style's, and the bold shaft, dashes, corners and shadow that go with it. A width typed by hand that is no style's stays.
+ */
+function withoutKeptArrowLook(r: Arrow, widths: readonly number[]): Partial<Arrow> {
+  const lw = r.lineWidth;
+  if (lw === undefined || !widths.some((w) => same(w, lw))) return {};
+  return { lineWidth: undefined, ...(same(r.boldWidth, 2.5 * lw) ? { boldWidth: undefined } : {}) };
+}
+function withoutKeptShapeLook(s: Shape, widths: readonly number[]): Partial<Shape> {
+  if (s.kind === 'table' && s.table) return s.table.lineW !== undefined && widths.some((w) => same(w, s.table!.lineW)) ? { table: { ...s.table, lineW: undefined } } : {};
+  if (s.kind === 'picture' || s.kind === 'ring' || s.lineWidth === undefined) return {};
+  const lw = widths.find((w) => same(s.lineWidth, s.bold ? 2.5 * w : w));
+  if (lw === undefined) return {};
+  return { lineWidth: undefined, ...(same(s.hashSpacing, 3 * lw) ? { hashSpacing: undefined } : {}), ...(s.kind === 'rect' && same(s.radius, 6 * lw) ? { radius: undefined } : {}), ...(same(s.shadowSize, 4 * lw) ? { shadowSize: undefined } : {}) };
 }
 
 function keptShapeLook(doc: Doc, s: Shape, old: DocStyle, next: DocStyle): Partial<Shape> {
@@ -225,25 +249,34 @@ function keptShapeLook(doc: Doc, s: Shape, old: DocStyle, next: DocStyle): Parti
 }
 
 /** Which side of a reaction arrow each caption is on, for the text above and below arrows. */
-function arrowSides(doc: Doc): Map<number, ArrowSide> {
+function arrowSides(doc: Doc, next: DocStyle): Map<number, ArrowSide> {
   const out = new Map<number, ArrowSide>();
   if (!doc.arrows.size || !doc.captions.size) return out;
+  // (where both styles write it as other text, which side a caption is on changes nothing)
+  const asText = (st: DocStyle) => ARROW_SIDES.every((side) => !differs(textSize({ style: st }, side), st.captionSize) && (textFont({ style: st }, side) ?? st.captionFont) === st.captionFont);
+  if (asText(doc.style) && asText(next)) return out;
   const m = plainMeasure(doc);
-  const items = schemeItems(doc, m);
+  const items = schemeItems(doc, m), find = itemFinder(items);
+  // (only what is near each arrow is looked at, and what its step names: every item for each arrow would take minutes with thousands)
+  const room = 12 * doc.style.bondLength;
   for (const r of doc.arrows.values()) {
     if (!isStepArrow(doc, r)) continue;
-    const t = arrowTexts(doc, m, r, items);
+    const pad = room + Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y);
+    const x1 = Math.min(r.tail.x, r.head.x) - pad, x2 = Math.max(r.tail.x, r.head.x) + pad, y1 = Math.min(r.tail.y, r.head.y) - pad, y2 = Math.max(r.tail.y, r.head.y) + pad;
+    const named = r.step ? [...r.step.reactants, ...r.step.products, ...r.step.above, ...r.step.below, ...(r.step.plusses ?? [])].flatMap((ref) => find(ref) ?? []) : [];
+    const near = new Set([...named, ...items.filter(({ box: b }) => b.x2 >= x1 && b.x1 <= x2 && b.y2 >= y1 && b.y1 <= y2)]);
+    const t = arrowTexts(doc, m, r, [...near]);
     for (const side of ARROW_SIDES) for (const c of t[side]) if (!out.has(c.id)) out.set(c.id, side);
   }
   return out;
 }
 
-/** Change `doc` to style `next`. Call inside an edit; one undo takes it all back. */
-export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
+/** Change `doc` to style `next` (`own`: your own saved styles, which it may have been in). Call inside an edit; one undo takes it all back. */
+export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: readonly DocStyle[] = []): void {
   const old = doc.style;
   if (how === 'restyle') {
     // (found before anything moves)
-    const sides = arrowSides(doc);
+    const sides = arrowSides(doc, next);
     for (const frag of doc.fragments()) {
       const ids = [...frag];
       const lengths: number[] = [];
@@ -301,6 +334,10 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
       });
       if (changed) doc.updateCaption(c.id, { runs });
     }
+    // and arrows and shapes that "new work only" left at an earlier style's line width follow the new one, as bonds do
+    const widths = styleWidths(old, own);
+    for (const r of [...doc.arrows.values()]) { const patch = withoutKeptArrowLook(r, widths); if (Object.keys(patch).length) doc.updateArrow(r.id, patch); }
+    for (const s of [...doc.shapes.values()]) { const patch = withoutKeptShapeLook(s, widths); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
   } else {
     // keep today's look: sizes that came from the old style become each item's own
     const kLabel = old.labelSize / next.labelSize, kLine = old.lineWidth / next.lineWidth;
