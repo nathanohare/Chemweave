@@ -58,7 +58,7 @@ import { boxKeepsKey } from './field-keys';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
-import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
+import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
 import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
@@ -1958,8 +1958,13 @@ export class Editor {
     // a tilt handle of the selection box: a drag tips or swings the structures in perspective
     const tilt = e.button === 0 && !painting && !rotating ? this.tiltAt(p) : null;
     // Shift+drag from an arrow with an arrow tool branches a new arrow off it (not its handles)
-    const branching = e.shiftKey && this.tool.kind === 'arrow';
-    const handle = e.button === 0 && !rotating && !tilt && !branching && !painting ? this.handleAt(p) : null;
+    // (a curved arrow tool's Shift bends in steps on the selected arrow's middle dot)
+    const grip = e.button === 0 && !rotating && !tilt && !painting ? this.handleAt(p) : null;
+    const reshapes = this.curvedTool() && grip?.kind === 'arrow' && grip.which === 'mid';
+    const branching = e.shiftKey && this.tool.kind === 'arrow' && !reshapes;
+    let handle = branching ? null : grip;
+    // (the width and height handles follow the pointer from where they were pressed, not by their middles)
+    if (handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) handle = { ...handle, off: sub(p, handle.off ? sub(handle.at, handle.off) : handle.at) };
     const hit = handle || rotating || tilt ? null : this.hitTest(p);
     this.drag = {
       start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
@@ -2352,7 +2357,7 @@ export class Editor {
             : h.which === 'tail' || h.which === 'head' ? dragArrowHandle(r, h.which, at, e.altKey)
             : dragArrowHandle(d.arrow0!, h.which, at, e.altKey, e.shiftKey);
           // (turned over and back in one drag: the head it had when the drag began)
-          if (h.which[0] !== 'b' && h.which !== 'tail' && h.which !== 'head' && !patch.headStyle && r.headStyle !== d.arrow0!.headStyle) patch = { ...patch, headStyle: d.arrow0!.headStyle, tailStyle: d.arrow0!.tailStyle };
+          if (h.which[0] !== 'b' && h.which !== 'tail' && h.which !== 'head' && !patch.headStyle && (r.headStyle !== d.arrow0!.headStyle || r.tailStyle !== d.arrow0!.tailStyle)) patch = { ...patch, headStyle: d.arrow0!.headStyle, tailStyle: d.arrow0!.tailStyle };
           // a half head keeps its barb on the outside of an S's last bend
           if (h.which[0] === 'b' && headBend(r) !== headBend({ ...r, ...patch })) Object.assign(patch, { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) });
           // bent by hand, it keeps that bend from now on (Clean Up Arrow lets it find its own way again)
@@ -7922,7 +7927,7 @@ export class Editor {
     if (locked && !picked) return false;
     if (!this.doc.arrows.size) return locked ? false : this.autoArrange();
     const steps = picked ? this.selectedSteps() : undefined;
-    const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && (q.reactants.length > 0 || q.products.length > 0); });
+    const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && !isHidden(r) && (q.reactants.length > 0 || q.products.length > 0); });
     if (picked ? steps?.length : anySteps) {
       const m = this.fullMeasure();
       const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
@@ -8150,7 +8155,7 @@ export class Editor {
   reactionRoles(arrowId: number): StepRoles | null {
     const r = this.doc.arrows.get(arrowId);
     // (an energy diagram's axis is an arrow, not a reaction step; nor is an MO diagram's or a torsion chart's)
-    if (!r || !isStepArrow(this.doc, r)) return null;
+    if (!r || !isShownStep(this.doc, r)) return null;
     const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength, this.doc);
     // (only a row's first arrow, with nothing before it, can go on from the row above: the rest
     // need no other step, so one selected arrow doesn't work out every step in the drawing)
@@ -8261,7 +8266,7 @@ export class Editor {
    * selected (an arrow, or a structure in its step), or anywhere in the drawing with nothing selected?
    */
   schemeInContext(): boolean {
-    const straight = (id: number) => { const r = this.doc.arrows.get(id); return !!r && !r.sweep && !r.bez?.length && (isReactionArrow(r) || isSequenceArrow(r)); };
+    const straight = (id: number) => { const r = this.doc.arrows.get(id); return !!r && !isHidden(r) && !r.sweep && !r.bez?.length && (isReactionArrow(r) || isSequenceArrow(r)); };
     const steps = this.hasSelection() ? this.selectedSteps() ?? [] : [...this.doc.arrows.keys()];
     return steps.some((id) => {
       if (!straight(id)) return false;
@@ -8878,7 +8883,7 @@ export class Editor {
       // the nearest reaction arrow, within four bond lengths of the things
       let best: { id: number; d: number } | null = null;
       for (const r of this.doc.arrows.values()) {
-        if (!isStepArrow(this.doc, r)) continue;
+        if (!isShownStep(this.doc, r)) continue;
         const d = away(r);
         if (d <= 4 * bond && (!best || d < best.d)) best = { id: r.id, d };
       }
@@ -10425,7 +10430,7 @@ export class Editor {
     if (!schemePrefs.helpers || this.captionEd || this.textFirst && this.tool.kind !== 'arrow') return null;
     const L = this.doc.style.bondLength;
     for (const r of this.doc.arrows.values()) {
-      if (!takesHelpers(r, this.doc)) continue;
+      if (isHidden(r) || !takesHelpers(r, this.doc)) continue;
       const fresh = this.freshArrow?.id === r.id;
       const shown = (s: ArrowSide) => fresh || this.helperHover?.id === r.id && this.helperHover.side === s;
       for (const side of ARROW_SIDES) {
@@ -10446,10 +10451,10 @@ export class Editor {
     const boxes: Rect[] = [];
     const f = this.freshArrow;
     const fr = f && performance.now() < f.until ? this.doc.arrows.get(f.id) : undefined;
-    if (fr && takesHelpers(fr, this.doc)) for (const side of ARROW_SIDES) if (this.sidesFree(fr)[side]) boxes.push(helperBox(this.doc, fr, side, this.measure(), this.schemeItems()));
+    if (fr && !isHidden(fr) && takesHelpers(fr, this.doc)) for (const side of ARROW_SIDES) if (this.sidesFree(fr)[side]) boxes.push(helperBox(this.doc, fr, side, this.measure(), this.schemeItems()));
     const h = this.helperHover;
     const hr = h ? this.doc.arrows.get(h.id) : undefined;
-    if (h && hr && hr !== fr && takesHelpers(hr, this.doc) && this.sidesFree(hr)[h.side]) boxes.push(helperBox(this.doc, hr, h.side, this.measure(), this.schemeItems()));
+    if (h && hr && hr !== fr && !isHidden(hr) && takesHelpers(hr, this.doc) && this.sidesFree(hr)[h.side]) boxes.push(helperBox(this.doc, hr, h.side, this.measure(), this.schemeItems()));
     if (!boxes.length) return;
     ctx.save();
     ctx.strokeStyle = colour;
@@ -10971,10 +10976,10 @@ export class Editor {
     if (o.tilt) { this.r.overlay.style.cursor = o.tilt === 'x' ? 'ns-resize' : 'ew-resize'; return; }
     if (this.overBorder && !o.handle && !o.onRotate) { this.r.overlay.style.cursor = 'move'; return; }
     // a curved arrow tool over a selected S's line: a drag there reshapes it
-    if (!onRotate && !handle && h?.kind === 'arrow' && this.curvedTool() && this.isSelected(h) && bezPoints(this.doc.arrows.get(h.id)!)) { this.r.overlay.style.cursor = BEND; return; }
-    if (!onRotate && handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) {
-      const r = this.doc.arrows.get(handle.id)!;
-      this.r.overlay.style.cursor = arcHandleCursor(handle.which, angleOf(sub(r.head, r.tail)) / DEG);
+    if (!onRotate && !handle && h?.kind === 'arrow' && this.curvedTool() && this.isSelected(h) && this.doc.arrows.has(h.id) && bezPoints(this.doc.arrows.get(h.id)!)) { this.r.overlay.style.cursor = BEND; return; }
+    const r = !onRotate && handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb') ? this.doc.arrows.get(handle.id) : undefined;
+    if (r && handle) { // (none once the arrow under the pointer is deleted or undone)
+      this.r.overlay.style.cursor = arcHandleCursor(handle.which === 'ea' ? 'ea' : 'eb', angleOf(sub(r.head, r.tail)) / DEG);
       return;
     }
     this.r.overlay.style.cursor = onRotate ? ROTATE : handle ? (handle.kind === 'caption' ? turnedHandleCursor(handle.which, this.doc.captions.get(handle.id)?.rot ?? 0) : handleCursor(handle.which)) : pointerFor({
@@ -11401,7 +11406,9 @@ export class Editor {
     const drag: HintState['drag'] = d?.mode === 'pan' ? 'pan' : !d || d.button !== 0 ? 'none'
       : d.mode === 'draw' || (d.mode === 'none' && !d.moved) ? 'draw'
       : d.mode === 'move' || d.mode === 'rotate' || d.mode === 'handle' || d.mode === 'marquee' ? d.mode : 'other';
-    const over = (d ? d.hit : this.liveHover())?.kind;
+    // (Shift bends from the picked arrow's middle dot with a curved arrow tool, rather than branch)
+    const dot = !d && this.curvedTool() ? this.lastHover?.handle : null, bends = dot?.kind === 'arrow' && dot.which === 'mid';
+    const over = bends ? undefined : (d ? d.hit : this.liveHover())?.kind;
     const h = d?.mode === 'handle' ? d.handle : undefined;
     return {
       tool: t.kind,
@@ -11412,7 +11419,7 @@ export class Editor {
       drag: d && !d.moved && drag !== 'draw' && drag !== 'pan' ? 'none' : drag,
       over: over === 'atom' || over === 'bond' || over === 'arrow' || over === 'shape' || over === 'caption' ? over : null,
       // (none for a picture being cropped, which the keys don't change)
-      handle: h && (h.kind === 'arrow' || h.kind === 'shape') && !(h.kind === 'shape' && h.id === this.cropping) ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line' } : undefined,
+      handle: h && (h.kind === 'arrow' || h.kind === 'shape') && !(h.kind === 'shape' && h.id === this.cropping) ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line', straight: h.kind === 'arrow' && !!d?.arrow0 && !d.arrow0.sweep } : undefined,
       fixedAngles: this.options.fixedAngles,
       fixedLength: this.options.fixedLength,
       snapping: this.smartGuides || !!this.moveSnap || this.guidesSnap(),

@@ -12,15 +12,16 @@ import { fragSpans, fragAtomsIn } from './kept-refs';
 import { repeatBracketsOf } from '../chem/move-structure';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too. */
-export function copiedDrawing(doc: Doc, sel: Selection | null): Doc {
-  const out = extractDrawing(doc, sel);
+export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
+  const out = extractDrawing(doc, sel, without);
   if (sel) out.bulk(() => showLostCharges(out, [...out.atoms.keys()]));
   return out;
 }
 
-/** The selected things (everything when `sel` is null) as a drawing of their own. */
-export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
+/** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */
+export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const ids = copiedIds(doc, sel);
+  if (without) for (const k of ['captions', 'arrows', 'shapes'] as const) for (const id of without[k]) ids[k].delete(id);
   const out = new Doc();
   out.style = { ...doc.style };
   out.background = doc.background;

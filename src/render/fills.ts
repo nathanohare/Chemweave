@@ -165,6 +165,14 @@ export function patternInk(s: Pick<Shape, 'patternColor' | 'color' | 'kind'>): s
   return s.patternColor ?? (s.kind === 'ring' ? RING_PATTERN_COLOUR : s.color ?? '#000000');
 }
 
+/** Whether a shape is drawn with an outline: a filled box or oval only when its fill has a color of its own. */
+export const hasOutline = (s: Shape): boolean => s.kind === 'line'
+  || (s.kind === 'geo' && s.lineWidth !== 0)
+  || ((s.kind === 'rect' || s.kind === 'oval') && !s.picture && (!s.filled || (!!s.fillColor && s.fillColor.toLowerCase() !== (s.color ?? '#000000').toLowerCase())));
+
+/** How see-through a shape's outline is, 0 (solid) to 1 (clear). */
+export const lineClear = (s: Pick<Shape, 'lineTransparency'>): number => Math.max(0, Math.min(1, s.lineTransparency ?? 0));
+
 /** How see-through a shape's pattern is, 0 (solid) to 1 (clear). */
 export const patternClear = (s: Pick<Shape, 'patternTransparency'>) => Math.max(0, Math.min(1, s.patternTransparency ?? 0));
 
