@@ -25,6 +25,7 @@ import { hrmsSpecies } from './checks';
 import { pastedMolfileQueries } from './live-si';
 import { sameFormula, type MolFacts } from './chem';
 import { trimEndNewlines } from '../text/space-runs';
+import { LONG_TABLE_NOTE } from '../table';
 
 export const PRINT_FROM_FIELDS = 'fields';        // the program writes the text from the fields
 export const PRINT_AS_IMPORTED = 'as_imported';   // each compound's imported text, in its SI text field
@@ -375,6 +376,8 @@ async function resolve(project: SiProject, owner: SiSection | 'general', s: Impo
       };
       for (const [k, v] of Object.entries(t)) if (!(k in table)) table[k] = v;
       delete table.id;
+      if (table.cut && !result.notes.includes(LONG_TABLE_NOTE)) result.notes.push(LONG_TABLE_NOTE);
+      delete table.cut;
       const stored = await project.addTextTable(owner, table);
       result.tables++;
       out.push(`${g.prefix}!table{${stored}} ${caption}`.trimEnd());

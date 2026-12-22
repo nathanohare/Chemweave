@@ -156,7 +156,7 @@ export interface Atom {
    * atom was then (the fragment moves with it), and the atom's isotope and radical then (one
    * changed here since is changed in the fragment too).
    */
-  cdxInner?: { label: string; type: string; nick?: string; xml: string; x?: number; y?: number; isotope?: number; radical?: Atom['radical'] };
+  cdxInner?: { label: string; type: string; nick?: string; xml: string; charge?: number; x?: number; y?: number; isotope?: number; radical?: Atom['radical'] };
   /**
    * Alt text for the whole structure this atom is in (Alt Text…), for people who can't see it:
    * kept on one of its atoms (see accessibility.ts). Saved as the description of the structure's
