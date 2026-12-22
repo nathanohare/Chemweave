@@ -276,6 +276,15 @@ describe('files and histories of any content', () => {
     const { s } = apart(add('r-aaaaaaaa', C), add('r-bbbbbbbb', C2));
     expect(read(shared(s), C2).values.notes.text).toBe('see\nr-aaaaaaaa and @{r-aaaaaaaa}');
   });
+  it('a new paragraph typed on since, when the save that made it is taken back: it stays in its place, and can be edited', () => {
+    const [a, b] = team('a', 'b')(written('One\nTwo\nThree'));
+    type(['Two', 'New here\nTwo'])(a); a.save(); type(['New here', 'New here, more'])(a); a.save();
+    undo(a, 0);
+    expect(textIn(a.files)).toBe('One\nNew here, more\nTwo\nThree');
+    type(['New here, more', 'Typed anew'])(a); a.save();
+    type(['Three', 'Three!'])(b); b.save(); a.get(b);
+    expect(textIn(a.files)).toBe('One\nTyped anew\nTwo\nThree!');
+  });
   it('hundreds of paragraphs that wait are shown quickly', () => {
     const lines = Array.from({ length: 400 }, (_, i) => `Paragraph ${i} of the text\n`), t = (v: string) => (p: Person) => p.text(p.path(TEXT, 'content.txt'), () => lines.map((l, i) => l.replace('\n', ` ${v}${i}\n`)).join('\n'));
     const { b, s } = apart(t('one'), t('two'), written(lines.join('\n')));

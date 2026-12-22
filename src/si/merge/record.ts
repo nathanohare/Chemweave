@@ -147,7 +147,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     after.forEach((t, i) => {
       const key = kept[i], ref = key && !moved.has(key) ? refOf(view.shown(`${key}@pos`)) : undefined;
       if (key && ref) { prev = ref; if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
-      if (key) { prev = hang(space, prev, key, (r, at) => w.write(`${key}@pos`, r, { at })); return; }
+      if (key) { prev = hang(space, prev, key, (r, at) => w.write(`${key}@pos`, r, { at })); if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       const tree = s.tree(space), { parent, side } = tree.after(prev);
       let id = hashText(JSON.stringify([space, parent, side, t]));
       for (let salt = 1; used.has(`${space}/${id}`) || view.val(`${space}/${id}`) !== null; salt++) id = hashText(JSON.stringify([space, parent, side, t, salt]));
@@ -290,8 +290,15 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
   for (const [name, ids] of folders) {
     // (what they deleted before and everyone else still has in it goes too)
     for (const id of inside(w, now, ids)) if (view.where(id) === 'gone' && !w.changes.has(`${id}@in`)) { w.write(`${id}@in`, null); ids.push(id); }
+    // (the same for what they put in the Trash by itself: it stays there as they have it)
+    const own: string[] = [];
+    for (const g of w.s.groups) if (g.contested && g.kind === 'folder' && g.entry.who === view.who && !w.all.isQuiet(g) && g.of.some((v) => view.where(v.reg.owner) === 'trash') && inside(w, now, ids).some((id) => g.of.some((v) => v.reg.owner === id))) for (const v of [...g.of, ...g.with]) {
+      if (w.changes.has(v.key) || v.undo || view.shown(v.key) !== v || v.value === null) continue;
+      w.write(v.key, v.value);
+      if (v.reg.type === 'in') ids.push(v.reg.owner); else own.push(v.key);
+    }
     const e = name.startsWith('trash ') ? name.slice(6) : null, from = new Set(ids.flatMap((id) => { const at = view.shown(`${id}@in`)?.value, p = at ? placeOf(at) : null; return p && inTrash(p) ? [p.dir.split('/')[1]] : []; }));
-    w.deletions.push({ of: ids.map((id) => `${id}@in`), with: [...(e ? (inEntry.get(e) ?? []) : []), ...[...from].flatMap((x) => inEntry.get(x) ?? [])], ids: inside(w, now, ids) });
+    w.deletions.push({ of: ids.map((id) => `${id}@in`), with: [...(e ? (inEntry.get(e) ?? []) : []), ...own, ...[...from].flatMap((x) => inEntry.get(x) ?? [])], ids: inside(w, now, ids) });
   }
   // files, each with the entry of the Trash that has it
   const left = new Set(dropped.filter((f) => !trashOf(f))), groups: { files: string[]; entry: string | null }[] = [];
@@ -465,6 +472,8 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (view.heads(key).includes(v)) w.changes.set(key, { key, after: null, over: [], undo: e.id });
     else if (reg.type === 'pos' ? !reg.file : view.val(key) !== (before(v)?.value ?? null)) stuck.add(key);
   }
+  // (what stays, stays where it is)
+  for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
   return { ...w.draft, stuck: [...stuck].sort() };
 }
 

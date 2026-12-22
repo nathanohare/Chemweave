@@ -75,10 +75,11 @@ export function lostIn(s: State, who: string | null = null): string[] {
     const y = rename(x, to);
     return y !== x && (there.has(y) || waits.has(y));
   };
+  const at = new Map(s.entries.map((e, i) => [e, i])), since = (a: Entry, e: Entry): boolean => at.get(a)! > at.get(e)! && hasSeen(a, e);
   // (the copy in the Trash of what is not deleted yet: the thing itself is there)
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])));
   /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it). */
-  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v) => !!v.entry && !v.undo && gone(v) && (!v.group?.contested || (mine && v.entry.who === who)) && (!e || (v.entry !== e && hasSeen(v.entry, e))));
+  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v) => !!v.entry && !v.undo && gone(v) && (!v.group?.contested || (mine && v.entry.who === who)) && (!e || since(v.entry, e)));
   const isDeleted = (v: Ver, mine: boolean): boolean => {
     const { reg, entry: e } = v, none = (x: Ver): boolean => x.value === null;
     if (reg.file) {
@@ -109,6 +110,14 @@ export function lostIn(s: State, who: string | null = null): string[] {
       const here = says.every((x) => isIn(x, all.in(file))), mine = !own || v.entry?.who !== who || says.every((x) => isIn(x, own.in(file)));
       if ((!here && !isDeleted(v, false)) || (!mine && !isDeleted(v, true))) lost.push(`${key} ${v.entry?.id ?? ''}`.trimEnd());
     }
+  }
+  // (what an entry could only say as a whole piece: gone when someone else's change to that piece is put in it)
+  for (const e of s.entries) for (const [key, , kind, text] of e.exact ?? []) {
+    const file = fileKeyOf(key);
+    if (text === null || !file || s.items.get(key)?.value === text || said(text, kind !== 'text', file === REFS).every((x) => isIn(x, all.in(file)))) continue;
+    const l = [...s.regs()].flatMap((k) => s.versions(k)[0]).filter((v) => v.reg.file === file);
+    if (l.some((v) => s.versions(v.key).some((x) => x.entry && since(x.entry, e))) || (l[0] && isDeleted({ ...l[0], entry: e }, false))) continue;
+    lost.push(`${key} ${e.id}`);
   }
   return lost;
 }
