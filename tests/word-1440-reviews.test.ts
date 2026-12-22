@@ -227,9 +227,9 @@ describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 
   it('an embedded .docx whose type says XML, as the Open XML SDK writes it, is kept byte for byte', async () => {
     const main = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
     const types = (part: string) => `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/${part}" ContentType="${main}"/></Types>`;
-    // (more than can be shown; and one that is no Word file at all; and text in another character set, or with a byte order mark)
-    const big = wordFile(para('<w:r><w:t>x</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>y</w:t></w:r>'.repeat(110_000)));
-    for (const [name, bytes] of [['a.docx', big], ['a.docx', new Uint8Array([0x50, 0x4b, 3, 4, 0xff, 0, 0x80, 1])], ['a.xml', new Uint8Array([0x3c, 0x61, 0x3e, 0xe9, 0, 0x3c])], ['a.xml', new Uint8Array([0xef, 0xbb, 0xbf, 0x3c, 0x61, 0x3e, 0])]] as const) {
+    // (a zip that is no Word file, so it isn't shown; one that is no zip; and text in another character set, or with a byte order mark)
+    const other = zipSync({ 'a.bin': new Uint8Array(5000).map((_, i) => (i * 7919) % 256) });
+    for (const [name, bytes] of [['a.docx', other], ['a.docx', new Uint8Array([0x50, 0x4b, 3, 4, 0xff, 0, 0x80, 1])], ['a.xml', new Uint8Array([0x3c, 0x61, 0x3e, 0xe9, 0, 0x3c])], ['a.xml', new Uint8Array([0xef, 0xbb, 0xbf, 0x3c, 0x61, 0x3e, 0])]] as const) {
       let file = wordFile('<w:altChunk r:id="rIdA"/>', { [`word/${name}`]: bytes, '[Content_Types].xml': types(`word/${name}`) }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="${name}"/>`);
       for (let i = 0; i < 2; i++) {
         const { doc } = await readDocx(file);
