@@ -3,7 +3,7 @@
 // heading (its name starts with an underscore, as Word's own do), so the link still finds the
 // heading after its words change. Word's "_top" is the start of the document.
 
-import type { ParaStyle } from '../model';
+import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import type { LinkPlace } from '../links';
@@ -120,6 +120,45 @@ export function removeBookmark(t: DocText, name: string): DocText {
     objects = { ...objects, [Number(id)]: { ...o, table: { ...o.table, rows } } };
   }
   return objects === out.objects ? out : { ...out, objects };
+}
+
+/**
+ * The styles of paragraphs about to be pasted over `start` to `end` of `into` (the document's own text, or a table
+ * cell's or text box's), without the bookmarks the document `t` has already: a name is on one place only, and stays
+ * with the text it was on, as in Word. One on text deleted with Track Changes doesn't count (the text was cut, and
+ * goes in here), nor does one on a paragraph pasted into, which editParas gives back to its own text.
+ */
+export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRun[]; paras?: ParaStyle[] }, start: number, end: number): ParaStyle[] {
+  if (!paras.some((p) => p?.marks)) return paras;
+  const have = new Set<string>();
+  if (into.paras !== t.paras) for (const p of t.paras) for (const m of p?.marks ?? []) have.add(m.toLowerCase());
+  const own = new Set((into.paras ?? []).flatMap((p) => p?.marks ?? []).map((m) => m.toLowerCase()));
+  for (const b of cellBookmarks(t)) if (into.paras === t.paras || !own.has(b.name.toLowerCase())) have.add(b.name.toLowerCase());
+  const live = liveParas(into.runs);
+  let at = 0;
+  rt.plainText(into.runs).split('\n').forEach((line, i) => {
+    if (live.has(i) && (end < at || start > at + line.length)) for (const m of into.paras?.[i]?.marks ?? []) have.add(m.toLowerCase());
+    at += line.length + 1;
+  });
+  return paras.map((p) => {
+    const marks = p?.marks?.filter((m) => !have.has(m.toLowerCase()));
+    return marks && marks.length !== p.marks!.length ? { ...p, marks: marks.length ? marks : undefined } : p;
+  });
+}
+
+/** The paragraphs with text of their own, or none at all: not those whose text and line break are all deleted with Track Changes. */
+function liveParas(runs: TextRun[]): Set<number> {
+  const live = new Set<number>();
+  let para = 0, gone = false;
+  for (const r of runs) {
+    const del = !!r.rev?.startsWith('del|');
+    r.text.split('\n').forEach((s, k) => {
+      if (k) { if (!del) live.add(para); para++; gone = false; }
+      if (s) { if (del) gone = true; else live.add(para); }
+    });
+  }
+  if (!gone) live.add(para);
+  return live;
 }
 
 /** The places in a document a link can go to: the top, the headings, and the bookmarks you named. */

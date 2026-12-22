@@ -198,6 +198,19 @@ export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefin
   return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])], ta: [...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])] });
 }
 
+/** A paragraph's style without the bookmarks (by name, in any case), index entries and marked citations that `others` have too. */
+export function withoutMarksOf(p: ParaStyle, others: readonly ParaStyle[]): ParaStyle {
+  if (!p.marks && !p.xe && !p.ta) return p;
+  const names = new Set<string>(), xe = new Set<string>(), ta = new Set<string>();
+  for (const o of others) {
+    for (const m of o.marks ?? []) names.add(m.toLowerCase());
+    for (const x of o.xe ?? []) xe.add(JSON.stringify(x));
+    for (const x of o.ta ?? []) ta.add(JSON.stringify(x));
+  }
+  if (!names.size && !xe.size && !ta.size) return p;
+  return cleanPara({ ...p, marks: p.marks?.filter((m) => !names.has(m.toLowerCase())), xe: p.xe?.filter((x) => !xe.has(JSON.stringify(x))), ta: p.ta?.filter((x) => !ta.has(JSON.stringify(x))) });
+}
+
 /**
  * The paragraph styles after the text between `start` and `end` is replaced by `inserted`.
  * Paragraphs joined by the change keep the style of the first one (one left whole, when those
@@ -224,6 +237,9 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
   if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
+  // (cutting across two paragraphs left the marks of both on the one they became: pasted back, each paragraph takes its own again)
+  const pastes = !!insertedParas && breaks > 0;
+  if (pastes) base = withoutMarksOf(base, insertedParas.slice(atStart ? 0 : 1, endsLine ? breaks : breaks + 1));
   const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
@@ -243,8 +259,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   // pasted paragraphs replace the style of the one pasted into when they start it
   // (but what carry() leaves with the first part of a split paragraph is where the paragraph is,
   // not how it looks: a section break, a page or column break before it, starting below the
-  // figures beside it, its bookmarks, index entries and marked citations; they stay, so pasting at
-  // a section's first paragraph keeps the section, and the pasted paragraph's own are added)
+  // figures beside it; they stay, so pasting at a section's first paragraph keeps the section.
+  // Its bookmarks, index entries and marked citations go down with its text, when it has any left)
   if (insertedParas?.[0] && breaks > 0 && atStart) {
     const got = insertedParas[0];
     const keep: Partial<ParaStyle> = {};
@@ -252,10 +268,10 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.pageBreak) keep.pageBreak = base.pageBreak;
     if (base.colBreak) keep.colBreak = base.colBreak;
     if (base.clear) keep.clear = base.clear;
-    if (base.marks || got.marks) keep.marks = [...(base.marks ?? []), ...(got.marks ?? [])];
-    if (base.xe || got.xe) keep.xe = [...(base.xe ?? []), ...(got.xe ?? [])];
-    if (base.ta || got.ta) keep.ta = [...(base.ta ?? []), ...(got.ta ?? [])];
+    const below = !apart && end < text.length && text[end] !== '\n';
     mid[0] = cleanPara({ ...got, ...keep });
+    if (below) mid[breaks] = withMarksOf(mid[breaks], base);
+    else mid[0] = withMarksOf(mid[0], base);
   }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }

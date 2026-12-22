@@ -9,7 +9,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { editParas, fitParas, paraAfterDeleted, withMarksOf, paraCount } from '../text/paragraphs';
+import { editParas, fitParas, paraAfterDeleted, withMarksOf, withoutMarksOf, paraCount } from '../text/paragraphs';
 
 export type RevKind = 'ins' | 'del';
 
@@ -271,7 +271,8 @@ type Cut = [from: number, to: number, put: boolean];
  * away, as cutting each from the end back does (text/paragraphs.ts editParas): paragraphs that a
  * cut joins take the style of the first, which also takes the index entries and marked citations
  * of the last; one left whole after paragraphs cut whole keeps its own, with the marks of those that
- * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed).
+ * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed),
+ * but not those a paragraph that stays has too (a marked paragraph cut and pasted, then rejected).
  */
 function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[] {
   if (!gone.length) return paras;
@@ -287,12 +288,20 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[
   const paraOf = (x: number) => { while (nl >= 0 && nl < x) { para++; nl = text.indexOf('\n', nl + 1); } return para; };
   for (const [a, b] of gone) { const pa = paraOf(a); ends.push([pa, paraOf(b)]); }
   const ps: (ParaStyle | null)[] = [...paras];
+  // the paragraphs with marks that no cut takes away
+  let staying: ParaStyle[] | null = null;
+  const stay = (): ParaStyle[] => {
+    if (staying) return staying;
+    const out = new Set<number>();
+    gone.forEach(([a], i) => { const [x, y] = ends[i], from = a === 0 || text[a - 1] === '\n' ? x : x + 1; for (let q = from; q < y; q++) out.add(q); });
+    return (staying = paras.filter((p, q) => !out.has(q) && !!(p.marks || p.xe || p.ta)));
+  };
   for (let i = ends.length - 1; i >= 0; i--) {
     const [a, b] = ends[i];
     if (b <= a) continue;
     const base = ps[a]!, last = ps[b];
     const whole = last && (gone[i][0] === 0 || text[gone[i][0] - 1] === '\n') && text[gone[i][1] - 1] === '\n';
-    const marked = whole && (gone[i][2] || b - a === gone[i][1] - gone[i][0]) ? ps.slice(a, b) : [];
+    const marked = whole && (gone[i][2] || b - a === gone[i][1] - gone[i][0]) ? ps.slice(a, b).flatMap((p) => (p && (p.marks || p.xe || p.ta) ? [withoutMarksOf(p, stay())] : [])) : [];
     ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
