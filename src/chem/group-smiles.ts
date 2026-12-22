@@ -377,7 +377,9 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   // the group as one end of a stereo axis (a biaryl's), whose wedges sit on the other end: the axis
   // is the bond joining it, single, in no ring, between two atoms with double or aromatic bonds
   // (as axialTags finds them); the label would leave the wedges with no axis
-  const flat = (at: number) => links(at).some((x) => x.b.order === 2 || x.b.order === 1.5);
+  const double = (at: number) => links(at).some((x) => x.b.order === 2 || x.b.order === 1.5);
+  // (or a flat N with three single bonds, a lactam's or an indole's)
+  const flat = (at: number) => double(at) || (doc.atoms.get(at)!.z === 7 && !doc.atoms.get(at)!.charge && links(at).length === 3 && links(at).some((x) => double(x.a.id)));
   for (const id of set) for (const x of links(id)) {
     if (set.has(x.a.id) || x.b.order !== 1 || ringSize(x.b) !== 0) continue;
     const told = doc.stereo?.bond(x.b.id);

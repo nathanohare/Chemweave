@@ -27,7 +27,8 @@ import { Renderer } from '../src/render/renderer';
 import { plainMeasure } from '../src/chem/reaction';
 import { withFrameContents } from '../src/editor/arrange';
 import { flipChangedMolecule, flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from '../src/chem/flip-mirror';
-import { groupedIons, placeSpecies } from '../src/chem/species';
+import { captionSpecies, groupedIons, placeSpecies } from '../src/chem/species';
+import { unbalancedIons } from '../src/chem/counterion';
 import { mdlctOf } from '../src/io/clipboard';
 
 window.requestAnimationFrame = () => 0;
@@ -108,6 +109,8 @@ describe('typed ions counted with a whole drawing', () => {
     const text = writeMolFile(doc).text;
     // (the file holds the three ammonium units and three chlorides: a neutral salt)
     expect(netCharge(text)).toBe(0);
+    const pm = plainMeasure(doc);
+    expect([...unbalancedIons(doc, (id) => pm.captionBox(doc.captions.get(id)!), (id) => captionSpecies(doc, doc.captions.get(id)!, pm)?.charge ?? null)]).toEqual([]);
     expect((await molSmiles(text))!.split('.').filter((p) => p === '[Cl-]')).toHaveLength(3);
   });
 

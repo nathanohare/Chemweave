@@ -326,7 +326,6 @@ function describe(shape: Molecule): Omit<Model3d, 'conformers'> {
   return { atoms, bonds };
 }
 
-/** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
 /**
  * The spin multiplicity a structure is drawn with: 3 for one atom drawn as a triplet (a triplet
  * carbene, M  RAD 3). None otherwise, and the lowest for the electron count is used: how two or more
@@ -338,6 +337,7 @@ function drawnMultiplicity(mol: Molecule): { multiplicity?: number } {
   return triplets === 1 ? { multiplicity: 3 } : {};
 }
 
+/** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
 export function buildModel(molblock: string, count: number, seed: number): Model3d | null {
   const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
   if (!mol.getAllAtoms()) return null;
