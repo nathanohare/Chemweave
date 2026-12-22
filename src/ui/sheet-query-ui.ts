@@ -13,6 +13,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { answeredWithError, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
+import { placeAboveFoot } from './float-box';
 import { ToolWindow } from './tool-window';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
@@ -1063,7 +1064,11 @@ export class SheetQueries {
     const down = w.body.scrollTop, listDown = w.body.querySelector('.qp-list')?.scrollTop ?? 0;
     this.queriesPane();
     const now = this.paneWin!;
-    Object.assign(now.d.style, { left, top, right });
+    if (left || top) {
+      // (moved by hand: there again, and no taller than shows from there)
+      Object.assign(now.d.style, { left, right });
+      placeAboveFoot(now.d, parseFloat(top) || 0, 120);
+    }
     now.body.scrollTop = down;
     const list = now.body.querySelector('.qp-list');
     if (list) list.scrollTop = listDown;

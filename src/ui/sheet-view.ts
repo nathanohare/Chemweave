@@ -41,7 +41,7 @@ import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '
 import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
-import { MAX_CELLS, lastLine } from './sheet-lines';
+import { MAX_CELLS, lastLine, sizeLabel, sizeLines } from './sheet-lines';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -3495,7 +3495,7 @@ export class SheetView {
         const start = carry ? t.c : a.c;
         this.move(0, dc);
         this.tabStart = { sheet: this.sheet!, c: start, at: { ...this.sel.active } };
-      } else if (dr === 1 && carry) this.selectCell(this.step(a, 1, 0).r, t.c);
+      } else if (dr === 1 && carry) this.selectCell(this.step({ r: a.r, c: t.c }, 1, 0).r, t.c);
       else this.move(dr, dc);
       return;
     }
@@ -3614,6 +3614,7 @@ export class SheetView {
       const inp = this.input;
       const p = inp.selectionStart ?? inp.value.length;
       inp.value = inp.value.slice(0, p) + '\n' + inp.value.slice(inp.selectionEnd ?? p);
+      this.pointRef = null;
       inp.setSelectionRange(p + 1, p + 1);
       this.fitInput();
       this.host.typing(inp.value);
@@ -3633,8 +3634,8 @@ export class SheetView {
       this.commitEdit(dr, dc);
       return;
     }
-    // (Shift alone is on its way to a Shift+click, which extends the reference just put in)
-    if (/^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(k)) return;
+    // (Shift or Ctrl alone is on its way to a click that extends the reference just put in, or adds another)
+    if (/^(?:Shift|Control|Meta|CapsLock)$/.test(k)) return;
     this.pointRef = null;
   }
 
@@ -3842,7 +3843,12 @@ export class SheetView {
     const h = this.hit(x, y);
     if (this.pointing() && h.where === 'cell') {
       this.scroller.setPointerCapture(e.pointerId);
-      // Shift+click goes on from the cell clicked before, as in Excel
+      // as in Excel, Shift+click goes on from the cell clicked before, and Ctrl+click adds another reference after it
+      const p = this.pointRef;
+      if (p && !e.shiftKey && (e.ctrlKey || e.metaKey)) {
+        this.input.setRangeText(',', p.end, p.end, 'end');
+        this.pointRef = { start: p.end + 1, end: p.end + 1 };
+      }
       if (!e.shiftKey || !this.pointRef) this.pointFrom = { r: h.r, c: h.c };
       this.drag = { kind: 'point', pointer: e.pointerId, start: this.pointFrom };
       this.putRef(this.pointed(this.pointFrom, h));
@@ -4084,14 +4090,9 @@ export class SheetView {
       if (d.orig === undefined) map.delete(p.index);
       else map.set(p.index, d.orig);
       const lines = this.wholeLines(p.kind, p.index) ?? [[p.index, p.index]];
-      wb.edit(p.kind === 'col' ? 'Column Width' : 'Row Height', () => {
+      wb.edit(sizeLabel(p.kind, p.size), () => {
         // with several whole columns (or rows) selected, they all get the new size
-        for (const [from, to] of lines) for (let i = from; i <= to; i++) {
-          // (dragged shut, it is hidden, and has its size again when it is shown)
-          const shut = Math.round(p.size) === 0;
-          if (p.kind === 'col') { if (shut) s.setColHidden(i, true); else s.setColWidth(i, p.size); } else if (shut) s.setRowHidden(i, true);
-          else s.setRowHeight(i, p.size);
-        }
+        sizeLines(s, p.kind, lines, p.size);
       }, this.place());
       this.metricsKey = '';
       this.render();

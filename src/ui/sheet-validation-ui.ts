@@ -99,7 +99,10 @@ export class SheetValidation {
       this.host.edit('Pick From Drop-down List', (sh) => {
         const own = sh.styleAt(r, c)?.numFmt;
         sh.setTyped(r, c, input);
-        if (!plain(format) && own !== '@' && plain(own)) sh.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: format });
+        // (a format an earlier pick from this list brought isn't the cell's own: 12 after 5% is not 1200%)
+        const brought = plain(own) || cells.some((x) => x.sheet.styleAt(x.row, x.col)?.numFmt === own);
+        const next = plain(format) ? undefined : format;
+        if (typeof value === 'number' && own !== '@' && brought && next !== (plain(own) ? undefined : own)) sh.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: next });
       });
       this.host.view.focus();
     }] as [string, () => void]), { asTyped: true });

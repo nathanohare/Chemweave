@@ -18,7 +18,7 @@ vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src
 
 const SLOW = 30_000;
 const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
-D.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+D.show = function (this: HTMLDialogElement) { this.setAttribute('open', ''); this.querySelector('button')?.focus(); }; // (a browser focuses its first control)
 D.close ??= function (this: HTMLDialogElement) { if (!this.hasAttribute('open')) return; this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
 
 /** The text the grid drew, how many rings it drew, and how many texts it measured. */
@@ -93,6 +93,18 @@ describe('clicking cells into a formula', () => {
     // again, from the same first cell
     o.press(o.at(4, 1), { shiftKey: true });
     expect(o.view.input.value).toBe('=SUM(A1:B5');
+    // Ctrl+click adds another, which Shift+click then extends
+    o.key('Control', { ctrlKey: true }, o.view.input.el);
+    o.press(o.at(2, 2), { ctrlKey: true });
+    expect(o.view.input.value).toBe('=SUM(A1:B5,C3');
+    o.press(o.at(3, 2), { shiftKey: true });
+    expect(o.view.input.value).toBe('=SUM(A1:B5,C3:C4');
+    // a new line in the formula ends it: a click after that leaves what is there
+    o.key('Enter', { altKey: true }, o.view.input.el);
+    expect(o.view.pointRef).toBeNull();
+    o.view.cancelEdit();
+    o.type('=SUM(');
+    o.press(o.at(0, 0));
     // a plain click starts again, and a letter typed ends it
     o.press(o.at(2, 2));
     expect(o.view.input.value).toBe('=SUM(C3');
@@ -128,6 +140,12 @@ describe('hidden rows and columns', () => {
     o.type('9'); o.key('Enter', {}, o.view.input.el);
     expect(o.view.sel.active).toEqual({ r: 4, c: 0 });
     expect(o.s.value(3, 0)).toBe('C');
+    // from a cell merged down several rows too, the next row is the one after the first
+    o.wb.edit('Merge', () => o.s.merge(block(6, 1, 9, 1)));
+    o.view.select(block(6, 0));
+    o.type('X'); o.key('Tab', {}, o.view.input.el);
+    o.type('9'); o.key('Enter', {}, o.view.input.el);
+    expect(o.view.sel.active).toEqual({ r: 7, c: 0 });
   }, SLOW);
 
   it('a column or row dragged shut, or given a size of 0, is hidden and comes back with its size', async () => {
@@ -147,6 +165,12 @@ describe('hidden rows and columns', () => {
     o.view.select(block(0, 1)); asked.next = { px: '0' };
     await o.priv.askSize('col');
     expect(o.s.hiddenCols.has(1)).toBe(true);
+    expect(o.wb.undoLabel).toBe('Hide Columns');
+    // a new size shows it, as in Excel
+    o.view.select(block(0, 0, 0, 2)); asked.next = { px: '70' };
+    await o.priv.askSize('col');
+    expect(o.view.colWidth(1)).toBe(70);
+    o.priv.undo();
     o.view.select(block(0, 0, 0, 2)); o.priv.hide('col', false);
     expect(o.view.colWidth(1)).toBe(90);
     // one a file or an earlier version left 0 pixels wide shows again too
@@ -154,6 +178,16 @@ describe('hidden rows and columns', () => {
     o.view.select(block(0, 0, 3, 2)); o.priv.hide('col', false); o.priv.hide('row', false);
     expect(o.view.colWidth(1)).toBeGreaterThan(0);
     expect(o.view.rowHeight(1)).toBeGreaterThan(0);
+  }, SLOW);
+
+  it('a new row height leaves the rows a filter hides hidden', async () => {
+    const o = open();
+    fill(o, [['Yield'], ['1'], ['2'], ['3']]);
+    o.wb.edit('Filter', () => { o.s.setFilter({ range: block(0, 0, 3, 0), conditions: {} }); o.s.setCondition(0, { kind: 'values', allowed: ['1', '3'] }); });
+    expect(o.s.hiddenRows.has(2)).toBe(true);
+    o.view.select(block(0, 0, 3, 0)); asked.next = { px: '30' };
+    await o.priv.askSize('row');
+    expect([o.s.hiddenRows.has(2), o.view.rowHeight(1)]).toEqual([true, 30]);
   }, SLOW);
 
   it('the names Undo shows for these commands are in Title Case', () => {
@@ -182,6 +216,9 @@ describe('a list of dates or percentages', () => {
     expect(pick(1, 1)).toBe('5%');
     expect(pick(2, 1)).toBe('0.050');
     expect(pick(3, 2)).toBe('12');
+    // the format of an earlier pick goes with it: 12 after 5% is not 1200%
+    expect([pick(1, 0), pick(1, 2), pick(1, 1)]).toEqual(['2024-01-01', '12', '5%']);
+    o.priv.undo(); o.priv.undo(); o.priv.undo();
     // one step to undo
     o.priv.undo(); o.priv.undo(); o.priv.undo();
     expect([o.s.value(1, 0), o.s.styleAt(1, 0)?.numFmt]).toEqual([null, undefined]);
@@ -235,6 +272,27 @@ describe('PivotTables', () => {
     expect(o.wb.sheets).toHaveLength(3);
     const made = o.wb.sheets.find((x) => x !== o.s && x !== o.src)!;
     expect([made.value(1, 0), made.value(2, 0), made.value(3, 0)]).toEqual(['Cu', 'Cu', null]);
+  }, SLOW);
+
+  it('Show Details asks for one too when only the numbers would differ, or lines are gone', () => {
+    const more = pivoted();
+    fill(more, [[], [], [], [], ['Cu', 'THF', '7']], more.src);
+    more.view.select(block(1, 1));
+    more.pivots.showDetails();
+    expect(more.wb.sheets).toHaveLength(2);
+    expect(more.flashes.at(-1)).toMatch(/Refresh/);
+    const fewer = pivoted();
+    fewer.wb.edit('Type', () => { for (const r of [1, 2, 3]) fewer.src.setInput(r, 0, 'Pd'); });
+    fewer.view.select(block(3, 1));
+    fewer.pivots.showDetails();
+    expect(fewer.flashes.at(-1)).toMatch(/Refresh/);
+    // a column label still sorts its own field
+    const o = pivoted({ cols: ['Solvent'] });
+    fill(o, [[], [], [], [], ['Ag', 'THF', '7']], o.src);
+    o.view.select(block(2, 0));
+    expect(o.pivots.labelFieldHere(o.s, o.s.pivots[0])).toBeUndefined();
+    o.view.select(block(1, 2));
+    expect(o.pivots.labelFieldHere(o.s, o.s.pivots[0])).toBe('Solvent');
   }, SLOW);
 
   it('Summarize Values By keeps a name typed for the value field, and renames one with the automatic name', async () => {
@@ -343,10 +401,10 @@ describe('drawing the grid', () => {
     expect(rings).toBeGreaterThan(20);
     expect(looked.mock.calls.length).toBeLessThan(100);
     // a merged cell whose first row is scrolled out of view keeps its ring
-    const all = rings;
     o.sc.scrollTop = o.view.rows.pos(5) + 2;
-    rings = 0;
+    looked.mockClear();
     o.view.draw();
-    expect(rings).toBeGreaterThanOrEqual(all - 6);
+    expect(looked.mock.calls.some(([r]) => r === 4)).toBe(true);
+    expect(looked.mock.calls.some(([r]) => r === 3)).toBe(false);
   }, SLOW);
 });

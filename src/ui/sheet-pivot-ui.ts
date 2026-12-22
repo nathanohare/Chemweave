@@ -10,7 +10,7 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { MAX_ROWS, MAX_COLS, rangeName } from '../sheet/refs';
+import { MAX_ROWS, MAX_COLS, rangeName, inRange, sameRange } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource, type PivotReport,
@@ -606,9 +606,21 @@ export class SheetPivots {
     if (pt?.last) this.view.select(pt.last);
   }
 
+  /** Says to refresh a report the sheet shows as it no longer would be written. */
+  private refreshFirst(): void {
+    this.host.flash('This PivotTable no longer matches its source data. Refresh it, then choose Show Details again.', 6000);
+  }
+
+  /** Is the active cell a number of the report on the sheet, which has another size now? */
+  private resized(s: Sheet, pt: PivotTable): boolean {
+    const rep = reportOf(this.wb, s, pt), was = pt.last, { r, c } = this.view.sel.active;
+    if (typeof rep === 'string' || !was || !inRange(was, r, c)) return false;
+    return !sameRange(was, reportRange(pt, rep)) && r >= pt.at.row + rep.body.row && c >= pt.at.col + rep.body.col;
+  }
+
   /**
    * Has the source changed since the report was written, so that body line `i` and column `j` are now
-   * for other items than the sheet shows? (The headings down to that line and across to that column
+   * for other items than the sheet shows (-1: no line, or no column, to compare)? (The headings down to that line and across to that column
    * are compared, with those of the report as it would be written now.)
    */
   private behind(s: Sheet, pt: PivotTable, rep: PivotReport, i: number, j: number): boolean {
@@ -636,7 +648,7 @@ export class SheetPivots {
     const b = this.bodyCell();
     if (!b || !b.pt.values.length) return null;
     // (which one can't be told by its place while the sheet shows an older report)
-    if (b.pt.values.length > 1 && this.behind(b.sheet, b.pt, b.rep, b.i, b.j)) return null;
+    if (b.pt.values.length > 1 && (b.pt.valuesOnRows ? this.behind(b.sheet, b.pt, b.rep, b.i, -1) : this.behind(b.sheet, b.pt, b.rep, -1, b.j))) return null;
     const rep = b.rep;
     return rep.rowLines[b.i]?.value ?? rep.colLines[b.j]?.value ?? 0;
   }
@@ -647,13 +659,17 @@ export class SheetPivots {
     if (!b) {
       // (a report that can't be laid out here has no records to show: why)
       const c = this.focusHere(), why = c ? reportOf(this.wb, c.sheet, c.pt) : null;
+      if (c && c.pt.values.length && this.resized(c.sheet, c.pt)) { this.refreshFirst(); return; }
       this.host.flash(typeof why === 'string' ? why : 'Click a number in the PivotTable to see the records behind it.', 6000);
       return;
     }
     const src = readSource(this.wb, b.pt, b.sheet);
     const rep = b.rep;
     if (typeof src === 'string') return;
-    if (this.behind(b.sheet, b.pt, rep, b.i, b.j)) { this.host.flash('The source data has changed since this PivotTable was refreshed. Refresh it, then choose Show Details again.', 6000); return; }
+    // (the records add up to the number clicked: more or fewer for the same items change it)
+    const { r, c } = this.view.sel.active, was = b.sheet.value(r, c), now = rep.cells[rep.body.row + b.i]?.[rep.body.col + b.j] ?? null;
+    const differs = typeof was === 'number' && typeof now === 'number' ? Math.abs(was - now) > 1e-9 * Math.max(Math.abs(was), Math.abs(now)) : typeof was === 'number' || typeof now === 'number';
+    if (differs || this.behind(b.sheet, b.pt, rep, b.i, b.j)) { this.refreshFirst(); return; }
     const rows = detailRecords(b.pt, src, rep, b.i, b.j);
     if (!rows) return;
     if (rows.length > MAX_ROWS || (rows[0]?.length ?? 0) > MAX_COLS) { this.host.flash('The detail records do not fit on a sheet.', 6000); return; }
@@ -684,7 +700,7 @@ export class SheetPivots {
         ['Show Details', () => this.showDetails()],
         ['Value Field Settings…', () => void this.valueSettings(vi)],
       );
-    } else if (this.bodyCell()) items.push(['Show Details', () => this.showDetails()]);
+    } else if (c.pt.values.length && (this.bodyCell() || this.resized(c.sheet, c.pt))) items.push(['Show Details', () => this.showDetails()]);
     items.push(
       ['PivotTable Options ▸', () => popupMenu(x, y, [
         ...(Object.keys(LAYOUT_NAMES) as PivotLayout[]).map((k): [string, () => void] => [`Show in ${LAYOUT_NAMES[k]}`, () => this.change('Report Layout', (p) => ({ ...p, layout: k }))]),
@@ -718,11 +734,10 @@ export class SheetPivots {
     const rep = reportOf(this.wb, s, pt);
     if (typeof rep === 'string') return undefined;
     const r = this.view.sel.active.r - pt.at.row, col = this.view.sel.active.c - pt.at.col;
-    // (an older report on the sheet has other labels at these places)
-    if (this.behind(s, pt, rep, Math.max(0, r - rep.body.row), Math.max(0, col - rep.body.col))) return undefined;
     if (col < rep.body.col && r >= rep.body.row) {
       const line = rep.rowLines[r - rep.body.row];
-      if (!line) return undefined;
+      // (in compact form the field goes by the line, and an older report on the sheet has others there)
+      if (!line || (pt.layout === 'compact' && this.behind(s, pt, rep, r - rep.body.row, -1))) return undefined;
       return pt.layout === 'compact' ? pt.rows[Math.max(0, line.path.length - 1)] : pt.rows[col];
     }
     if (r < rep.body.row && col >= rep.body.col && pt.cols.length) {

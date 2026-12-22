@@ -25,7 +25,7 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { MAX_CELLS, cutShort, deleteCount, lastLine, usedPart } from './sheet-lines';
+import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLabel, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
@@ -3225,15 +3225,7 @@ export class SheetMode {
     // (a cleared box is no size, not a size of nothing)
     const n = ans && ans.px.trim() !== '' ? Number(ans.px) : NaN;
     if (!ans || !Number.isFinite(n) || n < 0) return;
-    this.edit(kind === 'row' ? 'Row Height' : 'Column Width', (sh) => {
-      // (0 hides them, as in Excel: each has its size again when it is shown)
-      const shut = Math.round(n) === 0;
-      for (const a of areas) {
-        const end = this.reachOf(a, kind);
-        if (kind === 'row') for (let r = a.r1; r <= end; r++) { if (shut) sh.setRowHidden(r, true); else sh.setRowHeight(r, Math.min(2000, n)); }
-        else for (let c = a.c1; c <= end; c++) { if (shut) sh.setColHidden(c, true); else sh.setColWidth(c, Math.min(2000, n)); }
-      }
-    });
+    this.edit(sizeLabel(kind, n), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind)]), Math.min(2000, n)));
     v.focus();
   }
 
