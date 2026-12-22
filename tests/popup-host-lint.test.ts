@@ -21,7 +21,6 @@ const KNOWN_PAGE_LEVEL = new Set([
   'canvas-ribbon-boxes.ts',
   'design-panel.ts',
   'doc-compare-card.ts',
-  'doc-mode.ts',
   'doc-original-notes.ts',
   'float-box.ts',
   'guide-window.ts',
