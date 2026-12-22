@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { showTemplateWindow } from '../src/ui/template-window';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { findCells, replaceCell } from '../src/sheet/data-tools';
+import { shortHelp } from '../src/ui/property-dialog';
+import { PROPERTIES } from '../src/sheet/properties';
 import { chartFromRange } from '../src/sheet/chart';
+import { CellError } from '../src/sheet/values';
 import { Workbook } from '../src/sheet/workbook';
 import type { Tab } from '../src/workspace';
 import { rig, settleFrames, stubBrowser, type Rig } from './review-batch12-harness';
@@ -263,5 +266,111 @@ describe('1579 ▸ Page Layout view', () => {
     v.scroller.scrollLeft = 400;
     v.reveal(0, 0);
     expect([v.scroller.scrollTop, v.scroller.scrollLeft]).toEqual([0, 0]);
+  });
+});
+
+describe('1579 ▸ Insert Property Columns', () => {
+  const contents = () => ({ atoms: [{ id: 1, x: 0, y: 0, element: 'O' }], bonds: [], captions: [], arrows: [], shapes: [] }) as never;
+
+  it('puts its headings in the header row when the first compounds have no structure', () => {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('Type', () => {
+      ['Compound', 'Structure'].forEach((t, c) => s.setInput(0, c, t));
+      ['1', '2', '3', '4'].forEach((t, i) => s.setInput(i + 1, 0, t));
+      s.setStructure(3, 1, contents());
+      s.setStructure(4, 1, contents());
+    });
+    r.priv.insertPropertyColumns(s, 1, [{ name: 'FORMULA' }, { name: 'MW' }], s.currentRegion(3, 1));
+    expect([2, 3].map((c) => s.cell(0, c)?.input)).toEqual(['Formula', 'MW']);
+    expect([1, 2].map((row) => s.cell(row, 2)?.input)).toEqual([undefined, undefined]);
+    // a structure put in the first compound's row later is worked out too
+    expect(s.defAt(1, 2)).not.toBeNull();
+    expect(s.shownText(1, 3)).toBe('');
+  });
+
+  it('keeps to the heading right above the structures under a title', () => {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('Type', () => {
+      s.setInput(0, 0, 'Table 1. Products');
+      ['Compound', 'Structure'].forEach((t, c) => s.setInput(1, c, t));
+      s.setInput(2, 0, '1');
+      s.setStructure(2, 1, contents());
+    });
+    r.priv.insertPropertyColumns(s, 1, [{ name: 'MW' }], { r1: 1, c1: 0, r2: 2, c2: 1 });
+    expect(s.cell(1, 2)?.input).toBe('MW');
+  });
+
+  it('describes each property in whole words', () => {
+    expect(shortHelp(PROPERTIES.CLOGP.help)).toBe('Calculated logP (atomic contributions)');
+    for (const p of Object.values(PROPERTIES)) {
+      const t = shortHelp(p.help);
+      expect(t.split('(').length).toBe(t.split(')').length);
+    }
+  });
+});
+
+describe('1579 ▸ wrapped text', () => {
+  const lines = (r: Rig) => { drawNow(r); return texts.filter((t) => t.clip && !/^\d+$|^[A-Z]$/.test(t.text)).map((t) => t.text); };
+
+  it('breaks a word longer than its column onto more lines, and the row grows for them', () => {
+    const r = rig(), s = r.wb.sheet;
+    // (columns are 64 px wide with 3 px left at each side, letters 6 px: 9 to a line)
+    r.wb.edit('Type', () => { s.setInput(0, 0, 'After recrystallization now'); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { wrap: true }); });
+    expect(lines(r)).toEqual(['After', 'recrystal', 'lization', 'now']);
+    for (const t of texts.filter((x) => x.text === 'now' || x.text === 'After')) {
+      expect(t.y - 11).toBeGreaterThanOrEqual(t.clip!.y);
+      expect(t.y + 4).toBeLessThanOrEqual(t.clip!.y + t.clip!.h);
+    }
+  });
+
+  it('keeps characters whole, and copes with a very long word in a very narrow column', () => {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('Type', () => { s.setInput(0, 0, '\u{1F9EA}'.repeat(20)); s.setInput(1, 1, 'x'.repeat(32000)); s.setColWidth(1, 5); for (const c of [0, 1]) s.patchStyle({ r1: c, c1: c, r2: c, c2: c }, { wrap: true }); });
+    const t0 = performance.now();
+    const got = lines(r);
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(got.filter((t) => /[\uD800-\uDFFF]/.test(t)).every((t) => t.isWellFormed())).toBe(true);
+  });
+});
+
+describe('1579 ▸ the Totals Row box', () => {
+  it('is cleared when there is no room for the row', () => {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('Type', () => {
+      [['Solvent', 'Major'], ['THF', '70'], ['Mean', '70']].forEach((row, i) => row.forEach((t, c) => s.setInput(i, c, t)));
+      s.setInput(3, 5, 'note');
+      s.setTables([{ id: 1, name: 'Table1', range: { r1: 0, c1: 0, r2: 1, c2: 1 }, style: 'blue', header: true } as never]);
+    });
+    r.mode.view.select({ r1: 1, c1: 0, r2: 1, c2: 0 }, { r: 1, c: 0 });
+    const box = document.querySelector<HTMLInputElement>('[data-table-opt=totals]')!;
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(r.flashes.join()).toContain('no room');
+    expect(box.checked).toBe(false);
+    // with room, it stays checked
+    r.wb.edit('Clear', () => s.clear({ r1: 2, c1: 0, r2: 2, c2: 1 }, 'all'));
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(s.tables[0].totals).toBe(true);
+    expect(box.checked).toBe(true);
+  });
+});
+
+describe('1579 ▸ the formula bar beside a drawn structure', () => {
+  it('shows its SMILES when it arrives, and leaves typing alone', () => {
+    const r = rig(), s = r.wb.sheet;
+    let answer: unknown = null;
+    r.priv.chem.structure = () => answer ?? new CellError('#BUSY!');
+    r.wb.edit('Paste', () => s.setStructure(0, 0, { atoms: [{ id: 1, x: 0, y: 0, element: 'O' }], bonds: [], captions: [], arrows: [], shapes: [] } as never));
+    expect(r.priv.bar.value).toBe('');
+    answer = { smiles: 'Cc1ccccc1' };
+    r.priv.chem.onAnswers();
+    expect(r.priv.bar.value).toBe('Cc1ccccc1');
+    r.priv.nameBox.focus();
+    r.priv.nameBox.value = 'B1';
+    r.priv.chem.onAnswers();
+    expect(r.priv.nameBox.value).toBe('B1');
+    // (the side panel, drawn after this, needs every property: back to waiting for them)
+    answer = null;
   });
 });

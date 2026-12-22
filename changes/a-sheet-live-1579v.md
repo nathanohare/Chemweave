@@ -7,3 +7,4 @@ Fixed: Spreadsheet: Insert Property Columns puts its headings in the header row 
 Fixed: Spreadsheet: the Insert Property Columns window uses its whole width for the Hammett choices, and the description of cLogP is no longer cut off.
 Fixed: Spreadsheet: with Wrap on, a word longer than its column goes on to the next line instead of being cut off, on screen and in print.
 Fixed: Spreadsheet: Totals Row is no longer left checked when there is no room for the row.
+Fixed: Spreadsheet: the formula bar shows the SMILES of a structure just pasted, drawn or changed without selecting the cell again.

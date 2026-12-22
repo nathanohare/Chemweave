@@ -270,6 +270,7 @@ export class SheetMode {
       if (!wb) return;
       wb.recalc();
       this.view.refresh();
+      this.refreshBar();
       this.schedulePanel();
     };
     this.formatting = new SheetFormatting({
@@ -357,6 +358,7 @@ export class SheetMode {
       wb.onChange = () => {
         this.view.refresh();
         this.host.changed();
+        this.refreshBar();
         this.schedulePanel();
       };
       wb.recalc();
@@ -510,6 +512,12 @@ export class SheetMode {
       const rc = this.view.screenRect(this.view.sel.active.r, this.view.sel.active.c);
       this.formulas.useInFormulaMenu(rc?.left ?? 200, (rc?.bottom ?? 200) + 2);
     }
+  }
+
+  /** The active cell's contents changed (an answer about its structure came, or an edit): show them, but never over typing. */
+  private refreshBar(): void {
+    const at = document.activeElement;
+    if (!this.view.editing && at !== this.bar && at !== this.nameBox) this.showActive();
   }
 
   /** The name box and formula bar show the active cell. */
