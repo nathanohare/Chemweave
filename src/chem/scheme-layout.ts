@@ -88,9 +88,11 @@ export interface SchemePrefs {
   roleReach?: number | null;
   /** How far either side of the line an arrow points along such a structure can be, in bond lengths; null for 1. */
   roleLane?: number | null;
+  /** Number Compounds puts a new number above a yield or other text already under the structure, which moves down (else below it). */
+  numberAbove: boolean;
 }
 
-export const DEFAULT_SCHEME_PREFS: SchemePrefs = { structGap: null, plusGap: null, textGap: null, textGapBelow: null, textSize: null, textAlign: 'center', textAlignBelow: null, textAlignResults: null, resultsGap: null, resultsMin: null, listLeft: true, helpers: true, fit: true, lead: null, headGap: null, sameLength: true, roleReach: null, roleLane: null };
+export const DEFAULT_SCHEME_PREFS: SchemePrefs = { structGap: null, plusGap: null, textGap: null, textGapBelow: null, textSize: null, textAlign: 'center', textAlignBelow: null, textAlignResults: null, resultsGap: null, resultsMin: null, listLeft: true, helpers: true, fit: true, lead: null, headGap: null, sameLength: true, roleReach: null, roleLane: null, numberAbove: false };
 
 export const schemePrefs: SchemePrefs = { ...DEFAULT_SCHEME_PREFS };
 
@@ -145,6 +147,7 @@ export function parseSchemePrefs(raw: unknown): SchemePrefs {
   if (typeof r.helpers === 'boolean') out.helpers = r.helpers;
   if (typeof r.fit === 'boolean') out.fit = r.fit;
   if (typeof r.sameLength === 'boolean') out.sameLength = r.sameLength;
+  if (typeof r.numberAbove === 'boolean') out.numberAbove = r.numberAbove;
   const bonds = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.min(20, Math.max(0.2, v)) : null);
   out.roleReach = bonds(r.roleReach);
   out.roleLane = bonds(r.roleLane);

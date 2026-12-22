@@ -1185,6 +1185,8 @@ export interface Attachment {
   /** Above or below: its left or right edge lined up with the structure's (absent: middles lined up); shift is then from that edge. */
   align?: 'left' | 'right';
   role: 'label' | 'caption' | 'descriptors';
+  /** An ID label put beyond the captions tied on its side (Number Compounds, under a yield already there), not nearest the structure. */
+  outer?: true;
   /** For descriptors: what is shown, in order, and the ion for m/z and HRMS. */
   show?: DescriptorKey[];
   adduct?: string;

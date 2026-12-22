@@ -700,9 +700,10 @@ function hashText(s: string): string {
 
 const RANK: Record<Attachment['role'], number> = { label: 0, caption: 1, descriptors: 2 };
 
-/** Which of two tied captions on one side sits nearer the structure: ID label, then caption, then descriptors. */
+/** Which of two tied captions on one side sits nearer the structure: ID label, then caption, then descriptors (an outer ID label, last). */
 function nearer(x: Caption, y: Caption): number {
-  return RANK[x.attach!.role] - RANK[y.attach!.role] || x.id - y.id;
+  const rank = (a: Attachment) => (a.outer ? 3 : RANK[a.role]);
+  return rank(x.attach!) - rank(y.attach!) || x.id - y.id;
 }
 
 /**
@@ -907,6 +908,7 @@ export function attachFromTag(text: string | null): Attachment | undefined {
     // (a lab calculation is kept by its id: one this computer hasn't got is left out of the text)
     if (Array.isArray(v.show)) out.show = v.show.filter((k) => KEYS.includes(k) || (typeof k === 'string' && /^calc:[\w-]{1,20}$/.test(k)));
     if (typeof v.adduct === 'string') out.adduct = v.adduct;
+    if (v.outer === true && role === 'label') out.outer = true;
     if (v.keepText === true) out.keepText = true;
     if (v.formulaFallback === true) out.formulaFallback = true;
     if ((v.align === 'left' || v.align === 'right') && (out.side === 'below' || out.side === 'above')) out.align = v.align;

@@ -8513,6 +8513,9 @@ export class Editor {
     if ((opts.style === 'roman' || opts.style === 'ROMAN') && plan.last > ROMAN_MOST) return 'past-roman';
     const bold = opts.bold ?? fullLook(doc.style, 'label').bold;
     const made: number[] = [];
+    // (the yields to go below the numbers put above them)
+    const moved: { number: number; texts: number[] }[] = [];
+    const locked = opts.above ? figureHeld(doc).locked.captions : new Set<number>();
     doc.edit('Number Compounds', () => {
       // the Bold box is the drawing style's ID label bold
       if (bold !== fullLook(doc.style, 'label').bold) {
@@ -8533,8 +8536,15 @@ export class Editor {
         // centred under the structure and tied to it
         const c = doc.addCaption({ ...lookCaption(doc, 'label', l.item.atoms, [{ text: l.text }]), x: l.at.x, y: l.at.y });
         placeAttached(doc, c, m);
-        // (below a yield or other text already under the structure, not over it)
-        const over = l.clear === undefined ? 0 : l.clear + 0.1 * doc.style.bondLength - m.captionBox(doc.captions.get(c.id)!).y1;
+        // (below a yield or other text already under the structure, not over it; or above it, the text moved down. A
+        // locked text stays where it is, so the number goes below it)
+        const above = !!opts.above && !l.under?.ids.some((id) => locked.has(id));
+        if (!above && l.under?.tied) {
+          doc.updateCaption(c.id, { attach: { ...doc.captions.get(c.id)!.attach!, outer: true } });
+          placeAttached(doc, doc.captions.get(c.id)!, m);
+        }
+        if (above && l.under) moved.push({ number: c.id, texts: l.under.ids });
+        const over = l.clear === undefined || above ? 0 : l.clear + 0.1 * doc.style.bondLength - m.captionBox(doc.captions.get(c.id)!).y1;
         const tie = doc.captions.get(c.id)!.attach;
         if (over > 0 && tie) { doc.updateCaption(c.id, { attach: { ...tie, gap: tie.gap + over } }); placeAttached(doc, doc.captions.get(c.id)!, m); }
         this.sel.captions.add(c.id);
@@ -8552,6 +8562,7 @@ export class Editor {
         }
       }
       if (opts.align ?? true) alignNumbers(doc, made, m);
+      for (const { number, texts } of moved) moveBelow(doc, texts, number, m);
     });
     this.changed();
     return plan.labels.length;
@@ -12411,6 +12422,14 @@ export function alignNumbers(doc: Doc, ids: number[], m: Measure): void {
       placeAttached(doc, doc.captions.get(it.id)!, m);
     }
   }
+}
+
+/** Moves texts under a structure down together until they clear its new number; those tied to the structure stack below it by themselves (refitAttached). */
+function moveBelow(doc: Doc, texts: number[], number: number, m: Measure): void {
+  const loose = texts.map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c && !c.attach);
+  if (!loose.length) return;
+  const down = m.captionBox(doc.captions.get(number)!).y2 + 0.1 * doc.style.bondLength - Math.min(...loose.map((c) => m.captionBox(c).y1));
+  if (down > 0) for (const c of loose) doc.updateCaption(c.id, { y: c.y + down });
 }
 
 /** A structure's guide stops: each atom centre across and down, and the middle of them all. */

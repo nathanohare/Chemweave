@@ -5389,6 +5389,7 @@ function schemeFrom(got: Record<string, string>): Partial<SchemePrefs> {
     listLeft: got.listLeft !== 'false',
     helpers: got.helpers === 'true', fit: got.fit === 'true', sameLength: got.sameLength === 'true',
     roleReach: bonds(got.roleReach), roleLane: bonds(got.roleLane),
+    numberAbove: got.numberPlace === 'above',
   };
 }
 
@@ -5419,6 +5420,9 @@ async function schemeSettings(): Promise<void> {
     dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results), 0.2),
     dist('resultsMin', 'Minimum gap between arrow and Results', String(Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10), 0.5),
     { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
+    { name: 'hNumbers', label: 'Compound numbers', value: '', type: 'heading', sec: 'numbers' },
+    { name: 'numberPlace', label: 'Number a structure that has a yield', value: p.numberAbove ? 'above' : 'below', options: [{ value: 'below', label: 'Below the yield' }, { value: 'above', label: 'Above the yield' }],
+      help: 'Where Number Compounds puts a new number when a yield or other text is already under the structure. Above the yield moves that text down.' },
     { name: 'hRoles', label: 'Reaction roles and guides', value: '', type: 'heading', sec: 'roles' },
     { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
     { name: 'roles', label: 'Outline the roles of a selected reaction arrow', type: 'checkbox', value: String(editor.showRoles),
@@ -5468,7 +5472,7 @@ async function numberCompounds(): Promise<void> {
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
-  const n = editor.numberCompounds({ start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
+  const n = editor.numberCompounds({ above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
 }

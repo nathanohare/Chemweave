@@ -40,6 +40,8 @@ export interface Species {
   expected?: number;
   /** Why the ion read is worth a second look (an antiaromatic ring ion), shown as a warning after its name. */
   caution?: string;
+  /** A note on its equivalents (SpeciesEntry.equivNote). */
+  equivNote?: string;
   /**
    * A metal formula's atoms and bonds as drawn (Expand Text): each neutral ligand's lone pair given
    * to its metal kept as a coordination bond (order 9) from its donor atom, where `graph`, which
@@ -138,6 +140,7 @@ function fromEntry(e: SpeciesEntry, body: string, written: number): Species {
   const sp: Species = { body, written, charge: natural, graph: g, name: e.name, kind: e.kind };
   if (natural && written !== natural) sp.expected = natural;
   if (e.caution) sp.caution = e.caution;
+  if (e.equivNote) sp.equivNote = e.equivNote;
   return sp;
 }
 
