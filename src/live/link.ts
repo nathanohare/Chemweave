@@ -53,6 +53,8 @@ export interface LiveDrawing {
   cdxml: string;
   /** The front tab only: the selected structures as SMILES. */
   selected: string[];
+  /** What the SMILES can't say of the selected structures (structuresSmiles). */
+  selectedNote?: string;
 }
 
 /**

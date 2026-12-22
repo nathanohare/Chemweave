@@ -123,7 +123,7 @@ describe('a whole-molecule label on aluminum by a drawn dative bond', () => {
       for (const [x, y] of [[0, 20], [0, -20], [20, 0]]) d.addBond(al, d.addAtom(x, y, 17).id);
       d.addBond(d.addAtom(-20, 0, 6, { label: 'Me2CO' }).id, al, 1, 'dative');
     });
-    // (acetone and aluminum chloride: no source needed, the formulas as drawn)
+    // no source needed: acetone (Me2CO) and aluminum chloride, as drawn
     expect(canon(toMolfile(d, [...d.atoms.keys()]).molblock)).toBe(canon('CC(C)=O.Cl[Al](Cl)Cl'));
   });
 });
@@ -239,7 +239,8 @@ describe('the compound tables', () => {
   });
 
   it('have glyphosate isopropylammonium as its ions', () => {
-    // (isopropylammonium N-(phosphonomethyl)glycinate, its name in the Compendium of Pesticide Common Names: the carboxylate)
+    // PubChem CID 38078 is this salt; isopropylammonium N-(phosphonomethyl)glycinate, its name in the Compendium of
+    // Pesticide Common Names, says which acid group is the anion: the carboxylate of the glycinate
     const smiles = byCid(38078).smiles!;
     expect(smiles).toBe(canon('CC(C)[NH3+].[O-]C(=O)CNCP(O)(O)=O'));
   });

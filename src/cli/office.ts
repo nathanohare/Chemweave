@@ -8,7 +8,7 @@
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
 import { recordPicture } from '../render/picture';
-import { bakedPart, hasFx, hidesPart } from '../render/picture-fx';
+import { bakedPart, hidesPart, showsFx } from '../render/picture-fx';
 import { cliMeasure, cliBundledFaces } from './png-fonts';
 import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { readChemdrawObject } from '../io/chemdraw-object';
@@ -85,11 +85,11 @@ function pictures(o: OfficeOptions): OfficePictureDeps {
 export function pictureSettingsNotes(doc: Doc, format: OfficeFormat = 'pptx'): string[] {
   let n = 0, hidden = 0, plain = 0;
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'picture' || s.hidden) continue;
+    if (s.kind !== 'picture' || s.hidden || !showsFx(s)) continue;
     if (format === 'pptx') {
       if (bakedPart(s.fx)) n++;
     } else if (hidesPart(s.fx)) hidden++;
-    else if (hasFx(s.fx)) plain++;
+    else plain++;
   }
   const some = (k: number, one: string, many: string) => (k === 1 ? one : `${k} ${many}`);
   if (format === 'pptx') {
@@ -123,7 +123,7 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents(), scale, rot, flipH, flipV } } };
   const notes: string[] = pictureSettingsNotes(d.doc, 'docx');
   // (a drawing of nothing but pictures that settings hide is a gray box: the note for them says that, so the writer's own is left out)
-  const onlyHidden = ![...d.doc.shapes.values()].some((s) => s.kind !== 'picture' || (!s.hidden && !hidesPart(s.fx))) && !d.doc.atoms.size && !d.doc.arrows.size && !d.doc.captions.size;
+  const onlyHidden = ![...d.doc.shapes.values()].some((s) => s.kind !== 'picture' || (!s.hidden && !(showsFx(s) && hidesPart(s.fx)))) && !d.doc.atoms.size && !d.doc.arrows.size && !d.doc.captions.size;
   if (onlyHidden && notes.length) notes[0] = notes[0].replace('left out of the Word file', 'left out of the Word file, which holds a gray box in its place');
   const data = await writeDocx(t, { ...docxDepsWith(pictures(o)), warn: (w) => { if (!notes.includes(w) && !(onlyHidden && w === PICTURE_STANDIN_NOTE)) notes.push(w); } }, d.name);
   return { data, notes };
