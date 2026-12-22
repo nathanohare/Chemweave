@@ -57,7 +57,13 @@ function drawnSize(el: Element, page: Element): Drawn {
 
 /** A picture inside an SVG: its attribute's name, the equals sign, the quote and the address. */
 const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])(data:image\/[\s\S]*?)\3/gi;
-const unescapeAttr = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const NAMED: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
+/** An attribute's value as XML reads it (the line breaks of a long address are often written "&#10;"). */
+const unescapeAttr = (s: string) => s.replace(/&(?:(quot|apos|lt|gt|amp)|#(\d{1,7})|#x([\da-f]{1,6}));/gi, (all, name?: string, dec?: string, hex?: string) => {
+  if (name) return NAMED[name] ?? all;
+  const n = dec ? Number(dec) : parseInt(hex!, 16);
+  return n <= 0x10ffff ? String.fromCodePoint(n) : all;
+});
 const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** An SVG picture's own markup in gray (pictures print gray in black and white too), still an SVG; `raster` makes the pictures inside it gray. */

@@ -110,7 +110,7 @@ const bySlide = (o: PrintOptions) => o.slideLayout === '1' || o.slideLayout === 
 interface SheetFrom { place: number; page: LogicalPage }
 
 /** The sheets as they print: the pages picked, on the paper, in the colors chosen (pictures apart). */
-export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 'slides' | 'sheet'>): { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null; /** The first page on each sheet, and its place among the pages made. */ from: SheetFrom[] } | { error: string } {
+export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 'slides' | 'sheet'>): { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null; /** The first page on each sheet, and its place among the pages made. */ from: SheetFrom[]; /** Said beside the page count. */ note: string } | { error: string } {
   let places = job.pages.map((_p, i) => i);
   // (slides were picked when the pages were made; a sheet's choices are its own page setup)
   if (!src.slides) {
@@ -131,7 +131,9 @@ export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 
   const layout = src.sheet ? { ...sheetLayout({ ...o, paper: 'setup', margins: 'none', scaling: 'fit', orientation: 'auto' }), paper: null } : { ...sheetLayout(o, job.setupPaper), ownMargins: job.ownMargins };
   const out = layOutSheets(pages, layout);
   const from = out.pages.map((_p, i) => { const k = i * Math.max(1, layout.perSheet); return { place: places[k], page: pages[k] }; });
-  return { ...out, pages: out.pages.map((p) => recolorMarkup(p, o.color)), layout: src.sheet ? null : layout, from };
+  // (every page of a workbook goes on the paper of the first one picked)
+  const sizes = src.sheet ? new Set(pages.map((p) => [p.w, p.h].map(Math.round).sort((a, b) => a - b).join('×'))).size : 1;
+  return { ...out, pages: out.pages.map((p) => recolorMarkup(p, o.color)), layout: src.sheet ? null : layout, from, note: sizes > 1 ? 'pages set up for another paper are scaled to fit the first page’s paper' : '' };
 }
 
 let open: PrintScreen | null = null;
@@ -148,6 +150,8 @@ export class PrintScreen {
   private o: PrintOptions;
   /** The choices to keep for the mode: those last used, and those changed here (not the ones the file brought). */
   private kept: PrintOptions;
+  /** Sets the number typed in a field not left yet, or null. */
+  private typed: (() => void) | null = null;
   /** The pages are being made for the printer. */
   private busy = false;
   /** The page shown, with its pictures made, so zooming and resizing don't make them again. */
@@ -165,7 +169,7 @@ export class PrintScreen {
   private printer = '';
   /** The pages made, for the choices they were made for (makeKey). */
   private made: { key: string; job: PrintJob } | null = null;
-  private sheets: { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null; from: SheetFrom[] } | null = null;
+  private sheets: { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null; from: SheetFrom[]; note: string } | null = null;
   private at = 0;
   private gen = 0;
   private timer = 0;
@@ -310,13 +314,17 @@ export class PrintScreen {
     i.max = String(attrs.max);
     i.step = String(attrs.step);
     i.value = String(value);
-    i.addEventListener('change', () => {
+    // (Ctrl+P prints before the field is left: print sets what is typed)
+    i.addEventListener('input', () => { this.typed = commit; });
+    const commit = () => {
+      this.typed = null;
       const v = Number(i.value);
       if (!Number.isFinite(v)) { i.value = String(value); return; }
       const c = Math.min(attrs.max, Math.max(attrs.min, v));
       i.value = String(c);
       set(c);
-    });
+    };
+    i.addEventListener('change', commit);
     box.append(i);
     if (attrs.unit) box.append(` ${attrs.unit}`);
     row.append(name, box);
@@ -460,7 +468,7 @@ export class PrintScreen {
     els.push(this.select('Picture Quality', String(o.pictureDpi), [['300', '300 dpi'], ['600', '600 dpi'], ['1200', '1200 dpi']], (v) => this.change({ pictureDpi: Number(v) as PrintOptions['pictureDpi'] }), 'The most dots per inch a picture prints at: one with more is made smaller to this before printing, which keeps the printout quick. Drawings, text and lines always print sharp.'));
 
     // the paper
-    els.push(this.head('Paper', src.sheet ? 'These change the active sheet’s page setup (each one undone in one step) and are saved with the workbook. With Print Entire Workbook, the other sheets keep their own, and one set up for another paper is scaled to fit the first sheet’s paper.' : mode === 'document' ? 'The document’s own paper and margins are in Page Setup…; Paper here scales its pages to another paper.' : undefined));
+    els.push(this.head('Paper', src.sheet ? 'These change the active sheet’s page setup (each one undone in one step) and are saved with the workbook. With Print Entire Workbook, the other sheets keep their own, and one set up for another paper is scaled to fit the first page’s paper.' : mode === 'document' ? 'The document’s own paper and margins are in Page Setup…; Paper here scales its pages to another paper.' : undefined));
     if (src.sheet) {
       const sc = src.sheet, ps = sc.setup();
       els.push(this.select('Orientation', ps?.orientation ?? 'portrait', [['portrait', 'Portrait Orientation'], ['landscape', 'Landscape Orientation']], (v) => { sc.set('Orientation', { orientation: v === 'landscape' ? 'landscape' : undefined }); this.remake(true); }));
@@ -573,7 +581,7 @@ export class PrintScreen {
     if (first && 'current' in job && job.current !== undefined && !this.src.slides && this.o.which === 'all' && this.o.perSheet === 1) this.at = job.current;
     this.at = Math.max(0, Math.min(this.at, sheets.pages.length - 1));
     const pct = Math.round(sheets.scale * 100);
-    const said = [pct !== 100 && !this.src.sheet ? `printed at ${pct}%` : '', 'note' in job && job.note ? job.note : ''].filter(Boolean).join('; ');
+    const said = [pct !== 100 && !this.src.sheet ? `printed at ${pct}%` : '', sheets.note, 'note' in job && job.note ? job.note : ''].filter(Boolean).join('; ');
     this.status.textContent = said.charAt(0).toUpperCase() + said.slice(1);
     await this.drawPage();
   }
@@ -714,8 +722,10 @@ export class PrintScreen {
     if (this.printBtn.disabled || this.busy) return;
     this.busy = true;
     this.printBtn.disabled = true;
-    // (a sheet's paper choices are its own page setup, changed as they are picked: none can be meanwhile)
-    this.side.inert = true;
+    this.typed?.();
+    // (a sheet's paper choices are its own page setup, changed as they are picked: none can be meanwhile, nor its margins dragged)
+    this.drag = null;
+    this.side.inert = this.stage.inert = true;
     // (the choices as they are now: one changed while the pages are made is for the next printout)
     const o = this.snapshot();
     // (and the printer: the list can arrive meanwhile, and Print… promised the system's window)
@@ -736,7 +746,7 @@ export class PrintScreen {
       await this.host.print({ pages, w: sheets.w, h: sheets.h }, device);
     } finally {
       this.busy = false;
-      this.side.inert = false;
+      this.side.inert = this.stage.inert = false;
       this.printBtn.disabled = !!this.error;
     }
   }

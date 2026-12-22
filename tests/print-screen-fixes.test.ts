@@ -18,12 +18,13 @@ import { printOptionsOf } from '../src/deck/print-settings';
 import { Doc } from '../src/model';
 import { fieldTexts, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { goneInView, revText } from '../src/document/revisions';
+import { blankRef } from '../src/document/references';
 import { recordPages } from '../src/document/doc-paint';
 import { DocFile } from '../src/document/doc-file';
 import { documentMeasure } from '../src/text/font-measure';
 import { emptyTable } from '../src/table';
 import { Workbook } from '../src/sheet/workbook';
-import { printSheet } from '../src/ui/sheet-print';
+import { printSheet, workbookNumbers } from '../src/ui/sheet-print';
 import { rig, stubBrowser } from './review-batch12-harness';
 
 const page = (i: number, w = 612, h = 792) => ({ html: `<svg><text>Page ${i}</text></svg>`, w, h });
@@ -40,6 +41,12 @@ describe('Grayscale', () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>';
     const got = await graySvgUrl(`data:image/svg+xml,${encodeURIComponent(svg)}`, async () => 'data:image/png;base64,BBBB');
     expect(decodeURIComponent(got)).toContain('href="data:image/png;base64,BBBB"');
+  });
+  it('reads the address of a picture inside an SVG that is written over several lines', async () => {
+    const asked: string[] = [];
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AA&#10;A&#xA;A"/><image href="data:image/png;base64,A&amp;#10;A"/></svg>';
+    await graySvgUrl(`data:image/svg+xml,${encodeURIComponent(svg)}`, async (u) => { asked.push(u); return u; });
+    expect(asked).toEqual(['data:image/png;base64,AA\nA\nA', 'data:image/png;base64,A&#10;A']);
   });
 });
 
@@ -64,6 +71,24 @@ describe('the Print screen', () => {
     expect(print).toHaveBeenCalledTimes(1);
     expect(print.mock.calls[0][0].pages.join('')).toContain('Page 2');
     expect(print.mock.calls[0][0].pages).toHaveLength(1);
+  });
+
+  it('prints with the scale typed just before Ctrl+P, and takes no dragged margin meanwhile', async () => {
+    let done!: () => void;
+    const made = new Promise<void>((r) => { done = r; }), print = vi.fn();
+    let asked = 0;
+    const s = openPrintScreen(source({ make: async () => { if (asked++) await made; return { pages: [page(1)] }; }, makeKey: () => String(asked) }), { print, flash: vi.fn() });
+    await wait();
+    choose(s, 'Scaling', 'custom');
+    await wait();
+    const scale = [...s.el.querySelectorAll('.ps-row')].find((r) => r.querySelector('.ps-name')?.textContent === 'Scale')!.querySelector('input')!;
+    scale.value = '50'; scale.dispatchEvent(new Event('input', { bubbles: true }));
+    scale.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true }));
+    expect(s.el.querySelector<HTMLElement>('.ps-stage')!.inert).toBe(true);
+    done();
+    await wait();
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(print.mock.calls[0][0].pages[0]).toContain('scale(0.5)');
   });
 
   it('keeps several pages on one sheet apart, whatever the custom scale', () => {
@@ -140,7 +165,36 @@ describe('printing a part of a document', () => {
   });
 });
 
+describe('the bibliography of a part of a document', () => {
+  it('has the numbers its citations have, those of the whole document', () => {
+    const d = newDocument(), n = runStyleOf(d.styles.Normal), P = paraFromStyle(d.styles.Normal, {});
+    const ref = (id: string) => ({ ...blankRef(), id, authors: ['Researcher, A.'], title: `Paper ${id}`, year: '2020' });
+    const f = new DocFile({ ...d, runs: [{ ...n, text: 'One' }, objectRun(1, n), { ...n, text: '\nTwo' }, objectRun(2, n), objectRun(3, n), { ...n, text: '\n' }, objectRun(4, n)], paras: [P, P, P],
+      references: [ref('a'), ref('b'), ref('c')], objects: { 1: { kind: 'cite', refs: ['a'] }, 2: { kind: 'cite', refs: ['b'] }, 3: { kind: 'cite', refs: ['c'] }, 4: { kind: 'bib' } } } as never, documentMeasure((t: string, size: number) => t.length * size * 0.5));
+    const part: DocText = { ...f.t, runs: [{ ...n, text: 'Two' }, ...f.t.runs.filter((r) => r.obj !== undefined && r.obj > 1).flatMap((r) => (r.obj === 4 ? [{ ...n, text: '\n' }, r] : [r]))], paras: [P, P], track: undefined };
+    const lay = f.layoutApart(part, { mode: 'none' });
+    expect([lay.fields.get(2), lay.fields.get(3)].map((x) => x!.replace(/\D/g, ''))).toEqual(['2', '3']);
+    const words = recordPages(part, lay, () => null).flatMap((p) => p.items).map((i) => (i.kind === 'text' ? i.text : '')).join('').replace(/\s/g, '');
+    expect(words).toMatch(/\(1\).*\(2\).*\(3\)/);
+  });
+});
+
 describe('Print Current Page in Draft view', () => {
+  it('is the page a table in a table, or an endnote, is on', () => {
+    const d = newDocument(), n = runStyleOf(d.styles.Normal), P = paraFromStyle(d.styles.Normal, {});
+    const outer = emptyTable(1, 1, 11);
+    outer.rows[0][0].runs = [objectRun(2, n)];
+    const f = new DocFile({ ...d, runs: [{ ...n, text: 'line' }, objectRun(3, n), { ...n, text: '\nline'.repeat(119) + '\n' }, objectRun(1, n)], paras: Array.from({ length: 121 }, () => P),
+      objects: { 1: { kind: 'table', table: outer }, 2: { kind: 'table', table: emptyTable(1, 1, 11) }, 3: { kind: 'note', end: true, runs: [{ ...n, text: 'Endnote' }], paras: [{}] } } } as never, documentMeasure((t: string, size: number) => t.length * size * 0.5));
+    const lay = f.printLayout({ mode: 'none' });
+    f.view = { ...f.view, kind: 'draft' };
+    f.ed.anchor = f.ed.focus = 0;
+    expect(f.editCell(2, 0, 0)).toBeTruthy();
+    expect(f.caretPage(lay)).toBe(lay.pages.length - 1);
+    expect(f.editNote(3)).toBeTruthy();
+    expect(f.caretPage(lay)).toBe(lay.notes.get(3)!.page);
+    expect(f.caretPage(lay)).toBeGreaterThan(0);
+  });
   it('is the page the cursor is on, in the text or in a table on it', () => {
     const d = newDocument(), n = runStyleOf(d.styles.Normal), P = paraFromStyle(d.styles.Normal, {});
     const f = new DocFile({ ...d, runs: [{ ...n, text: 'line\n'.repeat(120) }, objectRun(1, n)], paras: Array.from({ length: 121 }, () => P),
@@ -170,7 +224,22 @@ describe('printing a spreadsheet', () => {
     expect(deps.cellHtml).not.toHaveBeenCalled();
     got.page(1);
     expect(deps.cellHtml.mock.calls.length).toBeLessThan(2000);
-    expect(got.next).toBe(5 + got.count);
+  });
+  it('numbers a whole workbook with no page above the last, whichever sheet has a First Page Number', () => {
+    expect(workbookNumbers([{ count: 3 }, { count: 2 }])).toEqual([{ from: 1, total: 5 }, { from: 4, total: 5 }]);
+    // (goes on from the first sheet's own number)
+    expect(workbookNumbers([{ count: 3, first: 5 }, { count: 3 }])).toEqual([{ from: 5, total: 10 }, { from: 8, total: 10 }]);
+    // (starts again at the third sheet; the second has nothing to print, and its number is not used)
+    expect(workbookNumbers([{ count: 2 }, { count: 0, first: 9 }, { count: 2, first: 1 }, { count: 1 }]).filter((_n, i) => i !== 1)).toEqual([{ from: 1, total: 2 }, { from: 1, total: 3 }, { from: 3, total: 3 }]);
+    const wb = new Workbook(['One']);
+    wb.sheet.pageSetup = { printArea: [{ r1: 0, c1: 0, r2: 1, c2: 1 }], firstPage: 5, footer: { center: 'Page &P of &N' } } as never;
+    expect(printSheet(wb, wb.sheet, deps, { file: 'a.xlsx', numbers: { from: 5, total: 9 } })!.page(0)).toContain('Page 5 of 9');
+  });
+  it('says pages are scaled to the first one’s paper only when some of those picked are', () => {
+    const pages = [page(1), page(2), page(3, 595, 842)], src = { sheet: {} as PrintSource['sheet'] };
+    expect(sheetsOf({ pages }, defaultOptions('sheet'), src)).toMatchObject({ note: expect.stringMatching(/scaled to fit the first page’s paper$/) });
+    expect(sheetsOf({ pages }, { ...defaultOptions('sheet'), which: 'custom', range: '1-2' }, src)).toMatchObject({ note: '' });
+    expect(sheetsOf({ pages: [page(1), page(2, 792, 612)] }, defaultOptions('sheet'), src)).toMatchObject({ note: '' });
   });
   it('says so rather than freeze when the titles to repeat are a page of a million cells', () => {
     const wb = new Workbook(['Sheet1']);

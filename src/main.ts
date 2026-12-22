@@ -247,6 +247,7 @@ import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, placeSvg } from './print-layout';
 import { printPages } from './ui/print';
+import { workbookNumbers } from './ui/sheet-print';
 import { openPrintScreen, type PrintSource } from './ui/print-screen';
 import { defaultOptions, type LogicalPage, type PrintOptions } from './print-job';
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
@@ -11359,24 +11360,19 @@ function printSource(tab: Tab): PrintSource | null {
         if (o.sheetWhat === 'workbook') {
           // every sheet with something on it, each as its own page setup has it
           const wb = sheetMode.view.wb, pages: LogicalPage[] = [];
-          let missed = 0, from = 1;
-          // (page numbers go on from sheet to sheet, as Excel prints a workbook)
-          const total = wb ? wb.sheets.reduce((n, _s, i) => n + sheetMode.printedCount(i), 0) : 0;
+          let missed = 0;
+          const numbers = workbookNumbers((wb?.sheets ?? []).map((s, i) => ({ count: sheetMode.printedCount(i), first: s.pageSetup?.firstPage })));
           for (let i = 0; wb && i < wb.sheets.length; i++) {
             const one = { sheet: i, selection: false, ignoreArea: false };
             const objects = await sheetMode.printedObjects(one, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
             // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
             if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
-            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: { from, total } });
+            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: numbers[i] });
             if (!got) continue;
             missed += objects.missed;
-            from = got.next;
             for (const p of sheetPages(got)) pages.push(p);
           }
-          // (every page is printed on the first one's paper)
-          const sizes = new Set(pages.map((p) => [p.w, p.h].map(Math.round).sort((a, b) => a - b).join('×')));
-          const note = [sizes.size > 1 ? 'sheets set up for another paper are scaled to fit the first sheet’s' : '', missedNote(missed)].filter(Boolean).join('; ');
-          return pages.length ? { pages, note } : { error: 'There is nothing in this workbook to print.' };
+          return pages.length ? { pages, note: missedNote(missed) } : { error: 'There is nothing in this workbook to print.' };
         }
         const how = { selection: o.sheetWhat === 'selection', ignoreArea: o.sheetWhat === 'used' };
         const objects = await sheetMode.printedObjects(how, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);

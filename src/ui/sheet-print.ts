@@ -42,8 +42,6 @@ export interface PrintedSheet {
   cells(i: number): number;
   /** Every page (all made). */
   readonly pages: string[];
-  /** The page number after the last one, for the next sheet of a workbook printed whole. */
-  next: number;
   w: number;
   h: number;
   scale: number;
@@ -53,7 +51,7 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
 
 /** What to print of a sheet: `selection`, only these cells (in place of the print area); `ignoreArea`, everything in use. */
-export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date; /** The page numbers of a workbook printed whole: this sheet's first, and how many in all. */ numbers?: { from: number; total: number } }
+export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date; /** The page numbers of a workbook printed whole: this sheet's first, and the last in all (workbookNumbers). */ numbers?: { from: number; total: number } }
 
 /** The sheet cut into pages as it would be printed, or null when there is nothing to print. */
 function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
@@ -78,12 +76,11 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: S
   if (!L) return null;
   const { sizes, ps, pag, colPos, rowPos } = L;
   const date = opts.date ?? new Date();
-  // (a first page number set for the sheet is used as it is)
-  const first = ps?.firstPage ?? opts.numbers?.from ?? 1;
-  const last = ps?.firstPage === undefined && opts.numbers ? opts.numbers.total : first + pag.pages.length - 1;
+  const first = opts.numbers?.from ?? ps?.firstPage ?? 1;
+  const last = opts.numbers?.total ?? first + pag.pages.length - 1;
   const made: string[] = [], count = pag.pages.length;
   const page = (i: number) => (made[i] ??= pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, pag.pages[i], sizes, colPos, rowPos, deps, { page: first + i, pages: last, sheet: s.name, file: opts.file, date }, i === 0));
-  return { count, page, cells: cellCounter(pag, ps, sizes), get pages() { return pag.pages.map((_p, i) => page(i)); }, next: first + count, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+  return { count, page, cells: cellCounter(pag, ps, sizes), get pages() { return pag.pages.map((_p, i) => page(i)); }, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
 }
 
 /** The most pages listed for printing (a few are picked from them; the Print screen makes far fewer at once). */
@@ -106,6 +103,22 @@ function cellCounter(pag: Pagination, ps: PageSetup | null, sizes: SheetSizes): 
     const p = pag.pages[i];
     return (shown('r', p.rows) + (ps?.titleRows ? shown('r', ps.titleRows) : 0)) * (shown('c', p.cols) + (ps?.titleCols ? shown('c', ps.titleCols) : 0));
   };
+}
+
+/**
+ * The page numbers of a workbook printed whole, sheet by sheet (`count` pages each): they go on from sheet to sheet, as Excel
+ * prints a workbook, and start again at a sheet's own First Page Number (`first`). The last number is that of the last sheet
+ * before the next one that starts again, so no page's number is above it.
+ */
+export function workbookNumbers(sheets: readonly { count: number; first?: number }[]): { from: number; total: number }[] {
+  let next = 1;
+  const out = sheets.map(({ count, first }) => {
+    const from = (count ? first : undefined) ?? next;
+    next = from + count;
+    return { from, total: next - 1 };
+  });
+  for (let i = sheets.length - 2; i >= 0; i--) if (!sheets[i + 1].count || sheets[i + 1].first === undefined) out[i].total = out[i + 1].total;
+  return out;
 }
 
 /** How many pages a sheet prints on. */

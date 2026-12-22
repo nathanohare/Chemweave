@@ -617,6 +617,8 @@ export class DocLayouter {
 
   /** What the fields, references and note numbers show, in place of working it out from the text (a part of a document laid out by itself: File > Print > Print Selection). */
   fieldsFrom: Map<number, string> | null = null;
+  /** The bibliography's entries, in place of the references cited in the text laid out (as fieldsFrom). */
+  entriesFrom: BibEntry[] | null = null;
 
   /** How many pages the last layout had (for the Number of Pages field). */
   private pageCount = 1;
@@ -754,7 +756,7 @@ export class DocLayouter {
     }
     // the bibliography's entries (worked out once: every bibliography in the text shows them)
     const hasBib = Object.values(t.objects).some((o) => o.kind === 'bib');
-    const entries = hasBib ? bibliography(t, this.goneOf(t)) : [];
+    const entries = hasBib ? this.entriesFrom ?? bibliography(t, this.goneOf(t)) : [];
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
     const tocs = new Map<number, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocEntries(t, o.levels, fields));
