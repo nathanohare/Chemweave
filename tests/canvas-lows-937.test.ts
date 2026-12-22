@@ -419,7 +419,7 @@ describe('Settings that change how labels are drawn', () => {
   /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
   const PREF_STAND_INS = [
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
     'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
@@ -427,7 +427,7 @@ describe('Settings that change how labels are drawn', () => {
     'withRenamedTools', 'RENAMED_TOOLS',
     'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
-    'arrowGaps', 'arrowRules', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
+    'arrowGaps', 'arrowRules', 'resonanceTips', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
     'docPagePrefs', 'docRead', 'docRulerPrefs', 'electronPrefs', 'favoriteStrips', 'formulaBarPrefs', 'guidesOn',
     'haptoLook', 'iPadApp', 'keymap', 'labelPrefs', 'liveLink', 'livePrefs', 'matchStructure', 'modeColours',
     'modeStyles', 'ownNicknames', 'ownStyles', 'parseDocPins', 'placeSidePanel', 'placeTabs', 'placeTextBar',
@@ -790,6 +790,8 @@ describe('Copy as RXN keeps AND and OR groups', () => {
 });
 
 describe('Smart Scheme gallery height', () => {
+  // (loaded first, on its own time: on a busy machine the gallery's modules alone can take most of a test's 5 s)
+  beforeAll(async () => { await later('ui/smart-gallery'); }, 60000);
   it('Smart Scheme gallery height ▸ the gallery is fitted again when a taller tab is shown, keeping where it was scrolled to', async () => {
     const { showSmartGallery, closeSmartGallery } = await later('ui/smart-gallery');
     const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');

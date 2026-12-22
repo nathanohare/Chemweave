@@ -8,7 +8,7 @@ import { bracketStop, multParts, plainDigits, plainMinus, plainSpaces, peakCount
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -327,7 +327,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     // (a count written before its shift, "2CH 130.1": the next shift's)
     let pending: number | undefined;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
-      if (tooLong(body, m)) { re.lastIndex = digitsEnd(body, m.index); continue; }
+      // (a number too long to be a shift is passed over, and the run goes on after it, "170, 123456789012, 128")
+      if (tooLong(body, m)) { const end = digitsEnd(body, m.index); if (run && RUN_GAP.test(body.slice(runEnd, m.index))) runEnd = end; re.lastIndex = end; continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       // (a compound's number with a colon after it, "of compound 1.2: 170.5", is no shift; nor, before the list starts (a δ
@@ -351,7 +352,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // (a number with a unit after it, or a year, is a condition and no shift, and ends the list's first run: "170.5,
       // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCondition, as the SI Project reads
       // them; outside review of PR #1282)
-      if (!m[3] && isCondition(body, m.index, m.index + m[0].length)) { run = false; continue; }
+      if (temperatureTwice(body, m.index, m.index + m[1].length) || (!m[3] && isCondition(body, m.index, m.index + m[0].length))) { run = false; continue; }
       // (any other word that starts with a whole number, "3F", is no shift either, and the run goes on past it; but one with a
       // multiplicity's letter, its unit or, above 100, a bare C is, "171, 162d, 115", "14ppm", "171C")
       if (!m[3] && m[2] === undefined && !m[1].includes('.')) {

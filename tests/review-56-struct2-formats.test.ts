@@ -30,7 +30,7 @@ const ketOf = (b: Built) => JSON.stringify({ root: { nodes: [{ $ref: 'mol0' }] }
 const mrvOf = (b: Built, more = '') => `<cml><MDocument><MChemicalStruct><molecule molID="m1"><atomArray>${b.atoms.map(([l, x, y], i) => `<atom id="a${i + 1}" elementType="${l}" x2="${x * 1.54}" y2="${y * 1.54}"/>`).join('')}</atomArray><bondArray>${b.bonds.map(([p, q], i) => `<bond id="b${i + 1}" atomRefs2="a${p + 1} a${q + 1}" order="1"/>`).join('')}</bondArray>${b.groups.map((g, i) => `<molecule molID="m${i + 2}" id="sg${i + 1}" role="${g.n !== undefined ? 'SruSgroup' : 'MultipleSgroup'}" atomRefs="${g.atoms.map((k) => `a${k + 1}`).join(' ')}" title="${g.n ?? g.mul}"/>`).join('')}${more}</molecule></MChemicalStruct></MDocument></cml>`;
 const FORMATS = [['ket', ketOf], ['mrv', mrvOf]] as const;
 
-function open(fmt: 'ket' | 'mrv' | 'cdjson' | 'cml', text: string) {
+function open(fmt: 'ket' | 'mrv' | 'cdjson' | 'cml' | 'sdf', text: string) {
   const scene = readScene(fmt, text)!;
   return { doc: sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, notes: queryNotes(scene) };
 }
@@ -304,9 +304,12 @@ describe('labels in ChemDoodle and Marvin files', () => {
     expect(got('see text').notes).toEqual([expect.stringMatching(/^1 atom with an alias that can't be read as chemistry is shown as that text, so it is not in the formula/)]);
     for (const a of ['Ph', 'R1', 'Ar']) expect(got(a).notes, a).toEqual([]);
   });
-  it('other files keep one unit of a count too large, and say so', () => {
+  it('a CML file keeps one unit of a count too large and says so; an SD file keeps its brackets and count', () => {
     const { doc } = open('ket', ketOf({ atoms: chain(3), bonds: line(3), groups: [{ atoms: [1], mul: 5000 }] }));
-    expect(writeSdfFile(doc).notes!.join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    expect(writeCmlFile(doc).notes!.join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    const sdf = writeSdfFile(doc);
+    expect(sdf.notes).toEqual([]);
+    expect(texts(open('sdf', sdf.text).doc)).toEqual([['5000', 1, 2]]);
   });
 });
 

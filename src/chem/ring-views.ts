@@ -243,12 +243,13 @@ const ORDERS: number[][] = [];
 for (const dir of [1, -1]) for (let k = 0; k < 6; k++) ORDERS.push([0, 1, 2, 3, 4, 5].map((i) => (((k + dir * i) % 6) + 6) % 6));
 
 /**
- * How far a reading turns its shape. Near a quarter turn the negative way counts for 15° more: a chair
+ * How far a reading turns its shape. Near a quarter turn the negative way counts for 14.7° more: a chair
  * turned a quarter turn is as far from upright as its mirror image turned the other way, so the
  * rounding of a file's coordinates or of a scaled drawing, a thousandth of a degree, must not choose
- * between the two (#321 on #1550). The reading changes at 97.5° instead, which turning by steps never stops at.
+ * between the two (#321 on #1550). The reading changes at 97.35° instead: between two tenths of a degree, so no angle turned by
+ * steps or typed in tenths, halves or quarters is as near to one reading as to the other.
  */
-const NEAR_QUARTER = Math.PI / 24;
+const NEAR_QUARTER = (7.35 * Math.PI) / 180;
 const turnCost = (turn: number) => Math.abs(turn) + (turn < 0 && Math.abs(-turn - Math.PI / 2) < NEAR_QUARTER ? 2 * NEAR_QUARTER : 0);
 const score = (f: { misfit: number; turn: number }) => f.misfit + 0.05 * turnCost(f.turn) / Math.PI;
 /**

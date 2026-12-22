@@ -46,6 +46,10 @@ import * as rt from '../src/richtext';
 import { chordLocal, ellipseArcPoints } from '../src/objects';
 import { Workbook, type Cell } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { hybridsOnPage } from '../src/chem/hybrid';
+
+// (hybrids on the page are not offered yet: chem/hybrid.ts; what they do there is tested all the same)
+hybridsOnPage.allowed = true;
 
 // ---------------------------------------------------------------------------------------------
 // The fields, read from the model's own source
@@ -176,6 +180,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     cdxInner: { v: { label: 'OMe', type: 'Fragment', xml: '<fragment id="900"><n id="901" p="0 0"/></fragment>' }, with: { label: 'OMe' }, cmp: (w, g) => same({ label: 'OMe', type: 'Fragment' }, g) && /^<fragment/.test(String((g as { xml?: string } | undefined)?.xml)) },
     alt: { v: 'Ethanol, a two-carbon alcohol' },
     showCarbon: { v: true },
+    // (a drawn resonance hybrid's charge, shown beside its brackets)
+    hybrid: { v: true, with: { charge: -1, hideCharge: true, z: 8 } },
     asTyped: { v: true, with: { label: 'NH2' }, alone: true },
     bare: { v: true, alone: true },
     // (a ChemDraw label that gave no hydrogen count: its N is an amine's, as ChemDraw reads it)
@@ -222,6 +228,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     hashSpacing: { v: 3.5 },
     marginWidth: { v: 2.5 },
     bondLength: { v: 20 },
+    hybrid: { v: 1.5 },
     circle: { v: true, with: { order: 1.5 } },
     plain: { v: true, with: { order: 1.5 } },
     z: { v: 3 },
@@ -585,6 +592,9 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
     canvas: 'a canvas slide is saved as a slide for each keyframe and read back as one (tests/canvas-slides.test.ts)',
     section: "a slide's section is saved as the deck's list of sections (PptxRead.sections, how many slides each) and set again from it when the deck is opened (tests/sections.test.ts)",
     notesKept: "the notes page as read from a file (needs one from a file): its notes written back as they were while unchanged (tests/pptx-lost-edits-b6.test.ts, tests/pptx-fidelity.test.ts), and its pictures, text boxes and shapes (NotesKept.shapes) whatever the notes say, also through Deck.setNotes (tests/pptx-mediums-1223.test.ts)",
+  },
+  ParaStyle: {
+    leftOut: "never in a file: the SI Live Preview's own note of the pages it leaves out (tests/c-si-1582-contents.test.ts)",
   },
   TextRun: {
     text: 'the text itself: checked in every case',

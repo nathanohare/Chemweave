@@ -57,13 +57,13 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
+import { addBookmark, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
@@ -152,6 +152,7 @@ import {
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
 import { trimEndNewlines } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 export interface DocModeHost {
   flash(msg: string, ms?: number): void;
@@ -2073,6 +2074,7 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     const kind = got.what as GoToKind;
     this.goToKind = kind;
+    if (kind === 'bookmark' && bookmarkInner(f.t, got.n.trim()) && this.goToPlace(`#${got.n.trim()}`)) return;
     const at = goToOffset(kind, kind === 'bookmark' ? got.n : got.n.replace('−', '-'), f.t, f.layout(), f.ed.start);
     const name = GO_TO_KINDS.find(([k]) => k === kind)?.[1].toLowerCase() ?? kind;
     if (at === null) { this.host.flash(kind === 'bookmark' ? `There is no bookmark called ${got.n.trim()}.` : `There is no such ${name} in this document.`); return; }
@@ -2192,7 +2194,7 @@ export class DocumentMode {
       ...(typingPrefs.spelling ? ch.spell.map(([start, end]) => ({ start, end, color: SELECTION_SQUIGGLE })) : []),
       ...(typingPrefs.chemCheck !== false ? ch.issues.map(({ start, end }) => ({ start, end, color: FORMATTING })) : []),
     ];
-    squiggles.push(...marks(this.checks()));
+    pushAll(squiggles, marks(this.checks()));
     for (const id of f.layout().tables.keys()) {
       const o = f.t.objects[id];
       if (o?.kind !== 'table') continue;
@@ -2251,13 +2253,13 @@ export class DocumentMode {
     if (issue) {
       // (a fix found in the text as it reads, over text tracked as deleted: the deletion stays)
       item(`${issue.message}: Change to ${issue.fixed}`, () => ed.fix(keepDeleted(ed.t.runs, issue.edits), 'fix'));
-      item('Leave as Written', () => { ignored.add(ed.text.slice(issue.start, issue.end).toLowerCase()); this.checkCache.clear(); this.checked = null; this.redraw(); });
+      item('Leave as Written', () => { ignored.add(readsAs(ed.t.runs, issue.start, issue.end, ed.isAnchor).toLowerCase()); this.checkCache.clear(); this.checked = null; this.redraw(); });
     }
     if (word) {
       if (issue) line();
       const [a, b] = word;
       // (the word as it reads, without text tracked as deleted in it, which a suggestion leaves as it is)
-      const text = rt.plainText(proofedRuns(rt.sliceRuns(ed.t.runs, a, b), ed.isAnchor).runs);
+      const text = readsAs(ed.t.runs, a, b, ed.isAnchor);
       const sugg = this.speller?.suggestions(text) ?? [];
       for (const w of sugg) item(w, () => ed.fix(keepDeleted(ed.t.runs, [{ start: a, end: b, text: w }]), 'spell'));
       if (!sugg.length) item('No Suggestions', null);
@@ -3825,6 +3827,9 @@ export class DocumentMode {
     if (f.box) this.stopBox();
     const at = paraRange(f.ed.text, para).start;
     f.ed.setCaret(at);
+    // (one in a table's cell, a text box or a note: the caret goes to its paragraph there, as in Word)
+    const inner = this.reading ? null : bookmarkInner(f.t, link.slice(1));
+    if (inner && (inner.cell ? this.startCell(inner.id, inner.cell.r, inner.cell.c, 'start') : this.startBox(inner.id))) this.ed.setCaret(paraRange(this.ed.text, inner.para).start);
     this.revealCaret();
     this.focus();
     return true;
@@ -3842,7 +3847,7 @@ export class DocumentMode {
     if (f.box) { this.host.flash('Bookmarks go in the body of the document: click outside the text box or table first.'); return; }
     const marks = bookmarksOf(f.t).filter((b) => !b.name.startsWith('_'));
     const para = paraAt(f.ed.text, f.ed.start);
-    const here = marks.find((b) => b.para === para);
+    const here = marks.find((b) => b.para === para && !b.hf);
     const got = await ask('Bookmark', [
       { name: 'name', label: 'Bookmark name', value: here?.name ?? '', placeholder: 'Results', suggestions: marks.map((b) => b.name),
         help: 'Names the paragraph the cursor is in, so a link (Insert ▸ Link ▸ Place in this document) can go to it. Type a name already used to go to it or delete it.' },

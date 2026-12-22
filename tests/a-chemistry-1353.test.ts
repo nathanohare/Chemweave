@@ -268,7 +268,7 @@ describe('other programs\' files (SD, RXN, Marvin, Ketcher, CML) with a numbered
     try { expect(p.get_smiles()).toBe('CCCCCCCC'); } finally { p.delete(); }
   });
   it('say when a numbered repeat group too big to draw out is written as its unit alone', () => {
-    // CH3–[CH2–CH2]5000–CH3: more atoms than are drawn out, so these files hold the drawn butane
+    // CH3–[CH2–CH2]5000–CH3: more atoms than are drawn out, so a CML file holds the drawn butane
     // (no source needed: whether a note is given, not a chemistry answer)
     const doc = new Doc();
     doc.edit('d', () => {
@@ -278,9 +278,11 @@ describe('other programs\' files (SD, RXN, Marvin, Ketcher, CML) with a numbered
       doc.addShape(l);
       doc.addShape({ ...r, repeat: '5000' });
     });
-    for (const w of [writeSdfFile(doc), writeCmlFile(doc)]) {
-      expect((w.notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
-    }
+    expect((writeCmlFile(doc).notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    // (an SD file holds the unit with its brackets and count, as a MOL file does, so nothing is said)
+    const sdf = writeSdfFile(doc);
+    expect(sdf.text).toMatch(/^M  SMT +1 +5000$/m);
+    expect(sdf.notes ?? []).toEqual([]);
     // (a Marvin file has multiple groups: the unit is written with its count, so nothing is lost and
     // nothing is said; Ketcher's take a count up to 1000 only (its ket/schema.json: "maximum": 1000),
     // so there it is one unit, and said)

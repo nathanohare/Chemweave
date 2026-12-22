@@ -9,6 +9,7 @@ import type { ReadGraph, Vocab } from './molscribe';
 import type { Pixels } from './picture';
 import { aiAsk, type AiPrefs } from '../ai/link';
 import { parseDecoded } from './native-read';
+import { trimEndChars } from '../text/space-runs';
 import { jsonObjects } from './ai-json';
 
 /** The release the model pack is published as (.github/workflows/recognition-model.yml). */
@@ -293,7 +294,7 @@ export function parseAiAnswer(text: string): { smiles: string; note: string } {
   }
   // words round a SMILES: a word that only a SMILES would be (brackets, bonds, ring numbers, or
   // organic atoms only: CCO), never a plain English word ("The", "Here")
-  const words = text.trim().split(/\s+/).map((w) => w.replace(/^[`'"“‘]+|[`'"”’,;:]+$/g, '').replace(/\.$/, ''));
+  const words = text.trim().split(/\s+/).map((w) => trimEndChars(w.replace(/^[`'"“‘]+/, ''), '`\'"”’,;:').replace(/\.$/, ''));
   const smiles = (w: string) => /^[A-Za-z0-9@+\-[\]()=#$/\\%.:*]+$/.test(w) && /[A-Za-z]/.test(w) && w.length > 1
     && count(w, '(') === count(w, ')') && count(w, '[') === count(w, ']');
   // first a word with a SMILES's own marks (ring numbers, brackets, bonds); then one of capital

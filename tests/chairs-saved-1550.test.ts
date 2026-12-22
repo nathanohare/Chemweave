@@ -53,6 +53,20 @@ describe('a chair without depths', () => {
     expect(wrong).toEqual([]);
   }, 60000);
 
+  it('opens as it was saved where the reading changes, about 97.5 and 277.5 degrees', () => {
+    const wrong: string[] = [];
+    for (const start of [82, 97, 262, 277]) for (let i = 0; i <= 10; i++) for (const k of [1, 0.75, 1.3]) for (const flip of [false, true]) {
+      const deg = start + i / 10, doc = drawn('b-glc-chair');
+      doc.edit('Flatten', () => { flatten(doc, [...doc.atoms.keys()]); });
+      turned(doc, deg, k, flip);
+      const was = smilesOf(doc);
+      for (const [f, back] of [['cdxml', readCdxml(writeCdxml(doc)).doc], ['cml', fromCml(writeCml(doc.contents(), 'g'))]] as const) {
+        if (smilesOf(back) !== was) wrong.push(`${deg} x${k}${flip ? ' flipped' : ''} ${f}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 60000);
+
   it('keeps its configuration in Chem4Word\'s CML beside a structure with depths', () => {
     for (const other of ['trans-decalin', 'b-glc-chair']) {
       const doc = drawn('b-glc-chair');

@@ -11,6 +11,16 @@ export function trimEndWhere(text: string, drop: (c: string) => boolean): string
   return end === text.length ? text : text.slice(0, end);
 }
 
+/** `text` without the characters at its end that are in `chars` (`trimEndChars(name, '. ')` for `/[. ]+$/`). */
+export const trimEndChars = (text: string, chars: string): string => trimEndWhere(text, (c) => chars.includes(c));
+
+/** `text` without the characters at either end that are in `chars` (`/^['’]+|['’]+$/g`). */
+export function trimChars(text: string, chars: string): string {
+  let from = 0;
+  while (from < text.length && chars.includes(text[from])) from++;
+  return trimEndChars(from ? text.slice(from) : text, chars);
+}
+
 /** `text` without the line breaks at its end (`/\n+$/`). */
 export const trimEndNewlines = (text: string): string => trimEndWhere(text, (c) => c === '\n');
 

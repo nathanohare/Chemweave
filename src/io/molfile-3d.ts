@@ -95,7 +95,7 @@ export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs 
   if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 +BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
   try {
     const flat = await engine.flatten3D(head, keepHs);
-    return flat ? { molblock: tail ? flat.replace(/\s*$/, '\n') + tail : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
+    return flat ? { molblock: tail ? `${flat.trimEnd()}\n${tail}` : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
   } catch {
     return { molblock, flattened: false, failed: true };
   }
@@ -143,7 +143,7 @@ export async function flattenFile(text: string, fmt: 'mol' | 'sdf', flatten: (mo
     if (flat.failed) failed++;
     if (!flat.flattened) return record;
     flattened++;
-    return flat.molblock.replace(/\s*$/, '\n') + tail;
+    return `${flat.molblock.trimEnd()}\n${tail}`;
   };
   if (fmt === 'mol') return { text: await one(text), flattened, failed };
   const out: string[] = [];
