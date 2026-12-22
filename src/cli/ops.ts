@@ -745,7 +745,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   };
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
-    case 'cdxml': return { data: writeCdxml(doc), notes: [] };
+    case 'cdxml': { const notes: string[] = []; return { data: writeCdxml(doc, { notes }), notes }; }
     case 'cdx': { const notes: string[] = []; return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true }), notes), notes }; }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
