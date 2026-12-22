@@ -27,7 +27,7 @@ import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, sha
 import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
-import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
+import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -3400,8 +3400,7 @@ export class Editor {
     if (metals.length !== 1 || rest.length < 2) return WHY.hapto;
     const m = metals[0];
     doc.edit('Add Hapto Bond', () => {
-      for (const a of rest) { const b = doc.bondBetween(m.id, a.id); if (b) doc.removeBond(b.id); }
-      bondHapto(doc, m.id, rest.map((a) => a.id));
+      joinHapto(doc, m.id, rest.map((a) => a.id));
     });
     this.changed();
     return `Bonded ${haptoText(rest.length)} to the middle of the ${rest.length} atoms.`;
@@ -3643,7 +3642,7 @@ export class Editor {
       return;
     }
     if (!metal || !pi) return;
-    bondHapto(doc, metal.id, pi.atoms);
+    joinHapto(doc, metal.id, pi.atoms);
     this.lastEdited = metal.id;
     this.setKeyHot({ kind: 'atom', id: metal.id });
   }
@@ -3711,8 +3710,8 @@ export class Editor {
     }
     if (h?.kind === 'atom') {
       const picked = [...this.sel.atoms].filter((id) => id !== h.id && !doc.atoms.get(id)?.multi);
-      if (picked.length >= 2) {
-        doc.edit('Add Hapto Bond', () => { bondHapto(doc, h.id, picked); });
+      if (picked.length >= 2 && isMetalAtom(doc.atoms.get(h.id))) {
+        doc.edit('Add Hapto Bond', () => joinHapto(doc, h.id, picked));
         this.sel = emptySel();
         this.changed();
       }

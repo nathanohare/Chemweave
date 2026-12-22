@@ -9,7 +9,7 @@ import type { DocxReadDeps } from './docx-read';
 import { readRtf, writeRtf } from './rtf';
 import { readOdt, writeOdt } from './odt';
 import { readDoc } from './doc-binary';
-import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
+import { PASSWORD_NOTE, passwordKind, odfWithPassword, zipHas } from './ooxml';
 import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { isRtf, isOdt, isDoc } from './doc-sniff';
 export { DOC_OPEN_ONLY, isOtherDocument, documentSaveNote } from './doc-sniff';
@@ -26,6 +26,8 @@ export async function readDocumentFile(bytes: Uint8Array, name: string, deps: Do
   if (isRtf(bytes)) return readRtf(bytes);
   if (isOdt(bytes)) return readOdt(bytes);
   if (isDoc(bytes)) return readDoc(bytes);
+  // (a Word package under another name, as some programs save one as .doc: every Office package has this part, and Word's reader finds its text, or says it is no Word document)
+  if (zipHas(bytes, '[Content_Types].xml')) return (await import('./docx-read')).readDocx(bytes, deps);
   const ext = extOf(name);
   if (ext === 'rtf') return readRtf(bytes);
   if (ext === 'odt') return readOdt(bytes);
