@@ -26,11 +26,13 @@ const button = (label: string, title: string, on: () => void, primary = false): 
 };
 
 export interface ListedFile { path: string; size: number; modified: number }
+/** The files of a folder; `complete` is false when some were left out, and `leftOut` says why, each cause once (src-tauri/src/folders.rs Walk). */
+export interface Listing { files: ListedFile[]; complete: boolean; leftOut?: string[] }
 
 export interface FindInFilesHost {
   flash(msg: string, ms?: number): void;
   pickFolder(start: string): Promise<string | null>;
-  listFolder(path: string, extensions: string[], sub: boolean): Promise<{ files: ListedFile[]; complete: boolean }>;
+  listFolder(path: string, extensions: string[], sub: boolean): Promise<Listing>;
   /** The structure selected in the drawing showing, as SMILES; a string says why there is none. */
   selected(): Promise<{ smiles: string; label?: string } | string>;
   /** RDKit's SMILES for a name or SMILES typed. */
@@ -45,6 +47,21 @@ export interface FindInFilesHost {
 }
 
 const fileOf = (p: string) => splitPath(p).name;
+
+/** What is said for each cause a listing gives for files left out (src-tauri/src/folders.rs: its limits are MAX_FILES, MAX_SEEN and MAX_DEPTH). */
+const LEFT_OUT: Record<string, string> = {
+  files: 'Only the first 20,000 files were searched: choose a smaller folder.',
+  entries: 'The folder holds too many files and folders to search whole: choose a smaller folder.',
+  depth: 'Folders nested more than 12 deep were not searched.',
+  device: 'Files and folders with a name Windows keeps for a device (such as NUL or AUX) were not searched.',
+  unreadable: 'Some files or folders could not be opened, so they were not searched.',
+};
+/** What to say after a search of a folder's files that `listed` holds, when some were left out ('' when none were). */
+export function partialNote(listed: Pick<Listing, 'complete' | 'leftOut'>): string {
+  if (listed.complete) return '';
+  const why = Object.keys(LEFT_OUT).filter((k) => listed.leftOut?.includes(k)).map((k) => LEFT_OUT[k]);
+  return ` (${why.join(' ') || 'Some files were left out.'})`;
+}
 
 export class FindInFilesWindow {
   private d: HTMLDialogElement | null = null;
@@ -239,7 +256,7 @@ export class FindInFilesWindow {
     try {
       const listed = await this.host.listFolder(folder, SEARCHED_EXTENSIONS, this.sub.checked);
       this.host.lastFolder.set(folder);
-      if (!listed.files.length) { this.status.textContent = 'No ChemDraw, Word, PowerPoint or Excel files are in that folder.'; return; }
+      if (!listed.files.length) { this.status.textContent = `No ChemDraw, Word, PowerPoint or Excel files are in that folder.${partialNote(listed)}`; return; }
       const ix = await this.host.index.read().catch(() => emptyIndex());
       const t0 = Date.now();
       let lastPaint = 0;
@@ -260,7 +277,7 @@ export class FindInFilesWindow {
       const narrowed = r.query ? queryNotes(r.query).map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}.`).join('') : '';
       this.status.textContent = `${r.stopped ? 'Stopped. ' : ''}Found ${r.hits.length ? `${r.hits.length} structure${r.hits.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}` : 'nothing'} (${listed.files.length} file${listed.files.length === 1 ? '' : 's'} searched, ${r.read} read, in ${secs} s).`
         + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${failedList(r.failed, fileOf)}.` : '')
-        + (listed.complete ? '' : ' (Only the first 20,000 files were searched: choose a smaller folder.)')
+        + partialNote(listed)
         + narrowed;
       if (r.hits.length) this.picked = 0;
     } catch (e) {

@@ -57,6 +57,10 @@ describe('Outline: Show First Line Only', () => {
     const t: DocText = { ...d, paras: [N], objects: { 1: note('Shown.', true), 2: note('Past it.', true) }, runs: rt.normalizeRuns([{ ...n, text: 'One' }, objectRun(1, { ...n, sup: true }), { ...n, text: ' word'.repeat(100) }, objectRun(2, { ...n, sup: true })]) };
     expect([...layouter().layout(t, { hidden: new Set(), firstLine: new Set([0]), notesAtEnd: true }).notes.keys()]).toEqual([1]);
   });
+  it('lists every note where no paragraph is in view, as without it', () => {
+    const t: DocText = { ...d, paras: [N], objects: { 1: note('One.', true) }, runs: rt.normalizeRuns([{ ...n, text: 'One' }, objectRun(1, { ...n, sup: true })]) };
+    for (const firstLine of [undefined, new Set([0])]) expect([...layouter().layout(t, { hidden: new Set([0]), firstLine, notesAtEnd: true }).notes.keys()]).toEqual([1]);
+  });
 });
 
 describe('a Continuous section with other margins than the one above it', () => {

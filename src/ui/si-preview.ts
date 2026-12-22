@@ -26,15 +26,16 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
-import { PT_PER_CM, borderDragRange, borderInsideSpan } from '../si/table-format';
+import { PT_PER_CM, borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
+import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, takeOut, type TakenOut } from '../si/preview-edit';
-import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
+import { customAnchor, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
-import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
+import { addFormat, blockSrc, clearFormats, clearRaised, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 import { dragPress } from './drag-press';
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
@@ -193,7 +194,7 @@ export class SiPreview {
    * the columns' edges and where the border may go (document points), how far from the border it
    * was grabbed, where the press was, whether it has moved enough to be a drag, and its line on screen.
    */
-  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
+  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; centered: boolean; textW: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
 
   /**
    * Called a little after the person stops scrolling the preview (the wheel, the scrollbar, keys,
@@ -889,7 +890,8 @@ export class SiPreview {
             else if (at) this.gone.set(c.id, { ...at, id: c.id, text: '' });
           }
         }
-        return out;
+        // (a note typed after one taken out stays where it is)
+        return followGone(out, this.gone);
       }, owner, label).catch((e) => { failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     }
     // (after a failure: the stored text again, from the compile waiting or a new one)
@@ -1060,11 +1062,14 @@ export class SiPreview {
     const page = this.file!.layout().pages[b.page];
     const textW = page ? page.w - page.setup.left - page.setup.right : b.xs[n];
     // (an inside border between its two columns; the right edge no wider than the text, unless the table already is)
-    const { lo, hi } = borderDragRange(b.xs, b.k, b.left, textW, MIN);
+    // (centered on the page, as SI tables are unless their alignment was changed)
+    const line = this.file!.layout().text.lines.find((l) => l.pieces.some((g) => g.obj === b.obj));
+    const centered = !!line && paraStyleAt(this.file!.t, line.para).align === 'center';
+    const { lo, hi } = borderDragRange(b.xs, b.k, b.left, textW, MIN, centered);
     // (Escape, in the preview's keys, puts it back)
     this.ta.focus({ preventScroll: true });
     const at = b.left + b.xs[b.k];
-    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
+    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, centered, textW, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
     this.view.scroller.setPointerCapture(e.pointerId);
   }
 
@@ -1093,7 +1098,7 @@ export class SiPreview {
     d.guide!.style.left = `${Math.round(x)}px`;
     d.guide!.style.top = `${sc.top - host.top}px`;
     d.guide!.style.height = `${sc.height}px`;
-    const w = d.x - d.left - d.xs[d.k - 1];
+    const w = d.xs[d.k] - d.xs[d.k - 1] + borderWidthChange(d.x - d.left - d.xs[d.k], d.k, d.xs, d.textW, d.centered);
     d.tip!.textContent = `${(w / PT_PER_CM).toFixed(2)} cm`;
     d.tip!.style.left = `${Math.round(x + 6)}px`;
     d.tip!.style.top = `${Math.round(e.clientY - host.top - 24)}px`;
@@ -1106,7 +1111,7 @@ export class SiPreview {
     this.colDrag = null;
     d.guide?.remove();
     d.tip?.remove();
-    const moved = d.x - (d.left + d.xs[d.k]);
+    const moved = borderWidthChange(d.x - (d.left + d.xs[d.k]), d.k, d.xs, d.textW, d.centered);
     if (!keep || !d.started || Math.abs(moved) < 0.01) return;
     const widths = d.xs.slice(1).map((x, i) => x - d.xs[i]);
     widths[d.k - 1] += moved;
@@ -1907,8 +1912,8 @@ export class SiPreview {
       if (!x) { x = printedOf(text, spansNow, src); printedCache.set(src, x); }
       return x;
     };
-    /** Each stretch as stretches of the printed text of each source. */
-    const partsOf = (s: number, e: number): Map<string, [number, number]> => {
+    /** Each stretch as stretches of the printed text of each source (`off`: formatting is taken off, so also what a compound's page holds on the words of an X-ray structure printed in it). */
+    const partsOf = (s: number, e: number, off: boolean): Map<string, [number, number]> => {
       const parts = new Map<string, [number, number]>();
       const put = (src: string, a: number, b: number): void => {
         const was = parts.get(src);
@@ -1922,7 +1927,9 @@ export class SiPreview {
           if (!k) { i++; continue; }
           const hi = Math.min(b, k.end);
           // (paragraph marks and the places of pictures alone aren't formatted)
-          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) put(blockSrc(k.node), i - k.start, Math.max(i + 1, hi) - k.start);
+          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) {
+            for (const w of off && k.node.startsWith('section:') ? blocksNow.filter((x) => x === k || (x.node.startsWith('compound:') && x.start <= i && x.end >= hi)) : [k]) put(blockSrc(w.node), i - w.start, Math.max(i + 1, hi) - w.start);
+          }
           i = Math.max(i + 1, hi);
         }
       };
@@ -1935,7 +1942,7 @@ export class SiPreview {
       if (pos < e) gap(pos, e);
       return parts;
     };
-    const stretches = list.map((x) => ({ ...x, parts: partsOf(x.s, x.e) }));
+    const stretches = list.map((x) => ({ ...x, parts: partsOf(x.s, x.e, x.look === 'clear' || x.look === 'unlink') }));
     if (!stretches.some((x) => x.parts.size)) return false;
     // (every printed text worked out before the fields are read: nothing below depends on what shows by then)
     const printedNow = new Map<string, string>();
@@ -1974,7 +1981,7 @@ export class SiPreview {
         }
         // (a look put back in the field: an earlier piece taking it off there goes; first, so the
         // pieces for the words the program writes, put in next, stay)
-        if (onKeys.length) later.push((items) => clearFormats(items, src, printed, a, b, onKeys));
+        if (onKeys.length) later.push((items) => clearFormats(clearRaised(items, src, printed, a, b, look), src, printed, a, b, onKeys));
         for (const [ma, mb] of got.missed) sideFile(src, printed, ma, mb);
       }
     }

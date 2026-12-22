@@ -1177,7 +1177,7 @@ export class DocLayouter {
     const outOfView = only?.hidden;
     const some = !!outOfView?.size && outOfView.size < n, cut = only?.firstLine;
     // (nor one numbered past the first line, where that is all of the paragraph it shows)
-    const shownObjs = cut?.size ? new Set(lines.flatMap((l) => l.pieces.flatMap((g) => g.obj ?? []))) : null;
+    const shownObjs = cut?.size && (outOfView?.size ?? 0) < n ? new Set(lines.flatMap((l) => l.pieces.flatMap((g) => g.obj ?? []))) : null;
     const viewRuns = some || shownObjs ? splitParagraphs(t.runs).filter((_r, p) => !some || !outOfView!.has(p))
       .flat().filter((r) => !shownObjs || r.obj === undefined || t.objects[r.obj]?.kind !== 'note' || shownObjs.has(r.obj)) : t.runs;
     const inText = objectsInText(viewRuns.filter((r) => !goneInView(r, this.review)));

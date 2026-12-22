@@ -4,7 +4,7 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { bracketStop, multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
+import { bracketStop, multParts, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
@@ -153,22 +153,22 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
   // U+2212 that journals and Copy as SI Text print, as in "−5.3", and its full-width and small
   // forms are a minus, not a positive shift. An en dash or figure dash is a range's dash, "7.40–7.28",
-  // so it is a minus only where a shift starts: at the start, or after a comma, a semicolon, a colon,
-  // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
-  // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
+  // so it is a minus only where no range can be, as in "18.3, –5.3" or "δC: –5.3" (plainMinus, as the SI
+  // Project reads it). A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
   // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
-  const t = plainDigits(plainSpaces(text).replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
-    .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'))
+  const t = plainDigits(plainMinus(plainSpaces(text)))
     // (a heading with a space after its mass number, "1 H NMR", "13 C{1H} NMR", as Import SI reads it)
     .replace(/\b(\d{1,3})[ \t]+([A-Z][a-z]?)(?=(?:\s*\{[^}]*\})?\s*NMR\b)/g, '$1$2')
     // (and in its decoupling note, "13C {1 H} NMR")
-    .replace(/\{\s*(\d{1,3})[ \t]+([A-Z][a-z]?)\s*\}(?=\s*NMR\b)/g, '{$1$2}');
+    .replace(/\{\s*(\d{1,3})[ \t]+([A-Z][a-z]?)\s*\}(?=\s*NMR\b)/g, '{$1$2}')
+    // (and one with a dash before NMR, "1H-NMR", "13C{1H}–NMR", as printing and Import SI read it)
+    .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ');
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
   const inside = pairedInside(t);
-  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
+  const re = /\b(1H|13C)(?:\s*\{[^{}]{0,40}\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts

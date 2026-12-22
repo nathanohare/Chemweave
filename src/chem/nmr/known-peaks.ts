@@ -214,7 +214,7 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   const heads = reportHeaders(text);
   const early = heads.find((h) => !h.late);
   // (a report of 2H, run in a protiated solvent: its CHCl3 is no CDCl3)
-  const label = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)[\s-]{0,3}(?:\{[^}]{0,20}\})?[\s-]{0,3}NMR/.exec(plainDigits(text));
+  const label = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)[\s-]{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐‑–—−]{0,3}NMR/.exec(plainDigits(text));
   const protiated = !!label && label[1] === '2H';
   const fromEarly = early ? headerSolventOf(early.before, early.after, true, protiated) : null;
   if (fromEarly) return fromEarly;

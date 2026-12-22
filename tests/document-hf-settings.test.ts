@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { DocFile } from '../src/document/doc-file';
 import { newDocument, type DocText, type HeaderFooter } from '../src/document/document';
+import { contentKey, onlyWithoutNumber } from '../src/document/hf-bodies';
 import { changeSection, newBreak, sectionsOf, type SectionPatch } from '../src/document/sections';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
@@ -152,6 +153,53 @@ describe('a linked section\'s own first page, saved and opened', () => {
       expect(bad).toEqual([]);
     }, 30000);
   }
+  it('a linked first page without its number has none in the Rich Text file, by the footer it kept', async () => {
+    const t = changeSection(three({ first: zones('Kept') }).t, 1, { titlePg: true } as SectionPatch);
+    expect(sectionsOf(t)[1].hf.onFirst).toBe(false);
+    const rtf = String.fromCharCode(...await writeRtf(t));
+    expect(rtf).toContain('Kept');
+    // (the first section's footer has a page number, its first page footer none)
+    expect(/\{\\footer [^]*?\n/.exec(rtf)![0]).toContain('PAGE');
+    expect([...rtf.matchAll(/\{\\footerf [^]*?\n/g)].some((m) => /PAGE|\\chpgn/.test(m[0]))).toBe(false);
+  });
+  it('a first page with a page number typed into a header that is otherwise the other pages\' keeps it', () => {
+    const read = (first: string) => readRtf(new TextEncoder().encode(`{\\rtf1\\ansi\\sectd\\titlepg{\\header\\pard {\\b Proof }\\par}{\\headerf\\pard {\\b Proof ${first}}\\par}{\\footer\\pard\\qc\\chpgn\\par}{\\footerf\\pard\\par}Text\\par}`)).doc;
+    const d = read('\\chpgn');
+    expect(d.hf.firstPage).toBe(true);
+    expect(d.hf.bodies?.firstHeader?.runs.some((r) => r.obj !== undefined && (d.objects[r.obj] as { code?: string }).code === 'page')).toBe(true);
+    expect(read('').hf.firstPage).toBeFalsy();
+  });
+  it('a first page header kept with the first section\'s number off, or with a field in it, opens still linked', async () => {
+    const d = newDocument();
+    const cases: [string, DocText][] = [
+      ['number off', changeSection(three({ onFirst: false, first: zones('Kept') }).t, 1, { titlePg: true } as SectionPatch)],
+      ['a field', changeSection({ ...three({ firstPage: true, onFirst: false, bodies: { firstHeader: { runs: [{ text: 'By ' }, { obj: 1, text: '\ufffc' }] } } }).t, objects: { ...d.objects, 1: { kind: 'field', code: 'numpages' } } }, 1, { firstNumber: true } as SectionPatch)],
+    ];
+    for (const [name, t] of cases) {
+      const look = (x: DocText) => sectionsOf(x).map((s) => [s.linked, !!s.hf.firstPage, s.hf.firstPage ? s.hf.first?.header[0] || s.hf.bodies?.firstHeader?.runs[0].text : '', s.hf.onFirst]);
+      const want = look(t);
+      expect(look((await readDocx(await writeDocx(t, deps))).doc), `${name}, docx`).toEqual(want);
+      expect(look(readRtf(await writeRtf(t)).doc), `${name}, rtf`).toEqual(want);
+    }
+  });
+  it('a linked section with only its first page\'s number off stays so when the first section is given a first page of its own', async () => {
+    const t = changeSection(three().t, 1, { titlePg: false, firstNumber: false } as SectionPatch);
+    for (const got of [(await readDocx(await writeDocx(t, deps))).doc, readRtf(await writeRtf(t)).doc]) {
+      const now = changeSection(got, 0, { hf: { ...got.hf, firstPage: true, first: zones('Title') } });
+      expect([got.paras[1].section?.titlePg, sectionsOf(now)[1].linked, !!sectionsOf(now)[1].hf.firstPage, sectionsOf(now)[1].hf.onFirst]).toEqual([false, true, false, false]);
+    }
+  });
+  it('compares headers with text boxes in text boxes without growing with each', () => {
+    const objects: DocText['objects'] = {}, deep = (from: number): number => {
+      for (let i = 0; i < 40; i++) objects[from + i] = { kind: 'textbox', w: 50, h: 50, runs: [{ text: '"' }, ...(i < 39 ? [{ obj: from + i + 1, text: '\ufffc' }] : [])] } as unknown as DocText['objects'][number];
+      return from;
+    };
+    const a = { runs: [{ obj: deep(1), text: '\ufffc' }] }, b = { runs: [{ obj: deep(101), text: '\ufffc' }] };
+    expect(contentKey(a, objects).length).toBeLessThan(6000);
+    expect(onlyWithoutNumber(a, b, objects)).toBe(true);
+    (objects[140] as unknown as { runs: { text: string }[] }).runs[0].text = 'x';
+    expect(onlyWithoutNumber(a, b, objects)).toBe(false);
+  });
   it('a first page header typed into a linked section is in the saved Rich Text file', async () => {
     const f = three();
     panel(f).set('Different first page', true);

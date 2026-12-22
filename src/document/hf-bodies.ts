@@ -43,23 +43,33 @@ export function withoutPageFields(body: HfBody, objects: Record<number, DocObjec
  * a first page only without its number (Number the First Page off), as such a page is written, not one of its own.
  */
 export function onlyWithoutNumber(first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>): boolean {
-  // (each read by itself, so the same picture or field in both has its own number: what the objects are is compared)
-  const seen = new Set<number>();
-  const plain = (x: unknown): unknown => JSON.stringify(x, (_k, v: unknown) => {
-    if (!v || typeof v !== 'object' || !Array.isArray((v as { runs?: unknown }).runs)) return v;
-    const runs = rt.normalizeRuns(noPageRuns((v as { runs: TextRun[] }).runs, objects));
-    return { ...v, runs: runs.map((r) => {
-      if (r.obj === undefined) return r;
-      if (seen.has(r.obj)) return r;
-      seen.add(r.obj);
-      return { ...r, obj: plain(objects[r.obj] ?? null) };
-    }) };
-  });
+  // (one with a page number, in its text or in a table or text box in it, is not without it)
+  if (noPageRuns(first.runs, objects).length !== first.runs.length || boxesWithoutPageFields({ objects } as Pick<DocText, 'objects'>, first).objects !== objects) return false;
   const text = (b: HfBody): string => { const paras = b.paras ?? []; return JSON.stringify(rt.plainText(rt.normalizeRuns(noPageRuns(b.runs, objects))).split('\n').map((_l, i) => paras[i] ?? {})); };
   const { paras: _a, ...x } = first, { paras: _b, ...y } = body;
-  if (text(first) !== text(body)) return false;
-  const one = plain(x); seen.clear();
-  return one === plain(y);
+  return text(first) === text(body) && contentKey(x, objects, true) === contentKey(y, objects, true);
+}
+
+/**
+ * Text (a header, a table, anything with runs) as one string to compare it by, with what its objects are in
+ * place of their numbers: each part of a file is read by itself, so the same picture or field in two of them
+ * has a number of its own in each. `noPages`: without its page number fields. An object met again is
+ * told by when it was first met, so the string is no longer than what the text holds.
+ */
+export function contentKey(x: unknown, objects: Record<number, DocObject | undefined>, noPages = false): string {
+  const seen = new Map<number, number>();
+  return JSON.stringify(x, (_k, v: unknown) => {
+    if (!v || typeof v !== 'object' || !Array.isArray((v as { runs?: unknown }).runs)) return v;
+    const all = (v as { runs: TextRun[] }).runs;
+    // (the replacer goes on into the objects put in here, and so into the text of their cells and boxes)
+    return { ...v, runs: rt.normalizeRuns(noPages ? noPageRuns(all, objects) : all).map((r) => {
+      if (r.obj === undefined) return r;
+      const at = seen.get(r.obj);
+      if (at !== undefined) return { ...r, obj: at };
+      seen.set(r.obj, seen.size);
+      return { ...r, obj: objects[r.obj] ?? null };
+    }) };
+  }) ?? '';
 }
 
 const noPageRuns = (runs: TextRun[], objects: Record<number, DocObject | undefined>): TextRun[] =>

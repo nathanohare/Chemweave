@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
-import { asLinked, hasFirst, hasTitlePg, linkedInFile, ownFirstPage, sectionsOf, type Section } from '../document/sections';
+import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, emptyContents, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -579,14 +579,19 @@ class RtfReader {
    * with only some takes the others from the section before, as docx-read reads Word's.
    */
   private sections(doc: DocText, page: PageSetup, firstPage: PageSetup): void {
-    let hfs = this.first.hfs, was = firstPage, owner = doc.hf, last = doc.hf;
+    let hfs = this.first.hfs, was = firstPage, owner = doc.hf, last = doc.hf, shownFirst = false;
     for (const s of this.later) {
       if (s.at <= 0 || s.at >= doc.paras.length) continue;
       const own = s.hfs.size > 0;
       // (one with only a first page header and footer of its own, which a linked section's own Different First
       // Page or Number the First Page can say, is linked, as docx-read reads Word's)
       const hf = own ? this.headerFooter({ ...s, hfs: new Map([...hfs, ...s.hfs]) }) : owner;
-      const as = own && [...s.hfs.keys()].every((k) => k.startsWith('first')) ? asLinked(owner, hf, s.titlePg, undefined, true) : own ? null : linkedInFile(owner, last, s.titlePg);
+      const objects = this.b.objects, firstOnly = own && [...s.hfs.keys()].every((k) => k.startsWith('first'));
+      let as = firstOnly ? asLinked(owner, hf, s.titlePg, undefined, objects) : own ? null : linkedInFile(owner, last, s.titlePg, objects);
+      // (or the first page header and footer the section it is linked to kept, where none between has shown another)
+      const kept = !as && firstOnly && !shownFirst ? withKeptFirst(owner, hf) : null;
+      if (kept && (as = asLinked(kept, hf, s.titlePg, undefined, objects))) Object.assign(owner, kept);
+      shownFirst = !!as && (shownFirst || !!linkedHf(owner, as.titlePg, as.firstNumber).firstPage);
       if (own) last = hf;
       // (a first page's of its own goes on to a later section without one, linked or not)
       if (own) hfs = new Map([...hfs, ...s.hfs]);
@@ -3325,8 +3330,8 @@ class RtfWriter {
       t.objects[id] = { kind: 'field', code: 'page' };
       return id;
     };
-    const bodyOf = (key: HfKey): HfBody | null => {
-      const b = hf.bodies?.[key] ?? zonesAsBody(t, hf, key, textW, newField);
+    const bodyOf = (key: HfKey, of = hf): HfBody | null => {
+      const b = of.bodies?.[key] ?? zonesAsBody(t, of, key, textW, newField);
       return bodyEmpty(b) ? null : b;
     };
     const groups: string[] = [];
@@ -3352,7 +3357,9 @@ class RtfWriter {
     // (a first page header and footer kept without Different First Page, as Word keeps them: a section linked to
     // this one may show them. A later section's blank ones too, or it would have those of a section before)
     if (!titlepg && (hasFirst(hf) || (own && this.secs.some((x) => hasTitlePg(x.hf) || hasFirst(x.hf))))) {
-      for (const kind of ['header', 'footer'] as const) await put(`${kind}f`, bodyOf(kind === 'header' ? 'firstHeader' : 'firstFooter'), true);
+      // (as those show it: without this section's page number)
+      const kept = { ...hf, onFirst: false };
+      for (const kind of ['header', 'footer'] as const) await put(`${kind}f`, bodyOf(kind === 'header' ? 'firstHeader' : 'firstFooter', kept), true);
     }
     if (hf.oddEven && !firstOnly) for (const kind of ['header', 'footer'] as const) await put(`${kind}l`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'), own);
     return { groups, titlepg };
