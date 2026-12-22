@@ -34,6 +34,7 @@ export interface ImportedGP {
   text: string;           // its text (markup)
   label: string;          // "A", "1", … ("" when it has none)
   sentence: string;       // the compound sentence worked out from its compounds
+  sentence_of?: ImportedCompound; // the compound whose own sentence it is made from, for the reference list its citations are to
   original: string;       // as printed (plain), for the review window
   keep: boolean;
   end: [number, number];  // PDF: [page, bottom in pt] where its text ends
@@ -115,7 +116,7 @@ const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
-const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP(?![A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|data|traces?|chromato|curves?|measurements?|instrument|conditions?|mals|sec|ri|uv|molecular\\s+weight)))(?P<rest>.*)$', 's');
+const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
 const GP_LABEL = rx('^\\s*[-–—]?\\s*\\(?(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)?(?=[\\s:.,)–—-]|$)');
 const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
@@ -224,9 +225,9 @@ export const KEYS: [string, RegExp][] = [
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
-  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:%\\s?ee\\b|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?r\\.)(?=\\s*[=:]|\\s(?:[>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
+  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:%\\s?ee\\b|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?r\\.)(?=\\s*[=:]|\\s(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
     // (a percentage ee, or a ratio before er, does not go on from a word or a point)
-    (m, t) => !/^[\d>≥]/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
+    (m, t) => !/^[\d<≤>≥]/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
   ['dr', rx('(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()', '', notFollowing(WORD))],
   ['xray', rx('\\bCCDC\\b')],
@@ -367,8 +368,9 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
+  // (a dash before a voltage is no charge: "HRMS-EI-70 eV")
   // ("HRMS-ESI (m/z)", "HRMS (m/z)", "HRMS (ESI, m/z)": the method after the hyphen, and m/z says none)
-  const after = match(rx('\\s*[-–]\\s*(?P<method>(?:ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)(?:[-/](?:Q-?TOF|TOF|FT|Orbitrap))?[+−-]?)(?![A-Za-z])'), rest);
+  const after = match(rx('\\s*[-–]\\s*(?P<method>(?:ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)(?:[-/](?:Q-?TOF|TOF|FT|Orbitrap))?(?:\\+|[−-](?!\\s?\\d{1,3}\\s?eV))?)(?![A-Za-z])'), rest);
   // (nor do the adduct and a mass written there, "(m/z, [M+H]+)"; after "(m/z)" alone, the next brackets can: "(m/z) (ESI)")
   let brackets = '';
   for (let left = after ? rest.slice(after.end) : rest, k = 0; !brackets && k < 3; k++) {
@@ -379,7 +381,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   }
   if (after) {
     const method = after.group('method')!;
-    value.ionization = !brackets ? method : brackets.includes(method) ? brackets : `${method}, ${brackets}`;
+    value.ionization = !brackets || brackets === method.replace(/[+−-]$/, '') ? method : brackets.includes(method) ? brackets : `${method}, ${brackets}`;
   } else if (brackets) {
     value.ionization = brackets;
     // (a head that says EI, with only the voltage or the like in brackets, "HREIMS (70 eV)": EI kept with it)
@@ -390,7 +392,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   }
   const a = search(ADDUCT, text);
   if (a) value.adduct = adductIn(a[0]);
-  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?P<v>\\d+\\.\\d+)', 'i'), text);
+  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
@@ -721,19 +723,19 @@ const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phen
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*)*');
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
-const RATIO_ER = rx('(?P<v>(?:[>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', notFollowing(WORD_POINT));
+const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', notFollowing(WORD_POINT));
 
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   const text = oneSpace(textIn);
   const value: Values = {};
-  let m = search(rx('(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
+  let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
   if (m) value.value = m.group('v')!.replace(/\s+/g, '') + '% ee';
   else {
-    m = search(rx('\\b(?:ee|er|e\\.\\s?r\\.)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))'), text)
+    m = search(rx('\\b(?:ee|er|e\\.\\s?r\\.)\\s*[=:]?\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))'), text)
       ?? search(RATIO_ER, text)
-      ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), text);
+      ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), text);
     if (m) {
       const v = m.group('v')!.replace(/\s+/g, '');
       value.value = v.endsWith('%') ? `${v} ee` : `${v} er`;
@@ -870,7 +872,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     if (sm) {
       setState(values, sm.group('state')!, sm.group('inside') ?? '');
       // (an ee or er there that couldn't be read is shown, not lost: "(45 mg, 90%, er not determined)")
-      const unread = values.ee ? undefined : (sm.group('inside') ?? '').split(/[,;]/).find((t) => search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?r\\.'), t));
+      const unread = values.ee ? undefined : (sm.group('inside') ?? '').split(/[,;]/).find((t) => search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.'), t));
       if (unread) into.unrecognised.push(strip(unread));
       rest = strip(rest.slice(sm.end));
     } else if (ym) {
@@ -1014,17 +1016,20 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   if (kind in PARSERS) {
     const value = PARSERS[kind](piece);
     if (!Object.keys(value).length) return false;
+    // (an ee or er that couldn't be read is shown with the unrecognized text)
+    const unread = kind === 'ee' && !value.value && !!search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece);
     if (kind in values) {
       // (the ee or er printed with the yield, then how it was measured: the HPLC line fills in the rest)
       const had = values[kind];
       if (kind !== 'ee' || Object.entries(value).some(([k, v]) => k in had && had[k] !== v)) return false;
       Object.assign(had, value);
+      if (unread) into.unrecognised.push(piece);
       return true;
     }
     values[kind] = value;
-    // (what was read of it is kept; what no box holds, or an ee or er that couldn't be read, is shown with the unrecognized text)
+    // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
-    if (kind === 'ee' && !value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?r\\.|enantiomeric', 'i'), piece)) into.unrecognised.push(piece);
+    if (unread) into.unrecognised.push(piece);
     return true;
   }
   if (kind === 'references') {
@@ -1488,6 +1493,7 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
       for (const s of sentences(c.procedure)) if (citesGp(s, gp, onlyOne)) { users.push([c, s]); break; }
     }
     if (!users.length) continue;
+    gp.sentence_of = users[0][0];
     const texts = users.map(([, s]) => strip(s));
     const comps = users.map(([c]) => c);
     if (users.length === 1) {

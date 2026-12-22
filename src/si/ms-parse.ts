@@ -296,7 +296,7 @@ export function annotateText(text: string): Rec {
   const valueNums = new Set(Object.entries(vals).filter(([k]) => k !== 'yield_assumed').map(([, v]) => pyStr(v)).join(' ').match(/\d+(?:\.\d+)?/g) ?? []);
   // (unless it stands before them all: the label 1 of "1, 85%, 10:1 dr", not the count of "92%, 10:1 dr, 1 equiv")
   const lead = t.slice(0, Math.min(t.length, ...spans.map(([a]) => a)));
-  const own = new Set(/^\s*\d+\s*(?:equiv|eq\b|steps?\b|examples?\b|h\b)/i.test(lead) ? [] : findIds(lead));
+  const own = new Set(findIds(lead.replace(/\(?\b\d+(?:\.\d+)?\s?(?:equiv|eq\b|steps?\b|examples?\b|h\b|min\b|mL\b|mm?ol\b|m?g\b)[^,;()]{0,40}\)?/gi, ' ')));
   ids = ids.filter((i) => !valueNums.has(i) || own.has(i));
   if (words(clean).length > 8) ids = ids.filter((i) => !/^\d+$/.test(i)); // running text: bare numbers are rarely labels
   const rec: Rec = { text, ids: rankIds(ids), ...vals };
@@ -532,7 +532,8 @@ function rowsByY(lines: Line[], tol = 3.0): Row[] {
 
 /**
  * The columns of each of a table's halves set side by side ("Entry, Product, Yield, Entry, Product, Yield"), as their
- * numbers; all of them as one when it has no halves. A half starts at each repeat of the entry's or the product's column;
+ * numbers; all of them as one when it has no halves. A half starts at each repeat of the entry's or the product's column,
+ * with the columns that come before it in each half;
  * a half can lack a column that the other has.
  */
 export function columnBlocks(titles: readonly string[]): number[][] {
@@ -540,7 +541,12 @@ export function columnBlocks(titles: readonly string[]): number[][] {
   const all = fields.map((_, k) => k);
   const first = all.find((k) => ['entry', 'product_id'].includes(fields[k]) && fields.indexOf(fields[k], k + 1) > 0);
   if (first === undefined) return [all];
-  const starts = all.filter((k) => fields[k] === fields[first]);
+  const repeats = all.filter((k) => fields[k] === fields[first]);
+  // (what stands before it in every half is the half's too: "Yield, Product, ee, Yield, Product, ee", "Substrate, Product, Yield, Substrate, …")
+  const gap = Math.min(first, ...repeats.slice(1).map((s, i) => s - repeats[i] - 1));
+  let lead = 0;
+  while (lead < gap && fields[first - lead - 1] && repeats.every((s) => fields[s - lead - 1] === fields[first - lead - 1])) lead++; // bounded: up to the columns between two halves
+  const starts = repeats.map((s) => s - lead);
   const blocks = starts.map((s, i) => all.slice(i ? s : 0, starts[i + 1] ?? all.length));
   const sets = blocks.map((b, i) => new Set(b.filter((k) => k >= starts[i] && fields[k]).map((k) => fields[k])));
   const within = (a: Set<string>, b: Set<string>): boolean => [...a].every((x) => b.has(x));
@@ -1025,7 +1031,7 @@ export function sentenceRecords(text: string): Rec[] {
     const vals = parseValues(clean);
     // (a percentage not said to be the yield, "3a was 98% pure", is no explicit value)
     // (but one in a sentence about a yield is: "The yield of 3a was 85%", "in 85% overall yield")
-    if (vals.yield_assumed && (!/\byields?\b/i.test(clean) || /%\s*(?:pure|purity|conversion)\b/i.test(clean))) delete vals.yield;
+    if (vals.yield_assumed && !/\byields?\b/i.test(clean)) delete vals.yield;
     if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].some((k) => k in vals)) continue;
     const rec: Rec = { ids: [[...ids][0]], text: sentence.trim().slice(0, 300) };
     for (const [k, v] of Object.entries(vals)) if (['yield', 'yield_nmr', 'ee', 'er', 'dr', 'ee_from_er'].includes(k)) rec[k] = v;
@@ -1173,7 +1179,11 @@ const ADDS = /\b(?:add(?:ed|ition)|charged|treated)\b/i;
 const DOSE = /\b(?:equiv\.?|mol\s*%|mmol)/i;
 const AQUEOUS = /\b(?:water|H2O|aq\.?|aqueous|sat\.?|saturated|brine|ice|NH4Cl|NaHCO3|Na2S2O3|NaHSO4|Rochelle|NaOH|KOH|LiOH|HCl|EtOAc|ethyl acetate|hexanes?|Et2O|(?:diethyl )?ether|internal standard)\b/i;
 // what only cools the mixture, or holds the reagent added: "in an ice bath", "(dry ice/acetone)", "2.5 M in hexanes", "HCl in dioxane"
-const NOT_ADDED = /\b(?:dry[- ])?ice(?:[-/ ](?:water|acetone|salt|NaCl))?(?:[- ]water)?[- ](?:bath|cooled|cold)\b|\bdry[- ]ice\b|\bHCl in (?:1,4-)?(?:dioxane|Et2O|ether|MeOH)\b|\bin (?:hexanes?|Et2O|(?:diethyl )?ether)\b/gi;
+const NOT_ADDED = /\b(?:dry[- ])?ice(?:[-/ ](?:water|acetone|salt|NaCl))?(?:[- ]water)?[- ](?:bath|cooled|cold)\b|\bdry[- ]ice\b|\bHCl (?:\([^()]{0,20})?in (?:1,4-)?(?:dioxane|Et2O|ether|MeOH)\b|\bin (?:hexanes?|Et2O|(?:diethyl )?ether)\b/gi;
+// what ends a reaction, whatever its amount
+const QUENCH = /\b(?:(?:aq\.?|aqueous|sat\.?|saturated)(?=\s)|brine|NH4Cl|NaHCO3|Na2S2O3|NaHSO4|Rochelle)/i;
+// a cooling bath, whose solvent is not the reaction's: "(dry ice/acetone)", "in an ice/water bath"
+const BATH = /\(?\b(?:dry[- ])?ice[-/ ](?:water|acetone|salt|NaCl|MeOH|EtOH|i-?PrOH|MeCN)\b(?:[- ](?:bath|cooled|cold)\b)?\)?/gi;
 const ICE = /\bice\b|\bcooled (?:solution|mixture|suspension|flask|slurry)\b/i;
 
 /** Whether a sentence names a temperature below about 15 °C, or a cooling bath. */
@@ -1187,10 +1197,11 @@ function isWorkup(sentence: string): boolean {
   const s = DRIED_BEFORE.reduce((t, re) => t.replace(re, ' '), oneSpace(sentence));
   if (WORKUP.test(s)) return true;
   if (!COOLED.test(s)) return false;
+  if (QUENCH.test(s) && ADDS.test(s)) return true;
   return !(ADDS.test(s) && (DOSE.test(s) ? !/\binternal standard\b/i.test(s) : isCold(s) && !AQUEOUS.test(s.replace(NOT_ADDED, ' '))));
 }
 
 /** The sentences of a procedure that describe the reaction itself, without the work-up. */
 export function reactionPart(text: string): string {
-  return normalize(text).replace(/([.;])\s+/g, '$1\u0000').split(/\u0000|\n+/).filter((s) => s.trim() && !isWorkup(s)).join(' ');
+  return normalize(text).replace(/([.;])\s+/g, '$1\u0000').split(/\u0000|\n+/).filter((s) => s.trim() && !isWorkup(s)).join(' ').replace(BATH, ' ');
 }

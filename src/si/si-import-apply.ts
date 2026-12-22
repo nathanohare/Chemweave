@@ -468,7 +468,7 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
 // ---------------------------------------------------------------------- general procedures, compounds
 
 /** {plan key: GP id}: new general procedures; one whose name the section has already is not made again, and its compounds keep their own sentence (not linked). */
-async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[], result: ApplyResult, citerOf: (g: ImportedGP) => Citer): Promise<Map<string, string>> {
+async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[], result: ApplyResult, citerOf: (x: unknown) => Citer): Promise<Map<string, string>> {
   const low = (n: unknown): string => String(n ?? '').trim().toLowerCase();
   const have = new Set(project.generalProcedures(section).map((g) => low(g.name)));
   // (a general procedure's name is its own in the whole project, as a new one's is)
@@ -492,7 +492,7 @@ async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[
       name = String(gp.name);
     }
     imported.add(low(name));
-    await project.updateGeneralProcedure(id, { name, title: g.title, sentence: citerOf(g).cite(g.sentence) });
+    await project.updateGeneralProcedure(id, { name, title: g.title, sentence: citerOf(g.sentence_of ?? g).cite(g.sentence) });
     await project.writeGpText(id, citerOf(g).cite(g.text));
     out.set(g.key, id);
     result.gps.push(id);

@@ -23,7 +23,7 @@ import { headerEnd } from './blocks';
 import { type ImportedCompound, type ImportPlan } from './si-import';
 import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
-import { linePlain, numberLine, PAGE_NUMBER, stripDigits, toLines, type DocObject, type Line } from './si-import-read';
+import { isAxis, linePlain, numberLine, PAGE_NUMBER, stripDigits, toLines, type DocObject, type Line } from './si-import-read';
 import type { PdfPages } from './si-import-pdf';
 import { guarded, notAfter } from '../regex-behind';
 import { twoD } from './spectrum-2d';
@@ -74,13 +74,16 @@ export function typeFromText(text: string): string {
   return '';
 }
 
-/** ¹H or ¹³C (or ¹⁹F) from the numbers on a ppm axis: their range. */
+/**
+ * ¹H, ¹³C or ¹⁹F from the numbers on a ppm axis: their range, where it is one that only spectra of that
+ * nucleus are drawn over; '' where another's are too (−20 to 120 can be ³¹P or ¹³C, −100 to 0 ¹¹B or ²⁹Si).
+ */
 export function typeFromAxis(numbers: number[]): string {
   if (numbers.length < 3) return '';
   const lo = Math.min(...numbers), hi = Math.max(...numbers);
   if (lo >= -3 && hi <= 16) return '1H';
-  if (lo >= -20 && hi >= 90 && hi <= 260) return '13C';
-  if (lo <= -40 && hi <= 20) return '19F';
+  if (lo >= -20 && hi >= 160 && hi <= 260) return '13C';
+  if (lo <= -150 && hi <= 20) return '19F';
   return '';
 }
 
@@ -483,11 +486,12 @@ function pageNumbers({ lines, height }: PageLines, prev: PageLines | null, next:
 
 /** The type the ppm axis between `top` and `end` of a page tells ('' when there is none, or it is no axis in ppm). */
 function typeOnPage(lines: Line[], top: number, end: number): string {
-  const own = lines.filter((L) => L.base > top && L.base < end).map(linePlain);
+  const under = lines.filter((L) => L.base > top && L.base < end), own = under.map(linePlain);
   // (a second axis, f2: a 2D spectrum's, which the numbers of one axis don't tell)
   if (!own.some((t) => /\bppm\b/i.test(t)) || own.some((t) => /\bf2\b/i.test(t))) return '';
-  const axis = own.map(numberLine).reduce((a, b) => (b.length > a.length ? b : a), []);
-  return typeFromAxis(axis);
+  // (the lowest evenly spaced numbers: not the peaks' own above the spectrum, however many)
+  const axis = under.filter((L) => isAxis(linePlain(L))).reduce<Line | null>((a, b) => (a && a.base > b.base ? a : b), null);
+  return axis ? typeFromAxis(numberLine(linePlain(axis))) : '';
 }
 
 /** The spectra on a PDF SI's spectrum pages: each page cut at its headers (one picture per spectrum, trimmed to its ink), with the compound the header names. */

@@ -7,7 +7,7 @@ import { isSpectrumPage, newPara, R, readSiPdf, toLines, type DocObject, type Li
 import type { Span } from '../src/si/ms-parse';
 import type { Run } from '../src/si/markup';
 import { outline, type ImportedSection } from '../src/si/si-import-text';
-import { splitEntries, type ImportedReference } from '../src/si/si-import-refs';
+import { citationMapFor, splitEntries, type ImportedReference } from '../src/si/si-import-refs';
 import { pdfSpectra } from '../src/si/si-import-spectra';
 import type { PdfPages } from '../src/si/si-import-pdf';
 import { applyPlan } from '../src/si/si-import-apply';
@@ -58,6 +58,9 @@ describe('Import SI: which PDF pages are spectra', () => {
     // (an axis taken off as a running foot, on every page of full-page spectra; and a spectrum that is a picture)
     expect(isSpectrumPage(page([list]), { all: page([list], ['10  8  6  4  2  0', true]) })).toBe(true);
     expect(isSpectrumPage(page([list], ['2a']), { drawn: true })).toBe(true);
+    // (one that is a picture, with a table of its peaks)
+    expect(isSpectrumPage(page(['1H NMR (500 MHz, CDCl3)'], ...peaks), { drawn: true })).toBe(true);
+    expect(isSpectrumPage(page(['1H NMR (500 MHz, CDCl3)'], ...peaks))).toBe(false);
     expect(isSpectrumPage(page([list], ['2a']))).toBe(false);
   });
   it('a curve of many points on the page is a spectrum, a structure’s few lines are not', async () => {
@@ -139,6 +142,11 @@ describe('Import SI: a PDF’s spectra', () => {
     const type = async (...lines: [string, number, boolean?][]): Promise<string[]> => (await pdfSpectra(pdf([lines]).pdf, plan('2a'), [1])).map((s) => s.type);
     expect(await type(['2a', 40], ['10  8  6  4  2  0', 700, true], ['f1 (ppm)', 715])).toEqual(['1H']);
     expect(await type(['2a', 40], ['200  150  100  50  0', 700, true], ['ppm', 715])).toEqual(['13C']);
+    // (the axis, not the peaks' own shifts above it, however many)
+    expect(await type(['2a', 40], ['8.1  7.6  7.4  5.2  3.9  2.6  1.2', 200, true], ['200  150  100  50  0', 700, true], ['ppm', 715])).toEqual(['13C']);
+    // (a range that is another nucleus's too: 31P, 11B and 29Si spectra)
+    for (const a of ['120  100  80  60  40  20  0  -20', '0  -20  -40  -60  -80  -100', '100  50  0  -50  -100']) expect(await type(['2a', 40], [a, 700, true], ['ppm', 715]), a).toEqual(['Other NMR']);
+    expect(await type(['2a', 40], ['0  -50  -100  -150  -200', 700, true], ['ppm', 715])).toEqual(['19F']);
     // (a 2D spectrum has two)
     expect(await type(['2a', 40], ['f1 (ppm)', 300], ['10  8  6  4  2  0', 700, true], ['f2 (ppm)', 715])).toEqual(['Other NMR']);
     // (minutes are no shifts)
@@ -177,6 +185,13 @@ describe('Import SI: reference lists', () => {
     const p = await SiProject.create(new MemoryFolder('P'), 'P');
     await applyPlan(p, plan, 'Example.docx');
     expect(await p.readSectionText(p.sections.find((s) => s.name === 'Synthetic Procedures')!)).toBe('The route was reported before.^{1}');
+  });
+
+  it('a number missing from the third list is the nearest list’s before it', () => {
+    const ref = (number: string, list: number): ImportedReference => ({ number, list, text: '', ref: {}, keep: true, looked_up: '' }) as unknown as ImportedReference;
+    const found = [ref('1', 0), ref('2', 0), ref('1', 1), ref('2', 1), ref('1', 2), ref('2', 3)];
+    const ids = new Map(found.map((_, i): [number, string] => [i, `r${i}`]));
+    expect([0, 1, 2, 3].map((l) => citationMapFor(found, ids, l).get('2'))).toEqual([['r1'], ['r3'], ['r3'], ['r5']]);
   });
 
   it('the same paper in both lists stays in both when the outline is made again', () => {
@@ -313,6 +328,10 @@ describe('Import SI: headings and values', () => {
     expect(compoundHeading('GPC Analysis')).toBeNull();
   });
 
+  it('GPII, GPIV and "GPC: Ring closure" head general procedures, GPC-RI does not', () => {
+    for (const t of ['GPII: Amide coupling', 'GPIV. Reduction of ketones', 'GPC: Ring closure', 'GPC: Secondary amides']) expect(gpHeading(t), t).not.toBeNull();
+    for (const t of ['GPC: RI detector', 'GPC-MALS', 'GPC: Data']) expect(gpHeading(t), t).toBeNull();
+  });
   it('"purified by GPC" cites no general procedure, unless the SI calls one GPC', () => {
     const gp = (title: string): boolean => {
       const plan = analyse([newPara([R(title, true)]), newPara([R('The ketone was stirred with the amine.')]), newPara([R('Acetanilide (2a)', true)]), newPara([R('The residue was purified by GPC.')])]);
@@ -361,6 +380,19 @@ describe('Import SI: headings and values', () => {
     for (const lit of ['[lit. 89 °C]', ', lit. 89–91 °C', '(EtOAc) (lit. 89 °C)']) expect(read(`mp 88–90 °C ${lit}`).unrecognised.join(' '), lit).toContain('lit. 89');
   });
 
+  it('a voltage after EI is no charge, and the found mass is read after its ion', () => {
+    expect(parseHrms('HRMS-EI-70 eV m/z: [M]+• calcd for C8H8O2 136.0519, found 136.0522')[0]).toMatchObject({ ionization: 'EI', adduct: '[M]+•', found: '136.0522' });
+    expect(parseHrms('HRMS-EI- m/z: calcd for C8H8O2 136.0530, found 136.0522')[0]).toMatchObject({ ionization: 'EI-' });
+    expect(parseHrms('HRMS-ESI+ (ESI) m/z: calcd for C8H9O2 137.0597, found: m/z [M+H]+ 137.0599')[0]).toMatchObject({ ionization: 'ESI+', found: '137.0599' });
+  });
+  it('an upper bound stays with an er or ee, and an unread one is kept beside its value', () => {
+    expect(parseEe('<60:40 er').value).toBe('<60:40 er');
+    expect(parseEe('<5% ee').value).toBe('<5% ee');
+    const c = read('Colorless oil (45 mg, 90%, 97:3 er). HPLC (Chiralcel OD-H) tR (major) = 8.2 min, er not determined.');
+    expect(c.values.ee).toMatchObject({ value: '97:3 er', t_major: '8.2' });
+    expect(c.unrecognised.join(' ')).toContain('er not determined');
+    expect(read('Colorless oil (45 mg, 90%, e.e. not determined).').unrecognised).toEqual(['e.e. not determined']);
+  });
   it('m/z is no ionization method', () => {
     // (no source needed: the numbers only have to be read as they stand)
     const rest = ': [M+H]+ calcd for C8H9O 121.0648, found 121.0650';

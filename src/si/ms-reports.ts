@@ -901,10 +901,11 @@ export function readNetcdf(content: Uint8Array): ReportData {
 // ---------------------------------------------------------------- text reports
 
 // (nor after a comma or colon, but one right after a mass's name: "Found m/z,137.0599", "Found [M+H]+:137.0599"; not after
-// another setting's or sample's, "Capillary Temperature:275.000")
+// another setting's or sample's, "Capillary Temperature:275.000", nor the thousands of a quoted number, "1,137.0599")
 const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bM\s?[+−-]/i;
 const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index === 0 || (/[,:]/.test(s[m.index - 1])
-  ? /[A-Za-z)\]"+⁺-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index))
+  ? /[A-Za-z)\]"+⁺⁻−-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && !(s[m.index - 1] === ',' && /"\d{1,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)))
+    && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index - 1).split(/[,;\t|]|\s{2,}/).pop()!)
   : !/[\w./+-]/.test(s[m.index - 1])));
 const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|\.)?|theo\.?|expected|exact\s+mass|required|requires|target)(?![A-Za-z])`;
 const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|detected|accurate\s+mass)(?![A-Za-z])`;
@@ -1139,7 +1140,7 @@ export function splitRows(text: string): [string[][], boolean, boolean] {
   if (best === null || bestScore < Math.max(2, Math.floor(sample.length / 3))) { rows = lines.map((l) => l.trim().split(/\s+/)); best = null; }
   else rows = lines.map((l) => splitCells(l, best!).map((c) => c.trim()));
   const head = rows.slice(0, 200).flat();
-  const comma = (best === '\t' || best === ';' || best === null) && head.filter((c) => /^\s*[+-]?\d+,\d+\s*$/.test(c)).length > head.filter((c) => /^\s*[+-]?\d+\.\d+\s*$/.test(c)).length;
+  const comma = (best === '\t' || best === ';' || best === null) && head.filter((c) => /^\s*[+-]?\d+(?:\.\d{3})*,\d+\s*$/.test(c)).length > head.filter((c) => /^\s*[+-]?\d+\.\d+\s*$/.test(c)).length;
   return [rows, comma, best !== null];
 }
 
@@ -1243,7 +1244,7 @@ export function readTableText(text: string): ReportData {
   // a decimal comma read as one)
   if (delimited && !asText.mz.length) {
     const named = rows.filter((r) => MASS_WORD.test(r[0]));
-    const list = parseReportText(named.map((r) => r.map((c) => (comma && cellNumber(c, comma) !== null ? c.replace(',', '.') : c)).join('  ')).join('\n'), 'text report');
+    const list = parseReportText(named.map((r) => r.map((c) => (cellNumber(c, comma) === null ? c : comma ? c.replace(/\.(?=.*,)/g, '').replace(',', '.') : c.replace(/,/g, ''))).join('  ')).join('\n'), 'text report');
     if (list.mz.length || (list.calculated.length && !asText.calculated.length)) return list;
   }
   return asText;

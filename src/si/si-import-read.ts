@@ -635,7 +635,7 @@ export function numberLine(text: string): number[] {
 }
 
 /** Whether a line is a spectrum's axis: four numbers or more, evenly spaced (a tick label or two can be missing); but not 1 2 3 4, which heads a table's columns. */
-function isAxis(text: string): boolean {
+export function isAxis(text: string): boolean {
   const n = numberLine(text);
   if (n.length < 4 || (n[0] > 0 && n[1] - n[0] === 1)) return false;
   const steps = n.slice(1).map((x, i) => x - n[i]);
@@ -652,10 +652,10 @@ const DATA_TEXT = rx('δ\\s?[HCFPN]?\\s?:?\\s?[-−–]?\\d+\\.\\d|\\bJ\\s?=\\s?
 // a chromatogram's page, which can have a long table of its peaks
 const CHROMATOGRAM = rx('\\bHPLC\\b|\\bSFC\\b|\\bGC\\b|chromatogram|retention\\s+time|\\bpeak\\s+(?:area|table)|\\barea\\s*%', 'i');
 
-/** A table's page: its caption, or rows of numbers in the same number of columns (which a spectrum with an axis, or a chromatogram, can have as its list of peaks). */
-function isTablePage(lines: Line[], axis: boolean): boolean {
+/** A table's page: its caption, or rows of numbers in the same number of columns (which a `spectrum`, one with an axis or drawn on the page, or a chromatogram, can have as its list of peaks). */
+function isTablePage(lines: Line[], spectrum: boolean): boolean {
   if (lines.some((L) => match(TABLE_CAPTION, linePlain(L)))) return true;
-  if (axis || lines.some((L) => search(CHROMATOGRAM, linePlain(L)))) return false;
+  if (spectrum || lines.some((L) => search(CHROMATOGRAM, linePlain(L)))) return false;
   const rows = new Map<number, number>();
   for (const L of lines) {
     const words = linePlain(L).split(/\s+/).filter(Boolean);
@@ -675,7 +675,7 @@ export function isSpectrumPage(lines: Line[], { all = lines, drawn = false }: { 
   const numbers = words.filter((w) => NUMBERISH.test(strip(w, '()[],;'))).length;
   const text = lines.map(linePlain).join(' ');
   const axis = all.some((L) => isAxis(linePlain(L)));
-  if (isTablePage(lines, axis) || (!axis && !drawn && search(DATA_TEXT, text))) return false;
+  if (isTablePage(lines, axis || drawn) || (!axis && !drawn && search(DATA_TEXT, text))) return false;
   // (a page with lines of body text is text, whatever it mentions)
   const bodyLines = lines.filter((L) => linePlain(L).length > 90).length;
   const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b', 'i'), text);

@@ -14,6 +14,7 @@
 // * ChemDraw .cdxml: the structures (read as Chemweave reads CDXML, then RDKit's SMILES) with the
 //   text drawn under them.
 
+import { lineStartsIn } from '../io/line-starts';
 import { unzipSync } from 'fflate';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
@@ -816,7 +817,7 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
 /**
  * A text object's text, with superscript footnote letters as "^a", and its bold runs. (ChemDraw
  * "face": 1 bold, 0x20 subscript, 0x40 superscript, 0x60 formula.) ChemDraw's LineStarts count
- * characters of the text as stored, so the line breaks are placed before any letter becomes "^a".
+ * the text as stored, so the line breaks are placed before any letter becomes "^a".
  */
 export function cdxmlText(t: Element): [string, string[]] {
   const runs: [string, string | null][] = [];
@@ -834,7 +835,10 @@ export function cdxmlText(t: Element): [string, string[]] {
   const starts = t.getAttribute('LineStarts');
   if (starts && !raw.includes('\n') && !raw.includes('\r')) {
     const vals = starts.trim().split(/\s+/).map(Number);
-    cuts = vals.every(Number.isInteger) ? [...new Set(vals.filter((v) => v > 0 && v < raw.length))].sort((a, b) => a - b) : [];
+    const chars = [...raw], at: number[] = [];
+    let n = 0;
+    for (const c of chars) { at.push(n); n += c.length; }
+    cuts = vals.every(Number.isInteger) ? (lineStartsIn(chars, vals) ?? []).map((i) => at[i]) : [];
   }
   const parts: string[] = [];
   let offset = 0;

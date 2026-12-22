@@ -11,7 +11,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { SnapshotKeeper, setSnapshotFolder } from '../src/si/snapshot-docx';
-import { cdxmlToCdx } from '../src/io/cdx';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -50,6 +50,19 @@ describe('Manuscript Check: tables', () => {
   });
 });
 
+describe('Manuscript Check: a table in halves', () => {
+  it('a half starts with the columns that come before its product in every half', () => {
+    const half = ['Yield (%)', 'Product', 'ee (%)'];
+    expect(columnBlocks([...half, ...half])).toEqual([[0, 1, 2], [3, 4, 5]]);
+    expect(columnBlocks(['Substrate', 'Product', 'Yield', 'Substrate', 'Product', 'Yield'])).toEqual([[0, 1, 2], [3, 4, 5]]);
+    const recs = tableRecords(wordTable([[...half, ...half], ['92', '3a', '95', '81', '3b', '90']])!);
+    expect(recs.map((r) => [r.ids, r.yield, r.ee])).toEqual([[['3a'], '92', '95'], [['3b'], '81', '90']]);
+    // (a second product of the same reaction, with its own yield)
+    const two = tableRecords(wordTable([['Entry', 'Substrate', 'Product', 'Yield', 'Product', 'Yield'], ['1', '1a', '3a', '81', '4a', '12']])!);
+    expect(two.map((r) => [r.ids[0], r.yield])).toEqual([['3a', '81'], ['4a', '12']]);
+  });
+});
+
 describe('Manuscript Check: text', () => {
   it('a reaction in dried glassware, or cooled before a reagent is added, is no work-up', () => {
     const reaction = ['To an oven-dried vial was added the ketone, catalyst (10 mol %) and toluene.', 'A flame-dried 25 mL flask was charged with the ketone (1.0 equiv).', 'The solution was cooled to −78 °C and n-BuLi (1.5 equiv) was added.',
@@ -69,7 +82,20 @@ describe('Manuscript Check: text', () => {
     expect(sentenceRecords('Compound 3a had 98% HPLC purity.')).toEqual([]);
   });
 
+  it('a yield beside a purity is kept', () => {
+    for (const t of ['Compound 3a: 85% overall yield, 98% pure.', 'The yield of 3a was 85% (98% pure).']) expect(sentenceRecords(t)[0], t).toMatchObject({ ids: ['3a'], yield: '85' });
+    expect(sentenceRecords('The yield of 3a, analyzed at 98% HPLC purity, was not noted.').filter((r) => 'yield' in r)).toEqual([]);
+    expect(annotateText('3a, 98% HPLC purity, 85%')).toMatchObject({ ids: ['3a'], yield: '85' });
+  });
+  it('a quench with its amount is work-up, a bath’s solvent is none of the reaction’s', () => {
+    expect(reactionPart('The mixture was cooled to 0 °C and aqueous NH4Cl (5 mmol) was added.')).toBe('');
+    expect(reactionPart('The solution was cooled to 0 °C and HCl (4 M in dioxane, 2 mL) was added.')).toContain('dioxane');
+    expect(reactionPart('The solution was cooled to −78 °C (dry ice/acetone) and n-BuLi (1.5 equiv) was added.')).not.toContain('acetone');
+  });
+
   it('a label that is also a number of its ratio is kept', () => {
+    expect(annotateText('(5 examples), 85%, 95:5 er').ids).toEqual([]);
+    expect(annotateText('3, 1 equiv, 85%, 10:1 dr').ids).toEqual(['3']);
     expect(annotateText('1, 85%, 10:1 dr')).toMatchObject({ ids: ['1'], dr: '10:1' });
     expect(annotateText('5, 72%, 5:1 dr').ids).toEqual(['5']);
     // (a number only in the values is no label)
@@ -91,6 +117,35 @@ describe('Manuscript Check: files', () => {
     expect((await readFile('text.cdx', utf8(CDXML), { smiles })).records).toHaveLength(1);
     expect((await readFile('binary.cdxml', cdxmlToCdx(CDXML), { smiles })).records).toHaveLength(1);
     expect((await readFile('bad.cdx', utf8('not a drawing'))).error).toContain('could not be read');
+  });
+
+  it('puts a label’s line breaks where they are, with letters of more than one byte before them', async () => {
+    const xml = (starts: string, text = '(±)-1a 85%'): Uint8Array => utf8(CDXML.replace('<s>1a, 85%</s>', `<s>${text}</s>`).replace('BoundingBox=', `LineStarts="${starts}" BoundingBox=`));
+    // ("(±)-1a " is 8 bytes, 7 characters; the last is the text's length)
+    for (const starts of ['8 11', '7 10']) {
+      const r = (await readFile('scheme.cdxml', xml(starts), { smiles })).records[0];
+      expect([r.id, r.yield], starts).toEqual(['(±)-1a', '85']);
+    }
+  });
+  it('a damaged .cdx whose text runs go back reads its text once', () => {
+    const runs = Array.from({ length: 40 }, (_, i) => `<s font="${i + 3}" size="10">word </s>`).join('');
+    const cdx = cdxmlToCdx(CDXML.replace('<s>1a, 85%</s>', runs));
+    const v = new DataView(cdx.buffer, cdx.byteOffset, cdx.byteLength);
+    // (the run list: its count, then ten bytes for each run, the first two its start)
+    const at = [...cdx.keys()].find((i) => i + 402 < cdx.length && v.getUint16(i, true) === 40 && Array.from({ length: 40 }, (_, k) => v.getUint16(i + 2 + k * 10, true)).every((x, k) => x === k * 5))!;
+    expect(at).toBeGreaterThan(0);
+    for (let k = 0; k < 40; k++) v.setUint16(at + 2 + k * 10, k % 2 ? 200 : 0, true);
+    const words = [...cdxToCdxml(cdx).matchAll(/word/g)].length;
+    expect(words).toBe(40);
+  });
+  it('a file added that can’t be opened is said so without a full check', async () => {
+    const p = await SiProject.create(new MemoryFolder('P'), 'P');
+    await addManuscriptFile(p, 'scheme.cdxml', utf8(CDXML));
+    await readAll(p, { smiles });
+    await addManuscriptFile(p, 'paper.pdf', utf8('%PDF-1.4'));
+    const read = p.folder.readBytes.bind(p.folder);
+    vi.spyOn(p.folder, 'readBytes').mockImplementation(async (path: string) => { if (path.endsWith('paper.pdf')) throw new Error('offline'); return read(path); });
+    expect((await cachedSources(p))!.map((x) => x.file).sort()).toEqual(['paper.pdf', 'scheme.cdxml']);
   });
 
   it('a file that still can’t be opened is said so after the project is opened again', async () => {
@@ -121,6 +176,11 @@ describe('Mass spectrometry reports', () => {
     // (no source needed: a decimal comma, and numbers that are no masses)
     expect(readTableText('Compound;1a\nFound m/z;137,0599\nFormula;C8H8O2\n').mz).toEqual([137.0599]);
     expect(readTableText('Capillary Temperature:275.000\nFound m/z:137.0599\n').mz).toEqual([137.0599]);
+    // (a mass's own name right before it; a number over 1000 with its thousands set off; a negative ion)
+    expect(readTableText('Found m/z:137.0599, Area:137.0597\n').mz).toEqual([137.0599]);
+    expect(readTableText('Compound,1a\nFound m/z,"1,137.0590"\nFormula,C8H8O2\n').mz).toEqual([1137.059]);
+    expect(readTableText('Compound;1a\nFound m/z;1.137,0590\nCalculated m/z;1.137,0597\nFormula;C8H8O2\n').mz).toEqual([1137.059]);
+    for (const minus of ['−', '⁻', '-']) expect(readTableText(`Compound: 1a\nFound [M-H]${minus}:135.0443\n`).mz, minus).toEqual([135.0443]);
     expect(readTableText('Sample,Area\nfoo,245.3456\nbar,300.1234\n').mz).toEqual([]);
   });
   it('a quoted cell with a comma is one cell', () => {

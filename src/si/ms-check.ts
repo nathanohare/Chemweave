@@ -266,7 +266,11 @@ export async function cachedSources(p: SiProject): Promise<Source[] | null> {
   const names = await manuscriptFiles(p);
   const { stamps } = await currentStamps(p, names);
   const hit = memory.get(p);
-  if (hit && sameStamp(hit.stamps, stamps)) return hit.sources;
+  if (hit && sameStamp(hit.stamps, stamps)) {
+    // (a file that can't be opened has no stamp: one added or taken away since)
+    if (hit.sources.length !== names.length || hit.sources.some((s) => !names.includes(s.file))) hit.sources = await withUnopened(hit.sources, names, stamps);
+    return hit.sources;
+  }
   const st = await stored(p);
   if (!st || !sameStamp(st.stamps, stamps)) return null;
   const sources = await withUnopened(st.sources, names, stamps);

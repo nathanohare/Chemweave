@@ -90,7 +90,7 @@ function nextMarker(kind: string, list: string, all: Marker[], goesOn: (from: nu
   // (one that starts a paragraph before one inside a paragraph, and one with no volume before it and no page after it
   // before "75 (2) 123"; that one only when it is the one there is and the list goes on after it)
   const issue = (m: Marker): boolean => /\d\s?$/.test(list.slice(Math.max(0, m.index - 2), m.index)) && /\d/.test(list.charAt(m.end));
-  return open.find((m) => m.para) ?? open.find((m) => !issue(m)) ?? open.find((m) => goesOn(m.end));
+  return open.find((m) => m.para && !issue(m)) ?? open.find((m) => m.para) ?? open.find((m) => !issue(m)) ?? open.find((m) => goesOn(m.end));
 }
 
 /** An entry with parts "(a) …; (b) …" or "a) …; b) …" as one entry per part. */
@@ -313,7 +313,9 @@ export function citationMapFor(found: ImportedReference[], ids: Map<number, stri
   const out = pick(list);
   // (a number whose reference in this list was left out cites nothing, not another list's reference of that number)
   const own = citationMap(found, new Map(found.flatMap((r, i): [number, string][] => ((r.list ?? 0) === list ? [[i, r.number]] : []))));
-  for (const k of new Set(found.map((r) => r.list ?? 0))) if (k !== list) for (const [n, rids] of pick(k)) if (!out.has(n) && !own.has(n)) out.set(n, rids);
+  // (the nearest list before it first, then those after it)
+  const others = [...new Set(found.map((r) => r.list ?? 0))].filter((k) => k !== list).sort((a, b) => (a < list && b < list ? b - a : a - b));
+  for (const k of others) for (const [n, rids] of pick(k)) if (!out.has(n) && !own.has(n)) out.set(n, rids);
   return out;
 }
 

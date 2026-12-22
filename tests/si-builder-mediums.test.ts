@@ -119,7 +119,7 @@ describe('General Information figures', () => {
     f.files.set('front/front.json', new TextEncoder().encode('{"figures": '));
     // (a figure left out of the import, and one with no picture: neither is stored)
     const figures = new Map([['a', { keep: false, kind: 'picture', data: new Uint8Array([1]), label: 'Figure 1' }], ['b', { keep: true, kind: 'picture', data: null, label: 'Figure 2' }]]);
-    const plan = { sections: [{ key: 'x1', kind: 'general', name: 'General Information', parent: '', text: '!figure{a} The setup.\n!figure{b} The flask.', figures, keep: true }], gps: [], compounds: [], references: [], spectra: [] } as unknown as I.ImportPlan;
+    const plan = { sections: [{ key: 'x1', kind: 'general', name: 'General Information', parent: '', text: '!figure{a} The setup.\n!figure{b} The flask.', figures, compounds: [], keep: true }], gps: [], compounds: [], references: [], spectra: [] } as unknown as I.ImportPlan;
     await expect(applyPlan(p, plan, 'si.docx')).resolves.toBeTruthy();
   });
   it('does not send an edited copy to the Trash while front.json can\'t be read', async () => {
