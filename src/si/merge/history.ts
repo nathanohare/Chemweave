@@ -18,6 +18,7 @@
 // A file that was replaced is kept for going back to when it is at most KEEP_MOST bytes. One
 // that waits in an open conflict is kept whatever its size.
 
+import { pushAll } from '../../io/min-max';
 import { differences, newState, State, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
 import { HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
@@ -65,7 +66,7 @@ const mustRead = (e: Entry): void => { if (!readEntry(e)) throw new HistoryError
 /** Add an entry of `me` with these changes or decisions, and apply it. */
 export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string }): Entry {
   const saw = seenIn(s), changes = new Map((what.changes ?? []).map((c) => [c.key, c])), deletions = [...(what.deletions ?? [])], decisions: Decision[] = [];
-  for (const { changes: c, deletions: d, ...own } of what.decisions ?? []) { for (const x of c) changes.set(x.key, x); deletions.push(...d); decisions.push(own); }
+  for (const { changes: c, deletions: d, ...own } of what.decisions ?? []) { for (const x of c) changes.set(x.key, x); pushAll(deletions, d); decisions.push(own); }
   const e: Entry = { id: `${me.who}.${(saw[me.who] ?? 0) + 1}`, n: 1 + s.entries.reduce((m, x) => Math.max(m, x.n), 0), who: me.who, by: me.by, at: me.at, saw: Object.fromEntries(Object.entries(saw).filter(([w]) => w !== me.who)), changes: [...changes.values()] };
   if (deletions.length) e.deletions = deletions;
   if (decisions.length) e.decisions = decisions;
@@ -186,12 +187,12 @@ export class LostError extends Error { constructor(readonly lost: string[]) { su
 export function mergeChecked(a: History, b: History, blobs: Blobs, who: string | null = null): History {
   const h = combine(a, b), have = new Map(h.state.entries.map((e) => [e.id, e])), lost: string[] = [];
   for (const e of [...a.state.entries, ...b.state.entries]) { const x = have.get(e.id); if (!x || (x !== e && contentOf(x) !== contentOf(e))) lost.push(e.id); }
-  lost.push(...lostIn(h.state, who), ...unreadable(h.state.items, blobs));
-  if (who !== null) lost.push(...unreadable(h.state.view(who).items, blobs));
+  pushAll(pushAll(lost, lostIn(h.state, who)), unreadable(h.state.items, blobs));
+  if (who !== null) pushAll(lost, unreadable(h.state.view(who).items, blobs));
   // (each copy as it went in, against what everyone has, and against what this person has)
   const { conflicts } = h.state;
   for (const x of waitingFiles(h.state)) if (!blobs.has(x)) lost.push(x);
-  for (const [x, w] of [[a, null], [b, null], ...(who === null ? [] : [[a, who] as const])] as const) lost.push(...missingAfter(h.state, x.state.view(w).items, new Set(x.state.entries.map((e) => e.id)), h.state.view(w), conflicts));
+  for (const [x, w] of [[a, null], [b, null], ...(who === null ? [] : [[a, who] as const])] as const) pushAll(lost, missingAfter(h.state, x.state.view(w).items, new Set(x.state.entries.map((e) => e.id)), h.state.view(w), conflicts));
   if (lost.length) throw new LostError([...new Set(lost)]);
   return h;
 }

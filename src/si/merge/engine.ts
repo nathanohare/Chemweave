@@ -18,6 +18,7 @@
 // All of this is worked out from the entries and their order alone, and nothing is remembered
 // besides them, so every computer with the same entries has the same project.
 
+import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
 import { atKey, dec, define, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
@@ -117,7 +118,7 @@ function replaces(a: Ver, b: Ver): boolean {
     if (v === b) return true;
     if (v.ord <= b.ord || seen.has(v)) continue;
     seen.add(v);
-    left.push(...v.over);
+    pushAll(left, v.over);
   }
   return false;
 }
@@ -475,7 +476,7 @@ export class State {
       const left = l.sort((a, b) => a.ord - b.ord || (a.key < b.key ? -1 : 1));
       while (left.length) {
         const one = [left.shift()!];
-        for (let i = 0; i < left.length;) if (one.some((x) => x.key === left[i].key || (apart(x.entry, left[i].entry) && isStill(x, left[i])))) { one.push(...left.splice(i, 1)); i = 0; } else i++;
+        for (let i = 0; i < left.length;) if (one.some((x) => x.key === left[i].key || (apart(x.entry, left[i].entry) && isStill(x, left[i])))) { pushAll(one, left.splice(i, 1)); i = 0; } else i++;
         const keys = [...new Set(one.map((x) => x.key))];
         if (keys.length > 1 && ![...out.values()].some((l) => keys.some((k) => l.includes(k)))) out.set(keys[0], keys);
       }
@@ -918,7 +919,7 @@ function shownText(s: State, v: Ver | undefined): string | null {
 function baseOf(a: Ver, b: Ver): Ver | undefined {
   const seen = new Set<Ver>();
   let best: Ver | undefined;
-  for (const left = [...a.over]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if ((replaces(b, v) || v === b) && (!best || v.ord > best.ord)) best = v; left.push(...v.over); }
+  for (const left = [...a.over]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if ((replaces(b, v) || v === b) && (!best || v.ord > best.ord)) best = v; pushAll(left, v.over); }
   return best;
 }
 
@@ -1029,7 +1030,7 @@ function conflictsOf(s: State): Conflict[] {
     const from = new Set<string>();
     for (const [key, entry] of [...c.accept, ...c.reject]) {
       const v = entry === null ? undefined : s.version(key, entry);
-      for (const left = v ? [v] : [], seen = new Set<Ver>(); left.length;) { const x = left.pop()!; if (seen.has(x)) continue; seen.add(x); if (x.entry?.decisions) from.add(x.entry.id); left.push(...x.over); }
+      for (const left = v ? [v] : [], seen = new Set<Ver>(); left.length;) { const x = left.pop()!; if (seen.has(x)) continue; seen.add(x); if (x.entry?.decisions) from.add(x.entry.id); pushAll(left, x.over); }
     }
     const same = decided.get(c.id);
     for (const d of same?.decisions ?? []) from.add(d.entry);
@@ -1043,7 +1044,7 @@ function keptIn(g: Group): Ver | undefined {
   if (own?.value) return own;
   const seen = new Set<Ver>();
   let best: Ver | undefined;
-  for (const left = [...(own?.undo?.over ?? own?.over ?? d.over)]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if (v.value !== null) { if (!best || v.ord > best.ord) best = v; } else left.push(...v.over); }
+  for (const left = [...(own?.undo?.over ?? own?.over ?? d.over)]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if (v.value !== null) { if (!best || v.ord > best.ord) best = v; } else pushAll(left, v.over); }
   return best;
 }
 /** A row's or column's cells as text. */

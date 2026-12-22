@@ -11,6 +11,7 @@
 // are left out, as the first of two counts there, and so is that a comment was resolved (a reply
 // opens it again), but not what the comment said.
 
+import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
 import { parsePyJson } from '../pyjson';
 import { differences, flagIn, hasSeen, rename, type Conflict, type Entry, type State, type Ver } from './engine';
@@ -78,7 +79,7 @@ function standing(s: State, key: string): Ver[] {
     const v = all[i];
     if (out.has(v)) continue;
     if (v.undo) continue;
-    for (const left = [...v.over]; left.length;) { const o = left.pop()!; if (over.has(o)) continue; over.add(o); left.push(...o.over); }
+    for (const left = [...v.over]; left.length;) { const o = left.pop()!; if (over.has(o)) continue; over.add(o); pushAll(left, o.over); }
   }
   return all.filter((v) => !v.undo && !out.has(v) && !over.has(v) && !v.weak);
 }
@@ -127,7 +128,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
   const all = new Said(s.items), own = who === null ? null : new Said(s.view(who).items), waits: Waits = new Map(), waiting = new Set<Ver>(), lost: string[] = [];
   /** What the other side of those says: everyone has that, and who has the waiting one is shown it beside theirs. */
   const beside: Waits = new Map();
-  const wait = (c: Conflict, t: string | null | undefined, to = waits): void => { if (!t) return; const l = said(t, false, false); if (/^[[{]/.test(t)) for (const ref of [false, true]) l.push(...said(t, true, ref)); waitIn(to, c, l); };
+  const wait = (c: Conflict, t: string | null | undefined, to = waits): void => { if (!t) return; const l = said(t, false, false); if (/^[[{]/.test(t)) for (const ref of [false, true]) pushAll(l, said(t, true, ref)); waitIn(to, c, l); };
   for (const c of s.conflicts) if (c.state === 'open') {
     // (only the side that waits, and whoever else says exactly that: the other one has to be there itself)
     wait(c, c.other);

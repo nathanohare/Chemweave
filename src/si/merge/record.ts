@@ -1,6 +1,7 @@
 // What one person does to an SI project, as changes to its registers (engine.ts): a save, a
 // decision, a step back, and putting the whole project back to an earlier version.
 
+import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
 import { BLANK, differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { parsePyJson } from '../pyjson';
@@ -37,7 +38,7 @@ function loose(s: State, key: string): Ver[] {
     const v = all[i];
     if (!v.undo && !gone.has(v)) out.unshift(v);
     if (v.undo) continue;
-    for (const left = [...v.over]; left.length;) { const x = left.pop()!; if (gone.has(x)) continue; gone.add(x); left.push(...x.over); }
+    for (const left = [...v.over]; left.length;) { const x = left.pop()!; if (gone.has(x)) continue; gone.add(x); pushAll(left, x.over); }
   }
   return out;
 }
@@ -718,7 +719,7 @@ export function restoring(s: State, who: string, was: State, blobs: Blobs): Draf
     if (view.shown(key)?.value === value && all.shown(key)?.value === value && view.heads(key).length < 2) continue;
     if ((view.shown(key)?.value ?? null) === value && (all.shown(key)?.value ?? null) === value && !((r.type === 'value' || r.type === 'para' || r.type === 'cell' || r.type === 'line' || r.type === 'reply' || r.type === 'file') && all.heads(key).some((v) => v.value !== value))) continue;
     const lost = hashesIn(r.type === 'file' ? value : null).filter(([, h]) => !blobs.has(h));
-    if (lost.length) { missing.push(...lost.map(([n]) => n)); continue; }
+    if (lost.length) { pushAll(missing, lost.map(([n]) => n)); continue; }
     w.write(key, value, { over: loose(s, key).map(idOf) });
     if (![view, all].some((x) => drops(r, x.shown(key)?.value ?? null, value))) continue;
     if (r.type === 'in') { if (value === null) gone.add(r.owner); } else if (r.type === 'file' && value === null) dropped.push(r.file); else w.deletions.push({ of: [key], with: [], ids: [] });

@@ -9,6 +9,7 @@
 // (only how pieces are keyed, and what a change that waits is about), and it finds what they can't: that one of two equal values is gone, or that something
 // was lost before it became an entry.
 
+import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
 import { parsePyJson } from '../pyjson';
 import { isHeld, waitIn, type Waits } from './check';
@@ -106,7 +107,7 @@ export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, v
     for (const [, c] of changesIn.get(file) ?? []) {
       // (what it replaced, or took back, and what that had replaced: going back and forth ends at one of them)
       const seen = new Set<Ver>(), left = (c.undo === undefined ? c.over : [c.undo]).flatMap((id) => s.version(c.key, id) ?? []), was: Count = new Map();
-      for (let v = left.pop(); v; v = left.pop()) if (!seen.has(v)) { seen.add(v); most(was, saysIn(v)); left.push(...v.over, ...(v.undo ? [v.undo] : [])); }
+      for (let v = left.pop(); v; v = left.pop()) if (!seen.has(v)) { seen.add(v); most(was, saysIn(v)); pushAll(left, v.over); if (v.undo) left.push(v.undo); }
       const now = c.undo === undefined ? count(says(c.after, c.key.includes('@p/'))) : new Map<string, number>();
       for (const [t, n] of was) { const less = n - (now.get(t) ?? 0); if (less > 0) out.set(t, (out.get(t) ?? 0) + less); }
     }
