@@ -277,6 +277,18 @@ describe('A drawing turned edge-on never reads as its mirror image', () => {
     }
   }, 60_000);
 
+  it('when a sulfoxide is on a chair or boat, or on its side chain', () => {
+    // Sulfoxide configuration: IUPAC 2013 recommendations P-93, OpenSMILES 3.8.
+    for (const smi of ['C[S@](=O)[C@H]1CCCC[C@@H]1C', 'CC1CCC(C[S@@](C)=O)CC1']) for (const shape of ['chair', 'boat'] as const) for (let x = 0; x < 360; x += 15) for (const y of [0, 40]) {
+      const doc = drawn(smi), ref = labels(doc);
+      shaped(doc, shape);
+      turned(doc, x, y, 0);
+      const got = compared(ref, labels(doc));
+      expect(got, `${smi} ${shape} ${x},${y}`).not.toBe('inverted');
+      if (y === 0 && (x === 0 || x === 180)) expect(got, `${smi} ${shape} ${x},${y}`).toBe('same');
+    }
+  }, 60_000);
+
   it('after its hydrogens are drawn, as a flat drawing', () => {
     // (drawn between a centre's two plain bonds, a hydrogen would make a wedge say the mirror image:
     // IUPAC 2006 recommendations, Pure Appl. Chem. 78, 1897)

@@ -1024,17 +1024,26 @@ export function sheetView(doc: Doc, ids: number[], xy?: Vec[]): Vec[] | null {
 }
 
 /**
- * The unit normal (toward the reader) of a stereocentre drawn flat, all its bonds in one plane, in a
- * drawing with depths; null for one with a 3-D shape's angles, or whose bonds' depths aren't all known.
+ * The unit normal (toward the reader) of a stereocentre drawn flat, its bonds in or near one plane, in
+ * a drawing with depths; null for one with a 3-D shape's angles, or whose bonds' depths aren't all
+ * known. `hand`: the handedness its depths alone would give (drawnHand's sign), 0 when truly flat: a
+ * group carried as a flat piece on a chair has its first bond a little off its plane, which says
+ * nothing about its configuration.
  */
-export function flatCentre(doc: Doc, id: number): V3 | null {
-  const ps = [doc.atoms.get(id)!, ...doc.neighbors(id)];
-  if (ps.length < 4 || ps.some((a) => a.depth === undefined)) return null;
-  const o: V3 = [ps[0].x, ps[0].y, ps[0].depth!];
-  const v = ps.slice(1).map((a): V3 => { const d = sub3([a.x, a.y, a.depth!], o), l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
-  const n = facingNormal([[0, 0, 0], ...v]);
-  // (a tetrahedral centre's bonds are at least 0.33 of a bond off any plane through it)
-  return n && v.every((d) => Math.abs(dot3(d, n)) < 0.1) ? n : null;
+export function flatCentre(doc: Doc, id: number): { n: V3; hand: number } | null {
+  const o = doc.atoms.get(id)!, nbrs = doc.neighbors(id).sort((a, b) => a.id - b.id);
+  if (nbrs.length < 3 || nbrs.length > 4 || o.depth === undefined || nbrs.some((a) => a.depth === undefined)) return null;
+  const v = nbrs.map((a): V3 => { const d: V3 = [a.x - o.x, a.y - o.y, a.depth! - o.depth!], l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
+  let n: V3 | null = null, area = 0.1, off = 0;
+  for (let i = 0; i < v.length; i++) {
+    const [p, q, r] = v.filter((_, k) => k !== i || v.length === 3);
+    const w = cross(sub3(q, p), sub3(r, p)), l = Math.hypot(...w);
+    // (how far the centre is from the plane through the ends of three bonds: a third of a bond in a tetrahedron)
+    if (l > 0.1) off = Math.max(off, Math.abs(dot3(p, w)) / l);
+    if (l > area) { area = l; const s = w[2] < 0 ? -1 : 1; n = [(s * w[0]) / l, (s * w[1]) / l, (s * w[2]) / l]; }
+  }
+  if (!n || off > 0.22) return null;
+  return { n, hand: off < 0.05 ? 0 : Math.sign(v.length === 3 ? det3(v[0], v[1], v[2]) : det3(sub3(v[1], v[0]), sub3(v[2], v[0]), sub3(v[3], v[0]))) };
 }
 
 /**
@@ -1052,8 +1061,8 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
     if (doc.atoms.get(id)?.depth === undefined || out?.opened?.has(id)) continue;
     const wedges = (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!, s = stereoSense(b); return (s === 'up' || s === 'down') && stereoAnchor(doc, b) === id; });
     if (!wedges.length) continue;
-    const n = flatCentre(doc, id);
-    if (!n || n[2] >= 0.2) continue;
+    const flat = flatCentre(doc, id);
+    if (!flat || flat.n[2] >= 0.2) continue;
     out ??= { moves: new Map(), bonds: new Map() };
     (out.unread ??= new Set()).add(id);
     for (const bid of wedges) { const b = doc.bonds.get(bid)!; out.bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 }); }

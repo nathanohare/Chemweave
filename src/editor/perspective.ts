@@ -4,12 +4,12 @@
 // is, until an atom or bond of it changes and the shape is built again from the drawing).
 // Turn in 3-D… does the same by angles typed in. See src/chem/perspective.ts for the geometry.
 
-import type { BondDisplay, Doc } from '../model';
+import { isWedge, type BondDisplay, type Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
 import { redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
-import { depthCentres, flatCentre, sheetOf } from '../chem/ring-views';
+import { depthCentres, drawnHand, flatCentre, sheetOf } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, cisTrans3d, clearOfEdge, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, sheetSide, sheetWidth, turnAbout,
@@ -247,8 +247,10 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   let shaped = false;
   if (!sheet) for (const c of centres) {
     if (doc.neighbors(c).length < 3 || doc.neighbors(c).some((a) => a.depth === undefined) || doc.atoms.get(c)!.depth === undefined) continue;
-    const n = flatCentre(doc, c);
-    if (n) flats.set(c, n);
+    const flat = flatCentre(doc, c);
+    // (one whose depths say what its wedge does is drawn by them)
+    const own = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b.a1 === c && isWedge(b.display));
+    if (flat && !(flat.hand && own && flat.n[2] >= 0.2 && drawnHand(doc, c, own.id, own.display !== 'hashWedge') === flat.hand)) flats.set(c, flat.n);
     else shaped = true;
   }
   const solid = byDepth || shaped || (!sheet && offPlane(start, normal) > 0.25 * L);
