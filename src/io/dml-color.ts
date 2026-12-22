@@ -65,6 +65,16 @@ function fromHsl(h: number, s: number, l: number): Rgb {
   return [f(h + 1 / 3), f(h), f(h - 1 / 3)];
 }
 
+/**
+ * A theme color ("RRGGBB") lightened or darkened as Word does it for its own attributes (w:themeFillTint, w:themeFillShade,
+ * w:themeTint, w:themeShade: ECMA-376 Part 1, 17.3.4), not as DrawingML's a:tint and a:shade: the luminance of its HSL form is
+ * moved toward white or black. `tint` and `shade` are the attribute's value as a fraction of 255, 1 for no change.
+ */
+export function wordTintShade(hex: string, tint: number, shade: number): string {
+  const [h, s, l] = hsl([0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Rgb);
+  return hexOf(fromHsl(h, s, clamp((l * clamp(tint) + 1 - clamp(tint)) * clamp(shade))));
+}
+
 const hexOf = (c: Rgb): string => c.map((v) => Math.round(clamp(v) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
 
 /** A colour given as linear RGB fractions (scrgbClr's r, g and b) as "RRGGBB". */

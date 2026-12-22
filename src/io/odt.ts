@@ -27,7 +27,7 @@ import { pagesApart, tablesApart } from '../document/split-tables';
 import { sameHf, sectionsOf } from '../document/sections';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, sameBox } from '../document/para-borders';
-import { defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type SchemeLevel } from '../text/paragraphs';
+import { autoNumLabel, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
 import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
@@ -1823,13 +1823,19 @@ function levelLabel(l: SchemeLevel, level: number): { before: string; after: str
   return { before: words(lead, 0), after: words(tail, tail.length - 1), shown, fmt: NUM_FORMAT_OF[l.fmt] };
 }
 
+/** The nine levels of a list numbered as one of PowerPoint's types (ParaStyle.numType). */
+function numTypeLevels(type: string): SchemeLevel[] {
+  const fmt: NumFormat = type.startsWith('alphaLc') ? 'lowerLetter' : type.startsWith('alphaUc') ? 'upperLetter' : type.startsWith('romanLc') ? 'lowerRoman' : type.startsWith('romanUc') ? 'upperRoman' : 'decimal';
+  return Array.from({ length: 9 }, (_, i) => ({ fmt, text: type.endsWith('ParenBoth') ? `(%${i + 1})` : type.endsWith('ParenR') ? `%${i + 1})` : type.endsWith('Plain') ? `%${i + 1}` : `%${i + 1}.` }));
+}
+
 class OdtWriter {
   /** The list styles used, by the numbering scheme (n) or bullet (b) they have: the usual ones and the text's own. */
   private listStyles = new Map<string, string>([['n', 'Numbering'], ['b', 'Bullets']]);
 
   /** The name of the list style with a list paragraph's bullet or numbering. */
   private listStyle = (ps: ParaStyle): string => {
-    const key = ps.list === 'number' ? `n${schemeOf(ps.scheme).id}` : `b${ps.bullet ?? ''}`;
+    const key = ps.list === 'number' ? (ps.numType && autoNumLabel(ps.numType, 1) !== null ? `t${ps.numType}` : `n${schemeOf(ps.scheme).id}`) : `b${ps.bullet ?? ''}`;
     let name = this.listStyles.get(key);
     if (!name) { name = `${ps.list === 'number' ? 'Numbering' : 'Bullets'}_${this.listStyles.size}`; this.listStyles.set(key, name); }
     return name;
@@ -1845,7 +1851,7 @@ class OdtWriter {
         const left = pt(LIST_STEP * (i + 1));
         const place = `<style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${left}" fo:text-indent="${pt(-LIST_STEP)}" fo:margin-left="${left}"/></style:list-level-properties>`;
         if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}">${place}</text:list-level-style-bullet>`; continue; }
-        const l = levelLabel(schemeOf(rest).levels[i], i + 1);
+        const l = levelLabel((key[0] === 't' ? numTypeLevels(rest) : schemeOf(rest).levels)[i], i + 1);
         out += `<text:list-level-style-number text:level="${i + 1}"${l.before ? ` style:num-prefix="${esc(l.before)}"` : ''}${l.after ? ` style:num-suffix="${esc(l.after)}"` : ''} style:num-format="${l.fmt}"${l.shown > 1 ? ` text:display-levels="${l.shown}"` : ''}>${place}</text:list-level-style-number>`;
       }
       out += '</text:list-style>';
@@ -2297,15 +2303,22 @@ class OdtWriter {
   /** A header's or footer's paragraphs and tables. */
   private async hfBody(b: HfBody): Promise<string> {
     const runsOf = splitParagraphs(b.runs);
-    const ps = linesBetween(fitParas(b.paras, runsOf.length));
+    const own = fitParas(b.paras, runsOf.length);
+    // (its lines after a line break stay lines of their paragraph, as the body's)
+    const paras = linesBetween(laidParas(own));
     let out = '';
     // (its bulleted and numbered paragraphs in lists, as the body's: with no list written they would lose their bullets and numbers)
-    const lists = new ListState(listInfo(ps), this.listStyle);
-    for (let p = 0; p < runsOf.length; p++) {
+    const lists = new ListState(listInfo(paras), this.listStyle);
+    const tableAt = (p: number) => {
       const only = runsOf[p].filter((r) => r.text);
       const o = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-      if (o?.kind === 'table') { out += lists.close(); out += await this.table(o.table, 1000 + ++this.hfTables, ps[p]?.marks); continue; }
-      out += `${lists.enter(ps[p] ?? {}, p)}<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${this.bookmarksXml(ps[p] ?? {})}${await this.inStyle('Standard', () => this.runs(runsOf[p]))}</text:p>`;
+      return o?.kind === 'table' ? o : undefined;
+    };
+    for (const g of lineGroups(own, (p) => !!tableAt(p))) {
+      const p = g[0], tb = tableAt(p);
+      if (tb) { out += lists.close(); out += await this.table(tb.table, 1000 + ++this.hfTables, paras[p].marks); continue; }
+      const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
+      out += `${lists.enter(ps, p)}<text:p text:style-name="${this.paraStyle(ps, 'Standard')}">${this.bookmarksXml(ps)}${await this.inStyle('Standard', () => this.lines(g, runsOf))}</text:p>`;
     }
     out += lists.close();
     return out || '<text:p/>';

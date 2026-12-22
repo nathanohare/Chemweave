@@ -67,7 +67,7 @@ import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, themeColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -763,33 +763,38 @@ class DocxReader {
   }
 
   /**
-   * The color a shading element (w:shd) fills with, as six hex digits, or null: w:fill when it is
-   * a color (Word writes the color it worked out there, beside the theme's), else its theme color
-   * (w:themeFill, with w:themeFillTint or w:themeFillShade: ECMA-376 Part 1, 17.3.4; text and background
-   * colors through the document's w:clrSchemeMapping) from the document's theme. The tint and shade are worked as
-   * DrawingML's, which Word's own colors agree with closely; Word writes w:fill beside them as well.
+   * The color a shading element (w:shd) shows, as six hex digits, or null: its fill, and over it, for a pattern that is a share of
+   * its other color (w:val pct5 to pct95, or solid for all of it: ECMA-376 Part 1, 17.18.78 ST_Shd), that much of w:color (black
+   * when it is auto) mixed in, on white when there is no fill. Stripes and grids show as their fill.
    */
   private shadeFill(shd: Element | null | undefined): string | null {
     if (!shd) return null;
+    const fill = this.shadeColor(shd, 'fill', 'themeFill');
+    const val = this.a(shd) ?? '';
+    const pct = /^pct(\d{1,2})$/.exec(val);
+    if (!pct && val !== 'solid') return fill;
+    // (12, 37, 62 and 87 stand for a half more: 12.5% and so on, 17.18.78)
+    const share = pct ? (Number(pct[1]) + (['12', '37', '62', '87'].includes(pct[1]) ? 0.5 : 0)) / 100 : 1;
+    const front = this.shadeColor(shd, 'color', 'theme') ?? '000000', back = fill ?? 'ffffff';
+    return [0, 2, 4].map((i) => Math.round(parseInt(front.slice(i, i + 2), 16) * share + parseInt(back.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, '0')).join('');
+  }
+
+  /**
+   * One of a shading element's two colors, or null for auto: the attribute itself when it is a color (Word writes the color it
+   * worked out there, beside the theme's: tint and shade done, through the document's color map), else its theme color
+   * (w:themeFill with w:themeFillTint and w:themeFillShade, or w:themeColor with w:themeTint and w:themeShade: 17.3.4).
+   */
+  private shadeColor(shd: Element, plain: 'fill' | 'color', themed: 'themeFill' | 'theme'): string | null {
     const ok = (v: string | null | undefined) => (v && /^[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
-    const tf = this.a(shd, 'themeFill');
-    // (Word writes the color it worked out in w:fill beside the theme's, tint and shade done, and the document's color map: it is what Word shows)
-    const explicit = ok(this.a(shd, 'fill'));
-    if (tf && !explicit) {
-      const theme = this.themeColors();
-      // (text and background colors, the accents and the links go through the document's color map: w:clrSchemeMapping; dark and light colors are the theme's own)
-      const named = new Map([['dark1', 'dk1'], ['light1', 'lt1'], ['dark2', 'dk2'], ['light2', 'lt2'], ['text1', 'tx1'], ['background1', 'bg1'], ['text2', 'tx2'], ['background2', 'bg2'], ['hyperlink', 'hlink'], ['followedHyperlink', 'folHlink']]);
-      const base = theme ? ok(themeColorHex(theme, named.get(tf) ?? tf, this.schemeNames())) : null;
-      if (base) {
-        const mods: { localName: string; getAttribute(n: string): string | null }[] = [];
-        for (const [attr, op] of [['themeFillTint', 'tint'], ['themeFillShade', 'shade']] as const) {
-          const v = this.a(shd, attr);
-          if (v && /^[0-9a-f]{1,2}$/i.test(v)) mods.push({ localName: op, getAttribute: () => String(Math.round((parseInt(v, 16) / 255) * 100000)) });
-        }
-        return applyColorMods(base, mods).toLowerCase().replace(/^#/, '');
-      }
-    }
-    return explicit;
+    const explicit = ok(this.a(shd, plain));
+    const tf = explicit ? null : this.a(shd, themed === 'theme' ? 'themeColor' : themed);
+    const theme = tf ? this.themeColors() : null;
+    if (!tf || !theme) return explicit;
+    // (text and background colors, the accents and the links go through the document's color map: w:clrSchemeMapping; dark and light colors are the theme's own)
+    const named = new Map([['dark1', 'dk1'], ['light1', 'lt1'], ['dark2', 'dk2'], ['light2', 'lt2'], ['text1', 'tx1'], ['background1', 'bg1'], ['text2', 'tx2'], ['background2', 'bg2'], ['hyperlink', 'hlink'], ['followedHyperlink', 'folHlink']]);
+    const base = ok(themeColorHex(theme, named.get(tf) ?? tf, this.schemeNames()));
+    const part = (name: string) => { const v = this.a(shd, name); return v && /^[0-9a-f]{1,2}$/i.test(v) ? parseInt(v, 16) / 255 : 1; };
+    return base && wordTintShade(base, part(`${themed}Tint`), part(`${themed}Shade`)).toLowerCase();
   }
 
   /** A switch (bold, keep with next): on unless it says 0, false or off. */
@@ -5265,6 +5270,8 @@ class DocxReader {
       const pPr = kid(p, 'pPr');
       const { p: props } = this.paraProps(pPr);
       let zone = props.align === 'center' ? 1 : props.align === 'right' ? 2 : 0;
+      // tracked formatting of text (w:rPrChange, 17.13.5.31): only Word's paragraphs can hold it, so Accept and Reject still see it
+      if (Array.from(p.getElementsByTagNameNS(this.W, 'r')).some((r) => kid(kid(r, 'rPr'), 'rPrChange'))) rich = true;
       // a list item keeps its marker, which only its paragraph says
       if (props.numId && props.numId !== '0') rich = true;
       // tab stops other than the centre and right ones the three places use, or text that looks other than they show it

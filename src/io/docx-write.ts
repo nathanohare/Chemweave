@@ -609,6 +609,9 @@ class DocxWriter {
     // (those on paragraphs in table cells and text boxes too: they are written as bookmarks as well)
     const kept = new Set<string>();
     for (const b of bookmarksOf(t)) kept.add(b.name.toLowerCase());
+    // (and those on paragraphs in headers and footers, and form fields' names, which Word keeps as bookmarks)
+    for (const h of allHf(t)) for (const b of Object.values(h.bodies ?? {})) for (const p of b?.paras ?? []) for (const m of p.marks ?? []) kept.add(m.toLowerCase());
+    for (const o of Object.values(t.objects)) if (o?.kind === 'form') kept.add(formName(o).toLowerCase());
     for (const o of Object.values(t.objects)) {
       // (a target already named is not searched for again: a file with many references to one caption costs one search)
       if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
