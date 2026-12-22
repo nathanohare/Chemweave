@@ -50,6 +50,7 @@ import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { searchDocument } from '../document/navigation';
 import type { NavHit } from '../document/navigation';
+import { changeCells, flatText, type OwnText, type CellPlace, type TextPlace } from '../document/flat-text';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
@@ -104,7 +105,7 @@ import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
 import type { TableData } from '../model';
 import {
-  canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
+  canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, keepWidth, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
 } from '../table';
 import { PaintDrag, cellMargins, type CellBlock } from '../document/table-styles';
 import { blockOf, canMergeBlock, mergeBlock } from '../document/table-convert';
@@ -117,7 +118,9 @@ import { defaultTabOf, type DocDesign, type SiLink } from '../document/document'
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
 import { groupOf, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
+import { blockCells, blockTable, joinTexts, partTexts } from '../document/cell-block';
 import { FigureOffer } from './doc-figure-offer';
+import { columnEdgeAt, columnReach, withEdgeMoved, type ColumnEdge } from './doc-columns';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
 import { HF_KEYS, HF_PRESETS, hfKeyFor, hfOnPage, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
@@ -276,8 +279,8 @@ const FIGURE_EDGE = '#7f8fae';
 const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
-/** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$|(accept|reject)-change$|(next|prev)-change$)/;
+/** Commands that, in a text box, work on its text (others leave the box first), or say there why they can't (a footnote). */
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$|insert-(footnote|endnote)$|(accept|reject)-change$|(next|prev)-change$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -287,8 +290,11 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
  */
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
+/** Commands that, with table cells chosen by dragging across them, change the text of every one of them. */
+const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|small-caps$|all-caps$|sub$|sup$|formula$|stereo-italic$|raise-charges$|highlight$|bullets$|numbering$|indent$|outdent$)|case-|change-case$|clear-(char-)?formatting$|line-|font-(bigger|smaller)$)/;
+
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$|spelling-grammar$)/;
 
 /**
  * Commands that put a number, field, reference or citation into the text, and what they put there:
@@ -417,6 +423,8 @@ export class DocumentMode {
   private caretOn = true;
   private blink: ReturnType<typeof setInterval> | null = null;
   private clicks = { n: 0, time: 0, at: { x: 0, y: 0 } };
+  /** The text's selection before the last single click, for a double-click that isn't about the text (one in a page's margin). */
+  private beforeClick: { f: DocFile; anchor: number; focus: number } | null = null;
   /**
    * Above zero while a click picks something or a header is left: the caret moving then doesn't
    * scroll the window (what was clicked is where it is on the screen; leaving a header keeps the
@@ -435,6 +443,7 @@ export class DocumentMode {
     | { kind: 'move'; id: number; from: { x: number; y: number }; float: Float; moved: boolean; others: [number, Float][] }
     | { kind: 'inline'; id: number; from: { x: number; y: number }; to: number | null }
     | { kind: 'paint'; drag: PaintDrag }
+    | { kind: 'column'; edge: ColumnEdge; press: PointerEvent; from: number; /** How far it is dragged (points), and how far it can go. */ dx: number; reach: [number, number]; /** Points each point of the drag changes the column by (a centered table grows on both sides). */ by: number; moved: boolean }
     | { kind: 'figure'; geo?: string; from: { x: number; y: number }; to: { x: number; y: number } }
     | { kind: 'shape'; id: number; w0: number; h0: number; from: { x: number; y: number }; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
     | { kind: 'offer' }
@@ -446,7 +455,14 @@ export class DocumentMode {
   private placeNext: { geo?: string } | null = null;
   private plainPaste = false;
   /** Cells chosen together by dragging across them (Table commands work on all of them). */
-  private cellRange: ({ id: number } & CellBlock) | null = null;
+  private get cellRange(): ({ id: number } & CellBlock) | null { return this.chosen; }
+  private set cellRange(b: ({ id: number } & CellBlock) | null) {
+    const was = this.chosen;
+    this.chosen = b;
+    // (the hidden field holds what is chosen, for Copy)
+    if (was !== b) this.syncInput();
+  }
+  private chosen: ({ id: number } & CellBlock) | null = null;
   /** The cell a drag across cells started in. */
   private cellAnchor: { id: number; r: number; c: number } | null = null;
   /** Table Design: styles, borders, margins, and text to table. */
@@ -486,9 +502,9 @@ export class DocumentMode {
   private navFound: { f: DocFile; q: string } | null = null;
   private navHits: { t: unknown; q: string; hits: [number, number][]; cells: NonNullable<Overlay['foundCells']> } | null = null;
 
-  /** What the pages show found: Find and Replace's finds (in the text only), or else the Navigation Pane's, in table cells too (worked out again only when the text changes). */
+  /** What the pages show found: Find and Replace's finds, or else the Navigation Pane's, in table cells too (worked out again only when the text changes). */
   private foundNow(f: DocFile): Pick<Overlay, 'found' | 'foundCells'> {
-    if (this.finder.open) return { found: this.finder.hits };
+    if (this.finder.open) return { found: this.finder.hits, foundCells: this.finder.cellHits };
     if (this.navFound?.f !== f) return { found: [] };
     const q = this.navFound.q;
     let k = this.navHits;
@@ -542,6 +558,9 @@ export class DocumentMode {
       focus: () => this.focus(),
       flash: (msg, ms) => this.host.flash(msg, ms),
       redraw: () => this.redraw(),
+      select: (place) => this.pickPlace(place),
+      inCell: () => { const b = this.file?.box; return b?.cell ? { cell: { id: b.id, ...b.cell }, start: b.ed.start, end: b.ed.end } : null; },
+      settle: () => this.stopBox(),
     });
     this.panel = new DocPanel($('#doc-body'), {
       file: () => this.file,
@@ -704,13 +723,12 @@ export class DocumentMode {
       ignoreWord: (w) => { ignored.add(w.toLowerCase()); this.speller?.ignore(w); this.checkCache.clear(); this.checked = null; this.redraw(); },
       show: (a, b) => {
         const f = this.file;
-        if (!f) return;
-        this.stopBox();
-        f.ed.select(a, b);
-        const c = f.ed.caret();
+        if (!f || !this.pickPlace(flatText(f.t).placeOf(a, b))) return;
+        const c = this.ed.caret();
         this.view.revealTop({ x1: c.x, y1: c.y1, x2: c.x, y2: c.y2 });
         this.changed('selection');
       },
+      settle: () => this.stopBox(),
       flash: (msg, ms) => this.host.flash(msg, ms),
       focus: () => this.focus(),
     });
@@ -723,10 +741,11 @@ export class DocumentMode {
     return this.tab?.document ?? null;
   }
 
-  /** Where typing goes: the text box being typed into, or the document. */
+  /** Where typing goes: the text box being typed into, or the document (or, while a command changes the cells dragged across, their text). */
   private get ed() {
-    return this.file!.textEd;
+    return this.blockEd ?? this.file!.textEd;
   }
+  private blockEd: TextEditing | null = null;
 
   /** Format Painter, while the brush is held (set by the app): a click or drag in the text paints it. */
   painter: ((ed: TextEditing) => void) | null = null;
@@ -738,7 +757,9 @@ export class DocumentMode {
 
   /** Format Favorites: give the selection (or the word at the caret) a text look kept. False when there was nothing to give it to. */
   paintLook(look: TextLook): boolean {
-    return this.file && !this.reading ? this.ed.paintLook(look) : false;
+    if (!this.file || this.reading) return false;
+    let done = false;
+    return this.onBlock((ed) => { done = ed.paintLook(look); }) ? done : this.ed.paintLook(look);
   }
 
   /**
@@ -960,6 +981,20 @@ export class DocumentMode {
     } else this.changed('selection');
   }
 
+  /** How wide a table can be before it passes the edge of the text it is in: its column of the page, or the cell that holds it. */
+  private tableRoom(f: DocFile, id: number): number {
+    const lay = f.layout();
+    const holder = cellHolding(f.t, id);
+    const ho = holder ? f.t.objects[holder.id] : undefined;
+    const tb = holder ? lay.tables.get(holder.id) : undefined;
+    const indent = lay.tables.get(id)?.indent ?? 0;
+    if (holder && ho?.kind === 'table' && tb) {
+      const m = cellMargins(ho.table, holder.r, holder.c);
+      return tb.xs[holder.c + spanOf(ho.table, holder.r, holder.c)] - tb.xs[holder.c] - m.left - m.right - indent;
+    }
+    return (lay.text.lines.find((l) => l.block === id)?.room ?? lay.textW) - indent;
+  }
+
   /** The Table tab's commands (and the table part of the right-click menu). */
   private tableCommand(cmd: string): void {
     const tg = this.tableTarget();
@@ -968,11 +1003,16 @@ export class DocumentMode {
     const f = this.file!;
     const span = spanOf(t, r, c);
     const lay = f.layout();
+    // a new column; where it would push the table past the edge of the text, the table keeps its width and every column gets narrower
+    const columnIn = (at: number): TableData => {
+      const next = insertColumn(t, at, undefined, 'left');
+      return { ...next, cols: keepWidth(next.cols, t.cols, this.tableRoom(f, id)) };
+    };
     switch (cmd) {
       case 'table-row-above': this.setTable(id, insertRow(t, r), 'Insert Row', { r, c }); break;
       case 'table-row-below': this.setTable(id, insertRow(t, r + rowSpanOf(t, r, c)), 'Insert Row', { r: r + rowSpanOf(t, r, c), c }); break;
-      case 'table-col-left': this.setTable(id, insertColumn(t, c, undefined, 'left'), 'Insert Column', { r, c }); break;
-      case 'table-col-right': this.setTable(id, insertColumn(t, c + span, undefined, 'left'), 'Insert Column', { r, c: c + span }); break;
+      case 'table-col-left': this.setTable(id, columnIn(c), 'Insert Column', { r, c }); break;
+      case 'table-col-right': this.setTable(id, columnIn(c + span), 'Insert Column', { r, c: c + span }); break;
       case 'table-del-row':
         if (t.rows.length <= 1) { this.tableCommand('table-delete'); return; }
         this.setTable(id, deleteRow(t, r), 'Delete Row', { r: Math.min(r, t.rows.length - 2), c });
@@ -1058,6 +1098,48 @@ export class DocumentMode {
         this.host.flash(`Unknown table command ${cmd}`);
       }
     }
+  }
+
+  /**
+   * Change the text of every cell dragged across, in one step of Undo: `change` is given their text
+   * as one, all of it selected. False (and nothing done) with no cells chosen, or already in here.
+   */
+  private onBlock(change: (ed: TextEditing) => void): boolean {
+    const f = this.file, b = f?.box?.cell && !this.blockEd ? this.rangeNow() : null;
+    const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
+    if (!f || !b || o?.kind !== 'table') return false;
+    const cells = blockCells(o.table, b);
+    const was = cells.map(({ r, c }): OwnText => { const x = o.table.rows[r][c]; return { runs: x.runs, paras: x.paras ?? [] }; });
+    const ed = f.apart(joinTexts(was));
+    ed.selectAll();
+    const t0 = ed.t;
+    this.blockEd = ed;
+    try { change(ed); } finally { this.blockEd = null; }
+    const now = ed.t !== t0 ? partTexts(ed.t, was) : null;
+    if (now) this.putCells(cells, (_x, i) => now[i]);
+    return true;
+  }
+
+  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). */
+  private clearBlock(): boolean {
+    const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
+    const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
+    if (!f || !b || o?.kind !== 'table') return false;
+    this.putCells(blockCells(o.table, b).filter(({ r, c }) => o.table.rows[r][c].runs.some((x) => x.text)), (x) => {
+      const ed = f.apart(x);
+      ed.selectAll();
+      ed.replaceSelection([], undefined, 'delete');
+      return ed.t;
+    });
+    return true;
+  }
+
+  /** New text for some of the cells of the table with cells chosen in it: one step of Undo, typing left in the cell it was in. */
+  private putCells(cells: { r: number; c: number }[], text: (was: OwnText, i: number) => OwnText): void {
+    const f = this.file!, id = this.cellRange!.id;
+    let i = 0;
+    const next = changeCells(f.t, cells.map((x) => ({ id, ...x })), (x) => text(x, i++)).objects[id];
+    if (cells.length && next?.kind === 'table') this.setTable(id, next.table, 'Edit Table');
   }
 
   /** Whether a cell is one the cell commands change: the cells dragged across, the cell typed into, or every cell of a picked table. */
@@ -1171,20 +1253,29 @@ export class DocumentMode {
     return true;
   }
 
+  /** Select a stretch of the text, or of a table cell's (typing then goes there). False when the cell isn't there. */
+  private pickPlace({ cell, start, end }: TextPlace): boolean {
+    const f = this.file;
+    if (!f) return false;
+    if (cell) {
+      this.cellRange = null;
+      if (!this.startCell(cell.id, cell.r, cell.c, 'start')) return false;
+      f.box?.ed.select(start, end);
+    } else {
+      this.stopBox();
+      f.ed.select(start, end);
+    }
+    return true;
+  }
+
   /** Go to a place the Navigation pane's search found (in the text, or in a table cell). */
   private goToHit(hit: NavHit): void {
     const f = this.file;
     if (!f) return;
-    if (hit.cell) {
-      if (!this.startCell(hit.cell.id, hit.cell.r, hit.cell.c, 'start')) return;
-      f.box?.ed.select(hit.start, hit.end);
-    } else if (hit.box) {
+    if (hit.box) {
       if (!this.startBox(hit.box.id)) return;
       f.box?.ed.select(hit.start, hit.end);
-    } else {
-      this.stopBox();
-      f.ed.select(hit.start, hit.end);
-    }
+    } else if (!this.pickPlace(hit)) return;
     this.focus();
     this.changed('selection');
   }
@@ -1283,10 +1374,15 @@ export class DocumentMode {
         this.updateRibbon();
         return;
       }
-      if (redo) f.ed.redo(); else f.ed.undo();
+      // (the Table tab stays up while the cell is left and gone back into)
+      this.keepTableTab = !!cell;
+      try { if (redo) f.ed.redo(); else f.ed.undo(); } finally { this.keepTableTab = false; }
       const o = f.t.objects[id];
-      if (cell && o?.kind === 'table' && o.table.rows[cell.r]?.[cell.c] && !isCovered(o.table, cell.r, cell.c)) this.startCell(id, cell.r, cell.c);
-      else if (!over || !usedObjects(f.t).has(id) || !this.startBox(id)) this.changed('selection');
+      // (its row or column gone with the change: the cell nearest it)
+      if (cell && o?.kind === 'table' && f.layout().tables.has(id)) {
+        const at = coveringCell(o.table, Math.min(cell.r, o.table.rows.length - 1), Math.min(cell.c, o.table.cols.length - 1));
+        this.startCell(id, at.r, at.c);
+      } else if (!over || !usedObjects(f.t).has(id) || !this.startBox(id)) this.changed('selection');
       return;
     }
     if (redo) this.ed.redo(); else this.ed.undo();
@@ -1577,11 +1673,19 @@ export class DocumentMode {
     const ov = this.overlayNow(f);
     // the caret shows in the pane being worked in, and not in Read Mode
     if (pane !== this.view || f.view.kind === 'read') ov.caret = null;
-    if (f.view.kind === 'read') ov.squiggles = [];
+    if (f.view.kind === 'read') { ov.squiggles = []; delete ov.cellSquiggles; }
     return ov;
   }
 
   private overlayNow(f: DocFile): Overlay {
+    const d = this.dragging;
+    // (a column's border shows where it would go, on top of the rest)
+    const ov = this.overlayOf(f);
+    if (d?.kind === 'column' && d.moved) ov.columnEdge = { id: d.edge.id, x: d.edge.x + d.dx };
+    return ov;
+  }
+
+  private overlayOf(f: DocFile): Overlay {
     if (f.box?.hf) {
       // typing into a header or footer: its caret and selection, the page's text faded
       const ed = f.box.ed;
@@ -1599,7 +1703,8 @@ export class DocumentMode {
       const lay = ed.layout();
       const picked = this.pickedObject();
       return {
-        selection: null, caret: showCaret ? ed.caret() : null, squiggles: [], picked, framed: null,
+        selection: null, caret: showCaret ? ed.caret() : null, picked, framed: null,
+        ...(ed.composing === null ? this.squiggles(f) : { squiggles: [] }),
         ...this.foundNow(f),
         editing: { id: f.box.id, cell: !!f.box.cell, selection: ed.collapsed || ed.composing || picked !== null || this.rangeNow() ? [] : selectionRects(lay, ed.start, ed.end) },
         cells: this.rangeNow() ? this.cellRange : null,
@@ -1610,16 +1715,10 @@ export class DocumentMode {
     const framed = this.pickedField('bib')?.id ?? this.pickedField('toc')?.id ?? this.pickedField('tof')?.id ?? this.pickedField('index')?.id ?? this.pickedField('toa')?.id ?? this.pickedTable();
     const showCaret = this.caretOn && (ed.collapsed || ed.composing !== null) && document.activeElement === this.ta;
     const c = showCaret ? ed.caret() : null;
-    const squiggles: Overlay['squiggles'] = [];
-    if (ed.composing === null && (typingPrefs.spelling || typingPrefs.chemCheck !== false)) {
-      const ch = this.checks();
-      if (typingPrefs.spelling) for (const [a, b] of ch.spell) squiggles.push({ start: a, end: b, color: SELECTION_SQUIGGLE });
-      if (typingPrefs.chemCheck !== false) for (const i of ch.issues) squiggles.push({ start: i.start, end: i.end, color: FORMATTING });
-    }
     return {
       selection: !ed.collapsed && picked === null && framed === null && !ed.composing ? [ed.start, ed.end] : null,
       caret: c,
-      squiggles,
+      ...(ed.composing === null ? this.squiggles(f) : { squiggles: [] }),
       picked,
       ...this.foundNow(f),
       framed,
@@ -1681,6 +1780,7 @@ export class DocumentMode {
 
   /** Text formatting from the ribbon's font, size and colour boxes: for the similar text when that is selected. */
   private setTextStyle(patch: Partial<rt.RunStyle>): void {
+    if (this.onBlock((ed) => ed.setStyle(patch))) return;
     if (!this.applySimilar('', patch)) this.ed.setStyle(patch);
   }
 
@@ -1932,53 +2032,102 @@ export class DocumentMode {
       this.checkCache.clear();
       this.checked = null;
     }
-    if (!this.checked || this.checked.t !== f.t) {
-      const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
-      const spell: [number, number][] = [];
-      const issues: Issue[] = [];
-      let at = 0;
-      const used = new Set<string>();
-      for (const runs of splitParagraphs(f.t.runs)) {
-        const text = runs.map((r) => r.text).join('');
-        // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
-        const read = proofedRuns(runs, f.ed.isAnchor);
-        const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
-        let got = this.checkCache.get(key);
-        if (!got) {
-          const kept = read.runs.map((r) => r.text).join('');
-          const looks = runLooks(read.runs);
-          got = {
-            spell: wantSpell && sp ? sp.misspelled(kept) : [],
-            issues: wantChem ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
-          };
-          this.checkCache.set(key, got);
-        }
-        used.add(key);
-        // (back to places in the paragraph with its deleted text)
-        const place = (a: number, b: number): [number, number] => { const [x, y] = proofedPlace(read.at, a, b); return [x + at, y + at]; };
-        for (const [a, b] of got.spell) spell.push(place(a, b));
-        for (const i of got.issues) {
-          const [start, end] = place(i.start, i.end);
-          issues.push({ ...i, start, end, edits: i.edits.map((e) => { const [s0, e0] = place(e.start, e.end); return { ...e, start: s0, end: e0 }; }) });
-        }
-        at += text.length + 1;
-      }
-      if (this.checkCache.size > used.size * 2 + 500) for (const k of [...this.checkCache.keys()]) if (!used.has(k)) this.checkCache.delete(k);
-      this.checked = { t: f.t, spell, issues };
-    }
-    return this.typedOut(this.checked);
+    // (checked again from the start: a word added or ignored, or a setting changed)
+    if (!this.checked) { this.cellsSeen = new WeakMap(); this.wholeChecked = null; }
+    if (!this.checked || this.checked.t !== f.t) this.checked = { t: f.t, ...this.checkText(f.t.runs, true) };
+    // (while a cell or text box is typed into, no word of the text is being typed)
+    return f.box ? this.checked : this.typedOut(this.checked, f.ed);
   }
 
-  /** Every misspelled word and chemistry slip, the word being typed too (for the Spelling and Grammar pane). */
+  /** The misspelled words and chemistry slips in a text, paragraph by paragraph (`all`: the document's own, whose paragraphs are the ones to keep). */
+  private checkText(all: TextRun[], keep = false): { spell: [number, number][]; issues: Issue[] } {
+    const sp = this.speller;
+    const wantSpell = typingPrefs.spelling, wantChem = typingPrefs.chemCheck !== false;
+    const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
+    const spell: [number, number][] = [];
+    const issues: Issue[] = [];
+    let at = 0;
+    const used = new Set<string>();
+    for (const runs of splitParagraphs(all)) {
+      const text = runs.map((r) => r.text).join('');
+      // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
+      const read = proofedRuns(runs, this.file?.ed.isAnchor);
+      const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
+      let got = this.checkCache.get(key);
+      if (!got) {
+        const kept = read.runs.map((r) => r.text).join('');
+        const looks = runLooks(read.runs);
+        got = {
+          spell: wantSpell && sp ? sp.misspelled(kept) : [],
+          issues: wantChem ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
+        };
+        this.checkCache.set(key, got);
+      }
+      used.add(key);
+      // (back to places in the paragraph with its deleted text)
+      const place = (a: number, b: number): [number, number] => { const [x, y] = proofedPlace(read.at, a, b); return [x + at, y + at]; };
+      for (const [a, b] of got.spell) spell.push(place(a, b));
+      for (const i of got.issues) {
+        const [start, end] = place(i.start, i.end);
+        issues.push({ ...i, start, end, edits: i.edits.map((e) => { const [s0, e0] = place(e.start, e.end); return { ...e, start: s0, end: e0 }; }) });
+      }
+      at += text.length + 1;
+    }
+    if (keep && this.checkCache.size > used.size * 2 + 500) for (const k of [...this.checkCache.keys()]) if (!used.has(k)) this.checkCache.delete(k);
+    return { spell, issues };
+  }
+
+  /** The checks of each cell's text, kept with the text (a cell's runs are new ones only when it changes). */
+  private cellsSeen = new WeakMap<TextRun[], { spell: [number, number][]; issues: Issue[] }>();
+
+  /** The misspelled words and chemistry slips in a cell of a table, the word being typed in it left out (`all`: with it). */
+  private cellChecks({ id, r, c }: CellPlace, all = false): { spell: [number, number][]; issues: Issue[] } {
+    const f = this.file!;
+    const o = f.t.objects[id];
+    const cell = o?.kind === 'table' ? o.table.rows[r]?.[c] : undefined;
+    if (!cell) return { spell: [], issues: [] };
+    let got = this.cellsSeen.get(cell.runs);
+    if (!got) this.cellsSeen.set(cell.runs, (got = this.checkText(cell.runs)));
+    const b = f.box;
+    return !all && b?.cell && b.id === id && b.cell.r === r && b.cell.c === c ? this.typedOut(got, b.ed) : got;
+  }
+
+  /** The wavy underlines of the text and of the tables' cells. */
+  private squiggles(f: DocFile): Pick<Overlay, 'squiggles' | 'cellSquiggles'> {
+    const squiggles: Overlay['squiggles'] = [], cellSquiggles: NonNullable<Overlay['cellSquiggles']> = [];
+    if (!typingPrefs.spelling && typingPrefs.chemCheck === false) return { squiggles };
+    const marks = (ch: { spell: [number, number][]; issues: Issue[] }) => [
+      ...(typingPrefs.spelling ? ch.spell.map(([start, end]) => ({ start, end, color: SELECTION_SQUIGGLE })) : []),
+      ...(typingPrefs.chemCheck !== false ? ch.issues.map(({ start, end }) => ({ start, end, color: FORMATTING })) : []),
+    ];
+    squiggles.push(...marks(this.checks()));
+    for (const id of f.layout().tables.keys()) {
+      const o = f.t.objects[id];
+      if (o?.kind !== 'table') continue;
+      o.table.rows.forEach((row, r) => row.forEach((cell, c) => {
+        // (what another cell covers isn't shown)
+        if (!cell.runs.length || isCovered(o.table, r, c)) return;
+        for (const m of marks(this.cellChecks({ id, r, c }))) cellSquiggles.push({ id, r, c, ...m });
+      }));
+    }
+    return { squiggles, cellSquiggles };
+  }
+
+  /** The checks of the document's words with those in its tables' cells (flat-text's places), kept while the text is the same. */
+  private wholeChecked: { t: DocText; spell: [number, number][]; issues: Issue[] } | null = null;
+
+  /** Every misspelled word and chemistry slip, the word being typed too, in table cells as well (for the Spelling and Grammar pane). */
   private checksAll(): { spell: [number, number][]; issues: Issue[] } {
+    const f = this.file!;
     this.checks();
-    return this.checked ? { spell: this.checked.spell, issues: this.checked.issues } : { spell: [], issues: [] };
+    const flat = flatText(f.t);
+    if (!flat.cells) return this.checked ? { spell: this.checked.spell, issues: this.checked.issues } : { spell: [], issues: [] };
+    if (this.wholeChecked?.t !== f.t) this.wholeChecked = { t: f.t, ...this.checkText(flat.runs) };
+    return this.wholeChecked;
   }
 
   /** The checks without the word the caret is at the end of (it is still being typed). */
-  private typedOut(checked: { spell: [number, number][]; issues: Issue[] }): { spell: [number, number][]; issues: Issue[] } {
-    const f = this.file!;
-    const ed = f.ed;
+  private typedOut(checked: { spell: [number, number][]; issues: Issue[] }, ed: TextEditing): { spell: [number, number][]; issues: Issue[] } {
     const at = ed.collapsed ? ed.focus : -1;
     const typing = ([a, b]: [number, number]) => at > a && at <= b;
     return { spell: checked.spell.filter((s) => !typing(s)), issues: checked.issues.filter((i) => !typing([i.start, i.end])) };
@@ -1986,9 +2135,12 @@ export class DocumentMode {
 
   private contextMenu(offset: number, clientX: number, clientY: number): boolean {
     this.closeMenu();
-    // (the spelling and chemistry checks, and tracked changes, are about the body's text: not offered in a box's)
+    // (the spelling and chemistry checks are about the document's text or a table cell's, and tracked changes about the document's: not offered in another box's)
     const inBox = !!this.file?.box;
-    const c = inBox ? { spell: [] as [number, number][], issues: [] as Issue[] } : this.checks();
+    const b0 = this.file?.box;
+    // (the checks first: a word just added to the dictionary, or a setting changed, is seen there)
+    const inText = this.checks();
+    const c = b0?.cell ? this.cellChecks({ id: b0.id, ...b0.cell }, true) : b0 ? { spell: [] as [number, number][], issues: [] as Issue[] } : inText;
     const near = (a: number, b: number) => offset >= a && offset <= b;
     const word = c.spell.find(([a, b]) => near(a, b));
     const issue = c.issues.find((i) => near(i.start, i.end));
@@ -2222,11 +2374,19 @@ export class DocumentMode {
     ta.addEventListener('blur', () => this.redraw());
   }
 
+  /** What the hidden field holds: the text selected, or that of the cells dragged across (its line breaks as a text field keeps them). */
+  private inputText(ed: TextEditing): string {
+    const b = this.file?.box?.cell ? this.rangeNow() : null;
+    const o = b ? this.file!.t.objects[this.cellRange!.id] : undefined;
+    if (b && o?.kind === 'table') return tableTsv(blockTable(o.table, b)).replace(/\r\n/g, '\n');
+    return ed.collapsed ? '' : richToPlain(ed.selected());
+  }
+
   /** Keep the selected text in the hidden field, selected, for the system's copy, screen readers and input methods. */
   private syncInput(): void {
     if (!this.file || this.ed.composing !== null) return;
     const ed = this.ed;
-    const sel = ed.collapsed ? '' : richToPlain(ed.selected());
+    const sel = this.inputText(ed);
     if (this.ta.value !== sel) this.ta.value = sel;
     this.ta.setSelectionRange(0, sel.length);
   }
@@ -2234,13 +2394,16 @@ export class DocumentMode {
   private onKey(e: KeyboardEvent): void {
     if (!this.file) return;
     e.stopPropagation();
-    if (e.isComposing || e.keyCode === 229) return;
+    // (an input method starting: its text goes in the cell the drag started in, as typing does)
+    if (e.isComposing || e.keyCode === 229) { if (this.cellRange) { this.cellRange = null; this.redraw(); } return; }
     if (this.menu && e.key === 'Escape') { e.preventDefault(); this.closeMenu(); return; }
     this.closeMenu();
     if (e.key === 'Escape' && this.figureOffer.previewing) { e.preventDefault(); this.figureOffer.leave(); return; }
     if (e.key === 'Escape' && this.placeNext) { e.preventDefault(); this.placeNext = null; this.view.scroller.style.cursor = ''; return; }
+    if (e.key === 'Escape' && this.dragging?.kind === 'column') { e.preventDefault(); this.dragging = null; this.redraw(); return; }
     if (e.key === 'Escape' && this.tables.painting) { e.preventDefault(); this.tables.setPainting(false); return; }
     if (e.key === 'Escape' && this.cellRange) { e.preventDefault(); this.cellRange = null; this.redraw(); this.updateStatus(); return; }
+    if (this.cellRange && (e.key === 'Delete' || e.key === 'Backspace') && !this.reading && this.clearBlock()) { e.preventDefault(); return; }
     if (this.cellRange && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey || e.metaKey)) { this.cellRange = null; this.redraw(); }
     if (this.reading) { this.readingKey(e); return; }
     const ed = this.ed;
@@ -2255,7 +2418,7 @@ export class DocumentMode {
       }
       const action = keymap.lookup('text', chord);
       if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
-      if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
+      if (action) return run(() => { const key = parseAction(action).arg as rt.Toggle; if (!this.onBlock((x) => x.toggle(key))) ed.toggle(key); });
     }
     const shift = e.shiftKey;
     const ctrl = isMac ? e.metaKey : e.ctrlKey;
@@ -2267,6 +2430,8 @@ export class DocumentMode {
     if (moves[e.key] && (!e.altKey || (isMac && word && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')))) {
       return run(() => {
         const before = ed.collapsed ? ed.focus : -1;
+        // (the caret goes on from the cell the drag started in: Ctrl+arrow leaves the cells chosen, as an arrow does)
+        if (this.cellRange) { this.cellRange = null; this.redraw(); }
         ed.move(moves[e.key], shift);
         // past the edge of a table cell: the next cell
         const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const)[e.key as 'ArrowUp'];
@@ -2297,7 +2462,7 @@ export class DocumentMode {
       const k = e.key.toLowerCase();
       if (k === 'z' && !shift) return run(() => this.undo(false));
       if (k === 'y' || (k === 'z' && shift)) return run(() => this.undo(true));
-      if (k === 'a') return run(() => ed.selectAll());
+      if (k === 'a') return run(() => { this.cellRange = null; ed.selectAll(); });
       if (k === 'backspace') return run(() => ed.backspace(true));
       if (k === 'delete') return run(() => ed.deleteForward(true));
       // Ctrl+Shift+V pastes the text without its formatting
@@ -2316,6 +2481,8 @@ export class DocumentMode {
     const ed = this.ed;
     if (t === 'insertCompositionText') return;
     e.preventDefault();
+    // (a phone's keyboard sends no key for it: Delete clears the cells chosen)
+    if (t.startsWith('delete') && this.clearBlock()) return;
     if (t === 'insertText' || t === 'insertReplacementText') {
       // a shape picked: what is typed goes into it (as in PowerPoint), not in place of it
       const picked = this.file.box ? null : this.pickedObject();
@@ -2334,14 +2501,14 @@ export class DocumentMode {
     else if (t === 'historyRedo') this.undo(true);
     else if (t.startsWith('format')) {
       const f = ({ formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'sub', formatSuperscript: 'sup' } as Record<string, rt.Toggle>)[t];
-      if (f) ed.toggle(f);
+      if (f && !this.onBlock((x) => x.toggle(f))) ed.toggle(f);
     }
   }
 
   private onInput(): void {
     if (!this.file || this.ed.composing !== null) return;
     const v = this.ta.value;
-    const sel = this.ed.collapsed ? '' : richToPlain(this.ed.selected());
+    const sel = this.inputText(this.ed);
     if (v !== sel) this.ed.type(v);
     this.syncInput();
   }
@@ -2399,11 +2566,11 @@ export class DocumentMode {
     return { ...f.t, runs, paras, track: undefined };
   }
 
-  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox): void {
+  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox, made: Record<number, DocObject> = {}): void {
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
     const add = (id: number) => {
-      const o = f.t.objects[id];
+      const o = made[id] ?? f.t.objects[id];
       if (!o || objects[id]) return;
       objects[id] = o;
       for (const x of innerObjects(o)) add(x);
@@ -2442,6 +2609,39 @@ export class DocumentMode {
     data.setData('text/html', `<div ${OWN_STAMP}="${stamp}">${html}</div>`);
   }
 
+  /** Copy of the cells dragged across: a table of just those cells, as a whole table is copied. */
+  private copyBlock(f: DocFile, b: CellBlock, data: DataTransfer): void {
+    const o = f.t.objects[this.cellRange!.id];
+    if (o?.kind !== 'table') return;
+    this.host.copiedOther?.();
+    this.clipPicture = null;
+    this.clipFigure = null;
+    const table = blockTable(o.table, b);
+    const shown = this.shownTable(f, table, this.fieldsOutside(f));
+    const plain = tableTsv(shown);
+    data.setData('text/plain', plain);
+    const id = nextObjectId(f.t);
+    this.keepOwnCopy(f, { runs: [objectRun(id, {})], paras: [{}] }, plain, data, undefined, { [id]: { ...o, table } });
+    this.stampCopy(data, tableHtml(shown, { document: true }));
+  }
+
+  /** The text each field shows in other programs (a caption number shown as nothing is nothing there, not an invisible character). */
+  private fieldsOutside(f: DocFile): Map<number, string> {
+    const shown = savedFieldTexts(f.t, undefined, undefined, f.gone);
+    for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
+    return shown;
+  }
+
+  /**
+   * A table's cells as other programs get them: as the markup view shows them, without the
+   * structures in them, which other programs get no text for; fields in them (compound numbers,
+   * citations, cross-references) as the text they show.
+   */
+  private shownTable(f: DocFile, t: TableData, shown: Map<number, string>): TableData {
+    const asText = (r: TextRun): TextRun | null => (r.obj === undefined ? r : shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : null);
+    return { ...t, rows: t.rows.map((row) => row.map((c) => ({ ...c, runs: shownOnly({ runs: c.runs, paras: [] }, f.review).runs.map(asText).filter((r): r is TextRun => r !== null) }))) };
+  }
+
   private copy(e: ClipboardEvent, cut: boolean): void {
     e.preventDefault();
     const f = this.file;
@@ -2475,6 +2675,9 @@ export class DocumentMode {
       if (cut) ed.replaceSelection([], undefined, 'cut');
       return;
     }
+    // cells dragged across
+    const block = this.rangeNow();
+    if (f.box?.cell && block) { this.copyBlock(f, block, e.clipboardData); if (cut) this.clearBlock(); return; }
     // the document's text, or a table cell's
     const ed = f.textEd;
     if (ed.collapsed) return;
@@ -2514,19 +2717,13 @@ export class DocumentMode {
     this.clipPicture = null;
     this.clipFigure = null;
     const sel = ed.selected();
-    const shown = savedFieldTexts(f.t, undefined, undefined, f.gone);
-    // (a caption number shown as nothing is nothing in other programs, not an invisible character)
-    for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
+    const shown = this.fieldsOutside(f);
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
     const view = f.review;
-    const seen = (runs: TextRun[]) => shownOnly({ runs, paras: [] }, view).runs;
     // a table on its own goes as cells (tab-separated and an HTML table), for a sheet, a slide, Excel and Word
-    // (a table's cells without the structures in them, which other programs get no text for; fields
-    // in them, compound numbers, citations, cross-references, as the text they show)
-    const asText = (r: TextRun): TextRun | null => (r.obj === undefined ? r : shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : null);
     const tableOf = (id: number | undefined) => {
       const o = id === undefined ? undefined : f.t.objects[id];
-      return o?.kind === 'table' ? { ...o.table, rows: o.table.rows.map((row) => row.map((c) => ({ ...c, runs: seen(c.runs).map(asText).filter((r): r is TextRun => r !== null) }))) } : null;
+      return o?.kind === 'table' ? this.shownTable(f, o.table, shown) : null;
     };
     const lone = sel.runs.length === 1 && sel.runs[0].obj !== undefined ? f.t.objects[sel.runs[0].obj] : undefined;
     const table = lone ? tableOf(sel.runs[0].obj) : null;
@@ -3513,7 +3710,8 @@ export class DocumentMode {
       if (d?.kind === 'offer') this.figureOffer.up();
       if (d?.kind === 'figure') { this.view.sketch = null; if (d.geo) this.placeShape(d.geo, rectOf(d.from, d.to)); else this.insertFigure(rectOf(d.from, d.to)); }
       if (d?.kind === 'inline') this.dropInline(d.id, d.to);
-      if ((d?.kind === 'text' || d?.kind === 'box') && this.painter && this.file && !this.reading) this.painter(this.ed);
+      if (d?.kind === 'column') { if (d.moved) this.dropColumn(d.edge, d.dx * d.by); else { this.pointerDown(d.press, true); this.dragging = null; } }
+      if ((d?.kind === 'text' || d?.kind === 'box') && this.painter && this.file && !this.reading) { const paint = this.painter; if (!this.onBlock(paint)) paint(this.ed); }
     }));
     // (a pointer the system takes over, a palm or a gesture: the drag ends where it is, with no drop)
     s.addEventListener('pointercancel', (e) => {
@@ -3523,7 +3721,7 @@ export class DocumentMode {
       try { s.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
       if (d.kind === 'offer') this.figureOffer.up();
       if (d.kind === 'figure') { this.view.sketch = null; this.view.redraw(); }
-      if (d.kind === 'inline') this.redraw();
+      if (d.kind === 'inline' || d.kind === 'column') this.redraw();
     });
     // (what is double-clicked is on the screen: nothing it does scrolls the window)
     s.addEventListener('dblclick', (e) => this.stayPut(() => {
@@ -3548,7 +3746,14 @@ export class DocumentMode {
       // the top or bottom margin of a page: its header or footer, to type into (as in Word)
       if (id === null && !f.box) {
         const at = this.view.hfAt(e.clientX, e.clientY);
-        if (at) { e.preventDefault(); this.startHf(at.page, at.kind, this.view.toDoc(e.clientX, e.clientY)); return; }
+        if (at) {
+          e.preventDefault();
+          // (the text keeps the caret it had before the first of the two clicks, and nothing in it is selected by them)
+          const b = this.beforeClick;
+          if (b?.f === f) f.ed.select(b.anchor, b.focus);
+          this.startHf(at.page, at.kind, this.view.toDoc(e.clientX, e.clientY));
+          return;
+        }
       }
       if (id !== null && f.t.objects[id]?.kind === 'bib') { e.preventDefault(); void this.manageReferences(); return; }
       if (id !== null && f.t.objects[id]?.kind === 'toc') { e.preventDefault(); void this.tocOptions(id); return; }
@@ -3680,7 +3885,8 @@ export class DocumentMode {
     return p.x - o.x < m || o.x + o.w - p.x < m || p.y - o.y < m || o.y + o.h - p.y < m;
   }
 
-  private pointerDown(e: PointerEvent): void {
+  /** (`click`: a column border pressed and let go without moving it: the click it would have been, in the cell.) */
+  private pointerDown(e: PointerEvent, click = false): void {
     const f = this.file;
     // (not Control-click on a Mac, that system's right-click: its menu, not a caret or a selection drag)
     if (!f || !dragPress(e)) return;
@@ -3822,6 +4028,16 @@ export class DocumentMode {
       this.dragging = { kind: 'box' };
       s.setPointerCapture(e.pointerId);
     };
+    // a column's border: dragged, it changes the columns beside it
+    const edge = click || e.shiftKey ? null : this.columnEdge(e, p);
+    const edged = edge ? f.t.objects[edge.id] : undefined;
+    if (edge && edged?.kind === 'table') {
+      const last = edge.c + 1 >= edged.table.cols.length, by = last && this.centered(f, edge.id) ? 2 : 1;
+      const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id));
+      this.dragging = { kind: 'column', edge, press: e, from: p.x, dx: 0, reach: [a / by, b / by], by, moved: false };
+      s.setPointerCapture(e.pointerId);
+      return;
+    }
     const cell = e.shiftKey ? null : this.cellAt(p);
     this.cellRange = null;
     this.cellAnchor = cell;
@@ -3874,6 +4090,9 @@ export class DocumentMode {
     c.n = now - c.time < DOUBLE_CLICK_MS && Math.hypot(e.clientX - c.at.x, e.clientY - c.at.y) < 4 ? c.n + 1 : 1;
     c.time = now;
     c.at = { x: e.clientX, y: e.clientY };
+    if (c.n === 1) this.beforeClick = { f, anchor: ed.anchor, focus: ed.focus };
+    // (the second click of a double-click in a page's top or bottom margin opens its header or footer, which picks no word)
+    else if (c.n === 2 && this.view.hfAt(e.clientX, e.clientY)) return;
     const hit = placeAt(f.layout().text, p.x, p.y), o = hit.offset;
     if (c.n === 2) ed.selectWord(o);
     else if (c.n >= 3) ed.selectParagraph(o);
@@ -3922,6 +4141,7 @@ export class DocumentMode {
       if ((link || siField !== null) && (this.reading || (isMac ? e.metaKey : e.ctrlKey))) { this.view.scroller.style.cursor = 'pointer'; return; }
       if (this.tables.painting && this.cellAt(p)) { this.view.scroller.style.cursor = 'crosshair'; return; }
       if (this.painter && !this.reading) { this.view.scroller.style.cursor = BRUSH; return; }
+      if (!corner && !across && this.columnEdge(e, p)) { this.view.scroller.style.cursor = 'col-resize'; return; }
       this.view.scroller.style.cursor = across && across.left !== across.top ? 'nesw-resize' : corner || across ? 'nwse-resize'
         // off the page (the grey round it) the plain arrow, as there is no text there to type into;
         // the I-beam is the outlined one, which shows on any page color, shading or picture too
@@ -3996,6 +4216,14 @@ export class DocumentMode {
       return;
     }
     if (d.kind === 'paint') { this.paintAt(p, d.drag); return; }
+    if (d.kind === 'column') {
+      const dx = p.x - d.from;
+      if (!d.moved && Math.abs(dx) * this.view.zoom < 3) return;
+      d.moved = true;
+      d.dx = Math.max(d.reach[0], Math.min(d.reach[1], dx));
+      this.redraw();
+      return;
+    }
     if (d.kind === 'box') {
       if (this.clicks.n !== 1 || !f.box) return;
       // dragged out of the cell into others of its table: those cells are chosen together
@@ -4028,6 +4256,35 @@ export class DocumentMode {
    */
   private upDownFixed(fls: Float[]): boolean {
     return continuous(this.file!.view.kind) && fls.some((fl) => fl.yFrom === 'margin' || fl.yFrom === 'page');
+  }
+
+  /** The border between a table's columns under the pointer, to drag (a finger needn't be as near as the mouse): not while painting, reading, or over a figure in front of the text. */
+  private columnEdge(e: PointerEvent, p: { x: number; y: number }): ColumnEdge | null {
+    const f = this.file;
+    if (!f || this.reading || this.painter || this.tables.painting || f.box?.hf) return null;
+    const edge = columnEdgeAt(f.layout(), f.t.objects, p, (e.pointerType === 'touch' ? 10 : 4) / this.view.zoom);
+    if (!edge) return null;
+    const over = this.objectAt(e.clientX, e.clientY);
+    return over !== null && floatOf(f.t.objects[over]) ? null : edge;
+  }
+
+  /** Whether a table in the text is centered between the margins (its right edge moved, both sides move). */
+  private centered(f: DocFile, id: number): boolean {
+    const at = objectOffsets(f.t.runs).get(id);
+    const ps = at === undefined ? undefined : f.t.paras[paraAt(f.ed.text, at)] ?? {};
+    return !!ps && (ps.align ?? styleOf(f.t, ps).align) === 'center';
+  }
+
+  /** A column's border dragged and let go: the columns beside it changed, in one step of Undo, with typing left where it was. */
+  private dropColumn(edge: ColumnEdge, dx: number): void {
+    const f = this.file;
+    const o = f?.t.objects[edge.id];
+    if (!f || o?.kind !== 'table' || edge.c >= o.table.cols.length) return;
+    const cols = withEdgeMoved(o.table.cols, edge.c, dx);
+    const spot = this.cellSpot();
+    if (cols.every((w, i) => w === o.table.cols[i])) { this.redraw(); return; }
+    this.setTable(edge.id, { ...o.table, cols }, 'Column Width');
+    if (spot?.id === edge.id) f.box?.ed.select(spot.start, spot.end); else this.backToCell(spot);
   }
 
   /** Border Painter: the edge of the cell under a point nearest it gets the pen's line (each edge once a drag; the drag one step of Undo). */
@@ -4732,6 +4989,10 @@ export class DocumentMode {
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd)) && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox();
+    if (BLOCK_COMMANDS.test(cmd)) {
+      let ran = false;
+      if (this.onBlock(() => { ran = this.run(cmd); })) return ran;
+    }
     if (/^table-/.test(cmd)) { this.tableCommand(cmd); return true; }
     if (/^outline-/.test(cmd)) { this.outlineCommand(cmd); return true; }
     const kind = VIEW_COMMANDS[cmd];
@@ -4853,7 +5114,7 @@ export class DocumentMode {
       case 'doc-outdent': ed.indent(-1); break;
       case 'page-break': this.pageBreak(); break;
       case 'col-break': this.pageBreak(true); break;
-      case 'select-all': ed.selectAll(); break;
+      case 'select-all': this.cellRange = null; ed.selectAll(); break;
       case 'undo': this.undo(false); break;
       case 'redo': this.undo(true); break;
       case 'insert-structure': this.drawNew(); break;
@@ -4977,13 +5238,13 @@ export class DocumentMode {
       case 'find': case 'replace': this.find(cmd === 'replace'); return true;
       case 'paste': void this.paste(null); break;
       case 'copy': case 'cut': this.focus(); document.execCommand(cmd); break;
-      case 'delete': this.focus(); if (!this.pageInk?.erase()) this.ed.deleteForward(); break;
+      case 'delete': this.focus(); if (!this.pageInk?.erase() && !this.clearBlock()) this.ed.deleteForward(); break;
       case 'font-box': {
         this.fontBox ??= new FontBox({
           look: () => (this.file ? this.ed.currentStyle() : null),
           apply: (patch) => { if (this.file) this.setTextStyle(patch); },
-          changeCase: (mode) => { if (this.file) this.ed.changeCase(mode); },
-          allCaps: () => { if (this.file) this.ed.toggle('allCaps'); },
+          changeCase: (mode) => { if (this.file && !this.onBlock((x) => x.changeCase(mode))) this.ed.changeCase(mode); },
+          allCaps: () => { if (this.file && !this.onBlock((x) => x.toggle('allCaps'))) this.ed.toggle('allCaps'); },
         });
         this.fontBox.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="font-box"]'));
         return true;
@@ -6587,7 +6848,7 @@ export class DocumentMode {
   private pickedMath(): number | null {
     const f = this.file;
     if (!f) return null;
-    const ed = f.ed;
+    const ed = f.textEd;
     const at = ed.end - ed.start === 1 ? ed.start : ed.collapsed ? ed.focus - 1 : -1;
     const id = at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0]?.obj : undefined;
     return id !== undefined && f.t.objects[id]?.kind === 'math' ? id : null;
@@ -6596,38 +6857,48 @@ export class DocumentMode {
   /**
    * Insert > Equation: typed as LaTeX in the equation window. On a line of its own it gets a
    * centred paragraph of its own (after the one the caret is in, unless that one is empty).
+   * Typing in a table cell, it goes into the cell.
    */
   private async insertEquation(): Promise<void> {
     const f = this.file!;
-    const ed = f.ed;
+    const cell = f.box?.cell ? f.box : null;
+    const ed = cell?.ed ?? f.ed;
     const style = ed.typingStyle();
     const font = style.font ?? styleOf(f.t, undefined).font;
     const text0 = ed.text;
     const r0 = paraRange(text0, paraAt(text0, ed.focus));
-    const got = await askEquation({ tex: '', display: r0.start === r0.end || /[:：]\s*$/.test(text0.slice(r0.start, ed.focus)), font, ok: 'Insert' });
-    if (!got) return;
-    const id = nextObjectId(f.t);
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert Equation');
+    const got = await askEquation({ tex: '', display: (!cell && r0.start === r0.end) || /[:：]\s*$/.test(text0.slice(r0.start, ed.focus)), font, ok: 'Insert' });
+    // (the tab, or the cell, was left while the equation was typed)
+    if (!got || this.file !== f || (cell && f.box !== cell)) return;
+    const id = nextObjectId(f.t), was = f.t;
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert Equation');
+    if (f.t === was) return;
+    // (in a cell, its text joins the step of Undo just made)
+    if (cell) cell.recorded = true;
+    this.placeEquation(ed, id, style, got.display);
+    if (cell) { cell.recorded = false; this.cellAgain(); }
+  }
+
+  /** An equation's character put at the caret, or with `display` in a centered paragraph of its own; the caret goes after it. */
+  private placeEquation(ed: TextEditing, id: number, style: rt.RunStyle, display: boolean): void {
     const run = equationRun(id, style);
-    if (!got.display) {
+    if (!display) {
       ed.replace(ed.start, ed.end, [run], undefined, null);
     } else {
       const text = ed.text;
       const p = paraAt(text, ed.focus);
       const r = paraRange(text, p);
       const empty = r.start === r.end;
-      const before = f.t.paras[p] ?? {};
-      // the text goes on below it in a paragraph like the one before, not centred
-      ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, [...(empty ? [] : [{ ...style, text: '\n' }]), run, { ...style, text: '\n' }], undefined, null);
+      const before = ed.t.paras[p] ?? {};
+      // the text goes on below it in a paragraph like the one before, not centred (a cell that ends with it needs no empty line there)
+      const last = ed !== this.file!.ed && r.end === text.length;
+      ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, [...(empty ? [] : [{ ...style, text: '\n' }]), run, ...(last ? [] : [{ ...style, text: '\n' }])], undefined, null);
       const h = empty ? p : p + 1;
       ed.setParas(h, h, { align: 'center', list: undefined, level: undefined, firstLine: undefined }, null);
-      ed.setParas(h + 1, h + 1, { align: undefined, list: undefined, level: undefined, ...before, pageBreak: undefined, colBreak: undefined }, null);
-      const at = objectOffsets(f.t.runs).get(id);
-      if (at !== undefined) ed.setCaret(at + 2);
-      return;
+      if (!last) ed.setParas(h + 1, h + 1, { align: undefined, list: undefined, level: undefined, ...before, pageBreak: undefined, colBreak: undefined }, null);
     }
-    const at = objectOffsets(f.t.runs).get(id);
-    if (at !== undefined) ed.setCaret(at + 1);
+    const at = objectOffsets(ed.t.runs).get(id);
+    if (at !== undefined) ed.setCaret(at + (display ? 2 : 1));
   }
 
   /** Change an equation (double-click it). Emptying it leaves it as it was; delete it like a letter. */
@@ -6635,10 +6906,12 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'math') return;
-    const run = f.t.runs.find((r) => r.obj === id);
+    const run = f.textEd.t.runs.find((r) => r.obj === id);
     const got = await askEquation({ tex: o.tex, font: run?.font ?? styleOf(f.t, undefined).font, ok: 'Apply' });
     if (!got || got.tex === o.tex) return;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Change Equation');
+    // (in a cell, Undo then takes this back before what was typed there earlier)
+    this.cellAgain();
   }
 
   // ---------------------------------------------------------------- tracked changes
@@ -7163,7 +7436,8 @@ export class DocumentMode {
         const change = patch(unit === 'in' ? n : Math.max(0, n));
         // (as the side panel: an indent that leaves the text no room is not taken)
         if (unit === 'in' && !this.panel.indentsOk(this.file, change)) { back(); return; }
-        this.ed.setSelectedParas(change, unit === 'in' ? 'indent' : 'spacing');
+        const set = (ed: TextEditing) => ed.setSelectedParas(change, unit === 'in' ? 'indent' : 'spacing');
+        if (!this.onBlock(set)) set(this.ed);
       });
     };
     para('#doc-ind-left', 'in', (n) => ({ indent: n || undefined }));
@@ -7190,7 +7464,8 @@ export class DocumentMode {
     lineSel.addEventListener('change', () => {
       if (lineSel.value === 'more') { this.panel.open('para', lineSel, 'p-rule'); this.updateRibbon(); return; }
       const v = Number(lineSel.value);
-      if (this.file && v > 0) this.ed.setSelectedParas({ line: Math.abs(v - 1) < 1e-6 ? undefined : v, linePt: undefined, lineRule: undefined }, 'spacing');
+      const set = (ed: TextEditing) => ed.setSelectedParas({ line: Math.abs(v - 1) < 1e-6 ? undefined : v, linePt: undefined, lineRule: undefined }, 'spacing');
+      if (this.file && v > 0 && !this.onBlock(set)) set(this.ed);
       this.focus();
     });
   }

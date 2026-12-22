@@ -560,6 +560,17 @@ export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0
   return shifted({ ...t, cols, rows, align }, t, { axis: 'col', at, delta: 1 });
 }
 
+/**
+ * The columns of a table that got more of them, from its columns before (`was`) and the room it has:
+ * as they are while they fit, or else all narrower together, so the table is as wide as it was.
+ */
+export function keepWidth(cols: number[], was: number[], room: number): number[] {
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const now = sum(cols), old = sum(was);
+  // (a hair over is the rounding of widths read from a file)
+  return now <= room + 0.5 || !(now > 0) ? cols : cols.map((w) => (w * old) / now);
+}
+
 export function deleteColumn(t: TableData, c: number, rest: Justify = 'center'): TableData {
   if (t.cols.length <= 1) return t;
   const rows = t.rows.map((row) => {

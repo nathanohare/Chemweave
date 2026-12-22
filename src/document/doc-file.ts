@@ -127,9 +127,18 @@ export class DocFile {
     this.ed.refused = () => this.onRefused();
     this.ed.onChange = (kind) => {
       // (a cell, box or note typed into may have moved, whatever changed)
-      if (kind === 'text') { this.edits++; this.box?.ed.relayout(); }
+      if (kind === 'text') { if (!this.quiet) this.edits++; this.box?.ed.relayout(); }
       this.listener(kind);
     };
+  }
+
+  /** While set: a change that isn't the person's (quietly), so the document isn't marked as changed for it. */
+  private quiet = false;
+
+  /** Put a text in place without it counting as a change made: a header opened to type into, or closed as it was. */
+  private quietly(t: DocText, kind: string | null): void {
+    this.quiet = true;
+    try { this.ed.update(t, kind); } finally { this.quiet = false; }
   }
 
   /** How tracked changes show (Review > Display for Review), on the screen and when printed. */
@@ -298,6 +307,19 @@ export class DocFile {
     this.ed.goBack(m.ed);
   }
 
+  /**
+   * A cell's text to change on its own, by a command that changes several at once (the misspelled
+   * words of a table, the cells dragged across): edited as the cell typed into is, and tracked as it
+   * is, but put back in the document by the command.
+   */
+  apart(text: { runs: TextRun[]; paras: ParaStyle[] }): TextEditing {
+    const N = styleOf(this.t, {});
+    const ed = new TextEditing({ runs: text.runs, paras: text.paras, justify: 'left', wrap: 100 }, runStyleOf(N), docMeasure, N.size);
+    ed.track = this.ed.track;
+    ed.isAnchor = this.ed.isAnchor;
+    return ed;
+  }
+
   /** Make a change the protection would turn away (stopping it, once its password is given). */
   unprotected(f: () => void): void {
     const g = this.ed.guard;
@@ -385,7 +407,7 @@ export class DocFile {
       const objects = { ...before.objects };
       let next = nextObjectId(before);
       body = zonesAsBody(before, sec.hf, key, textW, () => { const id = next++; objects[id] = { kind: 'field', code: 'page' }; return id; });
-      this.ed.update(changeSection({ ...before, objects }, section, { hf: { ...sec.hf, bodies: { ...sec.hf.bodies, [key]: body } } }), kind === 'header' ? 'Edit Header' : 'Edit Footer');
+      this.quietly(changeSection({ ...before, objects }, section, { hf: { ...sec.hf, bodies: { ...sec.hf.bodies, [key]: body } } }), kind === 'header' ? 'Edit Header' : 'Edit Footer');
       // refused (a protected document): no step was made, so there is nothing to type into
       if (this.t === before) return null;
     }
@@ -444,7 +466,7 @@ export class DocFile {
       // (what was typed and undone there can still be brought back by Redo, as in Word)
       const ahead = b.ed.redoneText;
       const t = ahead ? b.made(ahead as { runs: TextRun[]; paras: ParaStyle[] }) : forUndo ? this.t : null;
-      this.ed.update(b.before, null);
+      this.quietly(b.before, null);
       this.ed.dropStep(b.step, () => true, t || undefined);
       return;
     }

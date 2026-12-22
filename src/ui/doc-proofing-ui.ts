@@ -5,9 +5,11 @@
 // Count (Ctrl+Shift+G) with pages, words, characters, paragraphs and lines.
 
 import * as rt from '../richtext';
+import type { FixEdit } from '../text/chemtext';
 import type { DocFile } from '../document/doc-file';
 import { countDocument, countText } from '../document/word-count';
 import { keepDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
+import { byText, changeCells, flatText } from '../document/flat-text';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
@@ -18,14 +20,16 @@ import { addInfo } from './info-tip';
 export interface DocProofingHost {
   file(): DocFile | null;
   speller(): Speller | null;
-  /** The misspelled words and chemistry slips in the document's text (offsets in its text). */
+  /** The misspelled words and chemistry slips in the document's words, those in its tables' cells with them (offsets in flat-text's). */
   checks(): { spell: [number, number][]; issues: Issue[] };
   /** The text selected another way than in the editor (table cells dragged across, text with similar formatting), as counted; null for none. */
   pickedText?(): string | null;
   addWord(word: string): void;
   ignoreWord(word: string): void;
-  /** Select some of the document's text and scroll it into view. */
+  /** Select some of the document's words (in the text, or in a table's cell) and scroll it into view. */
   show(start: number, end: number): void;
+  /** Stop typing into a table's cell or a box, before a change to the whole document. */
+  settle?(): void;
   flash(msg: string, ms?: number): void;
   focus(): void;
 }
@@ -44,7 +48,7 @@ export interface ProofProblem {
 
 /** The text between two places as it reads: without the text tracked as deleted (or ink's anchors). */
 function readsAs(f: DocFile, start: number, end: number): string {
-  return rt.plainText(proofedRuns(rt.sliceRuns(f.t.runs, start, end), f.ed.isAnchor).runs);
+  return rt.plainText(proofedRuns(rt.sliceRuns(flatText(f.t).runs, start, end), f.ed.isAnchor).runs);
 }
 
 /** Every problem in the document's text, in order: spelling, grammar and chemistry formatting. */
@@ -170,20 +174,20 @@ export class DocProofingUI {
     const speller = this.host.speller();
     if (this.grammar && this.grammarOf?.t !== f.t) {
       // (without the text tracked as deleted, so a word replaced reads as the new word)
-      const read = proofedRuns(f.t.runs, f.ed.isAnchor);
-      const plain = rt.plainText(f.t.runs);
+      const read = proofedRuns(flatText(f.t).runs, f.ed.isAnchor);
+      const plain = flatText(f.t).text;
       this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : plain).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
     }
     const grammar = this.grammar && this.grammarOf ? this.grammarOf.list : false;
     const k = this.found;
     if (k && k.t === f.t && k.spell === c.spell && k.issues === c.issues && k.speller === speller && k.grammar === grammar) return k;
-    const text = rt.plainText(f.t.runs);
+    const text = flatText(f.t).text;
     this.found = { t: f.t, spell: c.spell, issues: c.issues, speller, grammar, text, list: proofProblems(text, c.spell, c.issues, speller, grammar) };
     return this.found;
   }
 
-  /** The document's text: the one already worked out for these problems when it is the same text. */
-  private textOf(f: DocFile): string { return this.found?.t === f.t ? this.found.text : rt.plainText(f.t.runs); }
+  /** The document's words, those in its tables' cells with them. */
+  private textOf(f: DocFile): string { return flatText(f.t).text; }
 
   private skippedKey(p: ProofProblem, text: string): string { return `${p.kind}:${p.start}:${text.slice(p.start, p.end)}`; }
 
@@ -220,7 +224,10 @@ export class DocProofingUI {
     }
     this.skipped.clear();
     this.keyedIn = null;
-    this.pos = this.startedAt = f.box ? 0 : f.ed.start;
+    // (from the caret, in the text or in the table cell typed into, its last word finished first; elsewhere, from the start)
+    const b = f.box, from = b?.cell ? { cell: { id: b.id, ...b.cell }, at: b.ed.start } : b ? null : { cell: null, at: f.ed.start };
+    this.host.settle?.();
+    this.pos = this.startedAt = from ? flatText(f.t).at(from.cell, from.at) : 0;
     this.wrapped = this.pos === 0;
     this.next();
     if (!this.pane.open) this.pane.show(shown(near));
@@ -333,7 +340,7 @@ export class DocProofingUI {
    */
   private shiftFor(f: DocFile, edits: { start: number; end: number; text?: string }[]): (at: number) => number {
     const tracked = !!f.ed.track?.();
-    const runs = f.t.runs;
+    const runs = flatText(f.t).runs;
     const insertedIn = (a: number, b: number) => {
       let n = 0, at = 0;
       for (const r of runs) {
@@ -387,12 +394,25 @@ export class DocProofingUI {
     this.keyedIn = { t: f.t, text };
   }
 
+  /** Make the edits, in the text and in its tables' cells, as one step of Undo. */
+  private fix(f: DocFile, edits: FixEdit[], kind: string): void {
+    const { body, cells } = byText(flatText(f.t), edits, (e) => [e.start, e.end], (e, start, end) => ({ ...e, start, end }));
+    f.ed.together(() => {
+      if (body.length) f.ed.fix(body, kind);
+      if (!cells.length) return;
+      const of = new Map(cells.map((x) => [x.cell, x.list]));
+      f.ed.update(changeCells(f.t, of.keys(), (x, cell) => { const ed = f.apart(x); ed.fix(of.get(cell)!, kind); return ed.t; }), kind);
+    });
+  }
+
   private change(p: ProofProblem, to: string | undefined): void {
     const f = this.host.file();
-    if (!f || to === undefined || !this.stillThere(p)) return;
-    const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f, p.start, p.end)) : to }]);
+    if (!f || to === undefined) return;
+    this.host.settle?.();
+    if (!this.stillThere(p)) return;
+    const edits = keepDeleted(flatText(f.t).runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f, p.start, p.end)) : to }]);
     const shift = this.shiftFor(f, edits);
-    f.ed.fix(edits, p.issue ? 'fix' : 'spell');
+    this.fix(f, edits, p.issue ? 'fix' : 'spell');
     this.moveSkipped(shift);
     // (on from after the new words: with changes tracked, they follow the words they replace)
     this.pos = p.issue ? shift(p.start) + 1 : shift(p.end);
@@ -401,13 +421,15 @@ export class DocProofingUI {
 
   private changeAll(p: ProofProblem, to: string | undefined): void {
     const f = this.host.file();
-    if (!f || to === undefined || !this.stillThere(p)) return;
+    if (!f || to === undefined) return;
+    this.host.settle?.();
+    if (!this.stillThere(p)) return;
     // (the words as they read, without letters deleted with Track Changes)
     const word = readsAs(f, p.start, p.end);
     const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f, q.start, q.end) === word && q.message === p.message);
-    const edits = keepDeleted(f.t.runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
+    const edits = keepDeleted(flatText(f.t).runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
     const shift = this.shiftFor(f, edits);
-    f.ed.fix(edits, 'spell');
+    this.fix(f, edits, 'spell');
     this.moveSkipped(shift);
     this.host.flash(`${same.length} changed.`);
     this.pos = shift(p.end);

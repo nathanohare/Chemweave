@@ -54,6 +54,10 @@ export interface Overlay {
   found: [number, number][];
   /** Found text in table cells (places in the cell's own text). */
   foundCells?: { id: number; r: number; c: number; start: number; end: number }[];
+  /** Wavy underlines in table cells. */
+  cellSquiggles?: { id: number; r: number; c: number; start: number; end: number; color: string }[];
+  /** A table's column border being dragged: the table, and where the border is now (in the document's coordinates). */
+  columnEdge?: { id: number; x: number } | null;
   /** The text box being typed into, and its selection (in the document's coordinates). */
   editing?: { id: number; cell?: boolean; selection: Rect[] } | null;
   /** Text with comments on it, shaded (more strongly for the comment being looked at). */
@@ -679,26 +683,7 @@ export class DocView {
       }
       // (the found text in their cells, over the cells' shading)
       ctx.fillStyle = FOUND;
-      for (const h of ov.foundCells ?? []) {
-        const tb = lay.tables.get(h.id), row = tb?.rows[h.r];
-        const table = t.objects[h.id];
-        if (!tb || !row || row.page !== p.index || table?.kind !== 'table') continue;
-        // (a merged cell is as tall as the rows it spans, and one that ends in a row of an exact height cuts off what doesn't fit)
-        const down = rowSpanOf(table.table, h.r, h.c);
-        const high = tb.hs.slice(h.r, h.r + down).reduce((a, b) => a + b, 0);
-        if (!shows(row.y, row.y + high)) continue;
-        const cut = !!table.table.rowH?.[h.r + down - 1]?.exact;
-        const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
-        if (!cell || !m) continue;
-        // (where drawDocTable draws the cell's text)
-        const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
-        const left = row.x + tb.xs[h.c], right = row.x + tb.xs[h.c + spanOf(table.table, h.r, h.c)];
-        for (const r of selectionRectsNear(cell, h.start, h.end)) {
-          let x1 = x + r.x1, x2 = x + r.x2, y1 = y + r.y1, y2 = y + r.y2;
-          if (cut) { x1 = Math.max(x1, left); x2 = Math.min(x2, right); y1 = Math.max(y1, row.y); y2 = Math.min(y2, row.y + high); }
-          if (x2 > x1 && y2 > y1) ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
-        }
-      }
+      for (const h of ov.foundCells ?? []) for (const r of inCell(t, lay, p.index, h, shows)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
       for (const o of lay.objects) if (o.page === p.index && o.box === undefined && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       const px = 1 / k;
       // a structure drawn in place: over the page (faded, as it can't be changed meanwhile)
@@ -713,6 +698,11 @@ export class DocView {
         ctx.strokeStyle = s.color;
         ctx.lineWidth = 1.1 * px;
         for (const r of rectsOn(lay, p, s.start, s.end)) squiggle(ctx, r, px);
+      }
+      for (const s of ov.cellSquiggles ?? []) {
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 1.1 * px;
+        for (const r of inCell(t, lay, p.index, s, shows)) squiggle(ctx, r, px);
       }
       if (ov.marks) drawMarksOn(ctx, lay, page, ov.marks, px);
       if (clipped) ctx.restore();
@@ -800,6 +790,23 @@ export class DocView {
         at(lay.pages[row.page] ?? lay.pages[0]);
         ctx.fillRect(row.x + tb.xs[b.c0], row.y, tb.xs[b.c1 + 1] - tb.xs[b.c0], tb.hs[r]);
       }
+    }
+    if (ov.columnEdge) {
+      // (a dashed line down the table where the border would go, on every page the table is on)
+      const tb = lay.tables.get(ov.columnEdge.id);
+      const down = new Map<number, [number, number]>();
+      tb?.rows.forEach((row, r) => { const d = down.get(row.page); if (d) d[1] = row.y + tb.hs[r]; else down.set(row.page, [row.y, row.y + tb.hs[r]]); });
+      ctx.strokeStyle = OBJECT_FRAME;
+      ctx.lineWidth = 1 / k;
+      ctx.setLineDash([4 / k, 3 / k]);
+      for (const [page, [y1, y2]] of down) {
+        at(lay.pages[page] ?? lay.pages[0]);
+        ctx.beginPath();
+        ctx.moveTo(ov.columnEdge.x, y1);
+        ctx.lineTo(ov.columnEdge.x, y2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
     }
     if (ov.editing) {
       const o = lay.objects.find((x) => x.id === ov.editing!.id);
@@ -1288,6 +1295,26 @@ function rectsOn(lay: DocLayout, p: PageBox, a: number, b: number, joined = fals
   const sub = { ...lay.text, lines: lay.text.lines.slice(p.first, p.end) };
   if (!sub.lines.length) return [];
   return selectionRects(sub, a, b, joined);
+}
+
+/** Where a stretch of a table cell's text is on a page (none when it isn't on it, or not in the window). */
+function inCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number; start: number; end: number }, shows: (y1: number, y2: number) => boolean): Rect[] {
+  const tb = lay.tables.get(h.id), row = tb?.rows[h.r], o = t.objects[h.id];
+  if (!tb || !row || row.page !== page || o?.kind !== 'table') return [];
+  // (a merged cell is as tall as the rows it spans, and one that ends in a row of an exact height cuts off what doesn't fit)
+  const down = rowSpanOf(o.table, h.r, h.c);
+  const high = tb.hs.slice(h.r, h.r + down).reduce((a, b) => a + b, 0);
+  if (!shows(row.y, row.y + high)) return [];
+  const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
+  if (!cell || !m) return [];
+  const cut = !!o.table.rowH?.[h.r + down - 1]?.exact;
+  // (where drawDocTable draws the cell's text)
+  const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
+  const left = row.x + tb.xs[h.c], right = row.x + tb.xs[h.c + spanOf(o.table, h.r, h.c)];
+  return selectionRectsNear(cell, h.start, h.end)
+    .map((r) => ({ x1: x + r.x1, x2: x + r.x2, y1: y + r.y1, y2: y + r.y2 }))
+    .map((r) => (cut ? { x1: Math.max(r.x1, left), x2: Math.min(r.x2, right), y1: Math.max(r.y1, row.y), y2: Math.min(r.y2, row.y + high) } : r))
+    .filter((r) => r.x2 > r.x1 && r.y2 > r.y1);
 }
 
 function squiggle(ctx: CanvasRenderingContext2D, r: Rect, px: number): void {
