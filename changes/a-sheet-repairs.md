@@ -6,3 +6,4 @@ Fixed: Spreadsheet: selecting one of two items that show the same in a drop-down
 Fixed: Spreadsheet: a reply to a comment being typed is kept when the tab is left.
 Fixed: Spreadsheet: a new bar chart has its gridlines across its values, not between its bars.
 Fixed: Spreadsheet: Queries & Connections lists a web address without the password or key in it.
+Fixed: Spreadsheet: Subtotal moves conditional formatting, data validation and frozen panes with the rows, and rules on other sheets go on reading the same cells.
