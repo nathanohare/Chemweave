@@ -45,34 +45,44 @@ export function stereoSense(b: Bond): StereoSense | null {
  * The atom a stereo bond describes, or null for an ordinary bond. A wedge describes the atom at
  * its narrow end (where it starts). Plain bold, hashed and dashed bonds have no narrow end, so,
  * as in ChemDraw, they describe whichever end can be a stereocentre: where the bond starts,
- * unless only the other end has three or more bonds. Hydrogens drawn on an end don't count, so the
- * bond says the same with them shown or hidden.
+ * unless only the other end has three or more bonds. An end that has them only by the hydrogens drawn
+ * on it gives way to one that has them without, so the bond says the same with them shown or hidden.
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
   if (isWedge(b.display) || b.display === 'wavy') return b.a1;
-  return !canBeCentre(doc, b.a1) && canBeCentre(doc, b.a2) ? b.a2 : b.a1;
+  return centreRank(doc, b.a2) > centreRank(doc, b.a1) ? b.a2 : b.a1;
 }
 
 /**
- * Whether an atom has bonds enough for a stereocentre: three or more besides the hydrogens drawn on it, as
- * with them hidden (a CHO's or an NH's one hydrogen too), and no two deuteriums or tritiums alike (CD3).
- * A metal's hydrides are ligands like any other.
+ * How far an atom's bonds make it a stereocentre: 0 fewer than three, 1 three or more only with the hydrogens
+ * drawn on it (a CH2, CHO or NH) or with two deuteriums or tritiums alike (CD3), 2 three or more besides. One
+ * hydrogen counts on a phosphorus, sulfur and the like, which keep their shape (a P–H phosphine), and at the end of
+ * an allene; a metal's hydrides are ligands like any other. An atom with an H-Dot is 1: the dot says its configuration.
  */
-function canBeCentre(doc: Doc, id: number): boolean {
-  const adj = doc.adj.get(id) ?? [];
-  if (adj.length < 3) return false;
-  if (!hasImplicitH(doc.atoms.get(id)!.z)) return true;
-  let others = 0, d = 0, t = 0;
+function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
+  const adj = doc.adj.get(id) ?? [], a = doc.atoms.get(id)!;
+  if (adj.length < 3) return 0;
+  if (a.hDot) return 1;
+  if (!hasImplicitH(a.z)) return 2;
+  let others = 0, h = 0, d = 0, t = 0;
   for (const bid of adj) {
     const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1, n = doc.atoms.get(o)!;
-    const h = n.z === 1 && !n.charge && (!n.label || n.label === 'H') && doc.adj.get(o)?.length === 1;
-    if (!h || n.isotope) others++;
-    if (h && n.isotope === 2) d++;
-    if (h && n.isotope === 3) t++;
+    if (!(n.z === 1 && !n.charge && (!n.label || n.label === 'H') && doc.adj.get(o)?.length === 1)) others++;
+    else if (n.isotope === 2) d++;
+    else if (n.isotope === 3) t++;
+    else h++;
   }
-  return others >= 3 && d < 2 && t < 2;
+  if (h === 1 && (PYRAMIDAL.has(a.z) || endsAllene(doc, id))) others++;
+  return others + d + t >= 3 && d < 2 && t < 2 ? 2 : 1;
 }
+/** Elements whose three bonds and lone pair hold still: P, S, As, Se, Sb and Te. */
+const PYRAMIDAL = new Set([15, 16, 33, 34, 51, 52]);
+/** Whether an atom's double bond goes on to another at its far end, as an allene's. */
+const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
+  const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
+  return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
+});
 
 /**
  * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
