@@ -168,7 +168,7 @@ describe('a plain Flip and the note that it made the enantiomer', () => {
     const ends = new Set(doubles(mid).map((b) => (b.a1 === mid ? b.a2 : b.a1)));
     const allene = [...doc.bonds.values()].find((b) => b.order === 1 && ends.has(b.a1))!;
     doc.bulk(() => doc.updateBond(allene.id, { display: 'wedge' }));
-    expect(await flipSays(doc)).toBe(true);
+    expect(await flipSays(doc)).toBe('axis');
     // (E-but-2-ene alone is its own mirror image: nothing to say)
     expect(await flipSays(drawn('C/C=C/C'))).toBe(false);
   });
