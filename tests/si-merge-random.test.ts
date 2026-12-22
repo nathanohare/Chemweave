@@ -114,6 +114,8 @@ class Run {
     // (a deletion is about all that is in what was deleted)
     for (const id of c.ids ?? []) for (const [k, b] of [...p.files, ...shared(p)]) if (isText(k) && k.includes(id)) for (const w of words(dec(b))) out.add(w);
     if (c.kind === 'deleted') { const f = shared(p); for (const [k, b] of f) if (k.endsWith('/content.txt') || k.endsWith('/section.json') || k === 'references.json') for (const line of dec(b).split('\n')) if ((c.ids ?? []).some((id) => line.includes(id))) for (const w of words(line)) out.add(w); }
+    // (and what waits in there)
+    if (c.kind === 'deleted') for (const o of p.open) if ((c.ids ?? []).some((id) => o.key.includes(id))) for (const w of this.saidBy(p, JSON.stringify(o))) out.add(w);
     // (and the versions it is between)
     for (const [key, entry, text] of [...c.accept, ...c.reject]) for (const w of this.saidBy(p, text ?? (entry === null ? '' : p.h.state.version(key, entry)?.value) ?? '')) out.add(w);
     return out;

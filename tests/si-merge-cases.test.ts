@@ -42,7 +42,8 @@ describe('a decision holds only for the versions the one who made it saw', () =>
       const d = new Person('d', fixture()).get(s);
       b.get(s); y('81')(b); b.save(); d.decide(d.open[0], choice);
       s.get(b, d); b.get(s);
-      expect([yieldOf(shared(s)), yieldOf(b.files), s.open.length]).toEqual(['90', '81', 1]);
+      // (what was picked is what is there; the version typed since waits against it)
+      expect([yieldOf(shared(s)), yieldOf(b.files), s.open.length]).toEqual([choice === 'accept' ? '80' : '90', '81', 1]);
     }
   });
   it('does not delete what someone wrote in the meantime, whichever comes first', () => {
@@ -98,14 +99,15 @@ describe('typing around a version of one’s own that waits', () => {
     s.decide(s.open[0], 'accept');
     expect(textIn(shared(s))).toBe('One new\nB2 more\nAdded\nThree');
   });
-  it('lets all of it wait when nobody can tell which paragraph became which', () => {
+  it('all of it rewritten: only the paragraph that waited still does', () => {
     const { b, s } = apart(T('Two', 'A2'), T('Two', 'B2'), three);
     b.get(s); all('Completely different')(b); b.save(); s.get(b);
-    expect(textIn(shared(s))).toBe('One\nA2\nThree');
+    expect(textIn(shared(s)).split('\n').sort()).toEqual(['A2', 'Completely different']);
+    expect(s.open.map((c) => [c.kind, c.other])).toEqual([['part', null]]);
     s.decide(s.open[0], 'accept');
     expect(textIn(shared(s))).toBe('Completely different');
     s.decide(s.h.state.conflicts[0], 'reject');
-    expect(textIn(shared(s))).toBe('One\nA2\nThree');
+    expect(textIn(shared(s)).split('\n').sort()).toEqual(['A2', 'Completely different']);
   });
   it('accepting one paragraph leaves its neighbor as someone else made it', () => {
     const { s } = apart(T('Two', 'A2'), T('Two', 'B2'), three);
@@ -152,19 +154,27 @@ describe('a table’s columns', () => {
   const add = (v: string) => table((o) => { o.columns.push('center'); for (const r of o.rows) r.push({ text: v }); });
   const remove = table((o) => { o.columns.pop(); for (const r of o.rows) r.pop(); });
   const row = table((o) => { o.rows.push(structuredClone(o.rows[2])); });
-  it('changed by one while the other changes the table: one whole table or the other', () => {
-    for (const [x, z] of [[add('A'), add('B')], [remove, row], [row, remove], [remove, add('B')]]) {
+  it('changed by one while the other changes the table: both changes are there', () => {
+    const [w, h] = [width(fixture()), read(fixture(), TEXT, TABLE).rows.length];
+    // (a row that is new has something typed in the column that is taken out: that waits)
+    for (const [x, z, cols, rows, waits] of [[add('A'), add('B'), 2, 0, []], [remove, row, -1, 1, ['part']], [row, remove, 0, 1, ['part']], [remove, add('B'), 0, 0, []]] as const) {
       const { b, s } = apart(x, z);
-      expect(kinds(s)).toEqual(['value']);
-      const was = [width(shared(s)), read(shared(s), TEXT, TABLE).rows.length];
-      expect(even(shared(s))).toBe(true);
+      expect([kinds(s), even(shared(s)), width(shared(s)), read(shared(s), TEXT, TABLE).rows.length]).toEqual([waits, true, w + cols, h + rows]);
       b.get(s); expect(even(b.files)).toBe(true);
       table((o) => { o.rows[1][1].text = 'more'; })(b); b.save(); s.get(b);
-      expect(kinds(s)).toEqual(['value']);
-      s.decide(s.open[0], 'accept');
-      expect([even(shared(s)), cell(shared(s), 1, 1)]).toEqual([true, 'more']);
-      s.decide(s.h.state.conflicts[0], 'reject');
-      expect([even(shared(s)), width(shared(s)), read(shared(s), TEXT, TABLE).rows.length]).toEqual([true, ...was]);
+      expect([kinds(s), even(shared(s)), cell(shared(s), 1, 1)]).toEqual([waits, true, 'more']);
+    }
+  });
+  it('taken out by one while the other typed in it: the first stays, the other waits', () => {
+    const typed = table((o) => { o.rows[1].at(-1).text = 'typed'; }), n = width(fixture());
+    for (const [x, z, first, then] of [[remove, typed, n - 1, n], [typed, remove, n, n - 1]] as const) {
+      const { s } = apart(x, z);
+      expect([kinds(s), even(shared(s)), width(shared(s))]).toEqual([['part'], true, first]);
+      const c = s.open[0];
+      s.decide(c, 'accept');
+      expect([kinds(s), even(shared(s)), width(shared(s))]).toEqual([[], true, then]);
+      s.decide(c, 'reject');
+      expect([kinds(s), even(shared(s)), width(shared(s))]).toEqual([[], true, first]);
     }
   });
   it('changed by one person alone, or the same way by both', () => {
@@ -486,7 +496,7 @@ describe('found by outside reviewers', () => {
     const base = fixture(), p = new Person('p', base);
     table((o) => { o.rows[2][3].text = ''; })(p); p.save();
     const { s } = apart(table((o) => { o.columns.splice(3, 0, 'center'); for (const r of o.rows) r.splice(3, 0, { text: '' }); }), table((o) => { o.rows[2][3].text = 'typed'; }), p.files);
-    expect([kinds(s), cell(shared(s), 2, 3), cell(shared(s), 2, 4)]).toEqual([['value'], '', '']);
+    expect([kinds(s), cell(shared(s), 2, 3), cell(shared(s), 2, 4)]).toEqual([[], '', 'typed']);
   });
   it('an elemental analysis or yield is checked against a structure changed apart', () => {
     for (const data of [y('12'), (p: Person) => p.compound(C, (o) => { o.values.ea = { calcd: 'C, 1' }; })]) {
@@ -494,12 +504,16 @@ describe('found by outside reviewers', () => {
       expect(kinds(s)).toEqual(['check']);
     }
   });
-  it('a file deleted by one and changed by the other comes back as it was', () => {
+  it('a file deleted by one and changed by the other stays, as it was changed', () => {
     const base = fixture(); base.set('front/cover_text.txt', enc('Cover')); base.set('front/a.png', new Uint8Array([1, 2, 3]));
     for (const [path, now] of [['front/cover_text.txt', enc('Cover, changed')], ['front/a.png', new Uint8Array([4, 5])]] as const) {
       const { s } = apart((p) => p.files.delete(path), (p) => p.files.set(path, now), base);
-      expect(kinds(s)).toEqual(['value']);
-      s.decide(s.open[0], 'accept');
+      expect(kinds(s)).toEqual(['deleted']);
+      expect(shared(s).get(path)).toEqual(now);
+      const c = s.open[0];
+      s.decide(c, 'accept');
+      expect(shared(s).has(path)).toBe(false);
+      s.decide(c, 'reject');
       expect(shared(s).get(path)).toEqual(now);
     }
   });
@@ -553,16 +567,14 @@ describe('a compound brought back or moved by the one whose deletion or order wa
     for (const [k, b] of [...p.files]) if (k.startsWith('trash/')) { p.files.delete(k); if (!k.endsWith('/entry.json')) p.files.set(`${p.path(S, 'section.json').replace(/section\.json$/, 'compounds/')}${k.split('/').slice(2).join('/')}`, b); }
     p.json(p.path(S, 'section.json'), (o) => { o.compound_order.push(C); });
   };
-  /** b deleted it for good; c, not knowing, had it in the Trash, put it back, and in the Trash again; b saw that. */
+  /** b deleted it for good; c, not knowing, had it in the Trash, put it back, and in the Trash again; b sees that it is there, and puts it back. */
   const both = (last: (p: Person) => unknown = () => undefined) => {
     const base = fixture(), b = new Person('b', base), c = new Person('c', base), s = new Person('s', base);
     trash(C, 'one')(c); c.save(); forGood(C)(b); b.save();
     back(c); c.save(); last(c); trash(C, 'two')(c); c.save();
     s.get(c, b); b.get(s);
-    expect(kinds(s)).toEqual(['deleted']);
-    expect(live(b.files)).toBe(false);
-    const e = b.h.state.entries.find((x) => x.who === 'b')!;
-    addEntry(b.h.state, b.me, undoing(b.h.state, 'b', e)); b.show();
+    expect([kinds(s), live(shared(s)), live(b.files)]).toEqual([[], false, false]);
+    back(b); b.save();
     expect(live(b.files)).toBe(true);
     return { b, s };
   };
@@ -576,13 +588,13 @@ describe('a compound brought back or moved by the one whose deletion or order wa
     expect(children(shared(s))).toContain(C);
     expect(order(shared(s))).not.toContain(C);
   });
-  it('what the other one changed in it before is a conflict, not lost', () => {
+  it('with what the other one changed in it before', () => {
     const { b, s } = both(y('77'));
     s.get(b);
     expect(live(shared(s))).toBe(true);
     expect(yieldOf(shared(s))).toBe('77');
-    expect(yieldOf(b.files)).toBe('96');
-    expect(s.open.map((c) => [c.kind, /yield/.test(c.key)])).toEqual([['value', true]]);
+    expect(yieldOf(b.files)).toBe('77');
+    expect(s.open).toEqual([]);
   });
   it('is not deleted again by a change to what had already been put back', () => {
     const base = fixture(), a = new Person('a', base), b = new Person('b', base), s = new Person('s', base);

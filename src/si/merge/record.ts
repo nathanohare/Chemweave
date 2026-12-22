@@ -117,7 +117,9 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const had = view.form(f);
     if (had === form) continue;
     w.write(`${f}@file`, form);
-    if (had === 'text' || had === 'json') w.deletions.push({ of: [`${f}@file`], with: [], ids: [] });
+    // (or did before: someone may not know yet)
+    const known = s.file(f);
+    if (form !== had && known && known.paras.length + known.values.length > 0) w.deletions.push({ of: [`${f}@file`], with: [], ids: [] });
   }
   for (const f of shownForms.keys()) if (!forms.has(f)) {
     const id = ownerOf(`${f}#`);
@@ -205,6 +207,8 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       if (g.rows[i][j] !== was) w.write(key, g.rows[i][j]);
     }));
   };
+  /** Whether something was a holder once. */
+  const held = (item: string): boolean => { const f = s.file(fileKeyOf(item)); return !!f?.parts.has(item) || !!f?.kids.has(item); };
   /** One JSON piece: what kind of holder it is, and what is in it. */
   const piece = (item: string): void => {
     const it = now.get(item), cur = view.val(item);
@@ -214,7 +218,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       : it.kind === 'order' ? jsonText({}, pathOf(item).at(-1) ?? '', JSON.parse(it.value)) : it.value;
     if (want !== cur) {
       w.write(item, want);
-      if (cur && (WHOLE.has(cur) || (HOLDERS.includes(cur) && want !== null))) w.deletions.push({ of: [item], with: [], ids: [] });
+      if (cur && (WHOLE.has(cur) || (HOLDERS.includes(cur) && want !== null) || held(item))) w.deletions.push({ of: [item], with: [], ids: [] });
     }
     if (!it) { if (want === '@list') order(item); return; }
     if (want === '@lines') lines(item, jsonValue(it.value).v as unknown[]);
@@ -270,12 +274,12 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
   for (const c of w.changes.values()) {
     const r = regOf(c.key)!;
     if (r.type !== 'in') continue;
-    const was = view.where(r.owner), at = view.shown(c.key)?.value;
+    const at = view.shown(c.key)?.value;
     if (c.after === null) {
       let root = r.owner;
       for (let up = at ? placeOf(at).up : ''; up && gone.has(up); up = placeOf(view.shown(`${up}@in`)!.value!).up) root = up;
       add(`gone ${root}`, r.owner);
-    } else if (inTrash(placeOf(c.after)) && (was === 'live' || w.all.where(r.owner) === 'live')) add(`trash ${placeOf(c.after).dir.split('/')[1]}`, r.owner);
+    } else if (inTrash(placeOf(c.after))) add(`trash ${placeOf(c.after).dir.split('/')[1]}`, r.owner);
   }
   for (const [name, ids] of folders) {
     // (what they deleted before and everyone else still has in it goes too)

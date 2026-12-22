@@ -2,7 +2,7 @@
 // the plan's conflict table, in both orders of arrival.
 
 import { describe, expect, it } from 'vitest';
-import { hasSeen, viewOf, type Conflict, type Entry } from '../src/si/merge/engine';
+import { viewOf, type Conflict } from '../src/si/merge/engine';
 import { restoring, undoing } from '../src/si/merge/record';
 import { addEntries, addEntry, combine, historyFiles, keptFiles, newHistory, openHistory, stateAt, withoutHistory } from '../src/si/merge/history';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
@@ -274,7 +274,7 @@ describe('working on with a version that waits', () => {
     b.get(s);
     expect(dec(b.files.get(path))).toBe('0\n1\nb2\n3\n4\nb5 more\n6!');
   });
-  it('two people deciding differently, apart, makes it a conflict again; the notes stay', () => {
+  it('two people deciding differently, apart, makes it a conflict again, between what they picked; the notes stay', () => {
     const y = (v: string) => (p: Person) => p.compound(C, (o) => { o.values.yield.percent = v; });
     const { a, b, s } = apart(y('90'), y('80'));
     a.get(s); b.get(s);
@@ -282,7 +282,7 @@ describe('working on with a version that waits', () => {
     s.get(a, b);
     expect(s.open).toHaveLength(1);
     expect(s.open[0].decisions.map((d) => d.note)).toEqual(['theirs is right', 'mine was wrong']);
-    expect(read(shared(s), C).values.yield.percent).toBe('90');
+    expect([read(shared(s), C).values.yield.percent, JSON.stringify(s.open[0].other).includes('90')]).toEqual(['80', true]);
   });
 });
 
@@ -363,7 +363,7 @@ describe('the history', () => {
 
 describe('three people at random', () => {
   const ids = [C, C2, 'c-26c39a99', 'c-cf3f4417'];
-  it.each(Array.from({ length: Number(process.env.SI_MERGE_RUNS) || 25 }, (_, i) => i + 1 + (Number(process.env.SI_MERGE_FROM) || 0)))('everyone ends with the same project, and nothing typed is lost (run %i)', (seed) => {
+  it.each(Array.from({ length: Number(process.env.SI_MERGE_RUNS) || 25 }, (_, i) => i + 1 + (Number(process.env.SI_MERGE_FROM) || 0)))('everyone ends with the same project (run %i)', (seed) => {
     const r = dice(seed), pick = <T>(l: readonly T[]): T => l[Math.floor(r() * l.length)];
     const base = fixture(), people = ['a', 'b', 'c'].map((w) => new Person(w, base)), file = new Person('s', base);
     // (half of the runs by way of the shared project, half straight from each other)
@@ -459,17 +459,7 @@ describe('three people at random', () => {
     const got = openHistory(new Map([...files, ...historyFiles(hs[0], blobs)]));
     expect(got.outside).toBeNull();
     expect(got.history.state.conflicts).toEqual(last.conflicts);
-    // what someone typed is there, or waits, or was taken out (or decided against) by someone who had it before them
-    const text = (x: unknown): string => JSON.stringify(x).replace(/\\+[nrt]/g, ' ');
-    const all = text([[...last.items.values()].map((x) => x.value), last.conflicts.filter((c) => c.state === 'open').map((c) => [c.other, c.also, c.changes])]);
-    const out = last.entries.map((e) => ({ e, from: text([e.changes.map((c) => c.before), (e.decisions ?? []).map((d) => d.against)]), to: text(e.changes.map((c) => c.after)), decided: (e.decisions ?? []).some((d) => /\|(deleted|order)$|@/.test(d.conflict)) }));
-    // how often a word is in a text
-    const times = (v: string, x: string): number => x.split(/\W+/).filter((w) => w === v).length;
-    const first = (v: string): Entry => last.entries.filter((e) => times(v, text(e.changes.map((c) => c.after))) > 0).sort((x, z) => x.n - z.n)[0];
-    // (put in the Trash by the one who typed it)
-    const dropped = (v: string, e: Entry): boolean => first(v).who === e.who && e.changes.every((c) => c.key.startsWith(':trash/') || !times(v, text(c.after)));
-    const lost = last.entries.flatMap((e) => [...new Set(text(e.changes.map((c) => c.after)).match(/\bv\d+\b/g) ?? [])].filter((v) => !times(v, all) && !dropped(v, e) && !out.some((x) => (x.e !== e || e.restored !== undefined) && ((hasSeen(x.e, first(v)) && (x.decided || x.e.restored !== undefined || x.e.changes.some((c) => c.after === null && e.changes.some((d) => d.key === c.key && d.after?.includes(v))))) || /* written twice, and each time taken out by someone else */ times(v, x.from) > times(v, x.to)))).map((v) => `${v} of ${e.id}: ${e.changes.filter((c) => c.after?.includes(v)).map((c) => c.key).join(' ')}`.slice(0, 200)));
-    expect(lost.join('\n')).toBe('');
+    // (that nothing typed is lost: si-merge-random.test.ts)
     const t = read(files, 's-c1aa3466', 'tables/t-1ece4eb2.json');
     expect(t.rows.map((x: unknown[]) => x.length)).toEqual(t.rows.map(() => t.columns.length));
     expect([...files.keys()].filter((k) => k.startsWith('recovered/'))).toEqual([]);
