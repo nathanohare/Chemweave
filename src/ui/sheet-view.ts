@@ -1314,6 +1314,11 @@ export class SheetView {
       // (an EMF as its SVG; a kind no page shows isn't asked for, and stays a gray box)
       const shown = pictureShown(src);
       if (shown) img.src = shown;
+      // (those no sheet holds any more go: Undo reads one again)
+      if (wb && mine.size) {
+        const held = new Set(wb.sheets.flatMap((s) => s.objects.map((o) => o.src)));
+        for (const was of mine.keys()) if (!held.has(was)) mine.delete(was);
+      }
       mine.set(src, img);
     }
     return img.complete && img.naturalWidth ? img : null;

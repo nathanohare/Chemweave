@@ -330,6 +330,8 @@ export class SheetMode {
       table: () => (this.view.sheet ? this.tableAt() : null),
       goTo: (text) => this.goTo(text),
       pasteSpecial: (o) => void this.pasteWith(o),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
     });
     this.objects = new SheetObjects({
       view: this.view,

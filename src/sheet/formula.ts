@@ -3,7 +3,7 @@
 // copying a formula shifts its relative references, inserting or deleting rows and columns
 // moves every reference that points past them, and renaming a sheet renames references to it.
 
-import { CellRef, MAX_COLS, MAX_ROWS, colIndex, colName, formatCellRef, parseCellRef, quoteSheet } from './refs';
+import { CellRef, MAX_COLS, MAX_ROWS, colIndex, colName, formatCellRef, parseCellRef, quoteSheet, quoteSheets } from './refs';
 
 /** A reference as written: one cell, a block of cells, or whole columns (A:C). */
 export interface RefToken {
@@ -189,9 +189,15 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
   return null;
 }
 
+/** A reference's sheet part as Excel writes it: a 3-D reference's two sheets quoted only where either needs it (Jan:Mar, 'Run 1:Run 3'). */
+function sheetText(sheet: string): string {
+  const at = sheet.includes('[') ? -1 : sheet.indexOf(':');
+  return at < 0 ? quoteSheet(sheet) : quoteSheets(sheet.slice(0, at), sheet.slice(at + 1));
+}
+
 /** A reference written out again. */
 export function refText(r: RefToken): string {
-  const pre = r.sheet !== undefined ? `${quoteSheet(r.sheet)}!` : '';
+  const pre = r.sheet !== undefined ? `${sheetText(r.sheet)}!` : '';
   if (r.broken) return `${pre}#REF!`;
   if (r.kind === 'cell') return pre + formatCellRef(r.a) + (r.spill ? '#' : '');
   if (r.kind === 'cols') return `${pre}${r.a.absCol ? '$' : ''}${colName(r.a.col)}:${r.b!.absCol ? '$' : ''}${colName(r.b!.col)}`;
@@ -538,12 +544,12 @@ export function breakSheetInFormula(text: string, name: string, order: readonly 
 /**
  * A reference's sheet part with its sheets renamed (`to` gives a sheet's new name, or undefined): the one sheet it
  * names, or the first and last of a 3-D reference's (Jan:Mar!B2; a sheet's own name holds no colon). A sheet of
- * another workbook ([1]Jan:Mar, or with its folder; a sheet's own name holds no bracket) is not one of these.
+ * another workbook ([1]Jan:Mar, or with its folder) is not one of these.
  */
 export function renamedSheetPart(sheet: string, to: (name: string) => string | undefined): string {
-  if (sheet.includes('[')) return sheet;
   const one = to(sheet);
   if (one !== undefined) return one;
+  if (sheet.includes('[')) return sheet;
   const at = sheet.indexOf(':');
   if (at < 0) return sheet;
   const a = sheet.slice(0, at), b = sheet.slice(at + 1);

@@ -1194,7 +1194,8 @@ export class Sheet {
       for (const c of this.colDefs.keys()) if (c >= used.c1 && c <= used.c2) cols.add(c);
       const at: number[] = [];
       for (const k of this.cells.keys()) { const r = rowOf(k), c = colOf(k); if (r >= used.r1 && r <= used.r2 && c >= used.c1 && c <= used.c2) at.push(k); }
-      for (let row = used.r1; row <= used.r2; row++) for (const c of cols) at.push(keyOf(row, c));
+      // (a property column shows something only down to the last row of data)
+      for (let row = used.r1, last = Math.min(used.r2, this.lastDataRow); row <= last; row++) for (const c of cols) at.push(keyOf(row, c));
       for (const k of [...new Set(at)].sort((a, b) => a - b)) apply(rowOf(k), colOf(k));
       return;
     }

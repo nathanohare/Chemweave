@@ -3201,7 +3201,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           for (const [k, cell] of s.cells) {
             if (!cell.input && !cell.structure) continue;
             const w = saved.get(k);
-            if (w === undefined || cell.input?.startsWith('=') || !sameWrote(raw.get(k) ?? null, w)) changed++;
+            // (a picture placed in a cell shows as #VALUE! in the file, which the stand-in's cell may have held already)
+            const picture = pointers.get(s)?.get(k);
+            if (w === undefined || cell.input?.startsWith('=') || (picture !== undefined && richKind(picture) !== 'error') || !sameWrote(raw.get(k) ?? null, w)) changed++;
           }
           excelOn.get(s)!.changed = changed;
         }

@@ -818,6 +818,8 @@ export class SheetQueries {
     const moved = `${q.name} was not loaded: another workbook is showing now.`;
     const v = this.host.view;
     const old = fresh ? null : wb.queries.find((x) => x.id === q.id) ?? null;
+    // (a query taken out of the workbook while its editor was open, by Undo say, is put in again as a new one)
+    const added = !old;
     let place = old ? queryTable(wb, old) : null;
     // a new query goes on a new sheet; one that was loaded only as a connection stays one
     let target: { kind: 'new' } | { kind: 'here'; sheet: Sheet; at: { row: number; col: number } } | { kind: 'none' } = place ? { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } } : old && !old.table ? { kind: 'none' } : { kind: 'new' };
@@ -884,7 +886,7 @@ export class SheetQueries {
     const connectionOnly = target.kind === 'none';
     let errors = 0;
     let shownSheet: Sheet | null = null;
-    wb.edit(fresh ? 'Get Data' : 'Edit Query', () => {
+    wb.edit(added ? 'Get Data' : 'Edit Query', () => {
       let next: Query = { ...q, refreshed: new Date().toISOString() };
       if (target.kind === 'none') {
         // only a connection: a table it loaded before stays, a range of values
@@ -900,14 +902,14 @@ export class SheetQueries {
           own = place && place.sheet === sheet ? place : null;
         }
         // the columns it loaded before the edit tell the ones added by hand, which stay
-        const was = fresh ? undefined : wb.queries.find((x) => x.id === q.id) ?? old;
+        const was = added ? undefined : wb.queries.find((x) => x.id === q.id) ?? old;
         const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: was?.loaded ?? next.loaded, formats: was?.formats ?? next.formats });
         if (!own) fitWidths(sheet, at, t);
         errors = got.errors;
         next = { ...next, table: got.table.name, loaded: got.cols, formats: got.formats };
         shownSheet = sheet;
       }
-      wb.setQueries(fresh ? [...wb.queries, next] : wb.queries.map((x) => (x.id === q.id ? next : x)));
+      wb.setQueries(!wb.queries.some((x) => x.id === q.id) ? [...wb.queries, next] : wb.queries.map((x) => (x.id === q.id ? next : x)));
     }, v.place());
     if (shownSheet) {
       const i = wb.sheets.indexOf(shownSheet);
