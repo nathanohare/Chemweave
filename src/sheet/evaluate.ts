@@ -10,7 +10,7 @@ import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, each
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS } from './fn-criteria';
-import { LOOKUP_FUNCTIONS, chooseIndex } from './fn-lookup';
+import { LOOKUP_FUNCTIONS, chooseIndex, indexPlace } from './fn-lookup';
 import { TEXT_FUNCTIONS } from './fn-text';
 import { STATS_FUNCTIONS } from './fn-stats';
 import { ANALYSIS_FUNCTIONS } from './fn-analysis';
@@ -985,6 +985,17 @@ function pointsAtCell(a: Node, host: EvalHost): boolean {
   return (host.vars?.has(key) ? host.varRefs?.get(key) : host.nameRef?.(a.v))?.kind === 'cell';
 }
 
+/** The cells of `r` INDEX reads with these arguments: the row, column or cell it picks, or all of them when it can't be told. */
+function pickedRef(args: Arg[], r: RefToken): RefToken {
+  const b = args[0];
+  if (!isBlock(b) || !b.at || isMulti(args[1]) || (args.length > 2 && isMulti(args[2]))) return r;
+  const place = indexPlace(args);
+  if (isError(place)) return r;
+  const row = b.at.r + place.r - 1, col = b.at.c + place.c - 1;
+  const one = blockRef(r.sheet, place.r ? row : b.at.r, place.c ? col : b.at.c, place.r ? row : b.at.r + b.h - 1, place.c ? col : b.at.c + b.w - 1);
+  return isError(one) ? r : one;
+}
+
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
   const local = host.vars?.get(name.toUpperCase());
@@ -1017,8 +1028,11 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
       }
     }
   }
+  // INDEX over cells INDIRECT or OFFSET points at reads only the one it picks: the others are not what the formula waits for
+  const made: RefToken[] | null = name === 'INDEX' && host.madeRef && argNodes[0].t === 'fn' && (argNodes[0].name === 'INDIRECT' || argNodes[0].name === 'OFFSET') ? [] : null;
+  const quiet = made ? Object.create(host, { madeRef: { value: (r: RefToken) => { made.push(r); } } }) as EvalHost : host;
   const args = argNodes.map((a, i) => {
-    const v = evalNode(a, host);
+    const v = evalNode(a, i === 0 ? quiet : host);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
     if (BY_REFERENCE.has(name) && !isBlock(v) && !isError(v) && pointsAtCell(a, host)) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
@@ -1034,6 +1048,12 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   const slots = new Set<number>();
   argNodes.forEach((a, i) => { if (isEmptySlot(a)) slots.add(i); });
   markEmptySlots(args, slots);
+  if (made?.length) {
+    // (the last is INDEX's own; any before it were read for the address)
+    const whole = made.pop()!;
+    for (const r of made) host.madeRef!(r);
+    host.madeRef!(pickedRef(args, whole));
+  }
   if (args.some((a, i) => isMulti(a) && takesOneValue(name, i))) {
     const places = args.flatMap((_, i) => (takesOneValue(name, i) ? [i] : []));
     return lift(places.map((i) => args[i]), (vals) => {

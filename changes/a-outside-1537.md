@@ -1,3 +1,4 @@
 Fixed: Spreadsheet: a column of formulas such as =OFFSET(INDIRECT("A1"),ROW(),0)+1, which count from a cell of the same column, now gives the right numbers. Only the cells whose values a formula reads count for the order now, not a cell only named as the place to start from.
 Fixed: Spreadsheet: saving an SD file asks first when the sheet has text the file has no place for, such as a title typed above the header row or a note under the table.
 Fixed: Spreadsheet: SIGMA reads S-O-CH3, S-OCH3, S-O-Me and S OMe as methoxysulfanyl (S–O–CH3), as it does S-OMe, not as the sulfoxide SOMe. Another group written this way, such as S-OPh, gives #N/A instead of the sulfoxide's value.
+Fixed: Spreadsheet: a column of formulas such as =INDEX(INDIRECT("A:A"),ROW()+1)+1 now gives the right numbers, as only the cell INDEX returns counts for the order. A formula that reads its own cell through INDIRECT or OFFSET shows #CIRC!, not a number.

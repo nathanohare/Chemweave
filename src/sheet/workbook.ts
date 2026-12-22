@@ -4105,9 +4105,9 @@ export class Workbook {
 
   /**
    * These formulas with each after those it reads, by its text and by what its INDIRECT and OFFSET
-   * pointed at (`made`); the ones reading each other in a ring last, as they were. Null when there are too many links to follow.
+   * pointed at (`made`); the ones reading each other in a ring last, as they were (`ring`: those, and any reading its own cell). Null when there are too many links to follow.
    */
-  private orderByMade(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): number[] | null {
+  private orderByMade(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): { order: number[]; ring: Set<number> } | null {
     const place = new Map(work.map((i, at) => [i, at]));
     const bySheet = new Map<Sheet, { at: Map<number, number>; all: { i: number; row: number; col: number; spill?: Range }[] }>();
     for (const i of work) {
@@ -4119,10 +4119,11 @@ export class Workbook {
       of.all.push({ i, row: rowOf(n.key), col: colOf(n.key), spill: n.s.spills.get(n.key) });
     }
     const arrays = new Map([...bySheet].map(([s, of]) => [s, of.all.filter((x) => x.spill)]));
+    const ring = new Set<number>();
     const readers = new Map<number, number[]>(), waits = new Uint32Array(work.length);
     let links = 0;
     const link = (from: number, to: number) => {
-      if (from === to) return;
+      if (from === to) { ring.add(from); return; }
       links++;
       waits[place.get(to)!]++;
       const l = readers.get(from);
@@ -4148,8 +4149,21 @@ export class Workbook {
     }
     const out = work.filter((_, at) => !waits[at]);
     for (let k = 0; k < out.length; k++) for (const j of readers.get(out[k]) ?? []) if (!--waits[place.get(j)!]) out.push(j); // bounded: each formula goes in once
-    if (out.length < work.length) { const done = new Set(out); for (const i of work) if (!done.has(i)) out.push(i); }
-    return out;
+    if (out.length < work.length) {
+      const done = new Set(out), left = work.filter((i) => !done.has(i));
+      out.push(...left);
+      // (of those left, not the ones that only read a ring: taken off from the last reader back)
+      const inside = new Set(left), into = new Map<number, number[]>(), reads = new Map<number, number>();
+      for (const i of left) for (const j of readers.get(i) ?? []) { const l = into.get(j); if (l) l.push(i); else into.set(j, [i]); reads.set(i, (reads.get(i) ?? 0) + 1); }
+      const ends = left.filter((i) => !reads.get(i));
+      while (ends.length) { // bounded: each formula is taken off once
+        const j = ends.pop()!;
+        inside.delete(j);
+        for (const i of into.get(j) ?? []) { const n = reads.get(i)! - 1; reads.set(i, n); if (!n) ends.push(i); }
+      }
+      for (const i of inside) ring.add(i);
+    }
+    return { order: out, ring };
   }
 
   /**
@@ -4176,11 +4190,17 @@ export class Workbook {
     /** The cells each formula's INDIRECT and OFFSET pointed at when it was last worked out. */
     const made = new Map<number, { s: Sheet; r: Range }[]>();
     let work = list, left = CHAIN_WORK, ordered = false;
+    // (a ring of formulas each reading the next that settles in as many passes as it has formulas is none; one that
+    // goes on changing uses its own result, and shows it)
+    let ring = new Set<number>(), turns = 0;
+    const circular = new Set<number>();
     const keptRefs = this.madeRefs;
     // bounded: VOLATILE_PASSES, then until CHAIN_WORK formulas have been worked out
     for (let pass = 0; pass <= VOLATILE_PASSES + CHAIN_WORK; pass++) {
       let changed = false, moved = false;
+      const restless: number[] = [];
       for (const i of work) {
+        if (circular.has(i)) continue;
         const n = g.nodes[i];
         const before = n.s.values.get(n.key);
         const beforeFailure = n.s.chemistryFailures.get(n.key);
@@ -4196,17 +4216,25 @@ export class Workbook {
         if (sameShown(before, after) && beforeFailure === n.s.chemistryFailures.get(n.key)
           && sameSpill(spillBefore, spilledValues(n.s, n.key))) continue;
         changed = true;
+        if (ring.has(i)) restless.push(i);
         this.forgetChangedIdentities(n, spilledBefore);
       }
+      turns = moved || !restless.length ? 0 : turns + 1;
+      if (turns > ring.size) {
+        for (const i of restless) { const n = g.nodes[i]; circular.add(i); this.unspill(n.s, n.key); n.s.values.set(n.key, ERR.circ()); }
+        turns = 0;
+        continue;
+      }
       // done when nothing changed, or when each was worked out after the cells it turned out to read
-      if (!changed || (ordered && !moved)) break;
+      if (!changed || (ordered && !moved && !restless.length)) break;
       if (pass >= VOLATILE_PASSES && (g.restless || (left -= work.length) < 0)) { g.restless = true; break; }
       // again, in the order the cells read say (only the INDIRECT and OFFSET formulas and their
       // readers now: a NOW elsewhere changes at every pass)
       if (!pass) { const dynamic = new Set(g.dynamic); work = withReaders(roots.filter((i) => dynamic.has(i))); }
       const next = this.orderByMade(g, work, made);
       ordered = !!next;
-      work = next ?? work;
+      work = next?.order ?? work;
+      ring = next?.ring ?? ring;
     }
     this.madeRefs = keptRefs;
     for (const i of list) g.nodes[i].s.valuesGen++;

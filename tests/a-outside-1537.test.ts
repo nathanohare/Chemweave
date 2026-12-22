@@ -24,6 +24,36 @@ describe('INDIRECT and OFFSET that use only the place of a cell', () => {
     expect(got()).toEqual(want(50));
   });
 
+  for (const f of ['=INDEX(INDIRECT("A:A"),ROW()+1)+1', '=INDEX(INDIRECT("A1:B99"),ROW()+1,1)+1', '=INDEX(OFFSET(INDIRECT("A1"),0,0,99),ROW()+1)+1']) {
+    for (const order of ['down', 'up']) for (const n of [5, 40]) it(`${f} in ${n} cells, filled ${order}, reads only the cell it picks`, () => {
+      const wb = new Workbook(), s = wb.sheet;
+      wb.edit('Type', () => { s.setInput(n, 0, '10'); });
+      const rows = Array.from({ length: n }, (_, r) => (order === 'down' ? r : n - 1 - r));
+      for (const r of rows) wb.edit('Type', () => s.setInput(r, 0, f));
+      const want = (top: number) => Array.from({ length: n }, (_, r) => top + n - r);
+      const got = () => Array.from({ length: n }, (_, r) => s.value(r, 0));
+      expect(got()).toEqual(want(10));
+      wb.edit('Type', () => { s.setInput(n, 0, '50'); });
+      expect(got()).toEqual(want(50));
+      wb.recalc();
+      expect(got()).toEqual(want(50));
+    });
+  }
+
+  it('a real loop through INDIRECT is a circular reference, not a number', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    const code = (r: number, c: number) => (s.value(r, c) as { code?: string } | null)?.code;
+    wb.edit('Type', () => { s.setInput(0, 0, '=INDIRECT("A1")+1'); s.setInput(0, 1, '=A1*2'); });
+    expect([code(0, 0), code(0, 1)]).toEqual(['#CIRC!', '#CIRC!']);
+    wb.edit('Type', () => { s.setInput(0, 3, '=INDIRECT("E1")+1'); s.setInput(0, 4, '=INDIRECT("D1")+1'); s.setInput(5, 0, '3'); s.setInput(5, 1, '=INDIRECT("A6")+1'); });
+    expect([code(0, 3), code(0, 4), s.value(5, 1)]).toEqual(['#CIRC!', '#CIRC!', 4]);
+    // and once it is no loop, its answer
+    wb.edit('Type', () => { s.setInput(0, 3, '7'); });
+    expect(s.value(0, 4)).toBe(8);
+    wb.edit('Type', () => { s.setInput(0, 0, '1'); });
+    expect(s.value(0, 1)).toBe(2);
+  });
+
   it('ROW(INDIRECT(…)) over the rows it stands in is no loop', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('Type', () => {
