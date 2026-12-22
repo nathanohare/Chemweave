@@ -62,6 +62,8 @@ export interface AnimateHooks {
   flash(msg: string): void;
   /** The drawing is a slide, so the clip can go on it. */
   onSlide(): boolean;
+  /** The slide being edited (null off a presentation): one slide, or one presentation's, is told from another by it. */
+  slide(): object | null;
   /** Put a video (MP4, with its first frame as a PNG) or, failing that, an animated GIF on the slide. */
   putOnSlide(clip: { mp4?: Uint8Array; still: Uint8Array; gif?: Uint8Array; w: number; h: number }): void;
 }
@@ -147,6 +149,8 @@ export class AnimateDialog {
   private previewPane!: HTMLDivElement;
   private pairPane!: HTMLDivElement;
   private side!: HTMLDivElement;
+  /** The buttons that make a file or a clip: off while one of them is at work. */
+  private makers: HTMLButtonElement[] = [];
 
   constructor(private hooks: AnimateHooks) {}
 
@@ -301,15 +305,16 @@ export class AnimateDialog {
     const exp = button('Export Pairing…', 'Save the pairing as a cdxmorph .mapping.json');
     exp.addEventListener('click', () => void this.exportMapping());
     const png = button('Save PNG Frames…', 'Every frame as a PNG picture, in one zip');
-    png.addEventListener('click', () => void this.savePngs());
+    png.addEventListener('click', () => void this.making(() => this.savePngs()));
     const mp4 = button('Save MP4…', 'A video, for PowerPoint, Keynote, Word or the web');
-    mp4.addEventListener('click', () => void this.saveMp4());
+    mp4.addEventListener('click', () => void this.making(() => this.saveMp4()));
     const gif = button('Save GIF…');
-    gif.addEventListener('click', () => void this.saveGif());
+    gif.addEventListener('click', () => void this.making(() => this.saveGif()));
     const slide = button('Insert on Slide', 'Add the clip to this slide as a video that plays in the slide show (and in PowerPoint)');
-    slide.addEventListener('click', () => void this.putOnSlide());
+    slide.addEventListener('click', () => void this.making(() => this.putOnSlide()));
     slide.hidden = !this.hooks.onSlide();
     (this.hooks.onSlide() ? slide : gif).classList.add('primary');
+    this.makers = [png, mp4, gif, slide];
     const close = button('Close');
     close.addEventListener('click', () => this.close());
     actions.append(imp, exp, el('span', 'spacer'), png, mp4, gif, slide, close);
@@ -800,8 +805,8 @@ export class AnimateDialog {
     }
   }
 
-  /** The clip as an MP4 at the chosen width (even sizes, as video needs), with its first frame; null when this system can't encode video. */
-  private async video(): Promise<{ mp4: Uint8Array; still: Uint8Array; w: number; h: number } | null> {
+  /** The clip as an MP4 at the chosen width (even sizes, as video needs), with its first frame; null when this system can't encode video. `live`: the window it was asked for in is still open (a later one isn't told how far it has got). */
+  private async video(live: () => boolean = () => true): Promise<{ mp4: Uint8Array; still: Uint8Array; w: number; h: number } | null> {
     const clip = this.clip;
     if (!clip) return null;
     const scale = this.timing.width / (clip.box.x2 - clip.box.x1);
@@ -820,8 +825,8 @@ export class AnimateDialog {
     };
     draw(0);
     const still = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'));
-    this.say('Making the video…');
-    const mp4 = await encodeMp4(clip.length, c, draw, clip.rate, (n) => { if (n % 12 === 0) this.say(`Making the video… ${Math.round((100 * n) / clip.length)}%`); });
+    if (live()) this.say('Making the video…');
+    const mp4 = await encodeMp4(clip.length, c, draw, clip.rate, (n) => { if (n % 12 === 0 && live()) this.say(`Making the video… ${Math.round((100 * n) / clip.length)}%`); });
     return { mp4, still: new Uint8Array(await still!.arrayBuffer()), w, h };
   }
 
@@ -845,10 +850,27 @@ export class AnimateDialog {
     }
   }
 
+  /** Run one of the buttons that make a file or a clip, with those buttons off until it is done (a second click would make a second one). */
+  private async making(run: () => Promise<void>): Promise<void> {
+    const mine = this.makers;
+    if (mine.some((b) => b.disabled)) return;
+    for (const b of mine) b.disabled = true;
+    try { await run(); } finally { for (const b of mine) b.disabled = false; }
+  }
+
   private async putOnSlide(): Promise<void> {
     this.pause();
+    // (the clip takes a while to make: it goes only on the slide it was asked for on, and only while this window is open)
+    const d = this.d, slide = this.hooks.slide();
+    const left = (): boolean => {
+      if (this.d !== d) return true;
+      if (this.hooks.slide() === slide) return false;
+      this.say('The clip was not inserted: another slide is showing now. Go back to its slide and try again.', true);
+      return true;
+    };
     try {
-      const v = await this.video();
+      const v = await this.video(() => this.d === d);
+      if (left()) return;
       if (v) {
         this.hooks.putOnSlide(v);
         this.close();
@@ -866,11 +888,13 @@ export class AnimateDialog {
       const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps));
       const first = f.at(0).canvas;
       const still = await new Promise<Blob | null>((r) => first.toBlob(r, 'image/png'));
-      this.hooks.putOnSlide({ gif, still: new Uint8Array(await still!.arrayBuffer()), w: f.w, h: f.h });
+      const picture = await still!.arrayBuffer();
+      if (left()) return;
+      this.hooks.putOnSlide({ gif, still: new Uint8Array(picture), w: f.w, h: f.h });
       this.close();
       this.hooks.flash('This computer can\'t make videos, so the clip is on the slide as an animated GIF. It plays in PowerPoint and in the slide show.');
     } catch (e) {
-      this.say(`The clip could not be made: ${(e as Error).message}`, true);
+      if (this.d === d) this.say(`The clip could not be made: ${(e as Error).message}`, true);
     }
   }
 
