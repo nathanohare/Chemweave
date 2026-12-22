@@ -375,13 +375,15 @@ function chiralAlleneEnd(m: Mol, end: number): boolean {
   });
 }
 
-/** Whether an atom is the end of an alkylidenecycloalkane that is a chiral axis itself: its two groups unlike, and those of the ring atom across too. */
+/** Whether an atom is the end of an alkylidenecycloalkane that is a chiral axis itself: its two groups unlike, and those of the ring atom across too, with both ways round the ring the same (else the double bond is E or Z, as in axialTags). */
 function chiralAlkylideneEnd(m: Mol, end: number): boolean {
   const isRing = (k: number) => ringBond(m, m.bonds[k].a, m.bonds[k].b, k);
   return m.nbrs[end].some(({ to: ringAtom, order, bond }) => {
     if (order !== 2 || isRing(bond)) return false;
     const across = acrossRing(m, ringAtom, isRing);
     if (across === null) return false;
+    const ways = twoGroups(m, ringAtom, [end]);
+    if (!ways || rankPair(m, ringAtom, ways[0], ways[1]) !== 0) return false;
     const beside = m.nbrs[across].filter((n) => isRing(n.bond)).map((n) => n.to);
     const near = twoGroups(m, end, [ringAtom]), far = beside.length === 2 ? twoGroups(m, across, beside) : null;
     return !!near && !!far && rankPair(m, end, near[0], near[1]) !== 0 && rankPair(m, across, far[0], far[1]) !== 0;

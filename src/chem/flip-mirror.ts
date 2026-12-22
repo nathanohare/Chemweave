@@ -60,20 +60,31 @@ function reached(m: Mol, from: number, not: ReadonlySet<number>, cut = -1): Map<
   return seen;
 }
 
-/** Whether the ring a bond is in has a bridge over it, between two of its atoms that aren't next to each other (a cyclophane's): it can be a plane of chirality. */
+/**
+ * Whether the ring a bond is in has a bridge over it, between two of its atoms that aren't next to each other (a cyclophane's):
+ * it can be a plane of chirality. Not where flat atoms alone join them (pyrene's or perylene's other rings, a porphyrin's).
+ */
 function bridgedRing(m: Mol, bond: number): boolean {
   const { a, b } = m.bonds[bond], back = reached(m, a, new Set(), bond);
   if (!back.has(b)) return false;
   // (the smallest ring: the atoms are reached nearest first)
   const ring: number[] = [];
   for (let at = b; at >= 0; at = back.get(at)!) ring.push(at);
-  const inRing = new Set(ring);
+  const inRing = new Set(ring), flatOnly = new Set(ring);
+  m.nbrs.forEach((ns, i) => { if (!ns.some((n) => n.order === 2 || n.order === 4)) flatOnly.add(i); });
   return ring.some((r, i) => m.nbrs[r].some((n) => {
     if (inRing.has(n.to)) return false;
-    const out = reached(m, n.to, inRing);
-    return ring.some((q, k) => { const d = Math.abs(i - k); return d > 1 && d < ring.length - 1 && m.nbrs[q].some((x) => out.has(x.to)); });
+    const met = (out: ReadonlyMap<number, number>) => ring.map((q) => m.nbrs[q].some((x) => out.has(x.to)));
+    const all = met(reached(m, n.to, inRing)), flat = flatOnly.has(n.to) ? [] : met(reached(m, n.to, flatOnly));
+    // (ring atoms met one after another, from this one, are rings fused along its edge)
+    const run = new Set([i]);
+    for (const step of [1, ring.length - 1]) for (let k = (i + step) % ring.length; all[k] && !run.has(k); k = (k + step) % ring.length) run.add(k);
+    return ring.some((_, k) => all[k] && !flat[k] && !run.has(k));
   }));
 }
+
+/** Whether a wedge or hash is on a bridged ring: an edge of it, or a bond from one of its atoms to a group. */
+const onBridgedRing = (m: Mol, i: number): boolean => bridgedRing(m, i) || m.nbrs[m.bonds[i].a].some((n) => n.bond !== i && bridgedRing(m, n.bond));
 
 /** Whether every wedge and hash is there to show an axis whose groups are alike (biphenyl's), one at most in each molecule, so they show no configuration. */
 function onlyAlikeAxes(molblock: string): boolean {
@@ -84,7 +95,7 @@ function onlyAlikeAxes(molblock: string): boolean {
   if (!axes.length || axes.some((x) => x.ranked)) return false;
   if (axes.some((x, i) => { const one = reached(m, x.ends[0], new Set()); return axes.some((y, k) => k > i && one.has(y.ends[0])); })) return false;
   // (a wedge on a bridged ring, 4-phenyl[2.2]paracyclophane's, shows that ring's plane)
-  return m.bonds.every((b, i) => (b.stereo !== 1 && b.stereo !== 6) || (axes.some((x) => x.shownBy.includes(i)) && !bridgedRing(m, i)));
+  return m.bonds.every((b, i) => (b.stereo !== 1 && b.stereo !== 6) || (axes.some((x) => x.shownBy.includes(i)) && !onBridgedRing(m, i)));
 }
 
 /**

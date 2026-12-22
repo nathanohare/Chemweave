@@ -28,6 +28,7 @@ import { askEnergy } from '../src/ui/energy-dialog';
 import { NmrPanel, type NmrHost } from '../src/ui/nmr-panel';
 
 const L = 14.4;
+const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** Two ends of a pair of brackets round a point, the closing one numbered. Call inside an edit. */
 function around(doc: Doc, x: number, y: number, label: string, w = 5, h = 6): number[] {
   const [l, r] = bracketsAround({ x1: x - w, y1: y - h, x2: x + w, y2: y + h }, 'square');
@@ -104,7 +105,6 @@ describe('Clean Up beside empty numbered repeat brackets', () => {
   });
 });
 
-const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 describe('Clean Up pressed again when no other layout keeps the repeat groups', () => {
   it('says so', async () => {
     const { doc, ed } = editor();
@@ -133,6 +133,10 @@ describe('a pair of repeat brackets drawn as one shape at a fixed page edge', ()
     expect(box().x1).toBeGreaterThanOrEqual(-1e-6);
     ed.nudge(400, 0);
     expect(box().x2).toBeLessThanOrEqual(200 + 1e-6);
+    // (a paste is kept inside by the same box: main.ts, keepPasteInsideTold)
+    expect(ed.movingBox([]).x1).toBeCloseTo(box().x1, 6);
+    const from = mainText.indexOf('async function keepPasteInsideTold('), body = mainText.slice(from, mainText.indexOf('\n}\n', from));
+    expect(body).not.toContain('selBox()');
   });
 });
 
@@ -173,6 +177,18 @@ describe('a wedge from the end of an allene or an alkylidenecycloalkane', () => 
     const got = axialTags(molfile(at, [[0, 1, 1], [1, 2, 1], [2, 3, 1], [3, 4, 1], [4, 5, 1], [5, 0, 1], [3, 6, 1], [0, 7, 2], [7, 8, 1, 1], [7, 9, 1], [9, 10, 2], [9, 11, 1]]));
     expect(got.bonds.filter(([a, b]) => a !== 0 && b !== 0)).toEqual([]);
   });
+  it('and gives the axis of the double bond its own', () => {
+    // (the same, its ring CH3 beside the line of the axis, so its place shows)
+    const at: At[] = [['C', 0, 0], ['C', 0.7, 1.2], ['C', 2.1, 1.2], ['C', 2.8, 0], ['C', 2.1, -1.2], ['C', 0.7, -1.2], ['C', 3.5, 1.2], ['C', -1.4, 0], ['C', -2.1, -1.2], ['C', -2.1, 1.2], ['O', -1.4, 2.4], ['C', -3.5, 1.2]];
+    const got = axialTags(molfile(at, [[0, 1, 1], [1, 2, 1], [2, 3, 1], [3, 4, 1], [4, 5, 1], [5, 0, 1], [3, 6, 1], [0, 7, 2], [7, 8, 1, 1], [7, 9, 1], [9, 10, 2], [9, 11, 1]]));
+    expect(got.bonds.map(([a, b]) => [a, b])).toEqual([[0, 7]]);
+  });
+  it('but leaves the single bond its label where the ring\'s two ways round differ, so the double bond is E or Z', () => {
+    // 2,4-dimethylcyclohexylidene=C(CH3)–COCH3 (no source needed: its double bond is E or Z, so it is no axis, as axialTags has it)
+    const at: At[] = [['C', 0, 0], ['C', 0.7, 1.2], ['C', 2.1, 1.2], ['C', 2.8, 0], ['C', 2.1, -1.2], ['C', 0.7, -1.2], ['C', 4.2, 0], ['C', -1.4, 0], ['C', -2.1, -1.2], ['C', -2.1, 1.2], ['O', -1.4, 2.4], ['C', -3.5, 1.2], ['C', 0, 2.4]];
+    const got = axialTags(molfile(at, [[0, 1, 1], [1, 2, 1], [2, 3, 1], [3, 4, 1], [4, 5, 1], [5, 0, 1], [3, 6, 1], [0, 7, 2], [7, 8, 1, 1], [7, 9, 1], [9, 10, 2], [9, 11, 1], [1, 12, 1]]));
+    expect(got.bonds.map(([a, b]) => [a, b])).toEqual([[7, 9]]);
+  });
 });
 
 const hex = (cx: number, cy = 0): At[] => Array.from({ length: 6 }, (_, k): At => ['C', cx + 1.4 * Math.cos((k * Math.PI) / 3), cy + 1.4 * Math.sin((k * Math.PI) / 3)]);
@@ -191,6 +207,37 @@ describe('a plain Flip of alike axes', () => {
     const at: At[] = [...hex(0), ...hex(4.3), ...hex(0, 5), ['C', 2, 2], ['C', 2, 3.4], ['C', -2.4, 2], ['C', -2.4, 3.4]];
     const mol = molfile(at, [...ring(0, true), ...ring(6), [0, 9, 1], ...ring(12), [1, 18, 1], [18, 19, 1], [19, 13, 1], [4, 20, 1], [20, 21, 1], [21, 16, 1]]);
     expect(await flipMadeOtherMolecule(mol, mol, async () => 'C')).toBe(true);
+    // (and with the wedge to a CH3 on that ring)
+    const out = molfile([...at, ['C', 1.4, -2.4]], [...ring(0), ...ring(6), [0, 9, 1], ...ring(12), [1, 18, 1], [18, 19, 1], [19, 13, 1], [4, 20, 1], [20, 21, 1], [21, 16, 1], [5, 22, 1, 1]]);
+    expect(await flipMadeOtherMolecule(out, out, async () => 'C')).toBe(true);
+  });
+  it('makes no other molecule of 1-phenylpyrene, whose rings are fused and not bridged', async () => {
+    const at: At[] = [], bonds: [number, number, number, number?][] = [], s = 1.4, d = s * Math.sqrt(3);
+    const near = (x: number, y: number) => { const k = at.findIndex((a) => Math.hypot(a[1] - x, a[2] - y) < 0.1); return k < 0 ? at.push(['C', x, y]) - 1 : k; };
+    for (const [cx, cy] of [[0, 0], [d * Math.cos(Math.PI / 6), d / 2], [0, d], [d * Math.cos(Math.PI / 6), 1.5 * d]]) {
+      const ids = hex(cx, cy).map(([, x, y]) => near(x, y));
+      ids.forEach((a, k) => { const b = ids[(k + 1) % 6]; if (!bonds.some(([p, q]) => (p === a && q === b) || (p === b && q === a))) bonds.push([a, b, 1]); });
+    }
+    expect([at.length, bonds.length]).toEqual([16, 19]); // C16H10 (PubChem CID 31423)
+    // (its double bonds, one at each atom)
+    const pair = (free: Set<number>): boolean => {
+      const a = [...free][0];
+      if (a === undefined) return true;
+      return bonds.some((b) => {
+        const o = b[0] === a ? b[1] : b[1] === a ? b[0] : -1;
+        if (!free.has(o)) return false;
+        b[2] = 2;
+        if (pair(new Set([...free].filter((x) => x !== a && x !== o)))) return true;
+        b[2] = 1;
+        return false;
+      });
+    };
+    expect(pair(new Set(at.keys()))).toBe(true);
+    // the phenyl on atom 4 (at 240°), the wedge on the edge from atom 5 beside it
+    const o = at.length, edge = bonds.find(([a, b]) => a === 5 && b === 0)!;
+    edge[3] = 1;
+    const mol = molfile([...at, ...hex(-2.15, -3.72)], [...bonds, ...ring(o), [4, o + 1, 1]]);
+    expect(await flipMadeOtherMolecule(mol, mol, async () => 'C')).toBe(false);
   });
 });
 
@@ -260,5 +307,9 @@ describe('a damaged energy diagram on the clipboard', () => {
     expect(soundContents(drawn(5, []))).toBeNull();
     expect(soundContents(drawn([], 'x'))).toBeNull();
     expect(soundContents(drawn([null], []))).toBeNull();
+    expect(soundContents(drawn(undefined, undefined))).toBeNull();
+    const with_ = (d: unknown) => { const c = drawn([], []) as unknown as { shapes: { energy: { paths: { points: { drawn: unknown }[] }[] } }[] }; c.shapes[0].energy.paths[0].points[0].drawn = d; return c as unknown as Contents; };
+    for (const bad of [5, 'x', {}, { atoms: [], bonds: [], captions: 5, arrows: [], shapes: [] }]) expect(soundContents(with_(bad))).toBeNull();
+    expect(soundContents(with_(undefined))).not.toBeNull();
   });
 });
