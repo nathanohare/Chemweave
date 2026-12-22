@@ -345,6 +345,17 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
+/** The resolutions a picture's file is believed at, in dots per inch: from a coarse banner's to well above a film or drum scan's (6400, 9600, 12,000). */
+const DPI_LEAST = 10, DPI_MOST = 30_000;
+/**
+ * A resolution a picture's file gives (a PNG's pHYs chunk, a JPEG's JFIF density), or null when it can't be one:
+ * a density of 1 a meter, or billions, is a mistake of the program that wrote it, or the scale of what
+ * is pictured (a microscope's), and would size the picture miles wide or too small to see.
+ */
+export function believableDpi(dpi: number): number | null {
+  return dpi >= DPI_LEAST && dpi <= DPI_MOST ? dpi : null;
+}
+
 /** A picture's size in pixels, from its header. */
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -363,6 +374,16 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
     return null;
   }
   return null;
+}
+
+/**
+ * The size in points a picture is placed at: `own`, the size it was copied at here, else 96 of its
+ * pixels to the inch; made smaller to fit `room`, keeping its shape.
+ */
+export function placedSize(px: { w: number; h: number }, room: { w: number; h: number }, own?: { w: number; h: number }): { w: number; h: number } {
+  const w = own?.w ?? px.w * 0.75, h = own?.h ?? px.h * 0.75;
+  const k = Math.min(1, room.w / w, room.h / h);
+  return { w: w * k, h: h * k };
 }
 
 /** CSS pixels in one of each unit an SVG's width and height may be given in (CSS Values and Units, 96 px to the inch). */

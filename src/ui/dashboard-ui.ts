@@ -7,6 +7,8 @@ import type { SheetCharts } from './sheet-chart-ui';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
 import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
+import { chartData, labelTexts } from '../sheet/chart';
+import { combinesRows, slicerWords } from '../sheet/dashboard';
 import type { Workbook } from '../sheet/workbook';
 import { qualifyRefs } from '../sheet/formula';
 import {
@@ -19,6 +21,8 @@ export interface DashUiHost {
   readonly view: SheetView;
   readonly charts: SheetCharts;
   flash(msg: string, ms?: number): void;
+  /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
+  openPanel?(): void;
 }
 
 type MenuItem = [string, () => void, boolean?] | null;
@@ -267,7 +271,7 @@ export class DashboardUi {
     const add: MenuItem[] = (Object.keys(TILE_NAMES) as TileKind[]).map((k) => [`Add ${TILE_NAMES[k]}…`, () => void this.addTile(k)] as MenuItem);
     if (!t) { popupMenu(x, y, [...add, null, ['Clear All Filters', () => this.clearFilters()], ['Dashboard Settings', () => this.focusPanel()]]); return; }
     const items: MenuItem[] = [];
-    if (t.kind === 'chart') items.push(['Clear Chart Filter', () => this.clearPick(t), !!t.pick?.length], ...this.chartItems(t), null);
+    if (t.kind === 'chart') items.push(['Clear Chart Filter', () => this.clearPick(t), !!t.pick?.length], ...this.chartItems(t, x, y), null);
     if (t.kind === 'slicer') items.push(['Clear This Slicer', () => this.update(t.id, { selected: undefined } as Partial<SlicerTile>, 'Clear Slicer'), !!t.selected?.length], null);
     items.push(
       ['Settings…', () => this.focusPanel()],
@@ -285,9 +289,9 @@ export class DashboardUi {
     popupMenu(x, y, items);
   }
 
-  private chartItems(t: ChartTile): MenuItem[] {
+  private chartItems(t: ChartTile, x: number, y: number): MenuItem[] {
     this.bindChart(t.id);
-    return this.host.charts.menuItems().filter((m) => !m || !/^(Bring|Send|Delete Chart|All Settings)/.test(m[0]));
+    return this.host.charts.menuItems(x, y).filter((m) => !m || !/^(Bring|Send|Delete Chart|All Settings)/.test(m[0]));
   }
 
   /** Let the chart tools (Chart tab, chart panel) change a chart tile. */
@@ -302,12 +306,12 @@ export class DashboardUi {
         const after = chart.path ?? [];
         const follow = chart.kind === 'decomp' && (after.length !== before.length || after.some((v, i) => v !== before[i]));
         const pick = after.length ? after.map((value, level) => ({ level, value })) : undefined;
-        // a chart changed to scatter shows every row, so it combines none: its grouping goes, and
+        // a chart changed to one that shows every row (a scatter chart, a histogram, a treemap) combines none: its grouping goes, and
         // the axis title the grouping gave with it (one typed by hand stays)
         const t = this.dash?.tiles.find((x): x is ChartTile => x.id === id && x.kind === 'chart');
         const was = t ? valueAxis(t.chart.kind) : 'y';
         const auto = !!t?.group && chart[was].title === groupTitle(t.group, seriesNames(this.wb, t.chart));
-        if (t?.group && isXY(chart.kind)) {
+        if (t?.group && !combinesRows(chart.kind)) {
           this.update(id, { chart: auto ? { ...chart, [was]: { ...chart[was], title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
           return;
         }
@@ -328,7 +332,9 @@ export class DashboardUi {
   /** What a chart tile picked, in words, its levels named by the header cells over their categories. */
   private pickWords(t: ChartTile): string {
     const names = t.chart.series.map((s) => labelsName(this.wb, s.x));
-    return describePick(t, names);
+    // (each value as the chart draws it: a date, not its number)
+    const text = labelTexts(chartData(this.wb, this.wb.sheet, { ...t.chart, showHidden: true }));
+    return describePick({ ...t, pick: t.pick?.map(({ level, value }) => ({ level, value: text(level, value) })) }, names);
   }
 
   private clearPick(t: ChartTile): void {
@@ -336,6 +342,7 @@ export class DashboardUi {
   }
 
   focusPanel(): void {
+    this.host.openPanel?.();
     document.querySelector<HTMLElement>('#cell-body input, #cell-body select, #cell-body textarea')?.focus();
   }
 
@@ -366,7 +373,7 @@ export class DashboardUi {
       if (hasFilters(d)) {
         out.push(head('Filters on'));
         for (const x of d.tiles) {
-          const words = x.kind === 'slicer' && x.selected?.length ? `${x.column}: ${x.selected.join(', ')}` : x.kind === 'chart' && x.pick?.length ? this.pickWords(x) : '';
+          const words = x.kind === 'slicer' && x.selected?.length ? `${x.column}: ${slicerWords(this.wb, x).join(', ')}` : x.kind === 'chart' && x.pick?.length ? this.pickWords(x) : '';
           if (words) out.push(note(words, 'cp-value'));
         }
         out.push(rowOf(button('Clear All Filters', () => this.clearFilters())));
@@ -396,7 +403,7 @@ export class DashboardUi {
         this.bindChart(t.id);
         // the tile sets the chart's size, background and border, so those rows go
         const tileSets = new Set(['Size', 'Background', 'Border']);
-        if (!hasLevels(t.chart.kind) && !isXY(t.chart.kind)) {
+        if (combinesRows(t.chart.kind)) {
           const same = row('Same labels', select([['', 'One bar or point per row'], ...(['average', 'sum', 'count', 'median', 'min', 'max'] as Aggregate[]).map((a): [string, string] => [a, `${AGGREGATE_NAMES[a]} of each`])], t.group ?? '', (v) => {
             // (the vertical axis title the rows' combining gave follows it; one typed by hand stays)
             const group = (v as Aggregate) || undefined;

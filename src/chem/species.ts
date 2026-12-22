@@ -8,16 +8,19 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { figureHeld } from '../editor/frames';
-import { atomCharge } from '../label-charge';
+import { isHidden } from '../live/visible';
+import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, maxValence, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
+import { reagentPieces } from './stoichiometry';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 
@@ -58,8 +61,17 @@ function chargeOf(text: string): number {
 
 /** The text split into what is written and the charge after it. */
 export function splitCharge(raw: string): { body: string; charge: number } | null {
-  let t = raw.trim().replace(/[−–]/g, '-').replace(/[₀-₉]/g, (c) => SUB[c]);
-  // superscript digits and signs at the end are the charge (SO₄²⁻)
+  const written = raw.trim().replace(/[−–]/g, '-');
+  const plain = (s: string) => s.replace(/[₀-₉]/g, (c) => SUB[c]);
+  // H₃+, O₂−, Hg₂2+: digits set as subscripts count atoms, so only what follows them is the charge
+  const counted = /[₀-₉](\d*[+-]+)$/.exec(written);
+  if (counted) {
+    const q = chargeOf(counted[1]);
+    if (!Number.isNaN(q)) return { body: unbracket(plain(written.slice(0, -counted[1].length))), charge: q };
+  }
+  let t = plain(written);
+  // superscript digits and signs at the end are the charge (SO₄²⁻), its sign typed on the line too (SO₄²−)
+  if (/[⁰¹²³⁴⁵⁶⁷⁸⁹][+-]$/.test(t)) t = t.slice(0, -1) + (t.endsWith('+') ? '⁺' : '⁻');
   const sup = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+$/.exec(t);
   if (sup) {
     const q = chargeOf([...sup[0]].map((c) => SUP[c]).join(''));
@@ -75,9 +87,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   // (a bracket round the charge only with its closing one; brackets in the formula itself are its own: B(C6F5)4 −)
   m = /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
   if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
-  // Fe3+, Cu2+: one element with its charge
+  // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
-  if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
+  if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2]) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
   // BF4−, NBu4+, N+ (a sign only; digits before it count atoms)
   m = /^(.*?)([+-]+)$/.exec(t);
   if (m && m[1]) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: unbracket(m[1]), charge: q }; }
@@ -86,7 +98,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
 
 const unbracket = (s: string) => (/^\[[^\[\]]+\]$/.test(s) ? s.slice(1, -1) : s);
 
-const netCharge = (g: MiniGraph) => g.atoms.reduce((s, a) => s + a.charge, 0);
+/** A structure read from text or SMILES: the sum of its atoms' charges. */
+export const netCharge = (g: MiniGraph): number => g.atoms.reduce((s, a) => s + a.charge, 0);
 
 /** Entries for an ion or a reagent, with their graphs parsed once. */
 const graphs = new Map<string, MiniGraph>();
@@ -242,6 +255,14 @@ function readFormula(body: string, written: number): Species | null {
   // a group's own abbreviation (CO2H, CF3, NO2) is part of a molecule, not one: read on its own
   // it would take hydrogens that aren't written, which the count of H below finds; one that is a
   // whole molecule (C2H4, OEt2, PBu3) is read
+  const alone = parts.length === 1 && parts[0].kind === 'el';
+  if (alone && written) {
+    // (superoxide, O2 with its 2 a subscript: put together with its sign it would be oxide, O2−. The atoms
+    // counted are the ion's, their charge the one written; one this can't draw, Cl2−, is not read)
+    const ion = chargedDiatomic(original, 0, written);
+    if (ion) return { body: original, written, charge: netCharge(ion), graph: ion, kind: 'formula' };
+    if (!digitsCountAtoms(parts[0].text, `${parts[0].count}${written > 0 ? '+' : '-'}`)) return null;
+  }
   if (Math.abs(written) > 1) return null;
   const label = body + (written > 0 ? '+' : written < 0 ? '-' : '');
   let g = labelGraph(label, 0);
@@ -262,7 +283,7 @@ function readFormula(body: string, written: number): Species | null {
       g = chargedNitro(g);
       if (!g) return null;
     }
-  } else if (openValence(g)) {
+  } else if (openValence(g) || metalPair(g)) {
     // hydrogens written atom by atom leave the multiple bonds to be worked out (CH2CH2, HCCH)
     g = unsaturated(g);
     if (!g) return null;
@@ -299,6 +320,22 @@ function stillOverValent(g: MiniGraph, given: MiniGraph, over: readonly { atom: 
 /** A copy of a graph to change (the label reader keeps the ones it makes). */
 const copyGraph = (g: MiniGraph): MiniGraph => ({ atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) });
 
+/**
+ * 1 for an aluminum or lead atom with its hydrogens written and a neighbor that is one bond short,
+ * though the valence rule gives neither any hydrogens: it can pair with another (H2PbPbH2, diplumbene),
+ * as tin and silicon do. 0 with two short: a lead(II) atom, whose pair stays its own (HPbPbH has a
+ * single bond, as in ArPbPbAr: Pu, Twamley and Power, J. Am. Chem. Soc. 2000, 122, 3524).
+ */
+function metalFree(g: MiniGraph, i: number): number {
+  const a = g.atoms[i];
+  if (a.dummy || a.hCount === undefined || (a.z !== 13 && a.z !== 82)) return 0;
+  const used = g.bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
+  return used && (maxValence(a.z, a.charge) ?? 0) - used - a.hCount === 1 ? 1 : 0;
+}
+
+/** Whether two bonded aluminum or lead atoms both have a bond free (metalFree). */
+const metalPair = (g: MiniGraph): boolean => g.bonds.some((b) => b.order === 1 && metalFree(g, b.a) > 0 && metalFree(g, b.b) > 0);
+
 /** How many bonds each atom has free, counting the hydrogens written on it (0 for ones without). */
 function freeValence(g: MiniGraph): number[] {
   const bonds = kekulize(g);
@@ -316,7 +353,10 @@ function freeValence(g: MiniGraph): number[] {
 function unsaturated(g0: MiniGraph): MiniGraph | null {
   const g = copyGraph(g0);
   const free = freeValence(g);
-  for (let pass = 0; pass < 2; pass++) {
+  const metal = g.atoms.map((_, i) => metalFree(g, i));
+  for (let pass = 0; pass < 3; pass++) {
+    // (lead and aluminum last, with what the others leave: the C=C of H2PbCH=CH2 is the vinyl's)
+    if (pass === 2) metal.forEach((n, i) => { free[i] += n; });
     for (const b of g.bonds) {
       if (b.order === 1.5 || b.order >= 3) continue;
       const n = Math.min(free[b.a], free[b.b], 3 - b.order);
@@ -326,7 +366,8 @@ function unsaturated(g0: MiniGraph): MiniGraph | null {
       free[b.b] -= n;
     }
   }
-  return free.some((f) => f > 0) ? null : g;
+  // (lead or aluminum with one left over is left as written, PbH2: neither has a valence it must fill)
+  return free.some((f, i) => f > metal[i]) ? null : g;
 }
 
 /** A neutral N with one O double-bonded and one O on its own (N(=O)O, too many bonds) as the nitro group N⁺(=O)O⁻. */
@@ -466,6 +507,9 @@ export function speciesFormula(sp: Species): string {
   return groupFormula(sp.graph, 0);
 }
 
+/** A charge as a number with its sign: +1, −2. */
+export const signedCharge = (q: number): string => `${q > 0 ? '+' : '\u2212'}${Math.abs(q)}`;
+
 /** The ion's charge as it would be written after it: "−", "2−", "+". */
 export function chargeSign(q: number): string {
   return (Math.abs(q) > 1 ? String(Math.abs(q)) : '') + (q > 0 ? '+' : '−');
@@ -480,11 +524,11 @@ export type CaptionReading =
 
 /** Whether a text box is one that may hold a species: one line, not a placeholder, not tied to a structure. */
 function mayHold(c: Caption): boolean {
-  return !c.ph && !c.attach && !c.hidden && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
+  return !c.ph && !c.attach && !isHidden(c) && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
 }
 
 interface Memo {
-  version: number;
+  version: string;
   /** Kept through structures moving in a step still being made: worked out again once it is done. */
   moved: boolean;
   /** What the arrows' text was worked out from, besides where the structures are. */
@@ -530,10 +574,10 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   let s = memo.get(doc);
   const limits = `${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
   if (s && s.limits !== limits) s = undefined;
-  if (s && s.version !== doc.version && onlyMoved(doc, s)) { s.version = doc.version; s.moved = true; }
-  if (!s || s.version !== doc.version || (s.moved && !doc.editing)) {
+  if (s && s.version !== doc.stamp && onlyMoved(doc, s)) { s.version = doc.stamp; s.moved = true; }
+  if (!s || s.version !== doc.stamp || (s.moved && !doc.editing)) {
     s = {
-      version: doc.version, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc), limits,
+      version: doc.stamp, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc), limits,
       arrowText: arrowCaptions(doc, m ?? plainMeasure(doc)), read: new Map(),
     };
     memo.set(doc, s);
@@ -544,7 +588,8 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   const forced = c.chem !== undefined;
   if (c.chem === false) r = { species: null, why: 'plain', forced };
   // (the text of a hidden figure, an energy diagram's or a Newman projection's, isn't drawn: not read either, figureHeld)
-  else if (figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
+  // (nor one hidden in the Selection Pane, or with its ChemDraw object, set to Chemical or not)
+  else if (isHidden(c) || figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
   else {
@@ -635,6 +680,11 @@ export interface PlacedSpecies {
   drawn?: MiniGraph;
 }
 
+/** One reagent's name (a piece of reagentPieces, not a whole text box) without its phase and what comes after: HCl (g), HCl (g) in dioxane, NH3 (l) at reflux. */
+export function withoutPhase(name: string): string {
+  return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
+}
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -644,7 +694,12 @@ export interface PlacedSpecies {
 export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | null {
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
-  return readSpecies(chemText(c.runs));
+  const text = chemText(c.runs).trim(), whole = readSpecies(text);
+  if (whole) return whole;
+  // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
+  // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
+  const [piece, next] = reagentPieces(text);
+  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readSpecies(withoutPhase(piece.name));
 }
 
 /**
@@ -670,10 +725,17 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
 /**
  * An atom's charge as the molfile writes it: its own, or the one its label writes (NMe3+); for a
  * contracted label, the charges its group holds (BF4− as [B-](F)(F)(F)F, as Contract Label keeps
- * them) with any charge of the atom's own on top.
+ * them) with any charge of the atom's own on top; for an abbreviation whose structure has a charge
+ * its text doesn't show (one of the person's own, Tp⁻), that structure's.
  */
 export function ionCharge(a: Atom): number {
-  if (!a.group || !a.label) return atomCharge(a);
+  if (!a.label) return atomCharge(a);
+  if (!a.group) {
+    const g = atomCharge(a) ? null : labelGraph(a.label);
+    const q = g ? netCharge(g) : atomCharge(a);
+    // (a number typed too large to be a charge, O100−, is none, as labelCharge says)
+    return Math.abs(q) > MAX_CHARGE ? 0 : q;
+  }
   return (a.charge ?? 0) + (atomLabelGraph({ group: a.group })?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
 }
 
@@ -759,4 +821,15 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
     out.push({ role: w.role, atoms: it.atoms, ...(cap ? { cap } : {}), species });
   }
   return out;
+}
+
+/**
+ * A label with no bonds that is an ion of two or more charges and several atoms, SO4 with its 2− typed (SO4--) or beside
+ * it (`charge`): its atoms with a charge on each of two oxygens, as the same text in a text box reads. Null for any other label.
+ */
+export function loneIon(label: string, charge: number): MiniGraph | null {
+  const q = charge || labelCharge(label);
+  if (Math.abs(q) < 2 || Math.abs(q) > 4 || (charge && labelCharge(label))) return null;
+  const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
+  return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
 }

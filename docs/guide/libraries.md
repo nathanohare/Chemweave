@@ -4,9 +4,9 @@ This page covers the two libraries Chemweave keeps for you between sessions, sha
 
 ## Where the libraries are kept
 
-Both libraries live in one file. By default it is in Chemweave's own data folder (in the web version, the browser's storage for the page). In the desktop app, **Chemistry ▸ Compound Library ▸ Library Location…** (also **Library Location…** in the reference window) lets you keep it in a folder you pick instead, such as one in OneDrive or on a group drive. The folder then holds `Chemweave Library.json` and a `Chemweave Library PDFs` folder for attached PDFs.
+Both libraries live in one file. By default it is in Chemweave's own data folder (in the web version, the browser's storage for the page). In the desktop app, **Chemistry ▸ Compound Library ▸ Library Location…** (also **Library Location…** in the reference window) lets you keep it in a folder you pick instead, such as one in OneDrive or on a group drive. The folder then holds `Chem Illustrator Library.json` and a `Chem Illustrator Library PDFs` folder for attached PDFs (the names use Chemweave's earlier name). To back up the library, copy both.
 
-Each save reads what is in the file first and merges it in, so two computers (or two people) using the same folder keep each other's changes. If both change the same reference or compound, the later change wins. Moving the library to a new folder merges what is already there with what you have.
+Each save reads what is in the file first and merges it in, so two computers (or two people) using the same folder keep each other's changes. If both change the same reference or compound, the later change wins. Moving the library to a new folder merges what is already there with what you have. If the file can't be read (it was cut short or emptied while syncing, or a newer version of Chemweave saved it), the library windows say so and the file is left as it is. Changes you make meanwhile are kept in memory and saved once the file can be read again; if you close Chemweave before that, it asks first. A library that couldn't be read since Chemweave started can't be moved. If the file is empty, **Library Location…** offers to start a new library in it.
 
 ## The reference library
 
@@ -22,7 +22,7 @@ Each save reads what is in the file first and merges it in, so two computers (or
 
 **Chemistry ▸ Compound Library ▸ Compound Library…** opens the list of your compounds: a picture of each, its number, name, formula, mass and the files it appears in.
 
-- **Add Selected** adds the structures selected in the drawing (or right-click a structure ▸ **Add to Compound Library**). The number under a structure comes with it. **Add by Name or SMILES…** adds one by name or SMILES. **Add Numbered from File** adds every numbered structure in the file showing. **Import SD File…** and **Export SD File…** move compounds to and from other programs.
+- **Add Selected** adds the structures selected in the drawing (or right-click a structure ▸ **Add to Compound Library**). The number under a structure comes with it. **Add by Name or SMILES…** adds one by its name, a SMILES string, a CAS RN or a pasted molfile. **Add Numbered from File** adds every numbered structure in the file showing. **Import SD File…** and **Export SD File…** move compounds to and from other programs.
 - A compound already in the library is not added twice; its number or name is filled in if it had none.
 - **Edit…** (or double-click a compound) changes its number, name, other names, CAS number, tags and notes, and lists the files it is in with an **Open** button for each.
 - **Contains Drawn Structure** shows only the compounds containing the structure selected in the drawing; **Show All** shows them all again. The tag list filters by tag.
@@ -32,7 +32,7 @@ When you save or open a file, the library notes which of its compounds are in th
 
 ## Find Structure in Files (desktop app)
 
-**File ▸ Find Structure in Files…** searches a folder for a structure: ChemDraw drawings (`.cdxml`, `.cdx`), Word documents, PowerPoint presentations and Excel workbooks.
+**File ▸ Find Structure in Files…** searches a folder for a structure: ChemDraw drawings (`.cdxml`, `.cdx`), Word documents, PowerPoint presentations and Excel workbooks (templates and macro-enabled files too).
 
 1. Choose the folder. Leave **And the folders inside it** checked to search those too.
 2. Select a structure in the drawing and click **Use Selected**, or type a name or SMILES. From the compound library, **Find in Files…** starts with the compound selected.

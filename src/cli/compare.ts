@@ -7,10 +7,11 @@
 // text, arrow and shape is one.
 
 import { createHash } from 'node:crypto';
-import type { Doc, Shape, Arrow, TextRun } from '../model';
-import { shapeBox } from '../objects';
+import type { Doc, Shape, Arrow, TextRun, TableData } from '../model';
+import { arrowPoints, shapeBox } from '../objects';
 import { CHIRAL_FLAGS, enhancedText } from '../model';
 import { flagsByAtom } from '../chem/chiral-flag';
+import { TWO_POINT } from '../chem/pins';
 import { chartTitles } from '../render/chart-draw';
 import { titleRunsOf, type ChartAxis } from '../sheet/chart';
 import { withHeadlessMeasure } from './figures';
@@ -36,6 +37,8 @@ export interface DrawnObject {
   details?: Record<string, unknown>;
   /** For a figure: how many objects are drawn inside it. */
   parts?: number;
+  /** For an arrow that isn't straight: how far apart its ends are, in points. */
+  span?: number;
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -49,6 +52,21 @@ const join = (bs: Box[]): Box | null => {
 const runsText = (runs: TextRun[] | undefined) => runs?.map((r) => r.text).join('').trim() ?? '';
 const capText = (doc: Doc, id: number) => runsText(doc.captions.get(id)?.runs);
 const shapeText = (s: Shape) => runsText(s.text?.runs);
+
+/** A table's cells as one text: row by row, the cells of a row apart by bars. */
+const tableText = (t: TableData) => t.rows.map((r) => r.map((c) => runsText(c.runs)).join(' | ')).join(' / ');
+
+/** A table's size, joined cells, title and notes (its cells' text is the object's text). */
+function tableDetails(t: TableData): Record<string, unknown> {
+  const merged = t.rows.flatMap((r, i) => r.flatMap((c, k) => ((c.span ?? 1) > 1 || (c.rowSpan ?? 1) > 1 ? [`row ${i + 1}, column ${k + 1}: ${c.rowSpan ?? 1} × ${c.span ?? 1}`] : [])));
+  const title = runsText(t.title), note = runsText(t.notes);
+  // (each cell's look that is not plain: a formula's subscripts lost, a fill gone)
+  const looks = t.rows.flatMap((r, i) => r.flatMap((c, k) => {
+    const look = [...runLook(c.runs), ...(col(c.fill) ? [`fill ${col(c.fill)}`] : []), ...(c.align ? [`align ${c.align}`] : [])].join(', ');
+    return look ? [`row ${i + 1}, column ${k + 1}: ${look}`] : [];
+  }));
+  return { rows: t.rows.length, columns: t.cols.length, headings: t.head, lines: t.lines, ...(t.style ? { style: t.style } : {}), ...(looks.length ? { format: looks } : {}), ...(merged.length ? { merged } : {}), ...(title ? { title } : {}), ...(note ? { notes: note } : {}) };
+}
 const col = (c: string | undefined) => (c ? c.trim().toLowerCase() : undefined);
 const turned = (rot: number | undefined) => { const r = ((Math.round((rot ?? 0) * 10) / 10) % 360 + 360) % 360; return r ? { rot: r } : {}; };
 
@@ -89,7 +107,12 @@ function figureDetails(s: Shape): Record<string, unknown> {
   const p = s.plate;
   if (p?.kind === 'tlc') return { lanes: p.lanes.map((l) => `${l.label}: ${l.marks}`), note: p.note, stain: p.look, showRf: p.rf, lines: p.lines, labels: p.labels };
   if (p?.kind === 'gel') return { lanes: p.lanes.map((l) => `${l.label}${l.ladder ? ' (marker)' : ''}: ${l.marks}`), note: p.note, dye: p.look, unit: p.unit, showSizes: p.sizes, labels: p.labels };
-  if (p?.kind === 'mo' && p.mo) return { titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`) };
+  if (p?.kind === 'mo' && p.mo) return {
+    titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`),
+    energies: p.mo.levels.map((l) => l.e),
+    sources: p.mo.levels.map((l) => [l.from ?? '', l.fromSide ?? '']),
+    relative: !!p.mo.relative,
+  };
   if (p?.kind === 'crystal' && p.crystal) {
     const c = p.crystal;
     // (its geometry as a short hash: atoms' places to 0.001 Å, the bonds, the cell and the data table)
@@ -118,6 +141,7 @@ function figureDetails(s: Shape): Record<string, unknown> {
     };
   }
   if (s.math) return { tex: s.math.tex };
+  if (s.table) return tableDetails(s.table);
   return {};
 }
 
@@ -136,22 +160,62 @@ const arrowDirection = (a: Arrow) => {
   return twoWay(a) ? ((deg % 180) + 180) % 180 : deg;
 };
 
+/** A line along points, cut into this many equal lengths: the places between them say how it bends. */
+const CURVE_PARTS = 8;
+/**
+ * How an S-shaped or elbow arrow runs, from the end it comes from (as arrowDirection has it): points
+ * at even distances along its line, from the corner of its box. The same line has the same points
+ * whichever program cut it into curves.
+ */
+function arrowCurve(a: Arrow, box: Box): [number, number][] {
+  const pts = arrowPoints(a, 96);
+  // (an elbow that ends where it starts is one point)
+  if (pts.length < 2) return [];
+  if (pointsBack(a)) pts.reverse();
+  const at = [0];
+  for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  const out: [number, number][] = [];
+  for (let k = 1, i = 1; k < CURVE_PARTS; k++) {
+    const want = (at[at.length - 1] * k) / CURVE_PARTS;
+    while (i < pts.length - 1 && at[i] < want) i++;
+    const step = at[i] - at[i - 1], t = step > 0 ? (want - at[i - 1]) / step : 0, p = pts[i - 1], q = pts[i];
+    out.push([r2(p.x + (q.x - p.x) * t - box.x1), r2(p.y + (q.y - p.y) * t - box.y1)]);
+  }
+  return out;
+}
+
 /** An arrow's look: its heads (the one it points with as its head), line and kind (curved, equilibrium, no-go…). */
-function arrowDetails(a: Arrow): Record<string, unknown> {
+function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
   const back = pointsBack(a);
+  // (an arc's side is told from the end it starts at: one that points back is the same arc the other way
+  // round, and one with no way it points is taken along its line's angle, as arrowDirection has it)
+  const raw = Math.atan2(a.head.y - a.tail.y, a.head.x - a.tail.x);
+  const fromHead = twoWay(a) ? raw < 0 || raw === Math.PI : back;
   return {
     head: back ? a.tailStyle : a.headStyle, tail: back ? a.headStyle : a.tailStyle, headType: a.headType, line: a.line,
     ...(a.equilibrium ? { equilibrium: true } : {}), ...(a.noGo ? { noGo: a.noGoKind ?? 'cross' } : {}), ...(a.dipole ? { dipole: true } : {}),
-    ...(a.sweep ? { curved: r2((a.sweep * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
+    ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
   };
 }
 
+/** A line, and a lone pair or its bar, look the same taken from either end. */
+const eitherEnd = (kind: string, symbol?: unknown) => kind === 'line' || symbol === 'LonePair' || symbol === 'LonePairBar';
+
 /** A shape's look: its outline and fill (and a picture's content). */
 function shapeDetails(s: Shape): Record<string, unknown> {
+  // (which way a line slants, a bracket opens, or a lone pair or radical ion's dot and sign lie: its box doesn't say)
+  const deg = s.kind === 'line' || s.kind === 'bracket' || (s.kind === 'symbol' && TWO_POINT.has(s.symbol ?? '')) ? (Math.atan2(s.y2 - s.y1, s.x2 - s.x1) * 180) / Math.PI : null;
+  const turn = eitherEnd(s.kind, s.symbol) ? 180 : 360;
   return {
     ...flipDetails(s),
+    ...(deg !== null ? { angle: r2(((deg % turn) + turn) % turn) } : {}),
+    ...(s.kind === 'symbol' && s.symbol && !(s.symbol in CHIRAL_FLAGS) ? { symbol: s.symbol } : {}),
+    ...(s.kind === 'bracket' ? { bracket: s.bracket ?? 'square', ...(s.pair ? { pair: true } : {}), ...(s.repeat ? { repeat: s.repeat } : {}) } : {}),
     ...(col(s.color) ? { color: col(s.color) } : {}),
-    ...(s.filled ? { fill: s.fill ?? 'solid', ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}) } : {}),
+    ...(s.filled ? { fill: s.fill ?? 'solid', ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}), ...(s.fill === 'gradient' ? { gradient: [col(s.fill2) ?? '#ffffff', s.gradRadial ? 'radial' : s.gradAngle ?? 90] } : {}), ...(s.fade !== undefined ? { fade: s.fade } : {}) } : {}),
+    ...(s.shadow ? { shadow: true } : {}),
+    ...(s.transparency ? { transparency: r2(s.transparency) } : {}),
+    ...(s.pattern ? { pattern: s.pattern, ...(col(s.patternColor) ? { patternColor: col(s.patternColor) } : {}), ...(s.patternSize !== undefined ? { patternSpacing: r2(s.patternSize) } : {}), ...(s.patternTransparency ? { patternTransparency: r2(s.patternTransparency) } : {}) } : {}),
     ...(s.dashed ? { dashed: true } : {}), ...(s.dotted ? { dotted: true } : {}),
     ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
     ...(s.kind === 'picture' ? { content: contentHash(s.src) } : {}),
@@ -171,9 +235,9 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
   // (each structure's formula and SMILES first: the measuring below is done all at once)
   let facts: StructureInfo[] | null = null;
   if (chemistry && doc.atoms.size) {
-    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be calculated (${(e as Error).message}); they are compared by their atoms, bonds and stereo only`); return null; });
+    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be calculated (${(e as Error).message})`); return null; });
     const failed = facts?.filter((f) => f.error).length ?? 0;
-    if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be calculated; ${failed === 1 ? 'it is' : 'they are'} compared by atoms, bonds and stereo only`);
+    if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be calculated`);
   }
   return withHeadlessMeasure(doc, (m) => {
     const capBox = (id: number) => m.captionBox(doc.captions.get(id)!);
@@ -190,7 +254,7 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
         for (const x of f.shapes) inFigure.shapes.add(x);
       }
       inFigure.shapes.add(s.id);
-      const texts = f ? f.captions.map((c) => capText(doc, c)).filter(Boolean) : [];
+      const texts = f ? f.captions.map((c) => capText(doc, c)).filter(Boolean) : s.table ? [tableText(s.table)] : [];
       const arrows = !kind && f ? f.arrows.map((id) => doc.arrows.get(id))
         .filter((a): a is Arrow => !!a && (a.headStyle !== 'none' || a.tailStyle !== 'none'))
         .map((a) => turned(arrowDirection(a)).rot ?? 0).sort((x, y) => x - y) : [];
@@ -238,8 +302,9 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
     }
     for (const a of doc.arrows.values()) {
       if (inFigure.arrows.has(a.id)) continue;
-      const pts = [a.tail, a.head];
-      out.push({ kind: 'arrow', box: roundBox(join(pts.map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y })))!), ...turned(arrowDirection(a)), details: arrowDetails(a) });
+      const bent = !!(a.elbow || a.bez?.length || a.sweep);
+      const box = roundBox(join((bent ? arrowPoints(a, 96) : [a.tail, a.head]).map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y })))!);
+      out.push({ kind: 'arrow', box, ...turned(arrowDirection(a)), details: arrowDetails(a, box), ...(bent ? { span: r2(Math.hypot(a.head.x - a.tail.x, a.head.y - a.tail.y)) } : {}) });
     }
     for (const s of doc.shapes.values()) {
       if (inFigure.shapes.has(s.id)) continue;
@@ -315,26 +380,75 @@ const turnBy = (a: DrawnObject, b: DrawnObject) => {
  */
 const turnLimit = (o: DrawnObject, tolerance: number) => {
   if (o.kind !== 'arrow') return 0.5;
-  const { w, h } = sizeOf(o.box), length = Math.hypot(w, h);
+  const { w, h } = sizeOf(o.box), length = o.span ?? Math.hypot(w, h);
   return Math.max(0.5, length > 0 ? Math.atan2(tolerance, length) * 180 / Math.PI : 0);
 };
+
+/** Details that say where a line runs, measured from the drawing: near enough is the same (sameDetail). */
+const MEASURED = new Set(['curve', 'curved', 'angle']);
+/** Whether two arrows' lines run through the same places, near enough. */
+const curveNear = (x: unknown, y: unknown, tolerance: number) => {
+  if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return x === y;
+  return (x as [number, number][]).every((p, i) => { const q = (y as [number, number][])[i]; return Math.hypot(p[0] - q[0], p[1] - q[1]) <= tolerance; });
+};
+
+/** The points `arrowCurve` would give an arrow that isn't bent, of the same box and direction. */
+const straightCurve = (o: DrawnObject): [number, number][] | undefined => {
+  if (o.kind !== 'arrow' || o.details?.curved !== undefined || o.details?.elbow) return undefined;
+  const { w, h } = sizeOf(o.box), a = (turnOf(o) * Math.PI) / 180;
+  const back = Math.cos(a) < 0, up = Math.sin(a) < 0;
+  return Array.from({ length: CURVE_PARTS - 1 }, (_, i) => { const t = (i + 1) / CURVE_PARTS; return [(back ? 1 - t : t) * w, (up ? 1 - t : t) * h]; });
+};
+
+/** Whether detail `k` of two objects of one kind says the same. */
+function sameDetail(k: string, o: DrawnObject, p: DrawnObject, tolerance: number): boolean {
+  let x = o.details?.[k], y = p.details?.[k];
+  if (same(x, y) || !MEASURED.has(k)) return same(x, y);
+  // (control points that lie along the arrow bend nothing: such an arrow is a straight one)
+  if (k === 'curve') { x ??= straightCurve(o); y ??= straightCurve(p); }
+  const eitherWay = twoWayArrow(o) && twoWayArrow(p);
+  if (k === 'curve') return curveNear(x, y, tolerance) || (eitherWay && Array.isArray(y) && curveNear(x, [...y].reverse(), tolerance));
+  if (typeof x !== 'number' || typeof y !== 'number') return false;
+  if (k === 'curved') {
+    // (an arc with no way it points, its ends taken the other way round: its side is told from the other end,
+    // and a level one's angle can come out as 0 in one drawing and 180 in the other)
+    const other = eitherWay && Math.abs(turnOf(o) - turnOf(p)) > 90;
+    return Math.abs(x - (other ? -y : y)) < 0.05;
+  }
+  // (a bracket opens to one side)
+  const turn = eitherEnd(o.kind, o.details?.symbol) ? 180 : 360, d = Math.abs(((y - x) % turn + 1.5 * turn) % turn - turn / 2);
+  const { w, h } = sizeOf(o.box), length = Math.hypot(w, h);
+  return d <= Math.max(0.5, length > 0 ? (Math.atan2(tolerance, length) * 180) / Math.PI : 0);
+}
+/** The details of two objects of one kind that differ. */
+const changedDetails = (o: MatchObject, p: MatchObject, tolerance: number): string[] => (o.matchDetails === p.matchDetails ? []
+  : [...new Set([...Object.keys(o.details ?? {}), ...Object.keys(p.details ?? {})])].filter((k) => !sameDetail(k, o, p, tolerance)));
 
 interface MatchObject extends DrawnObject {
   matchText: string;
   matchDetails: string;
+  /** `matchDetails` without what is measured, and whether anything is: most pairs are told apart by these alone. */
+  plainDetails: string;
+  measured: boolean;
   lookKey: string;
 }
 
 function forMatching(o: DrawnObject): MatchObject {
   const matchText = norm(o.text), matchDetails = JSON.stringify(o.details ?? {});
-  return { ...o, matchText, matchDetails, lookKey: JSON.stringify([o.kind, matchText, matchDetails, o.parts]) };
+  // (what is measured is left out: it is never quite the same in a copy)
+  const all = Object.entries(o.details ?? {}), look = all.filter(([k]) => !MEASURED.has(k)), measured = look.length < all.length;
+  return { ...o, matchText, matchDetails, plainDetails: measured ? JSON.stringify(Object.fromEntries(look)) : matchDetails, measured, lookKey: JSON.stringify([o.kind, matchText, look, o.parts]) };
 }
+
+/** Whether any detail of two objects of one kind differs (changedDetails, without listing them). */
+const detailsDiffer = (o: MatchObject, p: MatchObject, tolerance: number): boolean => o.matchDetails !== p.matchDetails
+  && (o.plainDetails !== p.plainDetails || ((o.measured || p.measured) && [...MEASURED].some((k) => !sameDetail(k, o, p, tolerance))));
 
 /** How many ways two objects of one kind differ apart from where they are. */
 function unlike(o: MatchObject, p: MatchObject, tolerance: number): number {
   let n = 0;
   if (o.matchText !== p.matchText) n++;
-  if (o.matchDetails !== p.matchDetails) n++;
+  if (detailsDiffer(o, p, tolerance)) n++;
   if (o.parts !== p.parts) n++;
   const a = sizeOf(o.box), b = sizeOf(p.box);
   if (Math.abs(a.w - b.w) > tolerance || Math.abs(a.h - b.h) > tolerance) n++;
@@ -413,7 +527,7 @@ function pairObjects(a: MatchObject[], b: MatchObject[], tolerance: number, used
   const take = (i: number, j: number) => { pairOf.set(i, j); used.add(j); };
   // Zero-distance identical pairs come first. Match duplicates in file order without listing their combinations.
   const samePlace = new Map<string, number[]>();
-  const key = (o: MatchObject) => JSON.stringify([o.lookKey, o.box.x1, o.box.y1, o.box.x2, o.box.y2, turnOf(o)]);
+  const key = (o: MatchObject) => JSON.stringify([o.lookKey, o.matchDetails, o.box.x1, o.box.y1, o.box.x2, o.box.y2, turnOf(o)]);
   for (let j = b.length - 1; j >= 0; j--) getOrAdd(samePlace, key(b[j]), () => []).push(j);
   a.forEach((o, i) => {
     const j = samePlace.get(key(o))?.pop();
@@ -503,9 +617,9 @@ function compareAt(a: MatchObject[], b: MatchObject[], tolerance: number, dx: nu
     if (Math.abs(t) > turnLimit(o, tolerance)) reasons.push(o.kind === 'arrow' ? `direction changed by ${t}°` : `rotated by ${t}°`);
     if (o.matchText !== p.matchText) reasons.push(`text "${o.matchText}" became "${p.matchText}"`);
     if (o.parts !== undefined && p.parts !== undefined && o.parts !== p.parts) reasons.push(`${o.parts} parts became ${p.parts}`);
-    if (o.matchDetails !== p.matchDetails) for (const k of new Set([...Object.keys(o.details ?? {}), ...Object.keys(p.details ?? {})])) {
+    for (const k of changedDetails(o, p, tolerance)) {
       const x = o.details?.[k], y = p.details?.[k];
-      if (!same(x, y)) reasons.push(`${k}: ${JSON.stringify(x ?? null)} became ${JSON.stringify(y ?? null)}`);
+      reasons.push(k === 'curve' && x && y ? 'its line bends another way' : k === 'curve' ? (x ? 'its line no longer bends as it did' : 'its line bends now') : `${k}: ${JSON.stringify(x ?? null)} became ${JSON.stringify(y ?? null)}`);
     }
     if (!reasons.length) alike++;
     rows.push({ status: reasons.length ? 'changed' : 'same', kind: o.kind, original: { n: o.n, box: o.box }, copy: { n: p.n, box: b[j].box }, ...(reasons.length ? { reasons } : {}) });

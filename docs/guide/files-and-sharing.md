@@ -37,7 +37,7 @@ To save structures as ChemDraw objects instead of pictures, so that double-click
 
 - **.xls** (Excel 97 to 2003) opens with its values, formulas, number formats, bold and italic, alignment, merged cells and column widths. Save it as .xlsx. A password-protected .xls can't be opened; save it without the password in Excel first. Files from Excel 95 and older open with their values only.
 - **.xlsm** (macro-enabled) opens like an .xlsx. Its macros are never run here, but they are kept: save it as .xlsm again and Excel finds them exactly as they were. Saving as .xlsx leaves them out, and the app says so.
-- **.ods** (LibreOffice Calc and other OpenDocument programs) opens with its values, formulas, styles, merged cells, column widths and row heights. Save it as .xlsx; LibreOffice opens that too.
+- **.ods** (LibreOffice Calc and other OpenDocument programs) opens with its values, formulas (array formulas too), defined names, links, styles, merged cells, column widths and row heights. Save it as .xlsx; LibreOffice opens that too.
 
 ### Alt text and the accessibility checker
 
@@ -158,7 +158,7 @@ While you work, each tab with unsaved changes is copied every 2 minutes (choose 
 
 With AutoSave on, a file that has been saved saves itself a few seconds after your last change (30 seconds unless you change it), and every two minutes or so during long stretches of work. Switch it on for every file in AutoSave and Recovery Options, or for the file showing with **File ▸ AutoSave** (a file never saved is saved first). It is off unless you switch it on.
 
-- AutoSave never writes CSV, TSV or SD files, which keep only one sheet's values.
+- AutoSave never writes CSV, TSV or SD files, which keep only one sheet's values (and an SD file, one column's structures).
 - If AutoSave can't write a file (a full disk, a network drive gone), a notice says so and AutoSave waits until you save it with Ctrl+S. Your changes are still in the tab and in the recovery copies.
 - In a browser, AutoSave works in Chrome and Edge for files opened from or saved to your computer.
 

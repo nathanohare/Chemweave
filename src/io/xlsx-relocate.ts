@@ -13,9 +13,11 @@
 //   in its column (a structure's SMILES, a property column's numbers).
 
 import { Sheet, Filter, Condition, makeStructure, type CellStyle } from '../sheet/workbook';
-import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
+import { mapChartRefs } from '../sheet/chart';
+import { mapDashboardRefs } from '../sheet/dashboard';
 import { isCard } from '../sheet/compound';
 import { structurePrint } from '../sheet/structure-doc';
 import { xml } from './ooxml';
@@ -52,7 +54,17 @@ function innerOf(a: number, b: number | undefined): number[] {
  * The columns and rows other sheets' formulas point at on one sheet (crossRefs), and the places just inside their
  * blocks' ends (`innerCols`, `innerRows`: listed after the ends, in the room left, as a sheet's own are).
  */
-export interface CrossRefs { cols: Set<number>; rows: Set<number>; innerCols?: Set<number>; innerRows?: Set<number> }
+export interface CrossRefs {
+  cols: Set<number>;
+  rows: Set<number>;
+  innerCols?: Set<number>;
+  innerRows?: Set<number>;
+  /**
+   * The same for what charts and dashboards read, on this sheet or another (listed last, in the room left: Excel's own
+   * chart parts say where a chart's cells went too, but not a chemistry formula's).
+   */
+  shown?: { cols: Set<number>; rows: Set<number>; innerCols: Set<number>; innerRows: Set<number> };
+}
 
 /**
  * The columns and rows each sheet's part has formulas pointing at on another sheet, by that
@@ -79,7 +91,32 @@ export function crossRefs(parts: { ms: ModelSheet; name: string }[]): Map<string
         if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) got.innerRows!.add(i);
       }
     }
+    for (const formula of shownFormulas(ms)) {
+      for (const r of formulaRefs(formula)) {
+        if (r.broken) continue;
+        const key = (r.sheet ?? name).toLowerCase();
+        let got = out.get(key);
+        if (!got) out.set(key, (got = { cols: new Set(), rows: new Set() }));
+        const at = (got.shown ??= { cols: new Set(), rows: new Set(), innerCols: new Set(), innerRows: new Set() });
+        for (const c of [r.a, r.b]) {
+          if (!c) continue;
+          at.cols.add(c.col);
+          if (r.kind !== 'cols') at.rows.add(c.row);
+        }
+        for (const i of innerOf(r.a.col, r.b?.col)) at.innerCols.add(i);
+        if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) at.innerRows.add(i);
+      }
+    }
   }
+  return out;
+}
+
+/** The references a sheet's part keeps in its charts and its dashboard's tiles, each as a formula. */
+function shownFormulas(ms: ModelSheet): string[] {
+  const out: string[] = [];
+  const note = (f: string) => { out.push(f); return f; };
+  for (const c of ms.charts ?? []) mapChartRefs(c, note);
+  if (ms.dashboard) mapDashboardRefs(ms.dashboard, note);
   return out;
 }
 
@@ -202,6 +239,14 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     for (const i of add) { have.add(i); grid.rows.push(i); cross.push(i); }
   }
   grid.rows.sort((a, b) => a - b);
+  // (and last what charts and dashboards read)
+  const shown = elsewhere?.shown;
+  if (shown) {
+    more(grid.cols, shown.cols, true, true);
+    more(grid.rows, shown.rows, false, true);
+    more(grid.cols, shown.innerCols, true, true);
+    more(grid.rows, shown.innerRows, false, true);
+  }
   if (!grid.cols.length && !grid.rows.length) return null;
   return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
@@ -292,7 +337,7 @@ function crossMap(pairs: Map<number, number | null>, max: number): (i: number) =
  */
 export function readGridName(text: string | null | undefined, grid: Grid | undefined): Mover {
   if (!text || !grid) return STILL;
-  const whole = text.split(/,(?=(?:[^']*'[^']*')*[^']*$)/);
+  const whole = splitAreas(text);
   const areas = whole.map((a) => a.slice(a.lastIndexOf('!') + 1).trim());
   if (areas.length !== grid.cols.length + grid.rows.length) return STILL;
   const cols = new Map<number, number | null>(), rows = new Map<number, number | null>();
@@ -334,8 +379,10 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
    * single cell of this sheet with a relative row (=MW(A5)) goes where the grid's name lists its row, as Excel moves
    * it, not with the formula's own cell (rows taken out between the two move only one of them); with the cell when
    * the name doesn't list it.
+   * 'own': a property column's or a rule's formula, written for the first of its cells (=SUM(B2:C2) in row 2): a block's
+   * relative rows are each cell's own row too, and go with that first cell, whatever rows were put in or taken out.
    */
-  cells = false): string | null {
+  cells: boolean | 'own' = false): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
   let lost = false;
   const out = mapRefs(text, (r) => {
@@ -349,12 +396,12 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // or taken out between the two cells would make it too long or too short, and the formula's cell staying put says
     // nothing of rows taken out above its end. Its end is where the grid's name lists its row, else not known
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
-    const listedEnds = here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
+    const listedEnds = cells !== 'own' && here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
     // (`listed`: only as the grid's name lists it, nothing guessed, for the places looked through to find what is left of a block)
     const rowNow = (c: CellRef, i: number, listed = false): number | null => {
       if (whole) return i;
-      if (cells && here && !r.b && !c.absRow && o.rowListed) {
+      if (cells === true && here && !r.b && !c.absRow && o.rowListed) {
         const v = o.rowListed(i);
         if (v === null) return o.rowGone?.(i) ? GONE : null;
         if (v !== undefined) return v >= 0 && v < MAX_ROWS ? v : null;
@@ -555,7 +602,7 @@ export function restoreSheet(
     // it starts under its header row, wherever that went (rows put in under the header are in the table)
     const head = def.firstRow > 0 ? m.row(def.firstRow - 1) : null;
     const c = m.col(col), first = head !== null ? head + 1 : m.row(def.firstRow);
-    const formula = c === null || first === null ? null : moveFormula(def.formula, s.name, { row: def.firstRow, col }, { row: first, col: c }, m, false);
+    const formula = c === null || first === null ? null : moveFormula(def.formula, s.name, { row: def.firstRow, col }, { row: first, col: c }, m, false, 'own');
     if (c !== null && first !== null && formula !== null) s.setColDef(c, { ...def, firstRow: first, formula });
   }
 
@@ -686,7 +733,7 @@ export function restoreSheet(
       // M  END is its last line, with no data lines after it)
       const mb = x.source?.molblock;
       const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
-      const end = lines.findIndex((l) => l.startsWith('M  END'));
+      const end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
       const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
       const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
       s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });

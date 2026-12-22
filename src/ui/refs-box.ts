@@ -7,13 +7,15 @@
 import { CITE_PRESETS, type CiteFormat } from '../document/cite-styles';
 import type { Reference } from '../document/references';
 import { slideRefPieces } from '../deck/slide-refs';
-import { addInfo, infoIcon, tipShowing } from './info-tip';
+import { addInfo, infoIcon, showingBeside } from './info-tip';
 
 export interface RefsBoxHooks {
   /** The presentation's references, the slide's ticked ones and the ones cited in its text. */
   state(): { list: Reference[]; ticked: string[]; cited: Set<string>; style: string; format: CiteFormat };
   /** The library's references (found by the search). */
   library(): Reference[];
+  /** Why the library couldn't be read or saved, or ''. */
+  libraryProblem?(): string;
   /** Tick or untick a reference on the slide (a library one joins the presentation's list). */
   tick(ref: Reference, on: boolean): void;
   /** Insert ▸ Citation: put a citation of the reference in the text. */
@@ -35,7 +37,7 @@ export class RefsBox {
   private closeOnOutside = (e: PointerEvent) => { if (this.el && !this.el.contains(e.target as Node) && !(e.target as Element | null)?.closest?.('.info-pop')) this.close(); };
   // (the tip takes the Esc first, whichever of the two was opened first: a tip already closed by
   // this Esc has marked it handled)
-  private closeOnKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !tipShowing()) { e.stopPropagation(); this.close(); } };
+  private closeOnKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !showingBeside(this.el)) { e.stopPropagation(); this.close(); } };
 
   constructor(private hooks: RefsBoxHooks) {}
 
@@ -187,6 +189,14 @@ export class RefsBox {
       h.className = 'rfb-group';
       h.textContent = 'In your library';
       list.append(h, ...lib.map((r) => row(r, true)));
+    }
+    // (a library with nothing in it because it couldn't be read isn't an empty one: said below the file's own references too)
+    const problem = this.hooks.library().length ? '' : this.hooks.libraryProblem?.() ?? '';
+    if (problem) {
+      const why = document.createElement('div');
+      why.className = 'rfb-none';
+      why.textContent = problem;
+      list.append(why);
     }
     if (!list.children.length) {
       const none = document.createElement('div');

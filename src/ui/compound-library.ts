@@ -6,6 +6,8 @@
 // substructure; insert it into the drawing, slide, document or cell showing, as it was drawn.
 
 import { withInfo } from './info-tip';
+import { formulaHtml } from './analysis-panel';
+import { formulaCharacters } from '../chem/formula';
 import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
 import { sdTitle, sdValue } from '../io/sd-text';
@@ -148,15 +150,20 @@ export function compoundSdf(c: LibCompound): string {
   return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', formatTags(c.tags))}${item('Notes', c.notes)}$$$$\n`;
 }
 
+/** Whether an SD record's title line is this text (as sdTitle writes it: on one line, cut to 80 characters). */
+const sameTitle = (title: string, text: string) => title.trim().toLowerCase() === sdTitle(text).trim().toLowerCase();
+
 /**
  * A compound's number and name from an SD record: its ID and Name items, else its title line (a
  * short one as the number, a long one as the name). A title that is the record's Name, as
- * compoundSdf writes for a compound with no number, is its name, not a number too.
+ * compoundSdf writes for a compound with no number, is its name, not a number too; and one that is
+ * the record's ID, however long, is its number, not a name too.
  */
 export function sdLabelAndName(title: string, item: (...keys: string[]) => string): { label: string; name: string } {
   const named = item('name', 'iupac name', 'common name');
-  const label = item('id', 'compound', 'compound id', 'number', 'no') || (title.length <= 12 && title.trim().toLowerCase() !== named.toLowerCase() ? title : '');
-  return { label, name: named || (title.length > 12 ? title : '') };
+  const id = item('id', 'compound', 'compound id', 'number', 'no');
+  const label = id || (title.length <= 12 && title.trim().toLowerCase() !== named.toLowerCase() ? title : '');
+  return { label, name: named || (title.length > 12 && !(id && sameTitle(title, id)) ? title : '') };
 }
 
 /**
@@ -182,8 +189,20 @@ export interface SdDetails { cas: string; notes: string; synonyms: string[]; tag
 
 /** The details of two records for one compound: the first CAS number and note that isn't empty, every other name and tag (once). */
 export function mergeDetails(a: SdDetails, b: SdDetails): SdDetails {
-  const once = (x: string[], y: string[]) => [...new Set([...x, ...y])];
-  return { cas: a.cas.trim() ? a.cas : b.cas, notes: a.notes.trim() ? a.notes : b.notes, synonyms: once(a.synonyms, b.synonyms), tags: once(a.tags, b.tags) };
+  return mergeAllDetails([a, b]);
+}
+
+/** The details of any number of records for one compound, as mergeDetails, going through each record's names and tags once. */
+export function mergeAllDetails(list: SdDetails[]): SdDetails {
+  let cas = '', notes = '';
+  const synonyms = new Set<string>(), tags = new Set<string>();
+  for (const x of list) {
+    if (!cas.trim()) cas = x.cas;
+    if (!notes.trim()) notes = x.notes;
+    for (const s of x.synonyms) synonyms.add(s);
+    for (const t of x.tags) tags.add(t);
+  }
+  return { cas, notes, synonyms: [...synonyms], tags: [...tags] };
 }
 
 /**
@@ -281,7 +300,7 @@ export class CompoundLibraryWindow {
       el('div', { className: 'refs-buttons' },
         el('span', { className: 'refs-add' },
           button('Add Selected', 'Keep the structures selected in the drawing (or the cell or figure selected), with the numbers under them', () => void this.addSelected()),
-          button('Add by Name or SMILES…', 'A systematic or common name, or a SMILES string', () => void this.addByText()),
+          button('Add by Name or SMILES…', 'A systematic or common name, a SMILES string, a CAS RN or a pasted molfile', () => void this.addByText()),
           button('Add Numbered from File', 'Keep every structure with a compound number in the file showing', () => void this.addNumbered()),
           button('Import SD File…', 'Compounds from an SD file (each record\'s title or ID becomes its number)', () => void this.importSdf()),
           button('Export SD File…', 'The compounds selected (or all of them) as an SD file, with their numbers, names and notes', () => void this.exportSdf())),
@@ -316,9 +335,11 @@ export class CompoundLibraryWindow {
 
   /** The compounds the list shows, in its order. */
   private shown(): LibCompound[] {
-    const q = this.search.value.trim().toLowerCase();
+    // (compatibility form: a formula copied from the table, C₈H₁₀N₄O₂, finds C8H10N4O2)
+    const find = (t: string) => t.normalize('NFKC').toLowerCase();
+    const q = find(this.search.value.trim());
     return this.lib.now.compounds
-      .filter((c) => (!q || compoundText(c).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
+      .filter((c) => (!q || find(compoundText(c)).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
       .sort((a, b) => compareLabels(a.label, b.label) || a.name.localeCompare(b.name));
   }
 
@@ -411,7 +432,7 @@ export class CompoundLibraryWindow {
         pic,
         el('td', { textContent: c.label }),
         el('td', { textContent: [c.name || c.synonyms[0] || '', c.tags.length ? `#${c.tags.join(' #')}` : ''].filter(Boolean).join('  ') }),
-        el('td', { textContent: c.formula }),
+        el('td', { innerHTML: formulaHtml(c.formula) }),
         el('td', { textContent: c.mw ? c.mw.toFixed(2) : '' }),
         el('td', { textContent: files }));
       tr.dataset.id = c.id;
@@ -420,7 +441,9 @@ export class CompoundLibraryWindow {
       this.rowCache.set(c.id, { sig, tr });
       return tr;
     });
-    if (!data.compounds.length) rows.push(el('tr', {}, withInfo(el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet.' }), 'Add selected structures, a name or SMILES, numbered structures from a file, or compounds from an SD file using the buttons below.')));
+    // (a library that couldn't be read isn't an empty one: the line above the list says why)
+    if (!data.compounds.length && this.lib.problem) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds to show.' })));
+    else if (!data.compounds.length) rows.push(el('tr', {}, withInfo(el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet.' }), 'Add selected structures, a name or SMILES, numbered structures from a file, or compounds from an SD file using the buttons below.')));
     else if (!list.length) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compound matches.' })));
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
@@ -476,7 +499,7 @@ export class CompoundLibraryWindow {
     this.anchor = [...this.selected][0] ?? null;
     this.reveal(this.selected);
     this.fill();
-    const had = r.known.map((c) => c.label || c.name || c.formula).filter(Boolean);
+    const had = r.known.map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean);
     const allNotes = [...molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false }), ...notes];
     this.host.flash([r.added.length
       ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library.${r.known.length ? ` ${r.known.length} ${r.known.length === 1 ? 'was' : 'were'} there already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.` : ''} Edit… gives ${r.added.length === 1 ? 'it' : 'each'} a name and notes.`
@@ -541,9 +564,10 @@ export class CompoundLibraryWindow {
     this.host.flash(`Reading ${recs.length} structure${recs.length === 1 ? '' : 's'}…`, 20000);
     const flatNotes: string[] = [];
     const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes);
-    const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k]) => keys.includes(k.toLowerCase()))?.[1].trim() ?? '';
+    // (the first of these items that holds something: a blank one, <Name> with nothing under it, doesn't hide an <IUPAC Name> after it)
+    const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k, v]) => keys.includes(k.toLowerCase()) && v.trim())?.[1].trim() ?? '';
     const list: StructureIn[] = [];
-    const extra = new Map<string, SdDetails>();
+    const given = new Map<string, SdDetails[]>();
     recs.forEach((r, i) => {
       const s = made[i];
       if (!s) return;
@@ -551,9 +575,10 @@ export class CompoundLibraryWindow {
       list.push({ ...s, label: label || undefined, name: name || undefined });
       // (the same compound in two records: what each gives is kept, not only the last record's)
       const here = { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) };
-      const before = extra.get(s.smiles);
-      extra.set(s.smiles, before ? mergeDetails(before, here) : here);
+      const before = given.get(s.smiles);
+      if (before) before.push(here); else given.set(s.smiles, [here]);
     });
+    const extra = new Map([...given].map(([smiles, all]) => [smiles, mergeAllDetails(all)]));
     const bad = made.filter((m) => !m).length;
     const notes = [
       ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
@@ -626,7 +651,7 @@ export class CompoundLibraryWindow {
       const src = this.picture(c);
       form.append(el('h2', { textContent: 'Edit Compound' }));
       if (src) form.append(el('p', {}, el('img', { src, alt: c.smiles, className: 'compound-pic large' })));
-      form.append(el('p', { className: 'muted small', textContent: `${c.formula}${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}` }));
+      form.append(el('p', { className: 'muted small' }, el('span', { innerHTML: formulaHtml(c.formula) }), `${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}`));
       const row = (label: string, input: HTMLElement) => form.append(el('label', { className: 'ask-row ref-row' }, el('span', { textContent: label }), input));
       const text = (label: string, value: string, placeholder = '') => { const i = el('input', { type: 'text', value, placeholder }); row(label, i); return i; };
       const label = text('Number', c.label, '12a, S3');

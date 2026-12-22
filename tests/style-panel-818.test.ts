@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // The Style panel (batch 818).
-//   Ring-fusion H is offered only on a fusion carbon that has a hydrogen. Naphthalene, C10H8, has
+//   H-Dot / H-Dash is offered only on a fusion carbon that has a hydrogen. Naphthalene, C10H8, has
 //   its eight hydrogens on C1–C8 and none on the fusion carbons C4a and C8a; decalin, C10H18, has
 //   one on each fusion carbon (any organic chemistry textbook, e.g. Clayden, Greeves and Warren,
 //   Organic Chemistry, 2nd ed., ch. 7 and 16).
@@ -45,23 +45,23 @@ function fused(doubles: [number, number][]): { doc: Doc; c4a: number } {
   return { doc, c4a: id.get(9)! };
 }
 
-describe('Ring-fusion H', () => {
+describe('H-Dot / H-Dash', () => {
   it('is offered on decalin’s fusion carbon, which has a hydrogen', () => {
     const { doc, c4a } = fused([]);
-    expect(rowNames(panel(doc, [c4a]).body)).toContain('Ring-fusion H');
+    expect(rowNames(panel(doc, [c4a]).body)).toContain('H-Dot / H-Dash');
   });
   it('is not offered on a Kekulé naphthalene’s C4a, which has none', () => {
     // C1=C2, C3=C4, C4a=C8a, C5=C6, C7=C8
     const { doc, c4a } = fused([[1, 2], [3, 4], [9, 10], [5, 6], [7, 8]]);
-    expect(rowNames(panel(doc, [c4a]).body)).not.toContain('Ring-fusion H');
+    expect(rowNames(panel(doc, [c4a]).body)).not.toContain('H-Dot / H-Dash');
     // nor when C4a's double bond goes into the left ring: C4a=C5, C6=C7, C8=C8a, C1=C2, C3=C4
     const other = fused([[9, 5], [6, 7], [8, 10], [1, 2], [3, 4]]);
-    expect(rowNames(panel(other.doc, [other.c4a]).body)).not.toContain('Ring-fusion H');
+    expect(rowNames(panel(other.doc, [other.c4a]).body)).not.toContain('H-Dot / H-Dash');
   });
   it('still shows on an atom that has one already, so it can be set back to None', () => {
     const { doc, c4a } = fused([[1, 2], [3, 4], [9, 10], [5, 6], [7, 8]]);
     doc.edit('dot', () => doc.updateAtom(c4a, { hDot: 'dot' }));
-    expect(rowNames(panel(doc, [c4a]).body)).toContain('Ring-fusion H');
+    expect(rowNames(panel(doc, [c4a]).body)).toContain('H-Dot / H-Dash');
   });
 });
 

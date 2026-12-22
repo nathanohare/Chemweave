@@ -75,7 +75,7 @@ it('selects a layout thumbnail without navigating to an ordinary slide', () => {
   const go = vi.fn();
   const ordinary = vi.fn();
   const select = run<(i: number) => void>(hooks, 'slideListHooks.go', {
-    masterViewNow: () => ({ go }), finishTyping: () => {}, goSlide: ordinary,
+    masterViewNow: () => ({ go }), leaveSlideBox: () => {}, finishTyping: () => {}, goSlide: ordinary,
   });
   select(3);
   expect(go).toHaveBeenCalledWith(3);
@@ -156,6 +156,10 @@ it('says only the notes, not “Reopened 0 tabs”, after a failed update, and k
   Object.assign(result, { opened: 2, noTabs: undefined });
   expect(await reopen()).toBe(3000);
   expect(flash.mock.calls[1][0]).toMatch(/^Reopened 2 tabs as they were before the update\. A damaged list/);
+  // copies no list named: said with where they went
+  Object.assign(result, { opened: 0, noTabs: true, damaged: undefined, unlisted: 'restart/given-up/unlisted-1' });
+  expect(await reopen()).toBeNull();
+  expect(flash.mock.calls[2][0]).toMatch(/^Copies of unsaved tabs .* set aside in the folder restart\/given-up\/unlisted-1 of the data folder\./);
 });
 
 it('says no position fits, not “type at least one choice”, when every combination is rejected', async () => {

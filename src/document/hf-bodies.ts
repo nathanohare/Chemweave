@@ -8,7 +8,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { maxOf } from '../io/min-max';
-import { fieldText, type FieldObj } from './fields';
+import { fieldText, pageNumberAs, type FieldObj } from './fields';
 import { parseRev } from './revisions';
 import { styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from './document';
 
@@ -23,12 +23,86 @@ export function hfKeyFor(hf: HeaderFooter, kind: 'header' | 'footer', starts: bo
   return kind;
 }
 
+/** Which header or footer a page shows: which of its section's, and the section it belongs to (a section linked to the one before shows that one's). */
+export function hfOnPage(secs: readonly { linked?: boolean }[], p: { index: number; section: number; hf: HeaderFooter; starts?: boolean; n?: number }, kind: 'header' | 'footer'): { section: number; key: HfKey } {
+  let section = p.section;
+  while (section > 0 && secs[section]?.linked) section--;
+  return { section, key: hfKeyFor(p.hf, kind, !!p.starts, p.n ?? p.index + 1) };
+}
+
 /**
  * A header or footer body without its page number fields: the other pages' one on a first page
  * that is only without its number (Number the First Page off), as such a page shows it here.
  */
 export function withoutPageFields(body: HfBody, objects: Record<number, DocObject | undefined>): HfBody {
-  return { ...body, runs: body.runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); }) };
+  return { ...body, runs: noPageRuns(body.runs, objects) };
+}
+
+/**
+ * Whether a header or footer `first` read from a file is the other pages' one, `body`, without its page number:
+ * a first page only without its number (Number the First Page off), as such a page is written, not one of its own.
+ */
+export function onlyWithoutNumber(first: HfBody, body: HfBody, objects: Record<number, DocObject | undefined>): boolean {
+  // (one with a page number, in its text or in a table or text box in it, is not without it)
+  if (noPageRuns(first.runs, objects).length !== first.runs.length || boxesWithoutPageFields({ objects } as Pick<DocText, 'objects'>, first).objects !== objects) return false;
+  const text = (b: HfBody): string => { const paras = b.paras ?? []; return JSON.stringify(rt.plainText(rt.normalizeRuns(noPageRuns(b.runs, objects))).split('\n').map((_l, i) => paras[i] ?? {})); };
+  const { paras: _a, ...x } = first, { paras: _b, ...y } = body;
+  return text(first) === text(body) && contentKey(x, objects, true) === contentKey(y, objects, true);
+}
+
+/**
+ * Text (a header, a table, anything with runs) as one string to compare it by, with what its objects are in
+ * place of their numbers: each part of a file is read by itself, so the same picture or field in two of them
+ * has a number of its own in each. `noPages`: without its page number fields. An object met again is
+ * told by when it was first met, so the string is no longer than what the text holds.
+ */
+export function contentKey(x: unknown, objects: Record<number, DocObject | undefined>, noPages = false): string {
+  const seen = new Map<number, number>();
+  return JSON.stringify(x, (_k, v: unknown) => {
+    if (!v || typeof v !== 'object' || !Array.isArray((v as { runs?: unknown }).runs)) return v;
+    const all = (v as { runs: TextRun[] }).runs;
+    // (the replacer goes on into the objects put in here, and so into the text of their cells and boxes)
+    return { ...v, runs: rt.normalizeRuns(noPages ? noPageRuns(all, objects) : all).map((r) => {
+      if (r.obj === undefined) return r;
+      const at = seen.get(r.obj);
+      if (at !== undefined) return { ...r, obj: at };
+      seen.set(r.obj, seen.size);
+      return { ...r, obj: objects[r.obj] ?? null };
+    }) };
+  }) ?? '';
+}
+
+const noPageRuns = (runs: TextRun[], objects: Record<number, DocObject | undefined>): TextRun[] =>
+  runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); });
+
+/**
+ * The document with the page number fields taken out of the tables and text boxes of a header or footer
+ * `body` too (and of those inside them), for a file writer to write that first page's from; the same
+ * document when they have none.
+ */
+export function boxesWithoutPageFields<T extends Pick<DocText, 'objects'>>(t: T, body: HfBody): T {
+  let objects: DocText['objects'] | null = null;
+  const seen = new Set<number>();
+  const todo: number[] = [];
+  const cut = <X extends { runs: TextRun[] }>(x: X): X => {
+    for (const r of x.runs) if (r.obj !== undefined) todo.push(r.obj);
+    const runs = noPageRuns(x.runs, t.objects);
+    return runs.length === x.runs.length ? x : { ...x, runs };
+  };
+  cut(body);
+  for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+    const o = t.objects[id];
+    if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox')) continue;
+    seen.add(id);
+    let now: DocObject = o;
+    if (o.kind === 'textbox') now = cut(o);
+    else {
+      const rows = o.table.rows.map((row) => row.map(cut));
+      if (rows.some((row, r) => row.some((c, i) => c !== o.table.rows[r][i]))) now = { ...o, table: { ...o.table, rows } };
+    }
+    if (now !== o) (objects ??= { ...t.objects })[id] = now;
+  }
+  return objects ? { ...t, objects } : t;
 }
 
 /** Header or footer, whichever page it is for. */
@@ -92,8 +166,8 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
 }
 
 export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects'>>, num: string, pages: number, pageOf?: (para: number) => string, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
-  if (o.code === 'page') return num;
-  if (o.code === 'numpages') return String(Number.isFinite(pages) ? Math.max(1, pages) : 1);
+  if (o.code === 'page') return pageNumberAs(o, num);
+  if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")
   return fieldText(o, { runs: t.runs, paras: t.paras, objects: t.objects, props: t.props, shown, gone }, para, pageOf ?? (() => num), pages, cache);
 }
@@ -193,7 +267,8 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
   for (const r of body.runs) {
     if (r.obj !== undefined) {
       const o = t.objects[r.obj];
-      if (o?.kind !== 'field' || o.code !== 'page' || field >= 0) return null;
+      // (a page number with a format of its own, PAGE \* roman: a plain header's has the document's)
+      if (o?.kind !== 'field' || o.code !== 'page' || o.instr || field >= 0) return null;
       field = zone;
       continue;
     }
@@ -245,6 +320,49 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
  */
 const STAYS = new Set(['createdate', 'author', 'title', 'subject', 'keywords', 'company', 'hidden']);
 
+/** Which part (0 left, 1 center, 2 right) a body's text starts in. */
+function firstZone(body: HfBody): number {
+  // (one paragraph centered or right-aligned with no tabs: its text is the center or right part)
+  const align = body.paras?.[0]?.align;
+  // (a tab deleted with Track Changes on is not one of its tabs)
+  const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t') && !(r.rev && parseRev(r.rev)?.kind === 'del'));
+  return tabbed ? 0 : align === 'center' ? 1 : align === 'right' ? 2 : 0;
+}
+
+/** Which part of a body its (first) page number is in, or -1 for none, as plainHf reads it. */
+function fieldZone(body: HfBody, objects: Record<number, DocObject>): number {
+  let zone = firstZone(body);
+  for (const r of body.runs) {
+    if (r.rev && parseRev(r.rev)?.kind === 'del') continue;
+    const o = r.obj !== undefined ? objects[r.obj] : undefined;
+    if (o?.kind === 'field' && o.code === 'page') return zone;
+    if (r.obj === undefined) zone = Math.min(2, zone + r.text.split('\t').length - 1);
+  }
+  return -1;
+}
+
+/**
+ * The settings of `hf` whose page number place (one for the whole section, and whether the first
+ * page has its number) puts each header's and footer's number where it shows now, worked out from
+ * all of them together. Null when no one setting does: a page would lose its number, gain one or
+ * have it moved.
+ */
+function numbersPlaced(hf: HeaderFooter, t: Pick<DocText, 'objects'>): HeaderFooter | null {
+  // the headers and footers pages show, and any other that is to be made plain
+  const keys = HF_KEYS.filter((k) => hf.bodies?.[k] || (k.startsWith('first') ? hf.firstPage : k.startsWith('even') ? hf.oddEven : true));
+  const now = new Map(keys.map((k) => { const b = hf.bodies?.[k]; return [k, b ? fieldZone(b, t.objects) : numberZone(hf, k)] as const; }));
+  const fits = (h: HeaderFooter) => keys.every((k) => numberZone(h, k) === now.get(k));
+  const places: NumberPlace[] = [hf.numbers, 'none', ...(['header', 'footer'] as const).flatMap((k) => (['left', 'center', 'right'] as const).map((z) => `${k}-${z}` as NumberPlace))];
+  for (const numbers of places) {
+    // (the first page's own number is turned on or off only where it has a header and footer of its own)
+    for (const onFirst of hf.firstPage ? [hf.onFirst, !hf.onFirst] : [hf.onFirst]) {
+      const h = { ...hf, numbers, onFirst };
+      if (fits(h)) return h;
+    }
+  }
+  return null;
+}
+
 /**
  * Header & Footer ▸ Plain Text: every header and footer of `hf` as plain left, centre and right
  * text, its pictures, tables and formatting taken out but its text kept (also text typed into a
@@ -253,11 +371,13 @@ const STAYS = new Set(['createdate', 'author', 'title', 'subject', 'keywords', '
  * left out. Null when plain text can't keep what one of them shows: a field whose text changes
  * (a date, the number of pages, "above" or "below", a bookmark's text, the file's name), text
  * after the page number in its part, two page numbers, a second line (or text after a third tab:
- * plain text has one line of three parts), or a first or even page's number in another place than
- * the plain settings put it.
+ * plain text has one line of three parts), or page numbers in places that no one setting gives
+ * (numbersPlaced).
  */
 export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' | 'runs' | 'paras' | 'props'>, textW: number): HeaderFooter | null {
-  let out: HeaderFooter = { ...hf };
+  const placed = numbersPlaced(hf, t);
+  if (!placed) return null;
+  let out: HeaderFooter = placed;
   for (const key of HF_KEYS) {
     const body = out.bodies?.[key];
     if (!body) continue;
@@ -265,11 +385,7 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
     const exact = bodyAsZones(body, t, out, key, textW);
     if (exact) { out = exact; continue; }
     const parts = ['', '', ''];
-    // (one paragraph centered or right-aligned with no tabs: its text is the center or right part)
-    const align = body.paras?.[0]?.align;
-    // (a tab deleted with Track Changes on is not one of its tabs)
-    const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t') && !(r.rev && parseRev(r.rev)?.kind === 'del'));
-    let zone = tabbed ? 0 : align === 'center' ? 1 : align === 'right' ? 2 : 0, field = -1;
+    let zone = firstZone(body), field = -1;
     // (past the one line of three parts: a new paragraph, or a tab after the right part)
     let past = false;
     const prefix = out.prefix ?? '';
@@ -309,15 +425,7 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
     const kind = kindOf(key);
     if (key === kind) {
       out = { ...out, [kind]: zones };
-      // the page number where it was (as bodyAsZones moves it): only where the other part doesn't show it
-      if (field !== numberZone(out, key)) {
-        if (field >= 0) {
-          if (out.numbers !== 'none' && !out.numbers.startsWith(kind)) return null;
-          out.numbers = `${kind}-${['left', 'center', 'right'][field]}` as NumberPlace;
-        } else out.numbers = 'none';
-      }
     } else {
-      if (field !== numberZone(out, key)) return null;
       const set = key.startsWith('first') ? 'first' : 'even';
       const z: HfZones = out[set] ?? { header: ['', '', ''], footer: ['', '', ''] };
       out = { ...out, [set]: { ...z, [kind]: zones } };

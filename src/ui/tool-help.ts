@@ -34,7 +34,7 @@ const BY_NAME: Record<string, ToolHelp> = {
     steps: ['Drag a loop around what to select'],
     keys: [['Shift', 'Add to selection'], ['Ctrl+drag', 'Copy']],
   },
-  eraser: { what: 'Click an atom, bond, caption, arrow or shape to remove it.', steps: ['Click to delete'], keys: [] },
+  eraser: { what: 'Click an atom, bond, caption, arrow or shape to remove it. Drag over ink to remove the strokes it passes.', steps: ['Click to delete', 'Drag over ink'], keys: [] },
   connector: { what: 'Drag from one shape\'s blue connection point to another\'s; the connector stays attached as the shapes move.', steps: ['Drag from dot to dot'], keys: [] },
   'connector-elbow': { what: 'Drag from one shape\'s blue dot to another\'s: the connector bends square and follows the shapes when they move.', steps: ['Drag from dot to dot'], keys: [] },
   chain: {
@@ -117,6 +117,10 @@ export function toolHelp(name: string, t: Tool | undefined): ToolHelp {
         keys: [],
         dragKeys: [['Shift', 'Snap to 15°']],
       };
+    case 'attach':
+      return { what: 'Click an atom to put the attachment point on it: the end of a chain becomes the point, a ring atom gets a new bond to one. Click a point of the same kind to remove it.', steps: ['Click an atom', 'Click the point to remove it'], keys: [] };
+    case 'hdot':
+      return { what: `Click a carbon with three single bonds and one hydrogen, such as a ring fusion, to show its hydrogen pointing ${t.mark === 'dot' ? 'toward' : 'away from'} the viewer. Click again to remove the mark.`, steps: ['Click a ring-fusion carbon', 'Click again to remove'], keys: [] };
     case 'mark':
       return { what: `Click where the ${t.text} goes: it is set as a caption.`, steps: ['Click to place'], keys: [] };
     case 'perspective':
@@ -128,6 +132,10 @@ export function toolHelp(name: string, t: Tool | undefined): ToolHelp {
         keys: [],
         dragKeys: [['Shift', 'Snap to 15°']],
       };
+    case 'ink':
+      return t.ink === 'eraser'
+        ? { what: 'Click or drag over ink to remove it, a stroke at a time. Nothing else is erased.', steps: ['Click or drag over ink'], keys: [['Esc', 'Stop']] }
+        : { what: t.ink === 'pen' ? 'Write or draw freehand with a stylus, a mouse, or a finger until a stylus is used. Ink stays ink: it is not read as chemistry.' : 'Mark over anything with see-through ink.', steps: ['Drag to draw'], keys: [['Esc', 'Stop']] };
     case 'pen':
       return {
         what: 'Draw a freeform shape point by point. Click for a corner; drag out from a point to curve through it.',

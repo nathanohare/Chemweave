@@ -12,6 +12,27 @@ import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
 const OWN_ATTR = 'data-chem-illustrator-text';
+/** On text copied from a document: what in it the copy can't hold for another place to paste ("1 structure, 2 equations"). */
+const LEFT_OUT_ATTR = 'data-cw-left-out';
+
+/** What a copy of text from a document leaves out, of each kind. */
+export interface LeftOutCounts { structure: number; equation: number; picture: number }
+
+/** Copied HTML with a mark of what was in the text and couldn't be copied with it (as it is when nothing was). */
+export function markLeftOut(html: string, n: LeftOutCounts): string {
+  const said = (['structure', 'equation', 'picture'] as const).filter((k) => n[k]).map((k) => `${n[k]} ${k}${n[k] > 1 ? 's' : ''}`);
+  return said.length ? `<div ${LEFT_OUT_ATTR}="${said.join(', ')}">${html}</div>` : html;
+}
+
+/** A line saying what the copied text held that is not pasted with it, or '' (read from its HTML: markLeftOut). */
+export function leftOutNote(html: string | null | undefined): string {
+  // (only what markLeftOut writes: a page's own words never show in the message)
+  const m = /data-cw-left-out="(\d{1,6} (?:structure|equation|picture)s?(?:, \d{1,6} (?:structure|equation|picture)s?){0,2})"/.exec(html ?? '');
+  if (!m) return '';
+  const parts = m[1].split(', '), one = parts.length === 1 && parts[0].startsWith('1 ');
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+  return `Not pasted: ${list} in the copied text. In the document, click ${one ? 'it' : 'each'}, copy it on its own, and paste it here.`;
+}
 
 export interface ClipText {
   runs: TextRun[];
@@ -115,13 +136,28 @@ function olType(marker: string | null, n: number | undefined): string {
   return hit ? ` type="${hit[1]}"` : '';
 }
 
+interface ParasHtmlOpts { justify?: Justify; defaultSize?: number | null; font?: string | null; objectHtml?: (r: TextRun) => string | null }
+
+/** Whether pasted HTML holds the text as copied here, which htmlToRich reads in place of the rest (without its tables). */
+export const hasOwnText = (html: string): boolean => html.includes(`${OWN_ATTR}=`);
+
 /** HTML for a styled text, for Word and other programs (and for pasting back here exactly). */
 export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[] } = {}): string {
-  const defaultSize = opts.defaultSize ?? 10;
+  const html = parasHtml(text, opts);
+  // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
+  const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
+  // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
+  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))) }));
+  return `<div ${OWN_ATTR}="${own}">${html}</div>`;
+}
+
+/** A text's paragraphs and lists as HTML, without our own copy round them (a table cell's text too). */
+export function parasHtml(text: ClipText, opts: ParasHtmlOpts = {}): string {
+  const defaultSize = opts.defaultSize === null ? null : opts.defaultSize ?? 10;
   const n = paraCount(rt.plainText(text.runs));
   const paras = fitParas(text.paras, n);
   const infos = listInfo(paras);
-  const look: RunHtmlOpts = { defaultSize, font: opts.font ?? 'Arial' };
+  const look: RunHtmlOpts = { defaultSize, font: opts.font === null ? null : opts.font ?? 'Arial' };
   const lineHtml = (runs: TextRun[]): string => runsHtml(runs, look) || '&nbsp;';
   // an object in the text that goes as a block of its own (a document's table): the paragraph is
   // split round it
@@ -190,11 +226,7 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
     html += `<li${value}>${objectBlocks(runs, style) ?? `<p style="${style}">${paraHtml(runs)}</p>`}`;
   });
   closeTo(0);
-  // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
-  const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
-  // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
-  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, n) }));
-  return `<div ${OWN_ATTR}="${own}">${html}</div>`;
+  return html;
 }
 
 /** Plain text for programs that take nothing else: list items start with their bullet or number. */
@@ -218,10 +250,10 @@ export function richToPlain(text: ClipText): string {
 interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or text styled white-space:pre): spaces and line breaks stay. */ pre?: boolean }
 
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR', 'BLOCKQUOTE', 'PRE', 'TABLE', 'UL', 'OL', 'DL', 'DT', 'DD', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
-const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT']);
+const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
 
 /** CSS colour → #rrggbb (or null for black and anything unreadable). */
-function cssColor(v: string): string | null {
+export function cssColor(v: string): string | null {
   v = v.trim().toLowerCase();
   let m = /^#([0-9a-f]{3})$/.exec(v);
   if (m) v = '#' + [...m[1]].map((c) => c + c).join('');
@@ -242,7 +274,7 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
-function styleDecl(el: Element, prop: string): string | null {
+export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   for (const part of s.split(';')) {
@@ -331,6 +363,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   const wordNums: (number | undefined)[] = [];
   // the Start At each <ol>'s last item had (undefined: none)
   const itemAt = new WeakMap<Element, number | undefined>();
+  // the number the next item of an <ol reversed> has
+  const countdown = new WeakMap<Element, number>();
   // how deep the walk is in the page's tags (past the limit a tag's text is read as plain text)
   let depth = 0;
   // a line break has just been made, and no text has come since: the source's own line break
@@ -436,8 +470,11 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         const start = value === null && ol?.tagName === 'OL' ? listNumber(ol.getAttribute('start')) : null;
         let first = false;
         if (ol?.tagName === 'OL') { let c = ol.firstElementChild; while (c && c.tagName !== 'LI') c = c.nextElementSibling; first = c === el; }
-        const n = value ?? (first ? start : null);
-        const at = n !== null && (value !== null || n !== 1) ? n : undefined;
+        // (a list numbered down, <ol reversed>: from its start, or from how many items it has, to 1; not below 0, which a list here can't show)
+        const down = ol?.tagName === 'OL' && ol.hasAttribute('reversed') ? Math.max(0, value ?? (countdown.has(ol) ? countdown.get(ol)! - 1 : start ?? [...ol.children].filter((x) => x.tagName === 'LI').length)) : null;
+        if (down !== null) countdown.set(ol!, down);
+        const n = down ?? value ?? (first ? start : null);
+        const at = n !== null && (value !== null || down !== null || n !== 1) ? n : undefined;
         if (at !== undefined) p.startAt = at;
         // (a list that comes right after another numbered list is a list of its own, as a browser shows it: it begins again, at its own number)
         // (the last item at this level or above: a nested bullet at the end of the list above doesn't hide it)
@@ -447,7 +484,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         const nested = !ol?.previousElementSibling && ol?.parentElement?.tagName === 'LI';
         if (first && last?.list === 'number' && !nested) p.restart = true;
         // (an item with its own number begins again at the number the item before had: <li value=3> twice is 3, 3; one that only goes on, 3 then 4, needs no restart)
-        else if (at !== undefined && value !== null && ol && itemAt.get(ol) === at) p.restart = true;
+        else if (at !== undefined && (value !== null || down !== null) && ol && itemAt.get(ol) === at) p.restart = true;
         if (ol) itemAt.set(ol, at);
       }
     } else if (msoList) {

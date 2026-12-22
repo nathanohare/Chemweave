@@ -467,10 +467,11 @@ describe('animations of a paragraph with a line break', () => {
     // C is PowerPoint's second paragraph (counted from 0: one)
     expect(xml).toContain('<p:pRg st="1" end="1"/>');
     expect(xml).not.toContain('<p:pRg st="2"');
-    // (read back it is an animation of the text a paragraph at a time: a file's paragraph number is not kept)
+    // (read back it is an animation of C alone, numbered as here again)
     const back = readPptx(zipSync(files)).slides[1].anims ?? [];
     expect(back).toHaveLength(1);
-    expect(back[0].byPara).toBe(true);
+    expect(back[0].target.para).toBe(2);
+    expect(back[0].byPara).toBeUndefined();
   });
 
   it('plays a paragraph at a time once for each paragraph PowerPoint has', async () => {

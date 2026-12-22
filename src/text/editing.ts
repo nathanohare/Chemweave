@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
-import { parseRev, revText, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
+import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
@@ -32,6 +32,9 @@ export const INDENT_STEP = 18;
 
 /** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
 interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean }
+
+/** What TextEditing.mark keeps, for goBack. */
+export interface EditMark extends Snap { upstream: boolean; pending: Partial<rt.RunStyle> | null; held: Snap | null; lastKind: { kind: string; time: number; at: number }; joined: boolean; undo: Snap[]; redo: Snap[] }
 
 export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' | 'lineStart' | 'lineEnd' | 'textStart' | 'textEnd';
 
@@ -55,6 +58,8 @@ export class TextEditing {
   pending: Partial<rt.RunStyle> | null = null;
   /** Text being put together by an input method (Chinese, Japanese, accents): shown, not yet typed. */
   composing: string | null = null;
+  /** Whether a run is only the anchor of something that isn't in the text (ink on a document's pages): the caret goes past it, and Backspace, Delete and typing over part of a paragraph leave it. */
+  isAnchor: ((r: TextRun) => boolean) | null = null;
   /** Called after every change. */
   onChange: (kind: ChangeKind) => void = () => {};
   /** Called after text is typed (chemistry formatting hooks in here). */
@@ -123,7 +128,7 @@ export class TextEditing {
     if (this.composing === null || !this.composing) return this.t;
     const style = { ...this.typingStyle(), underline: true };
     // (shown in place of the selected text, which the confirmed text will replace in one step of Undo)
-    const a = this.start, b = this.end;
+    const [a, b] = rt.typedRange(this.t.runs, this.start, this.end);
     const runs = rt.replaceRange(this.t.runs, a, b, [{ ...style, text: this.composing }]);
     return { ...this.t, runs, paras: editParas(this.t.paras, this.text, a, b, this.composing) };
   }
@@ -262,22 +267,47 @@ export class TextEditing {
 
   /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). */
   replace(start: number, end: number, runs: TextRun[], paras?: ParaStyle[], kind: string | null = 'edit'): void {
+    // (nothing goes inside a citation or a slide's field, which would cut it in two)
+    if (runs.length) [start, end] = rt.typedRange(this.t.runs, start, end);
     // tracked whether a step of its own or part of the one before (a paste puts its objects in first)
     const who = this.track?.();
     if (who) {
       const got = trackedReplace(this.t, start, end, runs, paras, who);
       this.keptLast = got.kept;
+      const stay = new Set(this.anchorsIn(start, end).map((r) => r.obj));
+      if (stay.size) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && r.obj !== undefined && stay.has(r.obj) ? { ...r, rev: undefined } : r)) };
       this.commit(kind, got.t, got.caret);
       return;
     }
     const text = this.text;
-    const inserted = rt.plainText(runs);
+    const inserted = rt.plainText(runs), anchors = this.anchorsIn(start, end);
     const t: RichText = {
       ...this.t,
-      runs: rt.replaceRange(this.t.runs, start, end, runs),
+      runs: rt.replaceRange(this.t.runs, start, end, [...anchors, ...runs]),
       paras: editParas(this.t.paras, text, start, end, inserted, paras),
     };
-    this.commit(kind, t, start + inserted.length);
+    this.commit(kind, t, start + anchors.length + inserted.length);
+  }
+
+  /** The anchors in parts of paragraphs, which stay when the text there is replaced (those of whole paragraphs go with them, as in Word). */
+  private anchorsIn(start: number, end: number, runs = this.t.runs): TextRun[] {
+    if (!this.isAnchor || end <= start) return [];
+    const text = runs === this.t.runs ? this.text : rt.plainText(runs), first = text.indexOf('\n', start), last = text.lastIndexOf('\n', end - 1);
+    const of = (a: number, b: number) => rt.sliceRuns(runs, a, b).filter(this.isAnchor!);
+    if (first < 0 || first >= end) return of(start, end);
+    // (over a paragraph's end: the first keeps its own when text before the place is left in it, the last when text after is)
+    const before = start > 0 && text[start - 1] !== '\n', after = end < text.length && text[end] !== '\n';
+    return [...(before ? of(start, first) : []), ...(after ? of(last + 1, end) : [])];
+  }
+
+  /** A place past the anchors beside it, before (-1) or after (1). */
+  private pastAnchors(at: number, way: -1 | 1): number {
+    if (!this.isAnchor) return at;
+    for (const n = this.text.length; way < 0 ? at > 0 : at < n; at += way) { // bounded: once a character
+      const from = way < 0 ? at - 1 : at, r = rt.sliceRuns(this.t.runs, from, from + 1)[0];
+      if (!r || !this.isAnchor(r)) break;
+    }
+    return at;
   }
 
   /** Type text at the caret, in the typing style. */
@@ -308,7 +338,7 @@ export class TextEditing {
     const p = paraAt(text, this.start);
     const ps = this.t.paras[p] ?? {};
     const range = paraRange(text, p);
-    if (!soft && this.collapsed && ps.list && range.start === range.end) {
+    if (!soft && this.collapsed && ps.list && this.pastAnchors(range.start, 1) >= range.end) {
       this.setParas(p, p, { list: undefined, level: undefined, cont: undefined }, 'list');
       return;
     }
@@ -338,7 +368,7 @@ export class TextEditing {
    */
   backspace(word = false): void {
     if (!this.collapsed) { this.replace(this.start, this.end, [], undefined, 'delete'); return; }
-    const at = this.focus;
+    const at = this.pastAnchors(this.focus, -1);
     const p0 = this.t.paras[0];
     if (at === 0 && !p0?.list && !((p0?.indent ?? 0) > 0) && !p0?.firstLine && !p0?.pageBreak && !p0?.colBreak) return;
     const text = this.text;
@@ -363,7 +393,7 @@ export class TextEditing {
   deleteForward(word = false): void {
     if (!this.collapsed) { this.replace(this.start, this.end, [], undefined, 'delete'); return; }
     const text = this.text;
-    const at = this.focus;
+    const at = this.pastAnchors(this.focus, 1);
     if (at >= text.length) return;
     const to = word ? wordEnd(text, at) : at + (isLow(text[at + 1]) ? 2 : 1);
     this.keptLast = 0;
@@ -433,8 +463,8 @@ export class TextEditing {
     let to: number | Place = at;
     let keepGoal = false;
     switch (how) {
-      case 'left': to = at - (isLow(text[at - 1]) ? 2 : 1); break;
-      case 'right': to = at + (isLow(text[at + 1]) ? 2 : 1); break;
+      case 'left': { const a = this.pastAnchors(at, -1); to = a - (isLow(text[a - 1]) ? 2 : 1); break; }
+      case 'right': { const a = this.pastAnchors(at, 1); to = a + (isLow(text[a + 1]) ? 2 : 1); break; }
       case 'wordLeft': to = wordStart(text, at); break;
       case 'wordRight': to = nextWord(text, at); break;
       case 'textStart': to = 0; break;
@@ -533,7 +563,7 @@ export class TextEditing {
   /** Clear Formatting: the selection back to plain text (or what is typed next, with nothing selected). */
   clearFormatting(): void {
     if (this.collapsed) {
-      this.pending = Object.fromEntries(rt.CLEARED.map((k) => [k, undefined]));
+      this.pending = rt.clearPatch(this.typingStyle());
       this.onChange('selection');
       return;
     }
@@ -557,7 +587,8 @@ export class TextEditing {
     const painted = paintRuns(this.t.runs, a, b, look.run);
     const who = this.track?.();
     const t: RichText = { ...this.t, runs: who && trackingFormatting() && b > a ? trackFormatting(this.t.runs, painted, a, b, who) : painted };
-    if (look.para) t.paras = paintParas(this.t.paras, paraAt(text, a), paraAt(text, b), look.para);
+    // (a text box's look gives its paragraph's only to whole paragraphs, not for a few words in one)
+    if (look.para && (!look.ofObject || picksParagraph(text, this.start, this.end))) t.paras = paintParas(this.t.paras, paraAt(text, a), paraAt(text, b), look.para);
     this.commit('Format Painter', t, this.anchor, this.focus);
     return true;
   }
@@ -603,7 +634,10 @@ export class TextEditing {
       return;
     }
     const before = this.text;
+    // (new words over the old: the ink anchored there stays)
+    const anchors = text === undefined || text === before.slice(start, end) ? [] : this.anchorsIn(start, end);
     const got = setLinkRuns(this.t.runs, start, end, link, text);
+    if (anchors.length ) { got.runs = rt.replaceRange(got.runs, start, start, anchors); got.end += anchors.length; }
     const inserted = rt.plainText(got.runs).slice(start, got.end);
     const t: RichText = { ...this.t, runs: got.runs, paras: text !== undefined ? editParas(this.t.paras, before, start, end, inserted) : this.t.paras };
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
@@ -782,21 +816,54 @@ export class TextEditing {
    */
   fix(edits: FixEdit[], kind = 'format'): void {
     if (!edits.length) return;
-    let runs = this.t.runs;
     let paras = this.t.paras;
+    const styled: { start: number; end: number; patch: Partial<rt.RunStyle> }[] = [];
     for (const e of edits) {
       const patch: Partial<rt.RunStyle> = {};
       if (e.pos) Object.assign(patch, { sub: e.pos === 'sub' || undefined, sup: e.pos === 'sup' || undefined, formula: undefined });
       if (e.italic !== undefined) patch.italic = e.italic || undefined;
       if (e.bold !== undefined) patch.bold = e.bold || undefined;
-      if (Object.keys(patch).length) runs = rt.applyStyle(runs, e.start, e.end, patch);
+      if (Object.keys(patch).length && e.end > e.start) styled.push({ start: e.start, end: e.end, patch });
     }
+    let runs = rt.applyStyles(this.t.runs, styled);
     // (nothing changed, the look was already there: no step of Undo that does nothing)
     if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return;
     let anchor = this.anchor, focus = this.focus;
     const moved = (at: number, e: FixEdit, len: number) => (at >= e.end ? at + len - (e.end - e.start) : at > e.start ? e.start + len : at);
     const who = this.track?.();
-    for (const e of [...edits].filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start)) {
+    if (who && trackingFormatting() && styled.length) {
+      // (tracked like formatting by hand: the places in order and apart, as trackFormattingIn takes them)
+      const places: [number, number][] = [];
+      for (const e of [...styled].sort((a, b) => a.start - b.start)) {
+        const last = places[places.length - 1];
+        if (last && e.start <= last[1]) last[1] = Math.max(last[1], e.end);
+        else places.push([e.start, e.end]);
+      }
+      runs = trackFormattingIn(this.t.runs, runs, places, who);
+    }
+    let words = edits.filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start);
+    // (many words changed with changes tracked, as Change All does: in one pass, not one over the whole text for each)
+    if (who && words.length > 1) {
+      const text = rt.plainText(runs);
+      const asc = [...words].reverse();
+      if (asc.every((e, i) => e.start >= 0 && e.end > e.start && e.end <= text.length && (!i || asc[i - 1].end <= e.start) && !e.text!.includes('\n') && !text.slice(e.start, e.end).includes('\n'))) {
+        const got = trackedReplaceAll(runs, asc.map((e) => ({ start: e.start, end: e.end, text: (was) => [{ ...rt.typingStyle(was, 0, e.end - e.start, this.defaults), text: e.text! }] })), who);
+        const shift = (at: number): number => {
+          // (the last place that starts before it)
+          let lo = 0, hi = asc.length;
+          while (lo < hi) { const m = (lo + hi) >> 1; if (asc[m].start < at) lo = m + 1; else hi = m; }
+          if (!lo) return at;
+          const e = asc[lo - 1];
+          return got.carets[lo - 1] + Math.max(0, at - e.end);
+        };
+        anchor = shift(anchor);
+        focus = shift(focus);
+        runs = got.runs;
+        paras = fitParas(paras, paraCount(text));
+        words = [];
+      }
+    }
+    for (const e of words) {
       const text = rt.plainText(runs);
       const style = rt.typingStyle(runs, e.start, e.end, this.defaults);
       if (who) {
@@ -811,9 +878,10 @@ export class TextEditing {
         continue;
       }
       paras = editParas(paras, text, e.start, e.end, e.text!);
-      runs = rt.replaceRange(runs, e.start, e.end, [{ ...style, text: e.text! }]);
-      anchor = moved(anchor, e, e.text!.length);
-      focus = moved(focus, e, e.text!.length);
+      const stay = this.anchorsIn(e.start, e.end, runs);
+      runs = rt.replaceRange(runs, e.start, e.end, [...stay, { ...style, text: e.text! }]);
+      anchor = moved(anchor, e, stay.length + e.text!.length);
+      focus = moved(focus, e, stay.length + e.text!.length);
     }
     this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
   }
@@ -840,6 +908,42 @@ export class TextEditing {
     this.lastKind = { kind: '', time: 0, at: -1 };
     if (redo) this.redoStack.push({ t: redo, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
     return true;
+  }
+
+  /** The text, the selection and the steps of Undo and Redo as they are now, for goBack. */
+  mark(): EditMark {
+    return { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream, pending: this.pending, held: this.held, lastKind: { ...this.lastKind }, joined: !!this.joined?.done, undo: [...this.undoStack], redo: [...this.redoStack] };
+  }
+
+  /**
+   * Back to how all was at `m`, as if nothing had been done since: for a change of several parts
+   * turned away partway, whose first parts must not stay. The guard isn't asked: nothing new is made.
+   */
+  goBack(m: EditMark): void {
+    this.t = m.t;
+    this.anchor = m.anchor;
+    this.focus = m.focus;
+    this.upstream = m.upstream;
+    this.pending = m.pending;
+    this.held = m.held;
+    this.lastKind = { ...m.lastKind };
+    if (this.joined) this.joined.done = m.joined;
+    this.undoStack = [...m.undo];
+    this.redoStack = [...m.redo];
+    this.goalX = null;
+    this.lay = null;
+    this.onChange('text');
+  }
+
+  /**
+   * Undo here goes back to `t` (the text before the last change) and no further: what was done
+   * before it is taken back another way (a document's box, whose document has a step in between).
+   */
+  undoOnlyTo(t: RichText): void {
+    const last = this.undoStack[this.undoStack.length - 1];
+    const n = rt.plainText(t.runs).length;
+    const at = Math.max(0, Math.min(n, this.focus - (this.text.length - n)));
+    this.undoStack = [last?.t === t ? last : { t, anchor: at, focus: at, upstream: false }];
   }
 
   /** The furthest text Redo would bring back (before any of it is redone), if any. */

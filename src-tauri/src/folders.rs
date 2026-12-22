@@ -35,42 +35,61 @@ struct Walk<'a> {
     max_depth: usize,
     seen: usize,
     out: Vec<serde_json::Value>,
-    /// False once something was left out (too many files or entries, folders below the depth limit, or a folder or entry that could not be read).
-    complete: bool,
+    /// Why something was left out, each cause once (empty: the list is whole): "files" and "entries" (too
+    /// many), "depth" (folders below the depth limit), "unreadable", "device" (a Windows device's name).
+    left_out: Vec<&'static str>,
     skip_devices: bool,
 }
 
 impl<'a> Walk<'a> {
     fn new(extensions: &'a [String], sub: bool) -> Self {
-        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), complete: true, skip_devices: cfg!(windows) }
+        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), left_out: Vec::new(), skip_devices: cfg!(windows) }
+    }
+
+    fn leave_out(&mut self, why: &'static str) {
+        if !self.left_out.contains(&why) {
+            self.left_out.push(why);
+        }
+    }
+
+    #[cfg(test)]
+    fn complete(&self) -> bool {
+        self.left_out.is_empty()
     }
 
     /// List one folder, then (with `sub`) those inside it. False means stop everything (a limit was reached).
     fn run(&mut self, dir: &Path, depth: usize) -> bool {
         let Ok(entries) = std::fs::read_dir(dir) else {
             // a folder that can't be read is left out, so the list is not the whole story
-            self.complete = false;
+            self.leave_out("unreadable");
             return true;
         };
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut files: Vec<(PathBuf, std::fs::Metadata)> = Vec::new();
         for e in entries {
             let Ok(e) = e else {
-                self.complete = false;
+                self.leave_out("unreadable");
                 continue;
             };
             self.seen += 1;
             if self.seen > self.max_seen {
-                self.complete = false;
+                self.leave_out("entries");
                 return false;
             }
             let name = e.file_name().to_string_lossy().into_owned();
-            if skipped(&name) || (self.skip_devices && crate::windows_device_path(&name)) {
+            if skipped(&name) {
+                continue;
+            }
+            // (Windows opens the device, not the file or folder: left out, and the list is not the whole story)
+            if self.skip_devices && crate::windows_device_path(&name) {
+                if wanted(&e.path(), self.extensions) || (self.sub && e.file_type().is_ok_and(|t| t.is_dir())) {
+                    self.leave_out("device");
+                }
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
             let Ok(kind) = e.file_type() else {
-                self.complete = false;
+                self.leave_out("unreadable");
                 continue;
             };
             if kind.is_dir() {
@@ -78,14 +97,14 @@ impl<'a> Walk<'a> {
             } else if kind.is_file() && wanted(&e.path(), self.extensions) {
                 match e.metadata() {
                     Ok(meta) => files.push((e.path(), meta)),
-                    Err(_) => self.complete = false,
+                    Err(_) => self.leave_out("unreadable"),
                 }
             }
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
         for (p, meta) in files {
             if self.out.len() >= self.max_files {
-                self.complete = false;
+                self.leave_out("files");
                 return false;
             }
             let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0);
@@ -94,7 +113,7 @@ impl<'a> Walk<'a> {
         if self.sub && !dirs.is_empty() {
             if depth >= self.max_depth {
                 // folders below the limit are not looked into: the list is not the whole story
-                self.complete = false;
+                self.leave_out("depth");
                 return true;
             }
             dirs.sort();
@@ -110,8 +129,7 @@ impl<'a> Walk<'a> {
 
 /// The files in a folder (and, with `sub`, the folders inside it) whose extension is one of
 /// `extensions`, with their sizes and when they were last changed; `complete` is false when
-/// the listing was cut short (more files than the most one listing gives, more entries than it
-/// looks at, or folders deeper than it goes).
+/// something was left out, and `leftOut` says why (Walk's left_out).
 #[tauri::command(async)]
 pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<serde_json::Value, String> {
     let dir = PathBuf::from(&path);
@@ -120,17 +138,69 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
     }
     let mut walk = Walk::new(&extensions, sub);
     walk.run(&dir, 0);
-    Ok(serde_json::json!({ "files": walk.out, "complete": walk.complete }))
+    Ok(serde_json::json!({ "files": walk.out, "complete": walk.left_out.is_empty(), "leftOut": walk.left_out }))
+}
+
+/// An absolute Windows path written so that Windows takes each name as it is ("\\?\C:\x\aux"):
+/// asked about as "C:\x\aux", Windows may answer for the device. None for a path that can't be
+/// written so (a relative one, or one with "." or ".." in it).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn as_verbatim(path: &str) -> Option<String> {
+    let p = path.replace('/', "\\");
+    if p.starts_with("\\\\?\\") {
+        return Some(p);
+    }
+    let (prefix, rest) = match p.strip_prefix("\\\\") {
+        Some(share) => ("\\\\?\\UNC\\", share),
+        None if p.len() >= 3 && p.as_bytes()[0].is_ascii_alphabetic() && p.as_bytes()[1..3] == *b":\\" => ("\\\\?\\", p.as_str()),
+        None => return None,
+    };
+    let names: Vec<&str> = rest.split('\\').filter(|n| !n.is_empty()).collect();
+    if names.iter().any(|n| matches!(*n, "." | "..")) {
+        return None;
+    }
+    // (a drive by itself keeps its "\")
+    Some(format!("{prefix}{}{}", names.join("\\"), if names.len() == 1 { "\\" } else { "" }))
+}
+
+/// Whether a folder is there, one with a device's name in its path too.
+fn folder_there(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let whole = path.to_string_lossy();
+        if crate::windows_device_part(&whole) {
+            return as_verbatim(&whole).is_some_and(|p| Path::new(&p).is_dir());
+        }
+    }
+    path.is_dir()
+}
+
+/// Whether making the folder `path` would make one with a Windows device's name. Only the folders
+/// not there yet are looked at: one that is there can have such a name (made through a verbatim
+/// path, by WSL or on a share), and what is in it is reached as in any other.
+fn makes_device_folder(path: &Path) -> bool {
+    let whole = path.to_string_lossy().replace('/', "\\");
+    if whole.starts_with("\\\\.\\") || whole.starts_with("\\\\?\\") {
+        // (the device namespace, or a verbatim path, each name of which is used as it is written)
+        return crate::windows_device_path(&whole);
+    }
+    let there = path.ancestors().find(|a| folder_there(a));
+    let new = there.and_then(|a| path.strip_prefix(a).ok()).unwrap_or(path);
+    crate::windows_device_part(&new.to_string_lossy())
 }
 
 /// Make a folder (and those it sits in) if it isn't there.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn make_folder(path: String) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
-    if cfg!(windows) && crate::windows_device_part(&path) {
+    if cfg!(windows) && makes_device_folder(Path::new(&path)) {
         return Err(format!("Could not make the folder {path}: a name in it is one Windows keeps for a device (such as CON, NUL or AUX)."));
     }
     not_through_project_link(Path::new(&path))?;
+    // (one that is there is not asked for again: by a device's name, Windows would answer for the device)
+    if folder_there(Path::new(&path)) {
+        return Ok(());
+    }
     std::fs::create_dir_all(&path).map_err(|e| format!("Could not make the folder {path}: {e}"))
 }
 
@@ -192,6 +262,145 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     Ok(())
+}
+
+/// Whether the folder `dir` is an SI project's: it has a project.json, and that isn't another
+/// program's file of the same name (which would switch links off in every folder below it, the home
+/// folder say). Another program's is an object with none of the keys an SI project's has, in a folder
+/// with nothing else of a project's, read past a byte order mark and comments, which other programs
+/// write and an SI project's never has. One that still can't be read counts as an SI project's (the
+/// safer way: a damaged project's links are then replaced, never followed out of it).
+fn is_si_project(dir: &Path) -> bool {
+    let file = dir.join("project.json");
+    if !file.is_file() {
+        return false;
+    }
+    if dir.join("sections").is_dir() || dir.join("references.json").is_file() {
+        return true;
+    }
+    // (an SI project's is small: its settings and the list of its sections)
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 20_000_000) {
+        return true;
+    }
+    let Ok(bytes) = std::fs::read(&file) else { return true };
+    match serde_json::from_slice::<serde_json::Value>(&without_comments(&bytes)) {
+        Ok(serde_json::Value::Object(o)) => o.is_empty() || ["section_tree", "format_version", "saved_by_version"].iter().any(|k| o.contains_key(*k)),
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+/// JSON text without a byte order mark at its start and without // and /* */ comments (each a space
+/// instead). A comment never closed is left in, so the text stays unreadable.
+fn without_comments(text: &[u8]) -> Vec<u8> {
+    let b = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let mut out = Vec::with_capacity(b.len());
+    let (mut i, mut quoted) = (0, false);
+    while i < b.len() {
+        let rest = &b[i..];
+        if quoted && b[i] == b'\\' {
+            let n = rest.len().min(2);
+            out.extend_from_slice(&rest[..n]);
+            i += n;
+            continue;
+        }
+        if b[i] == b'"' {
+            quoted = !quoted;
+        }
+        let comment = if quoted {
+            None
+        } else if rest.starts_with(b"//") {
+            Some(rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len()))
+        } else if rest.starts_with(b"/*") {
+            rest[2..].windows(2).position(|w| w == b"*/").map(|n| n + 4)
+        } else {
+            None
+        };
+        match comment {
+            Some(n) => {
+                out.push(b' ');
+                i += n;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Where the link at `path` leads, read link by link: for one whose file isn't there, and for a
+/// drive on which the whole path can't be asked for (some memory and network drives).
+fn read_links(path: &Path) -> std::io::Result<PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..40 {
+        if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Ok(at);
+        }
+        let to = std::fs::read_link(&at)?;
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Err(std::io::Error::other("it leads round in circles"))
+}
+
+/// Where a save of `path` writes. A save puts a new file in the old one's place, so for a symbolic
+/// link it goes to the file the link leads to: put in the link's place, the link would become a file
+/// of its own and the one it led to would keep the old drawing. Others:
+/// - one inside an SI project's folder is replaced by the file, never followed: what a link there
+///   leads to is not the project's own (`through_link`), and may lie outside it;
+/// - one to a file that isn't there is an error: the folder of a share that is away is often still
+///   there, empty, and a file made in it would be on this computer, not on the share. The link stays
+///   as it is, and so does the unsaved work;
+/// - one to a file with another extension is an error: a drawing in an unpacked archive may be a link
+///   to a file that has nothing to do with it, such as a start-up script;
+/// - one to anything but an ordinary file, or to a file the app keeps from the page (the AI keys),
+///   is an error.
+pub(crate) fn save_target(path: &Path) -> Result<PathBuf, String> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Ok(path.to_path_buf());
+    }
+    // (looked for from where the link really is too: its folder may itself be reached through a link)
+    let in_project = |p: &Path| p.ancestors().skip(1).any(is_si_project);
+    let folder = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // (a drive that can't say where a folder really is: the folder as it was given)
+    let really = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    if in_project(path) || in_project(&really.join("link")) {
+        return Ok(path.to_path_buf());
+    }
+    let refused = |why: String| Err(format!("Could not save {}: {why}", path.display()));
+    let to = match std::fs::canonicalize(path) {
+        Ok(to) => to,
+        Err(_) => match read_links(path) {
+            Ok(to) => to,
+            Err(e) => return refused(format!("it is a link that can't be followed ({e}).")),
+        },
+    };
+    let text = to.to_string_lossy();
+    if cfg!(windows) && crate::windows_device_path(&text) {
+        return refused(format!("it is a link to {}, which is not an ordinary file.", to.display()));
+    }
+    let mut there = true;
+    match std::fs::metadata(&to) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return refused(format!("it is a link to {}, which is not an ordinary file.", to.display())),
+        Err(_) => there = false,
+    }
+    if crate::ai::is_key_file_name(&text) {
+        return Err("That file holds the AI keys and is kept by the app itself.".into());
+    }
+    let same_kind = match (path.extension(), to.extension()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    if !same_kind {
+        return refused(format!("it is a link to {}, a different kind of file. Use Save As to save somewhere else.", to.display()));
+    }
+    if !there {
+        return refused(format!("it is a link to {}, which isn't there or can't be reached now. If it is on a drive or share, connect it and save again, or use Save As to save somewhere else.", to.display()));
+    }
+    not_through_project_link(&to)?;
+    Ok(to)
 }
 
 /// Another program (OneDrive, an antivirus, an indexer) may hold a file for a moment; on Windows
@@ -500,6 +709,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_folder_is_made_below_one_named_like_a_device_but_never_one_named_so() {
+        let root = std::env::temp_dir().join(format!("ci-make-device-{}", std::process::id()));
+        // (made as it could be there on Windows: another system makes "aux" as any folder)
+        #[cfg(not(windows))]
+        {
+            std::fs::create_dir_all(root.join("aux").join("Example")).unwrap();
+            assert!(!makes_device_folder(&root.join("aux").join("Example").join("sections").join("s-1")));
+            assert!(makes_device_folder(&root.join("aux").join("Example").join("nul").join("s-1")));
+            // (the one there already is not made)
+            assert!(!makes_device_folder(&root.join("aux")));
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(makes_device_folder(&root.join("CON")) && makes_device_folder(&root.join("CON").join("a")));
+        assert!(!makes_device_folder(&root.join("console").join("a")) && !makes_device_folder(&root));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_windows_path_is_written_so_each_name_is_taken_as_it_is() {
+        let at = |p: &str| as_verbatim(p);
+        assert_eq!(at(r"C:\Temp\aux").as_deref(), Some(r"\\?\C:\Temp\aux"));
+        assert_eq!(at("C:/Temp//aux/").as_deref(), Some(r"\\?\C:\Temp\aux"));
+        assert_eq!(at(r"C:\").as_deref(), Some(r"\\?\C:\"));
+        assert_eq!(at(r"\\server\share\aux").as_deref(), Some(r"\\?\UNC\server\share\aux"));
+        assert_eq!(at(r"\\?\C:\aux").as_deref(), Some(r"\\?\C:\aux"));
+        for p in ["aux", r"C:aux", r"C:\a\..\aux", r"\aux", ""] {
+            assert_eq!(at(p), None, "{p}");
+        }
+        assert!(makes_device_folder(Path::new(r"\\.\COM1")) && makes_device_folder(Path::new(r"\\?\GLOBALROOT\Device\x")));
+        assert!(!makes_device_folder(Path::new(r"\\?\C:\aux\nul")));
+    }
+
+    #[test]
     fn rename_retrying_unless_stops_before_renaming() {
         let root = std::env::temp_dir().join(format!("ci-rename-stop-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -551,19 +793,19 @@ mod tests {
         w.max_depth = 3;
         w.run(&root, 0);
         assert_eq!(w.out.len(), 2);
-        assert!(w.complete);
+        assert!(w.complete());
         // one level too shallow: the folder below the limit is skipped, and the list says so
         let mut w = Walk::new(&exts, true);
         w.max_depth = 2;
         w.run(&root, 0);
         assert_eq!(w.out.len(), 1);
-        assert!(!w.complete);
+        assert!(!w.complete());
         // a folder with no folders below the limit is still whole
         let mut w = Walk::new(&exts, true);
         w.max_depth = 0;
         w.run(&deep, 0);
         assert_eq!(w.out.len(), 1);
-        assert!(w.complete);
+        assert!(w.complete());
         // too many entries looked at (none of them wanted): stops, and says so
         let busy = root.join("busy");
         std::fs::create_dir_all(&busy).unwrap();
@@ -573,13 +815,13 @@ mod tests {
         let mut w = Walk::new(&exts, true);
         w.max_seen = 10;
         w.run(&busy, 0);
-        assert!(!w.complete);
+        assert!(!w.complete());
         // too many wanted files: stops, and says so
         let mut w = Walk::new(&exts, true);
         w.max_files = 1;
         w.run(&root, 0);
         assert_eq!(w.out.len(), 1);
-        assert!(!w.complete);
+        assert!(!w.complete());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -592,14 +834,14 @@ mod tests {
         let exts = vec!["cdxml".to_string()];
         let mut w = Walk::new(&exts, true);
         w.run(&root, 0);
-        assert!(w.complete);
+        assert!(w.complete());
         // (a folder that is missing, or is really a file, can't be listed either way)
         let mut w = Walk::new(&exts, true);
         assert!(w.run(&root.join("gone"), 1));
-        assert!(!w.complete);
+        assert!(!w.complete());
         let mut w = Walk::new(&exts, true);
         assert!(w.run(&root.join("top.cdxml"), 1));
-        assert!(!w.complete);
+        assert!(!w.complete());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -637,6 +879,82 @@ mod tests {
         assert!(move_in_project(s(from.clone()), s(root.join("trash").join("AI-Keys.json")), Some(s(root.clone()))).is_err());
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_follows_a_link_to_its_file_but_not_out_of_a_project() {
+        use std::os::unix::fs::symlink;
+        // (canonical, as the answers are: the temporary folder is a link on a Mac)
+        let base = std::env::temp_dir().join(format!("ci-save-target-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real")).unwrap();
+        let base = std::fs::canonicalize(&base).unwrap();
+        let file = base.join("real").join("a.cdxml");
+        std::fs::write(&file, "old").unwrap();
+        // a plain file, and one not there yet: themselves
+        assert_eq!(save_target(&file).unwrap(), file);
+        assert_eq!(save_target(&base.join("new.cdxml")).unwrap(), base.join("new.cdxml"));
+        // a link, a relative one, and a link to a link: the file at the end
+        symlink(&file, base.join("abs.cdxml")).unwrap();
+        symlink("real/a.cdxml", base.join("rel.cdxml")).unwrap();
+        symlink("rel.cdxml", base.join("twice.cdxml")).unwrap();
+        for l in ["abs.cdxml", "rel.cdxml", "twice.cdxml"] {
+            assert_eq!(save_target(&base.join(l)).unwrap(), file, "{l}");
+        }
+        // one to a file that isn't there is refused, whether its folder is (a share's empty mount point) or not
+        symlink("real/gone.cdxml", base.join("dangling.cdxml")).unwrap();
+        let gone = save_target(&base.join("dangling.cdxml")).unwrap_err();
+        assert!(gone.contains("isn't there") && gone.contains("gone.cdxml"), "{gone}");
+        symlink(base.join("away").join("b.cdxml"), base.join("share.cdxml")).unwrap();
+        let away = save_target(&base.join("share.cdxml")).unwrap_err();
+        assert!(away.contains(&*base.join("away").join("b.cdxml").to_string_lossy()), "{away}");
+        // one to another kind of file (an archive's drawing that is a link to a start-up script), there or not
+        std::fs::write(base.join("real").join(".profile"), "PATH=/bin").unwrap();
+        std::fs::write(base.join("real").join("start.sh"), "true").unwrap();
+        for (n, t) in [("a1.cdxml", "real/.profile"), ("a2.cdxml", "real/start.sh"), ("a3.cdxml", "real/none.sh"), ("noext", "real/.profile")] {
+            symlink(t, base.join(n)).unwrap();
+            assert!(save_target(&base.join(n)).unwrap_err().contains("a different kind of file"), "{n}");
+        }
+        // (capitals make no other kind)
+        symlink("real/a.cdxml", base.join("CAPS.CDXML")).unwrap();
+        assert_eq!(save_target(&base.join("CAPS.CDXML")).unwrap(), file);
+        // one that goes round in circles, or to a folder, a device or the AI keys, is refused
+        symlink("loop.cdxml", base.join("loop.cdxml")).unwrap();
+        assert!(save_target(&base.join("loop.cdxml")).is_err());
+        symlink("real", base.join("folder.cdxml")).unwrap();
+        assert!(save_target(&base.join("folder.cdxml")).is_err());
+        symlink("/dev/null", base.join("null.cdxml")).unwrap();
+        assert!(save_target(&base.join("null.cdxml")).is_err());
+        std::fs::write(base.join("real").join("ai-keys.json"), "{}").unwrap();
+        symlink("real/ai-keys.json", base.join("keys.cdxml")).unwrap();
+        assert!(save_target(&base.join("keys.cdxml")).is_err());
+        // inside an SI project no link is followed, by its own path or by a linked folder's
+        let editor = base.join("project").join("editor");
+        std::fs::create_dir_all(&editor).unwrap();
+        std::fs::write(base.join("project").join("project.json"), "{}").unwrap();
+        symlink(&file, editor.join("leaf.cdxml")).unwrap();
+        assert_eq!(save_target(&editor.join("leaf.cdxml")).unwrap(), editor.join("leaf.cdxml"));
+        symlink(&editor, base.join("way-in")).unwrap();
+        assert_eq!(save_target(&base.join("way-in").join("leaf.cdxml")).unwrap(), base.join("way-in").join("leaf.cdxml"));
+        // another program's project.json in a folder above is no SI project
+        std::fs::write(base.join("project.json"), r#"{"name":"example","version":"1.0"}"#).unwrap();
+        assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), file);
+        // (nor with a byte order mark or comments)
+        for text in ["\u{feff}{\"name\":\"example\"}", "// section_tree\n{ \"site\": \"https://example.org/*\", /* \"format_version\" */ \"name\": \"a \\\" // b\" } //"] {
+            std::fs::write(base.join("project.json"), text).unwrap();
+            assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), file, "{text}");
+        }
+        // an SI project's own is, with those too, and so is a damaged one
+        for text in [r#"{"format_version":1,"section_tree":[]}"#, "\u{feff}{\"section_tree\":[]}", "{ // x\n\"section_tree\":[]}", "{\"title\":", "{\"name\":\"example\"} /* no end", "/", ""] {
+            std::fs::write(base.join("project.json"), text).unwrap();
+            assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), base.join("rel.cdxml"), "{text}");
+        }
+        // and one with a project's folders beside it, whatever it says
+        std::fs::write(base.join("project.json"), r#"{"name":"example"}"#).unwrap();
+        std::fs::create_dir(base.join("sections")).unwrap();
+        assert_eq!(save_target(&base.join("rel.cdxml")).unwrap(), base.join("rel.cdxml"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]
@@ -797,6 +1115,14 @@ mod tests {
         w.run(&root, 0);
         let walked: Vec<String> = w.out.iter().map(|f| Path::new(f["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(walked, vec!["a.txt"]);
+        // (what was left out is said; a device name of a kind not looked for, or a folder when the
+        // folders inside aren't looked in, is no gap)
+        assert_eq!(w.left_out, ["device"]);
+        std::fs::remove_file(root.join("aux.txt")).unwrap();
+        let mut w = Walk::new(&exts, false);
+        w.skip_devices = true;
+        w.run(&root, 0);
+        assert!(w.complete());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

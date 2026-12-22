@@ -6,13 +6,15 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
+import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
+import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
-import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
+import { Vec, Rect, norm, sub, len, lerp, distToSegment, inPolygon } from '../geom';
 import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJoinAt, labelSpec, layoutLabel, labelLook, NICKNAMES, readAsWritten, type MiniGraph } from './labels';
 import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
@@ -56,23 +58,28 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * a tetrahedral atom (four single bonds, or three and one hydrogen; not a nitrogen, which inverts)
  * whose groups all differ, or whose two ring branches are alike (C1 and C4 of a
  * 1,4-disubstituted cyclohexane, a decalin's ring fusion) when another such atom shares its ring
- * system, so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
+ * or rings fused to it (not across one spiro atom), so the two make cis and trans (IUPAC 2013 recommendations, P-93.5.1). Groups are told
  * apart by refining each atom's element, label, charge, isotope, unpaired electrons, bonds and
  * hydrogens (drawn or not) by its neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a
  * methyl, the two branches of an adamantane bridgehead or quinuclidine's three arms count as alike. An atom labelled as one atom
  * with its hydrogens (CH, N+) is read as that atom, as the molfile writer exports it; abbreviations
- * are never centres.
+ * are never centres. With `axial`, also the atoms at the ends of a chain of spiro rings whose
+ * chirality is axial (3,9-dimethylspiro[5.5]undecane's C3 and C9), which hold no center each.
  */
-export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<number> {
+export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial = false): Set<number> {
   const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map(() => []);
+  // (a 1½ bond that can only be single, in no aromatic ring, is one here, as in a saved file: stereoSense;
+  // not those of a Cp ring on a metal, whose carbons are flat)
+  const single = drawnAsSingle(doc, ids.flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
+  const valence = (id: number) => doc.valenceSum(id) - 0.5 * (doc.adj.get(id) ?? []).filter((bid) => single.has(bid) && !outsideValence(doc.bonds.get(bid)!)).length;
   ids.forEach((id, i) => {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
       if (outsideValence(b)) continue;
       const j = index.get(b.a1 === id ? b.a2 : b.a1);
-      if (j !== undefined) nb[i].push([j, b.order]);
+      if (j !== undefined) nb[i].push([j, single.has(bid) ? 1 : b.order]);
     }
   });
   // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH,
@@ -83,7 +90,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     const a = doc.atoms.get(id)!;
     // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H; a
     // damaged file's fractional or huge charge rounded and bounded, not a RangeError on save, #321 on #1148)
-    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, valence(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
     const g = atomLabelGraph(a, nb[i].length);
     const head = g?.atoms[0];
     const hydrogens = g ? g.atoms.slice(1) : [];
@@ -93,14 +100,15 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
     // (the atom's own charge beside a label that writes it too, NH3+, is that same charge)
     const charge = (head!.charge ?? 0) + (labelCharge(a.label) ? 0 : a.charge ?? 0);
-    const marks = labelMarksGoTo(a.z, head!.z);
-    const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
+    const text = a.group ? null : a.label;
+    const isoGoes = labelMarksGoTo(a.z, head!.z, text, a.isotope), radGoes = labelMarksGoTo(a.z, head!.z, text, 'radical');
+    const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, valence(id) + hydrogens.length, charge));
     // (a typed count no atom can hold, CH4294967296: read as the label it is, not as that many hydrogens)
     if (!Number.isSafeInteger(own) || own > 8) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
     // (fewer hydrogens typed than the valence rule gives, CH2 at a chain's end, are unpaired electrons, as
     // the molfile writer says with the atom's valence, so it is like the radical drawn out)
-    const missing = head!.hCount === undefined ? 0 : Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge) - own);
-    return { z: head!.z, charge, iso: head!.iso || (marks && a.isotope) || 0, rad: (marks ? radicalElectrons(a) : 0) + missing, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
+    const missing = head!.hCount === undefined ? 0 : Math.max(0, implicitHydrogens(head!.z, valence(id) + hydrogens.length, charge) - own);
+    return { z: head!.z, charge, iso: head!.iso || (isoGoes && a.isotope) || 0, rad: (radGoes ? radicalElectrons(a) : 0) + missing, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
   // (the hydrogens of each atom as one count, -1 for an abbreviation)
   const hs = read.map((r) => r.hIso?.length ?? -1);
@@ -123,21 +131,21 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     // (the label's own charge, mass number and unpaired electrons on the atoms the molfile writer
     // and Expand Label give them to; the hydrogens counted with that charge)
     const own = g.atoms.map((m) => ({ ...m }));
-    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0);
+    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0, labelChargeOnRing(doc, a) ? 0 : undefined);
     // (a charged first atom's hydrogens, NHMe with a +, are the valence rule's, as Expand Label
     // draws them, not the text's; an abbreviation's SMILES fixes its own)
     const fixed = !!(a.group || NICKNAMES[a.label!]);
     if (site === 0 && !fixed) own[0].hCount = undefined;
-    const marks = labelMarksGoTo(a.z, own[0].z);
+    const text = a.group ? null : a.label;
+    const isoGoes = labelMarksGoTo(a.z, own[0].z, text, a.isotope), radGoes = labelMarksGoTo(a.z, own[0].z, text, 'radical');
     const base = nodes.length;
     const at = (k: number) => (k === 0 ? i : base + k - 1);
     own.forEach((m, k) => {
-      const mine = k === 0 && marks;
-      const rad = mine ? radicalElectrons(a) : 0;
+      const rad = k === 0 && radGoes ? radicalElectrons(a) : 0;
       const rule = Math.max(0, Math.round(implicitHydrogens(m.z, Math.ceil(used[k] - 1e-6), m.charge ?? 0, rad)) || 0);
       const h = m.hCount ?? rule;
       // (hydrogens an abbreviation's SMILES leaves out, [CH2] with one bond, are unpaired electrons)
-      const node = { z: m.z, label: '', charge: m.charge ?? 0, iso: m.iso || (mine && a.isotope) || 0, rad: rad + (fixed ? Math.max(0, rule - h) : 0), hIso: Array<number>(Math.min(8, h)).fill(0) };
+      const node = { z: m.z, label: '', charge: m.charge ?? 0, iso: m.iso || (k === 0 && isoGoes && a.isotope) || 0, rad: rad + (fixed ? Math.max(0, rule - h) : 0), hIso: Array<number>(Math.min(8, h)).fill(0) };
       if (k === 0) nodes[i] = node; else { nodes.push(node); nb.push([]); }
     });
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
@@ -148,9 +156,14 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   const loneH = nodes.map((n, i) => n.z === 1 && !n.label && !n.charge && !n.rad && n.hIso?.length === 0
     && nb[i].length === 1 && nb[i][0][1] === 1 && !!nodes[nb[i][0][0]].hIso && nodes[nb[i][0][0]].z !== 1);
   const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  // ring bonds: all but the bridges (Tarjan), and each atom's ring system
+  // Tarjan's bridges and vertex-biconnected blocks. Two rings meeting only at a
+  // spiro atom cannot supply each other's second cis/trans centre. The chirality
+  // of a 3,9-disubstituted spiro[5.5]undecane is axial (IUPAC Gold Book,
+  // "axial chirality" and "chirality axis").
   const order = new Array<number>(nb.length).fill(-1), low = new Array<number>(nb.length).fill(0);
   const bridge = new Set<string>();
+  const blocks: number[][][] = nb.map(() => []);
+  const path: number[] = [];
   let t = 0;
   for (let root = 0; root < nb.length; root++) {
     if (order[root] >= 0) continue;
@@ -163,6 +176,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
         if (w === top.from) continue;
         if (order[w] >= 0) { low[top.v] = Math.min(low[top.v], order[w]); continue; }
         order[w] = low[w] = t++;
+        path.push(w);
         stack.push({ v: w, from: top.v, k: 0 });
         continue;
       }
@@ -171,6 +185,15 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       if (!up) continue;
       low[up.v] = Math.min(low[up.v], low[top.v]);
       if (low[top.v] > order[up.v]) { bridge.add(`${up.v},${top.v}`); bridge.add(`${top.v},${up.v}`); }
+      if (low[top.v] >= order[up.v]) {
+        const block = [up.v];
+        while (path.length) {
+          const k = path.pop()!;
+          block.push(k);
+          if (k === top.v) break;
+        }
+        if (block.length > 2) for (const k of block) blocks[k].push(block);
+      }
     }
   }
   const inRing = (i: number, j: number) => !bridge.has(`${i},${j}`);
@@ -189,13 +212,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (new Set(next).size === new Set(cls).size) break;
     cls = next;
   }
-  const system = nb.map((_, i) => i);
-  const find = (i: number): number => { while (system[i] !== i) { system[i] = system[system[i]]; i = system[i]; } return i; };
-  nb.forEach((list, i) => { for (const [j] of list) if (inRing(i, j)) system[find(i)] = find(j); });
   // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single
   // bonds or three and a hydrogen; a quaternary N⁺; phosphorus or arsenic with three single bonds
   // (its lone pair the fourth group), four (P⁺), or four with one =O or =S; sulfur or selenium with
-  // three, one of them =O (a sulfoxide), or all single as S⁺ (a sulfonium).
+  // three, one of them =O or =N (a sulfoxide, a sulfilimine), or all single as S⁺ (a sulfonium), or with
+  // four, two of them =O or =N (a sulfoximine; a sulfone's two =O are alike, so it is none).
   const tetrahedral = (i: number): boolean => {
     const a = read[i];
     const n = nb[i].length, ch = a.charge;
@@ -207,7 +228,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
       case 6: case 14: case 32: return ch === 0 && new Set(a.hIso!).size === hs[i] && n + hs[i] === 4 && !doubles.length;
       case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
       case 15: case 33: return hs[i] === 0 && ((ch === 0 && n === 3 && !doubles.length) || (ch === 1 && n === 4 && !doubles.length) || (ch === 0 && n === 4 && doubleTo([8, 16, 34])));
-      case 16: case 34: return hs[i] === 0 && n === 3 && ((ch === 0 && doubleTo([8])) || (ch === 1 && !doubles.length));
+      case 16: case 34: return hs[i] === 0 && ((n === 3 && ((ch === 0 && doubleTo([7, 8])) || (ch === 1 && !doubles.length)))
+        || (n === 4 && ch === 0 && doubles.length === 2 && doubles.every(([j, o]) => o === 2 && (read[j].z === 7 || read[j].z === 8))));
       default: return false;
     }
   };
@@ -226,9 +248,32 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (pairs.length === 1 && pairs[0].length === 2 && groups.size === nb[i].length + hKeys.length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
   });
   const out = new Set<number>([...full].map((i) => ids[i]));
+  // Another such atom in the same rings, or past spiro atoms with two like branches each way, each
+  // of which turns the next ring a quarter round: past two (or any even number) the end rings lie in
+  // one plane again and the ends are cis or trans; past one or three the chirality is axial. (The
+  // same as for the end groups of a cumulene: an even number of double bonds, as in an allene, gives
+  // axial chirality and an odd number cis and trans. IUPAC Gold Book, "axial chirality" and "cumulenes".)
+  const likePair = (s: number, block: number[]): boolean => {
+    const l = nb[s].map(([j]) => j).filter((j) => block.includes(j));
+    return l.length === 2 && cls[l[0]] === cls[l[1]];
+  };
+  const partner = (i: number): boolean => {
+    const other = (k: number) => k !== i && (full.has(k) || ring.has(k));
+    if (blocks[i].some((block) => block.some(other))) return true;
+    const seen = new Set(blocks[i]);
+    const todo = blocks[i].map((block) => ({ block, turns: 0 }));
+    for (const { block, turns } of todo) for (const s of block) {
+      if (s === i || blocks[s].length !== 2 || !likePair(s, block)) continue;
+      const next = blocks[s].find((b) => b !== block)!;
+      if (seen.has(next) || !likePair(s, next)) continue;
+      seen.add(next);
+      if ((axial || turns % 2 === 1) && next.some((k) => k !== s && other(k))) return true;
+      todo.push({ block: next, turns: turns + 1 });
+    }
+    return false;
+  };
   for (const i of ring) {
-    const others = [...full, ...ring].filter((k) => k !== i && find(k) === find(i));
-    if (!others.length) continue;
+    if (!partner(i)) continue;
     // A bridgehead of a bridged ring system (norbornane, 2-oxabicyclo[2.2.2]octane: three ring
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
@@ -330,7 +375,8 @@ export function turnedDisplay(d: BondDisplay): BondDisplay {
  * (hashed and hollow too), and a plain bold, hashed or dashed single bond read for a stereocentre
  * (stereoAnchor) that is not a ring bond. A ring's plain bold or hashed edge is turned over when
  * the chemistry engine reads it as the wedge of a stereocentre (one it can read a configuration
- * for, possibleStereocentres): kept as it was, the mirror image would invert that centre. On a
+ * for, possibleStereocentres, or one end of an axial spiro system), or as the one that shows a chiral axis (a biaryl's ring drawn with a
+ * bold edge, axis-keep.ts): kept as it was, the mirror image would invert that centre or axis. On a
  * ring atom with no configuration to keep (the front edge of a ring in perspective, a
  * methylcyclohexane's C1) it stays as drawn. Any other bond stays as drawn.
  */
@@ -342,10 +388,21 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     let got = centres.get(id);
     if (!got) {
       const f = doc.fragmentOf(id);
-      got = possibleStereocentres(doc, f);
+      got = possibleStereocentres(doc, f, true);
       for (const x of f) centres.set(x, got);
     }
     return got.has(id);
+  };
+  // the bonds that show the chiral axes of each structure asked about
+  const axes = new Map<number, Set<number>>();
+  const showsAxis = (b: Bond) => {
+    let got = axes.get(b.a1);
+    if (!got) {
+      const f = doc.fragmentOf(b.a1);
+      got = new Set(drawnAxes(doc, f).flatMap((x) => x.shownBy));
+      for (const x of f) axes.set(x, got);
+    }
+    return got.has(b.id);
   };
   return (b) => {
     const at = stereoAnchor(doc, b);
@@ -355,7 +412,7 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     // transition state's chair, is: see contactBond)
     rings ??= ringBondIds(doc, contactBond);
     if (!rings.has(b.id)) return turnedDisplay(b.display);
-    return stereoSense(b) !== 'either' && isCentre(at) ? turnedDisplay(b.display) : b.display;
+    return stereoSense(b) !== 'either' && (isCentre(at) || showsAxis(b)) ? turnedDisplay(b.display) : b.display;
   };
 }
 
@@ -389,6 +446,8 @@ export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
 export interface StereoTags {
   /** False when the chemistry engine could not read the structure. */
   ok: boolean;
+  /** The worker timed out for the first time on this structure and is restarting. */
+  retryable?: boolean;
   /** R, S, r or s at an atom (Ra or Sa at the middle atom of an allene). */
   atoms: [number, string][];
   /** E or Z on the double bond between two atoms; Ra or Sa on a chiral axis. */
@@ -766,8 +825,8 @@ function readTags(RDKit: any, molblock: string, skip: readonly number[]): Stereo
       const t = clean(l);
       if (/^[EZ]$/.test(t) && !skipped.has(i) && !skipped.has(j)) bonds.push([i, j, t]);
     }
-    // axial chirality, which the engine doesn't label (biaryls, allenes, alkylidenecycloalkanes)
-    const axial = axialTags(molblock, skip);
+    // axial chirality, which the engine doesn't label (biaryls, N-aryl lactams and indoles, allenes, alkylidenecycloalkanes)
+    const axial = axialTags(molblock, skip, 'rings');
     for (const [i, l] of axial.atoms) {
       const k = atoms.findIndex(([j]) => j === i);
       if (k >= 0) atoms.splice(k, 1);
@@ -787,9 +846,11 @@ export const axialStyle = { helicity: false };
 
 /** A worked-out descriptor as shown: Ra and Sa become M and P when helicity is chosen (Ra = M, Sa = P). */
 export function shownDescriptor(d: string): string {
-  if (!axialStyle.helicity) return d;
-  return d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d;
+  return axialStyle.helicity ? asHelicity(d) : d;
 }
+
+/** Ra and Sa as helicity, M and P; any other descriptor as it is. */
+const asHelicity = (d: string): string => (d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d);
 
 /**
  * Text of an atom's stereo label as drawn, or null for none. A label typed by hand stays as typed;
@@ -805,8 +866,9 @@ export function stereoDisagrees(kind: 'a' | 'b', x: Atom | Bond, info: StereoInf
   if (!l?.fromFile || l.manual || !info?.asFirst?.(kind, x.id)) return null;
   const d = kind === 'a' ? info.atom(x.id) : info.bond(x.id);
   if (!d) return null;
-  const rules = `(${shownDescriptor(d)})`;
-  return rules === l.text.trim() ? null : { file: l.text.trim(), rules };
+  // (either way of writing a chiral axis agrees, whichever Settings shows: (Ra) and (M) are one)
+  const file = l.text.trim();
+  return file === `(${d})` || file === `(${asHelicity(d)})` ? null : { file, rules: `(${shownDescriptor(d)})` };
 }
 
 export function atomStereoText(a: Atom, info: StereoInfo | null): string | null {
@@ -873,15 +935,6 @@ function segmentHitsRect(p: Vec, q: Vec, b: Rect): boolean {
     if (den < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
   }
   return true;
-}
-
-function insidePolygon(p: Vec, pts: Vec[]): boolean {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[i], b = pts[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
 }
 
 /** Distance between two boxes (negative = overlapping, by how far they reach into each other). */
@@ -1045,7 +1098,7 @@ export class StereoPlacer {
       if (room < -1e-6) continue;
       const open = dirs.length ? Math.min(...dirs.map((d) => apart(d, slot.dir))) : 180;
       const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
-      const inRing = rings.some((r) => insidePolygon(c, r.pts));
+      const inRing = rings.some((r) => inPolygon(c, r.pts));
       const score = open - (inRing ? 20 : 0) - 0.01 * apart(slot.dir, 120);
       if (!best || score > best.score) best = { p: slot.p, score };
     }
@@ -1067,7 +1120,7 @@ export class StereoPlacer {
       const c = { x: a.x + ring * L * Math.cos(ang), y: a.y + ring * L * Math.sin(ang) };
       const p = centred(c, w, size);
       const room = this.room(labelBox(p, w), obs, 0.2 * size);
-      const inRing = rings.find((r) => insidePolygon(c, r.pts));
+      const inRing = rings.find((r) => inPolygon(c, r.pts));
       const bonus = inRing ? (inRing.saturated ? 0.06 : -0.06) * L : 0;
       return { p, room, score: room + bonus - 0.03 * L * Math.sin(ang) - 1e-3 * L * Math.cos(ang) };
     };
@@ -1253,7 +1306,8 @@ export class StereoPlacer {
     let text = kind === 1 ? atomStereoText(x as Atom, info) : bondStereoText(x as Bond, info);
     if (!text && preview && this.preview && !x.showStereo && !x.stereoLabel) {
       const d = kind === 1 ? info?.atom(x.id) : info?.bond(x.id);
-      if (d) text = `(${d})`;
+      // (as the renderer draws the preview: (M) for (Ra) when Settings writes axes as helicity)
+      if (d) text = `(${shownDescriptor(d)})`;
     }
     if (!text) return null;
     const saved = x.stereoLabel;

@@ -10,7 +10,9 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
+import { waterBoils, withoutSolutions } from '../chem/source-values';
+import { ESTIMATE_NOTE, readBoilingPoint } from '../chem/boiling-point';
+import { readDensity, readFlashPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -161,8 +163,8 @@ function patternSvg(p: IsotopePeak[]): string {
     <text x="${x(p[0].mz)}" y="${H - 1}" text-anchor="middle">${p[0].mz.toFixed(1)}</text></svg>`;
 }
 
-function deg(k: number | null): string {
-  return k === null ? '' : `${Math.round(k - 273.15)} °C`.replace('-', '−');
+function deg(k: number, prefs: AnalysisPrefs): string {
+  return tempText(k - 273.15, prefs.units.temp);
 }
 
 /**
@@ -176,8 +178,10 @@ const ligandHtml = (name: string) => esc(name).replace(after(/(\d+)/g, /[A-Za-z)
  * The electron count of each metal: oxidation state, dⁿ and electrons on the first line, then
  * each ligand's class and the electrons it gives counted neutral (covalent) and ionic.
  */
-export function electronsHtml(counts: MetalCount[]): string {
-  if (!counts.length) return '';
+export function electronsHtml(counts: MetalCount[], notes: string[] = []): string {
+  // (a generic metal's label, MCl2, isn't counted: the note saying so, genericMetalNotes, after any count)
+  const left = notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('');
+  if (!counts.length) return left ? `<details class="electrons" open><summary>Electron count</summary>${left}</details>` : '';
   const neutralOn = electronPrefs.method !== 'ionic', ionicOn = electronPrefs.method !== 'neutral';
   const metal = (c: MetalCount) => {
     const plural = (n: number) => (n === 1 ? '' : ` ×${n}`);
@@ -197,7 +201,7 @@ export function electronsHtml(counts: MetalCount[]): string {
         <tr class="ec-total"><td>Total</td><td></td>${neutralOn ? `<td>${c.electrons}</td>` : ''}${ionicOn ? `<td>${c.ionicTotal}</td>` : ''}</tr>
       </table>${c.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}`;
   };
-  return `<details class="electrons" open><summary title="Green's covalent bond classification: L gives two electrons, X shares one, Z takes two">Electron count</summary>${counts.map(metal).join('')}</details>`;
+  return `<details class="electrons" open><summary title="Green's covalent bond classification: L gives two electrons, X shares one, Z takes two">Electron count</summary>${counts.map(metal).join('')}${left}</details>`;
 }
 
 const SUBS = '₀₁₂₃₄₅₆₇₈₉';
@@ -238,7 +242,7 @@ function pkaSitesHtml(sites: PkaSite[]): string {
 }
 
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
-function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, tip: string): string {
+function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, tip: string, prefs: AnalysisPrefs): string {
   const v = (x: number | null | undefined, d: number, unit: string) => (x === null || x === undefined ? '<span class="muted">—</span>' : `${x.toFixed(d).replace('-', '−')} ${unit}`);
   // (past Joback's limit the critical temperature and vapor pressure are left out, as worked out
   // from the boiling point, but the rest has its own group sums: see jobackTb)
@@ -246,7 +250,7 @@ function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, t
   const sci = (x: number) => x.toExponential(1).replace('e', ' × 10^').replace(/\^\+?(-?\d+)$/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
   const vpTip = 'Estimated at 25 °C from the boiling point (Lyman\'s Antoine-type method; solids corrected with Walden\'s rule). Rough: often within a factor of 2–3.';
   return `<details class="thermo"><summary title="${esc(tip)}">Critical point and thermochemistry (est.)</summary><table>
-    <tr><th>Critical temperature</th><td>${v(jb.tc === null || jb.tc === undefined ? null : jb.tc - 273.15, 0, '°C')}</td></tr>
+    <tr><th>Critical temperature</th><td>${jb.tc === null || jb.tc === undefined ? '<span class="muted">—</span>' : deg(jb.tc, prefs)}</td></tr>
     <tr><th>Critical pressure</th><td>${v(jb.pc, 1, 'bar')}</td></tr>
     <tr><th>Critical volume</th><td>${v(jb.vc, 0, 'cm³/mol')}</td></tr>
     <tr><th title="Ideal gas at 298 K">ΔH<sub>f</sub>° (gas)</th><td>${v(jb.hf, 1, 'kJ/mol')}</td></tr>
@@ -254,7 +258,7 @@ function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, t
     <tr><th title="Ideal gas at 298 K">C<sub>p</sub> (gas)</th><td>${v(jb.cp, 1, 'J/(mol·K)')}</td></tr>
     <tr><th title="At the boiling point">ΔH<sub>vap</sub></th><td>${v(jb.hvap, 1, 'kJ/mol')}</td></tr>
     <tr><th>ΔH<sub>fus</sub></th><td>${v(jb.hfus, 1, 'kJ/mol')}</td></tr>
-    <tr><th title="${esc(vpTip)}">Vapor pressure</th><td>${vp === null ? '—' : vp >= 0.1 ? v(vp >= 1000 ? vp / 1000 : vp, vp >= 1000 ? 1 : 2, vp >= 1000 ? 'kPa' : 'Pa') : `${sci(vp)} Pa`}</td></tr>
+    <tr><th title="${esc(vpTip)}">Vapor pressure</th><td>${vp === null ? '—' : pressureHtml(vp / 1000, prefs)}</td></tr>
     <tr><th title="${esc('Estimated vapor pressure over estimated solubility (ESOL), 25 °C. Rough: often within a factor of 10.')}">Henry's law constant</th><td>${henry === null ? '—' : `${sci(henry)} Pa·m³/mol`}</td></tr>
     </table></details>`;
 }
@@ -292,8 +296,8 @@ export function nameHtml(state: NameState): string {
 }
 
 
-/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say). */
-export interface BenchValue { v: number; measured: boolean; at?: number | null }
+/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `q`, the < > ~ its source writes before it; `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from. */
+export interface BenchValue { v: number; measured: boolean; at?: number | null; q?: string; from?: { c: number; pressure: string } }
 /** The bench values of a structure, as far as they are known: °C, g/mL, kPa and n. */
 export type Bench = Partial<Record<'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri', BenchValue>>;
 
@@ -305,12 +309,17 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   const out: Bench = {};
   const m = (k: keyof Bench, v: number | null) => { if (v !== null && isFinite(v)) out[k] = { v, measured: true }; };
   if (c) {
-    m('density', readDensity(c.density));
-    m('bp', readTemperature(c.boilingPoint));
-    m('mp', readTemperature(c.meltingPoint));
-    const vp = readPressureAt(c.vaporPressure ?? []);
-    if (vp && isFinite(vp.kPa)) out.vp = { v: vp.kPa, measured: true, at: vp.at };
-    m('flash', readTemperature(c.flashPoint ?? []));
+    m('density', readDensity(c.density, c.title));
+    // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
+    // (a solution's values left out, as Physical Constants does: 111 °C is hypochlorite solution's)
+    const bp = readBoilingPoint(c.boilingPoint.map(withoutSolutions).filter((t) => !waterBoils(readTemperature([t]) ?? 0, t, r.smiles)));
+    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.from ? { from: bp.from } : {}) };
+    m('mp', readTemperature(c.meltingPoint.map(withoutSolutions)));
+    const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
+    // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
+    const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20;
+    if (vp && isFinite(vp.kPa) && !gas) out.vp = { v: vp.kPa, measured: true, at: vp.at, ...(vp.q ? { q: vp.q } : {}) };
+    m('flash', readFlashPoint((c.flashPoint ?? []).map(withoutSolutions)));
     m('ri', readRefractiveIndex(c.refractiveIndex ?? []));
   }
   const p = r.props;
@@ -348,16 +357,25 @@ const BENCH_TIPS: Record<string, string> = {
   vp: 'Estimated at 25 °C from the boiling point; often within a factor of 2–3',
 };
 
+/** A pressure (kPa) as the panel writes it, in the chosen unit, its power of ten raised. */
+function pressureHtml(kPa: number, prefs: AnalysisPrefs): string {
+  return esc(pressureText(kPa, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
+}
+
 /** A bench value as the panel writes it, in the chosen units. */
 function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   if (k === 'density') return `${x.v.toFixed(x.measured ? 3 : 2)} g/mL`;
   if (k === 'ri') return x.v.toFixed(4);
-  if (k === 'vp') return esc(pressureText(x.v, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
+  if (k === 'vp') return esc(x.q ?? '') + pressureHtml(x.v, prefs);
   return tempText(x.v, prefs.units.temp);
 }
 
 /** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */
 export const COUNTS_ONLY_WHY = 'Not estimated: this structure has a numbered repeat group counted unit by unit, so logP, polar surface area, H-bond counts, solubility, pKa and the other estimates would be for one unit, not the whole structure. The formula and masses are the whole structure\'s.';
+
+/** What an estimated bench value's tooltip says: how it was worked out, and from which measurement if from one. */
+const estimateTip = (key: string, x: BenchValue, prefs: AnalysisPrefs): string => (x.from
+  ? `Measured: ${tempText(x.from.c, prefs.units.temp)} at ${x.from.pressure} (PubChem). Shown: ${ESTIMATE_NOTE}` : BENCH_TIPS[key] ?? 'Estimated');
 
 /** A property as a row of its own: its value (HTML) and the note behind its name; null when the structure has none. */
 function propertyCell(key: string, r: FragmentResult): { value: string; plain: string; title: string } | null {
@@ -387,8 +405,8 @@ function propertyCell(key: string, r: FragmentResult): { value: string; plain: s
   return null;
 }
 
-/** A line of the ribbon's Analysis box: its label (HTML), a short label for the Simplified ribbon, and the value. */
-export interface RibbonRow { label: string; short: string; value: string }
+/** A line of the ribbon's Analysis box: its label (HTML), a short label for the Simplified ribbon, and the value (`title`: its tooltip when that says more than the value; `italic`: worked out from a measurement under vacuum, as the panel shows it). */
+export interface RibbonRow { label: string; short: string; value: string; title?: string; italic?: boolean }
 const SHORT: Record<string, string> = { exact: 'Exact', mw: 'MW', mz: 'm/z', density: 'd', bp: 'bp', mp: 'mp', vp: 'vp', flash: 'Flash', ri: 'n' };
 
 /** What the ribbon box writes for a row the settings put there, or null when the structure has none. */
@@ -409,10 +427,11 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
       const x = bench[key];
       if (!x) return null;
       // plain text (the box writes values as text): raised exponents as superscript digits
-      const v = key === 'vp' ? pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
+      const v = key === 'vp' ? (x.q ?? '') + pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
       // (a vapor pressure with the temperature it is for, as in the panel: 25 °C for an estimate)
       const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
-      return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: at !== null ? `${v} (${tempText(at, prefs.units.temp)})` : v };
+      return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: at !== null ? `${v} (${tempText(at, prefs.units.temp)})` : v,
+        ...(x.measured ? {} : { title: estimateTip(key, x, prefs) }), ...(x.from ? { italic: true } : {}) };
     }
     case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
       const x = propertyCell(key, r);
@@ -455,6 +474,8 @@ export interface PanelExtras {
   bench?: Bench;
   /** Customize mode: every row with a grip and check box, hidden ones dimmed. */
   customize?: boolean;
+  /** A text box read as chemistry, with no atoms to tie descriptors to: they are added under it once. */
+  textBox?: boolean;
 }
 
 /**
@@ -510,10 +531,10 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         const x = bench[key];
         const name = ROW_NAMES[key];
         if (!x) return row(name, '<span class="muted">—</span>', '', key === 'flash' || key === 'ri' ? 'Measured values come from PubChem: click Look Up on PubChem' : '');
-        const tag = x.measured ? '<span class="an-src" title="Measured, as PubChem\'s sources report it">PubChem</span>' : `<span class="an-est" title="${esc(BENCH_TIPS[key] ?? 'Estimated')}">est.</span>`;
+        const tag = x.measured ? '<span class="an-src" title="Measured, as PubChem\'s sources report it">PubChem</span>' : `<span class="an-est" title="${esc(estimateTip(key, x, prefs))}">est.</span>`;
         // (an estimate is for 25 °C; a measured one for the temperature its source gives, if it gives one)
         const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
-        return row(at !== null ? `${name} <span class="muted">${esc(tempText(at, prefs.units.temp))}</span>` : name, `${benchText(key, x, prefs)}${tag}`);
+        return row(at !== null ? `${name} <span class="muted">${esc(tempText(at, prefs.units.temp))}</span>` : name, `${x.from ? `<i>${benchText(key, x, prefs)}</i>` : benchText(key, x, prefs)}${tag}`);
       }
       case 'clogp': case 'molref': case 'tpsa': case 'hbd': case 'hba': case 'rotb': case 'heavy': case 'fsp3': case 'logs': case 'pka': case 'pkah': {
         if (core) return '';
@@ -551,7 +572,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p)) : '';
+      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p, prefs)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
@@ -560,7 +581,9 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
   };
 
   const buttons = `<div class="an-buttons">
-      ${core ? '' : `<button type="button" data-insert="formula:${i}" title="Attach the formula and masses under the structure: they follow it and update when it changes (choose what is shown in the Style panel)">Attach Descriptors</button><button type="button" class="an-icon-btn an-gear" data-analysis-settings="descriptors" title="Attached descriptor settings: what they show, in what order, and how each line is written" aria-label="Attached descriptor settings">${GEAR_ICON}</button>`}
+      ${core ? '' : `${extras.textBox
+    ? `<button type="button" data-insert="formula:${i}" title="Add the formula and masses under the text, as a text box of their own: it doesn't follow the text or update when the text changes">Add Descriptors</button>`
+    : `<button type="button" data-insert="formula:${i}" title="Attach the formula and masses under the structure: they follow it and update when it changes (choose what is shown in the Style panel)">Attach Descriptors</button>`}<button type="button" class="an-icon-btn an-gear" data-analysis-settings="descriptors" title="Attached descriptor settings: what they show, in what order, and how each line is written" aria-label="Attached descriptor settings">${GEAR_ICON}</button>`}
       @@HRMS@@
       ${core ? '' : extras.cas?.button ?? ''}
     </div>`;
@@ -603,7 +626,7 @@ export function jobackGroupList(groups: Record<string, number>): string {
 }
 
 /** The Properties section: Crippen, Lipinski, Joback, ESOL and pKa estimates. */
-function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): string {
+function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>, prefs: AnalysisPrefs): string {
   const jb = p.joback;
   const groups = jobackGroupList(jb.groups);
   const tip = `Joback–Reid group contributions (Chem. Eng. Commun. 1987, 57, 233). Rough: typical errors are 10–25 °C, more for large molecules.${groups ? ' Groups: ' + groups + '.' : ''}`;
@@ -616,12 +639,12 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
       <tr><th>Rotatable bonds</th><td>${p.rotb}</td></tr>
       <tr><th>Heavy atoms</th><td>${p.heavy}</td></tr>
       <tr><th title="Fraction of carbons that are sp³">Fsp<sup>3</sup></th><td>${p.fsp3.toFixed(2)}</td></tr>
-      <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jobackTb(jb) === null ? '<span class="muted">—</span>' : deg(jobackTb(jb)!)}</td></tr>
-      <tr><th title="${esc(tip)}">Melting point (est.)</th><td>${jb.tm === null ? '<span class="muted">—</span>' : deg(jb.tm)}</td></tr>
+      <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jobackTb(jb) === null ? '<span class="muted">—</span>' : deg(jobackTb(jb)!, prefs)}</td></tr>
+      <tr><th title="${esc(tip)}">Melting point (est.)</th><td>${jb.tm === null ? '<span class="muted">—</span>' : deg(jb.tm, prefs)}</td></tr>
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip)}${pkaSitesHtml(p.pka)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}${pkaSitesHtml(p.pka)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */
@@ -689,7 +712,8 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
   const label = (k: DescriptorKey) => fmt(k)?.label ?? DESC_LABELS[k] ?? '';
   for (const k of keys) {
     if (r.partial && k !== 'formula') continue;
-    if (k === 'formula') line([...labelRuns(label(k)), ...fc(r.formula, r.charge)]);
+    // (a polymer's formula has each part's charge in it: none for the whole at its end)
+    if (k === 'formula') line([...labelRuns(label(k)), ...fc(r.formula, r.polymer ? 0 : r.charge)]);
     else if (k === 'name') { if (name) line([...labelRuns(label(k)), ...nameRuns(name)]); }
     else if (k === 'exact') line([...labelRuns(label(k)), { text: r.exact.toFixed(dpOf(k, 4)) }]);
     else if (k === 'mw') line([...labelRuns(label(k)), { text: r.mw.toFixed(dpOf(k, 2)) }]);
@@ -743,7 +767,7 @@ export interface RepeatUnit {
  * times in all, so the result is an ordinary molecule. A polymer (n) can't be weighed whole: its
  * formula is written with the unit in brackets, (C2H4)n, and `polymer` describes the parts.
  */
-export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number }[]; endExact: number; endMw: number; partial?: boolean; wildEnds?: boolean } } {
+export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number; charge?: number }[]; endExact: number; endMw: number; partial?: boolean; wildEnds?: boolean } } {
   if (units.some((u) => u.partial)) r = { ...r, partial: true };
   if (!units.length || r.error || !r.props) return { r };
   let counts = { ...r.props.counts };
@@ -770,9 +794,11 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   for (const u of letters) { add(u.counts, -1); exact -= u.exact; mw -= u.mw; endCharge -= u.charge ?? 0; }
   counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
   const ends = Object.keys(counts).length ? hillFormula(counts, endCharge) : '';
-  const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts, u.charge ?? 0), exact: u.exact, mw: u.mw }));
+  const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts, u.charge ?? 0), exact: u.exact, mw: u.mw, ...(u.charge ? { charge: u.charge } : {}) }));
   const formula = ends + parts.map((p) => `(${p.formula})${p.text}`).join('');
-  return { r: { ...r, formula, exact, mw, charge, props: undefined, polymer: true }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
+  // (its charge is the end groups' own, as its masses are: a charged unit's is given with the unit,
+  // never one copy of it as the whole polymer's)
+  return { r: { ...r, formula, exact, mw, charge: endCharge, props: undefined, polymer: true }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
 }
 
 /**
@@ -788,7 +814,7 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
 export async function withLeftUnits(
   doc: Doc,
   groups: readonly RepeatGroup[],
-  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]>; joins?: [number, number][]; left: RepeatGroup[] },
+  ex: Parameters<typeof weighLeftUnits>[1] & { left: RepeatGroup[] },
   r: FragmentResult,
   fragments: Parameters<typeof weighLeftUnits>[3],
   stale: () => boolean = () => false,

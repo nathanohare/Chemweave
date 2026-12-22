@@ -164,16 +164,16 @@ describe('F1019, F1022: the chart\'s Fit Line menu and panel buttons', () => {
   it('marks Through the Origin when it is on, and Linear is the straight line\'s name', () => {
     const { charts } = setup();
     charts.fitMenu(0, 0);
-    const items = [...document.querySelectorAll('.popup-menu button')].map((b) => b.textContent);
-    expect(items).toContain('✓ Through the Origin');
-    expect(items).toContain('✓ Linear');
+    const marked = [...document.querySelectorAll('.popup-menu button[role=menuitemcheckbox][aria-checked=true]')].map((b) => b.textContent);
+    expect(marked).toContain('Through the Origin');
+    expect(marked).toContain('Linear');
   });
   it('has no check mark on Through the Origin when it is off', () => {
     const { charts, chart } = setup();
     charts.target = { get: () => ({ ...chart, series: chart.series.map((s) => (s.fit ? { ...s, fit: { ...s.fit, intercept: undefined } } : s)) }), set: () => {}, remove: () => {} };
     charts.fitMenu(0, 0);
-    const items = [...document.querySelectorAll('.popup-menu button')].map((b) => b.textContent);
-    expect(items).toContain('Through the Origin');
+    const item = [...document.querySelectorAll('.popup-menu button')].find((b) => b.textContent === 'Through the Origin');
+    expect(item?.getAttribute('role')).toBe('menuitem');
   });
   it('names the panel buttons in Title Case', () => {
     const { charts, chart } = setup();

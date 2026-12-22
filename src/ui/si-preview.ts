@@ -10,7 +10,7 @@
 //     where no field is is the person's own (custom-text.ts), kept in its place and flagged.
 
 import { BRUSH, IBEAM } from '../editor/cursors';
-import { nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, nativeText, pasteLacksText } from '../io/clipboard';
 import { fitParas, paraAt, paraCount, paraRange } from '../text/paragraphs';
 import { DocView, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type TextMarks } from './doc-view';
 import { DocFind } from './doc-find';
@@ -26,15 +26,16 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
-import { PT_PER_CM, borderDragRange, borderInsideSpan } from '../si/table-format';
+import { PT_PER_CM, borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
+import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, takeOut, type TakenOut } from '../si/preview-edit';
-import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
+import { customAnchor, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
-import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
+import { addFormat, blockSrc, clearFormats, clearRaised, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 import { dragPress } from './drag-press';
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
@@ -51,7 +52,8 @@ function siTint(): string {
 const LOCKED = '#5f6570';
 const CUSTOM = '#c27a00';
 
-/** Said when typing, pasting or cutting while a structure or figure is selected. */
+/** Said when typing, pasting or cutting (or formatting) while a structure or figure is selected. */
+const PICKED_FORMAT = 'Click in the text to format there: a structure or figure is selected.';
 const PICKED_TYPING = 'Click in the text to type there: a structure or figure is selected.';
 
 /** What a flag's card asks for (flag-threads.ts): its anchor, and the change. */
@@ -193,7 +195,7 @@ export class SiPreview {
    * the columns' edges and where the border may go (document points), how far from the border it
    * was grabbed, where the press was, whether it has moved enough to be a drag, and its line on screen.
    */
-  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
+  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; centered: boolean; textW: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
 
   /**
    * Called a little after the person stops scrolling the preview (the wheel, the scrollbar, keys,
@@ -314,6 +316,31 @@ export class SiPreview {
    * (said) when it doesn't come in time.
    */
   async ready(): Promise<boolean> {
+    // (one command after another: two waiting for the same compile would both work from the look it shows)
+    const before = this.readyTurn;
+    let mine = (): void => {};
+    const turn = new Promise<void>((r) => { mine = r; });
+    this.readyTurn = turn;
+    try {
+      // (the command before starts its change as soon as it is told: the next looks after that)
+      if (before) { await before; await new Promise((r) => setTimeout(r)); }
+      return await this.readyNow();
+    } finally {
+      mine();
+      setTimeout(() => { if (this.readyTurn === turn) this.readyTurn = null; });
+    }
+  }
+  private readyTurn: Promise<void> | null = null;
+
+  private async readyNow(): Promise<boolean> {
+    const late = (): boolean => { this.api.flash('The Live Preview is still updating. Try again in a moment.'); return false; };
+    const until = performance.now() + 20000;
+    while (this.formatting) {
+      if (performance.now() >= until) return late();
+      let t = 0;
+      await Promise.race([this.formatting, new Promise<void>((r) => { t = window.setTimeout(r, until - performance.now()); })]);
+      clearTimeout(t);
+    }
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     if (this.shownGen >= this.editGen || !this.file) return true;
     const ok = await new Promise<boolean>((done) => {
@@ -321,8 +348,7 @@ export class SiPreview {
       const go = (): void => { clearTimeout(t); done(true); };
       this.shownWaiters.push(go);
     });
-    if (!ok) this.api.flash('The Live Preview is still updating. Try again in a moment.');
-    return ok && !!this.file;
+    return ok ? !!this.file : late();
   }
 
   /**
@@ -889,7 +915,8 @@ export class SiPreview {
             else if (at) this.gone.set(c.id, { ...at, id: c.id, text: '' });
           }
         }
-        return out;
+        // (a note typed after one taken out stays where it is)
+        return followGone(out, this.gone);
       }, owner, label).catch((e) => { failed = true; if (!(e instanceof Error && e.name === 'SaidAlready')) this.api.flash(`Could not save your text: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     }
     // (after a failure: the stored text again, from the compile waiting or a new one)
@@ -906,9 +933,16 @@ export class SiPreview {
     const ta = this.ta, v = this.view;
     ta.addEventListener('keydown', (e) => this.onKey(e));
     ta.addEventListener('beforeinput', (e) => this.beforeInput(e));
-    ta.addEventListener('compositionstart', () => this.file?.ed.compositionStart());
-    ta.addEventListener('compositionupdate', (e) => this.file?.ed.compositionUpdate(e.data ?? ''));
-    ta.addEventListener('compositionend', (e) => { this.file?.ed.compositionEnd(e.data ?? ''); this.syncInput(); this.showWaiting(); });
+    // (an input method's typing, as typing is: not over a structure picked, and off a structure's place)
+    let refused = false;
+    ta.addEventListener('compositionstart', () => {
+      refused = !!this.pickedStructure;
+      if (refused) { this.api.flash(PICKED_TYPING); return; }
+      this.offAnchor();
+      this.file?.ed.compositionStart();
+    });
+    ta.addEventListener('compositionupdate', (e) => { if (!refused) this.file?.ed.compositionUpdate(e.data ?? ''); });
+    ta.addEventListener('compositionend', (e) => { if (!refused) this.file?.ed.compositionEnd(e.data ?? ''); refused = false; this.syncInput(); this.showWaiting(); });
     ta.addEventListener('copy', (e) => this.copy(e, false));
     ta.addEventListener('cut', (e) => { if (this.pickedStructure) { e.preventDefault(); this.api.flash(PICKED_TYPING); return; } this.copy(e, true); });
     ta.addEventListener('paste', (e) => {
@@ -917,7 +951,7 @@ export class SiPreview {
       const plain = performance.now() - this.plainPasteAt < 1000;
       this.plainPasteAt = -Infinity;
       if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
-      if (this.api.copyRefused?.()) { this.api.flash('There is no text to paste: the drawing copied last has none.'); return; }
+      if (this.api.copyRefused?.()) { this.api.flash(NO_TEXT_IN_DRAWING); return; }
       this.offAnchor();
       // (an object character pasted as a letter would be an equation's place with no equation: left out)
       const t = (e.clipboardData?.getData('text/plain') ?? '').replace(/\uFFFC/g, '');
@@ -1060,11 +1094,14 @@ export class SiPreview {
     const page = this.file!.layout().pages[b.page];
     const textW = page ? page.w - page.setup.left - page.setup.right : b.xs[n];
     // (an inside border between its two columns; the right edge no wider than the text, unless the table already is)
-    const { lo, hi } = borderDragRange(b.xs, b.k, b.left, textW, MIN);
+    // (centered on the page, as SI tables are unless their alignment was changed)
+    const line = this.file!.layout().text.lines.find((l) => l.pieces.some((g) => g.obj === b.obj));
+    const centered = !!line && paraStyleAt(this.file!.t, line.para).align === 'center';
+    const { lo, hi } = borderDragRange(b.xs, b.k, b.left, textW, MIN, centered);
     // (Escape, in the preview's keys, puts it back)
     this.ta.focus({ preventScroll: true });
     const at = b.left + b.xs[b.k];
-    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
+    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, centered, textW, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
     this.view.scroller.setPointerCapture(e.pointerId);
   }
 
@@ -1093,7 +1130,7 @@ export class SiPreview {
     d.guide!.style.left = `${Math.round(x)}px`;
     d.guide!.style.top = `${sc.top - host.top}px`;
     d.guide!.style.height = `${sc.height}px`;
-    const w = d.x - d.left - d.xs[d.k - 1];
+    const w = d.xs[d.k] - d.xs[d.k - 1] + borderWidthChange(d.x - d.left - d.xs[d.k], d.k, d.xs, d.textW, d.centered);
     d.tip!.textContent = `${(w / PT_PER_CM).toFixed(2)} cm`;
     d.tip!.style.left = `${Math.round(x + 6)}px`;
     d.tip!.style.top = `${Math.round(e.clientY - host.top - 24)}px`;
@@ -1106,7 +1143,7 @@ export class SiPreview {
     this.colDrag = null;
     d.guide?.remove();
     d.tip?.remove();
-    const moved = d.x - (d.left + d.xs[d.k]);
+    const moved = borderWidthChange(d.x - (d.left + d.xs[d.k]), d.k, d.xs, d.textW, d.centered);
     if (!keep || !d.started || Math.abs(moved) < 0.01) return;
     const widths = d.xs.slice(1).map((x, i) => x - d.xs[i]);
     widths[d.k - 1] += moved;
@@ -1141,6 +1178,9 @@ export class SiPreview {
   /** Pick a compound's structure or a figure: its page chosen in the list, its handles shown, its Picture Format tab. */
   private pickStructure(ref: SiStructureRef): void {
     this.pickedStructure = ref.key;
+    // (the text selected before is no longer shown as selected, so no command acts on it)
+    const ed = this.file?.ed;
+    if (ed && !ed.collapsed) ed.setCaret(ed.focus);
     const at = this.objectOffset(ref.obj);
     const b = at === null ? null : blockAt(this.blocks, at);
     if (b && b.node !== this.focusNode) this.api.pick(b.node);
@@ -1307,13 +1347,16 @@ export class SiPreview {
     const run = (f: () => void): void => { e.preventDefault(); e.stopPropagation(); f(); };
     const ctrl = e.ctrlKey || e.metaKey;
     const shift = e.shiftKey;
-    const word = /mac/i.test(navigator.platform) ? e.altKey : e.ctrlKey;
-    const moves: Record<string, Parameters<typeof ed.move>[0]> = { ArrowLeft: word ? 'wordLeft' : 'left', ArrowRight: word ? 'wordRight' : 'right', ArrowUp: 'up', ArrowDown: 'down', Home: e.ctrlKey ? 'textStart' : 'lineStart', End: e.ctrlKey ? 'textEnd' : 'lineEnd' };
+    // (on a Mac, Option goes by words and ⌘ to the ends of the line and the text, as in Document mode)
+    const mac = /mac|iphone|ipad/i.test(navigator.platform);
+    const word = mac ? e.altKey : e.ctrlKey;
+    const option = mac && e.altKey && !ctrl;
+    const moves: Record<string, Parameters<typeof ed.move>[0]> = mac && e.metaKey ? { ArrowLeft: 'lineStart', ArrowRight: 'lineEnd', ArrowUp: 'textStart', ArrowDown: 'textEnd', Home: 'lineStart', End: 'lineEnd' } : { ArrowLeft: word ? 'wordLeft' : 'left', ArrowRight: word ? 'wordRight' : 'right', ArrowUp: 'up', ArrowDown: 'down', Home: e.ctrlKey ? 'textStart' : 'lineStart', End: e.ctrlKey ? 'textEnd' : 'lineEnd' };
     // a structure or figure picked: Escape lets it go, the arrows go on from it; it can't be deleted
     // or typed over here (its page has it), and nothing is typed, pasted or cut at the caret hidden meanwhile
     if (this.colDrag && e.key === 'Escape') return run(() => this.endColDrag(false));
     if (this.brush && e.key === 'Escape' && !ctrl) return run(() => this.stopPainting());
-    if (this.pickedStructure && !e.altKey) {
+    if (this.pickedStructure && (!e.altKey || option)) {
       const k = e.key.toLowerCase();
       if (e.key === 'Escape' && !ctrl) return run(() => this.unpickStructure());
       if (e.key === 'Delete' || e.key === 'Backspace') return run(() => this.api.flash(this.pickedStructure?.startsWith('f:') ? 'Edit or delete this figure on its section page (click it there for Picture Format); here you can adjust its placement (Picture Format).' : 'Double-click a compound’s structure to edit it; here you can adjust its placement (Picture Format).'));
@@ -1321,7 +1364,9 @@ export class SiPreview {
       if (moves[e.key]) return run(() => { const at = this.pickedAt(); this.unpickStructure(); if (at !== null) ed.setCaret(at); ed.move(moves[e.key], shift); });
       if (ctrl && k === 'a') this.unpickStructure();
     }
-    if (moves[e.key] && !e.altKey) return run(() => { this.unpickStructure(); ed.move(moves[e.key], shift); });
+    if (moves[e.key] && (!e.altKey || (option && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')))) return run(() => { this.unpickStructure(); ed.move(moves[e.key], shift); });
+    if (option && e.key === 'Backspace') return run(() => ed.backspace(true));
+    if (option && e.key === 'Delete') return run(() => ed.deleteForward(true));
     if (!ctrl && !e.altKey) {
       switch (e.key) {
         case 'Enter': return run(() => { this.offAnchor(); ed.enter(shift); });
@@ -1342,10 +1387,10 @@ export class SiPreview {
       if (k === 'delete') return run(() => ed.deleteForward(true));
       if (k === 'b' || k === 'i' || k === 'u') {
         const key = k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'underline';
-        return run(() => void this.format({ [key]: !this.selectionHas(key) }, k === 'b' ? 'Bold' : k === 'i' ? 'Italic' : 'Underline'));
+        return run(() => void this.toggleLook(key, k === 'b' ? 'Bold' : k === 'i' ? 'Italic' : 'Underline'));
       }
       if (k === ' ' && !shift) return run(() => void this.format('clear', 'Clear All Formatting'));
-      if ((k === '=' || k === '+') && !e.altKey) { const key = shift || k === '+' ? 'sup' : 'sub'; return run(() => void this.format({ [key]: !this.selectionHas(key) }, key === 'sup' ? 'Superscript' : 'Subscript')); }
+      if ((k === '=' || k === '+') && !e.altKey) { const key = shift || k === '+' ? 'sup' : 'sub'; return run(() => void this.toggleLook(key, key === 'sup' ? 'Superscript' : 'Subscript')); }
       if (k === 'v') this.plainPasteAt = shift ? performance.now() : -Infinity;
       if (k === 'c' || k === 'x' || k === 'v') { e.stopPropagation(); return; }
     }
@@ -1364,6 +1409,8 @@ export class SiPreview {
     else if (t === 'insertLineBreak' || t === 'insertParagraph') ed.enter(t === 'insertLineBreak');
     else if (t === 'deleteContentBackward') ed.backspace();
     else if (t === 'deleteContentForward') ed.deleteForward();
+    else if (t === 'deleteWordBackward') ed.backspace(true);
+    else if (t === 'deleteWordForward') ed.deleteForward(true);
   }
 
   private copy(e: ClipboardEvent, cut: boolean): void {
@@ -1410,7 +1457,7 @@ export class SiPreview {
         flash: (m, ms) => this.api.flash(m, ms),
         redraw: () => { this.placeInput(); this.view.redraw(); },
         found: () => this.foundShown(),
-      }, { replace: (ranges, with_) => this.replaceAt(ranges, with_), ready: () => this.ready() });
+      }, { replace: (ranges, with_, also) => this.replaceAt(ranges, with_, also), ready: () => this.ready() });
     }
     this.finder.show(replace);
   }
@@ -1435,6 +1482,7 @@ export class SiPreview {
 
   /** Select All in the preview. */
   selectAll(): void {
+    this.unpickStructure();
     this.file?.ed.selectAll();
     this.ta.focus();
   }
@@ -1485,14 +1533,23 @@ export class SiPreview {
     await (this.api.oneStep ? this.api.oneStep('Paste', this.owner, go) : go());
   }
 
-  /** Paste plain text at the caret (Paste ▸ Keep Text Only, Ctrl+Shift+V). */
-  pasteText(text: string): void {
+  /** Paste plain text at the caret (Paste ▸ Keep Text Only, Ctrl+Shift+V, Insert ▸ Symbol); false when it could not be. */
+  pasteText(text: string): boolean {
     const ed = this.file?.ed;
-    if (!ed) return;
-    if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return; }
+    if (!ed) return false;
+    if (this.pickedStructure) { this.api.flash(PICKED_TYPING); return false; }
     this.ta.focus();
     const t = text.replace(/\uFFFC/g, '');
-    if (t) ed.pastePlain(t);
+    if (t) { this.offAnchor(); ed.pastePlain(t); }
+    return true;
+  }
+
+  /** A drawing's picture finished loading after the preview was laid out: laid out again, with the picture measured. */
+  picturesLoaded(): void {
+    if (!this.file) return;
+    this.file.relayout();
+    this.view.sizeSpace();
+    this.view.redraw();
   }
 
   /** Show/Hide ¶ in the preview. */
@@ -1592,11 +1649,11 @@ export class SiPreview {
 
   /**
    * Replace (Home ▸ Editing): the found places [a, b) of the preview's text become `with_` in the
-   * fields they print from, all in one step of Undo; places in words the program writes (an ID, a
+   * fields they print from, all in one step of Undo (`also`: what to say of others left out before, when some are left here); places in words the program writes (an ID, a
    * heading, a label) are left, and said so.
    */
-  replaceAt(ranges: readonly [number, number][], with_: string): Promise<number> {
-    return this.replaceEach(ranges.map(([a, b]) => ({ a, b, with: with_ })), 'Replace');
+  replaceAt(ranges: readonly [number, number][], with_: string, also = ''): Promise<number> {
+    return this.replaceEach(ranges.map(([a, b]) => ({ a, b, with: with_ })), 'Replace', also);
   }
 
   /**
@@ -1608,7 +1665,7 @@ export class SiPreview {
     // (typing not yet shown is shown first: the words changed are the stored ones)
     if (!(await this.ready())) return;
     const f = this.file;
-    if (!f) return;
+    if (!f || this.pickedRefuses()) return;
     if (!this.editable) { this.api.flash(this.why); return; }
     const ed = f.ed;
     let a = ed.start, b = ed.end;
@@ -1634,7 +1691,7 @@ export class SiPreview {
   }
 
   /** Replace or Change Case: each place [a, b) of the preview's text becomes its own `with` in the field it prints from (one step of Undo). */
-  private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case'): Promise<number> {
+  private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case', also = ''): Promise<number> {
     if (!this.file || !items.length) return 0;
     if (!this.editable) { this.api.flash(this.why); return 0; }
     // (the places were found in the text shown: it must still be the stored text)
@@ -1698,8 +1755,8 @@ export class SiPreview {
     }
     const placesSaid = (n: number) => (n === 1 ? 'one place' : `${n} places`);
     const why = 'in a general procedure, typed in the Live Preview, or written by Chemweave (an ID, a heading)';
-    if (!done && left) this.api.flash(`Nothing replaced: ${left === 1 ? 'the place is' : 'the places are'} ${why}. Change ${left === 1 ? 'it' : 'them'} where ${left === 1 ? 'it comes' : 'they come'} from.`, 9000);
-    else if (left) this.api.flash(`Replaced ${placesSaid(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.`, 9000);
+    if (!done && left) this.api.flash(`Nothing replaced: ${left === 1 ? 'the place is' : 'the places are'} ${why}. Change ${left === 1 ? 'it' : 'them'} where ${left === 1 ? 'it comes' : 'they come'} from.${also && ` ${also}`}`, 9000);
+    else if (left) this.api.flash(`Replaced ${placesSaid(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.${also && ` ${also}`}`, 9000);
     else if (done > 1) this.api.flash(`Replaced ${placesSaid(done)}. Ctrl+Z restores them.`, 4000);
     return done;
   }
@@ -1761,6 +1818,12 @@ export class SiPreview {
     return f ? fitParas(f.t.paras, paraCount(f.ed.text)) : [];
   }
 
+  /** Refused (said) while a structure or figure is picked: the caret and the text selected before aren't shown, so nothing is done to them. */
+  private pickedRefuses(): boolean {
+    if (this.pickedStructure) this.api.flash(PICKED_FORMAT);
+    return !!this.pickedStructure;
+  }
+
   /**
    * Home ▸ Paragraph on the paragraphs selected (the caret's, when nothing is), or on
    * [first, last]: kept across compiles as Font's looks are, one piece for each paragraph,
@@ -1770,7 +1833,7 @@ export class SiPreview {
    */
   async paraFormat(look: ParaLook | ((p: ParaStyle) => ParaLook), what = 'Paragraph', opts: { one?: boolean; range?: [number, number] } = {}): Promise<boolean> {
     const f = this.file;
-    if (!f) return false;
+    if (!f || this.pickedRefuses()) return false;
     const t = f.ed.text;
     const sel = this.selectedParaRange()!;
     const [first, last] = opts.range ?? (opts.one ? [sel[0], sel[0]] : sel);
@@ -1848,9 +1911,9 @@ export class SiPreview {
   }
 
   /** Whether every character selected has `key` (Bold pressed again takes it off). */
-  selectionHas(key: keyof RunFormatLook): boolean {
-    const ed = this.file?.ed;
-    if (!ed || ed.collapsed) return false;
+  selectionHas(key: keyof RunFormatLook, range: { start: number; end: number } | undefined = this.file?.ed): boolean {
+    const ed = range;
+    if (!ed || ed.start === ed.end) return false;
     let at = 0, any = false;
     for (const run of this.file!.t.runs) {
       const end = at + run.text.length;
@@ -1869,18 +1932,43 @@ export class SiPreview {
    * 'unlink' (Remove Link) takes the formatting file's links off, with their blue and underline;
    * a link Chemweave makes (a mention) is the field's, and stays (said).
    */
-  async format(look: FormatLook | 'clear' | 'unlink', what = 'Format'): Promise<boolean> {
+  async format(look: FormatLook | 'clear' | 'unlink', what = 'Format', range?: { start: number; end: number }): Promise<boolean> {
     if (!this.file) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
-    if (this.file.ed.collapsed) { this.api.flash('Select the text to format first.'); return false; }
-    return this.formatRanges([{ s: this.file.ed.start, e: this.file.ed.end, look }], what);
+    const { start, end } = range ?? this.file.ed;
+    if (start === end) { this.api.flash('Select the text to format first.'); return false; }
+    return this.formatRanges([{ s: start, e: end, look }], what);
+  }
+
+  /**
+   * Bold, Italic and the like: the look put on the selection, or taken off where it has it, worked
+   * out from the text as last formatted. What was selected when it was asked for is formatted,
+   * though something else is selected by the time the preview has caught up.
+   */
+  async toggleLook(key: keyof RunFormatLook & keyof FormatLook, what: string): Promise<void> {
+    const ed = this.file?.ed;
+    if (!ed) return;
+    const from = this.placeOf(ed.start), to = this.placeOf(ed.end);
+    if (!(await this.ready()) || !this.file) return;
+    const range = { start: this.whereIs(from), end: this.whereIs(to) };
+    await this.format({ [key]: !this.selectionHas(key, range) }, what, range);
   }
 
   /**
    * Format stretches [s, e) of the preview's text, each with its own look, all worked out from
    * the text as it is now and written at once: one step of Undo, named `what`.
    */
-  private async formatRanges(list: readonly { s: number; e: number; look: FormatLook | 'clear' | 'unlink' }[], what = 'Format'): Promise<boolean> {
+  private formatRanges(list: readonly { s: number; e: number; look: FormatLook | 'clear' | 'unlink' }[], what = 'Format'): Promise<boolean> {
+    const run = this.formatRangesNow(list, what);
+    const done = run.then(() => {}, () => {}).then(() => { if (this.formatting === done) this.formatting = null; });
+    this.formatting = done;
+    return run;
+  }
+
+  /** Formatting being written: a command that works from the look shown waits for it (ready()). */
+  private formatting: Promise<void> | null = null;
+
+  private async formatRangesNow(list: readonly { s: number; e: number; look: FormatLook | 'clear' | 'unlink' }[], what: string): Promise<boolean> {
     if (!this.file) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
     // (typing not yet written goes first: what is formatted is what is stored)
@@ -1899,8 +1987,8 @@ export class SiPreview {
       if (!x) { x = printedOf(text, spansNow, src); printedCache.set(src, x); }
       return x;
     };
-    /** Each stretch as stretches of the printed text of each source. */
-    const partsOf = (s: number, e: number): Map<string, [number, number]> => {
+    /** Each stretch as stretches of the printed text of each source (`off`: formatting is taken off, so also what a compound's page holds on the words of an X-ray structure printed in it). */
+    const partsOf = (s: number, e: number, off: boolean): Map<string, [number, number]> => {
       const parts = new Map<string, [number, number]>();
       const put = (src: string, a: number, b: number): void => {
         const was = parts.get(src);
@@ -1914,7 +2002,9 @@ export class SiPreview {
           if (!k) { i++; continue; }
           const hi = Math.min(b, k.end);
           // (paragraph marks and the places of pictures alone aren't formatted)
-          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) put(blockSrc(k.node), i - k.start, Math.max(i + 1, hi) - k.start);
+          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) {
+            for (const w of off && k.node.startsWith('section:') ? blocksNow.filter((x) => x === k || (x.node.startsWith('compound:') && x.start <= i && x.end >= hi)) : [k]) put(blockSrc(w.node), i - w.start, Math.max(i + 1, hi) - w.start);
+          }
           i = Math.max(i + 1, hi);
         }
       };
@@ -1927,7 +2017,7 @@ export class SiPreview {
       if (pos < e) gap(pos, e);
       return parts;
     };
-    const stretches = list.map((x) => ({ ...x, parts: partsOf(x.s, x.e) }));
+    const stretches = list.map((x) => ({ ...x, parts: partsOf(x.s, x.e, x.look === 'clear' || x.look === 'unlink') }));
     if (!stretches.some((x) => x.parts.size)) return false;
     // (every printed text worked out before the fields are read: nothing below depends on what shows by then)
     const printedNow = new Map<string, string>();
@@ -1966,7 +2056,7 @@ export class SiPreview {
         }
         // (a look put back in the field: an earlier piece taking it off there goes; first, so the
         // pieces for the words the program writes, put in next, stay)
-        if (onKeys.length) later.push((items) => clearFormats(items, src, printed, a, b, onKeys));
+        if (onKeys.length) later.push((items) => clearFormats(clearRaised(items, src, printed, a, b, look), src, printed, a, b, onKeys));
         for (const [ma, mb] of got.missed) sideFile(src, printed, ma, mb);
       }
     }
@@ -1982,8 +2072,8 @@ export class SiPreview {
     // (the fields' stored text has changed: typing next starts from it, and a compile started before
     // isn't shown; the printed text is as it was, as formatting doesn't change the words)
     for (const x of fields) this.written.set(x.src, { printed: x.src.startsWith('b:') ? printedNow.get(x.src)! : printedOfSrc(x.src).marked, raw: x.text });
-    if (fields.length) this.bumpWritten(gen0);
-    // (the compile that follows the write shows it)
+    // (the formatting file alone changed too: the look shown is an earlier one until the compile that follows the write)
+    this.bumpWritten(gen0);
     return true;
   }
 
@@ -2136,7 +2226,7 @@ export class SiPreview {
   editLink(): Promise<boolean> { return this.once(false, () => this.editLinkNow()); }
 
   private async editLinkNow(): Promise<boolean> {
-    if (!this.file) return false;
+    if (!this.file || this.pickedRefuses()) return false;
     if (!this.editable) { this.api.flash(this.why); return false; }
     // (what is linked is the stored text: the last change shown first)
     if (!(await this.ready()) || !this.file) return false;

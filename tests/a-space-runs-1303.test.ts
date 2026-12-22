@@ -9,7 +9,7 @@ import { parseIr, parseEe, parseHrms, citations, parseRotation, parseEa, parseDr
 import { isReactionSmiles } from '../src/chem/reaction-io';
 import { reagentPieces, isCondition } from '../src/chem/stoichiometry';
 import { eeValue, sameDr, sameYield } from '../src/si/ms-check';
-import { annotateText, parseValues } from '../src/si/ms-parse';
+import { annotateText, headerField, parseValues } from '../src/si/ms-parse';
 import { vpMmHg } from '../src/kb/compounds';
 import { numbersOf } from '../src/si/si-import-refs';
 import { splitStepsText } from '../src/chem/arrow-text';
@@ -56,6 +56,13 @@ describe('values read out of SI and manuscript text', () => {
       expect(timed(() => numbersOf(s))).toBeLessThan(BUDGET);
     }
     expect(sameDr('9  :  1', '9:1')).toBe(true);
+  });
+  it('a manuscript table’s column heading', () => {
+    const M = 60_000;
+    for (const w of ['yield', 'yield (', 'yield by', 'nmr', 'product', 'temp', 'conv', 'ee', 'er', 'dr', 'time', 'x']) {
+      for (const s of [`${w}${run(M)}x`, `${w}${run(M)}(${run(M)}x`]) expect(timed(() => headerField(s)), w).toBeLessThan(BUDGET);
+    }
+    expect(headerField('Yield   (  GC)')).toBe('yield_nmr');
   });
   it('a vapor pressure from a source', () => {
     expect(timed(() => vpMmHg(`1${run(2 * N)}x`))).toBeLessThan(BUDGET);

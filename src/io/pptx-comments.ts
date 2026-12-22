@@ -9,7 +9,7 @@
 // card) go in an extension of ours too: PowerPoint shows the words, and they open here with them.
 
 import { dmlFraction } from './dml-color';
-import { cleanNoteRuns, initials, noteRuns, type CommentNote, type NoteRun, type PinnedComment } from '../document/comments';
+import { COMMENT_UNITS, cleanNoteRuns, initials, noteRuns, type CommentNote, type NoteRun, type PinnedComment } from '../document/comments';
 import { kid, kids, xml, emuOf, runTextOf } from './ooxml';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -36,7 +36,7 @@ export const COMMENT_REL = {
 };
 
 /** Comment positions are in PowerPoint's old "master units", eight to a point. */
-const UNITS = 8;
+const UNITS = COMMENT_UNITS;
 
 /** A position's coordinate in points: a plain number is in `per` to the point; a universal measure ("2in", ST_UniversalMeasure) is as written. */
 function pointsOf(v: string | null | undefined, per: number): number {

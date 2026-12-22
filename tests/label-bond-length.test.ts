@@ -8,6 +8,8 @@ import { describe, it, expect } from 'vitest';
 import { Doc, type Atom } from '../src/model';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
+import { chargeInk, chargePrefs } from '../src/chem/labels';
+import { passParam } from '../src/geom';
 import { sceneOf } from '../src/morph/scene';
 import { frame } from '../src/morph/frame';
 import { paintFrame } from '../src/morph/paint';
@@ -137,6 +139,61 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
         if (Math.abs(py * u.x - px * u.y) < h) expect(px * u.x + py * u.y, `${display} at ${d}`).toBeGreaterThan(0.1 - 1e-6);
       }
     }
+  }));
+
+  it('O⁻ and N⁺: the bond never comes near the charge, at any angle', () => withMeasure(measure, () => {
+    for (const [z, charge] of [[8, -1], [7, 1], [7, -1]]) for (let d = 0; d < 360; d++) {
+      const { r, doc, x, s, e } = drawn(d, z, { charge });
+      const run = r.atomInfo(doc, x).layout!.runs[r.atomInfo(doc, x).layout!.charge!];
+      // the line with half its width and as much again clear of it
+      const room = doc.style.lineWidth;
+      for (const b of chargeInk(run.text, x.x + run.dx, x.y + run.dy, run.size, measure)) {
+        expect(passParam(s, e, { x1: b.x1 - room, y1: b.y1 - room, x2: b.x2 + room, y2: b.y2 + room }), `${z} at ${d}`).toBe(0);
+      }
+    }
+  }));
+
+  it('O⁻ and N⁺: nor does the wide end of a wedge, a hashed wedge or a bold bond, even with a narrow margin', () => withMeasure(measure, () => {
+    for (const [marginWidth, long] of [[1.6, L], [0.1, L], [1.6, 12]]) for (const [z, charge] of [[8, -1], [7, 1]]) for (const display of ['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'bold', 'hash'] as const) for (let d = 0; d < 360; d += 2) {
+      const doc = new Doc(), v = at(d, long), u = at(d, 1);
+      const [c, x] = doc.edit('Draw', () => {
+        doc.style = { ...doc.style, marginWidth };
+        const c = doc.addAtom(0, 0), x = doc.addAtom(v.x, v.y, z, { charge });
+        doc.addBond(c.id, x.id, 1, display);
+        return [c, x];
+      });
+      const r = new Renderer(noCanvas, noCanvas), [s, e] = r.bondEnds(doc, c, x), lay = r.atomInfo(doc, x).layout!, run = lay.runs[lay.charge!];
+      const half = (display === 'bold' || display === 'hash' ? 0.5 : 0.75) * doc.style.boldWidth;
+      for (const ink of chargeInk(run.text, x.x + run.dx, x.y + run.dy, run.size, measure)) for (const k of [-1, 0, 1]) {
+        // (each side of the end, and its middle; a wedge narrows to nothing at the carbon)
+        const w = k * half, t = display === 'bold' || display === 'hash' ? w : 0;
+        expect(passParam({ x: s.x - u.y * t, y: s.y + u.x * t }, { x: e.x - u.y * w, y: e.y + u.x * w }, ink), `${display} ${z} ${long} long at ${d}`).toBe(0);
+      }
+    }
+  }));
+
+  it('O⁻ and N⁺: a wedge or a bold bond past the charge is left about as long as a plain bond, not cut to a stub', () => withMeasure(measure, () => {
+    const left = (z: number, charge: number, d: number, display: 'solid' | 'wedge' | 'bold') => {
+      const doc = new Doc(), v = at(d);
+      const [c, x] = doc.edit('Draw', () => { const c = doc.addAtom(v.x, v.y), x = doc.addAtom(0, 0, z, { charge }); doc.addBond(c.id, x.id, 1, display); return [c, x]; });
+      const [s, e] = new Renderer(noCanvas, noCanvas).bondEnds(doc, c, x);
+      return Math.hypot(e.x - s.x, e.y - s.y);
+    };
+    for (const [z, charge] of [[8, -1], [7, 1]]) {
+      const shortest = Math.min(...ANGLES.map((d) => left(z, charge, d, 'solid')));
+      for (const display of ['wedge', 'bold'] as const) for (const d of ANGLES) expect(left(z, charge, d, display), `${display} ${z} at ${d}`).toBeGreaterThan(shortest - 0.05 * L);
+    }
+  }));
+
+  it('O⁻ and N⁺ with charges moved out of the way: no jump as the bond passes the charge', () => withMeasure(measure, () => {
+    chargePrefs.clear = true;
+    try {
+      for (const [z, charge] of [[8, -1], [7, 1], [7, -1]]) {
+        const ls = Array.from({ length: 360 }, (_, d) => drawn(d, z, { charge }).length);
+        for (let i = 0; i < 360; i++) expect(Math.abs(ls[i] - ls[(i + 1) % 360]), `${z} at ${i}`).toBeLessThan(0.06 * L);
+        expect(Math.min(...ls) / L, String(z)).toBeGreaterThan(0.55);
+      }
+    } finally { chargePrefs.clear = false; }
   }));
 
   it('leaves the atoms where they are', () => withMeasure(measure, () => {
