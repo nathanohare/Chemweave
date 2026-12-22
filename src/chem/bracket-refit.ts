@@ -5,8 +5,8 @@
 
 import { Doc, type Atom, type Bond, type Shape } from '../model';
 import type { Vec } from '../geom';
-import { add, dist, distToSegment, dot, mul, sub } from '../geom';
-import { crosses, lipDirection, repeatGroupOf, repeatGroups, type RepeatGroup } from './polymer';
+import { add, crosses, dist, distToSegment, dot, mul, sub } from '../geom';
+import { lipDirection, repeatGroupOf, repeatGroups, type RepeatGroup } from './polymer';
 
 /** A structure's new layout: its atoms' places, and what else changes on its atoms and bonds. */
 export interface Relaid { atoms: [number, Partial<Atom>][]; bonds: [number, Partial<Bond>][] }

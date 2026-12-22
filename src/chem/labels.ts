@@ -948,6 +948,9 @@ export function loneHydrogenFirst(spec: LabelSpec, bonds: number): boolean {
   return bonds === 0 && spec.hCount > 0 && spec.tokens.length === 1 && el.count === 1 && AFTER_H.has(el.text) && !(el.text === 'O' && spec.hCount === 1);
 }
 
+/** Hydronium on its own (and its sulfur and selenium likes): H3O⁺, whose direction the CDXML writer tells other programs. */
+export const hydronium = (spec: LabelSpec, bonds: number): boolean => spec.hCount === 3 && loneHydrogenFirst(spec, bonds);
+
 /**
  * Which way a label runs from its atom: to the right (OH), to the left (HO), or with the
  * H stacked above or below (the NH of a ring).
