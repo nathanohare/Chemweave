@@ -148,6 +148,16 @@ describe('Import SI: spectra', () => {
     expect(hows[2]).toBe('by the ID under the structure next to it');
   });
 
+  it('keeps the whole of a header whose solvent has brackets of its own as the title', async () => {
+    const plan = await planOf('spectra.docx');
+    const head = plan.objects.find((o) => o.picture && !S.isSpectrumPicture(o.picture) && S.typeOfEmf(o.picture)[1].startsWith('1H NMR'))!;
+    head.picture = headerEmf('4b', '1H NMR ((CD3)2SO, 400 MHz) of 4b');
+    expect((await S.wordSpectra(plan, tools))[1].title).toBe('1H NMR ((CD3)2SO, 400 MHz)');
+    // (one never closed as before, to the first bracket)
+    head.picture = headerEmf('4b', '1H NMR ((CD3)2SO, 400 MHz');
+    expect((await S.wordSpectra(plan, tools))[1].title).toBe('1H NMR ((CD3)');
+  });
+
   it('does not let a drawing’s label override the peaks', async () => {
     // a spectrum grouped with a drawing labelled 4b whose peaks fit 4a: it is 4a's
     const plan = await planOf('peaks-win.docx');

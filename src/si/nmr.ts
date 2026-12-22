@@ -17,7 +17,7 @@
 import { markFloat } from './pyjson';
 import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
-import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces } from '../chem/nmr/peak-details';
+import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences } from '../chem/nmr/frequency';
 import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
@@ -67,7 +67,7 @@ export function frequency(text: string): number | null {
 
 /** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
  *  Check NMR Data reads it, plain names too) first, else the one `namedSolvent` finds. */
-export const solventOf = (text: string): string => headerSolvent(text)?.name ?? namedSolvent(text)?.name ?? '';
+export const solventOf = (text: string, header = headerSolvent(text)): string => header?.name ?? namedSolvent(text)?.name ?? '';
 
 /** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
  *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first named in the
@@ -309,6 +309,8 @@ export const solventAssumption = (text: string): string | null => headerSolvent(
 
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string): string {
+  // (every way a minus is typed, "–62.1" with an en dash too, as in Check NMR Data)
+  text = plainMinus(text);
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   text = text.replace(/\[[^\]]*\]/g, ' ');
   // (nor a literature comparison's before the list, "cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5", as in Check NMR Data)
@@ -460,6 +462,9 @@ function outsideBrackets(): (text: string, at: number) => boolean {
 function unlabelled(data: string, afterDelta: boolean): string {
   // (the brackets counted on from the place asked before, so a long list is read in one pass)
   const outside = outsideBrackets();
+  // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
+  if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
+  data = data.replace(LATER_NUCLEUS, ' ');
   if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*(?:\s|:))/, '');
   return data
     // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
@@ -474,6 +479,11 @@ function unlabelled(data: string, afterDelta: boolean): string {
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
 
+/** A nucleus other than 1H and 13C right before its shift, at the start of what follows the heading's δ ("δF-62.1") or
+ *  after a later δ ("…, δF-113.4"); not a label with its shift in brackets, "δF-2 (141.2)". */
+const OTHER_NUCLEUS = /^\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|Pt)\}?(?=[−-]?\d+(?:\.\d|\s*\((?!\s*[−-]?\d+\.\d)))/;
+const LATER_NUCLEUS = /δ\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|Pt)\}?(?=[−-]?\d+(?:\.\d|\s*\((?!\s*[−-]?\d+\.\d)))/g;
+
 const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
 
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
@@ -481,7 +491,7 @@ export function peaks(text: string): Peak[] {
   const data = dataPart(text);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   let pos = 0, base = 0, counted = 0, depth = 0;
@@ -568,9 +578,9 @@ export function couplings(text: string): Coupling[] {
 }
 
 /** Listed ¹³C signals (a "(2C)" note still counts as one). */
-export const carbonSignalCount = (text: string): number => peaks(text).length;
+export const carbonSignalCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.length;
 /** Sum of the integrations: "(m, 5H)" + "(d, 1H)" = 6. */
-export const protonCount = (text: string): number => peaks(text).reduce((n, p) => n + (integration(p) ?? 0), 0);
+export const protonCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.reduce((n, p) => n + (integration(p) ?? 0), 0);
 
 // ---------------------------------------------------------------- solvent and impurity peaks
 
@@ -662,8 +672,10 @@ const NUCLEUS_NAMES: Record<string, string> = { '1h': '1H', '¹h': '1H', h: '1H'
 
 /** A row as typed in the table: the solvent by its usual name, the nucleus as 1H or 13C, the shift a number (null when it isn't one: the row is left out). */
 export function impurityRowFrom(on: boolean, solvent: string, nucleus: string, shift: string, what: string): ImpurityRow | null {
-  const v = Number(shift.trim().replace('−', '-'));
-  if (!shift.trim() || !Number.isFinite(v)) return null;
+  // (a minus typed any way, an en dash too, and a decimal comma)
+  // (a plain decimal only: not "0x10" or "1e3", which Number would take)
+  const t = shift.trim().replace(/^[‐-―−\uFE58\uFE63\uFF0D]/, '-').replace(',', '.'), v = Number(t);
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t) || !Number.isFinite(v)) return null;
   const n = nucleus.trim();
   return { solvent: canonicalSolvent(solvent) || solvent.trim(), nucleus: NUCLEUS_NAMES[n.toLowerCase().replace(/\s/g, '')] ?? n, shift: v, what, on };
 }
