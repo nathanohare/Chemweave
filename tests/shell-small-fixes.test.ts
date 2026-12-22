@@ -214,7 +214,7 @@ describe('the 3-D Model window and the Newman projection of a molecule that has 
     expect(b.slice(0, b.indexOf('viewer3d.show('))).not.toContain('molToSmiles');
     for (const line of b.split('\n').filter((l) => l.includes('chem.molToSmiles('))) expect(line).toContain('.catch(() => null)');
     expect(b).toContain('const request = ++model3dRequest;');
-    expect(b.indexOf('if (request !== model3dRequest) return;')).toBeLessThan(b.indexOf('viewer3d.show('));
-    expect(b.slice(b.indexOf('} catch (e) {'))).toContain('if (request !== model3dRequest) return;');
+    expect(b.indexOf('if (request !== model3dRequest || !viewer3d.waiting(building)) return;')).toBeLessThan(b.indexOf('viewer3d.show('));
+    expect(b.slice(b.indexOf('} catch (e) {'))).toContain('if (request !== model3dRequest');
   });
 });
