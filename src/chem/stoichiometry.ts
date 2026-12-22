@@ -15,7 +15,7 @@
 import { Workbook } from '../sheet/workbook';
 import { oneSpace } from '../text/space-runs';
 
-/** A species' role; Conditions is the text of the temperature, time and atmosphere, which is not a species. */
+/** A species' role; Conditions is the text of the temperature, time and atmosphere, and of the yield and ee written with them, which is not a species. */
 export type StoichRole = 'Starting material' | 'Reagent' | 'Product' | 'Conditions';
 
 export interface StoichRow {
@@ -53,9 +53,35 @@ export interface ReagentPiece { name: string; equiv?: number; conc?: number }
  * between single-letter locants (N,N-dimethylformamide, N,O-, N,N'-).
  */
 function locantComma(text: string, i: number): boolean {
-  const before = text.slice(0, i), after = text.slice(i + 1);
-  if (/\d$/.test(before) && /^\d/.test(after)) return true;
-  return /(?:^|[^A-Za-z])[A-Za-z][′']*$/.test(before) && /^[A-Za-z][′']*[,-]/.test(after);
+  // the locant before the comma: digits or one letter, with any primes (2, N, N')
+  let j = i;
+  while (j > 0 && (text[j - 1] === '′' || text[j - 1] === "'")) j--;
+  const digits = j > 0 && /\d/.test(text[j - 1]);
+  if (digits) { while (j > 0 && /\d/.test(text[j - 1])) j--; }
+  else if (j > 0 && /[A-Za-z]/.test(text[j - 1])) j--;
+  else return false;
+  // (it starts the name or follows a hyphen, a bracket or another locant's comma: the 4 of NaBH4 and
+  // the O of Et2O end a formula, and the comma after one parts two reagents)
+  const head = text.slice(Math.max(0, j - 12), j);
+  const starts = !head || /[\s,;:/+([\u2010-\u2013−-]$/.test(head) || /(?:^|[\s,;])\(?(?:\d+|[ivx]+|[a-z])\)$/.test(head);
+  if (!starts) return false;
+  const after = text.slice(i + 1, i + 40);
+  if (digits) {
+    if (!/^\d/.test(after)) return false;
+    // ("18-crown-6,0 °C": a name's last number, then a condition; "0,5 h" alone is one number)
+    return !(/[A-Za-z)\]][\u2010-\u2013-]$/.test(head) && isCondition(after.split(/[,;\r\n]/)[0]));
+  }
+  return /^[A-Za-z][′']*[,-]/.test(after);
+}
+
+/**
+ * Whether a piece starting "(g) ", "(l) " or "(s) " after a name is that name's phase (HCl (g) in
+ * dioxane) and not a step's letter: it is a step only where the letter before it, (f), (k) or (r),
+ * labels one too.
+ */
+function phaseLabel(piece: string, text: string): boolean {
+  const p = /^\(([gls])\)\s/.exec(piece)?.[1];
+  return !!p && !(p === 'g' ? /(?:^|[\s,;])\(?f\)\s/ : p === 'l' ? /(?:^|[\s,;])\(?k\)\s/ : /(?:^|[\s,;])\(?r\)\s/).test(text);
 }
 
 /**
@@ -82,7 +108,15 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
   const out: ReagentPiece[] = [];
   // ("then", and a numbered or lettered step after something: "1. NaH 2. MeI", "(i) LDA (ii) MeI";
   // letters in lowercase only, so "(S) " is not taken for a step)
-  const steps = parts.flatMap((x) => x.split(/(?:^|\s+)[Tt]hen\s+|\s+(?=\d+\.\s|\(?(?:\d+|[ivx]+|[a-z])\)\s)/));
+  const steps = parts.flatMap((x) => x.split(/(?:^|\s+)[Tt]hen\s+/)).flatMap((x) => {
+    const out: string[] = [];
+    for (const s of x.split(/\s+(?=\d+\.\s|\(?(?:\d+|[ivx]+|[a-z])\)\s)/)) {
+      // (a gas's, liquid's or solid's label stays with the name before it)
+      if (out.length && out[out.length - 1].trim() && phaseLabel(s, text)) out[out.length - 1] += ` ${s}`;
+      else out.push(s);
+    }
+    return out;
+  });
   for (const part of steps) {
     let t = part.replace(/^\s*(?:\(?(?:\d+|[ivx]+|[a-z])\)|\d+\.(?=\s))\s*/, '').trim();
     if (!t) continue;
@@ -125,6 +159,19 @@ export function isCondition(text: string): boolean {
   if (/\d\s*°/.test(t)) return true;
   if (/^(?:r\.?t\.?|room temp(?:erature)?|reflux|overnight|o\/n|heat|Δ|hν|hv|light|blue LEDs?|microwave|sonication|dark|in the dark)$/i.test(t)) return true;
   return /^under\s+\S+/i.test(t) || /\s+atm(?:osphere)?$/i.test(t);
+}
+
+/**
+ * A piece of reagent text that says how the step went, not a species: a yield, conversion, ee, de,
+ * er, dr or E/Z ratio ("85%", "96% ee", "dr 10:1"). "10% HCl" and "5% Pd/C" are species.
+ */
+export function isStepResult(text: string): boolean {
+  const whole = oneSpace(text).trim();
+  const t = whole.replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
+  return /^[<>≥≤~]? ?\d+(?:\.\d+)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?$/i.test(t)
+    || /^(?:(?:isolated )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
+    || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E\/Z|Z\/E)$/i.test(t)
+    || /^(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E\/Z|Z\/E) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?$/i.test(t);
 }
 
 /**

@@ -35,7 +35,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, ionCharge, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
@@ -2341,22 +2341,17 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?:
   // (the charge each reads as, Species.charge, as groupedIons counts it)
   let keptCharge = 0;
   for (const c of kept) keptCharge += captionSpecies(doc, c, m)?.charge ?? 0;
-  // (a typed ion grouped with the structure, the only charged one counted so far, is the one written
-  // over when it stands for two or more and nothing loose balances the rest: Mg²⁺ grouped with one Cl⁻)
+  // (a typed ion grouped with the structure is written over when it stands for two or more and nothing
+  // loose balances the rest: Mg²⁺ grouped with one Cl⁻, Al³⁺ grouped with two)
   const keptIons = [...kept].filter((c) => captionSpecies(doc, c, m)?.charge);
-  const { ions, times } = balancingCaptions(doc, ids, rest, keptCharge, m, plain, keptIons.length === 1 ? keptIons[0] : undefined);
+  const { ions, times } = balancingCaptions(doc, ids, rest, keptCharge, m, plain, keptIons);
   for (const c of ions) kept.add(c);
   // (in the drawing's own order of text boxes, as every text box was taken before)
-  const out = placeSpecies(doc, [...doc.captions.values()].filter((c) => kept.has(c)), m);
-  if (times < 2) return out;
+  const order = [...doc.captions.values()].filter((c) => kept.has(c));
   // (a typed ion standing for two or more, Cl⁻ typed once beside Mg²⁺: written that many times,
   // each copy a bond length on from the last, so the file is neutral as the salt is)
-  const at = placeSpecies(doc, [ions[0]], m)[0];
-  const k = at ? out.findIndex((sp) => sp.x === at.x && sp.y === at.y && sp.text === at.text) : -1;
-  if (k < 0) return out;
   const L = doc.style.bondLength;
-  const copies = Array.from({ length: times - 1 }, (_, i) => ({ ...out[k], x: out[k].x + (i + 1) * L }));
-  return [...out.slice(0, k + 1), ...copies, ...out.slice(k + 1)];
+  return order.flatMap((c) => placeSpecies(doc, [c], m).flatMap((sp) => Array.from({ length: times.get(c) ?? 1 }, (_, i) => (i ? { ...sp, x: sp.x + i * L } : sp))));
 }
 
 /**
@@ -2366,13 +2361,14 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?:
  * nearest single ion that balances it written `times` over, a salt drawn with one of each ion
  * whose typed ion stands for two or more (Mg²⁺ and one Cl⁻ typed: Cl⁻ twice). When the drawn
  * structure would have to be written more than once (one pyridinium beside SO4²⁻), none: the ions
- * are left uncounted rather than written unbalanced. None for a neutral drawing. `keptIon`: the one
- * typed ion counted already (grouped with the structure, or set to Chemical), whose charge is
- * `extra`: written over before any loose one when it is what stands for two or more.
+ * are left uncounted rather than written unbalanced. None for a neutral drawing. `keptIons`: the
+ * typed ions counted already (grouped with a structure, or set to Chemical), whose charges add up to
+ * `extra`: written over before any loose one when one of them is what stands for two or more. `times`:
+ * how often each ion written more than once is.
  */
-function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Caption[], extra: number, m: Measure, plain?: string, keptIon?: Caption): { ions: Caption[]; times: number } {
-  const none: { ions: Caption[]; times: number } = { ions: [], times: 1 };
-  if (!caps.length && !keptIon) return none;
+function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Caption[], extra: number, m: Measure, plain?: string, keptIons: readonly Caption[] = []): { ions: Caption[]; times: Map<Caption, number> } {
+  const none: { ions: Caption[]; times: Map<Caption, number> } = { ions: [], times: new Map() };
+  if (!caps.length && !keptIons.length) return none;
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all, each
   // numbered repeat group drawn out as every whole-drawing file writes it ([CH2–NMe2⁺]3 is +3): the
   // ions taken balance what is written, not a count of our own that could differ from it)
@@ -2416,40 +2412,65 @@ function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Capt
     return ions;
   };
   const exact = exactSet(left);
-  if (exact.length) return { ions: exact, times: 1 };
+  if (exact.length) return { ions: exact, times: new Map() };
   // (a salt drawn with one of each ion, the typed ion standing for two or more: the nearest whose
   // charge goes into what is left a whole number of times, written that many times; the smallest
   // whole numbers, the drawn structure once)
   // (no more than a salt's formula ever has, MAX_SALT_COUNT: a charge no structure has, from a damaged
   // file, leaves the ion uncounted rather than written hundreds of times)
-  // (`times` for the one typed ion counted already, grouped with the structure or set to Chemical
-  // (`extra` is its charge), when `drawn`, the charge it stands against, takes it a whole number of
-  // times, itself among them)
-  const keptTimes = (drawn: number): number => keptIon && extra && drawn && Math.sign(extra) === -Math.sign(drawn) && Math.abs(drawn) % Math.abs(extra) === 0
-    && Math.abs(drawn) / Math.abs(extra) <= MAX_SALT_COUNT ? Math.abs(drawn) / Math.abs(extra) : 0;
-  // (first the grouped ion when its own group is what is left unbalanced, Mg²⁺ grouped with one Cl⁻:
-  // written as many times as the group's structure's charge takes, and the loose ions balancing the
-  // rest exactly, Na⁺ and its Br⁻ beside it; a group balanced already, Na⁺ grouped with Cl⁻, is left
-  // as it is, and the loose ion beside Mg²⁺ written over instead)
-  if (keptIon?.grp !== undefined) {
-    const own = ids.filter((id) => doc.atoms.get(id)!.grp === keptIon.grp);
-    const groupCharge = own.length && own.length < ids.length
-      ? chargeOf(written(own))
-      : left - extra;
-    const t = keptTimes(groupCharge);
-    if (t > 1) {
-      const rest = left + (t - 1) * extra;
-      if (!rest) return { ions: [keptIon], times: t };
+  // (which of these ions, counted already, stands for more than it is typed, when the charge `drawn`
+  // of the structure they stand against leaves `drawn` + theirs over: the one kind of ion among them
+  // whose charge goes into what is left, Cl⁻ of two Cl⁻ with Al³⁺; none when two kinds could (Cl⁻
+  // and Br⁻ with Al³⁺: AlCl2Br or AlClBr2), or none does)
+  const short = (drawn: number, ions: readonly Caption[]): { ion: Caption; times: number } | null => {
+    const read = ions.map((c) => ({ c, sp: captionSpecies(doc, c, m)! }));
+    const over = drawn + read.reduce((q, x) => q + x.sp.charge, 0);
+    if (!drawn || !over || Math.sign(over) !== Math.sign(drawn)) return null;
+    const fits = read.filter(({ sp }) => Math.sign(sp.charge) === -Math.sign(over) && Math.abs(over) % Math.abs(sp.charge) === 0);
+    if (!fits.length || new Set(fits.map(({ sp }) => `${sp.body}|${sp.charge}`)).size > 1) return null;
+    const more = Math.abs(over / fits[0].sp.charge);
+    return fits.length + more <= MAX_SALT_COUNT ? { ion: fits[0].c, times: more + 1 } : null;
+  };
+  // (first the grouped ions of each group left unbalanced, Mg²⁺ grouped with one Cl⁻: one written as
+  // many times as the group's structure's charge takes, and the loose ions balancing the rest, Na⁺
+  // and its Br⁻ beside it; a group balanced already, Na⁺ grouped with Cl⁻, is left as it is, and the
+  // loose ion beside Mg²⁺ written over instead)
+  const times = new Map<Caption, number>();
+  let rest = left;
+  const byGroup = new Map<number, Caption[]>();
+  for (const c of keptIons) if (c.grp !== undefined) { const l = byGroup.get(c.grp); if (l) l.push(c); else byGroup.set(c.grp, [c]); }
+  if (byGroup.size) {
+    const atomsOf = new Map<number, number[]>();
+    for (const id of ids) { const g = doc.atoms.get(id)!.grp; if (g !== undefined && byGroup.has(g)) { const l = atomsOf.get(g); if (l) l.push(id); else atomsOf.set(g, [id]); } }
+    // (the charge as drawn is enough to pass over a balanced group, unless a repeat group multiplies
+    // it: a page of many salts writes out only the ones left unbalanced)
+    const repeats = repeatGroups(doc).length > 0;
+    for (const [g, ions] of byGroup) {
+      const own = atomsOf.get(g);
+      if (!own?.length) continue;
+      if (!repeats && !(own.reduce((q, id) => q + ionCharge(doc.atoms.get(id)!), 0) + ions.reduce((q, c) => q + captionSpecies(doc, c, m)!.charge, 0))) continue;
+      const s = short(own.length < ids.length ? chargeOf(written(own)) : left - extra, ions);
+      if (!s) continue;
+      times.set(s.ion, s.times);
+      rest += (s.times - 1) * captionSpecies(doc, s.ion, m)!.charge;
+    }
+    if (times.size) {
+      if (!rest) return { ions: [], times };
       const more = exactSet(rest);
-      if (more.length) return { ions: [keptIon, ...more], times: t };
+      if (more.length) return { ions: more, times };
     }
   }
-  const whole = opposite.find((x) => Math.abs(left) % Math.abs(x.q) === 0 && Math.abs(left) / Math.abs(x.q) <= MAX_SALT_COUNT);
-  if (whole) return { ions: [whole.c], times: Math.abs(left) / Math.abs(whole.q) };
-  // (last, no loose ion balancing it: the one typed ion counted already written as many times as the
-  // structure's own charge takes)
-  const t = keptTimes(left - extra);
-  return t ? { ions: [keptIon!], times: t } : none;
+  const whole = (q: number) => opposite.find((x) => Math.sign(x.q) === -Math.sign(q) && Math.abs(q) % Math.abs(x.q) === 0 && Math.abs(q) / Math.abs(x.q) <= MAX_SALT_COUNT);
+  // (and a loose ion written over for what the groups leave, MgCl₂ grouped beside Ca²⁺ with one Br⁻)
+  const w = times.size ? whole(rest) : undefined;
+  if (w) return { ions: [w.c], times: new Map([...times, [w.c, Math.abs(rest / w.q)]]) };
+  const loose = whole(left);
+  if (loose) return { ions: [loose.c], times: new Map([[loose.c, Math.abs(left / loose.q)]]) };
+  // (last, no loose ion balancing it: an ion counted already written as many times as the structure's
+  // own charge takes; of several, only ones set to Chemical by hand and in no group, as each group's
+  // were counted against its own structure)
+  const last = short(left - extra, keptIons);
+  return last && (keptIons.length === 1 || keptIons.every((c) => c.grp === undefined)) ? { ions: [], times: new Map([[last.ion, last.times]]) } : none;
 }
 
 /** What sceneToDoc says about the file it drew. */
