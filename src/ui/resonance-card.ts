@@ -12,6 +12,7 @@ import { arrowsBetween, type Contributor, type Flow, type Resonance } from '../c
 import { checkAttempt, hintFor, matchAtoms, type AtomMap } from '../chem/resonance-check';
 import { contributorDrawing, extent, GRADE_WORD, hybridDrawing, layOutResonance, type LayoutOptions } from '../chem/resonance-draw';
 import { closeTip, infoIcon, setInfo } from './info-tip';
+import { popupHost } from './popup-host';
 
 export interface CardHost {
   measure: (doc: Doc) => Measure;
@@ -142,7 +143,7 @@ export function showResonanceCard(r: Resonance, host: CardHost, act: PreviewActi
   lab.title = 'Write Major, Minor or Equivalent under each structure';
   lab.append(labels, 'Labels');
   const foot = el('div', 'reso-foot');
-  const drawBtn = button('Draw', 'Draw the ticked structures beside this one, with double-headed arrows and brackets (Enter)', () => draw(), 'primary');
+  const drawBtn = button('Draw', 'Draw the checked structures beside this one, with double-headed arrows and brackets (Enter)', () => draw(), 'primary');
   foot.append(lab, button('Practice', 'Draw the resonance structures yourself, with checks and hints', () => { open?.close(); act.practice(); }), drawBtn);
   const draw = () => { const p = picked(); if (p.length < 2) return; open?.close(); act.draw(p, { hybrid: withHybrid, labels: labels.checked }); };
 
@@ -160,7 +161,7 @@ export function showResonanceCard(r: Resonance, host: CardHost, act: PreviewActi
     count.textContent = c ? `${at + 1} of ${n}` : '';
     grade.textContent = c ? GRADE_WORD[c.grade] : 'Hybrid';
     grade.className = `reso-grade ${c?.grade ?? 'hybrid'}`;
-    setInfo(why, c ? c.why : 'The real molecule: a blend of the ticked structures. A dashed line is a partial double bond, and δ+ or δ− a partial charge. Better structures count for more, which the drawing doesn’t show.');
+    setInfo(why, c ? c.why : 'The real molecule: a blend of the checked structures. A dashed line is a partial double bond, and δ+ or δ− a partial charge. Better structures count for more, which the drawing doesn’t show.');
     tiles.forEach((t, k) => t.classList.toggle('on', k === at));
     if (typeof tiles[at].scrollIntoView === 'function') tiles[at].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
@@ -177,7 +178,7 @@ export function showResonanceCard(r: Resonance, host: CardHost, act: PreviewActi
     else if (e.key === 'Escape') { e.preventDefault(); open?.close(); }
     else if (e.key === 'Enter' && e.target === card) { e.preventDefault(); draw(); }
   });
-  document.body.append(card);
+  popupHost().append(card);
   show();
   place(card, host.beside, host.room);
   card.focus({ preventScroll: true });
@@ -266,7 +267,7 @@ export function showPracticeCard(r: Resonance, host: PracticeHost): void {
   card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); open?.close(); } });
   tally();
   tell('Change the copy into another resonance structure, then choose Check.');
-  document.body.append(card);
+  popupHost().append(card);
   const b = card.getBoundingClientRect();
   card.style.left = `${Math.max(host.room.x1 + 4, host.room.x2 - b.width - 12)}px`;
   card.style.top = `${host.room.y1 + 12}px`;
@@ -294,7 +295,7 @@ export class ResonanceTip {
     this.el = el('div', 'label-tip reso-tip');
     this.el.hidden = true;
     this.el.setAttribute('role', 'tooltip');
-    document.body.append(this.el);
+    popupHost().append(this.el);
   }
 
   /** The pointer is over this atom (the structure's lowest id is its `key`), or over nothing. */
