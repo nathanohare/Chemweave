@@ -87,6 +87,20 @@ function toluene() {
 }
 
 describe('ring fills', () => {
+  it('reattaches a patterned fill when an unrelated atom overlaps a corner', () => {
+    const { doc, ids } = toluene(); // Toluene, PubChem CID 1140.
+    doc.edit('Fill', () => {
+      fillRings(doc, [], { pattern: 'hatch' });
+      const a = doc.atoms.get(ids[0])!;
+      doc.addAtom(a.x, a.y, 8);
+    });
+    const back = readCdxml(writeCdxml(doc)).doc;
+    const fill = [...back.shapes.values()].find((s) => s.kind === 'ring')!;
+    expect(fill.pattern).toBe('hatch');
+    expect(fill.ring).toHaveLength(6);
+    expect(fill.ring!.every((id, i, ring) => !!back.bondBetween(id, ring[(i + 1) % ring.length]))).toBe(true);
+  });
+
   it('fills the rings wholly in the selection, once', () => {
     const { doc } = toluene();
     expect(ringsIn(doc, [])).toHaveLength(1);

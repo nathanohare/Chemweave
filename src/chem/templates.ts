@@ -13,7 +13,7 @@ import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
 import { elementNumber, implicitHydrogens, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
-import { circleRing, takesBonds } from './aromatic';
+import { circleRing, ringsAmong, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
 
 /**
@@ -164,6 +164,11 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     // (a variable attachment: its group's atom, outside the ring; the atoms it may be on, each once and
     // all in the ring; the ring, each atom once; and a bond display the drawing knows, or none)
     const distinct = (l: unknown[]) => new Set(l).size === l.length;
+    const circle = Array.isArray(t.circle) ? t.circle.filter((r) => Array.isArray(r) && r.length >= 3 && r.length <= 8
+      && r.every(idx) && distinct(r) && r.every((a, i) => {
+        const b = r[(i + 1) % r.length];
+        return t.bonds!.some(([x, y, o]) => o === 1.5 && ((x === a && y === b) || (x === b && y === a)));
+      })) : [];
     const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && Array.isArray(v[2])
       && v[2].length >= 2 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
       && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || BOND_ORDERS.has(v[5]))) : [];
@@ -179,6 +184,7 @@ export function parseOwnTemplates(raw: unknown): Template[] {
       else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3] ?? 'solid'] : [v[0], v[1], v[2], v[3] ?? 'solid', null, v[5]];
     }
     out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
+    if (circle.length) out[out.length - 1].circle = circle;
   }
   return out;
 }
@@ -257,6 +263,11 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   }
   const ringBond = bonds.find((b) => doc.ringThroughBond(b.id) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };
+  const circled = bonds.filter((b) => b.circle && b.order === 1.5).map((b) => b.id);
+  if (circled.length) {
+    const rings = ringsAmong(doc, circled, 8, (b) => !!b.circle && b.order === 1.5 && index.has(b.a1) && index.has(b.a2));
+    if (rings.length) out.circle = rings.map((ring) => ring.map((k) => index.get(k)!));
+  }
   if (hapto.length) out.hapto = hapto;
   if (variable.length) out.variable = variable;
   if (ringBond) out.fuse = [index.get(ringBond.a1)!, index.get(ringBond.a2)!];

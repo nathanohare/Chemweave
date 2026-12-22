@@ -18,7 +18,8 @@ import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
-import { stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
+import { mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
+import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
 export const RING_VIEWS: RingView[] = ['flat', 'chair', 'chair-flip', 'boat'];
@@ -41,7 +42,6 @@ interface Shape {
 }
 
 const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const det3 = (a: V3, b: V3, c: V3): number => dot3(a, cross(b, c));
 
@@ -210,6 +210,8 @@ export interface ViewFit {
   centre: Vec;
   /** The shape it fits, when not the view's own (a boat's mirror image). */
   shape?: ShapeKey;
+  /** Rotation from a turned drawing back into the template's page-and-depth coordinates. */
+  toShape?: M3;
 }
 
 /** The best fit of shape points to drawn points, turned and scaled but never mirrored. */
@@ -263,6 +265,20 @@ export function fitView(doc: Doc, vr: ViewRing): ViewFit {
   const depths = ats.some((a) => a.depth !== undefined) ? ats.map((a) => a.depth ?? 0) : null;
   const meanDepth = depths ? depths.reduce((t, d) => t + d, 0) / 6 : 0;
   const deep = depths && depths.some((d) => Math.abs(d - meanDepth) > 1e-6) ? depths : null;
+  // A turn preserves the template's page-and-depth coordinates up to a proper rotation.
+  if (depths && ats.every((a) => a.xyz && a.depth !== undefined)) {
+    const points = ats.map((a): V3 => [a.x, a.y, a.depth!]);
+    const L = doc.style.bondLength * (ats[0].s ?? 1);
+    for (const key of ['chair', 'chair-flip', 'boat'] as const) {
+      const sh = shapeOf(key);
+      if (!sh || !(L > 0)) continue;
+      for (const pos of ORDERS) {
+        const model = pos.map((p): V3 => [sh.at[p].x * L, sh.at[p].y * L, sh.z[p] * L]);
+        const { R, pc, rms } = fitTurn(points, model);
+        if (rms < 0.001 * L) return { view: key, pos, misfit: rms / L, turn: 0, scale: L, centre: { x: pc[0], y: pc[1] }, toShape: R };
+      }
+    }
+  }
   const agrees = (key: ShapeKey | 'flat', pos: number[]) => {
     const sh = key === 'flat' ? null : shapeOf(key);
     if (!deep || !sh) return true;
@@ -312,6 +328,10 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       const a = doc.atoms.get(vr.ring[i])!;
       const near = here.map((x) => {
         const b = doc.atoms.get(x.first)!;
+        if (fit.toShape && a.depth !== undefined && b.depth !== undefined) {
+          const v = apply(fit.toShape, [b.x - a.x, b.y - a.y, b.depth - a.depth]);
+          return stubs.map((st) => dot3(v, [st.d.x, st.d.y, st.z]) / (Math.hypot(st.d.x, st.d.y, st.z) || 1));
+        }
         const d = { x: (b.x - a.x) * c - (b.y - a.y) * s, y: (b.x - a.x) * s + (b.y - a.y) * c };
         const l = Math.hypot(d.x, d.y) || 1;
         return stubs.map((st) => (d.x * st.d.x + d.y * st.d.y) / (l * (Math.hypot(st.d.x, st.d.y) || 1)));
@@ -333,7 +353,14 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
         // face, as on the flat ring (toward the reader is the face the ring is seen from), not the
         // place the chair happened to put it in
         const sense = b.order === 1 && nextToDouble(doc, x.first) ? wedgeFrom(doc, b, vr.ring[i]) : 0;
-        if (sense) out.set(x.first, (sense * pageFace) as Face);
+        if (!sense) continue;
+        // (a ring turned in 3-D is not seen from one of its faces: the wedge is read against the
+        // atom's bonds as they lie on the page, and turns the group over only where it says the
+        // other hand than the depths do, as a wedge the turn itself drew never does)
+        if (fit.toShape) {
+          const drawnAs = drawnHand(doc, vr.ring[i], b.id, sense > 0), deep = depthHand(doc, vr.ring[i]);
+          if (drawnAs && deep && drawnAs !== deep) for (const y of here) out.set(y.first, -(out.get(y.first) ?? 0) as Face);
+        } else out.set(x.first, (sense * pageFace) as Face);
       }
     }
     return out;
@@ -432,6 +459,10 @@ export interface RingLayout {
    * when its face is still not given). A stale note would throw a face given later away.
    */
   given?: Set<number>;
+  /** Atoms whose H-Dot or H-Dash, like their wedges, can't be read (openSheet). */
+  unread?: Set<number>;
+  /** Atoms of whole sheets opened out (openSheet). */
+  opened?: Set<number>;
 }
 
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
@@ -525,7 +556,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       const rel = (p: Vec) => ({ x: p.x - ringAt[i].x, y: p.y - ringAt[i].y });
       const o = { x: t.dir.x * t.len * L, y: t.dir.y * t.len * L };
       const cross2 = (p: Vec, q: Vec) => p.x * q.y - p.y * q.x;
-      for (const [j, k] of [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]]) {
+      const choices = [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]];
+      choices.sort(([a], [b]) => Number(real.has(vr.ring[a])) - Number(real.has(vr.ring[b])));
+      for (const [j, k] of choices) {
         const rb = ringBondTo(j);
         // (a single bond whose far end shows no centre of its own with it)
         if (!rb || rb.order !== 1 || outsideValence(rb) || (bonds.has(rb.id) && !redrawn.has(rb.id)) || wedgeFrom(doc, rb, vr.ring[j])) continue;
@@ -538,6 +571,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         if (!ab || !bo) continue;
         const v = w * Math.sign(ab) * Math.sign(bo);
         bonds.set(rb.id, { display: v > 0 ? 'wedge' : 'hashWedge', a1: id, a2: vr.ring[j] });
+        redrawn.delete(rb.id);
         break;
       }
     });
@@ -595,6 +629,44 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   for (const x of vr.subs) {
     const ring = doc.atoms.get(x.at)!, first = doc.atoms.get(x.first)!;
     const i = vr.ring.indexOf(x.at);
+    // An exocyclic alkene (or oxime, or imine) lies in the plane of its two ring bonds. Carry the whole branch
+    // in a frame whose second axis points toward the same ring neighbour in both views.
+    if (ring.z === 6 && doc.bonds.get(x.bond)!.order === 2 && x.branch.length > 1) {
+      const point = (a: Vec & { depth?: number }): V3 => [a.x, a.y, a.depth ?? 0];
+      const unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+      const frame = (u: V3, toward: V3): V3[] | null => {
+        const w = cross(u, toward);
+        return Math.hypot(...w) > 1e-8 ? [u, cross(unit(w), u), unit(w)] : null;
+      };
+      const next = vr.ring[(i + 1) % 6];
+      const prev = vr.ring[(i + 5) % 6];
+      const p = point(moves.get(x.at)!);
+      const a = unit(sub3(point(moves.get(next)!), p));
+      const b = unit(sub3(point(moves.get(prev)!), p));
+      const from = frame(unit(sub3(point(first), point(ring))), sub3(point(doc.atoms.get(next)!), point(ring)));
+      const to = frame(unit([-a[0] - b[0], -a[1] - b[1], -a[2] - b[2]]), a);
+      if (from && to) {
+        const put = x.branch.map((id): V3 => {
+          const d = sub3(point(doc.atoms.get(id)!), point(first));
+          return p.map((c, j) => c + L * to[0][j] + to.reduce((s, v, k) => s + v[j] * dot3(d, from[k]), 0)) as V3;
+        });
+        // (seen nearly end-on, the double bond is short on the page and its groups fall on the
+        // ring's: moved out along the bond's line in the page until they are clear, its sides kept)
+        const others = [...vr.ring.map((k) => point(moves.get(k)!)), ...vr.subs.filter((s) => s !== x).map((s): V3 => {
+          const at = subTo.get(s.first), k = ringAt[vr.ring.indexOf(s.at)];
+          return at ? [k.x + at.dir.x * at.len * L, k.y + at.dir.y * at.len * L, 0] : point(moves.get(s.at)!);
+        })];
+        const ax = to[0][0], ay = to[0][1], al = Math.hypot(ax, ay) || 1;
+        const clear = (by: number) => Math.min(...put.flatMap((q) => others.map((o) => Math.hypot(q[0] + (by * ax) / al - o[0], q[1] + (by * ay) / al - o[1]))));
+        let by = 0;
+        if (view !== 'flat') for (let k = 1; k <= 10 && clear(by) < 0.4 * L; k++) by = 0.1 * k * L;
+        x.branch.forEach((id, k) => {
+          const q = put[k];
+          moves.set(id, { x: q[0] + (by * ax) / al, y: q[1] + (by * ay) / al, depth: view === 'flat' && Math.abs(q[2]) < 1e-9 ? undefined : q[2] });
+        });
+        continue;
+      }
+    }
     const t = subTo.get(x.first)!;
     const old = { x: first.x - ring.x, y: first.y - ring.y };
     const to = { x: ringAt[i].x + t.dir.x * t.len * L, y: ringAt[i].y + t.dir.y * t.len * L };
@@ -815,8 +887,166 @@ export function nearestPlaces(doc: Doc, vr: ViewRing, view: RingView, allowed?: 
  * starting places are the same fit turned.)
  */
 function nearlyHexagon(doc: Doc, ring: number[]): boolean {
+  if (ring.every((id) => doc.atoms.get(id)?.xyz && doc.atoms.get(id)?.depth !== undefined)) return false;
   const drawn = ring.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y }; });
   return [ORDERS[0], ORDERS[6]].some((pos) => fitPoints(pos.map((p) => HEXAGON[p]), drawn).misfit < 0.05);
+}
+
+/** How far an atom of a turned sheet may be off its plane and still count as in it (bond lengths). */
+const OFF_SHEET = 0.25;
+
+/** A flat drawing turned in 3-D. */
+export interface Sheet {
+  /** Where its atoms are, one with no depth given that of the sheet, or its neighbour's. */
+  at: V3[];
+  /** Its plane: the unit normal toward the reader, and a point in it. */
+  n: V3;
+  c: V3;
+  /** Its atoms in the plane, give or take a nudge: the rest were dragged off it or added since. */
+  near: boolean[];
+}
+
+/**
+ * The flat sheet these atoms (one structure, some or all with depths) were turned as, or null. All
+ * lie in one plane, or most do and a stereocentre is drawn flat in it, as no 3-D shape's
+ * is: an atom nudged, dragged off or drawn since doesn't change what the rest of the sheet says.
+ */
+export function sheetOf(doc: Doc, ids: number[], xy?: Vec[]): Sheet | null {
+  const L = doc.style.bondLength || 14.4, tol = 1.5e-3 * L;
+  const at: (V3 | null)[] = ids.map((id, i) => {
+    const a = doc.atoms.get(id);
+    const p = xy?.[i] ?? a;
+    return a && p && a.depth !== undefined ? [p.x, p.y, a.depth] : null;
+  });
+  const deep = at.filter((p): p is V3 => !!p);
+  if (deep.length < 3) return null;
+  if (deep.length === ids.length) {
+    const n = facingNormal(deep);
+    if (!n) return null;
+    if (offPlane(deep, n) <= tol) return { at: deep, n, c: centroid(deep), near: ids.map(() => true) };
+  }
+  const plane = mostlyPlane(deep, tol);
+  if (!plane) return null;
+  const { n, c } = plane;
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const nbrs = ids.map((id) => doc.neighbors(id).map((a) => index.get(a.id)).filter((k): k is number => k !== undefined));
+  const todo = ids.map((_, i) => i).filter((i) => at[i]);
+  for (let t = 0; t < todo.length; t++) for (const k of nbrs[todo[t]]) {
+    if (at[k]) continue;
+    const p = xy?.[k] ?? doc.atoms.get(ids[k])!, z = at[todo[t]]![2];
+    // (nearly edge-on the plane can be any distance away behind that place)
+    const flat = c[2] - (n[0] * (p.x - c[0]) + n[1] * (p.y - c[1])) / n[2];
+    at[k] = [p.x, p.y, Math.abs(flat - z) <= 1.5 * L ? flat : z];
+    todo.push(k);
+  }
+  if (at.some((p) => !p)) return null;
+  const all = at as V3[];
+  const near = all.map((p) => Math.abs(dot3(sub3(p, c), n)) <= OFF_SHEET * L);
+  if (near.filter(Boolean).length * 2 <= ids.length) return null;
+  // (a ring with two atoms or more out of the plane, and not flat itself, is a chair, a boat or a cage)
+  const out = (id: number) => { const i = index.get(id); return i !== undefined && !near[i] && doc.atoms.get(id)!.depth !== undefined; };
+  for (const id of ids) if (out(id)) for (const bid of doc.adj.get(id) ?? []) for (const r of ringsThroughBond(doc, bid, 8)) {
+    if (r.filter(out).length < 2 || !r.every((k) => index.has(k))) continue;
+    const ps = r.map((k) => all[index.get(k)!]), m = facingNormal(ps);
+    if (!m || offPlane(ps, m) > 0.1 * L) return null;
+  }
+  const possible = possibleStereocentres(doc, ids);
+  // (all its bonds, or, one of them pulled off the sheet, the rest at a drawing's 120°: a 3-D shape's
+  // sp³ angles are near 109.5°)
+  const drawnFlat = (i: number) => {
+    const got = nbrs[i].filter((k) => near[k]);
+    if (got.length === nbrs[i].length) return got.length >= 3;
+    if (got.length < 2 || got.length < nbrs[i].length - 1) return false;
+    const [p, q] = got.map((k) => sub3(all[k], all[i]));
+    return dot3(p, q) < -0.44 * Math.hypot(...p) * Math.hypot(...q);
+  };
+  const inPlane = ids.some((id, i) => possible.has(id) && near[i] && drawnFlat(i)
+    && (doc.atoms.get(id)!.hDot || (doc.adj.get(id) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === id)));
+  return inPlane ? { at: all, n, c, near } : null;
+}
+
+/** A foreshortened sheet opened out on its showing face, which its wedges describe. */
+interface OpenSheet {
+  at: Vec[];
+  /** Atoms whose wedges can't be read: seen from its edge the sheet shows no face, or a bond of theirs leaves it. */
+  unread: Set<number>;
+  /** Double bonds whose sides can't be told. */
+  either: Set<number>;
+}
+
+function openSheet(doc: Doc, ids: number[], xy?: Vec[]): OpenSheet | null {
+  const s = sheetOf(doc, ids, xy);
+  if (!s || s.n[2] >= 0.35) return null;
+  const { n, c, near } = s;
+  const r = Math.hypot(n[0], n[1]);
+  const u: V3 = [n[1] / r, -n[0] / r, 0];
+  const v = cross(n, u);
+  const at = s.at.map((p) => { const d = sub3(p, c); return { x: c[0] + dot3(d, u), y: c[1] + dot3(d, v) }; });
+  const flat = s.at.filter((_, i) => near[i]);
+  // (turned edge-on by an older version, or by another program: the drawing doesn't say which face it is)
+  const unread = new Set<number>(n[2] < faceTold(sheetWidth(flat)) ? ids : []);
+  const either = new Set<number>();
+  if (near.includes(false)) {
+    const L = doc.style.bondLength || 14.4;
+    const index = new Map(ids.map((id, i) => [id, i]));
+    const nbrs = (i: number) => doc.neighbors(ids[i]).map((a) => index.get(a.id)).filter((k): k is number => k !== undefined);
+    const done = new Set<number>();
+    ids.forEach((id, i) => {
+      if (!near[i]) { unread.add(id); return; }
+      for (const k of nbrs(i)) {
+        if (near[k]) continue;
+        unread.add(id);
+        if (done.has(k)) continue;
+        // a group off the sheet is drawn away from the sheet atom's other bonds, clear of them
+        const part = [k];
+        done.add(k);
+        for (const p of part) for (const q of nbrs(p)) if (!near[q] && !done.has(q)) { done.add(q); part.push(q); }
+        let dx = 0, dy = 0;
+        for (const q of nbrs(i)) if (near[q]) { const l = Math.hypot(at[q].x - at[i].x, at[q].y - at[i].y) || 1; dx -= (at[q].x - at[i].x) / l; dy -= (at[q].y - at[i].y) / l; }
+        const l = Math.hypot(dx, dy);
+        [dx, dy] = l > 0.05 ? [dx / l, dy / l] : [1, 0];
+        const mx = at[i].x + L * dx - at[k].x, my = at[i].y + L * dy - at[k].y;
+        for (const p of part) at[p] = { x: at[p].x + mx, y: at[p].y + my };
+      }
+    });
+    for (const id of unread) for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (b.order !== 2 || !index.has(b.a1) || !index.has(b.a2)) continue;
+      // (told by a neighbour in the sheet on each end)
+      const told = (e: number, o: number) => near[index.get(e)!] && nbrs(index.get(e)!).some((k) => ids[k] !== o && near[k]);
+      if (near.includes(false) && !(told(b.a1, b.a2) && told(b.a2, b.a1))) either.add(bid);
+    }
+  }
+  return { at, unread, either };
+}
+
+/** Where a foreshortened flat sheet's atoms are, opened out on its showing face, whose wedges
+ * still describe it. A puckered structure or a genuinely collinear drawing has no such view. */
+export function sheetView(doc: Doc, ids: number[], xy?: Vec[]): Vec[] | null {
+  return openSheet(doc, ids, xy)?.at ?? null;
+}
+
+/**
+ * The unit normal (toward the reader) of a stereocentre drawn flat, its bonds in or near one plane, in
+ * a drawing with depths; null for one with a 3-D shape's angles, or whose bonds' depths aren't all
+ * known. `hand`: the handedness its depths alone would give (drawnHand's sign), 0 when truly flat: a
+ * group carried as a flat piece on a chair has its first bond a little off its plane, which says
+ * nothing about its configuration.
+ */
+export function flatCentre(doc: Doc, id: number): { n: V3; hand: number } | null {
+  const o = doc.atoms.get(id)!, nbrs = doc.neighbors(id).sort((a, b) => a.id - b.id);
+  if (nbrs.length < 3 || nbrs.length > 4 || o.depth === undefined || nbrs.some((a) => a.depth === undefined)) return null;
+  const v = nbrs.map((a): V3 => { const d: V3 = [a.x - o.x, a.y - o.y, a.depth! - o.depth!], l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
+  let n: V3 | null = null, area = 0.1, off = 0;
+  for (let i = 0; i < v.length; i++) {
+    const [p, q, r] = v.filter((_, k) => k !== i || v.length === 3);
+    const w = cross(sub3(q, p), sub3(r, p)), l = Math.hypot(...w);
+    // (how far the centre is from the plane through the ends of three bonds: a third of a bond in a tetrahedron)
+    if (l > 0.1) off = Math.max(off, Math.abs(dot3(p, w)) / l);
+    if (l > area) { area = l; const s = w[2] < 0 ? -1 : 1; n = [(s * w[0]) / l, (s * w[1]) / l, (s * w[2]) / l]; }
+  }
+  if (!n || off > 0.22) return null;
+  return { n, hand: off < 0.05 ? 0 : Math.sign(v.length === 3 ? det3(v[0], v[1], v[2]) : det3(sub3(v[1], v[0]), sub3(v[2], v[0]), sub3(v[3], v[0]))) };
 }
 
 /**
@@ -827,7 +1057,20 @@ function nearlyHexagon(doc: Doc, ring: number[]): boolean {
  * keeps its drawing.
  */
 export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
-  return standInPass(doc, atoms, new Map());
+  let out = standInPass(doc, atoms, new Map());
+  // a centre drawn flat on a chair's or a cage's side chain and seen nearly from its edge: its wedge
+  // can't be read there, so it is not known (openSheet does this for whole sheets)
+  for (const id of atoms) {
+    if (doc.atoms.get(id)?.depth === undefined || out?.opened?.has(id)) continue;
+    const wedges = (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!, s = stereoSense(b); return (s === 'up' || s === 'down') && stereoAnchor(doc, b) === id; });
+    if (!wedges.length) continue;
+    const flat = flatCentre(doc, id);
+    if (!flat || flat.n[2] >= 0.2) continue;
+    out ??= { moves: new Map(), bonds: new Map() };
+    (out.unread ??= new Set()).add(id);
+    for (const bid of wedges) { const b = doc.bonds.get(bid)!; out.bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 }); }
+  }
+  return out;
 }
 
 /**
@@ -836,9 +1079,6 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
  * it wasn't read as a chair or boat there.
  */
 function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face> | null>): RingLayout | null {
-  // (most structures have no ring drawn other than as a regular hexagon: found at once, without
-  // looking for rings, which takes long in a large lattice)
-  if (onHexGrid(doc, atoms)) return null;
   // (which way round the ring's atoms go on the page: a face read for one order of the ring is
   // the other face for the other order)
   const pageTurn = (vr: ViewRing) => Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
@@ -860,6 +1100,32 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
   let out: RingLayout | null = null;
   // (atoms of the rings redrawn flat)
   const flat = new Set<number>();
+  // Read each sheet together, including any centres on opposite sides of a double bond
+  // and rings whose branches cannot be turned independently.
+  const visited = new Set<number>();
+  for (const id of atoms) {
+    if (visited.has(id) || doc.atoms.get(id)?.depth === undefined) continue;
+    const ids = [...doc.fragmentOf(id)].filter((k) => atoms.has(k));
+    for (const k of ids) visited.add(k);
+    if (!mayHaveStereo(doc, ids) && !ids.some((k) => doc.atoms.get(k)?.hDot)) continue;
+    const open = openSheet(doc, ids);
+    if (!open) continue;
+    out ??= { moves: new Map(), bonds: new Map() };
+    out.opened ??= new Set();
+    for (const [i, k] of ids.entries()) { flat.add(k); out.opened.add(k); out.moves.set(k, open.at[i]); }
+    // a wedge that can't be read is shown plain: not known, rather than perhaps the wrong way round
+    for (const k of open.unread) {
+      (out.unread ??= new Set()).add(k);
+      for (const bid of doc.adj.get(k) ?? []) {
+        const b = doc.bonds.get(bid)!, sense = stereoSense(b);
+        if ((sense === 'up' || sense === 'down') && stereoAnchor(doc, b) === k) out.bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 });
+      }
+    }
+    for (const bid of open.either) { const b = doc.bonds.get(bid)!; out.bonds.set(bid, { display: 'wavy', a1: b.a1, a2: b.a2 }); }
+  }
+  // (most structures have no ring drawn other than as a regular hexagon: found at once, without
+  // looking for rings, which takes long in a large lattice)
+  if (flat.size === atoms.size || onHexGrid(doc, atoms)) return out;
   // a second shaped ring that the first one's redrawing moves (two chairs in one structure)
   let later = false;
   // shaped rings that can't be redrawn flat (fused or bridged, as a decalin drawn as two chairs)
@@ -867,6 +1133,7 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
   const done = new Set<string>();
   const looked = new Set<number>();
   for (const id of atoms) {
+    if (flat.has(id)) continue;
     const a = doc.atoms.get(id);
     // (a ring atom with a stereocentre on it has three or four bonds)
     if (!a || a.multi || doc.degree(id) < 3) continue;
@@ -939,6 +1206,7 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
     if (more) {
       for (const [k, v] of more.moves) out.moves.set(k, v);
       for (const [k, v] of more.bonds) out.bonds.set(k, v);
+      if (more.unread) out.unread = new Set([...(out.unread ?? []), ...more.unread]);
     }
   }
   return out;
@@ -1077,6 +1345,16 @@ export function drawnHand(doc: Doc, c: number, bid: number, up: boolean): number
   const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
   const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
   const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+  return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
+}
+
+/** The handedness an atom's own depth and its neighbours' give it, by the same measure as `drawnHand`; 0 when they can't say. */
+function depthHand(doc: Doc, c: number): number {
+  const here = doc.atoms.get(c);
+  const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x)).map((x) => doc.atoms.get(x.a1 === c ? x.a2 : x.a1)!).sort((u, w) => u.id - w.id);
+  if (here?.depth === undefined || nbrs.length < 3 || nbrs.length > 4 || nbrs.some((q) => q.depth === undefined)) return 0;
+  const v = nbrs.map((q): V3 => { const d = sub3([q.x, q.y, q.depth!], [here.x, here.y, here.depth!]), l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
+  const d = v.length === 3 ? det3(v[0], v[1], v[2]) : det3(sub3(v[1], v[0]), sub3(v[2], v[0]), sub3(v[3], v[0]));
   return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
 }
 

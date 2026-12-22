@@ -7975,7 +7975,10 @@ export class Editor {
    * cycle is selected.
    */
   insertCycle(spec: CycleSpec, look: CycleLook, at: Vec, page?: { w: number; h: number }, exact = false): void {
-    const stations = this.selectedStructures();
+    // (a ready-made cycle takes as many as its first loop has places for; the rest stay where they
+    // are, outside the cycle, and are said to)
+    const picked = this.selectedStructures(), room = spec.loops[0].stations.length;
+    const stations = picked.slice(0, room), over = picked.length - stations.length;
     let smart: number | null = null;
     this.doc.edit('Catalytic Cycle', () => {
       const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations, this.sel.captions);
@@ -7984,6 +7987,7 @@ export class Editor {
     });
     if (smart !== null) this.selectOnly({ kind: 'shape', id: smart });
     this.changed();
+    if (over) this.onNotice(`This cycle has places for ${room} structures, so ${over} of the ${picked.length} selected ${over === 1 ? 'was' : 'were'} left out. The Catalytic Cycle layout makes a place for each.`);
   }
 
   /**

@@ -35,6 +35,7 @@ export class LiveStereo implements StereoInfo {
   private again = false;
   /** Atoms of structures the engine failed on (it stopped or was restarted): worked out again by retry(). */
   private failed = new Set<number>();
+  private restarts = 0;
 
   constructor(private doc: Doc, private run: StereoRunner) {
     this.watch = doc.watchAtoms();
@@ -85,6 +86,7 @@ export class LiveStereo implements StereoInfo {
 
   /** Work out again the structures the engine failed on, e.g. once it has restarted. */
   retry(): Promise<void> {
+    this.restarts++;
     if (!this.failed.size) return this.running ?? Promise.resolve();
     for (const id of this.failed) this.watch.ids.add(id);
     this.failed.clear();
@@ -144,6 +146,7 @@ export class LiveStereo implements StereoInfo {
 
     for (let i = 0; i < pending.length; i += BATCH) {
       const part = pending.slice(i, i + BATCH);
+      const generation = this.restarts;
       let results: StereoTags[];
       try {
         results = await this.run(part.map((p) => p.job));
@@ -154,10 +157,16 @@ export class LiveStereo implements StereoInfo {
       }
       if (this.cache.size > CACHE_MAX) this.cache.clear();
       part.forEach((p, k) => {
-        this.cache.set(p.key, results[k]);
+        if (!results[k].retryable) this.cache.set(p.key, results[k]);
         // a structure edited meanwhile (its atoms changed or gone) is worked out again on the next
         // pass: labels from the drawing as it was are not shown on it, even for a moment
         const edited = w.all || [...p.frag].some((id) => w.ids.has(id) || !doc.atoms.has(id));
+        if (!edited && results[k].retryable) {
+          // A batch retried one molecule at a time can finish after the replacement worker
+          // has already announced that it is ready.
+          const waiting = generation === this.restarts ? this.failed : w.ids;
+          for (const id of p.frag) waiting.add(id);
+        }
         if (!edited) this.apply(p.frag, p.map, results[k], changedAtoms, changedBonds);
       });
       this.report(changedAtoms, changedBonds);
