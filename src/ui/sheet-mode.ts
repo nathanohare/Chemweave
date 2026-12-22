@@ -2291,7 +2291,14 @@ export class SheetMode {
       if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && region.r2 === region.r1) { first = r; break; }
     }
     if (first < 0) first = region.r1 + (this.hasHeader(s, region) ? 1 : 0);
-    const header = first > 0 ? first - 1 : -1;
+    let header = first > 0 ? first - 1 : -1;
+    // compounds with no structure yet above the first one: the headings go in the header row over
+    // them (the table's, else the column's own heading), and those rows calculate too
+    const table = s.tableAt(first, col);
+    let top = first;
+    while (top - 1 > region.r1 && !this.cellText(s, top - 1, col)) top--;
+    if (table?.header && first > table.range.r1 + 1) top = table.range.r1 + 1;
+    if (top < first && typeof s.values.get(keyOf(top - 1, col)) === 'string') { first = top; header = top - 1; }
     const at = region.c2 + 1;
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
