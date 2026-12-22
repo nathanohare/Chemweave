@@ -213,6 +213,7 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.pattern ? { pattern: s.pattern, ...(col(s.patternColor) ? { patternColor: col(s.patternColor) } : {}), ...(s.patternSize !== undefined ? { patternSpacing: r2(s.patternSize) } : {}), ...(s.patternTransparency ? { patternTransparency: r2(s.patternTransparency) } : {}) } : {}),
     ...(s.dashed ? { dashed: true } : {}), ...(s.dotted ? { dotted: true } : {}),
     ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
+    ...(s.lineTransparency ? { lineTransparency: r2(s.lineTransparency) } : {}),
     ...(s.kind === 'picture' ? { content: contentHash(s.src) } : {}),
   };
 }

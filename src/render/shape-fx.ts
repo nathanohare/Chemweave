@@ -7,7 +7,7 @@ import polygonClipping from 'polygon-clipping';
 import type { Vec } from '../geom';
 import type { BevelKind, Shape } from '../model';
 import { flatten, inkOutline, isPenId } from '../design/geo';
-import { clipHalf, fillShade, signedArea } from './fills';
+import { clipHalf, fillShade, lineClear, signedArea } from './fills';
 import { minus, moveMP, polysMP, regionOf, rgba, type FxPaint, type MP, type Region } from './highlight-fx';
 
 /** Eight ways round, for shrinking an outline. */
@@ -171,7 +171,7 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
     for (let i = 0; i < n; i++) {
       const a = y2 - (reach * i) / n, b = y2 - (reach * (i + 1)) / n - (i < n - 1 ? reach * 0.002 : 0);
       const region = whole.map((ring) => clipHalf(clipHalf(ring, { x: 0, y: -1 }, -a), { x: 0, y: 1 }, b)).filter((ring) => ring.length > 2);
-      const share = r.opacity * (1 - (i + 0.5) / n), alpha = share * solid;
+      const share = r.opacity * (1 - (i + 0.5) / n), alpha = share * (filled ? solid : 1 - lineClear(s));
       if (region.length && alpha > 0.002) paints.push({ region, colour: rgba(ink, alpha), share });
     }
     if (many) out.mirror = { y: turn, paints };

@@ -63,6 +63,12 @@ const inPicture = (ole: OleMark | undefined): boolean => !!ole && (!ole.plain ||
  */
 const hiddenWith = (sh: Shape): Shape => (sh.ole?.hidden && !sh.hidden ? { ...sh, hidden: true } : sh);
 
+/**
+ * What hides a hidden arrow PowerPoint has no line for (a curved or equilibrium arrow): it goes in a
+ * picture of its own, which is hidden and has its name, as a hidden plain structure's (OleMark.plain).
+ */
+const hiddenArrow = (r: Arrow): OleMark | undefined => (r.hidden && !isObject(r.ole) ? { id: -r.id, prog: '', plain: true, ...(r.name?.trim() ? { name: r.name.trim() } : {}), hidden: true } : r.ole);
+
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 
 /**
@@ -102,7 +108,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   // (a plain structure's arrows as any structure's, unless it is hidden: OleMark.plain)
   const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || isElbow(r)) || pptLine(r));
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(r);
-  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(r.ole ? { ole: r.ole } : {}) });
+  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(hiddenArrow(r) ? { ole: hiddenArrow(r) } : {}) });
   for (const sh of doc.shapes.values()) {
     if (sh.picture) continue; // a stand-in for a picture from a ChemDraw file
     if (dia.shapes.has(sh.id)) continue;
@@ -144,7 +150,8 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
       if (isObject(oi) || isObject(oj)) { if (isObject(oi) && isObject(oj) && oi?.id === oj?.id) parent[find(i)] = find(j); continue; }
       // (a plain structure groups as any structure does, whatever its mark's id: only one hidden in the Selection Pane
       // stays apart from what is shown, so hiding its picture hides nothing else)
-      if (!!oi?.hidden !== !!oj?.hidden) continue;
+      // (and an arrow hidden on its own from everything: hiddenArrow)
+      if (!!oi?.hidden !== !!oj?.hidden || ((oi?.id ?? 0) < 0 || (oj?.id ?? 0) < 0)) continue;
       const a = items[i].piece, b = items[j].piece;
       if (a !== undefined || b !== undefined ? a === b : near(items[i].box, items[j].box)) parent[find(i)] = find(j);
     }

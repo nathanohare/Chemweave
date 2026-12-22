@@ -8460,7 +8460,7 @@ export class Editor {
       // the nearest reaction arrow, within four bond lengths of the things
       let best: { id: number; d: number } | null = null;
       for (const r of this.doc.arrows.values()) {
-        if (!isStepArrow(this.doc, r)) continue;
+        if (r.hidden || !isStepArrow(this.doc, r)) continue;
         const d = away(r);
         if (d <= 4 * bond && (!best || d < best.d)) best = { id: r.id, d };
       }
@@ -9974,7 +9974,7 @@ export class Editor {
     if (!schemePrefs.helpers || this.captionEd || this.textFirst && this.tool.kind !== 'arrow') return null;
     const L = this.doc.style.bondLength;
     for (const r of this.doc.arrows.values()) {
-      if (!takesHelpers(r, this.doc)) continue;
+      if (r.hidden || !takesHelpers(r, this.doc)) continue;
       const fresh = this.freshArrow?.id === r.id;
       const shown = (s: ArrowSide) => fresh || this.helperHover?.id === r.id && this.helperHover.side === s;
       for (const side of ARROW_SIDES) {

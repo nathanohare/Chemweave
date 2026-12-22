@@ -49,7 +49,7 @@ import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type Kept
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { picturePart } from './picture-parts';
-import { patternClear, patternInk, shadowLook } from '../render/fills';
+import { lineClear, patternClear, patternInk, shadowLook } from '../render/fills';
 import { FADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
@@ -1511,6 +1511,8 @@ class Writer {
     // split-slide saves it as a hidden shape of its own, as PowerPoint keeps one, so the two are the same here in practice)
     // (a ChemDraw object hidden in PowerPoint's Selection Pane is saved whole, its picture drawn with all its parts: its frame's hidden="1" hides it)
     const part = shownOle(extractDrawing(d, sel));
+    // (a hidden arrow in a picture of its own, split-slide's hiddenArrow: the picture is what is hidden)
+    if (sel.arrows.size && !sel.atoms.size && !sel.captions.size && !sel.shapes.size) for (const r of part.arrows.values()) delete r.hidden;
     // a ChemDraw object not changed here goes back as the file had it, picture and all
     // (one made a plain structure keeps only its Selection Pane name and Hide: OleMark.plain)
     const was = parts.chemdraw.get(sel);
@@ -2008,7 +2010,7 @@ class Writer {
    * orbital's look…) and a print of its look as written, to tell what PowerPoint changed.
    */
   private plainShape(path: string, s: Shape, id: number, lw: number): string {
-    const xmlText = shapeXml(s, id, lw, this.clr);
+    const xmlText = shapeXml(s, id, lw, this.clr, s.link ? this.hlink(s.link) : '');
     const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, ...look } = s;
     const spPr = fragment(/<p:spPr>[\s\S]*<\/p:spPr>/.exec(xmlText)?.[0] ?? '');
     // (with prints of its look and outline as written, to tell what PowerPoint changed: native-print.ts;
@@ -2073,10 +2075,10 @@ class Writer {
     // a curved arrow is a shape drawn along the curve (programs route a connector afresh, square),
     // and so is an elbow PowerPoint has no bent connector for: PowerPoint repairs a connector
     // drawn as a path by deleting the slide's contents
-    if (curved) return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr/>${nvPr}</p:nvSpPr><p:spPr>${frame}${geom}${ln}</p:spPr></p:sp>`;
+    if (curved) return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(name, r.hidden)}/><p:cNvSpPr/>${nvPr}</p:nvSpPr><p:spPr>${frame}${geom}${ln}</p:spPr></p:sp>`;
     const st = site(r.from), end = site(r.to);
     const ends = `${st ? `<a:stCxn id="${st.id}" idx="${st.idx}"/>` : ''}${end ? `<a:endCxn id="${end.id}" idx="${end.idx}"/>` : ''}`;
-    return `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}" name="${xml(name)}"/>${ends ? `<p:cNvCxnSpPr>${ends}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}${nvPr}</p:nvCxnSpPr>` +
+    return `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}"${nameAttrs(name, r.hidden)}/>${ends ? `<p:cNvCxnSpPr>${ends}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}${nvPr}</p:nvCxnSpPr>` +
       `<p:spPr>${frame}${geom}${ln}</p:spPr></p:cxnSp>`;
   }
 
@@ -2533,6 +2535,9 @@ export function geoGeomXml(geo: string | undefined, w: number, h: number, adjust
     `<a:pathLst>${geoPath(o.body, w, h, '')}${o.lines?.length ? geoPath(o.lines, w, h, ' fill="none"') : ''}</a:pathLst></a:custGeom>`;
 }
 
+/** How see-through an outline is, as its color's alpha ('' when solid; ECMA-376 Part 1, 20.1.2.3.1). */
+const lineAlpha = (s: Shape): string => (lineClear(s) ? `<a:alpha val="${Math.round((1 - lineClear(s)) * 100000)}"/>` : '');
+
 /** A design shape's place, outline, fill, line and effects (shadow, glow, reflection, soft edges, bevel), as PowerPoint and Word (in groups) both write them. */
 export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: Rect; geom: string; fill: string; ln: string; shadow: string } {
   const box = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
@@ -2556,7 +2561,7 @@ export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: 
     : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${hex6(tint('#' + fc, 0.85))}">${alpha}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="${fc}">${alpha}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>`
     : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
   const dash = s.dotted ? '<a:prstDash val="sysDot"/>' : s.dashed ? '<a:prstDash val="dash"/>' : '';
-  const ln = width > 0 ? `<a:ln w="${emu(width)}"><a:solidFill>${clr(s.color ?? '#000000')}</a:solidFill>${dash}<a:round/></a:ln>` : '<a:ln><a:noFill/></a:ln>';
+  const ln = width > 0 ? `<a:ln w="${emu(width)}"><a:solidFill>${clr(s.color ?? '#000000', lineAlpha(s))}</a:solidFill>${dash}<a:round/></a:ln>` : '<a:ln><a:noFill/></a:ln>';
   const sl = shadowLook(s, s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h)));
   const outer = s.shadow ? `<a:outerShdw${sl.blur ? ` blurRad="${emu(sl.blur)}"` : ''} dist="${emu(sl.distance)}" dir="${Math.round((((sl.angle % 360) + 360) % 360) * 60000)}" algn="tl" rotWithShape="0"><a:srgbClr val="${hex6(sl.colour)}"><a:alpha val="${Math.round(sl.opacity * 100000)}"/></a:srgbClr></a:outerShdw>` : '';
   // (the shadow with the glow, reflection and soft edges, and the bevel)
@@ -2660,7 +2665,7 @@ function withOwnHides(part: Doc, src: Doc): Doc {
 function shownOle(d: Doc): Doc {
   type Part = { ole?: OleMark; hidden?: boolean };
   const parts: Part[] = [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()];
-  // (the hidden objects with something not hidden on its own: atoms and arrows have no Hide of their own)
+  // (the hidden objects with something not hidden on its own: atoms have no Hide of their own)
   const drawn = new Set<number>();
   for (const x of parts) if (x.ole?.hidden && !x.hidden) drawn.add(x.ole.id);
   for (const x of parts) {
@@ -2753,7 +2758,9 @@ function patternOrGradient(s: Shape, fc: string, alpha: string, clr: ColourXml =
 }
 
 /** A box, oval or line as a PowerPoint shape. */
-function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): string {
+function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml, click = ''): string {
+  // (what a click on a box or an oval does; a line has no action here)
+  const cNvPrEnd = click ? `>${click}</p:cNvPr>` : '/>';
   // (a box's or an oval's own outline width, as drawn here; a line is drawn at the drawing's)
   const width = (s.kind !== 'line' ? s.lineWidth : undefined) ?? (s.bold ? lw * 2.5 : lw);
   const color = hex6(s.color ?? '#000000');
@@ -2762,7 +2769,7 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): s
     const flips = `${s.x2 < s.x1 ? ' flipH="1"' : ''}${s.y2 < s.y1 ? ' flipV="1"' : ''}`;
     const box = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
     return `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Line ${id - 1}`, s.hidden)}/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
-      `<p:spPr>${xfrm(box, flips)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="${emu(width)}"><a:solidFill>${clr(color)}</a:solidFill>${dash}</a:ln></p:spPr></p:cxnSp>`;
+      `<p:spPr>${xfrm(box, flips)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="${emu(width)}"><a:solidFill>${clr(color, lineAlpha(s))}</a:solidFill>${dash}</a:ln></p:spPr></p:cxnSp>`;
   }
   const box = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
   let geom = '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
@@ -2784,9 +2791,9 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): s
     : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${srgb(tint('#' + fc, 0.85).slice(1).toUpperCase())}</a:gs><a:gs pos="100000">${srgb(fc)}</a:gs></a:gsLst>${s.kind === 'oval' ? '<a:path path="circle"><a:fillToRect l="35000" t="30000" r="65000" b="70000"/></a:path>' : '<a:lin ang="2700000" scaled="0"/>'}</a:gradFill>`
     : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
   const outlined = !s.filled || (!!s.fillColor && s.fillColor.toLowerCase() !== (s.color ?? '#000000').toLowerCase());
-  const ln = !outlined ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${emu(width)}"><a:solidFill>${clr(color)}</a:solidFill>${dash}</a:ln>`;
+  const ln = !outlined ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${emu(width)}"><a:solidFill>${clr(color, lineAlpha(s))}</a:solidFill>${dash}</a:ln>`;
   const shadow = s.shadow ? `<a:effectLst><a:outerShdw dist="${emu(s.shadowSize ?? 4 * lw)}" dir="2700000" algn="tl" rotWithShape="0"><a:srgbClr val="C0C0C0"/></a:outerShdw></a:effectLst>` : '';
-  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `${s.kind === 'oval' ? 'Oval' : 'Rectangle'} ${id - 1}`, s.hidden)}/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `${s.kind === 'oval' ? 'Oval' : 'Rectangle'} ${id - 1}`, s.hidden)}${cNvPrEnd}<p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
     `<p:spPr>${xfrm(box, rotAttr(s.rot))}${geom}${fill}${ln}${shadow}</p:spPr></p:sp>`;
 }
 

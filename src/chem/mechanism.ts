@@ -683,7 +683,7 @@ const arrowLines = new WeakMap<Doc, { version: number; lines: { id: number; pts:
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean }[] {
   const got = arrowLines.get(doc);
   if (got && got.version === doc.version) return got.lines;
-  const lines = [...doc.arrows.values()].filter((r) => !isElbow(r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
+  const lines = [...doc.arrows.values()].filter((r) => !isElbow(r) && !r.hidden).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
   arrowLines.set(doc, { version: doc.version, lines });
   return lines;
 }

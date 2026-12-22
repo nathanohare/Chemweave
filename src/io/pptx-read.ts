@@ -239,7 +239,6 @@ function deepGroupShapes(group: Element): DeepShape[] {
 }
 const ACTION_WARNING = 'Some items\' actions on a click or on mouse over (Action Settings in PowerPoint) were left out.';
 const PROGRAM_WARNING = 'Links that run programs or macros were left out.';
-const HIDDEN_ARROW_WARNING = 'Some hidden lines with arrowheads came in shown, as arrows can\'t be hidden here.';
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const PH_PIC_FILL_WARNING = 'Picture fills in placeholders were left out.';
 const CELL_PIC_FILL_WARNING = 'Picture fills in table cells were left out.';
@@ -2075,7 +2074,7 @@ class Reader {
     };
     for (const x of made(doc.shapes)) if (!x.ole?.hidden) doc.updateShape(x.id, { hidden: true });
     for (const x of made(doc.captions)) if (!x.ole?.hidden) doc.updateCaption(x.id, { hidden: true });
-    if (made(doc.arrows).some((x) => !x.ole?.hidden)) this.warnings.add(HIDDEN_ARROW_WARNING);
+    for (const x of made(doc.arrows)) if (!x.ole?.hidden) doc.updateArrow(x.id, { hidden: true });
   }
 
   /**
@@ -2334,7 +2333,7 @@ class Reader {
       if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) return false;
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
       if (tags[TAG.oleOwn] === '1') {
-        if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
+        if ((pane.name || pane.hidden) && !hideArrows(doc, from, pane)) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
         this.noteMirror(doc, from, UNFLIPPED);
         return true;
       }
@@ -2387,7 +2386,7 @@ class Reader {
    */
   private paneMark(doc: Doc, from: number, nv: Element | null): void {
     const pane = paneOf(nv);
-    if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog: CHEMDRAW_PROG, plain: true, ...pane });
+    if ((pane.name || pane.hidden) && !hideArrows(doc, from, pane)) markOle(doc, from, { id: ++this.oleCount, prog: CHEMDRAW_PROG, plain: true, ...pane });
   }
   private oleKept = new Map<number, KeptOle>();
   private picKept = new Map<string, KeptPicture>();
@@ -3055,7 +3054,9 @@ class Reader {
       const geoTag = ownTags[TAG.geo];
       // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
       // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
-      const fancy = fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
+      // (so is one with a see-through outline, made in PowerPoint: a filled box draws an outline here only in another color)
+      const seeLine = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && fillClear(kid(spPr, 'ln')) > 0;
+      const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
       // are read as what they are below: #702)
             const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
@@ -3097,6 +3098,7 @@ class Reader {
         if (look.line && (!look.fill || sh.fillColor)) {
           const plain = sh.bold ? 2.5 * doc.style.lineWidth : doc.style.lineWidth;
           if (Math.abs(look.width - plain) > 0.01) sh.lineWidth = +look.width.toFixed(2);
+          if (look.lineClear) sh.lineTransparency = look.lineClear;
         }
         if (prst === 'roundRect') {
           sh.rounded = true;
@@ -3314,6 +3316,7 @@ class Reader {
       if (pf) sh.picFill = pf;
       Object.assign(sh, this.effects(spPr));
       sh.lineWidth = look.line ? +look.width.toFixed(2) : 0;
+      if (look.line && look.lineClear) sh.lineTransparency = look.lineClear;
       if (look.dashed) sh.dashed = true;
       if (look.dotted) sh.dotted = true;
       const t = theirText();
@@ -3388,11 +3391,7 @@ class Reader {
           sh.text = { ...sh.text, runs: this.relink(sh.text.runs, sp, now) };
         }
         // its link taken away or changed in PowerPoint (or to a slide deleted there), unless PowerPoint has no place for it
-        const was = this.asSaved(sh.link);
-        if (was === GONE || (pr && was !== null && (was ?? null) !== this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick')))) {
-          const link = this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
-          if (link) sh.link = link; else delete sh.link;
-        }
+        this.ownClick(sh, kid(sp, 'nvSpPr', 'cNvPr'), !!pr);
       }
       const made = doc.addShape(sh);
       if (typeof sid === 'number') { if (!this.geoIds.has(sid)) this.geoIds.set(sid, made.id); this.saveId('s', sid, made.id); }
@@ -3452,12 +3451,14 @@ class Reader {
       }
       if (look.dashed) sh.dashed = true;
       if (look.dotted) sh.dotted = true;
+      if (look.line && look.lineClear) sh.lineTransparency = look.lineClear;
       if (look.width > 1.75 * doc.style.lineWidth) sh.bold = true;
       if (look.line && sh.kind !== 'line') {
         const plain = sh.bold ? 2.5 * doc.style.lineWidth : doc.style.lineWidth;
         if (Math.abs(look.width - plain) > 0.01) sh.lineWidth = +look.width.toFixed(2);
       }
     }
+    if (sh.kind !== 'line') this.ownClick(sh, kid(nv, 'cNvPr'), typeof saved?.pr === 'string');
     const made = doc.addShape(sh);
     if (typeof saved?.sid === 'number') this.saveId('s', saved.sid, made.id);
     return true;
@@ -3938,6 +3939,19 @@ class Reader {
   }
 
   /**
+   * A shape saved here with the action it has on a click in PowerPoint now, where that was added,
+   * changed or taken away there (or went to a slide deleted there), unless PowerPoint has no place
+   * for it. `told`: whether the file was saved with the action in PowerPoint's own markup too.
+   */
+  private ownClick(sh: Omit<Shape, 'id'>, cNvPr: Element | null, told: boolean): void {
+    const was = this.asSaved(sh.link);
+    if (was !== GONE && (!told || was === null)) return;
+    const link = this.hlinkOf(kid(cNvPr, 'hlinkClick'));
+    if (was !== GONE && (was ?? null) === link) return;
+    if (link) sh.link = link; else delete sh.link;
+  }
+
+  /**
    * Links added, changed or taken away in PowerPoint on text saved here (its words unchanged),
    * put on our copy of the text. Text whose words don't line up with PowerPoint's is left as saved.
    */
@@ -4067,7 +4081,7 @@ class Reader {
   }
 
   /** How a shape is filled and outlined (its own settings, else its theme style). */
-  private look(sp: Element, spPr: Element | null): { fill: string | null; line: string | null; width: number; dashed: boolean; dotted?: boolean; shaded: boolean } {
+  private look(sp: Element, spPr: Element | null): { fill: string | null; line: string | null; width: number; dashed: boolean; dotted?: boolean; shaded: boolean; lineClear: number } {
     const style = kid(sp, 'style');
     let fill: string | null = null;
     let shaded = false;
@@ -4085,11 +4099,11 @@ class Reader {
       if (ref && ref.getAttribute('idx') !== '0') fill = this.color(ref);
     }
     const ln = kid(spPr, 'ln');
-    let line: string | null = null;
-    if (kid(ln, 'solidFill')) line = this.color(kid(ln, 'solidFill'));
+    let line: string | null = null, lineClear = 0;
+    if (kid(ln, 'solidFill')) { line = this.color(kid(ln, 'solidFill')); lineClear = fillClear(ln); }
     else if (!kid(ln, 'noFill')) {
       const ref = kid(style, 'lnRef');
-      if (ref && ref.getAttribute('idx') !== '0') line = this.color(ref);
+      if (ref && ref.getAttribute('idx') !== '0') { line = this.color(ref); lineClear = clearOf(clrOf(ref)); }
     }
     // (what the outline doesn't say itself is the theme line's that its style names, ECMA-376 Part 1, 20.1.4.2.19
     // lnRef, idx counted from 1; and a line's width is 9525 EMU, 0.75 pt, where nothing gives one, 20.1.2.2.24 ln)
@@ -4097,7 +4111,7 @@ class Reader {
     const w = ln?.getAttribute('w') ?? themed?.getAttribute('w');
     const own = kid(ln, 'prstDash') ?? kid(ln, 'custDash');
     const dash = (own ?? kid(themed, 'prstDash'))?.getAttribute('val');
-    return { fill, line, width: w ? fromEmu(w) : 0.75, dashed: !!dash && dash !== 'solid', dotted: dash === 'sysDot' || dash === 'dot', shaded };
+    return { fill, line, width: w ? fromEmu(w) : 0.75, dashed: !!dash && dash !== 'solid', dotted: dash === 'sysDot' || dash === 'dot', shaded, lineClear };
   }
 
   /** A line or connector: an arrow when it has a head, else a line. */
@@ -4144,6 +4158,7 @@ class Reader {
     if (look.line.toLowerCase() !== '#000000') sh.color = look.line;
     if (look.dashed) sh.dashed = true;
     if (look.dotted) sh.dotted = true;
+    if (look.lineClear) sh.lineTransparency = look.lineClear;
     if (look.width > 1.75 * doc.style.lineWidth) sh.bold = true;
     doc.addShape(sh);
   }
@@ -4471,7 +4486,7 @@ const SHOW_JUMP_OF: Record<string, string> = { firstslide: '#first', lastslide: 
 /** A link saved here to a slide that is no longer in the file. */
 const GONE = Symbol('gone');
 /** A design shape's look: taken from PowerPoint when its fill, outline or effects were changed there. */
-const GEO_LOOK_KEYS = ['color', 'filled', 'fill', 'fillColor', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'fade', 'transparency', 'lineWidth', 'bold', 'dashed', 'dotted', 'hashSpacing', 'shadow', 'shadowBetween', 'shadowSize', 'shadowBlur', 'shadowAngle', 'shadowColor', 'shadowOpacity', 'glow', 'softEdge', 'reflection', 'bevel', 'picFill'] as const;
+const GEO_LOOK_KEYS = ['color', 'filled', 'fill', 'fillColor', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'fade', 'transparency', 'lineWidth', 'lineTransparency', 'bold', 'dashed', 'dotted', 'hashSpacing', 'shadow', 'shadowBetween', 'shadowSize', 'shadowBlur', 'shadowAngle', 'shadowColor', 'shadowOpacity', 'glow', 'softEdge', 'reflection', 'bevel', 'picFill'] as const;
 /** A text box's settings PowerPoint has no place for, kept from our tag when PowerPoint's text is read. */
 const OWN_CAPTION_KEYS = ['piece', 'ole', 'grp', 'grpPath', 'grpName', 'stack', 'attach', 'ignoreWarnings', 'chem', 'results'] as const;
 
@@ -4577,6 +4592,22 @@ function markOle(doc: Doc, from: number, ole: OleMark): void {
   for (const c of [...doc.captions.values()]) if (mine(c.id)) doc.updateCaption(c.id, { ole });
   for (const r of [...doc.arrows.values()]) if (mine(r.id)) doc.updateArrow(r.id, { ole });
   for (const sh of [...doc.shapes.values()]) if (mine(sh.id)) doc.updateShape(sh.id, { ole });
+}
+
+/**
+ * Arrows made from `from` on with nothing else, from a hidden picture (split-slide's hiddenArrow): hidden
+ * themselves, as arrows are here, with the picture's name on a single one. False when there is anything else.
+ */
+function hideArrows(doc: Doc, from: number, pane: { name?: string; hidden?: boolean }): boolean {
+  if (!pane.hidden) return false;
+  const arrows: Arrow[] = [];
+  for (let id = from; id < doc.idMark; id++) {
+    if (doc.atoms.has(id) || doc.captions.has(id) || doc.shapes.has(id)) return false;
+    const r = doc.arrows.get(id);
+    if (r) arrows.push(r);
+  }
+  for (const r of arrows) doc.updateArrow(r.id, { hidden: true, ...(pane.name && arrows.length === 1 ? { name: pane.name } : {}) });
+  return arrows.length > 0;
 }
 
 /** Read a PowerPoint file. Throws only when the file is not a PowerPoint file at all. */
@@ -5041,7 +5072,7 @@ function roundRadius(spPr: Element | null, box: Pick<Shape, 'x1' | 'y1' | 'x2' |
 // (every field of Shape but those is listed, so a field added to Shape must be added here too)
 const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'name' | 'hidden' | 'ring' | 'pin' | 'frame'>]-?: 'number' | 'string' | 'boolean' | 'object' } = {
   piece: 'number', ppt: 'boolean', grp: 'number', grpPath: 'object', grpName: 'string', stack: 'number', poly: 'object', geo: 'string', adjust: 'object', orbital: 'string', orb: 'object',
-  text: 'object', textAlign: 'string', textValign: 'string', lineWidth: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
+  text: 'object', textAlign: 'string', textValign: 'string', lineWidth: 'number', lineTransparency: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
   hashSpacing: 'number', dotted: 'boolean', filled: 'boolean', fill: 'string', fill2: 'string', gradAngle: 'number', gradRadial: 'boolean',
   pattern: 'string', patternColor: 'string', patternSize: 'number', patternTransparency: 'number', patternClear: 'boolean', fillColor: 'string',
   fade: 'number', rounded: 'boolean', radius: 'number', shadow: 'boolean', shadowBetween: 'boolean', shadowSize: 'number', shadowColor: 'string',
@@ -5078,7 +5109,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
 }
 
 /** A box's, oval's or line's look, as PowerPoint can change it (see ourShape). */
-const PLAIN_LOOK_KEYS = ['color', 'filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'dashed', 'dotted', 'bold', 'lineWidth', 'hashSpacing', 'shadow', 'shadowSize', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'transparency'] as const;
+const PLAIN_LOOK_KEYS = ['color', 'filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'dashed', 'dotted', 'bold', 'lineWidth', 'hashSpacing', 'shadow', 'shadowSize', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'transparency', 'lineTransparency'] as const;
 
 /**
  * What each thing on a slide saved here (read with ids from READING_IDS up) is numbered once read:

@@ -111,7 +111,7 @@ export class LayersPanel {
     };
     this.bar.append(
       button('Show All', 'Show every hidden object on the slide', () => this.showAll(false)),
-      button('Hide All', 'Hide every picture, shape, text box and ChemDraw object on the slide (they stay in the file)', () => this.showAll(true)),
+      button('Hide All', 'Hide every picture, shape, arrow, text box and ChemDraw object on the slide (they stay in the file)', () => this.showAll(true)),
       button('Close', 'Close the Selection Pane', () => this.onClose()),
     );
     this.list = document.createElement('div');
@@ -150,12 +150,14 @@ export class LayersPanel {
     const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin && !(hide && x.ole));
     const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
     // (and ChemDraw objects from PowerPoint, every part of each)
+    const arrows = [...doc.arrows.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
     const oles = new Set<number>();
     for (const x of [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values(), ...doc.shapes.values()]) if (x.ole && !!x.ole.hidden !== hide) oles.add(x.ole.id);
-    if (!shapes.length && !caps.length && !oles.size) return;
+    if (!shapes.length && !caps.length && !arrows.length && !oles.size) return;
     this.hooks.edit(hide ? 'Hide All' : 'Show All', () => {
       for (const x of shapes) doc.updateShape(x.id, { hidden: hide || undefined });
       for (const x of caps) doc.updateCaption(x.id, { hidden: hide || undefined });
+      for (const x of arrows) doc.updateArrow(x.id, { hidden: hide || undefined });
       for (const id of oles) this.setOleHidden(doc, id, hide);
     });
   }
@@ -232,10 +234,10 @@ export class LayersPanel {
     // (by its name, where it has one: a PowerPoint line's or connector's)
     // (an arrow that is part of a ChemDraw object from PowerPoint shows and hides with it)
     for (const r of doc.arrows.values()) {
-      if (fig.arrows.has(r.id)) continue;
+      if (fig.arrows.has(r.id) && !r.hidden) continue;
       ++n;
-      const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
-      if (r.ole) row.append(this.eye(doc, false, r.ole, () => {}));
+      const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.hidden || !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
+      row.append(this.eye(doc, !!r.hidden, r.ole, (hide) => doc.updateArrow(r.id, { hidden: hide || undefined })));
       rows.push(row);
     }
     return rows;
