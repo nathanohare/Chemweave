@@ -491,6 +491,18 @@ describe('structures read from SD files', () => {
     expect(sdfText(back.sheets[0], back.drawingStyle)).toContain('    1.4300    0.0000    0.3100 O');
   });
 
+  it('keeps a source molfile whose title is M  END', async () => {
+    const rec = [
+      'M  END', '  Example', '',
+      '  1  0  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.3100 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      'M  END',
+    ].join('\n');
+    const { book } = readSdf(rec + '\n$$$$\n', 'Data');
+    const back = (await readXlsx(await writeXlsx(book, pictures))).book;
+    expect(back.sheets[0].cell(1, 0)?.structure?.source?.molblock).toContain(rec);
+  });
+
   it('takes no records of its own from a file\'s kept molfile', async () => {
     const rec = ['methanol', '  test3d', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
       '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0', '    1.4300    0.0000    0.3100 O   0  0  0  0  0  0  0  0  0  0  0  0', '  1  2  1  0', 'M  END'].join('\n');

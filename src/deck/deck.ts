@@ -18,7 +18,7 @@ import { copyPinned, type PinnedComment } from '../document/comments';
 import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
-import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
+import { DocStyle, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
@@ -1087,9 +1087,9 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     for (const a of [...d.atoms.values()]) {
       // (a 3-D place kept with it, and its depth, go with it as Scale takes them)
       const q = a.xyz && at(a.xyz[0], a.xyz[1]);
-      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}) });
+      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...scaleOwnLabels(a, k) });
     }
-    for (const b of [...d.bonds.values()]) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k) });
+    for (const b of [...d.bonds.values()]) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k), ...scaleOwnLabels(b, k) });
   }
   for (const c of [...d.captions.values()]) if (!c.ph || placeholders) d.updateCaption(c.id, at(c.x, c.y));
   for (const r of [...d.arrows.values()]) {

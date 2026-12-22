@@ -456,7 +456,7 @@ The namer loads automatically a few seconds after the first structure is analyze
   - **Run Again…** in the note runs Full Search or xTB Refine again with other settings.
 - **Export** saves **Gaussian/ORCA Input…**: input files for a DFT calculation: ORCA (.inp) or Gaussian (.gjf). Choose the method (B3LYP-D3(BJ)/def2-SVP and r²SCAN-3c are among those offered), the job (optimize and frequencies, optimize, single point or frequencies), an SMD solvent, the charge and multiplicity (calculated for you), cores and memory, and either this conformer or every conformer shown (one file each, in a zip). Picking the other program changes the Method box at once to that program's usual method (going back brings back what you had there), and you can type any method over it. It also saves every conformer listed as one **XYZ file** or **SD file**, with each one's ΔE.
 
-Structures with R groups or labels that can't be read have no 3-D shape. Metals mostly have no MMFF parameters, so their models are the generator's geometry, not relaxed.
+Structures with R groups or labels that can't be read have no 3-D shape. A numbered repeat group ([CH₂]₄) is drawn out for the model, so all its units are in it. Metals mostly have no MMFF parameters, so their models are the generator's geometry, not relaxed.
 
 ### Newman and sawhorse projections
 

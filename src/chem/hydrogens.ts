@@ -3,9 +3,11 @@
 import type { Atom, Bond, BondDisplay, Doc, Pin } from '../model';
 import type { Vec } from '../geom';
 import { angleOf, DEG, dot, fromAngle, normAngle, sub } from '../geom';
-import { stereoAnchor } from './stereo';
 import { implicitHydrogens } from './elements';
-import { sprout } from './chemgeom';
+import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
+import { det3, type V3 } from './perspective';
+import { sheetOf } from './ring-views';
+import { stereoAnchor, stereoSense } from './stereo';
 
 /** The atoms to work on: the ones given, or every atom when none are. */
 const scope = (doc: Doc, ids: Iterable<number>): number[] => {
@@ -178,6 +180,86 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
 }
 
 /**
+ * The direction for the fourth bond of a stereocentre drawn with three, one a wedge or hash, so the
+ * wedge still says the same: `usual`, or the middle of another gap between its bonds (`at`, their
+ * directions, in the order of its neighbours). With three bonds the hydrogen is on the other side
+ * from the wedge; drawn in the page between the two plain bonds, it would say the mirror image
+ * (IUPAC 2006 recommendations, Graphical representation of stereochemical configuration, Pure Appl. Chem. 78, 1897).
+ */
+function keptHand(doc: Doc, id: number, at: number[], usual: number): number {
+  if (at.length !== 3) return usual;
+  const nbrs = doc.neighbors(id);
+  const lift = nbrs.map((o) => {
+    const b = doc.bondBetween(id, o.id), sense = b && stereoAnchor(doc, b) === id ? stereoSense(b) : null;
+    return sense === 'up' ? 1 : sense === 'down' ? -1 : 0;
+  });
+  if (!lift.some((z) => z)) return usual;
+  const v = at.map((t, i): V3 => [Math.cos(t), Math.sin(t), lift[i]]);
+  const from = (p: V3): V3 => [p[0] - v[0][0], p[1] - v[0][1], p[2] - v[0][2]];
+  const now = det3(v[0], v[1], v[2]);
+  // (the hydrogen not drawn is opposite the sum of the three, so the two are of opposite sign)
+  const kept = (t: number) => det3(from(v[1]), from(v[2]), from([Math.cos(t), Math.sin(t), 0])) * now < -0.05;
+  if (Math.abs(now) < 0.05 || kept(usual)) return usual;
+  const s = [...at].sort((p, q) => p - q);
+  const gaps = s.map((p, i) => { const g = (i < 2 ? s[i + 1] : s[0] + 2 * Math.PI) - p; return { g, mid: p + g / 2 }; }).sort((p, q) => q.g - p.g);
+  return gaps.find((x) => kept(x.mid))?.mid ?? usual;
+}
+
+/**
+ * Where an atom's next hydrogen is drawn: where a new bond would go, or, when another atom is
+ * there, turned a little either way (never past another of its bonds, which would change what a
+ * wedge says), or on a shorter bond. The clearest such place when none is quite free.
+ */
+function clearPlace(doc: Doc, id: number, L: number): { x: number; y: number; depth?: number } {
+  const a = doc.atoms.get(id)!, usual = sproutDir(doc, id);
+  const bonds = doc.neighbors(id).map((o) => Math.atan2(o.y - a.y, o.x - a.x));
+  const base = keptHand(doc, id, bonds, Math.atan2(usual.y, usual.x));
+  const d = { x: Math.cos(base), y: Math.sin(base) };
+  const off = (p: number, q: number) => Math.abs(Math.atan2(Math.sin(p - q), Math.cos(p - q)));
+  let best = { x: a.x + L * d.x, y: a.y + L * d.y }, most = -1;
+  for (const l of [L, 0.65 * L]) {
+    const stop = new Set<number>();
+    for (const deg of [0, 20, -20, 40, -40]) {
+      const side = Math.sign(deg), t = base + (deg * Math.PI) / 180;
+      if (stop.has(side)) continue;
+      if (deg && bonds.some((b) => off(b, t) < Math.PI / 6)) { stop.add(side); continue; }
+      const p = { x: a.x + l * Math.cos(t), y: a.y + l * Math.sin(t) };
+      const room = Math.min(L, ...[...doc.atomsNear(p, L)].filter((o) => o.id !== id && !o.multi).map((o) => Math.hypot(o.x - p.x, o.y - p.y)));
+      if (room > 1.5 * MERGE_FRACTION * L) return p;
+      if (room > most) { most = room; best = p; }
+    }
+  }
+  return best;
+}
+
+/** The same on a drawing turned in 3-D: in its own plane (unit normal `n`), in the widest gap between the atom's bonds. */
+function inSheet(doc: Doc, id: number, n: V3, L: number): { x: number; y: number; depth: number } {
+  const a = doc.atoms.get(id)!;
+  const r = Math.hypot(n[0], n[1]);
+  const u: V3 = r > 1e-6 ? [n[1] / r, -n[0] / r, 0] : [1, 0, 0];
+  const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const angle = (from: Atom, to: Atom) => {
+    const d = [to.x - from.x, to.y - from.y, (to.depth ?? 0) - (from.depth ?? 0)];
+    return Math.atan2(d[0] * v[0] + d[1] * v[1] + d[2] * v[2], d[0] * u[0] + d[1] * u[1] + d[2] * u[2]);
+  };
+  const nbrs = doc.neighbors(id), round = nbrs.map((o) => angle(a, o)), at = [...round].sort((p, q) => p - q);
+  let t = 0;
+  if (at.length === 1 && doc.bondBetween(id, nbrs[0].id)?.order === 3) t = at[0] + Math.PI;
+  else if (at.length === 1) {
+    // (across from the chain it ends)
+    const next = doc.neighbors(nbrs[0].id).find((o) => o.id !== id);
+    const s = next ? Math.sin(angle(nbrs[0], next) - angle(nbrs[0], a)) : 1;
+    t = at[0] + (s > 0 ? 2 : -2) * (Math.PI / 3);
+  } else if (at.length) {
+    let wide = -1;
+    at.forEach((p, i) => { const g = (i + 1 < at.length ? at[i + 1] : at[0] + 2 * Math.PI) - p; if (g > wide) { wide = g; t = p + g / 2; } });
+  }
+  t = keptHand(doc, id, round, t);
+  const c = L * Math.cos(t), s = L * Math.sin(t);
+  return { x: a.x + c * u[0] + s * v[0], y: a.y + c * u[1] + s * v[1], depth: (a.depth ?? 0) + c * u[2] + s * v[2] };
+}
+
+/**
  * Whether an atom can show its hydrogen as an H-Dot or H-Dash: a carbon with no label, charge or
  * radical, three single bonds to atoms, and so one hydrogen (a ring fusion, or a ring carbon with a
  * substituent). These are the carbons whose mark gives them a configuration (molfile.ts); on any
@@ -220,14 +302,36 @@ export function dropStaleHMarks(doc: Doc, before: ReadonlyMap<string, unknown>):
 /** Draw each of these atoms' hydrogens as H atoms on bonds. Returns how many were added. */
 export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
   let added = 0;
+  // (the normal of the turned sheet each structure is, if it is one: worked out once, before any is added)
+  const tilts = new Map<number, V3 | null>();
+  const tilt = (id: number): V3 | null => {
+    if (doc.atoms.get(id)?.depth === undefined) return null;
+    if (!tilts.has(id)) {
+      const f = [...doc.fragmentOf(id)], n = sheetOf(doc, f)?.n ?? null;
+      for (const k of f) tilts.set(k, n);
+    }
+    return tilts.get(id)!;
+  };
   for (const id of [...ids]) {
     const a = doc.atoms.get(id);
     if (!a || a.z === 1 || a.attach || a.multi || a.label) continue;
     const n = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
     // (an H-Dot's or H-Dash's hydrogen, now drawn, takes its wedge or hashed wedge, pointing
     // from the carbon: the dot is a hydrogen toward the viewer, the dash one away)
-    const look = a.hDot === 'dot' ? 'wedge' : a.hDot === 'dash' ? 'hashWedge' : 'solid', set = n === 1 ? stereoHydrogens(doc, id)[0] : undefined;
-    for (let i = 0; i < n; i++) { sprout(doc, id, 1, set?.look ?? (i === 0 ? look : 'solid'), 1, set?.way); added++; }
+    const look = a.hDot === 'dot' ? 'wedge' : a.hDot === 'dash' ? 'hashWedge' : 'solid';
+    if (!n) continue;
+    // Explicit H always creates a new atom. A nearby atom belongs to the existing drawing.
+    const L = bondLength(doc, a), style = lookFrom(doc, a);
+    const n3 = tilt(id);
+    // (two wedges of one kind: no plain bond to the hydrogen says what they said, so it has its own)
+    const wedged = [...(doc.adj.get(id) ?? [])].filter((b) => stereoAnchor(doc, doc.bonds.get(b)!) === id).length;
+    const kept = n === 1 && !n3 && wedged > 1 ? stereoHydrogens(doc, id)[0] : undefined;
+    for (let i = 0; i < n; i++) {
+      const at = n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
+      const h = doc.addAtom(at.x, at.y, 1, { ...style.atom, ...(at.depth === undefined ? {} : { depth: at.depth, xyz: [at.x, at.y, -at.depth] as [number, number, number] }) });
+      doc.addBond(id, h.id, 1, kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
+      added++;
+    }
     if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });
   }
   return added;

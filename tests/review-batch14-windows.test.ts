@@ -89,6 +89,15 @@ describe('Compound Library selection actions', () => {
   });
 });
 
+describe('Compound Library Add by Name or SMILES', () => {
+  it('says on its button that it also takes a CAS RN and a molfile', async () => {
+    const { lib } = libraryWith(1);
+    await new CompoundLibraryWindow(lib, compoundHost()).open();
+    const b = [...document.querySelectorAll('dialog.compound-library button')].find((x) => x.textContent === 'Add by Name or SMILES…') as HTMLButtonElement;
+    expect(b.title).toMatch(/CAS RN.*molfile/);
+  });
+});
+
 describe('F152: keys on a focused button of the Compound Library press the button', () => {
   it('Enter on Add Selected does not insert; Enter elsewhere still does', async () => {
     const { lib, ids } = libraryWith(3);
