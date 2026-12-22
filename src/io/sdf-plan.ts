@@ -9,6 +9,7 @@ import { sdValue } from './sd-text';
 type Structured = NonNullable<ReturnType<Sheet['cell']>>['structure'];
 
 /** What a cell shows, as text for a file. */
+// duplicate-ok: the grid's own (sheet-mode.ts) says #BUSY! for a value still being worked out, which no file should hold
 export function cellText(s: Sheet, r: number, c: number): string {
   const v = s.values.get(keyOf(r, c));
   if (s.cell(r, c)?.structure) return typeof v === 'string' ? v : '';
