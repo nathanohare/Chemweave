@@ -6,6 +6,7 @@ import { CellError, Value, isError } from './values';
 import { roundTo } from './evaluate';
 import { unitOfFormat } from './units';
 import { readDateTime, serialParts } from './dates';
+import { widePieces } from '../text/layout';
 
 export interface Shown {
   text: string;
@@ -37,6 +38,17 @@ export function generalNumber(n: number): string {
   let s = r.toFixed(dec);
   if (s.includes('.')) s = s.replace(/\.?0+$/, '');
   return s === '-0' ? '0' : s;
+}
+
+/**
+ * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where the cell is
+ * long enough for it, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
+ */
+export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: { w: number; h: number; line: number }, widthOf: (text: string) => number): string {
+  const a = (rotate * Math.PI) / 180, stacked = rotate === 255;
+  const room = stacked ? cell.h : Math.min(cell.w / Math.max(1e-6, Math.abs(Math.cos(a))), cell.h / Math.max(1e-6, Math.abs(Math.sin(a))));
+  const long = (t: string) => (stacked ? t.length * cell.line : widthOf(t));
+  return numberFitting(n, text, fmt, room, long);
 }
 
 /**
@@ -103,16 +115,16 @@ function lettersFit(word: string, width: number, widthOf: (t: string) => number)
   return fits;
 }
 
-/** Text broken between its words, and at its own line breaks, into lines that fit a width; `inWords`: inside a word longer than a line too, as Excel breaks text. */
+/** Text broken between its words (Chinese and Japanese between their characters), and at its own line breaks, into lines that fit a width; `inWords`: inside a word longer than a line too, as Excel breaks text. */
 export function wrapWords(text: string, width: number, widthOf: (t: string) => number, inWords = false): string[] {
   const out: string[] = [];
-  for (const para of text.split('\n')) {
+  for (const para of text.split(/\r\n|\r|\n/)) {
     let line = '';
-    for (const word of (para.match(/\S*\s|\S+$/g) ?? [para])) {
-      if (line && widthOf(line + word) <= width) { line += word; continue; }
+    // (the space after a word may hang past the edge)
+    for (const word of (para.match(/\S*\s|\S+$/g) ?? [para]).flatMap(widePieces)) {
+      if (line && widthOf((line + word).trimEnd()) <= width) { line += word; continue; }
       if (line) out.push(line.trimEnd());
       line = word;
-      // (the space after a word may hang past the edge)
       if (inWords) for (let n = lettersFit(line, width, widthOf); n < line.trimEnd().length; n = lettersFit(line, width, widthOf)) { out.push(line.slice(0, n)); line = line.slice(n); }
     }
     out.push(line.trimEnd());

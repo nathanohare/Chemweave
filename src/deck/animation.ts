@@ -330,6 +330,13 @@ export function scalePath(path: string, k: number): string {
   return path.replace(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g, (n) => f4(Number(n) * k));
 }
 
+/** A path `kx` times as far across and `ky` times as far down (its numbers come in pairs, across then down). */
+export function stretchPath(path: string, kx: number, ky: number): string {
+  if (!(kx > 0) || !(ky > 0) || !Number.isFinite(kx) || !Number.isFinite(ky) || (kx === 1 && ky === 1)) return path;
+  let across = false;
+  return path.replace(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g, (n) => { across = !across; return f4(Number(n) * (across ? kx : ky)); });
+}
+
 /** The same path run backwards, from where it ended (PowerPoint's Reverse Path Direction). */
 export function reversePath(path: string): string {
   const pts = pathPoints(path);

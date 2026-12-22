@@ -4,7 +4,7 @@
 // fonts' published widths, so what is on screen is what prints.
 
 import type { Rect } from '../geom';
-import { PAGE_GAP, mathsIn, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
+import { PAGE_GAP, boxObjects, mathsIn, type DocLayout, type PageBox, type PlacedObject } from '../document/doc-layout';
 import { SHEET_MARGIN, breaksIn, continuous, outlineMarks, type DocViewKind } from '../document/doc-views';
 import type { LaidLine } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
@@ -14,15 +14,17 @@ import type { InkPreview } from './page-ink';
 import { isInkObject } from '../document/ink-objects';
 import { boxTextTop, drawInk, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
 import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
+import { plainSize } from '../document/hf-bodies';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
 import { rowSpanOf, spanOf } from '../table';
 import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
-import { selectionRects, selectionRectsNear } from '../text/layout';
+import { selectionRects, selectionRectsNear, wavyLines, type TextLayout } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawParaBorders, drawParaShading } from '../document/para-borders';
+import { meet } from './print-ink';
 
 /** Grey space round the pages, in pixels. */
 const PAD_X = 24;
@@ -54,6 +56,10 @@ export interface Overlay {
   found: [number, number][];
   /** Found text in table cells (places in the cell's own text). */
   foundCells?: { id: number; r: number; c: number; start: number; end: number }[];
+  /** Wavy underlines in table cells. */
+  cellSquiggles?: { id: number; r: number; c: number; start: number; end: number; color: string }[];
+  /** A table's column border being dragged: the table, and where the border is now (in the document's coordinates). */
+  columnEdge?: { id: number; x: number } | null;
   /** The text box being typed into, and its selection (in the document's coordinates). */
   editing?: { id: number; cell?: boolean; selection: Rect[] } | null;
   /** Text with comments on it, shaded (more strongly for the comment being looked at). */
@@ -642,7 +648,7 @@ export class DocView {
       const win = endless ? this.inView(lay, page, oy) : null;
       const p = win ? { ...page, first: win.first, end: win.end } : page;
       const shows = (y1: number, y2: number) => !win || (y2 >= win.top && y1 <= win.bottom);
-      if (!endless) { drawHeaderFooter(ctx, t, p); drawHfBodies(ctx, t, lay, p.index, (o) => this.object(ctx, t, o, lay)); drawLineNumbers(ctx, lay, p.index, '#555'); drawChangeBars(ctx, lay, p.index); }
+      if (!endless) { drawHeaderFooter(ctx, t, p); drawHfBodies(ctx, t, lay, p.index, (o) => this.hfObject(ctx, t, lay, p, o, !!ov.hf)); drawLineNumbers(ctx, lay, p.index, '#555'); drawChangeBars(ctx, lay, p.index); }
       drawParaShading(ctx, lay.frames, p.index);
       // the found text and the selection, under the text
       const from = lay.text.lines[p.first]?.start ?? 0;
@@ -664,7 +670,7 @@ export class DocView {
         for (const r of rectsOn(lay, p, ...ov.selection)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
       }
       // figures behind the text first, then the text, then the rest
-      for (const o of lay.objects) if (o.page === p.index && o.wrap === 'behind' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
+      for (const o of lay.objects) if (o.page === p.index && o.box === undefined && o.wrap === 'behind' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       drawLayout(ctx, lay.text, 0, 0, p.first, p.end);
       if (this.showMarks) drawMarks(ctx, lay.text, 0, 0, p.first, p.end);
       drawNoteRules(ctx, lay, p.index);
@@ -679,27 +685,8 @@ export class DocView {
       }
       // (the found text in their cells, over the cells' shading)
       ctx.fillStyle = FOUND;
-      for (const h of ov.foundCells ?? []) {
-        const tb = lay.tables.get(h.id), row = tb?.rows[h.r];
-        const table = t.objects[h.id];
-        if (!tb || !row || row.page !== p.index || table?.kind !== 'table') continue;
-        // (a merged cell is as tall as the rows it spans, and one that ends in a row of an exact height cuts off what doesn't fit)
-        const down = rowSpanOf(table.table, h.r, h.c);
-        const high = tb.hs.slice(h.r, h.r + down).reduce((a, b) => a + b, 0);
-        if (!shows(row.y, row.y + high)) continue;
-        const cut = !!table.table.rowH?.[h.r + down - 1]?.exact;
-        const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
-        if (!cell || !m) continue;
-        // (where drawDocTable draws the cell's text)
-        const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
-        const left = row.x + tb.xs[h.c], right = row.x + tb.xs[h.c + spanOf(table.table, h.r, h.c)];
-        for (const r of selectionRectsNear(cell, h.start, h.end)) {
-          let x1 = x + r.x1, x2 = x + r.x2, y1 = y + r.y1, y2 = y + r.y2;
-          if (cut) { x1 = Math.max(x1, left); x2 = Math.min(x2, right); y1 = Math.max(y1, row.y); y2 = Math.min(y2, row.y + high); }
-          if (x2 > x1 && y2 > y1) ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
-        }
-      }
-      for (const o of lay.objects) if (o.page === p.index && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
+      for (const h of ov.foundCells ?? []) for (const r of inCell(t, lay, p.index, h, shows)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+      for (const o of lay.objects) if (o.page === p.index && o.box === undefined && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       const px = 1 / k;
       // a structure drawn in place: over the page (faded, as it can't be changed meanwhile)
       const live = this.live;
@@ -712,7 +699,12 @@ export class DocView {
         if (!inPage(s.start, s.end)) continue;
         ctx.strokeStyle = s.color;
         ctx.lineWidth = 1.1 * px;
-        for (const r of rectsOn(lay, p, s.start, s.end)) squiggle(ctx, r, px);
+        for (const r of wavyLines({ ...lay.text, lines: lay.text.lines.slice(p.first, p.end) }, s.start, s.end)) squiggle(ctx, r, px);
+      }
+      for (const s of ov.cellSquiggles ?? []) {
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 1.1 * px;
+        for (const r of wavyInCell(t, lay, p.index, s, shows)) squiggle(ctx, r, px);
       }
       if (ov.marks) drawMarksOn(ctx, lay, page, ov.marks, px);
       if (clipped) ctx.restore();
@@ -801,6 +793,23 @@ export class DocView {
         ctx.fillRect(row.x + tb.xs[b.c0], row.y, tb.xs[b.c1 + 1] - tb.xs[b.c0], tb.hs[r]);
       }
     }
+    if (ov.columnEdge) {
+      // (a dashed line down the table where the border would go, on every page the table is on)
+      const tb = lay.tables.get(ov.columnEdge.id);
+      const down = new Map<number, [number, number]>();
+      tb?.rows.forEach((row, r) => { const d = down.get(row.page); if (d) d[1] = row.y + tb.hs[r]; else down.set(row.page, [row.y, row.y + tb.hs[r]]); });
+      ctx.strokeStyle = OBJECT_FRAME;
+      ctx.lineWidth = 1 / k;
+      ctx.setLineDash([4 / k, 3 / k]);
+      for (const [page, [y1, y2]] of down) {
+        at(lay.pages[page] ?? lay.pages[0]);
+        ctx.beginPath();
+        ctx.moveTo(ov.columnEdge.x, y1);
+        ctx.lineTo(ov.columnEdge.x, y2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
     if (ov.editing) {
       const o = lay.objects.find((x) => x.id === ov.editing!.id);
       if (o) {
@@ -872,7 +881,8 @@ export class DocView {
       const l = firstLine.get(m.para);
       if (!l) continue;
       const r = Math.min(4.5, Math.max(3, l.size * 0.3));
-      const x = l.left - 9 - r, y = l.y - l.ascent * 0.38;
+      // (left of a list's bullet or number too)
+      const x = Math.min(l.left, l.marker?.x ?? l.left) - 9 - r, y = l.y - l.ascent * 0.38;
       this.marks.push({ para: m.para, x, y });
       ctx.strokeStyle = '#5b6170';
       ctx.fillStyle = '#5b6170';
@@ -957,6 +967,30 @@ export class DocView {
     }
   }
 
+  /** The page's text between its header and footer (from under the one to over the other), faded while they are typed into. */
+  private hfBetween(t: DocText, lay: DocLayout, p: PageBox): { yh: number; yf: number } {
+    const size = plainSize(styleOf(t, undefined).size, p.hf);
+    const placed = (kind: 'header' | 'footer') => lay.hfs.find((h) => h.page === p.index && h.kind === kind)?.whole.box;
+    const hb = placed('header'), fb = placed('footer');
+    return {
+      yh: Math.max(hb ? hb.y2 : p.top + p.setup.header + size * 1.25, p.top + p.setup.header + size) + 3,
+      yf: Math.min(fb ? fb.y1 : p.top + p.h - p.setup.footer - size * 1.2, p.top + p.h - p.setup.footer - size) - 3,
+    };
+  }
+
+  /** A header's or footer's figure; one floating over the page's text while the header is typed into is left to hfMarks there, which draws it over the fade. */
+  private hfObject(ctx: CanvasRenderingContext2D, t: DocText, lay: DocLayout, p: PageBox, o: PlacedObject, editing: boolean): void {
+    if (!editing || !o.wrap) { this.object(ctx, t, o, lay); return; }
+    const { yh, yf } = this.hfBetween(t, lay, p);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(p.x, p.top, p.w, yh - p.top);
+    ctx.rect(p.x, Math.max(yh, yf), p.w, p.top + p.h - Math.max(yh, yf));
+    ctx.clip();
+    this.object(ctx, t, o, lay);
+    ctx.restore();
+  }
+
   /**
    * Header and footer editing, as in Word: each page's text faded (or hidden, with Show Document
    * Text off), a dashed line under each header and over each footer with its name on a tag, and
@@ -965,17 +999,20 @@ export class DocView {
   private hfMarks(ctx: CanvasRenderingContext2D, t: DocText, lay: DocLayout, visible: PageBox[], at: (p: PageBox) => void, hf: HfOverlay): void {
     const k = this.zoom;
     const secs = sectionsOf(t);
-    const size = Math.min(10, styleOf(t, undefined).size);
     const accent = HF_LINE;
     for (const p of visible) {
       at(p);
-      const placed = (kind: 'header' | 'footer') => lay.hfs.find((h) => h.page === p.index && h.kind === kind)?.whole.box;
-      const hb = placed('header'), fb = placed('footer');
-      const yh = Math.max(hb ? hb.y2 : p.top + p.setup.header + size * 1.25, p.top + p.setup.header + size) + 3;
-      const yf = Math.min(fb ? fb.y1 : p.top + p.h - p.setup.footer - size * 1.2, p.top + p.h - p.setup.footer - size) - 3;
+      const { yh, yf } = this.hfBetween(t, lay, p);
       // the page's own text faded, or hidden
       ctx.fillStyle = hf.showText ? 'rgba(255, 255, 255, 0.55)' : '#fff';
       ctx.fillRect(p.x, yh, p.w, Math.max(0, yf - yh));
+      // (a header's or footer's floating figures reaching over the page's text aren't faded with it)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(p.x, yh, p.w, Math.max(0, yf - yh));
+      ctx.clip();
+      for (const h of lay.hfs) if (h.page === p.index) for (const o of h.objects) if (o.wrap) this.object(ctx, t, o, lay);
+      ctx.restore();
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1 / k;
       ctx.setLineDash([3 / k, 2 / k]);
@@ -1086,6 +1123,7 @@ export class DocView {
       if (n) {
         drawLayout(ctx, n.lay, 0, 0);
         for (const q of mathsIn(n.lay, lay.maths)) drawMath(ctx, q.m, q.x, q.y, q.m.family, q.m.color);
+        for (const q of boxObjects(t, lay, o)) this.object(ctx, t, q, lay);
       }
       return;
     }
@@ -1104,6 +1142,7 @@ export class DocView {
         ctx.clip();
         drawLayout(ctx, bl, bx, by);
         for (const q of mathsIn(bl, lay.maths)) drawMath(ctx, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
+        for (const q of boxObjects(t, lay, o)) this.object(ctx, t, q, lay);
         if (this.showMarks) drawMarks(ctx, bl, bx, by);
         ctx.restore();
       }
@@ -1261,12 +1300,49 @@ function rectsOn(lay: DocLayout, p: PageBox, a: number, b: number, joined = fals
   return selectionRects(sub, a, b, joined);
 }
 
-function squiggle(ctx: CanvasRenderingContext2D, r: Rect, px: number): void {
-  const y = r.y2 - (r.y2 - r.y1) * 0.12;
+/** Where a table cell's text is drawn on a page, and what it is cut off at (null for nothing); null when it isn't on the page, or not in the window. */
+function cellOn(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number }, shows: (y1: number, y2: number) => boolean): { cell: TextLayout; x: number; y: number; cut: Rect | null } | null {
+  const tb = lay.tables.get(h.id), row = tb?.rows[h.r], o = t.objects[h.id];
+  if (!tb || !row || row.page !== page || o?.kind !== 'table') return null;
+  // (a merged cell is as tall as the rows it spans, and one that ends in a row of an exact height cuts off what doesn't fit)
+  const down = rowSpanOf(o.table, h.r, h.c);
+  const high = tb.hs.slice(h.r, h.r + down).reduce((a, b) => a + b, 0);
+  if (!shows(row.y, row.y + high)) return null;
+  const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
+  if (!cell || !m) return null;
+  // (where drawDocTable draws the cell's text)
+  const left = row.x + tb.xs[h.c];
+  const cut = o.table.rowH?.[h.r + down - 1]?.exact ? { x1: left, x2: row.x + tb.xs[h.c + spanOf(o.table, h.r, h.c)], y1: row.y, y2: row.y + high } : null;
+  return { cell, x: left + m.left, y: row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1, cut };
+}
+
+/** Where a stretch of a table cell's text is on a page (none when it isn't on it, or not in the window). */
+function inCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number; start: number; end: number }, shows: (y1: number, y2: number) => boolean): Rect[] {
+  const at = cellOn(t, lay, page, h, shows);
+  if (!at) return [];
+  const { cell, x, y, cut } = at;
+  return selectionRectsNear(cell, h.start, h.end)
+    .map((r) => ({ x1: x + r.x1, x2: x + r.x2, y1: y + r.y1, y2: y + r.y2 }))
+    .map((r) => meet(r, cut ?? null))
+    .filter((r) => r.x2 > r.x1 && r.y2 > r.y1);
+}
+
+/** Where the wavy underline of a stretch of a table cell's text goes on a page. */
+function wavyInCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number; start: number; end: number }, shows: (y1: number, y2: number) => boolean): { x1: number; x2: number; y: number }[] {
+  const at = cellOn(t, lay, page, h, shows);
+  if (!at) return [];
+  const { cell, x, y, cut } = at;
+  return wavyLines(cell, h.start, h.end)
+    .map((r) => ({ x1: x + r.x1, x2: x + r.x2, y: y + r.y }))
+    .map((r) => (cut ? { ...r, x1: Math.max(r.x1, cut.x1), x2: Math.min(r.x2, cut.x2) } : r))
+    .filter((r) => r.x2 > r.x1 && (!cut || (r.y > cut.y1 && r.y <= cut.y2)));
+}
+
+function squiggle(ctx: CanvasRenderingContext2D, r: { x1: number; x2: number; y: number }, px: number): void {
   const step = 2 * px;
   ctx.beginPath();
   for (let x = r.x1, k = 0; x <= r.x2 + 1e-9; x += step, k++) {
-    const yy = y + (k % 2 ? step * 0.6 : 0);
+    const yy = r.y + (k % 2 ? step * 0.6 : 0);
     if (k) ctx.lineTo(x, yy); else ctx.moveTo(x, yy);
   }
   ctx.stroke();

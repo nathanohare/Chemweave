@@ -14,6 +14,7 @@ import { strFromU8 } from 'fflate';
 import { rig, stubBrowser } from './review-batch12-harness';
 import { cellsPicture } from '../src/render/object-picture';
 import { fromDataUrl } from '../src/render/images';
+import { wrapWords } from '../src/sheet/numfmt';
 import { Workbook } from '../src/sheet/workbook';
 import { DEFAULT_THEME } from '../src/sheet/themes';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -55,10 +56,25 @@ describe('Numbers too wide for their column in the picture of an embedded workbo
     expect(shown('melting point', {}).map((x) => x.text)).toEqual(['melting point']);
   });
 
+  it('make their row taller for a date on two lines', () => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    wb.edit('t', () => { s.setInput(0, 0, '46082'); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { numFmt: 'd mmmm yyyy', wrap: true }); });
+    // (a row is 20 pixels, 15 points, tall with one line in it)
+    expect(cellsPicture(wb)!.h).toBeGreaterThan(20);
+  });
+
   it('leave a word longer than a line to be broken inside, as the grid breaks it', () => {
     const lines = shown('dichloromethane', { wrap: true }).map((x) => x.text);
     expect(lines.length).toBeGreaterThan(1);
     expect(lines.join('')).toBe('dichloromethane');
+  });
+
+  it('are broken into lines as the grid breaks them: a word that just fits stays, its space past the edge', () => {
+    const chars = (t: string) => t.length;
+    expect(wrapWords('aaaa bbb cc', 8, chars, true)).toEqual(['aaaa bbb', 'cc']);
+    expect(wrapWords('aaaa bbb cc', 7, chars, true)).toEqual(['aaaa', 'bbb cc']);
+    expect(wrapWords('a\r\nb\rc', 8, chars, true)).toEqual(['a', 'b', 'c']);
   });
 
   it('are in the theme\'s body font where the cell has none', () => {
@@ -181,6 +197,15 @@ describe('Keep with next over several paragraphs', () => {
     const got = placed([['Section', { keepNext: true }], [LONG, { keepLines: true }]]);
     for (const [head, text] of got) expect(text).toBe(head);
     expect(new Set(got.map((g) => g[0]))).toEqual(new Set([0, 1]));
+  });
+
+  it('counts the room of a border above the paragraph a heading is kept with', () => {
+    const edge = { w: 6, color: '#000000' };
+    // (the heading's space after it moves the rest down a point at a time)
+    for (let gap = 0; gap < 14; gap++) {
+      const got = placed([['Section', { keepNext: true, spaceAfter: gap }], [LONG, { border: { top: edge } } as unknown as Partial<ParaStyle>]]);
+      for (const [head, text] of got) expect(text).toBe(head);
+    }
   });
 
   it('moves a heading with its title above a long paragraph, itself kept with the next, that has to split', () => {

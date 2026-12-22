@@ -229,8 +229,11 @@ describe('Batch Convert to SVG', () => {
 describe('Copy as SVG of a Document’s flipped picture', () => {
   it('is flipped as on the page', async () => {
     const pic = { kind: 'picture' as const, src: PNG1, w: 60, h: 30, px: { w: 1, h: 1 } };
-    expect((await documentPictureSvgToShare({ ...pic, flipH: true } as never))!.svg).toContain('transform="translate(60 0) scale(-1 1)"');
-    expect((await documentPictureSvgToShare({ ...pic, flipV: true } as never))!.svg).toContain('transform="translate(0 30) scale(1 -1)"');
+    // (mirrored about its own middle)
+    const flipped = async (f: object) => (await documentPictureSvgToShare({ ...pic, ...f } as never))!.svg;
+    expect(await flipped({ flipH: true })).toContain('transform="translate(30 15) scale(-1 1) translate(-30 -15)"');
+    // (upside down: turned half round, then mirrored)
+    expect(await flipped({ flipV: true })).toContain('transform="rotate(-180 30 15) translate(30 15) scale(-1 1) translate(-30 -15)"');
     expect((await documentPictureSvgToShare(pic as never))!.svg).not.toContain('transform');
   });
 });

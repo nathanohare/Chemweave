@@ -116,7 +116,7 @@ export const INSERT_MENU: MenuEntry[] = [
   { id: 'action-settings', label: 'Action…', modes: 'slides', title: 'What a click on the selected shape or action button does in the slide show' },
   { id: 'insert-bookmark', label: 'Bookmark…', modes: 'document', title: 'Name the paragraph the cursor is in, so links can go to it (Ctrl+Shift+F5)' },
   { id: 'alt-text', label: 'Alt Text…', title: 'Describe the selected picture, chart or structure for screen readers. Saved as alt text in Word, PowerPoint and Excel' },
-  { id: 'new-comment', label: 'New Comment', modes: 'slides sheet' },
+  { id: 'new-comment', label: 'New Comment', modes: 'slides sheet document' },
   { id: 'new-note', label: 'New Note', modes: 'sheet' },
   '-',
   { submenu: 'Ink', modes: 'drawing slides design document sheet', items: [

@@ -10,7 +10,7 @@
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
-import { formatValue, numberFitting, numberWrapping, wrapWords } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, turnedNumber, wrapWords } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
@@ -1750,7 +1750,7 @@ export class SheetView {
     return (style?.wrap ? numberWrapping : numberFitting)(n, text, style?.numFmt, room, (t) => this.textWidth(t, font));
   }
 
-  /** Text broken into lines that fit a width: between words, and inside a word longer than a line, as in Excel. */
+  /** Text broken into lines that fit a width, as in Excel (wrapWords). */
   private wrapLines(text: string, font: string, width: number): string[] {
     return wrapWords(text, width, (t) => this.textWidth(t, font), true);
   }
@@ -2292,7 +2292,11 @@ export class SheetView {
     const lineH = this.lineHeight(style) * this.zoom;
     const valign = style?.valign ?? 'bottom';
     let last = c;
-    if (style?.rotate) { this.drawTurned(text, style, x, y, w, h, pad, align, valign, font); return c; }
+    if (style?.rotate) {
+      if (typeof v === 'number') text = turnedNumber(v, text, style.numFmt, style.rotate, { w, h, line: lineH }, (t) => this.textWidth(t, font));
+      this.drawTurned(text, style, x, y, w, h, pad, align, valign, font);
+      return c;
+    }
     if (style?.wrap) {
       if (typeof v === 'number') text = numberWrapping(v, text, style.numFmt, w - 2 * pad, (t) => this.textWidth(t, font));
       const lines = this.wrapLines(text, font, w - 2 * pad);

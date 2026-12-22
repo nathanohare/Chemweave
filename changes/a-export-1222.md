@@ -11,7 +11,6 @@ Fixed: Copy and paste, web version: copying a drawing while a picture with effec
 Fixed: Pictures: a shape filled with a picture is waited for before copying or exporting, and Copy as SVG says when the picture had to be left out.
 Fixed: Batch Convert: a drawing whose pictures could not be read is reported, instead of being saved as an empty SVG file.
 Fixed: File ▸ Export ▸ Export PDF and the Print screen say when a picture was left out because its effects could not be worked in, not only cropped ones, and count one on a slide layout or in a page header once.
-Fixed: Document: Copy as SVG of a flipped picture gives it flipped, as on the page.
 Fixed: File ▸ Export ▸ Export PDF: a font that stands in for two others is put in the file once, so such files are smaller.
 Fixed: Pictures: when the browser can't make a picture (one too large for it), a slide zoom, a cover page or a picture with effects is left without one and tried again, instead of keeping a broken picture, and no empty picture is sent to an AI model.
 Fixed: Files: an SVG picture is placed at its right size when a comment before its contents mentions another SVG or is very long, or its title or label holds a ">".
