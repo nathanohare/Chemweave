@@ -67,7 +67,17 @@ describe('a neutral metal oxide typed alone has no hydrogens', () => {
       doc.edit('p', () => { id = doc.addAtom(0, 0, 6, { label }).id; });
       const a = doc.atoms.get(id)!;
       expect(labelTipBonds(doc, a), label).toEqual([0]);
-      expect(JSON.stringify(labelTip(label, labelTipBonds(doc, a))), label).toContain(hill(label));
+      const tip = labelTip(label, labelTipBonds(doc, a))!;
+      expect(tip.formula, label).toBe(hill(label));
+      // (with no place to join a structure)
+      expect(tip.smiles, label).not.toContain('*');
+    }
+  });
+  it('and one that is not read has no tooltip', () => {
+    for (const label of ['V6O13', 'W18O49']) {
+      const doc = new Doc();
+      doc.edit('p', () => { doc.addAtom(0, 0, 6, { label }); });
+      expect(labelTip(label, labelTipBonds(doc, [...doc.atoms.values()][0])), label).toBeNull();
     }
   });
   it('one in a low state, with one oxygen, gains none either', () => {
@@ -75,7 +85,19 @@ describe('a neutral metal oxide typed alone has no hydrogens', () => {
   });
 });
 
+describe('oxides of the metals whose symbols are abbreviations too', () => {
+  it.each(['Pr2O3', 'Ac2O3', 'Am2O3', 'Cm2O3', 'Pm2O3', 'Np2O5'])('%s', (label) => {
+    expect(drawn(label)).toBe(hill(label));
+    expect(speciesFormula(readSpecies(label)!)).toBe(hill(label));
+  });
+  it('dipropyl trisulfide stays one', () => { expect(speciesFormula(readSpecies('Pr2S3')!)).toBe('C6H14S3'); });
+});
+
 describe('dioxyhalides', () => {
+  it('permanganyl fluoride has its fluorine on the manganese', () => {
+    expect(drawn('MnO3F')).toBe('FMnO3');
+    expect(labelGraph('MnO3F', 0)!.bonds.map((b) => [b.a, b.order])).toEqual([[0, 2], [0, 2], [0, 2], [0, 1]]);
+  });
   it.each(['CrO2Cl2', 'MoO2Cl2', 'WO2Cl2', 'UO2Cl2', 'CrO2F2'])('%s is one molecule with its halogens on the metal', (label) => {
     const g = readSpecies(label)!.graph;
     expect(drawn(label)).toBe(hill(label));
@@ -83,7 +105,31 @@ describe('dioxyhalides', () => {
   });
 });
 
+describe('sulfides, selenides and tellurides', () => {
+  const bondsOf = (label: string) => labelGraph(label, 0)!.bonds.map((b) => b.order).sort();
+  it.each(['CdSe', 'ZnSe', 'HgSe', 'PbSe', 'FeSe', 'SnSe', 'GaSe', 'GaS', 'GeSe', 'GeSe2', 'CdTe', 'ZnTe', 'PbTe', 'MoSe2', 'WSe2', 'TiSe2', 'NbSe2', 'PtSe2', 'SnSe2', 'MoTe2', 'Bi2Te3', 'Cu2Se'])('%s has no hydrogens', (label) => {
+    expect(drawn(label)).toBe(hill(label));
+    expect(speciesFormula(readSpecies(label)!)).toBe(hill(label));
+  });
+  it('CdSe with its molar mass in the CRC Handbook', () => {
+    expect(Math.abs(engine('CdSe').mass - 191.37)).toBeLessThan(0.03);
+  });
+  // (S. Furuseth et al., Acta Chem. Scand. 1975, A29, 623, for TiS3 and those like it; R. Allmann et al., Monatsh. Chem.
+  // 1964, 95, 1434, for VS4; pyrite and those like it, Greenwood and Earnshaw, chapter 15)
+  it('TiS3, VS4 and FeS2 have a pair of sulfurs joined to each other, and no hydrogens', () => {
+    for (const l of ['TiS3', 'ZrS3', 'HfS3', 'NbS3', 'TaS3', 'NbSe3', 'VS4', 'FeS2', 'CoS2', 'MnS2']) expect(drawn(l), l).toBe(hill(l));
+    expect(bondsOf('TiS3')).toEqual([1, 1, 1, 2]);
+    expect(bondsOf('VS4')).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(bondsOf('FeS2')).toEqual([1, 1, 1]);
+    expect(bondsOf('MoS3')).toEqual([2, 2, 2]);
+  });
+});
+
 describe('peroxides', () => {
+  it.each(['Li2O2', 'Na2O2', 'K2O2', 'Rb2O2', 'Cs2O2'])('%s is two metal ions and a peroxide', (label) => {
+    expect(drawn(label)).toBe(hill(label));
+    expect(readSpecies(label)!.graph.atoms.map((a) => a.charge).sort()).toEqual([-1, -1, 1, 1]);
+  });
   it.each(['MgO2', 'CaO2', 'SrO2', 'BaO2', 'ZnO2'])('%s is the metal ion and a peroxide', (label) => {
     expect(drawn(label)).toBe(hill(label));
     expect(readSpecies(label)!.graph.atoms.map((a) => a.charge)).toEqual([2, -1, -1]);

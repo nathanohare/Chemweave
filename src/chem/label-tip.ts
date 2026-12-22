@@ -91,7 +91,8 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
   const given = givenPairs(g, text, { ext: Math.round(sum) });
   const formula = groupFormula(given ?? g, ion ? 0 : sum);
-  if (ion && !ext.length) return { smiles: graphSmilesOf(g), formula, name: undefined };
+  // (nor has a metal's oxide a place to join)
+  if ((ion && !ext.length) || (!own && !charge && taken === 0 && metalOxide(text))) return { smiles: graphSmilesOf(g), formula, name: undefined };
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
   // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
   // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
@@ -190,7 +191,7 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
-  // (a metal's oxide on its own, Mn2O7, is a whole compound, with no bond to give)
-  if (a.label && !a.group && metalOxide(a.label)) return [0];
+  // (a metal's oxide on its own, Mn2O7, is a whole compound, with no bond to give; one that isn't read, V6O13, has no tooltip)
+  if (a.label && !a.group && metalOxide(a.label) !== undefined) return [0];
   return [1];
 }

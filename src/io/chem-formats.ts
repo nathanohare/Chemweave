@@ -156,6 +156,8 @@ export interface FMol {
   groups?: MRepeat[];
   /** Repeat groups of the file with no brackets here (placeRepeatUnits), for the note. */
   unitsLeft?: number;
+  /** Bonds marked as in a ring, or not in one, inside the groups read as labels (contract). */
+  topoLeft?: number;
   /** Copolymer, modification and other bracketed groups of the file, which a drawing has none of, for the note. */
   otherGroups?: number;
 }
@@ -964,6 +966,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     for (const k of g.atoms) if (k !== head) drop.add(k);
   }
   if (!drop.size) return mol;
+  // (a ring or chain mark on a bond inside a label is left out with the bond: counted for the note)
+  const topoLeft = (mol.topoLeft ?? 0) + mol.bonds.filter((b) => b.topo && (drop.has(b.a) || drop.has(b.b)) && (headOf.get(b.a) ?? b.a) === (headOf.get(b.b) ?? b.b)).length;
   const renum = new Map<number, number>();
   const atoms: FAtom[] = [];
   mol.atoms.forEach((a, i) => { if (!drop.has(i)) { renum.set(i, atoms.length); atoms.push(a); } });
@@ -971,7 +975,7 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
   const bonds = mol.bonds.filter((b) => renum.has(b.a) && renum.has(b.b) && renum.get(b.a) !== renum.get(b.b)).map((b) => ({ ...b, a: renum.get(b.a)!, b: renum.get(b.b)!,
     ...(b.endpts ? { endpts: [...new Set(b.endpts.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1)).filter((k): k is number => k !== undefined))] } : {}) }));
   const units = mol.units?.map((u) => ({ ...u, atoms: [...new Set(u.atoms.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1) ?? -1))] }));
-  return { ...mol, atoms, bonds, ...(units ? { units } : {}) };
+  return { ...mol, atoms, bonds, ...(units ? { units } : {}), ...(topoLeft ? { topoLeft } : {}) };
 }
 
 /**
@@ -2054,6 +2058,7 @@ export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
     if (b.query) into.queryBonds = (into.queryBonds ?? 0) + 1;
     if (b.topo) into.queryRings = (into.queryRings ?? 0) + 1;
   }
+  if (m.topoLeft) into.queryRings = (into.queryRings ?? 0) + m.topoLeft;
   if (m.unitsLeft) into.queryRepeats = (into.queryRepeats ?? 0) + m.unitsLeft;
   if (m.otherGroups) into.queryGroups = (into.queryGroups ?? 0) + m.otherGroups;
   return into;

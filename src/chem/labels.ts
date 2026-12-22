@@ -173,7 +173,9 @@ function isocyanideR(label: string): string | null {
   const low = lowestValence(head.z, head.charge);
   const own = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), head.z) + (head.hCount ?? 0) + 1;
   if (written?.has(0) && !head.aromatic && (low === undefined || own < low)) return null;
-  return shortLater(g, written) ? null : r;
+  // (nor one with an atom over-full, the C of CH3HNC or CH3CH2HNC: an amine's hydrogen written before its N)
+  const over = (k: number) => g.atoms[k].z === 6 && !g.atoms[k].aromatic && valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), 6) + (g.atoms[k].hCount ?? 0) + (k ? 0 : 1) > 4;
+  return shortLater(g, written) || g.atoms.some((_, k) => over(k)) ? null : r;
 }
 
 /**

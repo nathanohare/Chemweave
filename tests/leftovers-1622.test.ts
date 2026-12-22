@@ -14,7 +14,7 @@ import { isocyanideLabel, labelGraph } from '../src/chem/labels';
 import { toMolfile } from '../src/chem/molfile';
 import { readSpecies } from '../src/chem/species';
 import { possibleStereocentres } from '../src/chem/stereo';
-import { molfileQueryNotes, readMolfile } from '../src/io/chem-formats';
+import { addMolfile, molfileQueryNotes, readMolfile } from '../src/io/chem-formats';
 import { readCml } from '../src/io/cml';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -67,6 +67,34 @@ describe('a ligand typed as a label that bridges two metals', () => {
     const pd = [...doc.bonds.values()].find((b) => [b.a1, b.a2].some((x) => doc.atoms.get(x)!.z === 46))!;
     doc.edit('w', () => { doc.updateBond(pd.id, { display: 'wedge' }); });
     expect(to()).toEqual([13]);
+  });
+  it('with both lines wedged or hashed gains none either', () => {
+    for (const [label, metals, want] of [['SPh', ['Pd', 'Pd'], 'C6H5Pd2S'], ['OH', ['Pd', 'Pd'], 'HOPd2'], ['PPh2', ['Pd', 'Pd'], 'C12H10PPd2'], ['SMe', ['Al', 'Al'], 'CH3Al2S']] as const) {
+      const { doc } = bridged(label, [...metals]);
+      doc.edit('w', () => { [...doc.bonds.values()].forEach((b, k) => doc.updateBond(b.id, { display: k ? 'hash' : 'wedge' })); });
+      for (const files of [false, true]) expect(formula(toMolfile(doc, doc.atoms.keys(), '', { files }).molblock), `${label} ${files}`).toBe(want);
+    }
+  });
+  it('has the same hydrogens once saved as a MOL file and opened', () => {
+    for (const [label, metal, want] of [['SPh', 'Al', 'C6H5Al2S'], ['SH', 'Al', 'Al2HS'], ['OH', 'Mg', 'HMg2O'], ['SMe', 'Mg', 'CH3Mg2S'], ['SPh', 'Pd', 'C6H5Pd2S']]) {
+      const { doc } = bridged(label, [metal, metal]);
+      const back = new Doc();
+      back.edit('o', () => { addMolfile(back, toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock, 0, 0); });
+      expect(formula(toMolfile(back, back.atoms.keys()).molblock), `${label} ${metal}`).toBe(want);
+    }
+  });
+  it('in a ring of two AlMe2, whichever line is wedged', () => {
+    // (the dimer of dimethylaluminum benzenethiolate, (Me2AlSPh)2: C16H22Al2S2)
+    for (const w of [-1, 0, 1, 2, 3]) {
+      const doc = new Doc();
+      doc.edit('p', () => {
+        const [a, b] = [0, 40].map((x) => doc.addAtom(x, 0, 6, { label: 'AlMe2' }).id), [p, q] = [15, -15].map((y) => doc.addAtom(20, y, 6, { label: 'SPh' }).id);
+        [[p, a], [p, b], [q, a], [q, b]].forEach(([x, y], k) => doc.addBond(x, y, 1, k === w ? 'wedge' : 'solid'));
+      });
+      const back = new Doc();
+      back.edit('o', () => { addMolfile(back, toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock, 0, 0); });
+      for (const d of [doc, back]) expect(formula(toMolfile(d, d.atoms.keys()).molblock), String(w)).toBe('C16H22Al2S2');
+    }
   });
   it('on one metal is an ordinary bond', () => {
     const { doc, id } = bridged('SPh', ['Pd']);
@@ -122,6 +150,9 @@ describe('an amine with a carbon after its N is no isocyanide', () => {
   it('MeHNC, PhHNC and CNHMe have a hydrogen on the N', () => {
     for (const l of ['MeHNC', 'PhHNC', 'CNHMe', '(CH3)HNC']) expect(isocyanideLabel(l), l).toBe(false);
   });
+  it('CH3HNC, CH3CH2HNC and C2H5HNC have one too', () => {
+    for (const l of ['CH3HNC', 'CH3CH2HNC', 'C2H5HNC']) expect(isocyanideLabel(l), l).toBe(false);
+  });
   it('MeNC, C2H5NC, H3CNC and CNPh still are', () => {
     for (const l of ['MeNC', 'C2H5NC', 'H3CNC', 'tBuNC', 'CNMe', 'CNPh']) expect(isocyanideLabel(l), l).toBe(true);
     expect(labelGraph('MeNC', 1)).not.toBeNull();
@@ -155,6 +186,14 @@ describe('bond fields of a molfile', () => {
     const v3 = (topo: string) => ['', '', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 2 1 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 C 0 0 0 0', 'M  V30 2 N 1.5 0 0 0', 'M  V30 END ATOM', 'M  V30 BEGIN BOND', `M  V30 1 1 1 2${topo}`, 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END'].join('\n');
     expect(molfileQueryNotes([v3(' TOPO=2')])).toHaveLength(1);
     expect(molfileQueryNotes([v3('')])).toEqual([]);
+  });
+  it('also inside a group read as a label', () => {
+    // (methoxymethane with its O and one CH3 as an OMe group: the ring or chain mark on the bond in it)
+    const ome = (rrr: string) => ['', '', '', '  3  2  0  0  0  0  0  0  0  0999 V2000', atom(0, 'C'), atom(1.5, 'O'), atom(3, 'C'), '  1  2  1  0  0  0  0', `  2  3  1  0  0  ${rrr}  0`,
+      'M  STY  1   1 SUP', 'M  SAL   1  2   2   3', 'M  SBL   1  1   1', 'M  SMT   1 OMe', 'M  END'].join('\n');
+    expect(readMolfile(ome('2'))!.atoms.map((a) => a.sym)).toEqual(['C', 'OMe']);
+    expect(molfileQueryNotes([ome('2')])).toEqual([expect.stringMatching(/^1 bond marked as in a ring or not in a ring/)]);
+    expect(molfileQueryNotes([ome('0')])).toEqual([]);
   });
   it('a wedge on a 1½ bond is kept', () => {
     expect(readMolfile(mol('  1  2  4  1  0  0  0'))!.bonds[0]).toMatchObject({ order: 1.5, stereo: 'wedge' });

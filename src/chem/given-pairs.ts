@@ -41,8 +41,8 @@ const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34]);
  * lowest valence is already full: the second of an SPh, OH or PPh2 bridging two metals (Crabtree, The Organometallic
  * Chemistry of the Transition Metals, 6th ed., section 2.1: a bridging halide, thiolate or phosphido is an X ligand to
  * one metal and an L ligand to the other). OMe and NMe2 are left as drawn: the engine gives the pair itself, as O and N
- * have no higher valence. A line drawn with a wedge keeps its bond (a dative one has no stereo), as does one to
- * aluminum or the like beside a transition metal. `took` counts the pairs each metal has been given, to spread them.
+ * have no higher valence. A line drawn with a wedge keeps its bond (a dative one has no stereo) while there is a
+ * plain one to give along, as does one to aluminum or the like beside a transition metal. `took` counts the pairs each metal has been given, to spread them.
  */
 export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>): Bond[] {
   if (!a.label || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
@@ -58,7 +58,7 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   const metal = (b: Bond) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
   const ordinary = (b: Bond) => { const m = metal(b); return Number(!!stereoSense(look(b))) * 2 + Number([13, 31, 49, 81].includes((m.label ? leadingMetal(m.label) : null) ?? m.z)); };
   const given = (b: Bond) => took?.get(metal(b).id) ?? 0;
-  return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x)).slice(room).filter((b) => !stereoSense(look(b)));
+  return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x)).slice(room);
 }
 
 /**
