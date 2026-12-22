@@ -77,7 +77,10 @@ export function themePalette(t: WorkbookTheme): { name: string; colours: string[
 /** A theme with some of its parts changed (Colors or Fonts from another theme). */
 export function mixTheme(base: WorkbookTheme, colours: WorkbookTheme | null, fonts: WorkbookTheme | null): WorkbookTheme {
   const c = colours ?? base, f = fonts ?? base;
-  const name = c === f ? c.name : `${base.name} (custom)`;
+  // (the colors and fonts it has already: still the same theme)
+  if (f.major === base.major && f.minor === base.minor && c.colors.length === base.colors.length && c.colors.every((x, i) => x === base.colors[i])) return base;
+  // (one changed before is not named (custom) twice)
+  const name = c === f ? c.name : `${base.name.replace(/(?: \(custom\))+$/, '')} (custom)`;
   return { name, colors: c.colors.slice(), major: f.major, minor: f.minor };
 }
 

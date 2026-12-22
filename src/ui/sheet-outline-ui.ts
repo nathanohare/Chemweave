@@ -126,17 +126,21 @@ export class SheetOutline {
     const s = this.view.sheet;
     if (!s) return;
     const w = new ToolWindow('Outline Settings');
+    w.bind(() => this.view.wb, this.view.wb, s);
     w.info('Where the summary rows and columns (the totals) are, beside their details.');
     const below = w.check('Summary rows below detail', !s.outline?.summaryAbove);
     const right = w.check('Summary columns to right of detail', !s.outline?.summaryLeft);
     const symbols = w.check('Show outline symbols', s.viewOpts?.outlineSymbols !== false);
     w.actions('Apply', () => {
+      // the window floats beside the sheet, so another sheet may be showing now
+      if (this.view.sheet !== s) return `Switch back to ${s.name} to change its outline settings (this dialog was opened on that sheet).`;
       this.host.edit('Outline Settings', (sh) => {
         const o = { summaryAbove: below.checked ? undefined : true, summaryLeft: right.checked ? undefined : true };
         setSummaryPlaces(sh, o.summaryAbove || o.summaryLeft ? o : null);
         const v = { ...sh.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
         sh.setViewOpts(v);
       });
+      return undefined;
     });
     w.show();
   }

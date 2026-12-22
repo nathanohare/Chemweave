@@ -158,6 +158,11 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
   // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
   const t = plainDigits(plainMinus(plainSpaces(text)))
+    // (a heading joined by hyphens or dashes, "1H-NMR", "13C–NMR", "13C{1H}-NMR", "13C-{1H} NMR", with a space
+    // instead, as Import SI reads it, so every pattern below knows it)
+    // (a line may break at the hyphen, "1H-\nNMR", and APT come between, "13C APT-NMR": it shows every carbon,
+    // as a 13C spectrum does; a DEPT leaves some out, so it is no 13C list)
+    .replace(/\b(\d{1,3}[ \t]?[A-Z][a-z]?)[ \t]{0,3}[-\u2012-\u2015]?\s{0,3}(\{[^{}]{0,30}\})?[ \t]{0,3}[-\u2012-\u2015]?\s{0,3}(?:APT[ \t]{0,3}[-\u2012-\u2015]?\s{0,3})?(?=NMR\b)/g, (_m, nuc: string, dec?: string) => `${nuc}${dec ?? ''} `)
     // (a heading with a space after its mass number, "1 H NMR", "13 C{1H} NMR", as Import SI reads it)
     .replace(/\b(\d{1,3})[ \t]+([A-Z][a-z]?)(?=(?:\s*\{[^}]*\})?\s*NMR\b)/g, '$1$2')
     // (and in its decoupling note, "13C {1 H} NMR")
