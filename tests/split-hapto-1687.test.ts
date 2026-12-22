@@ -143,11 +143,39 @@ describe('Split Hapto Bond', () => {
       expect(exactMass(doc)).toBeCloseTo(massOf('C2H4Fe'), 2);
     }
   });
-  it('Add Hapto Bond raises no other bond: a double bond drawn with lines, one of a split ring, the nitrogens of a hydrazine', () => {
+  it('gives an alkyne its triple bond back, with its hydrogens: on one metal, on two, with groups, on a nitrile', () => {
+    for (const tool of [false, true]) {
+      const { doc, ids, metal } = ligand({ n: 2, orders: [3], open: true, metal: 74 });
+      doc.edit('Draw', () => bondHapto(doc, metal, ids));
+      split(doc);
+      join(doc, metal, ids, tool);
+      expect([hapto(doc).length, doc.bondBetween(ids[0], ids[1])!.order]).toEqual([1, 3]);
+      expect(exactMass(doc)).toBeCloseTo(massOf('C2H2W'), 2);
+      expect(drawnH(doc)).toBe(2);
+    }
+    // a second metal on the same alkyne, as in Co2(CO)6(C2H2)
+    const two = ligand({ n: 2, orders: [3], open: true });
+    const other = two.doc.edit('Draw', () => { const m = two.doc.addAtom(200, 40, 26).id; for (const x of [two.metal, m]) bondHapto(two.doc, x, two.ids); return m; });
+    split(two.doc);
+    for (const m of [two.metal, other]) { join(two.doc, m, two.ids); expect(drawnH(two.doc)).toBe(2); }
+    expect([hapto(two.doc).length, two.doc.bondBetween(two.ids[0], two.ids[1])!.order]).toEqual([2, 3]);
+    // but-2-yne and acetonitrile
+    for (const o of [{ on: { 0: [6, 1], 1: [6, 1] } }, { atoms: { 1: { z: 7 } }, on: { 0: [6, 1] } }] as Partial<Ligand>[]) {
+      const { doc, ids, metal } = ligand({ n: 2, orders: [3], open: true, ...o });
+      doc.edit('Draw', () => bondHapto(doc, metal, ids));
+      const h = drawnH(doc);
+      split(doc);
+      join(doc, metal, ids);
+      expect([doc.bondBetween(ids[0], ids[1])!.order, drawnH(doc)]).toEqual([3, h]);
+    }
+  });
+  it('Add Hapto Bond raises no other bond: a double bond between CH2 labels or full carbons, one of a split ring, the nitrogens of a hydrazine', () => {
     const cases: { doc: Doc; metal: number; pair: number[]; order: number }[] = [];
-    const ene = ligand({ n: 2, orders: [2], open: true });
-    ene.doc.edit('Draw', () => { for (const id of ene.ids) ene.doc.addBond(ene.metal, id); });
-    cases.push({ doc: ene.doc, metal: ene.metal, pair: ene.ids, order: 2 });
+    for (const o of [{ atoms: { 0: { label: 'CH2' }, 1: { label: 'CH2' } } }, { atoms: { 0: { label: 'CHPh' }, 1: { label: 'CHPh' } } }, { on: { 0: [8, 2] } }] as Partial<Ligand>[]) {
+      const ene = ligand({ n: 2, orders: [2], open: true, ...o });
+      ene.doc.edit('Draw', () => { for (const id of ene.ids) ene.doc.addBond(ene.metal, id); });
+      cases.push({ doc: ene.doc, metal: ene.metal, pair: ene.ids, order: 2 });
+    }
     const cp = ligand({ n: 5, orders: CP });
     cp.doc.edit('Draw', () => bondHapto(cp.doc, cp.metal, cp.ids));
     split(cp.doc);

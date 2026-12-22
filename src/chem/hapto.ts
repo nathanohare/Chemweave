@@ -8,6 +8,7 @@ import { PARTIAL, isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment, inPolygon } from '../geom';
 import { ringsThroughBond } from './aromatic';
 import { ETA_LIGAND_VALENCE, implicitHydrogens } from './elements';
+import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 
 /**
  * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C, or
@@ -343,20 +344,24 @@ export function splitHapto(doc: Doc, bondId: number): number[] {
 /**
  * The metal bonded to the middle of these atoms by one hapto bond, in place of any bonds it had to each
  * of them. A metallacyclopropane's two atoms, whose bonds to the metal go, are the alkene it was split
- * from again (splitHapto), with its hydrogens kept. Call inside an edit.
+ * from again (splitHapto), and a metallacyclopropene's the alkyne, with the hydrogens kept. Call inside an edit.
  */
 export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): void {
   const own = atoms.map((id) => doc.bondBetween(metal, id));
   const pi = atoms.length === 2 && own.every((b) => b?.order === 1 && !outsideValence(b) && !doc.haptoWritten(b.a1 === metal ? b.a2 : b.a1)?.spokes.has(b.id)) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
-  // (only where both atoms have room for the double bond: not between the nitrogens of a hydrazine or a pyrazolate)
+  // (only where both atoms have room for one bond more: not between the nitrogens of a hydrazine or a
+  // pyrazolate, nor two carbons labeled CH2 that have their double bond already)
   const room = (id: number) => {
     const a = doc.atoms.get(id)!;
     const used = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((y) => !outsideValence(y) && !own.includes(y)).reduce((t, y) => t + y.order, 0);
-    return used + 1 <= (ETA_LIGAND_VALENCE[a.z] ?? 0);
+    const h = a.label ? labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) : 0;
+    // (a group's label, CHPh, keeps its own hydrogens whatever the bonds are)
+    if (h === null && pi?.order === 2) return false;
+    return used + (h ?? 0) + 1 <= (ETA_LIGAND_VALENCE[a.z] ?? 0);
   };
-  const raise = pi?.order === 1 && atoms.every(room);
+  const raise = (pi?.order === 1 || pi?.order === 2) && atoms.every(room);
   for (const b of own) if (b) doc.removeBond(b.id);
-  if (raise) doc.updateBond(pi.id, { order: 2 });
+  if (raise) doc.updateBond(pi.id, { order: pi.order === 2 ? 3 : 2 });
   bondHapto(doc, metal, [...atoms]);
 }
 
