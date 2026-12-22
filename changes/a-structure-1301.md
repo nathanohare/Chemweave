@@ -3,7 +3,7 @@ Fixed: Canvas: a labeled ring carbon with a charge counts its aromatic bonds as 
 Fixed: Canvas: CMe with a − in a cyclopentadienide ring (Cp*) no longer gets a warning that carbon has too many bonds.
 Fixed: Canvas: a group with a cyclopentadienide ring whose charged carbon is labeled C, CH or CMe can be contracted to a label and copied as SMILES, where it was refused.
 Fixed: Canvas: a bond drawn to a later atom of a ring atom's label (the CH2 of CCH2) no longer uses up the ring atom's own bonds, so the ring can be changed from a circle to double bonds and templates join it correctly.
-Fixed: Canvas: changing circled rings to double bonds counts every ring of a fused system that keeps its circles, not only the ones picked.
+Fixed: Canvas: changing circled rings to double bonds counts every ring of a fused system that keeps its circles, not only the ones selected.
 Fixed: Canvas: Join no longer moves a bond to the wrong letter of the remaining atom's label when the atom joined onto it had a label of its own.
 Fixed: Canvas: Expand Label on a group that gives a metal its lone pair keeps the bond at the same letter of the metal's label.
 Fixed: Canvas: the electron count reads an allene (C=C=C, or its like with N or O, C=C=O) bonded to a metal through its middle as a neutral four-electron ligand, not as an allyl.
@@ -14,6 +14,6 @@ Fixed: Document: formulas with more named groups (TosNH2, TrtNH2, MOMO2, TBDMSO2
 Fixed: Canvas: Raise Charge Digits reads the same named groups as the rest of the app, Boc, Fmoc and Tos among them, and leaves a group alone with a digit, such as Ph2+, as typed.
 Fixed: Canvas: a typed formula with two lead or aluminum atoms that have a bond free, such as H2PbPbH2, is read with a double bond between them, as tin already was.
 Fixed: Canvas: pressing Tab to go through the ways to place a template compares the structures as they will be placed, without bond ends that are left out on a full atom.
-Fixed: Canvas: Add ID Label and Add Caption give a grouped salt one label, not one for each ion picked.
+Fixed: Canvas: Add ID Label and Add Caption give a grouped salt one label, not one for each ion selected.
 Fixed: Canvas: Expand Label says that the chemistry engine is not ready when that is why nothing was expanded, instead of that the label is not chemistry.
 Fixed: Canvas: a − given to a circled cyclopentadienide ring's label such as CNH2, COH or CCO2H stays on the ring carbon in files, SMILES and Expand Label, as with the ring's double bonds drawn, instead of taking a hydrogen off the N or O.
