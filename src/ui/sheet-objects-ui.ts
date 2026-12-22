@@ -126,8 +126,10 @@ export class SheetObjects {
 
   /** Type in a shape or text box, in a box over it (Esc or a click elsewhere ends it). */
   editText(id: number): void {
-    const o = this.sheet.objects.find((x) => x.id === id);
+    const sheet = this.sheet, wb = this.view.wb;
+    const o = sheet.objects.find((x) => x.id === id);
     if (!o || !takesText(o)) return;
+    const place = this.view.place();
     this.typing?.remove();
     const b = this.view.chartBox(o);
     const host = this.view.scroller.getBoundingClientRect();
@@ -154,9 +156,16 @@ export class SheetObjects {
       done = true;
       ta.remove();
       if (this.typing === ta) this.typing = null;
-      const cur = this.view.sheet?.objects.find((x) => x.id === id);
+      // (on the sheet it was typed on, which may no longer show: another sheet's or workbook's object can have the same number)
+      const here = this.view.sheet === sheet;
+      const cur = here || wb?.sheets.includes(sheet) ? sheet.objects.find((x) => x.id === id) : undefined;
       const text = ta.value.trimEnd();
-      if (keep && cur && text !== (cur.text ?? '')) this.view.replaceObject({ ...cur, text: text || undefined }, o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape');
+      if (keep && cur && text !== (cur.text ?? '')) {
+        const now = { ...cur, text: text || undefined }, label = o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape';
+        if (here) this.view.replaceObject(now, label);
+        // (Undo goes back to the sheet it was typed on)
+        else wb!.edit(label, () => sheet.setObjects(sheet.objects.map((x) => (x.id === id ? now : x))), place, () => place);
+      }
       this.view.focus();
     };
     ta.addEventListener('keydown', (e) => {
@@ -165,6 +174,8 @@ export class SheetObjects {
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(true); }
     });
     ta.addEventListener('blur', () => finish(true));
+    // (Save's shortcut sends it, so what is typed is in the file)
+    ta.addEventListener('change', () => finish(true));
   }
 
   /** A key typed while an object is picked: letters start typing in a shape, as in Excel. */

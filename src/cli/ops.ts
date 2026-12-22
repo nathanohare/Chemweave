@@ -4,14 +4,14 @@
 // made here is the same as one saved from the app.
 
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom, type Contents } from '../model';
+import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
-import { readCdxml } from '../io/cdxml';
+import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
-import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
+import { cdxmlToCdx, chemDrawText } from '../io/cdx';
 import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
@@ -27,7 +27,8 @@ import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
-import { picturePng, type PngOptions } from './png';
+import { picturePng, svgPng, type PngOptions } from './png';
+import { dataUrl, fromDataUrl } from '../render/images';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
@@ -323,7 +324,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
   if (officeKindOf(ext)) {
     // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
     const warnings: string[] = [];
-    const all = await readOffice(file, bytes, stem, warnings);
+    const all = await readOffice(file, bytes, stem, warnings, inPage);
     // (what the Office reader noted, such as macros or hidden text, as opening the file in the app says: notes,
     // not unread drawings, since most are about the file's own text; at most 10, with how many more)
     const seen = [...new Set(warnings)].map((w) => `${file}: ${w.replace(/\.$/, '')}`);
@@ -332,7 +333,11 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     for (const [i, d] of all.entries()) if (inPage(i)) { if (d) drawings.push({ ...d, index: i }); else empty.push(i); }
   }
   // (a file that is one drawing has only record 0)
-  else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
+  else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) {
+    const { doc, stats } = readCdxml(chemDrawText(bytes, ext));
+    drawings.push({ name: stem, doc, index: 0 });
+    notes.push(...chemDrawNotes(stats).map((n) => `${file}: ${n}`));
+  } }
   else if (ext === 'sdf' || ext === 'sd') {
     const sd = records(() => sdRecords(text()));
     let flatFailed = 0;
@@ -682,6 +687,23 @@ export interface WriteOptions {
 /** The formats that hold structures (and some arrows and text) only. */
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
+/**
+ * What a drawing read from a Word file loses of how Word shows it, as a note: the drawing is written as it
+ * was drawn. (Only a Word file can hold how Word shows a whole figure.)
+ */
+export function figureTransformNote(d: Drawing, format: OutFormat): string[] {
+  if (format === 'docx') return [];
+  const { scale = 1, rot: turn = 0, flipH, flipV } = d.figureTransform ?? {};
+  const rot = (((Math.round(turn * 10) / 10) % 360) + 360) % 360;
+  const how = [
+    ...(Math.abs(scale - 1) > 0.005 ? [`scaled to ${Math.round(scale * 100)}%`] : []), ...(rot ? [`rotated by ${Math.round(rot * 10) / 10}°`] : []),
+    ...(flipH ? ['flipped horizontally'] : []), ...(flipV ? ['flipped vertically'] : []),
+  ];
+  // (flipped once, a drawing shows its mirror image: its wedges stand for the other enantiomer in Word)
+  const mirrored = !!flipH !== !!flipV && [...d.doc.bonds.values()].some((b) => isWedge(b.display));
+  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here as it was drawn, without that${mirrored ? ', so its stereocenters are those drawn and not the mirror image Word shows' : ''}`] : [];
+}
+
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
@@ -690,7 +712,8 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   const w = await writeDrawingAs(out, format, png, o);
   // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
   // one the writer couldn't draw out is in its own notes)
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
+  const turned = figureTransformNote(d, format);
+  const notes = [...w.notes, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
@@ -741,8 +764,12 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   };
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
-    case 'cdxml': { const notes: string[] = []; return { data: writeCdxml(doc, { notes }), notes }; }
-    case 'cdx': { const notes: string[] = []; return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true }), notes), notes }; }
+    case 'cdxml': case 'cdx': {
+      const { raster, left } = await pngsForChemDraw(doc);
+      const notes = left ? [`${left} picture${left === 1 ? ' was' : 's were'} left out of the ${format.toUpperCase()} file, which can't hold ${left === 1 ? 'its' : 'their'} kind of picture`] : [];
+      if (format === 'cdxml') return { data: writeCdxml(doc, { raster, notes }), notes };
+      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster }), notes), notes };
+    }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
@@ -784,7 +811,7 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
     // (nothing to write is said, not written as an empty file)
     if (w.data === '') throw new Error([...w.notes, ...note].join('; ') || 'no structure to write.');
-    return { ...w, notes: [...w.notes, ...note] };
+    return { ...w, notes: [...w.notes, ...drawings.flatMap((d) => figureTransformNote(d, format).map((x) => (drawings.length > 1 ? `${d.name}: ${x}` : x))), ...note] };
   }
   if (drawings.length !== 1) throw new Error(`a ${format} file holds one drawing, not ${drawings.length}`);
   return writeDrawing(drawings[0], format, png, o);
@@ -1011,6 +1038,37 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   return out;
 }
 
+/** The kinds of picture a ChemDraw file holds as they are (cdxml-write.ts fillPicture). */
+const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/;
+
+/**
+ * PNGs of a drawing's SVG pictures (an equation's too), which a ChemDraw file can't hold, made here as the
+ * app's canvas makes them: on white, for writeCdxml's `raster`. `left`: how many pictures there was no PNG for
+ * (WebP ones, which the rasterizer here doesn't read, damaged ones, and those of a kind not known or not in the drawing).
+ */
+export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string) => string | null; left: number }> {
+  const made = new Map<string, string | null>();
+  let left = 0;
+  // (one PNG for each picture, as big as the biggest place it is shown at needs)
+  const biggest = new Map<string, Shape>();
+  const across = (s: Shape) => Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1));
+  for (const s of doc.shapes.values()) if (s.src && across(s) > across(biggest.get(s.src) ?? { ...s, x2: s.x1, y2: s.y1 })) biggest.set(s.src, s);
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'picture' || !s.src || s.plate?.crystal || CHEMDRAW_PICTURES.test(s.src)) continue;
+    if (!made.has(s.src)) {
+      const at = biggest.get(s.src) ?? s;
+      const w = Math.abs(at.x2 - at.x1), h = Math.abs(at.y2 - at.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
+      let png: string | null = null;
+      if (/^data:image\/svg\+xml[;,]/i.test(s.src)) try {
+        png = dataUrl(await svgPng(new TextDecoder().decode(fromDataUrl(s.src).bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), '#ffffff'), 'image/png');
+      } catch { /* left out, and said */ }
+      made.set(s.src, png);
+    }
+    if (!made.get(s.src)) left++;
+  }
+  return { raster: (src) => made.get(src) ?? null, left };
+}
+
 /** A short account of a drawing: what objects it has and each structure's facts. */
 export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[] }> {
   const doc = d.doc;
@@ -1019,9 +1077,18 @@ export async function describe(d: Drawing): Promise<{ name: string; counts: Reco
   return { name: d.name, counts, structures: await structures(d) };
 }
 
-/** All the text of a drawing's captions, in order (for reading conditions, labels and notes). */
+/** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes and tables (a table's title, each cell and its notes). */
 export function captionTexts(doc: Doc): string[] {
-  return [...doc.captions.values()].map((c) => c.runs.map((r) => r.text).join('')).filter((t) => t.trim());
+  const texts = [...doc.captions.values()].map((c) => c.runs);
+  for (const { text, table } of doc.shapes.values()) {
+    if (text) texts.push(text.runs);
+    if (!table) continue;
+    // (one by one: a big table's cells are more than one call takes)
+    texts.push(table.title ?? []);
+    for (const r of table.rows) for (const c of r) texts.push(c.runs);
+    texts.push(table.notes ?? []);
+  }
+  return texts.map((runs) => runs.map((r) => r.text).join('')).filter((t) => t.trim());
 }
 
 /** A file name stem safe to write: one starting with a dot (a hidden file on Mac and Linux) gets a _ before it. */
