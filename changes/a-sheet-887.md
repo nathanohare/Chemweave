@@ -1,7 +1,6 @@
 Fixed: Spreadsheet: Solver, Goal Seek, Data Analysis and the other analysis windows left open while another tab is shown say why they can't run, instead of failing.
 Fixed: Spreadsheet: Custom Views left open while another workbook or a drawing is shown no longer shows or deletes a view of the workbook that isn't in front.
 Fixed: Spreadsheet: clicking a Find All result while another tab is shown no longer moves the selection of the workbook out of view.
-Fixed: Spreadsheet: the Outline Settings window changes the sheet it was opened on, also after another sheet is selected.
 Fixed: Spreadsheet: a PivotTable or the output of Data Analysis can no longer be put over a dashboard, a table, another PivotTable or merged cells; a message names what is in the way.
 Fixed: Spreadsheet: Function Arguments writes a LAMBDA with no parameters when their boxes are left empty, where it wrote an empty one that gave an error, and opens it again with the calculation in its own box.
 Fixed: Spreadsheet: a name turned into a structure as it is typed goes on the sheet it was typed in, also when another sheet is selected before it is ready, and Undo goes back to that sheet.
