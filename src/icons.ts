@@ -102,7 +102,6 @@ export const ICONS: Record<string, string> = {
   'ligand-library-open': svg('<circle cx="7" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M7 12l4-4M7 12l4 4M11 8c2.5 1 2.5 7 0 8"/><path d="M15.5 5h5M15.5 9.5h5M15.5 14h5M15.5 18.5h5" stroke-width="1.4"/>'),
   'own-template-add': svg('<polygon points="12,3 19,7 19,15 12,19 5,15 5,7" stroke-dasharray="2 2"/><path d="M12 8v7M8.5 11.5h7"/>'),
   // a chain cut in two, the pieces moving apart
-  sketch: svg('<path d="M3 19c3-1 4-6 7-6s2 5 5 4 3-6 6-8"/><path d="M15.5 3.5l3 3-7.5 7.5h-3v-3z" stroke-width="1.4"/>'),
   fragment: svg('<polyline points="2.5,17 6,13 9.5,17"/><polyline points="14.5,12 18,8 21.5,12"/><line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2 2"/><path d="M9 7.5l-2.5 2M15 16.5l2.5-2" stroke-width="1.3"/>'),
   // a ring tipped back into the page, and the way it turns
   perspective: svg('<polygon points="3.5,15 8,11.5 16,11.5 20.5,15 16,18.5 8,18.5"/><path d="M5 8.5C8 4.5 16 4.5 19 8.5"/><path d="M19.4 4.6l-.4 3.9-3.8-.7" stroke-width="1.4"/>'),

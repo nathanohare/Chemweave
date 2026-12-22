@@ -638,7 +638,7 @@ function categoryForAction(ctx: KeyContext, action: string): ActionCategoryDef {
     return { id: 'bond', title: 'Bond types and alignment', colour: '#7b3fbf' };
   }
   if (ctx === 'space') {
-    if (/^(select|lasso|text|eraser|pen|sketch)/.test(arg)) return { id: 'tool-sel', title: 'Selection and text tools', colour: '#475569' };
+    if (/^(select|lasso|text|eraser|pen)/.test(arg)) return { id: 'tool-sel', title: 'Selection and text tools', colour: '#475569' };
     if (/^(bond-|chain)/.test(arg)) return { id: 'tool-bond', title: 'Bond and chain tools', colour: '#1e8a50' };
     if (/^(ring|tpl-|chair)/.test(arg)) return { id: 'tool-ring', title: 'Ring and template tools', colour: '#0f8f8f' };
     return { id: 'tool-other', title: 'Arrows, orbitals and shapes', colour: '#b0337a' };
