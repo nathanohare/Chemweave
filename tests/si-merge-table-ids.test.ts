@@ -21,7 +21,7 @@ const withTable = (...rows: string[][]): Files => new Person('x', fixture()).jso
 const team = (files: Files, ...who: string[]): Person[] => who.map((w) => new Person(w, files));
 /** A cell typed in, as the table editor does it: the IDs are there first. */
 const type = (r: number, c: number, text: string) => (t: Table): void => { squareUp(t); insertRow(t, 0); deleteRow(t, 0); t.rows[r][c].text = text; };
-const orders = (...p: Person[]): Person[][] => (p.length < 2 ? [p] : p.flatMap((x, i) => orders(...p.filter((_, k) => k !== i)).map((l) => [x, ...l])));
+const orders = <X>(...p: X[]): X[][] => (p.length < 2 ? [p] : p.flatMap((x, i) => orders(...p.filter((_, k) => k !== i)).map((l) => [x, ...l])));
 const undo = (p: Person): void => { const { stuck: _, ...u } = undoing(p.h.state, p.who, p.h.state.entries.filter((e) => e.who === p.who).at(-1)!); addEntry(p.h.state, p.me, u); p.show(); };
 
 describe('what rows and columns are called', () => {
@@ -207,6 +207,31 @@ it('what comes back in a cell that someone emptied, and a colleague typed in mea
     a.get(s); a.decide(a.open[0], 'accept');
     expect([textsOf(a.files)[1], a.open]).toEqual([['Toluene', '91', ''], []]);
   }
+});
+
+describe('a column that waits for a decision about its deletion', () => {
+  const files = withTable(['Substrate', 'Yield', 'Time'], ['Toluene', '', ''], ['Benzene', '', ''], ['Xylene', '', '']);
+  const says = (p: Person, x: string): boolean => JSON.stringify([textsOf(shared(p)), p.open]).includes(x);
+  it('keeps what someone typed in it knowing that, also when they take back what they had typed before', () => {
+    for (const at of [0, 2, 4]) {
+      const [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
+      edit(c, (t) => deleteColumn(t, 1)); edit(a, type(2, 1, '64')); edit(b, type(1, 1, '91'));
+      a.get(c); edit(a, type(1, 1, '77'));
+      const { stuck: _, ...u } = undoing(a.h.state, 'a', a.h.state.entries.find((e) => e.id === 'a.1')!); addEntry(a.h.state, a.me, u); a.show();
+      s.get(...orders(a, b, c)[at]);
+      expect([says(s, '77'), says(s, '91'), textsOf(a.files)[1][1]]).toEqual([true, true, '77']);
+    }
+  });
+  it('keeps what the one who deleted it chose for a cell in it', () => {
+    for (const order of orders(0, 1, 2)) {
+      const [a, b, c, s, z] = team(files, 'a', 'b', 'c', 's', 'z');
+      edit(a, (t) => { t.rows[1][0].colspan = 2; t.rows[1][1] = null; }); edit(b, type(1, 1, '91')); edit(c, (t) => deleteColumn(t, 1));
+      s.get(a, b); c.get(a, b);
+      c.decide(s.open[0], 'accept'); undo(b);
+      z.get(...order.map((i) => [a, b, c][i]));
+      expect(says(z, '91')).toBe(true);
+    }
+  });
 });
 
 it('a deletion that someone takes instead of their own value, while its maker had typed there again, is merged in every order', () => {

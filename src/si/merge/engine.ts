@@ -349,11 +349,12 @@ export class State {
       const counts = (v: Ver): boolean => !none.has(v) && !alike.some((x) => hasSeen(v.entry!, x.entry!));
       let all = this.#touching(g);
       const touches = new Set(all.filter(counts));
-      // (all of that was taken back: what someone did in it while it waited, who did not know, still counts)
+      const stands = new Set(touches);
+      // (some of that was taken back: what someone did in it while it waited, who did not know, still counts; and what the one who deleted it chose for it then)
       const had = (e: Entry, v: Ver): boolean => (e.who === v.entry!.who ? seqOf(e) > seqOf(v.entry!) : hasSeen(e, v.entry!));
-      for (let n = 0; !touches.size && all.length > n;) {
+      for (let n = 0; all.some((t) => !stands.has(t)) && all.length > n;) {
         n = all.length;
-        const waited = (e: Entry): boolean => e.who !== g.entry.who && hasSeen(e, g.entry) && all.some((t) => had(e, t) && !this.versions(t.key).some((u) => u.undo === t && had(e, u)));
+        const waited = (e: Entry): boolean => (e.who !== g.entry.who || !!e.decisions) && hasSeen(e, g.entry) && all.some((t) => !stands.has(t) && had(e, t) && !this.versions(t.key).some((u) => u.undo === t && had(e, u)));
         all = this.#touching(g, waited);
         for (const v of all) if (counts(v)) touches.add(v);
       }
