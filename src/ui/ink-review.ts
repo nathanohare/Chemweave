@@ -119,7 +119,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     let thing: InkThing | null = null;
     const made = row.made;
     if (made) {
-      const own = item.kind === 'arrow' ? arrowInk(item, rows!.map((r) => r.item), marks) ?? its.flatMap((m) => m.lines) : null, line = item.kind === 'arrow' && own ? arrowLine(own, item) : null;
+      const own = item.kind === 'arrow' ? arrowInk(item, rows!.map((r) => r.item), marks) : null, line = item.kind === 'arrow' ? arrowLine(own ?? its.flatMap((m) => m.lines), item) : null;
       if (Object.values(made).some((l) => Array.isArray(l) && l.length)) thing = { item, box, contents: made, ...(line ? { line } : {}) };
       else problems.push('Nothing is drawn.');
       if (thing && item.kind === 'arrow') problems.push(...arrowDoubts(item, !!own));

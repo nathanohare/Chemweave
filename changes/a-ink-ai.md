@@ -1,2 +1,2 @@
 Added: Draw ▸ Convert with AI: with an AI model linked, handwritten structures, arrows and conditions become real ones. You see each one beside your ink first, can change it with the drawing tools, and choose which to replace; one Undo brings the ink back. Only the selected ink is sent.
-Fixed: Import Structures and the AI assistant no longer lose part of a salt when the AI model's answer has a space in its SMILES; anything still left out is now said.
+Fixed: Import Structures and the AI assistant no longer lose part of a salt when the AI model's answer has a space in its SMILES, and Import Structures says when something after a space was not read.
