@@ -3,7 +3,7 @@
 // TOROW). Their answers are arrays, which spill from the formula's cell into the cells below
 // and to the right (see Workbook.recalc).
 
-import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY } from './args';
+import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY, pastHeld } from './args';
 import { CellError, ERR, Value, compareValues, isError, maxOf, toBool, toNumber } from './values';
 
 /** A key for telling values apart as Excel's UNIQUE does: text whatever its case, numbers to 15 figures. */
@@ -258,15 +258,27 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
       if (all.some((b) => b.h !== h || b.w !== w)) return ERR.value('The arrays must be the same size');
       const rows = Math.min(h, maxOf(all.map((b) => b.block.length), 0));
       const cols = Math.min(w, maxOf(all.map((b) => maxOf(b.block.map((r) => r.length), 0)), 0));
-      let sum = 0;
-      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+      const product = (i: number, j: number): number | CellError => {
         let p = 1;
         for (const b of all) {
           const v = at(b, i, j);
           if (isError(v)) return v;
           p *= typeof v === 'number' ? v : 0;
         }
+        return p;
+      };
+      let sum = 0;
+      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+        const p = product(i, j);
+        if (isError(p)) return p;
         sum += p;
+      }
+      // (unless they are worked out from whole columns: --(A:A="") is 1 for each empty row)
+      const tall = all.find((b) => b.beyond);
+      for (const { i, j, n } of tall ? pastHeld(tall, rows, cols) : []) {
+        const p = product(i, j);
+        if (isError(p)) return p;
+        sum += p * n;
       }
       return sum;
     },

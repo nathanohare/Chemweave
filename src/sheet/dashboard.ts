@@ -9,7 +9,10 @@ import type { Range } from './refs';
 import { inRange } from './refs';
 import type { Value } from './values';
 import { isError } from './values';
-import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts, isXY, chartData } from './chart';
+import {
+  Chart, CategoryPick, SeriesData, RowMask, RowsOut, rowsLeftOut, readRef, refText, mapChartRefs, levelChart, cellLabel, labelTexts, unionParts, isXY, hasLevels, isChartEx,
+  chartData,
+} from './chart';
 import { adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 
 /** Where a tile's rows come from: a table by name (it grows with the table), or a block of cells with a header row. */
@@ -154,7 +157,7 @@ export function columnOf(res: Resolved, name: string | undefined): number | null
   return i >= 0 ? res.range.c1 + i : null;
 }
 
-/** How a value shows on a slicer button (empty cells as "(blank)"). */
+/** A value as a slicer keeps it (empty cells as "(blank)"); its button shows it as its cell does (slicerButtons). */
 export function slicerText(v: Value): string {
   if (v === null || v === '') return '(blank)';
   if (isError(v)) return String((v as { code?: string }).code ?? v);
@@ -162,37 +165,97 @@ export function slicerText(v: Value): string {
   return String(v);
 }
 
-/** The different values in a column of a source, in sheet order (numbers sorted when all are numbers). */
-export function distinctValues(wb: Workbook, src: Source, column: string): string[] {
+/** A cell's caption on a slicer button: as the cell shows it (a date, 50%, TRUE), or its value where its format shows nothing. */
+function slicerCaption(s: Sheet, r: number, col: number): string {
+  const v = s.value(r, col);
+  if (typeof v !== 'number' && typeof v !== 'boolean') return slicerText(v);
+  return (s.styleAt(r, col)?.numFmt || typeof v === 'boolean' ? s.shownText(r, col).trim() : '') || slicerText(v);
+}
+
+/** A slicer's button: its caption, and the values it stands for (slicerText), more than one where their cells show the same. */
+export interface SlicerButton { text: string; values: string[] }
+
+/** The buttons of a slicer on a column of a source: one for each thing its cells show, in sheet order (numbers sorted when all are numbers). */
+export function slicerButtons(wb: Workbook, src: Source, column: string): SlicerButton[] {
   const res = resolveSource(wb, src);
   const col = res ? columnOf(res, column) : null;
   if (!res || col === null) return [];
-  const seen = new Map<string, Value>();
+  const seen = new Set<string>();
+  const list: { v: Value; key: string; text: string }[] = [];
   for (const r of res.rows) {
     const v = res.sheet.value(r, col);
-    const t = slicerText(v);
-    if (!seen.has(t)) seen.set(t, v);
+    const key = slicerText(v);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({ v, key, text: slicerCaption(res.sheet, r, col) });
   }
-  const list = [...seen];
-  if (list.every(([, v]) => typeof v === 'number')) list.sort((a, b) => (a[1] as number) - (b[1] as number));
-  return list.map(([t]) => t);
+  if (list.every(({ v }) => typeof v === 'number')) list.sort((a, b) => (a.v as number) - (b.v as number));
+  const out = new Map<string, SlicerButton>();
+  for (const { key, text } of list) {
+    const b = out.get(text);
+    if (b) b.values.push(key); else out.set(text, { text, values: [key] });
+  }
+  return [...out.values()];
+}
+
+/** The different values in a column of a source, in sheet order (numbers sorted when all are numbers). */
+export const distinctValues = (wb: Workbook, src: Source, column: string): string[] => slicerButtons(wb, src, column).flatMap((b) => b.values);
+
+/** What a slicer has selected, as its buttons say it (a value no longer in the column, as it is kept). */
+export function slicerWords(wb: Workbook, t: SlicerTile): string[] {
+  const buttons = slicerButtons(wb, t.source, t.column);
+  return [...new Set((t.selected ?? []).map((v) => buttons.find((b) => b.values.includes(v))?.text ?? v))];
 }
 
 /**
- * The rows each slicer leaves out: by sheet, then row. Slicers on one source combine (a row must
- * pass them all), and the rows they leave out are left out of every tile reading those cells.
+ * Add rows left out to a mask, for the columns of the data they are rows of: a table beside it on the sheet keeps its
+ * own. A block that is part of a table, or that holds one, takes in the table's columns: its rows are the table's
+ * (dataAround).
  */
-export function slicerMask(wb: Workbook, d: Dashboard): Map<Sheet, Set<number>> {
-  const out = new Map<Sheet, Set<number>>();
+function leaveOut(mask: RowMask, s: Sheet, span: Range, rows: Set<number>): void {
+  if (!rows.size) return;
+  const { c1, c2 } = dataAround(s, span);
+  const list = mask.get(s) ?? [];
+  mask.set(s, list);
+  const same = list.find((x) => x.c1 === c1 && x.c2 === c2);
+  if (same) for (const r of rows) same.rows.add(r);
+  else list.push({ c1, c2, rows });
+}
+
+/**
+ * The block of cells some columns are part of: with the tables they are in or hold, and the filled columns
+ * on either side up to a blank one or another table (a column worked out beside a table goes with it).
+ */
+function dataAround(s: Sheet, { r1, r2, c1: from, c2: to }: Range): Range {
+  const near = s.tables.map((t) => t.range).filter((t) => t.r1 <= r2 && t.r2 >= r1);
+  const own = near.filter((t) => from <= t.c2 && to >= t.c1);
+  const others = near.filter((t) => !own.includes(t));
+  const filled = (c: number): boolean => {
+    if (c < 0 || c > s.lastCol || others.some((t) => c >= t.c1 && c <= t.c2)) return false;
+    for (let r = Math.max(0, r1 - 1); r <= r2; r++) if ((s.value(r, c) ?? '') !== '' || s.cell(r, c)?.structure) return true;
+    return false;
+  };
+  let c1 = Math.min(from, ...own.map((t) => t.c1)), c2 = Math.max(to, ...own.map((t) => t.c2));
+  while (filled(c1 - 1)) c1--;
+  while (filled(c2 + 1)) c2++;
+  return { r1, c1, r2, c2 };
+}
+
+/**
+ * The rows each slicer leaves out: by sheet, then the source's columns. Slicers on one source combine (a
+ * row must pass them all), and the rows they leave out are left out of every tile reading those cells.
+ */
+export function slicerMask(wb: Workbook, d: Dashboard): RowMask {
+  const out: RowMask = new Map();
   for (const t of d.tiles) {
     if (t.kind !== 'slicer' || !t.selected?.length) continue;
     const res = resolveSource(wb, t.source);
     const col = res ? columnOf(res, t.column) : null;
     if (!res || col === null) continue;
     const keep = new Set(t.selected);
-    let set = out.get(res.sheet);
-    if (!set) out.set(res.sheet, (set = new Set()));
-    for (const r of res.rows) if (!keep.has(slicerText(res.sheet.value(r, col)))) set.add(r);
+    // (a button stands for every value its cells show alike, one typed since it was clicked too)
+    for (const b of slicerButtons(wb, t.source, t.column)) if (b.values.some((v) => keep.has(v))) for (const v of b.values) keep.add(v);
+    leaveOut(out, res.sheet, res.range, new Set(res.rows.filter((r) => !keep.has(slicerText(res.sheet.value(r, col))))));
   }
   return out;
 }
@@ -203,8 +266,8 @@ export function slicerMask(wb: Workbook, d: Dashboard): Map<Sheet, Set<number>> 
  * `except` is skipped (it draws its own pick as a highlight instead); `only`, when given, is the
  * one chart whose pick counts.
  */
-export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?: number): Map<Sheet, Set<number>> {
-  const out = new Map<Sheet, Set<number>>();
+export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?: number): RowMask {
+  const out: RowMask = new Map();
   const counts = (t: Tile): t is ChartTile => t.kind === 'chart' && !!t.pick?.length && t.id !== except && (only === undefined || t.id === only);
   for (const t of d.tiles.filter(counts)) {
     for (const { level, value } of t.pick!) {
@@ -213,14 +276,35 @@ export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?
       for (const part of labels ? unionParts(labels) ?? [labels] : []) {
         const at = readRef(wb, part, wb.sheet);
         if (!at) continue;
-        const rows = out.get(at.sheet) ?? new Set<number>();
-        out.set(at.sheet, rows);
+        const rows = new Set<number>();
         const end = Math.min(at.range.r2, Math.max(at.range.r1, at.sheet.lastRow));
         for (let r = at.range.r1; r <= end; r++) if (cellLabel(at.sheet.value(r, at.range.c1)) !== value) rows.add(r);
+        if (rows.size) leaveOut(out, at.sheet, pickedData(wb, d, t, at.sheet, { ...at.range, r2: end }), rows);
       }
     }
   }
   return out;
+}
+
+/**
+ * The columns a pick's rows are rows of: the label column's, with the chart's other cells beside those rows, and
+ * the source of any tile that takes both in (a block with a blank column in it is one source).
+ */
+function pickedData(wb: Workbook, d: Dashboard, t: ChartTile, s: Sheet, labels: Range): Range {
+  let { c1, c2 } = labels;
+  const add = (r: Range) => { c1 = Math.min(c1, r.c1); c2 = Math.max(c2, r.c2); };
+  for (const text of new Set(t.chart.series.flatMap((x) => [x.x, x.y, x.size]))) {
+    for (const part of unionParts(text) ?? [text]) {
+      const at = readRef(wb, part, wb.sheet);
+      if (at?.sheet === s && at.range.r1 <= labels.r2 && at.range.r2 >= labels.r1) add(at.range);
+    }
+  }
+  for (const tile of d.tiles) {
+    const source = 'source' in tile ? tile.source : undefined;
+    const res = source ? resolveSource(wb, source) : null;
+    if (res?.sheet === s && res.range.r1 <= labels.r2 && res.range.r2 >= labels.r1 && res.range.c1 <= labels.c1 && res.range.c2 >= labels.c1) add(res.range);
+  }
+  return { ...labels, c1, c2 };
 }
 
 /**
@@ -252,16 +336,14 @@ export function labelsName(wb: Workbook, ref: string | undefined): string {
 }
 
 /** Every row left out by any of several masks. */
-export function unionMasks(...masks: Map<Sheet, Set<number>>[]): Map<Sheet, Set<number>> {
-  const out = new Map<Sheet, Set<number>>();
-  for (const mask of masks) {
-    for (const [sheet, rows] of mask) out.set(sheet, new Set([...(out.get(sheet) ?? []), ...rows]));
-  }
+export function unionMasks(...masks: RowMask[]): RowMask {
+  const out = new Map<Sheet, RowsOut[]>();
+  for (const mask of masks) for (const [sheet, blocks] of mask) out.set(sheet, [...(out.get(sheet) ?? []), ...blocks]);
   return out;
 }
 
 /** The rows a tile leaves out (or, with no tile, the whole dashboard): the slicers', and every other chart's pick. */
-export function tileMask(wb: Workbook, d: Dashboard, tile?: number): Map<Sheet, Set<number>> {
+export function tileMask(wb: Workbook, d: Dashboard, tile?: number): RowMask {
   return unionMasks(slicerMask(wb, d), chartPickMask(wb, d, tile));
 }
 
@@ -285,17 +367,18 @@ export function describePick(t: ChartTile, levelNames: string[]): string {
   const say = ({ level, value }: { level: number; value: string }) => (levelNames[level] ? `${levelNames[level]}: ${value}` : value);
   return (t.pick ?? []).map(say).join(' → ');
 }
-/** The rows of a source a tile shows, with the slicers applied. */
-export function shownRows(res: Resolved, mask: Map<Sheet, Set<number>>): number[] {
-  const m = mask.get(res.sheet);
-  return m ? res.rows.filter((r) => !m.has(r)) : res.rows;
+
+/** The rows of a source a tile shows: with the slicers applied, and without the rows hidden on its sheet (by its filter, or by hand), as charts leave them out. */
+export function shownRows(res: Resolved, mask: RowMask): number[] {
+  const out = rowsLeftOut(mask, res.sheet, res.range.c1, res.range.c2), hidden = res.sheet.hiddenRows;
+  return out || hidden.size ? res.rows.filter((r) => !out?.has(r) && !hidden.has(r)) : res.rows;
 }
 
-/** A headline number: an aggregate of a column over the rows the slicers leave, or a formula. */
 /** A headline number's automatic name: its statistic and column ("Average of Score"); a count of rows names no column, as it counts the rows whatever the column. */
 export const kpiName = (t: KpiTile): string => `${AGGREGATE_NAMES[t.agg]}${t.column && t.agg !== 'count' ? ` of ${t.column}` : ''}`;
 
-export function kpiValue(wb: Workbook, t: KpiTile, mask: Map<Sheet, Set<number>>): Value {
+/** A headline number: an aggregate of a column over the rows the slicers leave, or a formula. */
+export function kpiValue(wb: Workbook, t: KpiTile, mask: RowMask): Value {
   if (t.formula?.trim()) return wb.formulaAt(wb.sheet, t.formula, { row: 0, col: 0 }, 0, 0);
   const res = resolveSource(wb, t.source);
   if (!res) return null;
@@ -336,19 +419,25 @@ export function aggregate(agg: Aggregate, vals: Value[]): Value {
  * groups them. The tile on the dashboard, its pictures (Copy, Save as Picture) and its settings
  * panel all read it from here.
  */
-export function tileChartData(wb: Workbook, chart: Chart, group: Aggregate | undefined, rowsOut: Map<Sheet, Set<number>>): SeriesData[] {
+export function tileChartData(wb: Workbook, chart: Chart, group: Aggregate | undefined, rowsOut: RowMask): SeriesData[] {
   return groupSeries(chartData(wb, wb.sheet, chart, rowsOut), chart.kind, group);
 }
 
 /**
+ * Can a chart of this kind combine rows of the same label? Not x-y charts (they plot each row at its x, and a bubble's
+ * size goes with its row), nor histograms, box and whisker charts and charts of levels, which work on every row themselves.
+ */
+export const combinesRows = (kind: Chart['kind']): boolean => !isXY(kind) && !isChartEx(kind) && !hasLevels(kind);
+
+/**
  * Series with rows of the same label combined (bars per catalyst, not per run). Labels keep the
  * order they first appear in; with an average or median, the error bars become the standard
- * deviation of each group when the chart has error bars. Scatter charts are left as they are.
+ * deviation of each group when the chart has error bars. Charts that show every row (combinesRows) are left as they are.
  */
 export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggregate | undefined): SeriesData[] {
-  // (x-y charts plot each row at its x: nothing to combine, and a bubble's size goes with its row)
-  if (!agg || isXY(kind)) return data;
-  return data.map((d) => {
+  if (!agg || !combinesRows(kind)) return data;
+  const textOf = labelTexts(data);
+  return data.map((d, i) => {
     const order: string[] = [];
     const groups = new Map<string, number[]>();
     const first: number[] = [];
@@ -362,7 +451,7 @@ export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggreg
       return typeof v === 'number' ? v : NaN;
     });
     // (the outer category levels were the rows' own: the groups have none)
-    const out: SeriesData = { ...d, cats: order, xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined, levels: undefined };
+    const out: SeriesData = { ...d, cats: order, ...(d.texts ? { texts: order.map((c) => textOf(i, c)) } : {}), xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined, levels: undefined };
     // (each group in the format of its first row's cell; a count is a plain number)
     if (d.fmts) out.fmts = agg === 'count' ? undefined : first.map((j) => d.fmts![j]);
     if (d.plus && (agg === 'average' || agg === 'median')) {
@@ -394,8 +483,8 @@ export function chartOfColumns(res: Resolved, kind: Chart['kind'], x: string | u
   }));
   return {
     id, kind, series,
-    x: { ...(kind === 'scatter' && x ? { title: x } : {}), grid: false },
-    y: { ...(series.length === 1 && kind === 'scatter' ? { title: ys[0] } : {}), grid: kind !== 'pie' },
+    x: { ...(kind === 'scatter' && x ? { title: x } : {}), grid: kind === 'bar' },
+    y: { ...(series.length === 1 && kind === 'scatter' ? { title: ys[0] } : {}), grid: kind !== 'pie' && kind !== 'bar' },
     legend: series.length > 1 || kind === 'pie' ? 'right' : 'none',
     ...(series.length === 1 && kind !== 'scatter' ? { title: ys[0] } : {}),
     at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 480, h: 290,

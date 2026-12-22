@@ -233,17 +233,17 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   // what the old table covered and the new one doesn't is emptied
   if (own) {
     const O = own.range;
-    if (O.r2 > R.r2) s.clear({ r1: R.r2 + 1, c1: O.c1, r2: O.r2, c2: O.c2 }, 'all');
-    if (O.c2 > R.c2) s.clear({ r1: O.r1, c1: R.c2 + 1, r2: Math.min(O.r2, R.r2), c2: O.c2 }, 'all');
+    if (O.r2 > R.r2) s.clear({ r1: R.r2 + 1, c1: O.c1, r2: O.r2, c2: O.c2 }, 'all', true);
+    if (O.c2 > R.c2) s.clear({ r1: O.r1, c1: R.c2 + 1, r2: Math.min(O.r2, R.r2), c2: O.c2 }, 'all', true);
     s.clear({ r1: O.r1, c1: O.c1, r2: Math.min(O.r2, R.r2), c2: Math.min(O.c2, R.c2) }, 'contents');
     // the old totals row's own look (bold totals) doesn't stay on the record that takes its place
-    if (own.totals && O.r2 <= R.r2) s.clear({ r1: O.r2, c1: O.c1, r2: O.r2, c2: Math.min(O.c2, R.c2) }, 'all');
+    if (own.totals && O.r2 <= R.r2) s.clear({ r1: O.r2, c1: O.c1, r2: O.r2, c2: Math.min(O.c2, R.c2) }, 'all', true);
   }
   // (the property columns are taken off first: one moving onto another's old place must not lose its own)
   for (const k of kept) if (k.def) s.setColDef(k.from, undefined);
   for (const k of kept) {
-    if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all');
-    s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null, from: k.block.from });
+    if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all', true);
+    s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null, moved: true, from: k.block.from });
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
   for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + R.r1 - own!.range.r1 });
@@ -301,7 +301,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
       if (j >= 0) toCol.set(c, place[j]);
     }
     for (const m of moves) toCol.set(m.from, m.to);
-    s.clear({ r1: R.r2, c1: R.c1, r2: R.r2, c2: R.c2 }, 'all');
+    s.clear({ r1: R.r2, c1: R.c1, r2: R.r2, c2: R.c2 }, 'all', true);
     // formulas go with their columns (a column the results no longer have takes its total with
     // it); the label in the first column ("Total") stays in the first column, unless a moved
     // formula now sits there, when it goes with its own column

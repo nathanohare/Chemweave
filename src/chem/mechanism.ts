@@ -199,8 +199,8 @@ function endPair(doc: Doc, e: PushEnd): [number, number] | null {
   return [b.a1, b.a2];
 }
 
-/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line. */
-const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid';
+/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line (not one drawn as a plain line, `plain`). */
+const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
 
 /** Which side a double bond's second line is on when the renderer isn't there to say: as set, else inside its ring, else centred. */
 function sideOf(doc: Doc, b: Bond): number {
@@ -679,12 +679,12 @@ export function arrowPath(r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pi
 }
 
 /** Every arrow's line and head (worked out once for each version of the drawing). */
-const arrowLines = new WeakMap<Doc, { version: number; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean }[] }>();
+const arrowLines = new WeakMap<Doc, { version: string; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean }[] }>();
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean }[] {
   const got = arrowLines.get(doc);
-  if (got && got.version === doc.version) return got.lines;
+  if (got && got.version === doc.stamp) return got.lines;
   const lines = [...doc.arrows.values()].filter((r) => !isElbow(r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
-  arrowLines.set(doc, { version: doc.version, lines });
+  arrowLines.set(doc, { version: doc.stamp, lines });
   return lines;
 }
 

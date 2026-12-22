@@ -7,6 +7,7 @@ import { Vec, add, sub, mul, norm, dist, angleOf, fromAngle, DEG } from '../geom
 import { sproutDir, sproutPair, sprout, bondTo, bondLength, ringOnAtom, ringDir, placeRing } from './chemgeom';
 import { templateById, fusePlacements, crowdingOf, placeTemplate } from './templates';
 import { fusions3d } from './fuse3d';
+import { drawnAsSingle } from './aromatic';
 
 export type SproutKind =
   | 'bond' | 'ring-bond' | 'carbonyl' | 'phenyl' | 'wedge' | 'hash-wedge' | 'cyclohexyl' | 'cyclopentyl'
@@ -39,7 +40,9 @@ export function isAromaticAtom(doc: Doc, id: number): boolean {
   for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
     // (a ring closed by a hydrogen, dative or ionic bond is no ring of bonds: salicylaldehyde's C=O)
-    if ((b.order === 2 || b.order === 1.5) && !outsideValence(b) && doc.ringThroughBond(bid, 6, (e) => !outsideValence(e))?.length === 6) return true;
+    if ((b.order === 2 || b.order === 1.5) && !outsideValence(b) && doc.ringThroughBond(bid, 6, (e) => !outsideValence(e))?.length === 6
+      // (a 1½ bond that can only be single, every other bond of an old file's cyclohexane, is no aromatic one)
+      && !(b.order === 1.5 && drawnAsSingle(doc, [bid]).has(bid))) return true;
   }
   return false;
 }
@@ -156,7 +159,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
         s = grow(id, 1, 'solid', 16);
         next = grow(s.id).id;
       } else {
-        doc.updateAtom(id, { z: 16, label: null, fileLabel: false, charge: 0 });
+        doc.updateAtom(id, { z: 16, label: null, fileLabel: false, charge: 0, isotope: a.z === 16 ? a.isotope : 0, attach: undefined, attachNum: undefined });
         if (deg === 1) next = grow(id).id;
       }
       const [d1, d2] = sproutPair(doc, s.id);

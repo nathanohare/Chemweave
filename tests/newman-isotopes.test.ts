@@ -232,14 +232,15 @@ describe('isotopes on a sawhorse projection', () => {
   });
 
   it('saved and opened again gives R no meaning elsewhere', () => {
-    // an azide's NR, an amidinium's CR and a trimethylammonium's N+R, then an isocyanate written NR
+    // an azide's NR, an amidinium's CR and a trimethylammonium's N+R, then an amine with a long chain, written NR
     for (const smi of ['N=[N+]=[N-]', 'C(N)=[NH2+]', '[N+](C)(C)C', 'S(=O)(=O)[O-]']) readCdxml(writeCdxml(draw(molecule(smi), 'sawhorse', 'right').doc));
     for (const label of ['NR', 'CR', 'SR']) {
       expect(labelGraph(label)!.atoms, label).toHaveLength(2);
       expect(labelGraph(label)!.atoms[1].dummy, label).toBe(true);
     }
     expect(labelGraph('N+R')).toBeNull();
-    const { doc } = draw(molecule('N=C=O'), 'sawhorse', 'right');
+    const { doc } = draw(molecule('N(C)CCCCCCCC'), 'sawhorse', 'right');
+    expect([...doc.atoms.values()].map((a) => a.label)).toContain('NR');
     expect(toMolfile(doc, doc.atoms.keys()).generic).toHaveLength(1);
   });
 

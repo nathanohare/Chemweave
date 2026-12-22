@@ -44,12 +44,13 @@ import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, notesLookKey, type NotesLook } from '../deck/notes-look';
 import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptParts } from './kept-parts';
+import { showsStereo } from '../chem/off-screen-stereo';
 import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { picturePart } from './picture-parts';
 import { patternClear, patternInk, shadowLook } from '../render/fills';
-import { FADE, tint } from '../colours';
+import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
 import { effectsXml } from './pptx-effects';
@@ -1536,8 +1537,9 @@ class Writer {
     // and so does every structure when structures are saved as ChemDraw objects
     const prog = obj?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
-    // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
-    const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
+    // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706; nor one with
+    // R/S or E/Z labels, which the file's picture may have been made without)
+    const kept = moving.length || prog || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
     // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
     // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)
@@ -2551,7 +2553,7 @@ export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: 
   const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';
   const fill = patternOrGradient(s, fc, alpha, clr) ?? (!s.filled ? '<a:noFill/>'
     : s.fill === 'faded' ? `<a:solidFill><a:srgbClr val="${hex6(tint('#' + fc, FADE))}">${alpha}</a:srgbClr></a:solidFill>`
-    : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${hex6(tint('#' + fc, 0.85))}">${alpha}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="${fc}">${alpha}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>`
+    : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${hex6(tint('#' + fc, SHADE))}">${alpha}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="${fc}">${alpha}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>`
     : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
   const dash = s.dotted ? '<a:prstDash val="sysDot"/>' : s.dashed ? '<a:prstDash val="dash"/>' : '';
   const ln = width > 0 ? `<a:ln w="${emu(width)}"><a:solidFill>${clr(s.color ?? '#000000')}</a:solidFill>${dash}<a:round/></a:ln>` : '<a:ln><a:noFill/></a:ln>';
@@ -2752,8 +2754,8 @@ function patternOrGradient(s: Shape, fc: string, alpha: string, clr: ColourXml =
 
 /** A box, oval or line as a PowerPoint shape. */
 function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): string {
-  // (a box's or an oval's own outline width, as drawn here; a line is drawn at the drawing's)
-  const width = (s.kind !== 'line' ? s.lineWidth : undefined) ?? (s.bold ? lw * 2.5 : lw);
+  // (a box's, an oval's or a line's own width, as drawn here)
+  const width = s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
   const color = hex6(s.color ?? '#000000');
   const dash = s.dotted ? '<a:prstDash val="sysDot"/>' : s.dashed ? '<a:prstDash val="dash"/>' : '';
   if (s.kind === 'line') {
@@ -2779,7 +2781,7 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): s
   const srgb = (v: string) => (alpha ? `<a:srgbClr val="${v}">${alpha}</a:srgbClr>` : `<a:srgbClr val="${v}"/>`);
   const fill = patternOrGradient(s, fc, alpha, clr) ?? (!s.filled ? '<a:noFill/>'
     : s.fill === 'faded' ? `<a:solidFill>${srgb(tint('#' + fc, FADE).slice(1).toUpperCase())}</a:solidFill>`
-    : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${srgb(tint('#' + fc, 0.85).slice(1).toUpperCase())}</a:gs><a:gs pos="100000">${srgb(fc)}</a:gs></a:gsLst>${s.kind === 'oval' ? '<a:path path="circle"><a:fillToRect l="35000" t="30000" r="65000" b="70000"/></a:path>' : '<a:lin ang="2700000" scaled="0"/>'}</a:gradFill>`
+    : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${srgb(tint('#' + fc, SHADE).slice(1).toUpperCase())}</a:gs><a:gs pos="100000">${srgb(fc)}</a:gs></a:gsLst>${s.kind === 'oval' ? '<a:path path="circle"><a:fillToRect l="35000" t="30000" r="65000" b="70000"/></a:path>' : '<a:lin ang="2700000" scaled="0"/>'}</a:gradFill>`
     : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
   const outlined = !s.filled || (!!s.fillColor && s.fillColor.toLowerCase() !== (s.color ?? '#000000').toLowerCase());
   const ln = !outlined ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${emu(width)}"><a:solidFill>${clr(color)}</a:solidFill>${dash}</a:ln>`;

@@ -3,16 +3,19 @@
 // template (so a chelate's donors both bond to the metal); anything else is laid out by the
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
-import { labelMarksGoTo } from './label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, labelGraph, labelJoinAt, labelOverValent, nameStandsForGroup, parseSmiles, readAsWritten, type MiniGraph, type StereoRef } from './labels';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, nameStandsForGroup, parseSmiles, readAsWritten, type MiniGraph, type StereoRef } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors, sameDonorAtoms } from './ligand-bonding';
 import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { joinGroupOf, nameInPlaceOf } from './take-place';
+import { shownValence } from './molfile';
+import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -94,8 +97,11 @@ export function placeFreeLigand(doc: Doc, t: Template, at: Vec, scale = 1, color
   return ids;
 }
 
-/** SMILES (the first atom where the label joins) for what a label stands for, or null. */
-export function labelSmiles(a: Atom, ext: number): string | null {
+/** N2 on one bond with a +, from the charge tool or typed: a diazonium (atomLabelGraph). */
+const isChargedN2 = (a: Atom, ext: number): boolean => ext === 1 && !a.group && (a.charge === 1 ? a.label?.trim() === 'N2' : !a.charge && a.label?.trim() === 'N2+');
+
+/** SMILES (the first atom where the label joins) for what a label stands for, or null. `bonds`: how many lines its valence `ext` is (labelGraph). */
+export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null {
   if (!a.label) return null;
   if (a.group) return a.group;
   // (a nickname first, a group someone defined under a name that looks generic, Ar1 or PG, included;
@@ -105,12 +111,16 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   if (isGenericLabel(a.label)) return null;
   // (an N2 or O2 label given a charge, on a dative bond or none: the N–N or O–O chain the charge goes
   // on, as the molfile writer reads it, not N≡N or O=O with a charged atom; outside review of PR #1318)
-  const g = labelGraph(a.label, readingBonds(a.label, ext, a.charge));
+  const read = readingBonds(a.label, ext, a.charge);
+  const g = read !== ext ? labelGraph(a.label, read) : atomLabelGraph(a, ext, bonds);
   if (!g || !g.atoms.length || g.atoms.some((x) => x.dummy)) return null;
   // (a metal with neutral ligands written in it, PtCl2(en), PdCl2(PPh3)2, Fe(CO)5: drawn as a text
   // box of it is (Species.drawn), each ligand's lone pair a dative bond from its donor atom (carbon
   // monoxide as C≡O), so every ligand keeps the hydrogens it has as a free molecule, as the label's
   // formula counts them; a side-on ligand (cod) is drawn free beside the metal)
+  // (N2 with the charge tool's + is a diazonium's N≡N: its + written in, as N≡N on a bond is no
+  // structure without it; expandWithMolblock doesn't add it again)
+  if (isChargedN2(a, ext)) return '[N+]#N';
   const given = givenPairs(g, a.label, { ext });
   if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
   return miniSmiles(g);
@@ -121,14 +131,26 @@ export function labelSmiles(a: Atom, ext: number): string | null {
  * label whose bond meets another of its characters (ChemDraw's BeginAttach or EndAttach: O on the
  * CH2 of CH3CH2, as the molfile writer joins it) is written from that atom, so the bond goes to it. A
  * label kept with its own group that is the label as written can't be turned round here, so null:
- * left as it is rather than drawn joined at the wrong atom.
+ * left as it is rather than drawn joined at the wrong atom. Null too for one atom that shows fewer
+ * hydrogens than an unlabeled one would have.
  */
 export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
-  const smi = labelSmiles(a, deg);
-  if (!smi || deg !== 1 || !a.label) return smi;
-  const b = doc.bonds.get((doc.adj.get(a.id) ?? [])[0]);
-  if (!b) return smi;
+  const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
+  // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
+  const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
+  let smi = labelSmiles(a, double ? 2 : deg, deg);
+  if (!smi || !b || !a.label || double) return smi;
+  // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
+  // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and
+  // the label is that atom already, so it is left as it is)
+  if (!a.group && !isChargedN2(a, deg) && shownValence(doc, a.id, labelWithoutCharge(a.label, a.z), a.z, a.charge) !== undefined) return null;
+  // (the mass number of a later atom of the label, the ¹¹⁹Sn of H3SnCH2, goes on that atom, as in a file)
+  if (!a.group && a.isotope && !NICKNAMES[a.label]) {
+    const g = labelGraph(a.label, deg);
+    const k = g ? labelIsotopeAtom(a.label, a.z, g.atoms.map((x) => x.z), a.isotope) : -1;
+    if (g && k > 0 && !g.atoms[k].iso) smi = miniSmiles({ atoms: g.atoms.map((x, i) => (i === k ? { ...x, iso: a.isotope } : x)), bonds: g.bonds });
+  }
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
   // (the label read for the valence the bond really gives it, as the writer reads it: none for a
   // dative bond, or for a metal's line to a later donor atom, so CH2O on a metal at its O is
@@ -413,8 +435,10 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const at = { x: a.x, y: a.y };
     doc.removeAtom(a.id);
     const placed = placeFreeLigand(doc, free, at, a.s ?? 1, a.color);
+    tookPlace(doc, a, placed);
     // (the name's atom-atom map number and atom number go to the ligand's donor atom)
     passNumbers(doc, a, placed[free.attach] ?? placed[0] ?? -1);
+    passCharge(doc, a, placed, placed[free.attach] ?? placed[0]);
     return placed;
   }
   const id = a && ligandTemplateFor(doc, a);
@@ -424,6 +448,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   const d = Math.max(1e-9, dist(a, m));
   const dir = { x: (a.x - m.x) / d, y: (a.y - m.y) / d };
   const at = { x: a.x, y: a.y };
+  const old = (doc.adj.get(a.id) ?? []).map((b) => doc.bonds.get(b)!).find((b) => b.a1 === m.id || b.a2 === m.id);
   doc.removeAtom(a.id);
   const L = doc.style.bondLength * (m.s ?? 1);
   const put = (t: Template): number[] => {
@@ -431,6 +456,9 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const pls = atomPlacements(t, m, dir, L, false)
       .map((pl) => ({ pl, c: crowdingOf(doc, t, pl, ignore) })).sort((p, q) => p.c - q.c);
     const ids = placeTemplate(doc, t, pls[0].pl, { existing: new Map([[t.attach, m.id]]), scale: m.s, noMerge: true });
+    const added = ids.filter((x) => x !== m.id);
+    if (a.color) for (const x of added) doc.updateAtom(x, { color: a.color });
+    tookPlace(doc, a, added);
     // one donor (PPh3, CO, py): it goes where the label was, so the metal's bonds keep their length
     const donors = t.bonds.filter(([i, j]) => i === t.attach || j === t.attach).map(([i, j]) => (i === t.attach ? j : i));
     // (the label's atom-atom map number and atom number go to its first donor atom: PPh3's P, one of
@@ -438,10 +466,12 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
     const onMetal = t.hapto?.find(([h]) => h === t.attach)?.[1][0];
     const first = donors.length ? donors[0] : onMetal ?? t.atoms.findIndex((_, i) => i !== t.attach);
     passNumbers(doc, a, first >= 0 ? ids[first] ?? -1 : -1);
+    if (first >= 0 && ids[first] !== undefined) passCharge(doc, a, added, ids[first]);
+    if (old) passMetalBond(doc, old, a.id, m.id, donors.map((i) => ids[i]));
     if (donors.length === 1 && !t.hapto?.length) {
       const dn = doc.atoms.get(ids[donors[0]])!;
       const dx = at.x - dn.x, dy = at.y - dn.y;
-      if (Math.hypot(dx, dy) > 0.5) doc.moveAtoms(ids.filter((x) => x !== m.id), dx, dy);
+      if (Math.hypot(dx, dy) > 0.5) doc.moveAtoms(added, dx, dy);
     }
     return ids;
   };
@@ -450,6 +480,51 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   const whole = full && id ? FULL?.get(id) : undefined;
   if (whole) return put(whole);
   return put(base);
+}
+
+/**
+ * A ligand label's own charge (acac with a −) goes on its donor atom, or a negative one on the atom
+ * the molfile writer gives it (negativeChargeSite), so the drawn ligand is the ion the label was.
+ */
+function passCharge(doc: Doc, a: Atom, ids: readonly number[], head: number): void {
+  if (!a.charge) return;
+  const atoms = ids.map((id) => doc.atoms.get(id)!);
+  const at = atoms[negativeChargeSite(atoms, ids.map((id) => doc.valenceSum(id)), ids.indexOf(head), a.charge)];
+  doc.updateAtom(at.id, { charge: (at.charge ?? 0) + a.charge });
+}
+
+/**
+ * The bond a ligand's label hung from its metal by, passed on to the bonds of the ligand drawn in its
+ * place: a ligand with one donor (PPh3, CO) keeps the bond as it was drawn (a wedge, a dative arrow,
+ * its color and widths), a chelate its color and widths, as one bond's wedge doesn't say which way its others go.
+ */
+function passMetalBond(doc: Doc, old: Bond, label: number, metal: number, donors: readonly number[]): void {
+  // (the label's attach character goes with its characters; the metal's own stays)
+  const { id: _id, a1, a2, order, display, beginAttach, endAttach, ...rest } = old;
+  void _id; void a2;
+  for (const d of donors) {
+    const now = doc.bondBetween(metal, d);
+    if (!now) continue;
+    const { color, s, boldWidth, hashSpacing, marginWidth, bondLength, bondSpacing } = rest;
+    if (donors.length > 1) {
+      const look = { color, s, boldWidth, hashSpacing, marginWidth, bondLength, bondSpacing };
+      doc.updateBond(now.id, Object.fromEntries(Object.entries(look).filter(([, v]) => v !== undefined)));
+      continue;
+    }
+    // (a double line to a CO drawn C≡O has no room on its carbon)
+    const z = doc.atoms.get(d)!;
+    const fits = order <= 1 || doc.valenceSum(d) - now.order + order <= (maxValence(z.z, z.charge) ?? 0);
+    const mine = a1 === label ? endAttach : beginAttach;
+    doc.removeBond(now.id);
+    doc.addBond(a1 === label ? d : metal, a1 === label ? metal : d, fits ? order : 1, display,
+      { ...rest, ...(mine !== undefined ? a1 === label ? { endAttach: mine } : { beginAttach: mine } : {}) });
+  }
+}
+
+/** The atoms a label was drawn out as take its place in its group and in what names it (its compound number, its step, a frame). */
+function tookPlace(doc: Doc, a: Atom, ids: readonly number[]): void {
+  joinGroupOf(doc, a, ids);
+  nameInPlaceOf(doc, 'a' + a.id, ids);
 }
 
 interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number }[]; bonds: [number, number, number, number?][] }
@@ -656,11 +731,13 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const ids: number[] = [];
   // the label's own charge (kept apart from its text: PPh3 with a +) goes on its first atom, or a
   // negative one on the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻; review F398)
-  const site = labelChargeSite(raw, f, a.charge ?? 0, dummy);
+  // (none to add where its SMILES has it already, [N+]#N: labelSmiles)
+  const q = isChargedN2(a, 1) && raw.atoms[f]?.chg === 1 ? 0 : a.charge ?? 0;
+  const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
     const z = elementNumber(p.sym);
-    const charge = p.chg + (i === site.at ? a.charge ?? 0 : 0);
+    const charge = p.chg + (i === site.at ? q : 0);
     ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(a.color ? { color: a.color } : {}) }).id);
   });
   // (a wedge or hashed wedge as the engine drew it, from its first atom, swapped when the group
@@ -698,6 +775,9 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
       hIds.push(hAtom.id);
     }
   });
+  // (its first atom first, by which a reaction step names it)
+  const drawn = [...ids, ...hIds].filter((id) => id >= 0);
+  tookPlace(doc, a, ids[f] >= 0 ? [ids[f], ...drawn.filter((id) => id !== ids[f])] : drawn);
   if (old && nb) {
     // the bond the label hung from now goes to its first atom, drawn as it was
     const { id: _id, a1, a2, ...rest } = old;
@@ -737,7 +817,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
   }
-  return [...ids.filter((id) => id >= 0), ...hIds];
+  return drawn;
 }
 
 /**
@@ -783,6 +863,9 @@ function freeAngles(taken: number[], n: number): number[] {
 /** Usual number of bonds for the head atom of a label with more than one bond (PPh2 in a chelate). */
 const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3, 16: 2, 32: 4, 33: 3, 50: 4, 51: 3 };
 
+/** The further numbers of bonds a heavier head atom makes: a sulfoxide's or sulfone's S (4, 6), a phosphine oxide's P (5). */
+const HIGHER_VALENCES: Record<number, readonly number[]> = { 15: [5], 16: [4, 6], 33: [5], 34: [4, 6], 51: [5] };
+
 /**
  * SMILES for a label with two or more bonds that stands for one atom with groups on it (PPh2 on
  * a metal and a ring, SiMe2 in a bridge, NMe2): all its bonds stay on that atom. Null for
@@ -791,6 +874,8 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
+  // (nor N2 or O2, whose two atoms have a bond each, diatomicBridge, or give a metal each a pair)
+  if (!a.group && diatomicOrder(a.label)) return null;
   const smi = labelSmiles(a, deg);
   // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
   // free atoms would be placed on the head, review)
@@ -821,7 +906,9 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
     return !outsideValence(b) && !(o && isMetalAtom(o));
   }).map((b) => b.order);
   const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
-  return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) <= VALENCE[head.z] ? smi : null;
+  const total = valenceOfBonds([...inside, ...outside], head.z);
+  // (a higher one only when it is met exactly: a total between two would draw a hydrogen the label doesn't have)
+  return total <= (VALENCE[head.z] ?? 0) || HIGHER_VALENCES[head.z]?.includes(total) ? smi : null;
 }
 
 /**
@@ -972,5 +1059,6 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
       ids.push(hAtom.id);
     }
   });
+  tookPlace(doc, a, ids.filter((id) => id >= 0));
   return ids;
 }

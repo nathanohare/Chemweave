@@ -25,12 +25,17 @@ export function sourceAttr(doc: Doc, name: string): Map<number, string> {
 
 /**
  * Each atom's number as cdxmorph names it: the AtomID from the file it was read from, and for
- * atoms drawn since, numbers after the highest one in use.
+ * atoms drawn since (or carrying a number another atom has already, a copy's), numbers after the
+ * highest one in use.
  */
 export function atomNumbers(doc: Doc): Map<number, string> {
   const out = sourceAttr(doc, 'AtomID');
   let next = Math.max(0, ...[...out.values()].map(Number).filter(Number.isFinite)) + 1;
-  for (const id of [...doc.atoms.keys()].sort((a, b) => a - b)) if (!out.has(id)) out.set(id, String(next++));
+  const taken = new Set<string>();
+  for (const id of [...doc.atoms.keys()].sort((a, b) => a - b)) {
+    const v = out.get(id);
+    if (v === undefined || taken.has(v)) out.set(id, String(next++)); else taken.add(v);
+  }
   return out;
 }
 
@@ -98,6 +103,9 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
   for (const [i, b] of blocks.entries()) {
     const where = blocks.length > 1 ? `Step ${i + 1} of the file` : 'The file';
     if (!b || typeof b !== 'object' || Array.isArray(b)) throw new MappingFileError(`${where} holds no settings for its step.`);
+    // (a step with only names a file doesn't have, a misspelled "pairs", would clear that step's saved pairing)
+    const keys = Object.keys(b);
+    if (keys.length && !keys.some((k) => ['pairs', 'shifts', 'slides', 'exact'].includes(k))) throw new MappingFileError(`${where} has no pairs, shifts or slides.`);
     if (b.pairs !== undefined && (!b.pairs || typeof b.pairs !== 'object' || Array.isArray(b.pairs) || !Object.values(b.pairs).every(word))) throw new MappingFileError(`${where} lists its pairs in the wrong form.`);
     if (b.shifts !== undefined && !twos(b.shifts)) throw new MappingFileError(`${where} lists its shifts in the wrong form.`);
     if (b.slides !== undefined && !twos(b.slides)) throw new MappingFileError(`${where} lists its slides in the wrong form.`);
@@ -131,7 +139,14 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
         return [u, v, w] as [number, number, number];
       });
     }
-    if (b.slides?.length) m.slides = b.slides.map(([x, t]) => [bond(x, 'slide'), bond(t, 'slide')]);
+    if (b.slides?.length) {
+      m.slides = b.slides.map(([x, t]) => {
+        const from = bond(x, 'slide'), to = bond(t, 'slide');
+        // (a bond slid onto itself, its atoms named either way round, moves nothing: the step would leave it out without a word)
+        if (from.every((id) => to.includes(id))) throw new MappingFileError(`${where} slides bond ${x} onto itself.`);
+        return [from, to];
+      });
+    }
     return m;
   });
 }

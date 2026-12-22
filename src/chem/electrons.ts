@@ -25,6 +25,7 @@ import { sameDonorAtoms } from './ligand-bonding';
 import { metalCarbonyl } from './hapto';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
+import { drawnAsSingle } from './aromatic';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
@@ -127,7 +128,7 @@ export function expectedCount(c: { group: number; dn: number; l: number; x: numb
 /** Ligand labels whose class is not simply one L or one X: π ligands and chelates written as labels. */
 // (no prototype: a label such as "constructor" or "toString" isn't one of these)
 const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Object.assign(Object.create(null) as Record<string, { l: number; x: number; hapto?: number }>, {
-  Cp: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, Ind: { l: 2, x: 1, hapto: 5 },
+  Cp: { l: 2, x: 1, hapto: 5 }, C5H5: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, Ind: { l: 2, x: 1, hapto: 5 },
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
   C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 },
   dppm: { l: 2, x: 0 }, dppe: { l: 2, x: 0 }, dppp: { l: 2, x: 0 }, dppb: { l: 2, x: 0 }, dppf: { l: 2, x: 0 },
@@ -227,6 +228,11 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
         if (h && h[1] && !(Number(h[1]) >= 1)) return null;
         if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
       }
+    } else if (n === 1) {
+      // (one group in brackets is the same ligand as without them: Pd(CH2) a methylidene, as PdCH2 is. Several,
+      // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
+      const chain = chainGroupAt(name);
+      if (chain?.name === name) order = chain.order;
     }
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
     // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,
@@ -365,9 +371,11 @@ function knownGroupAt(text: string): string | null {
  */
 function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl' {
   const atoms = new Set(ring);
+  // (a 1½ bond that can only be single, every other bond of an old file's cyclohexane, is one: drawnAsSingle)
+  const single = drawnAsSingle(doc, ring.flatMap((r) => (doc.adj.get(r) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
   const unsaturated = (r: number) => (doc.adj.get(r) ?? []).some((bid) => {
     const b = doc.bonds.get(bid)!;
-    return (b.order === 2 || b.order === 1.5) && !outsideValence(b) && atoms.has(b.a1 === r ? b.a2 : b.a1);
+    return (b.order === 2 || (b.order === 1.5 && !single.has(bid))) && !outsideValence(b) && atoms.has(b.a1 === r ? b.a2 : b.a1);
   });
   const free = ring.filter((r) => !unsaturated(r));
   if (free.length === ring.length) return 'alkyl';

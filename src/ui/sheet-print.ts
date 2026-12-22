@@ -8,6 +8,7 @@ import type { Sheet, Workbook } from '../sheet/workbook';
 import { colName } from '../sheet/refs';
 import { PageSetup, paginate, HeaderFooter, headerRuns, HfContext, DEFAULT_MARGINS, PrintPage, Pagination } from '../sheet/page-setup';
 import { printedRange, sheetSizes } from '../sheet/print-range';
+import { canRunOn, freeForText, textRun, type TextWidth } from '../sheet/text-run';
 import type { SheetSizes } from '../sheet/page-setup';
 import { objectSvg, objectLook, isLine, pictureCrop, pictureClip, cropDrawRect, type SheetObject } from '../sheet/sheet-objects';
 import { shapeDef } from '../render/picture-fx';
@@ -24,10 +25,12 @@ import { defaultPaper } from '../print-layout';
 import { cssFamily, safeColor } from '../render/css-string';
 
 export interface SheetPrintDeps {
-  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed. */
-  cellHtml(s: Sheet, r: number, c: number): { attrs: string; body: string };
+  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed; `look`: the text's own look, as CSS escaped for an attribute. */
+  cellHtml(s: Sheet, r: number, c: number): { attrs: string; body: string; look?: string };
   /** Heights of rows grown to fit structures and wrapped text, as the grid shows them. */
   rowHeight(r: number): number;
+  /** How wide a cell's text is on one line (text runs on over the empty cells beside it when given). */
+  textWidth?: TextWidth;
 }
 
 export interface PrintedSheet {
@@ -50,7 +53,7 @@ function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
   let ps: PageSetup | null = s.pageSetup;
   if (opts.selection) ps = { ...ps, printArea: [opts.selection] };
   else if (opts.ignoreArea && ps) ps = { ...ps, printArea: undefined };
-  const used = printedRange(s, sizes);
+  const used = printedRange(s, sizes, deps.textWidth && ((r, c) => deps.textWidth!(r, c)));
   const pag = paginate(ps, sizes, used, defaultPaper(navigator.language));
   if (!pag.pages.length) return null;
   return { sizes, ps, pag, colPos: new Positions(sizes.colW), rowPos: new Positions(sizes.rowH) };
@@ -262,6 +265,43 @@ class Positions {
   }
 }
 
+/** A cell's attributes with more CSS after its own. */
+const withCss = (attrs: string, css: string[]): string =>
+  !css.length ? attrs : / style="[^"]*"$/.test(attrs) ? `${attrs.slice(0, -1)};${css.join(';')}"` : `${attrs} style="${css.join(';')}"`;
+
+/**
+ * The text of a row that runs on over the empty cells beside it, by the column it is written in on
+ * this page: `from`, the cell it is of (a column of the page before when it comes on from there,
+ * `before` pixels into the text), and `w`, the room it has. `joined`: the columns the text crosses the
+ * right edge of, where no gridline is printed.
+ */
+function textRuns(s: Sheet, r: number, blocks: [number[], boolean][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, { from: number; before: number; w: number }>; joined: Set<number> } {
+  const at = new Map<number, { from: number; before: number; w: number }>(), joined = new Set<number>();
+  for (const [all, more] of blocks) {
+    if (!all.length) continue;
+    const lo = all[0], hi = all[all.length - 1], shows = all.filter((c) => sizes.colW(c) > 0);
+    const add = (from: number, first: number) => {
+      const reach = textRun(s, r, from, sizes.colW, textWidth);
+      if (reach <= from || reach < first) return;
+      let end = Math.max(from, lo - 1);
+      while (end < hi && freeForText(s, r, end + 1)) end++;
+      const start = Math.max(from, lo);
+      at.set(first, { from, before: colPos.at(start) - colPos.at(from), w: colPos.at(end + 1) - colPos.at(start) });
+      for (let i = shows.indexOf(first); shows[i + 1] <= reach && shows[i + 1] <= end; i++) {
+        // (a border given to either cell stays)
+        if (!s.shownStyleAt(r, shows[i])?.borders?.right && !s.shownStyleAt(r, shows[i + 1])?.borders?.left) joined.add(shows[i]);
+      }
+    };
+    if (more && shows.length && freeForText(s, r, lo)) {
+      let from = lo - 1;
+      while (from > 0 && from > lo - 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from--;
+      if (sizes.colW(from) > 0 && canRunOn(s, r, from)) add(from, shows[0]);
+    }
+    for (const c of shows) if (!at.has(c)) add(c, c);
+  }
+  return { at, joined };
+}
+
 function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, colPos: Positions, rowPos: Positions, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
   const tr = ps?.titleRows, tc = ps?.titleCols;
   // titles print on the pages after the ones they are on
@@ -278,9 +318,12 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   for (const c of cols) out.push(`<col style="width:${sizes.colW(c)}px">`);
   out.push('</colgroup>');
   if (headings) out.push(`<tr style="height:${headH}px"><td class="sp-head"></td>${cols.map((c) => `<td class="sp-head">${colName(c)}</td>`).join('')}</tr>`);
+  // (text comes on from the columns before these only when they are printed too)
+  const blocks: [number[], boolean][] = [[titleCols, false], [range(p.cols[0], p.cols[1]), !!deps.textWidth && pag.pages.some((x) => x.cols[1] === p.cols[0] - 1 && x.rows[0] === p.rows[0])]];
   for (const r of rows) {
     const tds: string[] = [];
     if (headings) tds.push(`<td class="sp-head">${r + 1}</td>`);
+    const runs = deps.textWidth ? textRuns(s, r, blocks, sizes, colPos, deps.textWidth) : null;
     for (const c of cols) {
       const m = s.mergeAt(r, c);
       if (m) {
@@ -288,12 +331,25 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         const mr = rows.filter((x) => x >= m.r1 && x <= m.r2), mc = cols.filter((x) => x >= m.c1 && x <= m.c2);
         if (mr[0] !== r || mc[0] !== c) continue;
         const span = `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}`;
-        const cell = m.r1 === r && m.c1 === c ? deps.cellHtml(s, r, c) : { attrs: '', body: '' };
+        // (its contents print once, at the first of its cells that shows: a hidden first row or column doesn't take them away)
+        const top = range(m.r1, m.r2).find((x) => sizes.rowH(x) > 0), left = range(m.c1, m.c2).find((x) => sizes.colW(x) > 0);
+        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1) : { attrs: '', body: '' };
         tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
         continue;
       }
       const cell = deps.cellHtml(s, r, c);
-      tds.push(`<td${cell.attrs}>${cell.body}</td>`);
+      const run = runs?.at.get(c);
+      const css: string[] = runs?.joined.has(c) ? ['border-right:hidden'] : [];
+      if (run) {
+        css.unshift('overflow:visible');
+        // text from the page before goes on from where that one cut it, in its own look
+        const from = run.from === c ? cell : deps.cellHtml(s, r, run.from);
+        if (run.from !== c && from.look) css.unshift(from.look);
+        const text = run.from === c ? cell.body : `<div style="margin-left:${-(run.before - 3)}px">${from.body}</div>`;
+        cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;width:${run.w - (run.from === c ? 4 : 1)}px${run.from === c ? '' : ';margin-left:-3px'}">${text}</div>`;
+        if (run.from !== c) css.push('text-align:left');
+      }
+      tds.push(`<td${withCss(cell.attrs, css)}>${cell.body}</td>`);
     }
     out.push(`<tr style="height:${sizes.rowH(r)}px">${tds.join('')}</tr>`);
   }

@@ -112,6 +112,40 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   return best ? { other: best.other, spine: spineOf(best.other) } : null;
 }
 
+/**
+ * The given brackets as the pairs they belong to, each pair once: a bracket and the one facing it
+ * (when that one faces it back), whether or not both were given; one alone, or one drawn as a pair,
+ * by itself. The half that carries the label is last: the closing one (lips pointing back to the
+ * left), as ChemDraw puts it.
+ */
+export function pairsOf(doc: Doc, brackets: Iterable<Shape>): Shape[][] {
+  const out: Shape[][] = [];
+  const seen = new Set<number>();
+  for (const s of brackets) {
+    if (s.kind !== 'bracket' || seen.has(s.id)) continue;
+    const o = partner(doc, s)?.other;
+    const pair = o && o.id !== s.id && !seen.has(o.id) && partner(doc, o)?.other.id === s.id ? [s, o] : [s];
+    for (const b of pair) seen.add(b.id);
+    // (brackets facing up and down: the one labeled already keeps it)
+    if (pair.length > 1 && (lipDirection(s).x < -0.5 || (lipDirection(pair[1]).x >= -0.5 && s.repeat && !pair[1].repeat))) pair.reverse();
+    out.push(pair);
+  }
+  return out;
+}
+
+/** Label the pairs these brackets belong to (pairsOf), one label a pair; an empty `text` takes the label off. The brackets that carry it. Call inside an edit. */
+export function labelBrackets(doc: Doc, ids: Iterable<number>, text: string): number[] {
+  const picked = [...ids].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s);
+  return pairsOf(doc, picked).map((pair) => {
+    const on = pair[pair.length - 1];
+    // (a label moved from the other half keeps its own font size and color)
+    const look = on.repeatLook ?? pair[0].repeatLook;
+    for (const s of pair) if (s !== on && s.repeat) doc.updateShape(s.id, { repeat: undefined, repeatLook: undefined });
+    doc.updateShape(on.id, { repeat: text || undefined, ...(text && look ? { repeatLook: look } : {}) });
+    return on.id;
+  });
+}
+
 /** Whether the line from a to b crosses the line from c to d. */
 export function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
   const cr = (o: Vec, p: Vec, q: Vec) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);

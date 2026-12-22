@@ -14,6 +14,7 @@ import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
+import { printedCells } from '../sheet/print-range';
 import { pivotAt } from '../sheet/pivot-sheet';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
@@ -22,11 +23,12 @@ import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
-import { smilesCandidate, smilesPrefs } from '../sheet/smiles-cells';
+import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
+import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, ChemistryEngineError, Value, maxOf, readTyped } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
@@ -46,6 +48,7 @@ import { addInfo, infoIcon } from './info-tip';
 import { SheetFormatting } from './sheet-format-ui';
 import { ChartGallery } from './chart-gallery';
 import { SheetCharts } from './sheet-chart-ui';
+import { pickedCells } from './picked-cells';
 import { DASH_CHART_KINDS } from './dashboard-ui';
 import { SheetNotes } from './sheet-notes-ui';
 import { SheetValidation } from './sheet-validation-ui';
@@ -54,7 +57,7 @@ import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
 import { cellMarks } from '../sheet/print-marks';
-import { pasteSpecial, goToSpecial, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
+import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
 import { SheetPivots } from './sheet-pivot-ui';
@@ -66,6 +69,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
+import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
@@ -79,7 +83,7 @@ import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-form
 import { ACS_1996, type DocStyle } from '../style';
 import type { Tab } from '../workspace';
 import { paintCells, type RunLook } from '../format-painter';
-import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favorites';
+import { cellFavoriteLook, favoriteCellLook, favoriteFill, type FavoriteLook } from '../favorites';
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
 import { isSheetInk, recolorSheetInk, sheetInkLine, sheetInkLook, sheetInkOf, turnedInk, type SheetInk } from '../sheet/sheet-ink';
 import { PageInk, type InkPens } from './page-ink';
@@ -172,6 +176,9 @@ const n2 = (x: number): number => Math.round(x * 100) / 100;
 /** Standard text and fill colours (Office's theme row and standard colours, close enough for science). */
 const COLOURS = ['#000000', '#7f7f7f', '#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#002060', '#7030a0',
   '#ffffff', '#d9d9d9', '#f2dcdb', '#fde9d9', '#fff2cc', '#ffffcc', '#ebf1de', '#e2efda', '#ddebf7', '#dce6f1', '#d9e1f2', '#e4dfec'];
+
+/** Whether two history marks (Workbook.historyMark) are the same: nothing was edited, undone or redone between them. */
+const sameMark = (a: Workbook['historyMark'], b: Workbook['historyMark']): boolean => a[0] === b[0] && a[1] === b[1];
 
 export class SheetMode {
   readonly view: SheetView;
@@ -485,7 +492,16 @@ export class SheetMode {
 
   /** A cell or formula bar value still being typed goes into the cell (before a save, or closing). */
   commitTyping(): void {
-    if (this.tab?.book) this.view.commitEdit();
+    if (!this.tab?.book) return;
+    this.finishBoxes();
+    this.view.commitEdit();
+  }
+
+  /** The boxes typed in over the grid put their text in: a shape's or text box's, a note's or comment's, a sheet tab's name. */
+  private finishBoxes(): void {
+    this.objects.commitTyping();
+    this.notes.commitTyping();
+    this.view.finishRename();
   }
 
   /** Whether typing is still held out of its cell by a data validation alert. */
@@ -497,6 +513,7 @@ export class SheetMode {
   leave(): void {
     const t = this.tab;
     if (!t?.book) return;
+    this.finishBoxes();
     this.view.commitEdit();
     t.sheetState = this.view.state();
     t.book.onChange = () => {};
@@ -531,6 +548,8 @@ export class SheetMode {
     bar.addEventListener('select', syncBarSel);
     bar.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      // (Enter and Escape meant for an input method's word are its own)
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' && e.altKey) {
         e.preventDefault();
         const p = bar.selectionStart ?? bar.value.length;
@@ -1003,8 +1022,8 @@ export class SheetMode {
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
       // (as in Excel, an edit ends a pending Cut)
       // (every area of the selection, in one step, as the formatting commands go over them)
-      case 'clear-all': this.edit('Clear', (s) => { for (const a of v.areas()) s.clear(a, 'all'); }); this.endCut(); break;
-      case 'clear-formats': this.edit('Clear Formats', (s) => { for (const a of v.areas()) s.clear(a, 'formats'); }); this.endCut(); break;
+      case 'clear-all': this.edit('Clear', (s) => { for (const a of v.areas()) s.clearShown(a, 'all'); }); this.endCut(); break;
+      case 'clear-formats': this.edit('Clear Formats', (s) => { for (const a of v.areas()) s.clearShown(a, 'formats'); }); this.endCut(); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -1037,7 +1056,7 @@ export class SheetMode {
         v.refresh();
         this.showRibbonState();
         // an empty sheet has no pages, so no breaks to show yet
-        if (v.showPageBreaks && !v.sheet.usedRange() && !v.sheet.pageSetup?.printArea?.length) this.host.flash('Page breaks show as dashed lines once the sheet has something to print.', 4000);
+        if (v.showPageBreaks && !printedCells(v.sheet) && !v.sheet.pageSetup?.printArea?.length) this.host.flash('Page breaks show as dashed lines once the sheet has something to print.', 4000);
         break;
       }
       case 'insert-page-break': this.page.insertBreak(); break;
@@ -1206,6 +1225,13 @@ export class SheetMode {
     else if (!changes.length) this.host.flash('No charges to raise: select cells with ions such as Fe³⁺ or SO₄²⁻.');
   }
 
+  /** The cells in use in every block selected (Ctrl+click), each once, in reading order. */
+  private keysSelected(s: Sheet, part: (a: Range) => Range | null = (a) => a): number[] {
+    const keys = new Set<number>();
+    for (const a of this.view.areas()) { const R = part(a); if (R) for (const k of s.keysIn(R)) keys.add(k); }
+    return [...keys].sort((a, b) => a - b);
+  }
+
   private style(label: string, patch: Partial<CellStyle>): void {
     const v = this.view;
     this.edit(label, (s) => { for (const a of v.areas()) s.patchStyle(growToMerges(s, a), patch); });
@@ -1232,11 +1258,19 @@ export class SheetMode {
     if (!got || this.view.sheet !== s) return;
     if ('remove' in got) { this.removeLinks(); return; }
     // a whole row or column is linked as far as the cells in use go; any other block, all of it
-    const range = growToMerges(s, usedPart(v.sel.range, s.lastRow, s.lastCol));
-    const width = range.c2 - range.c1 + 1;
-    const rowsDone = Math.min(range.r2, range.r1 + Math.max(0, Math.floor(MAX_CELLS / width) - 1));
+    // (every block selected, the active one first; together no more than MAX_CELLS cells)
+    const linked: Range[] = [];
+    let room = MAX_CELLS, cut = false;
+    for (const a of v.areas()) {
+      const range = growToMerges(s, usedPart(a, s.lastRow, s.lastCol));
+      const width = range.c2 - range.c1 + 1;
+      const rows = Math.min(range.r2 - range.r1 + 1, Math.max(linked.length ? 0 : 1, Math.floor(room / width)));
+      cut ||= rows < range.r2 - range.r1 + 1;
+      if (rows) linked.push({ ...range, r2: range.r1 + rows - 1 });
+      room -= rows * width;
+    }
     this.edit(cell?.link ? 'Edit Link' : 'Insert Link', (sh) => {
-      for (let row = range.r1; row <= rowsDone; row++) {
+      for (const range of linked) for (let row = range.r1; row <= range.r2; row++) {
         for (let col = range.c1; col <= range.c2; col++) {
           sh.setLink(row, col, got.link);
           // the text shown: what was typed in the window (the active cell), or the address in an empty cell
@@ -1245,17 +1279,16 @@ export class SheetMode {
         }
       }
       // Excel's Hyperlink look: blue and underlined
-      sh.patchStyle({ ...range, r2: rowsDone }, { color: LINK_COLOUR, underline: true });
+      for (const range of linked) sh.patchStyle(range, { color: LINK_COLOUR, underline: true });
     });
-    if (rowsDone < range.r2) this.host.flash(`That is more cells than one link can go on at once: the first ${rowsDone - range.r1 + 1} rows are linked.`, 6000);
+    if (cut) this.host.flash(`That is more cells than one link can go on at once: the first ${linked.reduce((n, a) => n + a.r2 - a.r1 + 1, 0)} rows are linked.`, 6000);
   }
 
   /** Remove Link (Excel's Clear Hyperlinks): the selected cells keep their text, without the blue and the underline. */
   private removeLinks(): void {
     const v = this.view, s = v.sheet;
     if (!s) return;
-    const range = growToMerges(s, v.sel.range);
-    const keys = s.keysIn(range).filter((k) => s.cells.get(k)?.link);
+    const keys = this.keysSelected(s, (a) => growToMerges(s, a)).filter((k) => s.cells.get(k)?.link);
     if (!keys.length) { this.host.flash('No links in the selected cells.'); return; }
     this.edit('Remove Link', (sh) => {
       for (const k of keys) {
@@ -1350,8 +1383,7 @@ export class SheetMode {
       if (o.kind === 'picture') return false;
       const next: SheetObject = { ...o };
       const sh = look.shape, run = look.text?.run;
-      // (a shape's fill with no color of its own is its outline's color, as the shape is drawn, and as cells take it: favoriteCellLook)
-      const fill = sh?.filled ? sh.fillColor ?? sh.color : undefined;
+      const fill = favoriteFill(sh);
       if (sh?.filled !== undefined) next.fill = fill ?? 'none';
       if (sh?.lineWidth !== undefined) { if (sh.lineWidth <= 0) next.line = 'none'; else { next.lineW = sh.lineWidth; if (sh.color) next.line = sh.color; } }
       else if (sh?.color) next.line = sh.color;
@@ -1458,7 +1490,7 @@ export class SheetMode {
 
   private bordersMenu(x: number, y: number): void {
     const v = this.view;
-    const set = (how: Parameters<Sheet['setBorders']>[1], label: string) => () => this.edit(label, (s) => s.setBorders(growToMerges(s, v.sel.range), how));
+    const set = (how: Parameters<Sheet['setBorders']>[1], label: string) => () => this.edit(label, (s) => { for (const a of v.areas()) s.setBorders(growToMerges(s, a), how); });
     popupMenu(x, y, [
       ['Bottom Border', set('bottom', 'Bottom Border')],
       ['Top Border', set('top', 'Top Border')],
@@ -1475,7 +1507,7 @@ export class SheetMode {
   private findSelectMenu(x: number, y: number): void {
     const special = (kind: SpecialKind) => () => {
       const v = this.view;
-      const got = goToSpecial(v.sheet!, v.sel.range, v.sel.active, { kind });
+      const got = goToSpecial(v.sheet!, pickedCells(v.sheet!, v.sel.range), v.sel.active, { kind });
       if (got) v.selectAreas(got);
       else this.host.flash('No cells were found.');
     };
@@ -1551,7 +1583,7 @@ export class SheetMode {
     const R = v.sel.range;
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
     if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
-    const n = kind === 'row' ? Math.min(R.r2, R.r1 + 999) - R.r1 + 1 : Math.min(R.c2, R.c1 + 199) - R.c1 + 1;
+    const n = kind === 'row' ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
     if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
@@ -1588,8 +1620,8 @@ export class SheetMode {
       try { await this.chem.settled(); } finally { this.deleteWaiting = false; }
       this.host.flash('', 0);
       // anything changed meanwhile (an edit, Undo, another sheet or selection): the delete is not made
-      const now = wb.historyMark, sel = this.view.sel.range;
-      if (this.book !== wb || this.view.sheet !== s || now[0] !== mark[0] || now[1] !== mark[1]
+      const sel = this.view.sel.range;
+      if (this.book !== wb || this.view.sheet !== s || !sameMark(mark, wb.historyMark)
         || sel.r1 !== R.r1 || sel.c1 !== R.c1 || sel.r2 !== R.r2 || sel.c2 !== R.c2) return;
       wb.recalc();
       run();
@@ -1598,9 +1630,8 @@ export class SheetMode {
 
   private hide(kind: 'row' | 'col', hide: boolean): void {
     const v = this.view;
-    const R = v.sel.range;
     this.edit(hide ? (kind === 'row' ? 'Hide rows' : 'Hide columns') : (kind === 'row' ? 'Show rows' : 'Show columns'), (sh) => {
-      if (kind === 'row') {
+      for (const R of v.areas()) if (kind === 'row') {
         if (hide) for (let r = R.r1, end = this.reachOf(R, 'row'); r <= end; r++) sh.setRowHidden(r, true);
         else for (const r of [...sh.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) sh.setRowHidden(r, false);
       } else {
@@ -1635,10 +1666,18 @@ export class SheetMode {
     // (only a selection that runs to the end of the sheet is cut down to the cells in use: cells selected below the data are filled)
     const R = usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol);
     if (!this.fillable(R)) return;
+    // (rows a filter hides are neither filled nor copied from: the top row is the first one showing)
+    const out = s.filteredOut();
+    let top = R.r1;
     if (R.r1 === R.r2) {
-      if (R.r1 === 0) return;
-      this.edit('Fill Down', (sh) => sh.fill({ ...R, r1: R.r1 - 1, r2: R.r1 - 1 }, { ...R, r1: R.r1 - 1 }));
-    } else this.edit('Fill Down', (sh) => sh.fill({ ...R, r2: R.r1 }, R));
+      top--;
+      while (top >= 0 && out(top)) top--;
+      if (top < 0) return;
+    } else {
+      while (top < R.r2 && out(top)) top++;
+      if (top === R.r2) return;
+    }
+    this.edit('Fill Down', (sh) => sh.fill({ ...R, r1: top, r2: top }, { ...R, r1: top }));
   }
 
   private fillRight(): void {
@@ -1686,6 +1725,11 @@ export class SheetMode {
     for (let c = R.c1; c <= R.c2; c++) {
       const v = s.values.get(keyOf(R.r1, c));
       if (s.cell(R.r1, c)?.structure) return false;
+      // (a SMILES left as text over structures or more SMILES, CCO say, is the first compound)
+      if (typeof v === 'string' && writtenAsSmiles(v) && !s.styleAt(R.r1, c)?.bold) {
+        const below = s.values.get(keyOf(R.r1 + 1, c));
+        if (s.cell(R.r1 + 1, c)?.structure || (typeof below === 'string' && writtenAsSmiles(below))) return false;
+      }
       if (typeof v === 'string' && v) text++;
       else if (v !== undefined && v !== null) other++;
     }
@@ -1756,8 +1800,12 @@ export class SheetMode {
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
     // structures sort by their weight, which may still be being worked out
     if (this.columnHasStructures(s, col, t.data)) {
-      this.book!.recalc();
+      const wb = s.wb;
+      wb.recalc();
+      const mark = wb.historyMark;
       await this.chem.settled();
+      // (a change made meanwhile, such as a row put in above, can have moved the rows found before the wait)
+      if (!sameMark(mark, wb.historyMark)) { this.host.flash('The workbook changed while the structures\' weights were being calculated, so the rows were not sorted. Sort them again.', 8000); return; }
       // (a failed engine gives every structure an error: sorted by those, the rows would only be shuffled)
       const why = this.chem.failure();
       if (why) { this.host.flash(`${why} The rows were not sorted, because the structures' weights could not be calculated.`, 10000); return; }
@@ -1793,24 +1841,23 @@ export class SheetMode {
     this.host.flash('Filter on: use the buttons in the header row to choose which rows show.');
   }
 
-  /** Make sure there is a filter covering a column (turning one on for the table there). */
-  private ensureFilter(col: number): boolean {
+  /** The table a filter on a column would be turned on for: null (said so) when the active cell is in none. */
+  private filterRegion(col: number): Range | null {
     const v = this.view;
     const s = v.sheet!;
-    if (s.filter && col >= s.filter.range.c1 && col <= s.filter.range.c2) return true;
     const region = s.currentRegion(v.sel.active.r, col);
-    if (region.r1 === region.r2 && !s.values.has(keyOf(v.sel.active.r, col))) { this.host.flash('Click in a table to filter it.'); return false; }
-    this.edit('Filter', (sh) => { sh.setFilter({ range: region, conditions: {} }); sh.setTableButtons(region, true); });
-    return true;
+    if (region.r1 === region.r2 && !s.values.has(keyOf(v.sel.active.r, col))) { this.host.flash('Click in a table to filter it.'); return null; }
+    return region;
   }
 
   /** Apply a condition once its answers are in (properties and substructure matches come from the engine). */
-  private async setCondition(col: number, cond: Condition | null): Promise<void> {
+  /** (`start`: the filter is turned on for this table in the same step, unless the workbook changed since `mark`.) */
+  private async setCondition(col: number, cond: Condition | null, start?: { range: Range; mark: Workbook['historyMark'] }): Promise<void> {
     const s = this.view.sheet!;
-    if (!s.filter) return;
+    if (!s.filter && !start) return;
     if (cond) {
       this.book!.recalc();
-      const rows = s.filterRows()!;
+      const rows = s.filterRows(start?.range)!;
       for (let r = rows.r1; r <= rows.r2; r++) s.passes(r, col, cond);
       if (this.chem.busy) this.host.flash('Finding which rows match…', 2000);
       await this.chem.settled();
@@ -1818,7 +1865,12 @@ export class SheetMode {
       this.book.recalc();
     }
     if (this.view.sheet !== s) return;
-    this.edit(cond ? 'Filter' : 'Clear Filter', (sh) => sh.setCondition(col, cond));
+    if (start && !sameMark(start.mark, s.wb.historyMark)) { this.host.flash('The workbook changed meanwhile, so the filter was not turned on. Try again.', 8000); return; }
+    this.edit(cond ? 'Filter' : 'Clear Filter', (sh) => {
+      if (!start) { sh.setCondition(col, cond); return; }
+      sh.setFilter({ range: start.range, conditions: cond ? { [col]: cond } : {} });
+      sh.setTableButtons(start.range, true);
+    });
     const rows = s.filterRows();
     if (rows && cond) {
       let shown = 0;
@@ -1837,17 +1889,22 @@ export class SheetMode {
 
   private filterByStructure(col: number): void {
     const s = this.view.sheet!;
-    if (!this.ensureFilter(col)) return;
-    const rows = s.filterRows()!;
+    this.view.commitEdit();
+    // (nothing changes until a part is drawn: the filter is turned on with its condition, as one step)
+    const on = s.filter && col >= s.filter.range.c1 && col <= s.filter.range.c2 ? s.filter : null;
+    const range = on ? on.range : this.filterRegion(col);
+    if (!range) return;
+    const rows = s.filterRows(range)!;
     if (!this.columnHasStructures(s, col, { r1: rows.r1, c1: col, r2: rows.r2, c2: col })) {
       this.host.flash(`Column ${colName(col)} has no structures to search. Click in the column of structures first.`, 6000);
       return;
     }
-    const old = s.filter!.conditions[col];
+    const old = on?.conditions[col];
+    const start = on ? undefined : { range, mark: s.wb.historyMark };
     this.host.editStructure(old?.kind === 'substructure' ? old.query : null, `Draw the part to look for in column ${colName(col)}`, (c) => {
-      if (!c) return;
-      if (!c.atoms.length) { void this.setCondition(col, null); return; }
-      void this.setCondition(col, { kind: 'substructure', query: c });
+      if (!c || this.view.sheet !== s) return;
+      if (!c.atoms.length) { if (old) void this.setCondition(col, null); return; }
+      void this.setCondition(col, { kind: 'substructure', query: c }, start);
     });
   }
 
@@ -1911,7 +1968,7 @@ export class SheetMode {
     val.type = 'text';
     val.size = 8;
     val.setAttribute('aria-label', 'Value');
-    if (cond?.kind === 'compare') { op.value = cond.op; val.value = String(cond.value); }
+    if (cond?.kind === 'compare') { op.value = cond.op; val.value = filterText(s, rows, col, cond.value); }
     if (cond?.kind === 'contains') { op.value = 'contains'; val.value = cond.text; }
     const go = document.createElement('button');
     go.type = 'button';
@@ -1919,9 +1976,8 @@ export class SheetMode {
     const apply = () => {
       const text = val.value.trim();
       if (!text) return;
-      const n = Number(text);
       const condition: Condition = op.value === 'contains' ? { kind: 'contains', text }
-        : { kind: 'compare', op: op.value as CompareOp, value: Number.isFinite(n) ? n : text };
+        : { kind: 'compare', op: op.value as CompareOp, value: filterValue(s, rows, col, text) };
       const error = filterConditionError(condition);
       if (error) {
         this.host.flash(`${error}. Use fewer * in the filter value.`, 6000);
@@ -2003,13 +2059,11 @@ export class SheetMode {
 
   // ---------------------------------------------------------------- chemistry
 
-  /** Open the drawing tools on a cell's structure (or a new one). */
-  drawStructure(r: number, c: number): void {
-    const v = this.view;
-    const s = v.sheet;
-    const wb = this.book;
-    if (!s || !wb) return;
-    v.commitEdit();
+  /**
+   * The cell a structure drawn at (r, c) goes in: a merged block's top-left one. Null, said why, when
+   * it holds something a drawing would replace (a value, a formula, a calculated or spilled value).
+   */
+  private cellToDrawIn(s: Sheet, r: number, c: number): { r: number; c: number } | null {
     const m = s.mergeAt(r, c);
     if (m) { r = m.r1; c = m.c1; }
     const cell = s.cell(r, c);
@@ -2019,12 +2073,26 @@ export class SheetMode {
     const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
     if (spill && !spill.blocked) {
       this.host.flash(`${cellName(r, c)} holds part of an array from ${cellName(spill.row, spill.col)}: change the formula there, or draw in another cell.`, 6000);
-      return;
+      return null;
     }
     if (!cell?.structure && (cell?.input || calculated)) {
       this.host.flash(`${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}: press Delete first to draw a structure there.`, 6000);
-      return;
+      return null;
     }
+    return { r, c };
+  }
+
+  /** Open the drawing tools on a cell's structure (or a new one). */
+  drawStructure(row: number, col: number): void {
+    const v = this.view;
+    const s = v.sheet;
+    const wb = this.book;
+    if (!s || !wb) return;
+    v.commitEdit();
+    const at = this.cellToDrawIn(s, row, col);
+    if (!at) return;
+    const { r, c } = at;
+    const cell = s.cell(r, c);
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
       if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
@@ -2096,7 +2164,9 @@ export class SheetMode {
       this.host.flash(`Drew ${got.length} structure${got.length > 1 ? 's' : ''} in column ${colName(col)}.${missed.length ? ` Not read: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : '.'}` : ''}${notes.length ? ` Note: ${notes.join(' ')}` : ''}`, missed.length || notes.length ? 9000 : 4000);
       return;
     }
-    const { r, c } = v.sel.active;
+    const at = this.cellToDrawIn(s, v.sel.active.r, v.sel.active.c);
+    if (!at) return;
+    const { r, c } = at;
     const got = await askStructureFromName({
       toStructure: (t, st) => this.host.toStructure(t, st), style, flash: (m, ms) => this.host.flash(m, ms), ms: 9000,
       ok: 'Draw', where: `Draws the structure in ${cellName(r, c)}. Names are read on this computer (OPSIN): systematic names and many common ones such as caffeine. CAS RNs are looked up on PubChem.`,
@@ -2130,12 +2200,14 @@ export class SheetMode {
   }
 
   /** SMILES pasted as text (from Excel, a paper or a web page) is drawn in its cells, as one step that Undo takes back to the text. */
-  private async pastedSmiles(s: Sheet, R: Range): Promise<void> {
+  private async pastedSmiles(s: Sheet, R: Range, skip: (row: number) => boolean = () => false): Promise<void> {
     const wb = this.book;
     if (!wb || !smilesPrefs.draw) return;
     const texts: { r: number; c: number; text: string }[] = [];
     let more = false;
     scan: for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
+      // (nothing was pasted in the rows a filter hides)
+      if (skip(r)) continue;
       for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
         const cell = s.cell(r, c);
         if (cell?.structure || !cell?.input || (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow)) continue;
@@ -2410,10 +2482,12 @@ export class SheetMode {
     for (let r = region.r1; r <= region.r2; r++) {
       const v = s.values.get(keyOf(r, col));
       if (s.cell(r, col)?.structure || (typeof v === 'string' && r > region.r1)) { first = r; break; }
-      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && region.r2 === region.r1) { first = r; break; }
+      // (without a header, the first row's SMILES is the first compound)
+      if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && (region.r2 === region.r1 || writtenAsSmiles(v))) { first = r; break; }
     }
     if (first < 0) first = region.r1 + (this.hasHeader(s, region) ? 1 : 0);
-    let header = first > 0 ? first - 1 : -1;
+    // (no title over the cells above when the compounds start where the block does)
+    let header = first > region.r1 ? first - 1 : -1;
     // compounds with no structure yet above the first one: the headings go in the header row over
     // them (the table's, else the column's own heading), and those rows calculate too
     const table = s.tableAt(first, col);
@@ -2497,8 +2571,7 @@ export class SheetMode {
   private resetCalculated(): void {
     const v = this.view;
     const s = v.sheet!;
-    const R = v.sel.range;
-    const keys = s.keysIn(R).filter((k) => s.isOverride(rowOf(k), colOf(k)));
+    const keys = this.keysSelected(s).filter((k) => s.isOverride(rowOf(k), colOf(k)));
     if (!keys.length) { this.host.flash('None of the selected cells has a value typed over a calculated one.'); return; }
     this.edit('Reset to Calculated', (sh) => {
       for (const k of keys) sh.setCell(rowOf(k), colOf(k), { style: sh.cell(rowOf(k), colOf(k))?.style });
@@ -2614,15 +2687,27 @@ export class SheetMode {
   private htmlTable(s: Sheet, R: Range, pictures = false, only?: { rows: number[]; cols: number[] }): string {
     const lines: string[] = ['<table border="0" cellspacing="0" cellpadding="0" style="border-collapse:collapse">'];
     const rowsIn = only && new Set(only.rows), colsIn = only && new Set(only.cols);
-    for (let r = R.r1; r <= R.r2; r++) {
-      if (s.hiddenRows.has(r) || (rowsIn && !rowsIn.has(r))) continue;
+    const rows: number[] = [], cols: number[] = [];
+    for (let r = R.r1; r <= R.r2; r++) if (!s.hiddenRows.has(r) && (!rowsIn || rowsIn.has(r))) rows.push(r);
+    for (let c = R.c1; c <= R.c2; c++) if (!s.hiddenCols.has(c) && (!colsIn || colsIn.has(c))) cols.push(c);
+    // a merged block as it is in this table: over the rows and columns of it that are here, from the first of them
+    const spans = new Map<Range, { r: number; c: number; html: string }>();
+    const spanOf = (m: Range) => {
+      let at = spans.get(m);
+      if (!at) {
+        const mr = rows.filter((x) => x >= m.r1 && x <= m.r2), mc = cols.filter((x) => x >= m.c1 && x <= m.c2);
+        spans.set(m, at = { r: mr[0], c: mc[0], html: `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}` });
+      }
+      return at;
+    };
+    for (const r of rows) {
       const tds: string[] = [];
-      for (let c = R.c1; c <= R.c2; c++) {
-        if (s.hiddenCols.has(c) || (colsIn && !colsIn.has(c))) continue;
-        const m = s.mergeAt(r, c);
-        if (m && (m.r1 !== r || m.c1 !== c)) continue;
-        const span = m ? `${m.c2 > m.c1 ? ` colspan="${m.c2 - m.c1 + 1}"` : ''}${m.r2 > m.r1 ? ` rowspan="${m.r2 - m.r1 + 1}"` : ''}` : '';
-        const cell = this.cellHtml(s, r, c, pictures);
+      for (const c of cols) {
+        const m = s.mergeAt(r, c), at = m && spanOf(m);
+        if (at && (at.r !== r || at.c !== c)) continue;
+        const span = at ? at.html : '';
+        // (what a merged block shows is its top-left cell's, even with that cell's row or column hidden)
+        const cell = this.cellHtml(s, m ? m.r1 : r, m ? m.c1 : c, pictures);
         tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
       }
       lines.push(`<tr>${tds.join('')}</tr>`);
@@ -2632,7 +2717,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number }): { attrs: string; body: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -2693,7 +2778,10 @@ export class SheetMode {
       const family = st?.font ?? (s.wb.theme ? themeOf(s.wb.theme).minor : undefined);
       if (family) css.push(`font-family:${cssFamily(family)}`);
     }
-    return { attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${esc(css.join(';')).replace(/"/g, '&quot;')}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
+    const quoted = (list: string[]) => esc(list.join(';')).replace(/"/g, '&quot;');
+    // (printing: the text's own look, without the cell's fill, marks and borders, for the part of it over another cell)
+    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border)/.test(x))) } : {};
+    return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
   }
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
@@ -2703,7 +2791,7 @@ export class SheetMode {
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
-    const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
+    const sel = opts.selection ? chosenCells(s, growToMerges(s, v.sel.range), (r, c) => v.runningWidth(r, c)) : null;
     if (opts.selection && !sel) return null;
     return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
   }
@@ -2719,6 +2807,7 @@ export class SheetMode {
     const v = this.view;
     return {
       rowHeight: (r) => v.rowHeight(r),
+      textWidth: (r, c) => v.runningWidth(r, c),
       cellHtml: (sh, r, c) => {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => v.colWidth(m.c1 + i)).reduce((a, b) => a + b, 0) : v.colWidth(c);
@@ -2737,7 +2826,7 @@ export class SheetMode {
     const v = this.view, s = opts.sheet === undefined ? v.sheet : this.book?.sheets[opts.sheet];
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();
-    const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
+    const sel = opts.selection ? chosenCells(s, growToMerges(s, v.sel.range), (r, c) => v.runningWidth(r, c)) : null;
     const what = { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' };
     // (which objects are on the pages, and which pieces are, both worked out with that sheet the one measured)
     const pick = () => ({ on: opts.selection && !sel ? [] : objectsPrinted(s, this.printDeps(), what), printed: onPrintedPage(s, this.printDeps(), what) });
@@ -2830,9 +2919,18 @@ export class SheetMode {
       this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
       return;
     }
+    // several cells over a merged block: as a plain paste, shown by unmerging it where all of the cells is pasted
+    const area: Range = { r1: at.row, c1: at.col, r2: at.row + rowsIn - 1, c2: at.col + colsIn - 1 };
+    const puts = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes' && rowsIn * colsIn > 1;
+    const covered = puts ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : [];
+    const unmerges = o.what === 'all' || o.what === 'no-borders';
+    if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     const src = fromClip ? { sheet: this.clip!.sheet, range: this.clip!.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
-    if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => { target = pasteSpecial(sh, at, block, o, src); }, R, false, () => target)) return;
+    if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
+      if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
+      target = pasteSpecial(sh, at, block, o, src);
+    }, R, false, () => target)) return;
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -2864,16 +2962,20 @@ export class SheetMode {
       return;
     }
     if (!block) { this.host.flash(got.picture ? 'Pictures can\'t go in a cell yet: paste structures, or text from Excel.' : 'There is nothing to paste.'); return; }
-    // a block pasted on a larger selection that holds it a whole number of times is repeated (as in Excel)
-    const selRows = R.r2 - R.r1 + 1, selCols = R.c2 - R.c1 + 1;
-    const timesR = selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
-    const timesC = selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+    // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
+    const cutClip = fromClip && this.clip!.cut ? this.clip! : null;
+    // a block pasted on a larger selection that holds it a whole number of times is repeated (as in
+    // Excel); cut cells move once, whatever is selected
+    // (one merged block selected is one cell: several copied cells go in once, from its top left cell; a single one below)
+    const merge = block.rows * block.cols > 1 ? s.mergeAt(R.r1, R.c1) : null;
+    const oneCell = !!merge && merge.r1 === R.r1 && merge.c1 === R.c1 && merge.r2 === R.r2 && merge.c2 === R.c2;
+    const selRows = oneCell ? 1 : R.r2 - R.r1 + 1, selCols = oneCell ? 1 : R.c2 - R.c1 + 1;
+    const timesR = !cutClip && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
+    const timesC = !cutClip && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
     // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
     if (timesR * timesC * block.rows * block.cols > MAX_BLOCK_CELLS) { this.host.flash('That is too many cells to paste at once. Copy fewer cells, or select fewer to fill.'); return; }
     const top = R.r1, left = R.c1;
     const target: Range = { r1: top, c1: left, r2: top + block.rows * timesR - 1, c2: left + block.cols * timesC - 1 };
-    // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
-    const cutClip = fromClip && this.clip!.cut ? this.clip! : null;
     // cut cells only move whole, as in Excel: pasting just their values or formatting would empty
     // the old place of what isn't pasted (review: Cut then Paste Formatting deleted the values)
     if (cutClip && what !== 'all') { this.host.flash(`${what === 'values' ? 'Paste Values' : 'Paste Formatting'} works on copied cells: copy them (Ctrl+C) rather than cut them.`, 6000); return; }
@@ -2890,13 +2992,28 @@ export class SheetMode {
       this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
       return;
     }
+    // several cells pasted over a merged block: what would sit unseen under it is shown by unmerging it, as
+    // Excel does (Paste Values changes no cells' layout: it says why it can't)
+    const covered = cut || what === 'formats' || b.rows * b.cols === 1 ? [] : coveredMerges(s, target, (i, j) => blockHolds(b, i % b.rows, j % b.cols));
+    if (covered.length && what === 'values') { this.host.flash(underMergeText(covered[0]), 7000); return; }
+    // (one cell pasted over a filtered list goes in the records that show)
+    const out = b.rows === 1 && timesR > 1 ? s.filteredOut() : () => false;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
+      if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {
         // moving: the old place is emptied first (where it doesn't overlap the new one)
         cut.sheet.moveTo(cut.range, sh, { row: top, col: left });
         return;
       }
-      for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, what);
+      // (one cell pasted over merged blocks fills each block's top left cell: the hidden cells under it take
+      // only the look, for the block's edges, so no value sits there unseen)
+      const merges = b.rows === 1 && b.cols === 1 && timesR * timesC > 1 ? sh.merges.filter((x) => x.r1 <= target.r2 && x.r2 >= target.r1 && x.c1 <= target.c2 && x.c2 >= target.c1) : [];
+      const under = (r: number, c: number) => merges.some((x) => inRange(x, r, c) && (x.r1 !== r || x.c1 !== c));
+      for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) {
+        if (out(top + i)) continue;
+        const hidden = merges.length > 0 && under(top + i, left + j);
+        if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what);
+      }
     }, R, false, () => target)) return;
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => sh.clear(cutClip.range, 'all'))) {
@@ -2905,7 +3022,7 @@ export class SheetMode {
     if (cutClip) { this.clip = null; v.copied = null; }
     if (this.book === wb && v.sheet === s) v.select(target, { r: top, c: left }, { r: top, c: left });
     // text from elsewhere (not cells copied here): SMILES in it is drawn
-    if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target);
+    if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target, out);
   }
 
   /**
@@ -2917,8 +3034,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet;
     if (!s) return null;
-    const R = s.clip(v.sel.range);
-    if (!R) return null;
+    if (!v.areas().some((a) => s.clip(a))) return null;
     const out: string[] = [];
     let busy = false;
     let failure: ChemistryEngineError | undefined;
@@ -2929,7 +3045,7 @@ export class SheetMode {
     let allHidden = false;
     /** Each reason a structure was refused, once. */
     const why = new Set<string>();
-    for (const k of s.keysIn(R).sort((a, b) => a - b)) {
+    for (const k of this.keysSelected(s, (a) => s.clip(a))) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
       const whole = s.cells.get(k)?.structure;
       if (!whole) continue;
@@ -3007,7 +3123,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet!;
     const R = v.sel.range;
-    const overrides = s.keysIn(R).some((k) => s.isOverride(rowOf(k), colOf(k)));
+    const overrides = this.keysSelected(s).some((k) => s.isOverride(rowOf(k), colOf(k)));
     const structure = !!s.cell(v.sel.active.r, v.sel.active.c)?.structure;
     // the same menu as the Canvas's: Title Case names, each command's key, groups that open beside their row
     const act = (label: string, run: () => void, cmd?: string, more: { disabled?: boolean; key?: string } = {}): MenuItem => ({ label, run, cmd, ...more });
@@ -3094,16 +3210,18 @@ export class SheetMode {
 
   private async askSize(kind: 'row' | 'col'): Promise<void> {
     const v = this.view;
-    const R = v.sel.range;
+    const R = v.sel.range, areas = v.areas();
     const cur = kind === 'row' ? v.rowHeight(R.r1) : v.colWidth(R.c1);
     const ans = await ask(kind === 'row' ? 'Row Height' : 'Column Width', [{ name: 'px', label: kind === 'row' ? 'Height' : 'Width', value: String(Math.round(cur)), type: 'number', unit: 'pixels' }]);
     // (a cleared box is no size, not a size of nothing)
     const n = ans && ans.px.trim() !== '' ? Number(ans.px) : NaN;
     if (!ans || !Number.isFinite(n) || n < 0) return;
     this.edit(kind === 'row' ? 'Row Height' : 'Column Width', (sh) => {
-      const end = this.reachOf(R, kind);
-      if (kind === 'row') for (let r = R.r1; r <= end; r++) sh.setRowHeight(r, Math.min(2000, n));
-      else for (let c = R.c1; c <= end; c++) sh.setColWidth(c, Math.min(2000, n));
+      for (const a of areas) {
+        const end = this.reachOf(a, kind);
+        if (kind === 'row') for (let r = a.r1; r <= end; r++) sh.setRowHeight(r, Math.min(2000, n));
+        else for (let c = a.c1; c <= end; c++) sh.setColWidth(c, Math.min(2000, n));
+      }
     });
     v.focus();
   }
@@ -3156,7 +3274,12 @@ export class SheetMode {
     let errors = 0, unfinished = 0;
     this.edit('Convert Column to Values', (sh) => {
       for (let r = d.firstRow; r <= s.lastDataRow; r++) {
-        if (sh.isOverride(r, col)) continue;
+        // (the column's number format and formula look go with its definition: each cell takes them as its own)
+        const style = d.style ? sh.styleAt(r, col) : sh.cell(r, col)?.style;
+        if (sh.isOverride(r, col) || sh.cell(r, col)?.structure) {
+          if (d.style) sh.setCell(r, col, { ...sh.cell(r, col), style });
+          continue;
+        }
         const val = sh.values.get(keyOf(r, col));
         const cell = sh.cell(r, col);
         // an error (#N/A…) is kept as its text: a cell can't hold one as a plain value; a result not worked out yet is left empty
@@ -3166,7 +3289,7 @@ export class SheetMode {
         // (text stays text: 00123, TRUE or 5% worked out as text would be read back as a number or a yes/no value)
         const input = val === undefined || val === null || pending ? undefined : isError(val) ? (val as CellError).code
           : typeof val === 'string' ? textInput(val) : plainText(val);
-        sh.setCell(r, col, { ...cell, input });
+        sh.setCell(r, col, { ...cell, input, ...(style ? { style } : {}) });
       }
       sh.setColDef(col, undefined);
     });
@@ -3366,8 +3489,9 @@ export class SheetMode {
     const s = this.view.sheet;
     const wb = this.book;
     const p = this.panel;
-    if (!s || !wb) { p.replaceChildren(); return; }
+    if (!s || !wb) { delete p.dataset.object; p.replaceChildren(); return; }
     if (s.dashboard) {
+      delete p.dataset.object;
       const t = this.view.dash.pickedTile;
       if (t?.kind !== 'chart') this.dashUi.bindChart(null);
       // keep the panel while one of its boxes is being typed in
@@ -3383,6 +3507,8 @@ export class SheetMode {
     this.dashUi.bindChart(null);
     const chart = this.view.selectedChart;
     if (chart) {
+      // (the panel is the chart's now: picking the same picture again builds its own once more)
+      delete p.dataset.object;
       // keep the panel while one of its boxes is being typed in
       if (p.contains(document.activeElement) && p.dataset.chart === String(chart.id) && p.dataset.chartKey === JSON.stringify(chart)) return;
       this.panelTitle.textContent = 'Chart';
