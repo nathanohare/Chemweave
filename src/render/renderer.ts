@@ -187,6 +187,9 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
 }
 
+/** The width a design shape's outline is drawn at (0: none). */
+const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
+
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
 function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
   if (!('ink' in ctx)) return false;
@@ -2034,13 +2037,14 @@ export class Renderer {
     ctx.miterLimit = 10;
     const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
     const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
-    // (a box or oval from a PowerPoint file: its outline's own width)
-    const own = (s.kind === 'rect' || s.kind === 'oval') && s.lineWidth !== undefined ? s.lineWidth : undefined;
+    // (a design shape's outline, and a box or oval's from a PowerPoint file: its own width)
+    const own = s.kind === 'geo' ? geoLineWidth(s, lw) : (s.kind === 'rect' || s.kind === 'oval') && s.lineWidth !== undefined ? s.lineWidth : undefined;
     ctx.lineWidth = own ?? (s.bold ? lw * 2.5 : lw);
     ctx.strokeStyle = s.color ?? '#000';
     ctx.fillStyle = s.color ?? '#000';
     const dw = own ?? lw;
-    ctx.setLineDash(s.dotted ? [0.01, dw * 2.6] : s.dashed ? (s.hashSpacing ? hashDash(s.hashSpacing) : [dw * 3, dw * 3]) : []);
+    // (dots are as wide as the line drawn, bold or not, or they would run together)
+    ctx.setLineDash(s.dotted ? [0.01, ctx.lineWidth * 2.6] : s.dashed ? (s.hashSpacing ? hashDash(s.hashSpacing) : [dw * 3, dw * 3]) : []);
     if (s.dotted) ctx.lineCap = 'round';
     ctx.beginPath();
     switch (s.kind) {
@@ -3128,7 +3132,7 @@ export class Renderer {
     const def = geoDef(s.geo);
     const out = shapeOutline(s, w, h);
     const body = moveSteps(out.body, x, y);
-    const width = s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
+    const width = geoLineWidth(s, lw);
     if (s.shadow) {
       const d = s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h));
       const look = shadowLook(s, d);
