@@ -33,6 +33,7 @@ import { CrystalError } from '../chem/crystal';
 import { crystalFromBlock } from '../ui/crystal-dialog';
 import { addChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { toMolfile } from '../chem/molfile';
+import { structureMover } from '../chem/move-structure';
 import { addMolfile, readMolfile } from '../io/chem-formats';
 import { shapeMathSize, shapeMathPicture } from '../deck/equation';
 import type { ChartKind } from '../sheet/chart';
@@ -711,7 +712,7 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
       const top = framedAt(doc, at, (x, m, p) => putNewman(x, m, got.data, p)).y;
       const dy = Math.max(0, top - got.centre.y);
       withHeadlessMeasure(doc, (m) => doc.edit('Newman Projection', () => {
-        if (dy) doc.moveAtoms(got.data.link!.atoms, 0, dy);
+        if (dy) structureMover(doc)(got.data.link!.atoms, { x: 0, y: dy });
         id = putNewman(doc, m, got.data, { x: got.centre.x, y: got.centre.y + dy });
       }));
       break;
