@@ -13,13 +13,22 @@ import { readRtf } from './rtf';
 
 export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'>;
 
-const ELEMENTS = 'html|head|body|title|meta|style|p|div|span|br|hr|h[1-6]|a|b|i|u|s|em|strong|strike|big|tt|del|ins|mark|sub|sup|small|font|center|abbr|cite|q|kbd|samp|var|code|pre|label|ul|ol|li|dl|dt|dd|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|img|svg|picture|figure|figcaption|blockquote|address|section|article|aside|main|nav|header|footer|details|summary|form';
+const ELEMENTS = new Set('html head body title meta style p div span br hr h1 h2 h3 h4 h5 h6 a b i u s em strong strike big tt del ins mark sub sup small font center abbr cite q kbd samp var code pre label ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th img svg picture figure figcaption blockquote address section article aside main nav header footer details summary form'.split(' '));
+/** The elements whose start tag alone, with nothing in it, says a web page. */
+const BARE = new Set('html body p div br hr li td tr'.split(' '));
 /**
  * What only a web page has: a DOCTYPE or a comment, an end tag, a tag that needs none, or a tag with an attribute given
  * a value. Plain text can have other things in angle brackets (a placeholder such as <name>, an address, a comparison,
  * "press <b> for bold"), which are its text.
  */
-const HTML_TAG = new RegExp(`<!doctype\\s+html|<!--|</(?:${ELEMENTS})\\s{0,9}>|<(?:html|body|p|div|br|hr|li|td|tr)\\s{0,9}/?>|<(?:${ELEMENTS})\\s+[\\w:-]{1,60}\\s{0,9}=[^<>]{0,2000}>`, 'i');
+function hasHtml(text: string): boolean {
+  if (/<!doctype\s+html|<!--/i.test(text)) return true;
+  for (const m of text.matchAll(/<(\/?)([a-z][a-z0-9]{0,11})(?:\s{0,9}\/?>|(\s{1,9}[\w:-]{1,60}\s{0,9}=)[^<>]{0,2000}>)/gi)) {
+    const name = m[2].toLowerCase();
+    if (m[1] ? ELEMENTS.has(name) && !m[3] : (m[3] ? ELEMENTS : BARE).has(name)) return true;
+  }
+  return false;
+}
 
 /** An embedded part's text by what it holds (its name and stated type are often wrong), or null for a format not read here. */
 export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void): ChunkText | null {
@@ -37,7 +46,7 @@ export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, w
     web = true;
   } else text = decoded(bytes);
   if (text.includes('\u0000')) return null;
-  if (!web && !HTML_TAG.test(text)) {
+  if (!web && !hasHtml(text)) {
     const runs = [{ text: text.replace(/\r\n?/g, '\n') }];
     return { runs, paras: fitParas(undefined, paraCount(runs[0].text)), objects: {} };
   }
