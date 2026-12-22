@@ -9,10 +9,44 @@ import { withBondRotamers } from '../src/chem/bond-rotamers';
 import { equivalentForm, fittedRmsd, mergeConformers } from '../src/chem/conformer-rank';
 import { newmanConformers, torsion } from '../src/chem/newman';
 import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
+import { readFileSync } from 'node:fs';
+import { resolve as path } from 'node:path';
+import { Doc } from '../src/model';
+import { Editor } from '../src/editor/editor';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
+import { plainMeasure } from '../src/chem/reaction';
+import { newPlate, type PlateData } from '../src/design/plates';
+import { drawEnergy, ENERGY_DEFAULTS, type EnergyData } from '../src/design/energy';
+import { fromAtoms, fromMolecule, moleculeHeight, MO_ATOMS, MO_MOLECULES } from '../src/design/mo';
+import { D_GEOMETRIES, DSPLIT_PRESETS, fromDSplit, fromDSplitPreset } from '../src/design/dsplit';
+import { buildCycle, CYCLE_PRESETS, type CycleLook } from '../src/chem/cycles';
+import { askMo, MO_DIATOMIC_PRESETS } from '../src/ui/mo-dialog';
+import { DiagramPane } from '../src/ui/diagram-pane';
+import { besideSpot } from '../src/ui/beside';
+import { FloatBox } from '../src/ui/float-box';
+import { sceneOf } from '../src/morph/scene';
+import { resolve } from '../src/morph/mapping';
+import { chemRuns } from '../src/text/chemtext';
+import { moOverlaps } from './mo-overlaps';
+import { cycleOverlaps } from './cycle-overlaps';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
+window.requestAnimationFrame = () => 0;
+const noop = () => undefined;
+const ctx: unknown = new Proxy({}, {
+  get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+    : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+    : noop),
+  set: () => true,
+});
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+const css = readFileSync(path(__dirname, '../src/app.css'), 'utf8');
 beforeAll(async () => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal?: () => void; close?: () => void };
+  proto.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  proto.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
   Resources.registerFromNodejs();
 }, 30000);
@@ -129,5 +163,228 @@ describe('conformer shares in the Newman Projection window', () => {
     const out = mergeConformers(atoms, [{ xyz: at(1.3), energy: 0 }], [{ xyz: at(-1.3), energy: 0 }, { xyz: at(-1.3), energy: 0 }]);
     expect(out).toHaveLength(1);
     expect(out[0].degeneracy).toBe(2);
+  });
+});
+
+describe('undo with a diagram selected', () => {
+  const editorWith = (doc: Doc): Editor => {
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.paused = true;
+    return ed;
+  };
+  const energy: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 200, h: 120, paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS‡', g: 20 }, { label: 'P', g: -4 }] }] };
+
+  it.each([['an MO diagram', 'mo'], ['a TLC plate', 'tlc'], ['an energy diagram', 'energy']] as const)('keeps %s selected as one object', (_name, kind) => {
+    const doc = new Doc(), ed = editorWith(doc);
+    if (kind === 'energy') ed.putEnergyDiagram(energy, { x: 300, y: 300 });
+    else ed.putPlateAt(newPlate(kind, doc.style.bondLength), { x: 300, y: 300 });
+    const frame = [...doc.shapes.values()].find((s) => s.plate ?? s.energy)!.id;
+    const one = () => [[...ed.sel.shapes], ed.sel.captions.size, ed.sel.arrows.size, ed.sel.atoms.size];
+    expect(one()).toEqual([[frame], 0, 0, 0]);
+    ed.nudge(10, 0);
+    ed.undo();
+    expect(one()).toEqual([[frame], 0, 0, 0]);
+    ed.redo();
+    expect(one()).toEqual([[frame], 0, 0, 0]);
+  });
+
+  it('still selects loose shapes and structures moved with the diagram', () => {
+    const doc = new Doc(), ed = editorWith(doc);
+    let atom = 0;
+    doc.edit('scene', () => { atom = doc.addAtom(900, 900).id; });
+    ed.putPlateAt(newPlate('mo', doc.style.bondLength), { x: 300, y: 300 });
+    const frame = [...doc.shapes.values()].find((s) => s.plate)!.id;
+    ed.sel.atoms.add(atom);
+    ed.nudge(10, 0);
+    ed.undo();
+    expect([[...ed.sel.shapes], [...ed.sel.atoms], ed.sel.captions.size]).toEqual([[frame], [atom], 0]);
+  });
+});
+
+describe('MO diagrams', () => {
+  const L = 14.4;
+  const open = (editing: PlateData | null = null) => {
+    const pending = askMo(editing, L);
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.mo-dialog')!;
+    const pick = (v: string) => { const p = dlg.querySelector<HTMLSelectElement>('select[name=preset]')!; expect([...p.options].map((o) => o.value)).toContain(v); p.value = v; p.dispatchEvent(new Event('change', { bubbles: true })); };
+    const done = () => { dlg.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); return pending; };
+    return { dlg, pick, done };
+  };
+
+  it('are inserted tall enough for a ready-made molecule picked in the window, and back at their own height after it', async () => {
+    const mols = MO_MOLECULES.map((m) => m.id);
+    for (const id of mols) {
+      const w = open();
+      const v = [...w.dlg.querySelectorAll<HTMLOptionElement>('select[name=preset] option')].map((o) => o.value).find((o) => o === id || o.endsWith(`:${id}`));
+      expect(v, id).toBeDefined();
+      w.pick(v!);
+      const out = (await w.done())!;
+      expect(out.mo!.molecule).toBe(id);
+      expect(out.h).toBeGreaterThanOrEqual(22 * L - 1);
+      expect(moOverlaps(out.mo!, out.w / L, out.h / L)).toEqual([]);
+    }
+    const w = open();
+    w.pick('H,H');
+    expect((await w.done())!.h).toBeLessThan(15 * L);
+  });
+
+  it('leave room for every pair of electrons under the level above, whichever two atoms are picked', () => {
+    const bad: string[] = [];
+    for (const p of MO_DIATOMIC_PRESETS) bad.push(...moOverlaps(fromAtoms(p.left, p.right), 15, 12).map((x) => `${p.id}: ${x}`));
+    for (const a of MO_ATOMS) for (const b of MO_ATOMS) bad.push(...moOverlaps(fromAtoms(a.id, b.id), 15, 12).map((x) => `${a.id}-${b.id}: ${x}`));
+    expect(bad).toEqual([]);
+  }, 60000);
+
+  it('print no two names on each other in any ready-made molecule or d-orbital splitting', () => {
+    const bad: string[] = [];
+    for (const m of MO_MOLECULES) bad.push(...moOverlaps(fromMolecule(m.id)!, 15, moleculeHeight(L) / L).map((x) => `${m.id}: ${x}`));
+    for (const p of DSPLIT_PRESETS) bad.push(...moOverlaps(fromDSplitPreset(p.id)!, 15, 11).map((x) => `${p.id}: ${x}`));
+    for (const g of D_GEOMETRIES) for (const spin of ['high', 'low'] as const) bad.push(...moOverlaps(fromDSplit({ geometry: g.id, ion: 'Co^{3+}', d: 6, spin, label: g.delta, arrow: true, readouts: true }), 15, 11).map((x) => `${g.id} ${spin}: ${x}`));
+    expect(bad).toEqual([]);
+  });
+});
+
+describe('the key of an energy diagram', () => {
+  const key = (names: string[]) => {
+    const doc = new Doc();
+    const d: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 200, h: 120, paths: names.map((name, i) => ({ name, color: ['#000000', '#cc0000', '#0000cc'][i], points: [{ label: 'A', g: 0 }, { label: 'B', g: 10 + i }] })) };
+    doc.edit('draw', () => { drawEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }); });
+    const texts = [...doc.captions.values()].map((c) => c.runs.map((r) => r.text).join(''));
+    return { texts, names: d.paths.map((p) => p.name) };
+  };
+  it('numbers the routes that have no name', () => {
+    const two = key(['', '  ']);
+    expect(two.texts).toEqual(expect.arrayContaining(['Route 1', 'Route 2']));
+    expect(two.texts).not.toContain('pathway');
+    // (the number is only drawn, not written into the route's name)
+    expect(two.names).toEqual(['', '  ']);
+    expect(key(['catalyzed', '']).texts).toEqual(expect.arrayContaining(['catalyzed', 'Route 2']));
+  });
+});
+
+describe('ready-made catalytic cycles', () => {
+  it('print no name on another name or an arrow', () => {
+    const bad: string[] = [];
+    for (const p of CYCLE_PRESETS) for (const names of ['full', 'short', 'none'] as CycleLook['names'][]) for (const reagentArrows of [true, false]) for (const anticlockwise of [true, false]) {
+      bad.push(...cycleOverlaps(p.spec, { names, reagentArrows, anticlockwise } as CycleLook).map((x) => `${p.id} ${names}: ${x}`));
+    }
+    expect(bad).toEqual([]);
+  }, 60000);
+
+  it('have the name of every loop in its middle', () => {
+    for (const p of CYCLE_PRESETS) {
+      const doc = new Doc(), m = plainMeasure(doc);
+      buildCycle(doc, m, p.spec, { names: 'full', reagentArrows: true }, { x: 300, y: 300 });
+      const at = (text: string) => [...doc.captions.values()].filter((c) => c.runs.map((r) => r.text).join('') === chemRuns(text).map((r) => r.text).join('')).map((c) => { const b = m.captionBox(c); return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }; });
+      for (const loop of p.spec.loops.filter((l) => l.middle && l.middle !== l.stations[0])) {
+        // much nearer the middle of the loop's own species than they are
+        const s = loop.stations.flatMap(at), c = at(loop.middle).at(-1)!;
+        const o = { x: s.reduce((x, q) => x + q.x, 0) / s.length, y: s.reduce((y, q) => y + q.y, 0) / s.length };
+        expect(Math.hypot(c.x - o.x, c.y - o.y), `${p.id}: ${loop.middle}`).toBeLessThan(0.5 * Math.min(...s.map((q) => Math.hypot(q.x - o.x, q.y - o.y))));
+      }
+    }
+  });
+});
+
+describe('pairing the atoms of a condensation', () => {
+  /** The structures of a SMILES side by side in a drawing; the atoms of each in the order written. */
+  const draw = (doc: Doc, smiles: string[], x0: number) => {
+    let x = x0;
+    return smiles.map((s) => {
+      const mol = RDKit.get_mol(s), lines = mol.get_molblock().split('\n');
+      mol.delete();
+      const L = doc.style.bondLength / 1.5, na = parseInt(lines[3].slice(0, 3)), nb = parseInt(lines[3].slice(3, 6));
+      const ids: number[] = [];
+      for (let i = 0; i < na; i++) {
+        const l = lines[4 + i], el = l.slice(31, 34).trim();
+        ids.push(doc.addAtom(x + parseFloat(l.slice(0, 10)) * L, -parseFloat(l.slice(10, 20)) * L, el === 'O' ? 8 : el === 'N' ? 7 : 6).id);
+      }
+      for (let i = 0; i < nb; i++) { const l = lines[4 + na + i]; doc.addBond(ids[parseInt(l.slice(0, 3)) - 1], ids[parseInt(l.slice(3, 6)) - 1], { order: parseInt(l.slice(6, 9)) as 1 | 2 | 3 }); }
+      x += 150;
+      return ids;
+    });
+  };
+  const pair = (from: string[], to: string[], pairs?: (a: number[][], b: number[][]) => [string, string][]) => withMeasure((t, s) => arialWidth(t, s), () => {
+    const doc = new Doc();
+    let a: number[][] = [], b: number[][] = [];
+    doc.edit('build', () => { a = draw(doc, from, 0); b = draw(doc, to, 1000); });
+    const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
+    const got = resolve(pairs ? { pairs: pairs(a, b) } : {}, sceneOf(doc, a.flat(), r), sceneOf(doc, b.flat(), r));
+    return { a, b, to: (id: number) => Number(got.nmap.get(String(id))), size: got.nmap.size };
+  });
+
+  // The alcohol's oxygen, not the acid's, ends up in the ester: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391.
+  it.each([
+    ['methanol', 'CO', 'COC(=O)c1ccccc1', 11],
+    ['ethanol', 'CCO', 'CCOC(=O)c1ccccc1', 12],
+  ])('keeps the whole of %s in the ester of benzoic acid', (_name, alcohol, ester, n) => {
+    const { a, b, to, size } = pair(['OC(=O)c1ccccc1', alcohol], [ester, 'O']);
+    expect(size).toBe(n);
+    a[1].forEach((id, i) => expect(to(id)).toBe(b[0][i]));
+    // the acid's OH leaves as water
+    expect([to(a[0][0]), to(a[0][2])]).toContain(b[1][0]);
+  });
+
+  it('leaves a pair chosen by hand as it was chosen', () => {
+    // the methanol oxygen put by hand on the water
+    const { a, b, to } = pair(['OC(=O)c1ccccc1', 'CO'], ['COC(=O)c1ccccc1', 'O'], (x, y) => [[String(x[1][1]), String(y[1][0])]]);
+    expect(to(a[1][1])).toBe(b[1][0]);
+  });
+});
+
+describe('where panes open', () => {
+  const area = { x1: 0, y1: 0, x2: 1389, y2: 700 };
+  const style = { x1: 1080, y1: 65, x2: 1380, y2: 290 };
+  const clear = (p: { x: number; y: number }, w: number, h: number, t: typeof area) => p.x + w <= t.x1 || p.x >= t.x2 || p.y + h <= t.y1 || p.y >= t.y2;
+
+  it('puts a diagram\'s quick card on the side with no toolbox over it', () => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('put', () => { id = doc.addShape({ kind: 'rect', x1: 888, y1: 210, x2: 1072, y2: 450, plate: newPlate('tlc', 14.4) } as never).id; });
+    const pane = new DiagramPane({
+      doc: () => doc, shown: () => true, selected: () => id, screenRect: (r: typeof area) => r, area: () => area, taken: () => [style],
+      edit: noop, restyleEnergy: noop, restylePlate: noop, restyleNewman: noop, restyleDiagram: noop,
+    } as unknown as ConstructorParameters<typeof DiagramPane>[0]);
+    pane.refresh();
+    const el = document.querySelector<HTMLElement>('.diagram-pane:not([hidden])')!;
+    expect(parseFloat(el.style.left)).toBeLessThan(888 - 200);
+    pane.hide();
+    // with both sides taken it goes past what is in the way, and with nothing there it stays at the right
+    const r = { x1: 888, y1: 210, x2: 1072, y2: 450 }, left = { x1: 0, y1: 0, x2: 880, y2: 330 };
+    const both = besideSpot(r, 222, 120, area, [style, left], 10, 4);
+    expect(clear(both, 222, 120, style) && clear(both, 222, 120, left)).toBe(true);
+    expect(besideSpot(r, 222, 120, area, [], 10, 4)).toEqual({ x: 1082, y: 210 });
+    // a drawing area full of toolboxes, or smaller than the card, still gives a place inside it
+    expect(besideSpot(r, 222, 120, area, [area], 10, 4)).toEqual({ x: 1082, y: 210 });
+    expect(besideSpot(r, 222, 120, { x1: 0, y1: 0, x2: 100, y2: 80 }, [], 10, 4)).toEqual({ x: 4, y: 4 });
+  });
+
+  it('opens a floating pane below the ribbon when the button for it is not showing', () => {
+    const hidden = document.createElement('button'), box = new FloatBox('Example', noop);
+    document.body.append(hidden);
+    box.show(hidden); // (nothing has a size here, as a button in a closed menu has none)
+    expect(parseFloat(box.el.style.top)).toBeGreaterThanOrEqual(120);
+    expect(parseFloat(box.el.style.left)).toBeGreaterThan(window.innerWidth / 2);
+    const shown = document.createElement('button'), under = new FloatBox('Example', noop);
+    shown.getBoundingClientRect = () => ({ left: 300, right: 340, top: 40, bottom: 60, width: 40, height: 20, x: 300, y: 40 }) as DOMRect;
+    under.show(shown);
+    expect(under.el.style.top).toBe('66px');
+  });
+});
+
+describe('the look of two controls', () => {
+  it('shows which spin is on on the d-Orbital Splitting quick card', () => {
+    const rule = /\.diagram-pane \.dp-seg button\[aria-checked='true'\] \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('background: var(--accent-soft)');
+    expect(rule).toContain('color: var(--accent)');
+  });
+
+  it('keeps the Crystal Structure settings inside their column', () => {
+    // (a fieldset is by default at least as wide as its widest row: the column cut that off)
+    expect(/\.crystal-side fieldset \{([^}]*)\}/.exec(css)?.[1]).toContain('min-width: 0');
+    expect(Number(/\.crystal-side \{ width: (\d+)px/.exec(css)?.[1])).toBeGreaterThanOrEqual(248);
   });
 });
