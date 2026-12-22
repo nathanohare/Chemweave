@@ -33,12 +33,13 @@ import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
 import { type Vec, DEG, boundArcDegrees } from '../geom';
-import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
+import { arrowEllipse, chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
 import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
+import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
@@ -512,6 +513,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   /** Every bond read, by its id in the file, and the bonds the file says each one crosses. */
   const allBondIds = new Map<string, number>();
   const fileCrossings: [number, string[]][] = [];
+  /** What lies in a structure's fragment besides its atoms, bonds and ring fills: drawn as it would be beside it, or said to be left out. */
+  const readLoose = (e: Element) => {
+    switch (e.nodeName) {
+      case 'graphic': readGraphic(e); break; // circled charges and lone pairs sit with their structure
+      case 'curve': readCurve(e); break; // (a metal complex's perspective ring ellipse, a wave)
+      case 't': readCaption(e); break;
+      case 'arrow': readArrow(e); break;
+      case 'embeddedobject': case 'table': case 'group': case 'fragment': case 'spectrum': case 'tlcplate': case 'gepplate': case 'plasmidmap': skip(e.nodeName); break;
+      default: break;
+    }
+  };
   const readFragment = (frag: Element) => {
     // text ChemDraw turned into a lone label on saving (Interpret Chemically): a text box again, as
     // it was written; ChemDraw's guess at what an unknown name is made of (DMAP as D, M, A, P) is not kept
@@ -540,7 +552,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     }
     if (asText.size && kids(frag).every((k) => k.nodeName !== 'n' || asText.has(k))) {
       // the text's own marks stay: a counter-ion's circled charge (BF4⊖, TfO⊖) sits in its fragment
-      for (const g of kids(frag)) if (g.nodeName === 'graphic') readGraphic(g);
+      for (const g of kids(frag)) readLoose(g);
       return;
     }
     const nodeIds = new Map<string, number>();
@@ -767,9 +779,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // ChemDraw lists near misses among a fragment's crossing bonds too, so every bond keeps its layer there
     const layered = kids(frag).some((k) => k.nodeName === 'b' && k.hasAttribute('CrossingBonds'));
     for (const b of kids(frag)) {
-      if (b.nodeName === 'graphic') readGraphic(b); // circled charges and lone pairs sit with their structure
-      if (b.nodeName === 'curve') readCurve(b); // (a metal complex's perspective ring ellipse, a wave)
-      if (b.nodeName !== 'b') continue;
+      if (b.nodeName !== 'b') { readLoose(b); continue; }
       let a1 = nodeIds.get(b.getAttribute('B') ?? '');
       let a2 = nodeIds.get(b.getAttribute('E') ?? '');
       if (a1 === undefined || a2 === undefined || a1 === a2) continue;
@@ -1230,13 +1240,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // the circle through the tail
     // (less than a whole turn, as a circle's arc above: what is kept and written back too)
     const angular = boundArcDegrees(Number(ang ?? 0));
-    const ell = ellipseArcBez(a, tail, head, angular);
+    const way = ownFile ? savedHalfWay(a, tail, head, angular) : undefined, ell = ellipseArcBez(a, tail, head, angular, way);
     if (ell) {
       arrow.sweep = 0;
       arrow.bez = ell.map((p) => chordLocal(arrow.tail, arrow.head, p));
       // the ellipse itself, so the arrow can go back to ChemDraw as its arc arrow
       const P = (n: string) => { const v = pts(a.getAttribute(n)); return chordLocal(arrow.tail, arrow.head, { x: v[0], y: v[1] }); };
       arrow.ellipse = { center: P('Center3D'), major: P('MajorAxisEnd3D'), minor: P('MinorAxisEnd3D'), angular };
+      // (its angle with the sign of the side it is on, so it is written with it)
+      if (way) arrow.ellipse.angular = arrowEllipse(arrow)?.angularSize ?? angular;
     }
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
@@ -1341,6 +1353,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // (what a ChemDraw curve has no attribute for: the head's notch, a bold line's width and a dashed one's spacing)
     const more = look as { headCenter?: unknown; boldWidth?: unknown; hashSpacing?: unknown };
     if (typeof more.headCenter === 'number' && more.headCenter >= 0 && more.headCenter <= 1 && arrow.headType === 'solid') arrow.headCenter = more.headCenter;
+    // the notch the curve itself gives, as an arrow does: ChemDraw's own curve's, or one changed there since this
+    // program wrote it (ChemDraw's own 7/8 beside a tag that gives none says nothing changed; and a tag whose notch
+    // was not written on the curve too, as files saved before it was have it, is the one to go by)
+    const cs = num(c, 'ArrowheadCenterSize', 0), hs = num(c, 'HeadSize', 1000);
+    const beside = arrow.headCenter === undefined || (seen as { center?: unknown } | undefined)?.center === true;
+    if (cs > 0 && hs > 0 && arrow.headType === 'solid' && beside) {
+      const told = arrow.headCenter ?? (own ? 0.875 : undefined);
+      if (told === undefined || (Math.abs(cs - hs * told) > 1 && !(arrow.headCenter === undefined && own && cs === 875))) { if (cs === Math.round(hs * 0.75)) delete arrow.headCenter; else arrow.headCenter = Math.min(1, cs / hs); }
+    }
     if (arrow.line === 'bold' && lookOk('headLength', more.boldWidth)) arrow.boldWidth = more.boldWidth as number;
     if (arrow.line === 'dashed' && lookOk('headLength', more.hashSpacing)) arrow.hashSpacing = Math.max(0.1, more.hashSpacing as number);
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
@@ -1713,7 +1734,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const at = (w: { at: number }) => curves[w.at] as Element | undefined;
     const outline = !line ? undefined : at(line) && !fills(at(line)!) ? at(line) : curves.find((c) => !fills(c)) ?? (whole ? at(line) : undefined);
     const along = outline && curves.find((c) => c !== outline && fills(c) && alike(c, outline));
-    const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along;
+    const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along
+      // (the outline deleted there: the fill, still where it was)
+      ?? (!outline && at(fill) && fills(at(fill)!) ? at(fill) : undefined);
     const cleared = !!fill && !filling && (whole || !curves[fill.at] || !fills(curves[fill.at]));
     if (cleared && !line) return false;
     const drop = (...keys: (keyof Shape)[]) => { for (const k of keys) delete (s as Record<string, unknown>)[k]; };
@@ -1726,6 +1749,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     }
     if (cleared) { s.filled = false; drop('fillColor', ...FILL); }
     else if (fill && filling && hexOf(filling) !== fill.hex) { s.fillColor = hexOf(filling); drop(...FILL); }
+    // (the outline deleted there, its fill left: no outline)
+    if (line && !outline && filling) { s.lineWidth = 0; drop('dashed', 'dotted', 'hashSpacing', 'bold'); }
     if (line && outline) {
       const now = type(outline);
       if ((now & 2) !== (line.bits & 2)) { drop('dotted', 'hashSpacing'); if (now & 2) s.dashed = true; else drop('dashed'); }
@@ -1978,9 +2003,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       // (an OH at one end of an η³ O–C(=O)–O chain is a hydrogencarbonate's: drawn plain, that O would be a
-      // carbonate's, which has no hydrogen on a metal. With OH at both ends it is a carbonate as files
-      // written here before had it, both ends with the hydrogen their one bond gives)
-      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown) && !(hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) !== hShown);
+      // carbonate's, which has no hydrogen on a metal (Doc.valenceSum). With OH at both ends it is a carbonate as
+      // files written here before had it, both ends with the hydrogen their one bond would give alone)
+      const writtenBefore = hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) === hShown ? 1 : 0;
+      const implicitOk = auto && (!hasImplicitH(atom.z) || [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
       if (implicitOk && atom.z === 6) atom.showCarbon = true;
       if (!implicitOk) {
@@ -2677,7 +2703,7 @@ export const INSIDE_TAG = 'Chem Illustrator inside';
 export const STEP_TAG = 'Chem Illustrator step';
 /** This program's tags on a reaction step, which files keep on the step's arrow (see lowerOwnTags). */
 const STEP_TAGS = [INSIDE_TAG, STEP_TAG];
-/** The gradient and pattern settings kept in a fill tag, checked. */
+/** The gradient, pattern and see-through settings kept in a fill tag, checked. */
 export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   const out: Partial<Shape> = {};
   const hex = (c: unknown) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : undefined);
@@ -2689,6 +2715,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   if (hex(v.patternColor)) out.patternColor = hex(v.patternColor);
   if (typeof v.patternSize === 'number' && v.patternSize >= 0.1 && v.patternSize < 100) out.patternSize = v.patternSize;
   if (v.patternClear === true) out.patternClear = true;
+  if (typeof v.transparency === 'number' && v.transparency > 0 && v.transparency <= 1) out.transparency = v.transparency;
   if (typeof v.patternTransparency === 'number' && v.patternTransparency > 0 && v.patternTransparency <= 1) out.patternTransparency = v.patternTransparency;
   return out;
 }
@@ -3036,7 +3063,8 @@ export function pictureSeen(el: Element): { hash: string; px?: { w: number; h: n
     if (!mime) return { hash };
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
-    const px = imageSize(bytes, mime);
+    // (as stored, not turned by a photo's Exif orientation: as earlier versions wrote it, and as another program that drops the tag gives it back)
+    const px = mime === 'image/jpeg' ? rasterSize(bytes, mime) : imageSize(bytes, mime);
     return px ? { hash, px } : { hash };
   }
   return null;
@@ -3277,8 +3305,25 @@ export function cycleOf(doc: Doc, bonds: number[]): number[] | null {
  * arc arrow along an ellipse, from its tail through AngularSize degrees on the side that ends at its
  * head; null for a circular arc (axes within 3%) or one without its axes.
  */
-export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number): { x: number; y: number }[] | null {
+export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number, way?: 1 | -1): { x: number; y: number }[] | null {
   const c = pts(el.getAttribute('Center3D')), ma = pts(el.getAttribute('MajorAxisEnd3D')), mi = pts(el.getAttribute('MinorAxisEnd3D'));
   if (c.length < 2 || ma.length < 2 || mi.length < 2) return null;
-  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize);
+  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize, way);
+}
+
+/**
+ * The way round (ellipseArcPoints) of an arrow this program saved as half an ellipse, or within half a degree of it, whose
+ * ends don't say: earlier versions wrote its angle without its sign, but its BoundingBox (its curve's points and the same margin all
+ * round) is on the side it was drawn. Undefined for another arc, or a box that doesn't tell.
+ */
+function savedHalfWay(el: Element, tail: number[], head: number[], angularSize: number): 1 | -1 | undefined {
+  const saved = pts(el.getAttribute('BoundingBox'));
+  if (saved.length < 4 || saved.some((v) => !Number.isFinite(v)) || Math.abs(Math.abs(angularSize) - 180) > 0.5) return undefined;
+  const off = ([1, -1] as const).map((way) => {
+    const arc = ellipseArcBez(el, tail, head, angularSize, way);
+    if (!arc) return NaN;
+    const xs = [tail[0], head[0], ...arc.map((p) => p.x)], ys = [tail[1], head[1], ...arc.map((p) => p.y)];
+    return Math.hypot(minOf(xs) + maxOf(xs) - saved[0] - saved[2], minOf(ys) + maxOf(ys) - saved[1] - saved[3]) / 2;
+  });
+  return Math.abs(off[0] - off[1]) > 0.05 ? (off[0] < off[1] ? 1 : -1) : undefined;
 }

@@ -29,6 +29,7 @@ import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
 import { innerObjects, objectsInText } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
+import { pushAll } from '../io/min-max';
 
 /** The character that stands for a figure, table or field in the text (Unicode's object replacement character). */
 export const OBJECT_CHAR = '￼';
@@ -1163,7 +1164,7 @@ function withoutCharStyle(t: DocText, runs: TextRun[], ps: ParaStyle[] | undefin
         const patch: Partial<rt.RunStyle> = { cstyle: undefined };
         for (const k of CHAR_KEYS) if (cs && cs[k] !== undefined) (patch as Record<string, unknown>)[k] = back[k];
         const fixed = rt.applyStyle([{ ...r, text: piece }], a - at, b - at, patch);
-        out.push(...fixed);
+        pushAll(out, fixed);
       } else out.push({ ...r, text: piece });
       if (piece === '\n') p++;
       at += piece.length;
@@ -1241,6 +1242,17 @@ export function clearFormatting(t: DocText, start: number, end: number, first: n
     next = { ...next, paras: ps.map((q, i) => (i < first || i > last ? q : cleanPara({ ...q, pageBreak: paras[i].pageBreak, colBreak: paras[i].colBreak, section: paras[i].section, marks: paras[i].marks }))) };
   }
   return next;
+}
+
+/**
+ * Clear All Formatting in a table cell, text box, note or header: a paragraph's look back to that
+ * of a new one there. What the paragraph is or holds (its breaks, marks, content control) stays.
+ */
+export function clearBoxPara(p: ParaStyle): ParaStyle {
+  return cleanPara({
+    pageBreak: p.pageBreak, colBreak: p.colBreak, section: p.section, noLineNumbers: p.noLineNumbers, marks: p.marks,
+    xe: p.xe, ta: p.ta, cc: p.cc, soft: p.soft, clear: p.clear, frame: p.frame, noHyphen: p.noHyphen,
+  });
 }
 
 // ---------------------------------------------------------------- objects and fields

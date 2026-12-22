@@ -14,7 +14,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
@@ -25,7 +25,6 @@ import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
 import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
-import { plainAnionEnds } from '../chem/hapto';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
@@ -44,7 +43,7 @@ import { tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
 import { isInk } from '../design/ink';
-import { geoDef, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
+import { geoDef, isCompoundPathId, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
 import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
 import { shapeShadow } from '../render/highlight-fx';
@@ -58,7 +57,7 @@ import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle }
 import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
-import { minOf, maxOf } from './min-max';
+import { minOf, maxOf, pushAll } from './min-max';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -1380,9 +1379,6 @@ class CdxmlWriter {
     return true;
   }
 
-  /** The drawing's plainAnionEnds, once asked for. */
-  private anionEnds?: ReturnType<typeof plainAnionEnds>;
-
   /** The label an atom shows: none for a stray carbon from ChemDraw (Atom.bare), which ChemDraw draws as nothing. */
   private shownSpec(a: Atom): ReturnType<typeof labelSpec> {
     const doc = this.doc;
@@ -1391,9 +1387,6 @@ class CdxmlWriter {
     // (laid out without a mass number: ChemDraw draws it itself, from the node's Isotope, beside
     // the text placed as before)
     if (spec) delete spec.isotope;
-    // (an end the molfile writer reads as an anion, an O of an η³ carbonate, has a hydrogen less than its
-    // one bond gives: written as it would be alone, OH, it would open as a hydrogencarbonate's)
-    if (spec?.hCount && a.label === null && (this.anionEnds ??= plainAnionEnds(doc)).has(a.id)) spec.hCount--;
     return spec;
   }
 
@@ -1589,7 +1582,7 @@ class CdxmlWriter {
     const bonds = readingBonds(label, ext - later, a.charge);
     const diatomic = chargedDiatomic(label, ext - later, a.charge);
     // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
-    const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
+    const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : unreadIon(label, ext - later, a.charge) ? undefined : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -2483,7 +2476,9 @@ class CdxmlWriter {
     const xyz = (k: string) => (e.getAttribute(k) ?? '').trim().split(/\s+/).map(Number);
     const [c, ma, mi] = ['Center3D', 'MajorAxisEnd3D', 'MinorAxisEnd3D'].map(xyz);
     if ([c, ma, mi].some((p) => p.length < 2 || p.some((v) => !Number.isFinite(v)))) return false;
-    const angular = e.getAttribute('AngularSize');
+    // (half an ellipse an earlier version of this program saved gets the sign of its side: savedHalfWay)
+    const was = e.getAttribute('AngularSize'), now = isOwnFile(this.root) && Math.abs(Math.abs(Number(was)) - 180) <= 0.5 ? arrowEllipse(r)?.angularSize : undefined;
+    const angular = now !== undefined && now * Number(was) < 0 ? String(-Number(was)) : was;
     this.fillArrow(e, { ...r, sweep: 0, bez: undefined });
     const center = T(c);
     this.set(e, 'Center3D', pt3(center));
@@ -2544,6 +2539,7 @@ class CdxmlWriter {
         color: this.colorAttr(r.color), LineWidth: r.lineWidth !== undefined ? f2(r.lineWidth) : null,
         CurvePoints: knots.map((p) => `${f2(p.x)} ${f2(p.y)}`).join(' '), CurveType: String(kinds),
         HeadSize: hs !== 1000 ? String(hs) : null, ArrowheadWidth: aw !== 250 ? String(aw) : null, ArrowheadType: ht !== 'Solid' ? ht : null,
+        ArrowheadCenterSize: r.headCenter !== undefined && r.headType === 'solid' ? String(Math.round(hs * r.headCenter)) : null,
       })) this.set(el, k, v);
       // (with the CurveType and head written beside it: heads, dashes or head sizes changed in
       // ChemDraw win over the tag)
@@ -2553,7 +2549,7 @@ class CdxmlWriter {
         // (an equilibrium arrow's two half-headed shafts, or a double shaft's spacing)
         ...(r.equilibrium ? { equilibrium: true } : r.shaftSpacing ? { shaftSpacing: r.shaftSpacing } : {}),
         ...(r.headCenter !== undefined ? { headCenter: r.headCenter } : {}), ...(r.line === 'bold' && r.boldWidth !== undefined ? { boldWidth: r.boldWidth } : {}), ...(r.line === 'dashed' && r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing } : {}),
-        seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
+        seen: { curveType: kinds, head: `${hs} ${aw} ${ht}`, ...(r.headCenter !== undefined && r.headType === 'solid' ? { center: true } : {}) } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
       this.writeMorph(el, r);
     } else {
@@ -2698,7 +2694,7 @@ class CdxmlWriter {
     if (s.cdObject && s.kind === 'picture') { this.writeCdObject(s, s.cdObject); return; }
     if (s.kind === 'table') { this.writeTable(s); return; }
     if (s.kind === 'ring' && this.writeRingArea(s)) return;
-    if (s.kind === 'geo' && (isPathId(s.geo) || isPenId(s.geo)) && this.writePathCurve(s)) return;
+    if (s.kind === 'geo' && (isPathId(s.geo) || isPenId(s.geo)) && !isCompoundPathId(s.geo) && this.writePathCurve(s)) return;
     if (s.kind === 'geo' || s.kind === 'ring') { this.writeGeo(s); return; }
     const pic = s.picture || s.kind === 'picture';
     const names = pic ? ['embeddedobject'] : ['graphic'];
@@ -2953,8 +2949,8 @@ class CdxmlWriter {
       const fc = fillInk(s);
       // (ChemDraw has no see-through colors: highlighter ink is as it looks on white)
       const ink = s.fill === 'faded' ? tint(fc, FADE) : isInk(s) && s.transparency ? mix(fc, '#ffffff', Math.min(1, s.transparency)) : fc;
-      // an icon's holes (each part is filled on its own in ChemDraw) are painted over in white
-      if (def.icon && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink, p.depth % 2 === 0);
+      // an icon's holes, and a shape's of several curves (each part is filled on its own in ChemDraw) are painted over in white
+      if ((def.icon || isCompoundPathId(s.geo)) && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink, p.depth % 2 === 0);
       else curves(out.body, 'fill', ink, true);
     }
     if (width > 0) {
@@ -3331,10 +3327,10 @@ class CdxmlWriter {
     const ink = fillTo && s.fill === 'faded' ? tint(fillTo, FADE) : fillTo ?? s.color;
     set('color', this.colorAttr(ink));
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FILL_TAG) g.removeChild(c);
-    if ((s.filled && (s.fill || s.fillColor)) || s.pattern) {
+    if ((s.filled && (s.fill || s.fillColor || s.transparency)) || s.pattern) {
       // (with the colour written beside it: a recolour in ChemDraw wins over the tag)
       const seen = { color: (ink ?? '#000000').toLowerCase() };
-      const v = { fill: s.fill, fillColor: s.fillColor, color: s.color, fill2: s.fill2, gradAngle: s.gradAngle, gradRadial: s.gradRadial, pattern: s.pattern, patternColor: s.patternColor, patternSize: s.patternSize, patternTransparency: s.patternTransparency, patternClear: s.patternClear, ...(s.filled ? {} : { filled: false }), seen };
+      const v = { fill: s.fill, fillColor: s.fillColor, color: s.color, fill2: s.fill2, gradAngle: s.gradAngle, gradRadial: s.gradRadial, pattern: s.pattern, patternColor: s.patternColor, patternSize: s.patternSize, patternTransparency: s.patternTransparency, patternClear: s.patternClear, transparency: s.transparency || undefined, ...(s.filled ? {} : { filled: false }), seen };
       g.appendChild(this.el('objecttag', { TagType: 'String', Name: FILL_TAG, Value: JSON.stringify(v), Visible: 'no' }));
     }
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FRAME_TAG) g.removeChild(c);
@@ -4516,7 +4512,7 @@ function moveCdObject(e: Element, map: (x: number, y: number) => [number, number
       continue;
     }
     const out: number[] = [];
-    for (let i = 0; i + 1 < n.length; i += 2) out.push(...map(n[i], n[i + 1]));
+    for (let i = 0; i + 1 < n.length; i += 2) pushAll(out, map(n[i], n[i + 1]));
     if (name === 'BoundingBox' && n.length === 4) {
       // all four corners, so a turned plate's box still holds it
       const cs = [map(n[0], n[1]), map(n[2], n[1]), map(n[2], n[3]), map(n[0], n[3])];

@@ -20,12 +20,14 @@
 // empty or still holds the value filled before (hrms.found_from = {file, mz}); a value typed
 // by hand is never changed, and a warning says when it differs from the reports'.
 
+import { trimEndChars } from '../text/space-runs';
 import { odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { charOfNumber } from '../text/char-number';
 import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
 import { guarded, notAfter } from '../regex-behind';
 import { withoutBom } from '../text/bom';
+import { pushAll } from '../io/min-max';
 import { decodeUnmarked } from '../text/code-page';
 
 export const HRMS_DIR = 'hrms';
@@ -819,7 +821,7 @@ export function readNetcdfVariables(content: Uint8Array): [Record<string, unknow
     const size = NC_TYPES[type];
     if (!size) throw new ReportReadError('This netCDF file is damaged (an attribute has an unknown type).');
     let got: unknown;
-    if (type === 2) got = new TextDecoder().decode(content.subarray(pos, pos + n)).replace(/\0+$/, '');
+    if (type === 2) got = trimEndChars(new TextDecoder().decode(content.subarray(pos, pos + n)), '\0');
     else got = read(type, n, pos);
     pos += Math.ceil((n * size) / 4) * 4;
     return got;
@@ -1068,7 +1070,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       if (numbers.length && onlyNumbers(line)) {
         // (the first number of a row only: another beside it, an intensity or a second column, is no value of the heading's)
         (under.kind === 'calc' ? calculated : measured).push(numbers[0][1]);
-        plain.push(...numbers.slice(1).map(([, v]) => v));
+        pushAll(plain, numbers.slice(1).map(([, v]) => v));
         under.got = true;
         continue;
       }
@@ -1089,7 +1091,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     }
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {
       numbers.slice(0, columns.length).forEach(([, v], k) => (columns![k] === 'calc' ? calculated : measured).push(v));
-      plain.push(...numbers.slice(columns.length).map(([, v]) => v));
+      pushAll(plain, numbers.slice(columns.length).map(([, v]) => v));
       continue;
     }
     if (columns && numbers.length === 1 && columns.every((c) => c === 'meas') && !labels[0]) { measured.push(numbers[0][1]); continue; }
@@ -1351,7 +1353,7 @@ function columnIndex(ref: string): number {
 function excelNumber(text: string): string {
   const v = Number(text);
   if (!Number.isFinite(v)) return text;
-  return v !== Math.trunc(v) || text.includes('.') ? v.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : String(Math.trunc(v));
+  return v !== Math.trunc(v) || text.includes('.') ? trimEndChars(v.toFixed(8), '0').replace(/\.$/, '') : String(Math.trunc(v));
 }
 
 function xlsxPartWanted(name: string): boolean {
@@ -1597,7 +1599,7 @@ export function differsMessage(value: Record<string, unknown>, match: Match | nu
   if (!Number.isFinite(found) || found <= 0 || !String(value.found ?? '').trim()) return '';
   const ppm = ((found - match.mz) / match.mz) * 1e6;
   if (Math.abs(ppm) <= tolerance) return '';
-  return `The found m/z you typed (${found.toFixed(4)}) is ${ppm >= 0 ? '+' : '-'}${Math.abs(ppm).toFixed(1)} ppm from the report's value (${match.mz.toFixed(4)} in ${match.file}). Check which is right.`;
+  return `The found m/z you typed (${found.toFixed(4)}) is ${Number.isFinite(ppm) ? `${ppm >= 0 ? '+' : '-'}${Math.abs(ppm).toFixed(1)} ppm` : 'very far'} from the report's value (${match.mz.toFixed(4)} in ${match.file}). Check which is right.`;
 }
 
 /** The largest peaks of a data file near the expected m/z (from `below` under to `above` over it; all without one): [m/z, % of the largest], by m/z. */

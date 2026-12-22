@@ -135,7 +135,9 @@ describe('HTML paste ▸ an enormous Word list level is clamped, not an error', 
     const got = htmlToRich(item(level));
     expect(got).not.toBeNull();
     expect(rt.plainText(got!.runs)).toBe('text');
-    expect(got!.paras[0]).toEqual({ list: 'number', level: 8 });
+    // (its number is 1. at that level, not the i. a list has there by itself)
+    expect(got!.paras[0]).toEqual({ list: 'number', level: 8, scheme: expect.any(String) });
+    expect(listInfo(got!.paras)[0].marker).toBe('1.');
   });
 });
 

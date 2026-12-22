@@ -15,6 +15,9 @@ import { elementNumber } from '../chem/elements';
 import { cxMatch } from '../chem/reaction-io';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
+import { pushAll } from '../io/min-max';
+import { calculatedAt, calculatedIn, cellHoldsContent } from './cell-holds';
+import { plainScripts } from '../text/plain-scripts';
 
 // ---------------------------------------------------------------- areas
 
@@ -39,6 +42,26 @@ export function cellsToAreas(keys: number[]): Range[] {
     out.push(run);
   }
   return out;
+}
+
+/**
+ * The blocks to select for cells found on a sheet: a cell in a merged block is a block of its own, since a
+ * larger block touching a merged one grows to take all of it (Copy), and cells nobody found with it.
+ */
+export function foundAreas(s: Sheet, keys: number[]): Range[] {
+  if (!s.merges.length) return cellsToAreas(keys);
+  const merged = new Set<number>();
+  // (each cell looked up in the merged blocks, or the merged blocks in the cells, whichever is less)
+  const all = new Set(keys);
+  for (const m of s.merges) {
+    if ((m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) <= all.size) {
+      for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (all.has(keyOf(r, c))) merged.add(keyOf(r, c));
+    } else for (const k of all) if (inRange(m, rowOf(k), colOf(k))) merged.add(k);
+  }
+  if (!merged.size) return cellsToAreas(keys);
+  const out = cellsToAreas([...all].filter((k) => !merged.has(k)));
+  for (const k of merged) out.push({ r1: rowOf(k), c1: colOf(k), r2: rowOf(k), c2: colOf(k) });
+  return out.sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1);
 }
 
 /** Every cell of some blocks, in reading order, without repeats. */
@@ -76,6 +99,8 @@ export interface FindOptions {
   lookIn?: 'formulas' | 'values' | 'notes';
   /** Search down each column in turn, rather than along each row. */
   byColumns?: boolean;
+  /** Subscript and superscript digits and signs match plain ones (m2 finds m²). For finding only: Replace changes just what was typed. */
+  scripts?: boolean;
 }
 
 /**
@@ -95,30 +120,59 @@ export interface FindMatcher {
   replace(text: string, by: string): string;
 }
 
-/** The words looked for as a FindMatcher, its patterns built once. */
-export function findMatcher(o: FindOptions): FindMatcher {
+const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−', PLAIN_FOR = '0123456789+--';
+/**
+ * A cell's text, or the words looked for, with subscript digits and signs as plain ones, so H2O
+ * finds H₂O and H₂O finds H2O, as the app's other searches do (text/plain-scripts.ts, charPattern;
+ * a minus sign counts as a hyphen there too). A superscript stays itself: a search for 2 must not
+ * find m². Each character stays one character, so a place in the result is the same place in the text.
+ */
+const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
+
+/** The words looked for as a FindMatcher, its patterns built once. `asIs`: subscripts are told from plain characters (they were folded already). */
+export function findMatcher(asked: FindOptions, asIs = false): FindMatcher {
+  if (asked.scripts) {
+    const plain = findMatcher({ ...asked, text: plainScripts(asked.text), scripts: false }, true), exact = findMatcher({ ...asked, scripts: false });
+    // (a superscript looked for is found as itself or plain, never as the subscript, and the other way round, as in
+    // Document's Find: O²⁻ is not O₂⁻)
+    const up = /[⁰¹²³⁴-⁹⁺⁻]/.test(asked.text), down = /[₀-₉₊₋]/.test(asked.text);
+    const other = up && !down ? /[₀-₉₊₋]/ : down && !up ? /[⁰¹²³⁴-⁹⁺⁻]/ : null;
+    const fold = (text: string) => (other?.test(text) ? [...text].map((c) => (other.test(c) ? c : plainScripts(c))).join('') : plainScripts(text));
+    return { test: (text) => plain.test(fold(text)), replace: exact.replace };
+  }
+  const fold = asIs ? (text: string) => text : plainSubscripts;
+  const o = { ...asked, text: fold(asked.text) };
   if (o.whole) {
     const re = findPattern(o);
-    return { test: (text) => re.test(text), replace: (text, by) => (re.test(text) ? by : text) };
+    const test = (text: string) => re.test(fold(text));
+    return { test, replace: (text, by) => (test(text) ? by : text) };
   }
   // anywhere: without trying every starting place in a long text (see wildcardFinder). Each *
   // takes as much as it can, as Replace wants; whether there is a match doesn't depend on that.
   const f = wildcardFinder(o.text, { matchCase: o.matchCase, unicode: true, greedy: true });
   let all: RegExp | null = null;
   return {
-    test: (text) => f.find(text) !== null,
+    test: (text) => f.find(fold(text)) !== null,
     replace: (text, by) => {
+      const plain = fold(text);
       // with a *, the first match runs to the last place the piece after the last * occurs (or to
       // the end), so there is no second one: it is found once, without the regex engine trying
       // every later starting place, which takes time about the square of a long text's length
       if (f.stars) {
-        const hit = f.find(text);
+        const hit = f.find(plain);
         // an empty match (a lone * on an empty text aside) is not a hit
         return !hit || (hit.end === hit.index && text !== '') ? text : text.slice(0, hit.index) + by + text.slice(hit.end);
       }
       // the replacement is taken as it is ($ has no special meaning); an empty match is not a hit
       all ??= findPattern(o, true);
-      return text.replace(all, (m) => (m === '' && text !== '' ? m : by));
+      // (found in the plain text and replaced in the cell's own, so subscripts outside a match stay)
+      let out = '', from = 0;
+      for (const m of plain.matchAll(all)) {
+        if (m[0] === '' && text !== '') continue;
+        out += text.slice(from, m.index) + by;
+        from = m.index + m[0].length;
+      }
+      return out + text.slice(from);
     },
   };
 }
@@ -404,18 +458,18 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
       const ranges: Range[] = [];
       if (o.kind === 'condformats') {
         const here = s.condFormats.filter((cf) => cf.ranges.some((x) => inRange(x, active.r, active.c)));
-        for (const cf of s.condFormats) if (!o.same || here.includes(cf)) ranges.push(...cf.ranges);
+        for (const cf of s.condFormats) if (!o.same || here.includes(cf)) pushAll(ranges, cf.ranges);
         if (o.same && !here.length) return null;
       } else {
         const here = s.validationAt(active.r, active.c);
         if (o.same && !here) return null;
-        for (const v of s.validations) if (!o.same || v === here) ranges.push(...v.ranges);
+        for (const v of s.validations) if (!o.same || v === here) pushAll(ranges, v.ranges);
       }
       return ranges.length ? ranges.map((x) => ({ ...x })) : null;
     }
   }
   if (!keys.length) return null;
-  return cellsToAreas(keys);
+  return foundAreas(s, keys);
 }
 
 /**
@@ -433,7 +487,7 @@ function blocksApart(blocks: Range[]): Range[] {
     if (size(b) <= SMALL) continue;
     let pieces = [b];
     for (const o of large) pieces = pieces.flatMap((p) => cut(p, o));
-    large.push(...pieces);
+    pushAll(large, pieces);
   }
   const cells: number[] = [];
   for (const b of joined) {
@@ -989,8 +1043,9 @@ function splitLines(s: Sheet, R: Range, o: SplitOptions): { r: number; parts: st
 }
 
 /**
- * How many cells a Text to Columns would write over that hold something (a value, a formula or a
- * structure), other than the cells being split: Excel asks before replacing them.
+ * How many cells a Text to Columns would write over that hold something (a value, a formula, a
+ * structure, a property column's or a spilled array's result), other than what is typed in the cells
+ * being split: Excel asks before replacing them.
  */
 export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
   let n = 0;
@@ -1000,8 +1055,8 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
     parts.forEach((_, i) => {
       if ((o.formats?.[i] ?? 'general') === 'skip') return;
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
-      const c = s.cell(row, col);
-      if (!(row === r && col === R.c1) && (c?.input || c?.structure)) n++;
+      const k = keyOf(row, col);
+      if (calculatedAt(s, k) || (!(row === r && col === R.c1) && cellHoldsContent(s.cells.get(k)))) n++;
       col++;
     });
   }
@@ -1022,7 +1077,7 @@ const FORMULA_MAX = 256;
 
 /** One piece of a chemical formula: element symbols, counts, (), [], isotope tags and an optional charge suffix. */
 function formulaPart(part: string, allowLeadCount: boolean): boolean {
-  let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻]|[⁺⁻])$/, '');
+  let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻+\-−]|[⁺⁻])$/, '');
   if (allowLeadCount) body = body.replace(/^\d+(?:\.\d+)?/, '');
   if (!/^[A-Z([]/.test(body)) return false;
   const stack: string[] = [];
@@ -1259,6 +1314,28 @@ export interface AdvancedFilter {
   copyTo?: { row: number; col: number } | null;
 }
 
+/**
+ * The first test of the criteria under a heading that is no column of the list (a misspelled one, or none), or null.
+ * It would test nothing, and every row would pass; only a formula may stand under a heading of its own, with the cells
+ * it spills into (a block that spills its headings too is read as if it were typed).
+ */
+export function unmatchedCriterion(s: Sheet, f: Pick<AdvancedFilter, 'list' | 'criteria'>): { row: number; col: number; heading: string } | null {
+  const L = f.list, C = f.criteria;
+  if (!C) return null;
+  const heads = new Set<string>();
+  for (let c = L.c1; c <= L.c2; c++) heads.add(s.shownText(L.r1, c).trim().toLowerCase());
+  for (let cc = C.c1; cc <= C.c2; cc++) {
+    const heading = s.shownText(C.r1, cc).trim();
+    if (heads.has(heading.toLowerCase())) continue;
+    for (let cr = C.r1 + 1; cr <= Math.min(C.r2, Math.max(s.lastRow, s.lastDataRow)); cr++) {
+      const input = s.effectiveInput(cr, cc);
+      const owner = input === undefined ? s.spillOwner.get(keyOf(cr, cc)) : undefined;
+      if (input ? !input.startsWith('=') : owner !== undefined && rowOf(owner) <= C.r1) return { row: C.r1, col: cc, heading };
+    }
+  }
+  return null;
+}
+
 /** Which rows of the list pass the criteria (and, with Unique, aren't a repeat). */
 export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   const L = f.list;
@@ -1311,6 +1388,31 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
   return out;
 }
 
+/** Where Advanced Filter's copy of `count` records goes. */
+const extractBlock = (f: AdvancedFilter, to: { row: number; col: number }, count: number): Range =>
+  ({ r1: to.row, c1: to.col, r2: to.row + count, c2: to.col + f.list.c2 - f.list.c1 });
+
+/** The other earlier copies that a copy of `count` records would cover part of: they go whole, since what is left of one would read as more records. */
+export const extractsReplaced = (s: Sheet, f: AdvancedFilter, count: number): Range[] => {
+  if (!f.copyTo) return [];
+  const block = extractBlock(f, f.copyTo, count);
+  return s.extracts.filter((x) => (x.r1 !== block.r1 || x.c1 !== block.c1) && rangesOverlap(x, block));
+};
+
+/**
+ * Would copying `count` records to the filter's destination write over cells in use, or clear them with
+ * another copy it covers part of? What the last copy to the same place put there is not counted: it is replaced.
+ */
+export function extractCovers(s: Sheet, f: AdvancedFilter, count: number): boolean {
+  if (!f.copyTo) return false;
+  const block = extractBlock(f, f.copyTo, count);
+  const earlier = s.extracts.find((x) => x.r1 === block.r1 && x.c1 === block.c1);
+  for (const k of s.keysIn(block)) if (cellHoldsContent(s.cells.get(k)) && !(earlier && inRange(earlier, rowOf(k), colOf(k)))) return true;
+  if (extractsReplaced(s, f, count).some((x) => s.keysIn(x).some((k) => cellHoldsContent(s.cells.get(k))))) return true;
+  // (the earlier copy's own cells in a property column's column are cells of the copy)
+  return !(earlier && earlier.r2 >= block.r2 && earlier.c2 >= block.c2) && calculatedIn(s, block);
+}
+
 /** Advanced Filter: hide the rows that fail (in place) or copy the header and the rows that pass. Returns how many passed of how many. */
 export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: number; total: number } {
   const L = f.list;
@@ -1345,8 +1447,13 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
   const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
   if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c) && !kept(r, c)) s.setCell(r, c, undefined);
+  const block = extractBlock(f, to, pass.length);
+  // what is left of another copy that this one covers part of would read as more of its records, and
+  // nothing would remember it: it goes too (the question asked names it, extractCovers)
+  for (const x of extractsReplaced(s, f, pass.length)) {
+    for (const k of s.keysIn(x)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
+  }
   lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
-  const block: Range = { r1: to.row, c1: to.col, r2: to.row + lines.length - 1, c2: to.col + width - 1 };
   s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), block]);
   return { shown: pass.length, total };
 }

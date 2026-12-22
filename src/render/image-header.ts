@@ -1,8 +1,46 @@
 // A bitmap's size in pixels, read from its file's header (no decoding). Kept free of imports so
 // the metafile readers can use it too (images.ts reads metafiles, so it can't be imported there).
 
+/**
+ * A packed DIB (a bitmap with its BITMAPINFOHEADER and no BITMAPFILEHEADER, as Windows holds one on
+ * the clipboard and Office files save a .dib) as a BMP file: the 14-byte file header put in front, so a page
+ * can show it (MS-WMF 2.2.2.3, 2.1.1.2 BitCount; the pixels start after the header, its color table and any masks).
+ * Null for bytes that are not one.
+ */
+export function dibAsBmp(b: Uint8Array): Uint8Array | null {
+  if (b.length < 16) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const size = dv.getUint32(0, true);
+  // (the header's size says which kind it is: the 12 byte core header, or the info headers of 40 to 124 bytes)
+  if (![12, 40, 52, 56, 64, 108, 124].includes(size) || size > b.length) return null;
+  let colors = 0, bits: number, masks = 0;
+  if (size === 12) {
+    bits = dv.getUint16(10, true);
+    colors = bits <= 8 ? 1 << bits : 0;
+  } else {
+    bits = dv.getUint16(14, true);
+    const used = dv.getUint32(32, true), compression = dv.getUint32(16, true);
+    colors = used || (bits <= 8 ? 1 << bits : 0);
+    // (bit fields: three masks after a 40 byte header; larger headers hold them)
+    if (size === 40 && compression === 3) masks = 12;
+    else if (size === 40 && compression === 6) masks = 16;
+  }
+  const w = size === 12 ? dv.getUint16(4, true) : dv.getInt32(4, true);
+  if (!(w > 0) || ![1, 4, 8, 16, 24, 32].includes(bits) || colors > 256) return null;
+  const offset = 14 + size + masks + colors * (size === 12 ? 3 : 4);
+  if (offset > b.length + 14) return null;
+  const out = new Uint8Array(14 + b.length);
+  out[0] = 0x42; out[1] = 0x4d;
+  new DataView(out.buffer).setUint32(2, out.length, true);
+  new DataView(out.buffer).setUint32(10, offset, true);
+  out.set(b, 14);
+  return out;
+}
+
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */
 export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  // (a packed DIB, which Office files hold as a .dib, has no file header: read as the BMP file it is the body of)
+  if (mime === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d)) b = dibAsBmp(b) ?? b;
   const got = headerSize(b, mime);
   // (a size of nothing, from a damaged or unusual header, is no size)
   return got && got.w > 0 && got.h > 0 ? got : null;
@@ -45,4 +83,77 @@ function headerSize(b: Uint8Array, mime: string): { w: number; h: number } | nul
     return null;
   }
   return null;
+}
+
+/** How much of a JPEG's start is looked at for its orientation (the tag is in its first segments), so every reader finds the same one. */
+export const TURN_WITHIN = 180000;
+
+/**
+ * Where a JPEG's Exif Orientation value is (CIPA DC-008, Exif 2.32, 4.5.2 and 4.6.4: the first APP1
+ * segment that starts "Exif", a TIFF header, and tag 0x0112 in its first directory), and in which
+ * byte order; null where there is none. Damaged data has none: nothing outside the segment is read.
+ */
+function orientationAt(file: Uint8Array): { at: number; little: boolean } | null {
+  const b = file.subarray(0, TURN_WITHIN);
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  let i = 2;
+  // bounded: every pass moves at least one byte on (a segment's length under 2 ends it), to the end of the file
+  while (i + 4 <= b.length) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1];
+    if (m === 0xff) { i++; continue; }
+    // (the picture itself starts at the frame or scan header: no Exif after it)
+    if (m === 0xda || (m >= 0xc0 && m <= 0xc3)) return null;
+    const len = dv.getUint16(i + 2), end = Math.min(b.length, i + 2 + len);
+    if (len < 2) return null;
+    if (m === 0xe1 && end - i >= 24 && b[i + 4] === 0x45 && b[i + 5] === 0x78 && b[i + 6] === 0x69 && b[i + 7] === 0x66 && !b[i + 8]) {
+      const tiff = i + 10, little = b[tiff] === 0x49 && b[tiff + 1] === 0x49;
+      if ((!little && !(b[tiff] === 0x4d && b[tiff + 1] === 0x4d)) || dv.getUint16(tiff + 2, little) !== 42) return null;
+      const dir = tiff + dv.getUint32(tiff + 4, little);
+      if (dir < tiff + 8 || dir + 2 > end) return null;
+      for (let at = dir + 2, left = dv.getUint16(dir, little); left > 0 && at + 12 <= end; at += 12, left--) {
+        // (one SHORT, in the entry itself)
+        if (dv.getUint16(at, little) === 0x112) return dv.getUint16(at + 2, little) === 3 && dv.getUint32(at + 4, little) === 1 ? { at: at + 8, little } : null;
+      }
+      return null;
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+/** How a JPEG's pixels are turned or mirrored to be shown, as its Exif Orientation tag says (2 to 8); 1 when they are shown as stored, or it says nothing that can be read. */
+export function jpegTurn(b: Uint8Array): number {
+  const got = orientationAt(b);
+  if (!got) return 1;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint16(got.at, got.little);
+  return v >= 1 && v <= 8 ? v : 1;
+}
+
+/** The JPEG with its Orientation tag saying its pixels are shown as stored: for a file that turns them itself. */
+export function withoutTurn(b: Uint8Array): Uint8Array {
+  const got = orientationAt(b);
+  if (!got) return b;
+  const out = b.slice();
+  new DataView(out.buffer).setUint16(got.at, 1, got.little);
+  return out;
+}
+
+/**
+ * For each Exif orientation, the matrix (a b c d e f, as SVG's and PostScript's) that takes the
+ * stored picture, filling the unit square with its first row at the top (y down), to how it is
+ * shown. Undefined for 1. The first row and column are shown at (Exif 2.32, 4.6.4 A): 2 the top and
+ * right, 3 bottom and right, 4 bottom and left, 5 left and top, 6 right and top, 7 right and bottom,
+ * 8 left and bottom.
+ */
+export const TURNED: ([number, number, number, number, number, number] | undefined)[] = [
+  undefined, undefined, [-1, 0, 0, 1, 1, 0], [-1, 0, 0, -1, 1, 1], [1, 0, 0, -1, 0, 1],
+  [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, 1, 0], [0, -1, -1, 0, 1, 1], [0, -1, 1, 0, 0, 1],
+];
+
+/** A JPEG's size as it is shown: its width and height swapped when it is turned a quarter. */
+export function shownJpegSize(b: Uint8Array): { w: number; h: number } | null {
+  const s = rasterSize(b, 'image/jpeg');
+  return s && jpegTurn(b) >= 5 ? { w: s.h, h: s.w } : s;
 }

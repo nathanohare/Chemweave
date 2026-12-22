@@ -14,6 +14,7 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
+import { trimEndChars } from '../text/space-runs';
 import { copiedThumbs } from './picture-thumb';
 import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
 import { remapField, remapFrames, remapKept, remapStep, type IdMaps, type RefKind } from './remap-refs';
@@ -38,11 +39,13 @@ import { fitPasted, typicalBondLength } from './fit-drawing';
 export { fitPasted, typicalBondLength };
 import { fxDrawingReady } from '../render/fx-ready';
 import { fxPicturesReady, hasFx } from '../render/picture-fx';
+import { turnedSvgImage } from '../render/upright';
+import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
-import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
+import { drawingInPng, drawingInSvg, svgStartTag, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
@@ -451,6 +454,7 @@ export function ownDrawing(cdxml: string): Doc {
     const d = new Doc();
     d.style = { ...lastPart.style };
     d.background = lastPart.background;
+    d.textStyles = lastPart.textStyles;
     d.restoreContents(lastPart.contents());
     ownRead.set(d, copyStamp);
     return d;
@@ -470,7 +474,7 @@ export function withoutBooks(c: Contents): Contents {
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
   const { kept, ...contents } = withoutBooks(part.contents());
-  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents, ...(kept ? { kept } : {}) });
+  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, ...(part.textStyles?.body?.size !== undefined ? { shapeText: part.textStyles.body.size } : {}), contents, ...(kept ? { kept } : {}) });
 }
 
 /**
@@ -484,7 +488,7 @@ export function nativeDrawingText(part: Doc): string {
  */
 export function nativeDrawing(text: string): Doc | null {
   try {
-    const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown };
+    const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown; shapeText?: unknown };
     if (j?.app !== 'Chemweave' || !Number.isInteger(j.v) || (j.v as number) < 1 || (j.v as number) > NATIVE_VERSION) return null;
     if (!j.contents || typeof j.contents !== 'object') return null;
     const sound = soundContents({ ...j.contents, kept: j.kept });
@@ -495,6 +499,8 @@ export function nativeDrawing(text: string): Doc | null {
     // (style settings only where they have the type and range a fresh drawing's have)
     if (j.style && typeof j.style === 'object' && !Array.isArray(j.style)) Object.assign(d.style, soundStyle(j.style as Obj, d.style as unknown as Obj));
     if (typeof j.background === 'string') d.background = j.background;
+    // (copied from a slide: the size its shape text without one of its own had)
+    if (typeof j.shapeText === 'number' && j.shapeText >= 0.01 && j.shapeText <= 4000) d.textStyles = { body: { size: j.shapeText } };
     d.restoreContents(contents);
     return markIfLastCopy(text, d);
   } catch {
@@ -509,7 +515,7 @@ export function nativeDrawing(text: string): Doc | null {
  */
 export async function nativeClipboardDrawing(more: string[] = []): Promise<Doc | null> {
   const whole = await nativeFirst([NATIVE_FORMAT]);
-  const fromWhole = whole ? nativeDrawing(new TextDecoder().decode(whole[1]).replace(/\0+$/, '')) : null;
+  const fromWhole = whole ? nativeDrawing(trimEndChars(new TextDecoder().decode(whole[1]), '\0')) : null;
   // (each in turn until one reads: our CDXML that is damaged gives way to the formats after it)
   const beside = async () => {
     for (const name of [OWN_FORMAT, ...more, CDX_FORMAT]) {
@@ -568,7 +574,7 @@ export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (s
 
 /** The drawing in one of the DRAWING_FORMATS (as nativeFirst hands it over), or null when it can't be read. */
 export function clipboardDrawing(name: string, data: Uint8Array): Doc | null {
-  const text = name === CDX_FORMAT ? '' : new TextDecoder().decode(data).replace(/\0+$/, '');
+  const text = name === CDX_FORMAT ? '' : trimEndChars(new TextDecoder().decode(data), '\0');
   if (name === NATIVE_FORMAT) return nativeDrawing(text);
   try {
     return name === CDX_FORMAT ? cdxmlDrawing(cdxToCdxml(data)) : ownDrawing(text);
@@ -792,6 +798,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // A drawing with a cropped picture keeps the picture whole, so the metafile goes without one: the cropped-away part would
   // reach whatever the picture is pasted into (as takeForExport, picture-embed.ts; asked of what is shown, so a hidden picture
   // does not count).
+  // (and so does the SMILES text: a hidden reaction is not read out)
   const shownPart = hiddenOut ?? part;
   const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
@@ -817,7 +824,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // the structures as text too, after the pictures, so Word and PowerPoint still paste the picture:
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
-    const smiles = table ? null : await structureSmiles(part, !!sel);
+    const smiles = table ? null : await structureSmiles(shownPart, !!sel);
     if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
     const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
@@ -879,7 +886,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     }
     // the structures' SMILES as text (as ChemDraw's copy has), worked out while the clipboard waits
     if (!table && smilesMaker && part.atoms.size) {
-      formats['text/plain'] = structureSmiles(part, !!sel).then((sm) => { lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
+      formats['text/plain'] = structureSmiles(shownPart, !!sel).then((sm) => { lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
     }
     try {
       await navigator.clipboard.write([new ClipboardItem(formats)]);
@@ -955,7 +962,8 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
 /**
  * The selected things (everything when `sel` is null) as an SVG picture, or null when there is
  * nothing to show. A picture made as SVG here (a crystal structure, say) picked on its own goes
- * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture.
+ * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture
+ * (not one with a border, rounded corners or a shadow, which its own file doesn't have).
  */
 export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string | null {
   return partSvg(extractDrawing(doc, sel), margin);
@@ -965,14 +973,17 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
 function partSvg(part: Doc, margin = 2): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
-  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
+  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
     try {
       // (without a drawing of ours the picture holds from before: the caller puts in the one it is now,
       // when drawings are kept in pictures, and none is kept otherwise)
       const text = withoutDrawing(new TextDecoder().decode(fromDataUrl(only.src).bytes));
       const w = Math.abs(only.x2 - only.x1), h = Math.abs(only.y2 - only.y1);
       // (sized as placed, in points)
-      return text.replace(/<svg\b([^>]*?)\swidth="[^"]*"([^>]*?)\sheight="[^"]*"/, `<svg$1 width="${+w.toFixed(2)}pt"$2 height="${+h.toFixed(2)}pt"`);
+      const root = svgStartTag(text);
+      if (!root) return text;
+      const size = (tag: string, name: 'width' | 'height', v: number) => tag.replace(name === 'width' ? /\swidth="[^"]*"/ : /\sheight="[^"]*"/, ` ${name}="${+v.toFixed(2)}pt"`);
+      return text.slice(0, root.start) + size(size(text.slice(root.start, root.end), 'width', w), 'height', h) + text.slice(root.end);
     } catch { /* drawn below instead */ }
   }
   const pic = recordPicture(part, margin);
@@ -1028,31 +1039,43 @@ export const unlabeledNote = (got: { svg: string; unlabeled?: true }): string =>
 /**
  * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
  * background removed), cropped, turned or flipped drawn as shown, through drawingSvgToShare, never as its original;
- * others as themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
+ * others as themselves (an SVG picture as its own file, one with a frame or shadow and any other
+ * picture inside an SVG, a turned photo upright), sized as placed, in points.
  */
-export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; rot?: number; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
+export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; crop?: { l: number; t: number; r: number; b: number }; look?: FigureLook; fx?: PictureFx; rot?: number; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
   const k = pictureScale(o.scale), w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
+  const { frame = 0, frameColor, shadow } = o.look ?? {};
   // (less than 0, as Word has it, is room round the picture)
   const c = o.crop, cropped = !!c && !!(c.l || c.t || c.r || c.b);
   if (hasFx(o.fx) || cropped || (o.rot ?? 0) % 360 || o.flipH || o.flipV) {
+    const look = { ...(frame ? { line: frame, ...(frameColor ? { lineColor: frameColor } : {}) } : {}), ...(shadow ? { shadow } : {}) };
     const d = new Doc();
     // (without a drawing of ours the picture holds from before, as below)
     let src = o.src;
     if (/^data:image\/svg\+xml/.test(src)) {
       try { src = dataUrl(new TextEncoder().encode(withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes))), 'image/svg+xml'); } catch { /* as it is */ }
     }
-    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src, ...(o.px ? { px: o.px } : {}), ...(cropped ? { crop: c } : {}), ...(o.fx ? { fx: o.fx } : {}), ...(o.rot ? { rot: o.rot } : {}), ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
+    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src, ...(o.px ? { px: o.px } : {}), ...(cropped ? { crop: c } : {}), ...(o.fx ? { fx: o.fx } : {}), ...(frame || shadow ? { look } : {}), ...(o.rot ? { rot: o.rot } : {}), ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  if (/^data:image\/svg\+xml/.test(o.src)) {
+  let src = o.src;
+  if (/^data:image\/svg\+xml/.test(src)) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
-      return { svg: withoutDrawing(new TextDecoder().decode(fromDataUrl(o.src).bytes)), missed: 0 };
+      const svg = withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes));
+      if (!frame && !shadow) return { svg, missed: 0 };
+      src = dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
     } catch { /* goes inside an SVG below */ }
   }
-  const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc}"/></svg>`, missed: 0 };
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const image = turnedSvgImage(src, 0, 0, w, h) ?? `<image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc(src)}"/>`;
+  // (a frame and shadow as a picture on a slide has them in an SVG: a plain gray box for the shadow, and white under the picture, as on the page)
+  const off = shadow ? SHADOWS[shadow].off : 0;
+  const under = shadow ? `<rect x="${off}" y="${off}" width="${w}" height="${h}" fill="${shadow === 'soft' ? '#c9c9c9' : '#8c8c8c'}"/><rect width="${w}" height="${h}" fill="#ffffff"/>` : '';
+  const edge = frame ? `<rect width="${w}" height="${h}" fill="none" stroke="${esc(frameColor ?? '#000000')}" stroke-width="${frame}"/>` : '';
+  const [l, t, r, b] = lookExtent(o.look), W = +(w + l + r).toFixed(2), H = +(h + t + b).toFixed(2);
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${W}pt" height="${H}pt" viewBox="${-l || 0} ${-t || 0} ${W} ${H}">${under}${image}${edge}</svg>`, missed: 0 };
 }
 
 /**
@@ -1268,7 +1291,8 @@ export type Pasted =
   /** `size`: the size in points it was copied at here, when the picture itself no longer says. */
   | { kind: 'picture'; mime: string; bytes: Uint8Array; size?: { w: number; h: number } }
   | { kind: 'table'; rows: PastedRows }
-  | { kind: 'nothing' };
+  /** `html`: HTML with no text in it (a mark of this program's own copy, say). */
+  | { kind: 'nothing'; html?: string };
 
 /**
  * One word made only of what a SMILES string is made of (OpenSMILES: the organic-subset atoms B C
@@ -1581,7 +1605,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }):
   if (text.trim()) return fromText(text, html);
   // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
   if (damaged.text.trim()) return fromText(damaged.text);
-  return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
+  return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
 }
 
 /**

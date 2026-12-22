@@ -30,7 +30,7 @@ Fixed: Canvas: undoing a pasted ChemDraw object removes it in one step. Fixes #1
 - Write for the people who use the app: what they can now do or what now works, not how the code changed. No file paths, function names or internal ids.
 - Start with the area when it helps (Canvas, Document, Slides, Spreadsheet, Design, SI Project, Knowledge Base, Files, Analysis panel, Check NMR Data, Gaussian and ORCA outputs, Copy and paste, Desktop app, Web version, Settings, Help).
 - Name the issue a fix closes ("Fixes #123"), so whoever reported it sees it in What's New.
-- American spelling, menu paths with ▸, no names of people.
+- American spelling, menu paths with ▸, no names of people, and none of the style guide's banned words (caret, look, work out: docs/ui-style.md S26, S70), which the check finds in the lines a pull request adds.
 - The pull request's number is added by itself.
 
 A pull request that only changes tests, checks, workflows or documentation doesn't need one (an `Under the hood` line is still welcome). One that changes `src/`, `src-tauri/`, `index.html`, `public/` or `opsin-js/` but that nobody will notice can carry the `no changelog` label instead. The **Changelog** check on each pull request checks all of this.

@@ -75,7 +75,8 @@ function sparklineSvg(s: Sheet, g: SparklineGroup, it: Sparkline, w: number, h: 
 export function cellMarks(s: Sheet, r: number, c: number, w: number, h: number): string {
   const look = s.condLook(r, c);
   const out: string[] = [];
-  if (look?.bar) {
+  // (a row too short to hold one, under 4 px, shows none)
+  if (look?.bar && h >= 4) {
     const bar = look.bar, barCol = bar.negative ? '#ff0000' : col(bar.color), inner = w - 4;
     const bx = 2 + bar.from * inner, bw = Math.max(1, (bar.to - bar.from) * inner), by = 2, bh = Math.max(2, h - 5);
     const id = 'g';
@@ -84,6 +85,6 @@ export function cellMarks(s: Sheet, r: number, c: number, w: number, h: number):
   }
   if (look?.icon) { const svg = iconSvg(look.icon.set, look.icon.level, 3, h / 2, Math.min(14, h - 4)); if (svg) out.push(svg); }
   const sp = s.sparklines.length ? sparklineAt(s.sparklines, r, c) : null;
-  if (sp) out.push(sparklineSvg(s, sp.group, sp.item, w, h));
+  if (sp && h >= 4) out.push(sparklineSvg(s, sp.group, sp.item, w, h));
   return out.join('');
 }

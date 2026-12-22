@@ -96,7 +96,7 @@ import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, re
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
-import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
+import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
@@ -126,6 +126,7 @@ import { formulaStyleRange } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
+import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
@@ -958,6 +959,8 @@ export class SiMode {
     this.tree.setAttribute('role', 'tree');
     this.tree.setAttribute('aria-label', 'Sections and compounds');
     this.page = el('div', 'si-page');
+    // (in a narrow window each field's name goes above it, so its boxes get the page's width)
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); }).observe(this.page);
     this.live = this.livePane();
     this.wirePageScroll();
     let collapsed = false;
@@ -2553,7 +2556,7 @@ export class SiMode {
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
     if (r) {
       const mono = monoisotopic(r);
-      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${r.ppm >= 0 ? '+' : '−'}${Math.abs(r.ppm).toFixed(1)} ppm)` : ''}`;
+      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${ppmText(r.ppm)})` : ''}`;
     }
     return {
       tab, compoundId: c.id, project: p.title, section: (() => { try { return p.section(c.sectionId).name; } catch { return ''; } })(),
@@ -4449,9 +4452,10 @@ export class SiMode {
     calc.append(` ${adductDisplay(adduct)}: `, el('b', '', mono.mz.toFixed(4)));
     if (r.found !== null && r.ppm !== null) {
       const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${r.matched.formula})` : '';
-      const ppm = `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm`;
+      // (an error that couldn't be calculated is shown as a problem, never with a check mark)
+      const ppm = Number.isFinite(r.ppm) ? `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm` : '';
       const bad = outOfTolerance(r);
-      calc.append(`; found ${r.found.toFixed(4)}${peak} · Δ `, el('span', bad ? 'si-bad' : 'si-good', bad ? `${ppm} (outside ±${r.tolerance} ppm)` : `${ppm} ✓`));
+      calc.append(`; found ${r.found.toFixed(4)}${peak} · Δ `, el('span', bad ? 'si-bad' : 'si-good', !ppm ? 'not calculated' : bad ? `${ppm} (outside ±${r.tolerance} ppm)` : `${ppm} ✓`));
     }
     const label = printedIonLabel(p.settings, facts, value);
     if (label.trim() !== adduct.trim()) calc.append(`; printed as ${adductDisplay(label)}`);
@@ -4832,8 +4836,12 @@ export class SiMode {
   }
 
   private zoomBar: StatusZoom | null = null;
+  /** The Live Preview is folded to its strip: by hand, or on a page it has nothing to show for. */
+  private get liveShut(): boolean { return this.pane.classList.contains('si-live-off'); }
   /** DocView's 100% (its ACTUAL; doc-view itself loads only with the preview). */
   private static readonly ACTUAL = 96 / 72;
+  /** The preview's zoom when it last showed. */
+  private zoomShown = SiMode.ACTUAL;
 
   /** The status bar's zoom slider, percent and Page Width at its right end, as in the other
    *  modes (G5-34): they zoom the Live Preview, and are dimmed while it is hidden. */
@@ -4842,7 +4850,8 @@ export class SiMode {
       const side = document.querySelector('#status-side');
       if (!side || !on) return;
       this.zoomBar = statusZoom({
-        get: () => ((this.live.view?.zoom ?? SiMode.ACTUAL) / SiMode.ACTUAL) * 100,
+        // (folded, the preview has no width of its own to fit: the zoom it had while it showed)
+        get: () => { if (!this.liveShut) this.zoomShown = this.live.view?.zoom ?? SiMode.ACTUAL; return (this.zoomShown / SiMode.ACTUAL) * 100; },
         set: (pct) => { const v = this.live.view; if (v) { v.setZoom((pct / 100) * SiMode.ACTUAL); v.redraw(); } },
         fit: { label: 'Page Width', icon: FIT_WIDTH_ICON, run: () => { this.live.view?.fitWidth(); this.live.view?.redraw(); } },
         refocus: () => { /* (the typing stays where it was) */ },
@@ -4853,7 +4862,7 @@ export class SiMode {
       side.before(this.zoomBar.el);
     }
     this.zoomBar.el.hidden = !on;
-    const live = on && this.liveOn && !!this.live.view;
+    const live = on && this.liveOn && !this.liveShut && !!this.live.view;
     this.zoomBar.el.classList.toggle('si-zoom-off', !live);
     for (const b of this.zoomBar.el.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) {
       b.disabled = !live;
@@ -4873,8 +4882,10 @@ export class SiMode {
   private liveIdle(): void {
     const idle = this.liveOn && !!this.project && !this.liveAsked && !this.liveTarget();
     const shut = !this.liveOn || idle;
+    const was = this.liveShut;
     this.live.el.classList.toggle('off', shut);
     this.pane.classList.toggle('si-live-off', shut);
+    if (shut !== was) this.showZoom(!!this.tab);
   }
 
   /** Ctrl+Shift+L and View ▸ Live Preview: hidden when it shows, shown when it doesn't (folded on a page with nothing to preview, too). */
@@ -4965,6 +4976,10 @@ export class SiMode {
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
       editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
       cellWidths: (d, t) => import('../document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
+      counts: {
+        pages: (b) => import('../render/pdf-page').then((m) => m.pdfPageStandIns(b)),
+        laid: async (d) => { const { DocFile } = await import('../document/doc-file'); return new DocFile({ ...d, drawingStyle: { ...this.host.siStyle() } }).layout().pages.length; },
+      },
     };
   }
 
@@ -7301,7 +7316,7 @@ export class SiMode {
   /** What Undo calls a command: its button's name ("Undo Duplicate"). */
   private commandName(cmd: string): string {
     const b = this.ribbon?.querySelector<HTMLElement>(`[data-si="${cmd}"]`);
-    const text = b ? [...b.childNodes].filter((n) => !(n instanceof HTMLElement && n.classList.contains('rb-icon'))).map((n) => n.textContent ?? '').join('').replace(/[…\s]+$/u, '').trim() : '';
+    const text = b ? trimEndWhere([...b.childNodes].filter((n) => !(n instanceof HTMLElement && n.classList.contains('rb-icon'))).map((n) => n.textContent ?? '').join(''), (c) => c === '…' || /\s/.test(c)).trim() : '';
     return text || ({ delete: 'Delete', rename: 'Rename', 'move-up': 'Move Up', 'move-down': 'Move Down', 'new-compound': 'New Compound', 'manual-id': 'Manual ID', 'ref-edit': 'Edit Reference' } as Record<string, string>)[cmd] || 'Change';
   }
 
@@ -7315,6 +7330,9 @@ export class SiMode {
   undo(redo = false): Promise<void> {
     // (one at a time: Ctrl+Z held down never starts an Undo while another is putting files back)
     // (nothing is typed on the page until it is drawn again: its fields are of the project as it was before)
+    // (the keys leave the box they are in: the page drawn again puts back what a box with the keys held, which is what Undo takes back)
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && this.page.contains(at)) at.blur();
     this.undos++;
     const spacing = this.ribbon.querySelector<HTMLElement>('[data-si-cover-spacing]');
     this.page.inert = true;

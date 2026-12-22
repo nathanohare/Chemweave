@@ -2,6 +2,7 @@
 // Analysis panel, with numbered markers on the drawing that match the table's atom numbers.
 // The shifts come from the lookup in src/chem/nmr (public/nmr/nmr-hose.dat), loaded on first use.
 
+import { trimEndChars } from '../text/space-runs';
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners, type JGraph } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
@@ -318,7 +319,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
   if (nuc === '19F' || nuc === '31P') return xListHtml(rows, nuc);
   const c = nuc === '13C';
   const all = rows.map((r, k) => ({ r, k, h: c ? r.c13 : r.h1 })).filter((x) => x.h && (c || x.r.hCount));
-  const left = c ? [] : [...new Set(all.filter((x) => x.r.exch).map((x) => `${rows[x.k].label.replace(/\d+$/, '')}`))];
+  const left = c ? [] : [...new Set(all.filter((x) => x.r.exch).map((x) => `${trimEndChars(rows[x.k].label, '0123456789')}`))];
   const list = all.filter((x) => c || !x.r.exch).sort((a, b) => b.h!.value - a.h!.value);
   if (!list.length) return `<p class="muted small">No ${c ? 'carbons' : 'hydrogens'} to predict.${left.length ? ` ${left.join(', ')} shifts are not predicted.` : ''}</p>`;
   const tip = left.length ? ` <span class="info-icon" tabindex="0" role="img" aria-label="About ${left.join(', ')}" title="${esc(`${left.join(', ')} shifts are not predicted: they move with concentration, water and temperature, and the peak is often broad or not seen.`)}">i</span>` : '';
@@ -1043,6 +1044,8 @@ export class NmrPanel {
 
   /** Draws the panel's small spectrum (panel width, at the spectrum window's frequency). */
   private drawStrip(i: number, d: HTMLElement, hotRow: number | null): void {
+    // (a closed section shows none, and has no width to draw it to: opening it fills it again)
+    if (d instanceof HTMLDetailsElement && !d.open) return;
     const box = d.querySelector<HTMLElement>('.nmr-strip');
     const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
     if (!box || !data) return;
@@ -1097,6 +1100,8 @@ export class NmrPanel {
     // one wait at a time: a second click starts again, and closing the window or another structure stops it
     if (!tries) { this.stopCheckWait(); this.host.showPanel?.(); }
     this.checkWait = 0;
+    // (the window's structure is no longer selected: no section of it is on its way)
+    if (i < 0) { this.host.flash('Select a structure to check its NMR data.'); return; }
     if (i !== this.winItem || !this.win?.visible || this.items[i]?.molblock !== molblock) return;
     const d = document.querySelector<HTMLDetailsElement>(`details.nmr[data-item="${i}"]`);
     if (!d || !d.getClientRects().length) {

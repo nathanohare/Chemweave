@@ -50,6 +50,7 @@ import { colorChannels } from '../render/css-color';
 import { mathProblems } from '../document/math';
 import { modelInWorker, scanInWorker, deadline, MODEL3D_MAX_HEAVY } from './model3d-node';
 import type { Model3d } from '../chem/model3d-build';
+import { trimEndChars } from '../text/space-runs';
 
 type Args = Record<string, unknown>;
 
@@ -380,7 +381,7 @@ export function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
     // such as Me, Et or Ph its atoms; a lone element (Cl, Br) nothing; an unlabeled atom, the
     // hydrogens its valence leaves)
     const h = label
-      ? (/H(?![a-z])/.test(label) || elementNumber(label.replace(/[+\-−\d]+$/, '')) === undefined ? 1 : 0)
+      ? (/H(?![a-z])/.test(label) || elementNumber(trimEndChars(label, '+-−0123456789')) === undefined ? 1 : 0)
       : hasImplicitH(at.z) ? implicitHydrogens(at.z, doc.valenceSum(a), at.charge) : 0;
     return degree(a) + h;
   };

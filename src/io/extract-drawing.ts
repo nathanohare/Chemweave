@@ -10,12 +10,15 @@ import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { repeatBracketsOf } from '../chem/move-structure';
 
-/** The selected things (everything when `sel` is null) as a drawing of their own. */
-export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
+/** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */
+export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const ids = copiedIds(doc, sel);
+  if (without) for (const k of ['captions', 'arrows', 'shapes'] as const) for (const id of without[k]) ids[k].delete(id);
   const out = new Doc();
   out.style = { ...doc.style };
   out.background = doc.background;
+  // (a slide's text styles: shape text with no size of its own is in the body text's size there, in the copy's picture too)
+  out.textStyles = doc.textStyles;
   const { atoms, bonds } = ids;
   let maxId = 0;
   const seen = (id: number) => { if (id > maxId) maxId = id; };

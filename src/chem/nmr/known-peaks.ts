@@ -9,6 +9,7 @@ import { plainDigits } from './peak-details';
 import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
+import { trimChars } from '../../text/space-runs';
 
 /** Residual 1H and 13C peaks and the water (HDO/H2O) peak of the common deuterated solvents, ppm
  *  ("NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in
@@ -437,10 +438,9 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
  *  ("Chemical shift, 1H (ppm)"). */
 function columnName(c: KbColumn): string {
   if (typeof c.label !== 'string') return '';
-  let l = c.label.normalize('NFKC')
+  let l = trimChars(c.label.normalize('NFKC')
     .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
-    .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ')
-    .replace(/^[\s:,;\-–/]+|[\s:,;\-–/]+$/g, '').trim();
+    .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' '), ' :,;-–/').trim();
   const outer = /^\((.*)\)$/.exec(l);
   if (outer && !/[()]/.test(outer[1])) l = outer[1].trim();
   return /[\p{L}\p{N}]/u.test(l) ? l : '';
