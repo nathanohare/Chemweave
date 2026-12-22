@@ -634,23 +634,24 @@ export class SiPreview {
     return src === lit || fieldOfSrc(src) === lit;
   }
 
-  /** A place in the text as its source and how far into that source's printed text. */
-  private placeOf(at: number): { src: string; offset: number } | { at: number } {
+  /** A place in the text as its source and how far into that source's printed text (`starts`: at the start of a stretch, after a label the program writes and not before it). */
+  private placeOf(at: number): { src: string; offset: number; starts?: boolean } | { at: number } {
     const s = spanAt(this.spans, at) ?? this.spans.find((x) => x.end === at) ?? null;
     if (!s || !this.file) return { at };
     const { at: into } = printedOf(this.file.ed.text, this.spans, s.src);
-    return { src: s.src, offset: into(at) };
+    return { src: s.src, offset: into(at), ...(at === s.start ? { starts: true } : {}) };
   }
 
   /** Where a kept place is in the text now. */
-  private whereIs(p: { src: string; offset: number } | { at: number }): number {
+  private whereIs(p: { src: string; offset: number; starts?: boolean } | { at: number }): number {
     if ('at' in p) return Math.min(p.at, this.file?.ed.text.length ?? 0);
     const mine = this.spans.filter((s) => s.src === p.src).sort((a, b) => a.start - b.start);
     let left = p.offset;
     for (let i = 0; i < mine.length; i++) {
       const len = mine[i].end - mine[i].start;
-      if (left <= len) return mine[i].start + left;
-      left -= len + (i < mine.length - 1 && this.file?.ed.text.slice(mine[i].end, mine[i + 1].start).includes('\n') ? 1 : 0);
+      const joined = i < mine.length - 1 && !this.file?.ed.text.slice(mine[i].end, mine[i + 1].start).includes('\n');
+      if (left < len || (left === len && !(p.starts && left > 0 && joined))) return mine[i].start + left;
+      left -= len + (joined ? 0 : 1);
     }
     return mine.length ? mine[mine.length - 1].end : 0;
   }
