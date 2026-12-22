@@ -73,7 +73,7 @@ function allParas(t: DocText): ParaStyle[] {
  * Each paragraph's first and last line (by paragraph). A line after a line break (Shift+Enter) is one
  * paragraph with the line above, as Word has it, so headings are leveled, folded, moved and marked whole.
  */
-function linesOf(paras: ParaStyle[]): { first: number[]; last: number[] } {
+export function linesOf(paras: ParaStyle[]): { first: number[]; last: number[] } {
   const first: number[] = [], last: number[] = [];
   for (const g of lineGroups(paras)) for (const p of g) { first[p] = g[0]; last[p] = g[g.length - 1]; }
   return { first, last };
