@@ -472,10 +472,11 @@ export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<n
   return all;
 }
 
-export function snapshot(doc: Doc, sel: Selection, m: Measure): Snapshot {
+/** What a selection moves, as it is now. `bracketsOf`: the drawing's repeat brackets as already read (repeatBracketsOf), for a command that takes many snapshots of it. */
+export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repeatBracketsOf(doc)): Snapshot {
   sel = withFrameContents(doc, sel);
   // (a structure turned, turned over or resized takes its repeat brackets with it, picked or not)
-  const brackets = repeatBracketsOf(doc)(sel.atoms);
+  const brackets = bracketsOf(sel.atoms);
   if (brackets.length) sel = { ...sel, shapes: new Set([...sel.shapes, ...brackets]) };
   const pick = <T>(ids: Set<number>, map: Map<number, T>) => [...ids].map((id) => map.get(id)).filter((x): x is T => !!x);
   // bonds turned over with a flip: those inside the selection

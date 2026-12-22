@@ -107,6 +107,18 @@ export function formatNmr(runs: readonly Run[], leave: Leave = NO_WORDS): Run[] 
   return formatChemistry(out, leave);
 }
 
+/**
+ * A spectrum's header line or caption as it prints ("¹H NMR (400 MHz, DMSO-d₆)"): `parts` as
+ * headerParts and captionText give them, `made` when Chemweave wrote it (not typed), `helpers`
+ * with Project Settings' automatic formatting on. A made one's deuterated solvents are formatted
+ * from plain digits, as typed text is (DMSO-d6), and every other keeps its subscripts
+ * ("[D₆]DMSO", "CH₂Cl₂"); either way the subscript digits are subscript runs, in any font.
+ */
+export function spectrumRuns(parts: readonly string[], made: boolean, helpers: boolean, leave: Leave = NO_WORDS): Run[] {
+  const plain = (t: string): string => (made ? plainWhereFormatted(t, leave) : t);
+  return scriptCharacters(helpers ? formatNmr(parts.map((t) => R(plain(t))), leave) : parts.map((t) => R(t)));
+}
+
 /** A Hill formula as runs: digits subscripted, isotope labels ([13C]) superscripted. */
 export function formulaRuns(formula: string): Run[] {
   const out: Run[] = [];

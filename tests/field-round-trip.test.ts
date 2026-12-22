@@ -593,6 +593,9 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
     section: "a slide's section is saved as the deck's list of sections (PptxRead.sections, how many slides each) and set again from it when the deck is opened (tests/sections.test.ts)",
     notesKept: "the notes page as read from a file (needs one from a file): its notes written back as they were while unchanged (tests/pptx-lost-edits-b6.test.ts, tests/pptx-fidelity.test.ts), and its pictures, text boxes and shapes (NotesKept.shapes) whatever the notes say, also through Deck.setNotes (tests/pptx-mediums-1223.test.ts)",
   },
+  ParaStyle: {
+    leftOut: "never in a file: the SI Live Preview's own note of the pages it leaves out (tests/c-si-1582-contents.test.ts)",
+  },
   TextRun: {
     text: 'the text itself: checked in every case',
     obj: 'a document object character: only in Document text, never in a drawing',
