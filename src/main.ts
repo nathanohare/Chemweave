@@ -94,9 +94,9 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
-import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
+import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
@@ -277,7 +277,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
+import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -448,7 +448,7 @@ import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDr
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
-import { keepStore, keptWritten, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
+import { keepStore, keptWritten, getChecked, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
@@ -3287,8 +3287,11 @@ async function show3dModel(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
   const ids = [...doc.fragmentOf(root)];
-  const ex = toMolfile(doc, ids, '');
+  // (a numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, never the propane its drawn atoms are)
+  const ex = drawnOutMolfile(doc, ids);
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
+  if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
+  const oneUnit = hasNumbered(doc, ids);
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
   const here = sameDrawing('The 3-D view', 'placed', true);
@@ -3304,6 +3307,7 @@ async function show3dModel(): Promise<void> {
     if (request !== model3dRequest) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
+      if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
       if (!ids.every((id) => doc.atoms.has(id)) || compoundKey(doc.fragmentOf(root)) !== key) { flash('The structure has changed since the model was built. Open 3-D Model again.'); return; }
       // the compound as drawn now, taken just before the rotation: a stereo edit made while the window
       // was open is part of what the rotation must keep, not a change it made
@@ -3351,10 +3355,14 @@ let lastNewman = { kind: null as NewmanChoice['kind'] | null, source: 'stable' a
 /** Work on one structure for its Newman projections: its molfile, and the conformers (searched once per method). */
 function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
   const ids = [...srcDoc.fragmentOf(frontId)];
-  const ex = toMolfile(srcDoc, ids, '');
+  // (with each numbered repeat group drawn out, as 3-D Model has it)
+  const ex = drawnOutMolfile(srcDoc, ids);
   if (ex.generic.length) throw new Error('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.');
+  if (ex.repeatLeft) throw new Error(REPEAT_LEFT_SHAPE);
   const fi = ex.map.indexOf(frontId), bi = ex.map.indexOf(backId);
   if (fi < 0 || bi < 0) throw new Error('Select a bond between two atoms drawn as atoms, not inside a label.');
+  // (a bond at a numbered group's bracket can go from its last unit, once drawn out: its two drawn atoms then aren't joined)
+  if (hasNumbered(srcDoc, ids) && !readMolfile(ex.molblock)?.bonds.some((b) => (b.a === fi && b.b === bi) || (b.a === bi && b.b === fi))) throw new Error('This bond crosses a bracket of a numbered repeat group, next to a unit that isn\'t drawn. Select another bond, or draw the units out first.');
   // a group drawn as a label (OTBS, CO2Et) keeps its label in the projection
   const drawn = (i: number): string | null => {
     const id = ex.map[i];
@@ -5471,7 +5479,8 @@ async function numberCompounds(): Promise<void> {
  * the structure already has).
  */
 async function addTiedText(role: 'label' | 'caption'): Promise<void> {
-  const chosen = chosenStructures();
+  // (a salt's grouped ions are one compound: one label, whichever of its ions were picked)
+  const chosen = oneBySalt(chosenStructures(), (id) => saltFragment(doc, id));
   if (!chosen.length) { flash(WHY.structure); return; }
   const m = editor.measure();
   // copies already labelled keep their ID
@@ -5485,7 +5494,8 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   if (keys.size) {
     for (const c of doc.captions.values()) {
       if (c.attach?.role !== 'label') continue;
-      const k = c.attach.atoms.map((a) => keys.get(a)).find((x) => x);
+      const at = c.attach.atoms.find((a) => doc.atoms.has(a));
+      const k = at === undefined ? undefined : wholeKey(doc, keys, saltFragment(doc, at));
       const text = plainText(c.runs).trim();
       if (k && text) known.set(k, text);
     }
@@ -5494,13 +5504,13 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   const inUse = new Set([...doc.captions.values()].filter((c) => c.attach?.role === 'label').map((c) => plainText(c.runs).trim()));
   const base = numbering.style === 'numbers' || numbering.style === 'letters' ? editor.nextCompoundNumber() : 1;
   // (each structure's key, so copies of one count once)
-  const unlabelled = role === 'label' ? new Set(frags.map((f) => keys.get([...f][0]) ?? f).filter((k) => typeof k !== 'string' || !known.has(k))).size : 0;
+  const unlabelled = role === 'label' ? new Set(frags.map((f) => (keys.size ? wholeKey(doc, keys, f) : undefined) ?? f).filter((k) => typeof k !== 'string' || !known.has(k))).size : 0;
   const fresh = newIds(numbering.style, base, unlabelled, inUse, numbering.prefix, numbering.suffix);
   if (!fresh) { flash('Roman numerals go up to MMMCMXCIX (3999), so there is no next one for this ID label. Count another way in Number Compounds, then add it again.', 8000); return; }
   const made: number[] = [];
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
-      const k = keys.get([...f][0]);
+      const k = keys.size ? wholeKey(doc, keys, f) : undefined;
       const text = role === 'caption' ? '' : (k && known.get(k)) || fresh.shift()!;
       if (k && role === 'label' && !known.has(k)) known.set(k, text);
       const c = doc.addCaption(lookCaption(doc, role, f, [{ text }]));
@@ -5775,6 +5785,8 @@ async function expandLabel(full = false): Promise<void> {
   const failed: string[] = [];
   // (what a label is now, to tell one retyped, recharged or bonded anew while the engine worked: it is left as it is)
   const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, doc.degree(id)]) : null; };
+  // (why the engine was not ready when a label was asked about: it may be by the end)
+  let down = '';
   let n = 0, changed = 0;
   const all = new Set(made);
   // a text box drawn out is a step already: the rounds after it join that step
@@ -5784,11 +5796,15 @@ async function expandLabel(full = false): Promise<void> {
     const was = new Map(list.map((x) => [x.id, asItIs(x.id)]));
     for (const x of list) {
       if (x.template) continue;
+      const loading = chem.ready ? '' : engineDownText('');
       // (with the engine down, the labels that don't need it are still expanded)
       const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)).catch(() => null) : null;
       if (here.left()) return;
       if (mb) mbs.set(x.id, mb);
-      else failed.push(doc.atoms.get(x.id)?.label ?? '');
+      else {
+        if (x.smiles && (loading || !chem.ready)) down = loading || engineDownText('');
+        failed.push(doc.atoms.get(x.id)?.label ?? '');
+      }
     }
     const same = list.filter((x) => asItIs(x.id) === was.get(x.id));
     changed += list.length - same.length;
@@ -5800,17 +5816,17 @@ async function expandLabel(full = false): Promise<void> {
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(notExpanded([...new Set(failed)]), 6000);
+  if (failed.length) flash(notExpanded([...new Set(failed)], down), 6000);
   else if (changed) flash(CHANGED_MEANWHILE, 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
 /** What Expand Label says of labels and text changed or deleted while the engine drew them. */
 const CHANGED_MEANWHILE = 'Labels changed in the meantime were left as they are: use Expand Label again to expand them.';
 
-/** What Expand Label says of the labels it left: that the engine isn't there to read them, or that they aren't chemistry. */
-const notExpanded = (labels: string[]): string => {
+/** What Expand Label says of the labels it left: that the engine wasn't there to read them (`down`: why), or that they aren't chemistry. */
+const notExpanded = (labels: string[], down = chem.ready ? '' : engineDownText('')): string => {
   const list = labels.map((f) => `“${f}”`).join(', ');
-  return chem.ready ? `Not expanded (not read as chemistry): ${list}` : `Not expanded: ${list}. ${engineDownText('')}`;
+  return down ? `Not expanded: ${list}. ${down}` : `Not expanded (not read as chemistry): ${list}`;
 };
 
 /**
@@ -9259,18 +9275,20 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // a charged structure's counterions grouped with it, drawn (Br⁻) or typed as text (BF4−), are
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
-  const mbs = parts.map((p) => saltMolfile(d, p));
+  // (the repeat groups looked up once for the drawing, not for each structure)
+  const groups = repeatGroups(d);
+  const mbs = parts.map((p) => saltMolfile(d, p, false, undefined, undefined, groups));
   // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
   // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
   const owners = flagOwners(d);
-  const kept = parts.map((p) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms); return { mb, src: ms[0] }; });
+  const kept = parts.map((p) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms, groups); return { mb, src: ms[0] }; });
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   // (with its chiral flag and its repeat groups' brackets: put back from the library as drawn)
-  const drawn = parts.map((p) => extractDrawing(d, libraryPart(d, p, owners)).contents());
+  const drawn = parts.map((p) => extractDrawing(d, libraryPart(d, p, owners, groups)).contents());
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
-  const left = parts.map((p) => numberedLeft(d, p.atoms));
+  const left = parts.map((p) => numberedLeft(d, p.atoms, groups));
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
@@ -9692,7 +9710,7 @@ const findHost = {
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
   },
   index: {
-    read: async () => parseIndex(await getText(keepStore(), INDEX_KEY)),
+    read: async () => { const b = await getChecked(keepStore(), INDEX_KEY); return parseIndex(b && new TextDecoder().decode(b)); },
     write: (ix) => putText(keepStore(), INDEX_KEY, indexText(ix)),
   },
   open: (h) => openAt(h.path, h.structure.spot, h.structure.atoms),
@@ -18714,6 +18732,9 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   // one structure at a time: the one the first crossed bond belongs to
   const first = doc.bonds.get(bondIds[0])!;
   const frag = doc.fragmentOf(first.a1);
+  // (a numbered repeat group's units aren't all drawn: the pieces of the drawn atoms would be
+  // propane's for CH3-[CH2]4-CH3, and which unit a line across one breaks isn't said)
+  if (hasNumbered(doc, frag)) { flash('Mass Fragmentation can\'t break a structure with a numbered repeat group, as only one of its units is drawn. Draw the units out first.', 7000); return; }
   const bonds = bondIds.map((id) => doc.bonds.get(id)!).filter((b) => frag.has(b.a1));
   // (a group on a variable attachment weighed on one of its ring's atoms: in the ring's piece, wherever it goes)
   const src = fragmentSource(doc, frag, bonds.map((b) => b.id));
@@ -19646,7 +19667,9 @@ async function expandGeneric(): Promise<void> {
   let keep = variants.map((_, i) => i).filter((i) => variants[i].atoms.size);
   let unchecked = 0, failed = false;
   if (got.dedupe === 'true') {
-    const mols = variants.map((v) => toMolfile(v, v.atoms.keys()));
+    // (with the chiral flag each copy is drawn with: a racemate marked Rac is one too)
+    const flag = structureFlag(doc, ids);
+    const mols = variants.map((v) => variantMolfile(v, flag));
     // (only the SMILES are needed, not the analysis's properties)
     const res = await chem.smiles(mols.map((m) => ({ molblock: m.molblock }))).catch(() => null);
     if (here.left()) return;

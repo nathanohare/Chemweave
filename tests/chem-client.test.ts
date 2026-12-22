@@ -5,6 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChemClient, ENGINE_BROKE, ENGINE_LOAD_SLOW, ENGINE_SKIPPED, ENGINE_SLOW, LOAD_MS, SINGLE_MS, WATCHDOG_MS, type WorkerLike } from '../src/chem/client';
 import type { ChemRequest, ChemResponse } from '../src/worker/chem-worker';
+import { Doc } from '../src/model';
+import { LiveStereo } from '../src/chem/live-stereo';
 
 class FakeWorker implements WorkerLike {
   sent: ChemRequest[] = [];
@@ -26,6 +28,32 @@ beforeEach(() => { workers = []; vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('ChemClient', () => {
+  it('retries a temporary stereo timeout without caching an empty answer', async () => {
+    const chem = make(), doc = new Doc();
+    workers[0].ready();
+    const id = doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0), b = doc.addAtom(14, 0);
+      doc.addBond(a.id, b.id, 1, 'wedge');
+      return a.id;
+    });
+    const live = new LiveStereo(doc, (jobs) => chem.stereo(jobs));
+    const first = live.update();
+    expect(workers[0].last().type).toBe('stereo');
+    vi.advanceTimersByTime(SINGLE_MS + 1);
+    await first;
+    expect(live.atom(id)).toBeUndefined();
+    workers[1].ready();
+    const next = live.retry();
+    const req = workers[1].last();
+    expect(req.type).toBe('stereo');
+    workers[1].reply({ type: 'stereo', id: req.id, results: [{ ok: true, atoms: [], bonds: [] }], ms: 1 });
+    await next;
+    expect(live.atom(id)).toBeNull();
+    const count = workers[1].sent.length;
+    await live.retry();
+    expect(workers[1].sent).toHaveLength(count);
+  });
+
   it('holds requests made while the engine loads, and sends them once it is ready', async () => {
     const chem = make();
     const got = chem.canonical('OCC');

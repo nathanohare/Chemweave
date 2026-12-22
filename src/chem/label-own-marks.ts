@@ -75,14 +75,14 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
 
 /**
  * A label's atoms and bonds with the charge kept beside its text (`charge`) on the atom that takes it (placeLabelCharge),
- * `ext` being what the label's bonds to the rest use. The graph itself when there is no such charge.
+ * `ext` being what the label's bonds to the rest use (`to`: the atom, where the caller knows it). The graph itself when there is no such charge.
  */
-export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext: number): MiniGraph {
+export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext: number, to?: number): MiniGraph {
   if (!charge || labelCharge(label)) return g;
   const atoms = g.atoms.map((m) => ({ ...m }));
   const used = atoms.map((_, k) => (k === 0 ? ext : 0));
   for (const b of kekulize(g)) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
-  placeLabelCharge(label, atoms, used, charge);
+  placeLabelCharge(label, atoms, used, charge, to);
   return { ...g, atoms };
 }
 
