@@ -56,6 +56,7 @@ import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
 import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
+import { maxOf } from './min-max';
 
 /** Our own clipboard format: the drawing as CDXML text. */
 export const OWN_FORMAT = 'Chem Illustrator CDXML';
@@ -258,7 +259,7 @@ function ownObjects(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>
   const pasted = new Set<number>(), here = new Set<number>();
   for (const [list, news] of lists) for (const x of list.values()) if (x.ole) (news.has(x.id) ? pasted : here).add(x.ole.id);
   // (past any number a file's objects get, so not another slide's object either)
-  let next = Math.max(1_000_000, ...here, ...pasted);
+  let next = Math.max(1_000_000, maxOf(here), maxOf(pasted));
   for (const id of pasted) if (here.has(id) && bareOf(doc, id) !== bareOf(src, id)) out.set(id, ++next);
   if (!out.size) return out;
   const mark = <T extends { ole?: OleMark }>(x: T | undefined): { ole: OleMark } | null => (x?.ole && out.has(x.ole.id) ? { ole: { ...x.ole, id: out.get(x.ole.id)! } } : null);
