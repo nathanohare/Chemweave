@@ -75,6 +75,9 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     forced.set(a, b);
   }
 
+  // (a structure beside a redrawn one, A + B = B′, is in both groups: each of its atoms is itself)
+  if (equiv) for (const k of A.nodes.keys()) if (B.nodes.has(k) && !forced.has(k) && !claimed.has(k)) { claimed.set(k, k); forced.set(k, k); }
+
   let nmap: NodeMap;
   if (cfg.exact && cfg.pairs) nmap = forced;
   else if (equiv) {

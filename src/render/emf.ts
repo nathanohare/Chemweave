@@ -18,7 +18,7 @@ const DEVICE_PX = DEVICE_MM * 10;
 const EMR = {
   HEADER: 1, POLYBEZIERTO: 5, SETWINDOWEXTEX: 9, SETWINDOWORGEX: 10, SETVIEWPORTEXTEX: 11, SETVIEWPORTORGEX: 12,
   EOF: 14, SETMAPMODE: 17, SETBKMODE: 18, SETPOLYFILLMODE: 19, SETTEXTALIGN: 22, SETTEXTCOLOR: 24, MOVETOEX: 27,
-  SELECTOBJECT: 37, CREATEBRUSHINDIRECT: 39, DELETEOBJECT: 40, LINETO: 54, BEGINPATH: 59, ENDPATH: 60,
+  SELECTOBJECT: 37, CREATEBRUSHINDIRECT: 39, DELETEOBJECT: 40, LINETO: 54, BEGINPATH: 59, ENDPATH: 60, SETMITERLIMIT: 58,
   CLOSEFIGURE: 61, FILLPATH: 62, STROKEPATH: 64, EXTCREATEFONTINDIRECTW: 82, EXTTEXTOUTW: 84, EXTCREATEPEN: 95,
   INTERSECTCLIPRECT: 30, EXTSELECTCLIPRGN: 75, ALPHABLEND: 114,
 } as const;
@@ -74,7 +74,13 @@ class Bytes {
 export interface EmfBox { x1: number; y1: number; x2: number; y2: number }
 
 /** A picture's pixels: red, green, blue and alpha (not premultiplied), top row first. */
-export interface EmfPixels { w: number; h: number; rgba: Uint8Array | Uint8ClampedArray }
+export interface EmfPixels { w: number; h: number; rgba: Uint8Array | Uint8ClampedArray; /** Made smaller than the picture's own pixels (imagePixels). */ reduced?: boolean; /** Only the part of the picture asked for, not all of it (ReadPixels). */ part?: boolean }
+
+/**
+ * Reads a picture's pixels (imagePixels in the app), or, asked with a crop, those of the part the crop
+ * leaves (`part` in what comes back; a reader that can't read a part gives the whole picture again).
+ */
+export type ReadPixels = (src: string, part?: { l: number; t: number; r: number; b: number }) => Promise<EmfPixels | null>;
 
 /**
  * Turn recorded drawing items into an EMF file. `box` is the picture area in points. Pictures
@@ -244,7 +250,12 @@ export function itemsToEmf(items: Item[], box: EmfBox, pictures?: (it: ImageItem
         pen(c, w, cap, join);
         stock('brush', NULL_BRUSH);
         path(it.segs);
+        // (an unsigned integer in the record, [MS-EMF] 2.3.11.21. Its note says GDI takes a FLOAT: a reader that takes these bits as
+        // one gets a number below 1, no limit at all, and keeps GDI's own, 10; a FLOAT's bits read as an integer would let any corner spike)
+        const own = it.stroke.join === 'miter' && it.stroke.miter;
+        if (own) rec(EMR.SETMITERLIMIT, Math.max(1, Math.round(own)));
         begin(EMR.STROKEPATH); bounds(); end();
+        if (own) rec(EMR.SETMITERLIMIT, 10);
       }
     } else {
       const c = colorRef(it.color);
@@ -339,17 +350,41 @@ export interface PlacedPicture { pixels: EmfPixels; x: number; y: number; w: num
  * with a ChemDraw object): each picture's pixels read, then made no sharper than PICTURE_DPI where
  * it is drawn before the next is read, so a big photo doesn't stay in memory at its own size.
  */
-export async function itemsToEmfWithPictures(items: Item[], box: EmfBox, pixels: (src: string) => Promise<EmfPixels | null>): Promise<Uint8Array> {
-  const got = new Map<ImageItem, PlacedPicture | null>();
+export async function itemsToEmfWithPictures(items: Item[], box: EmfBox, pixels: ReadPixels): Promise<Uint8Array> {
+  const got = new Map<ImageItem, PlacedPicture | null>(), part = keepLastPart(pixels);
   // (the last picture's pixels kept for the next item, the same picture again; no others)
   let lastSrc = '', lastPx: EmfPixels | null = null;
   for (const it of items) {
     if (it.kind !== 'image') continue;
     if (!lastSrc || lastSrc !== it.src) { lastSrc = it.src; lastPx = null; lastPx = await pixels(it.src).catch(() => null); }
-    got.set(it, lastPx ? placed(it, lastPx) : null);
+    const own = lastPx && await ownPixels(it, lastPx, part);
+    got.set(it, own ? placed(own.it, own.px) : null);
   }
   lastPx = null;
   return itemsToEmf(items, box, (it) => got.get(it));
+}
+
+/**
+ * A cropped picture and its pixels, to draw it from: a photo too large to read whole at its own size
+ * has the part shown read again on its own (by `pixels`, as the whole was), so a small crop of it keeps
+ * the photo's resolution.
+ */
+export async function ownPixels(it: ImageItem, px: EmfPixels, pixels: ReadPixels): Promise<{ it: ImageItem; px: EmfPixels }> {
+  const c = it.crop;
+  if (!px.reduced || !c || !(c.l >= 0 && c.t >= 0 && c.r >= 0 && c.b >= 0)) return { it, px };
+  const part = await pixels(it.src, c).catch(() => null);
+  return part?.part ? { it: { ...it, crop: undefined }, px: part } : { it, px };
+}
+
+/** `pixels` with the last part read kept, so a photo cropped alike in many places has that part read once. */
+export function keepLastPart(pixels: ReadPixels): ReadPixels {
+  let last: { key: string; got: Promise<EmfPixels | null> } | null = null;
+  return (src, part) => {
+    if (!part) return pixels(src);
+    const key = `${part.l},${part.t},${part.r},${part.b}|${src}`;
+    if (last?.key !== key) last = { key, got: pixels(src, part) };
+    return last.got;
+  };
 }
 
 /** Pictures in an EMF are made no sharper than this where they are drawn (print quality). */

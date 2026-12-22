@@ -25,6 +25,7 @@ import { splitSlide } from './split-slide';
 import { plainText } from '../richtext';
 import { SAME_VIEW, viewBetween } from './turn3d';
 import { minOf, pushAll } from '../io/min-max';
+import { xmlChars } from '../io/xml';
 
 // ---------------------------------------------------------------- transitions
 
@@ -922,7 +923,7 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
     const d = Math.max(1, ms(a.dur));
     switch (a.effect) {
       case 'pulse': return `<p:animScale><p:cBhvr><p:cTn id="${id++}" dur="${Math.max(1, Math.round(d / 2))}" autoRev="1" fill="hold"/>${target(spid, para)}</p:cBhvr><p:by x="110000" y="110000"/></p:animScale>`;
-      case 'path': return `<p:animMotion origin="layout" path="${(a.path ?? 'M 0 0 E').replace(/"/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}" pathEditMode="relative" ptsTypes="">` +
+      case 'path': return `<p:animMotion origin="layout" path="${xmlChars(a.path ?? 'M 0 0 E').replace(/"/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}" pathEditMode="relative" ptsTypes="">` +
         `<p:cBhvr><p:cTn id="${id++}" dur="${d}" fill="hold"/>${target(spid, para)}<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion>`;
       case 'grow': {
         const k = Math.round((a.scale ?? EMPH_DEFAULTS.scale) * 100000);
