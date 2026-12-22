@@ -23,6 +23,10 @@ import { copiedDrawing, extractDrawing } from '../src/io/extract-drawing';
 import { readCml, writeCml } from '../src/io/cml';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { hybridsOnPage } from '../src/chem/hybrid';
+
+// (hybrids on the page are not offered yet: chem/hybrid.ts; what they do there is tested all the same)
+hybridsOnPage.allowed = true;
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 let RDKit: any;

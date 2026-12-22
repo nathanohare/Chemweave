@@ -5,13 +5,14 @@
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing } from '../model';
 import type { Rect, Vec } from '../geom';
+import { repeatGroups } from './polymer';
 import { angleOf, DEG, fromAngle, normAngle, passParam, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { boxOf as boxOfPoints, bracketsAround, padRect, unionRect, headBend } from '../objects';
 import { chargesByAtoms } from './charge-signs';
 import { chainSide } from './double-bond-side';
 import { implicitHydrogens } from './elements';
-import { asDrawn } from './hybrid';
+import { asDrawn, hybridsOnPage } from './hybrid';
 import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
@@ -248,10 +249,14 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
     // (an atom with bonds all round has the least choice of where: once the others have theirs)
     odds.sort((p, q) => +(d.neighbors(p).length > 2) - +(d.neighbors(q).length > 2));
     for (const id of odds) deltaBy(d, measure(d), id, '•');
+    // (a charge in a numbered repeat is there that many times; one repeated n times has no number to write, and is written inside its brackets)
+    const groups = repeatGroups(d).map((g) => ({ count: g.count, inner: new Set(g.inner) }));
+    const times = (id: number): number => groups.reduce((t, g) => (g.inner.has(id) ? t * (g.count ?? NaN) : t), 1);
+    const total = (sys: ReadonlySet<number>, each: (id: number) => number) => [...sys].reduce((t, i) => { const q = chargeOf(f, f.drawn, i); return q ? t + q * each(f.sites[i].id) : t; }, 0);
     // (round the whole ion, or round each part where others have charges of their own)
-    const net = moving.map((sys) => [...sys].reduce((t, i) => t + chargeOf(f, f.drawn, i), 0));
-    const alone = net.filter(Boolean).length < 2 && ![...d.atoms.values()].some((a) => a.charge && !a.hybrid);
-    moving.forEach((sys, k) => { if (net[k]) ionBrackets(d, measure, net[k], alone ? null : new Set([...sys].map((i) => f.sites[i].id))); });
+    const net = moving.map((sys) => total(sys, () => 1)), all = moving.map((sys) => total(sys, times));
+    const alone = net.filter(Boolean).length < 2 && !all.some(Number.isNaN) && ![...d.atoms.values()].some((a) => a.charge && !a.hybrid);
+    moving.forEach((sys, k) => { if (net[k]) ionBrackets(d, measure, alone ? all[k] : net[k], alone ? null : new Set([...sys].map((i) => f.sites[i].id))); });
   });
   return d;
 }
@@ -371,7 +376,7 @@ export function layOutResonance(r: Resonance, picks: readonly Contributor[], o: 
     const round = padRect(box, 0.5 * L);
     for (const b of bracketsAround(round, 'square')) out.addShape(b);
     box = padRect(box, 0.7 * L);
-    if (o.hybrid) {
+    if (o.hybrid && hybridsOnPage.allowed) {
       const d = hybridDrawing(r, picks, measure), b = extent(d, measure(d));
       const dx = box.x2 + 1.2 * L - b.x1, dy = (box.y1 + box.y2) / 2 - (b.y1 + b.y2) / 2;
       d.bulk(() => shiftAll(d, dx, dy));

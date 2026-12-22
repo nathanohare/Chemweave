@@ -9,6 +9,7 @@ import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { SYMBOLS } from './chem/elements';
+import { hybridsOnPage, hybridsPlain } from './chem/hybrid';
 import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -3337,6 +3338,7 @@ export class Doc {
       for (const x of c.captions) this.rawSet('c', x.id, clone(x));
       for (const x of c.arrows) this.rawSet('r', x.id, arcInBounds(clone(x)));
       for (const x of c.shapes) this.rawSet('s', x.id, clone(x));
+      if (!hybridsOnPage.allowed) hybridsPlain(this);
     });
     this.allDirty = true;
   }

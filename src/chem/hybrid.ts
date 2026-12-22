@@ -6,6 +6,12 @@
 
 import type { Atom, Bond, Doc } from '../model';
 
+/**
+ * Can a hybrid be put on the page? Not yet: the card shows it as a picture only, Draw leaves it out, and files
+ * and the clipboard are read without its look. (The tests of hybrids on the page turn it on.)
+ */
+export const hybridsOnPage = { allowed: false };
+
 /** A bond as its lines are drawn: a hybrid's with the order it is drawn with (1.5 a dashed second line, 3 a dashed third line; a double bond that may be cis or trans is not crossed), any other as it is. */
 export function asDrawn(b: Bond): Bond {
   return b.hybrid ? { ...b, order: b.hybrid, hybrid: undefined, circle: undefined, plain: undefined, line2: b.hybrid === 3 ? 'dash' : undefined, ...(b.display === 'wavy' ? { display: 'solid' } : {}) } : b;

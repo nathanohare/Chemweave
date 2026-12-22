@@ -46,6 +46,10 @@ import * as rt from '../src/richtext';
 import { chordLocal, ellipseArcPoints } from '../src/objects';
 import { Workbook, type Cell } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { hybridsOnPage } from '../src/chem/hybrid';
+
+// (hybrids on the page are not offered yet: chem/hybrid.ts; what they do there is tested all the same)
+hybridsOnPage.allowed = true;
 
 // ---------------------------------------------------------------------------------------------
 // The fields, read from the model's own source

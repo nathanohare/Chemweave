@@ -7,6 +7,7 @@
 import type { Doc } from '../model';
 import type { Rect } from '../geom';
 import type { Measure } from '../editor/arrange';
+import { hybridsOnPage } from '../chem/hybrid';
 import { unionRect } from '../objects';
 import { arrowsBetween, type Contributor, type Flow, type Resonance } from '../chem/resonance';
 import { checkAttempt, checkRedrawn, hintFor, matchAtoms, type AtomMap, type Verdict } from '../chem/resonance-check';
@@ -100,7 +101,7 @@ export function showResonanceCard(r: Resonance, host: CardHost, act: PreviewActi
   void info;
   const n = r.list.length;
   const off = new Set<number>();
-  // the hybrid is one more tile at the end, not drawn unless it is ticked
+  // the hybrid is one more tile at the end, a picture only for now (chem/hybrid.ts, hybridsOnPage)
   let withHybrid = false, at = 0;
   const pics = r.list.map((c, k) => contributorDrawing(r, c, r.list[k + 1] ?? null, host.measure));
   const plain = r.list.map((c) => contributorDrawing(r, c, null, host.measure));
@@ -120,22 +121,24 @@ export function showResonanceCard(r: Resonance, host: CardHost, act: PreviewActi
   const strip = el('div', 'reso-strip');
 
   const tiles: HTMLElement[] = [];
-  const tile = (k: number, name: string, d: Doc, on: boolean, fixed: boolean, tick: (on: boolean) => void): void => {
+  const tile = (k: number, name: string, d: Doc, on: boolean, fixed: boolean, tick: ((on: boolean) => void) | null): void => {
     const t = el('div', 'reso-tile'), pic = el('canvas'), box = el('input');
     paintIn(pic, 58, 42, frame, d, host);
     const b = button('', name, () => go(k), 'reso-pic');
     b.setAttribute('aria-label', name);
     b.append(pic);
+    strip.append(t);
+    tiles.push(t);
+    t.append(b);
+    if (!tick) return; // (a picture only)
     box.type = 'checkbox'; box.checked = on; box.disabled = fixed;
     box.title = fixed ? 'The structure as drawn' : `Include ${name === 'Hybrid' ? 'the hybrid' : 'this structure'} in Draw`;
     box.setAttribute('aria-label', box.title);
     box.addEventListener('change', () => { tick(box.checked); refresh(); });
-    t.append(b, box);
-    strip.append(t);
-    tiles.push(t);
+    t.append(box);
   };
   r.list.forEach((c, k) => tile(k, `${k + 1}: ${GRADE_WORD[c.grade]}${c.drawn ? ' (as drawn)' : ''}`, plain[k], true, !!c.drawn, (on) => { if (on) off.delete(k); else off.add(k); }));
-  tile(n, 'Hybrid', hybrid(), false, false, (on) => { withHybrid = on; });
+  tile(n, 'Hybrid', hybrid(), false, false, hybridsOnPage.allowed ? (on) => { withHybrid = on; } : null);
 
   const labels = el('input');
   labels.type = 'checkbox';
