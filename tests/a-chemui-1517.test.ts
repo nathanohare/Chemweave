@@ -89,6 +89,10 @@ describe('the Ligand Library search', () => {
     // (All ligands, clicked again)
     l.d.querySelector<HTMLElement>('.kb-tab')!.click();
     expect(l.picked()).toBe(id);
+    // (opened again while it is open)
+    l.w.open();
+    l.d.querySelector<HTMLElement>('.kb-tab')!.click();
+    expect(l.picked()).toBe(id);
     l.set('');
     expect(l.picked()).toBe(id);
     l.w.close();
@@ -130,8 +134,13 @@ describe('the Compound Library', () => {
     const line = document.querySelector('dialog.compound-edit p.muted')!;
     expect(line.innerHTML).toContain('C<sub>8</sub>H<sub>10</sub>N<sub>4</sub>O<sub>2</sub>');
     expect(line.textContent).toBe('C8H10N4O2, 194.19 g/mol · CN1C=NC2=C1C(=O)N(C)C(=O)N2C');
-    // (the search box still finds it as typed)
+    // (the search box still finds it as typed, and as the table shows it)
     expect(w.data().compounds[0].formula).toBe('C8H10N4O2');
+    const search = w.d.querySelector<HTMLInputElement>('input[type=search]')!;
+    for (const [text, n] of [['C8H10N4O2', 1], ['C₈H₁₀N₄O₂', 1], ['C9H10', 0]] as const) {
+      search.value = text; search.dispatchEvent(new Event('input'));
+      expect(w.d.querySelectorAll('tbody tr[data-id]').length, text).toBe(n);
+    }
   });
   it('and in the plain text of a compound with no name: its tip and messages', async () => {
     const w = await library([caffeine]);
@@ -247,6 +256,25 @@ describe('Find Structure in Files', () => {
     // one the engine read and refused is remembered as that, and the file is not read a third time
     expect(kept.files['/f/a.cdxml'].structures.map((s) => s.smiles)).toEqual(['CCO', 'breaks', null]);
     expect((await fileIndex.searchFiles(files, 'breaks', 'exact', kept, deps(async () => { throw new Error('not asked'); }, []))).read).toBe(0);
+  });
+
+  it('remembers a structure the engine stops on twice, and goes on saying so', async () => {
+    const ix = fileIndex.emptyIndex(), read: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const e = engine();
+      const r = await fileIndex.searchFiles(files, 'CC', 'contains', ix, deps((mbs) => fileIndex.engineSmiles(mbs, (m) => e.chem.analyze(m)), ['CCO', 'breaks']));
+      expect(r.failed.map((f) => f.path)).toEqual(['/f/a.cdxml']);
+      expect(r.hits).toHaveLength(1);
+      read.push(r.read);
+    }
+    expect(read).toEqual([1, 1, 0]);
+  });
+
+  it('a structure the engine gave no answer for in a substructure search is said, not passed over', async () => {
+    const d = { ...deps(async (m) => m, ['CCO', 'CCN']), contains: async (_q: string, list: string[]) => list.map((s) => (s === 'CCN' ? null : true)) };
+    const r = await fileIndex.searchFiles(files, 'CC', 'contains', fileIndex.emptyIndex(), d);
+    expect(r.hits.map((h) => h.structure.smiles)).toEqual(['CCO']);
+    expect(r.failed.map((f) => f.path)).toEqual(['/f/a.cdxml']);
   });
 
   it('an engine that answers nothing leaves the file unread, with why', async () => {

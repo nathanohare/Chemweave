@@ -277,7 +277,7 @@ import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
-import { hasWildcard, withoutCharge } from './chem/formula';
+import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -9219,7 +9219,7 @@ async function addToCompoundLibrary(): Promise<void> {
   lib.change((l) => (res = addStructures(l, got, from)).lib);
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
-  const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
+  const names = [...r.added, ...r.known].map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean).slice(0, 4).join(', ');
   const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
   const extra = molNotes.length ? ` ${molNotes.join(' ')}` : '';
   flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length ? 9000 : 5000,

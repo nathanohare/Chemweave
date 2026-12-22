@@ -318,9 +318,11 @@ export class CompoundLibraryWindow {
 
   /** The compounds the list shows, in its order. */
   private shown(): LibCompound[] {
-    const q = this.search.value.trim().toLowerCase();
+    // (compatibility form: a formula copied from the table, C₈H₁₀N₄O₂, finds C8H10N4O2)
+    const find = (t: string) => t.normalize('NFKC').toLowerCase();
+    const q = find(this.search.value.trim());
     return this.lib.now.compounds
-      .filter((c) => (!q || compoundText(c).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
+      .filter((c) => (!q || find(compoundText(c)).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
       .sort((a, b) => compareLabels(a.label, b.label) || a.name.localeCompare(b.name));
   }
 

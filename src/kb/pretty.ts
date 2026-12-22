@@ -66,8 +66,8 @@ export function prettyChem(text: string, nuclei = false): string {
     // formulas: a word of symbols and counts, standing alone, with a charge after it raised (NH₃⁺, Na⁺)
     .replace(/(^|[^A-Za-z0-9])([A-Z(\[](?:[A-Za-z0-9()[\]]*[A-Za-z0-9)\]])?)(?![A-Za-z0-9])(?:([+-])(?=$|[\s,.;:)\]–/]))?/g, (all, pre: string, w: string, c?: string, at?: number, whole?: string) => {
       const charge = c ? (c === '+' ? '⁺' : '⁻') : '';
-      // a locant in a name, not ozone or nitrogen: O3-(2-methylpropyl), N2-acetyl, N2,N2-dimethyl
-      const locant = LONE.has(w) && !c && (whole![at! + all.length] === '-' || (/^[NO]/.test(w) && /^(?:,(?:[NOSPC]?\d{1,2})'?){1,8}-/.test(whole!.slice(at! + all.length, at! + all.length + 60))));
+      // a locant in a name, not ozone or nitrogen: O3-(2-methylpropyl), N2-acetyl, N2,N2-dimethyl, N2',N2'-dimethyl
+      const locant = LONE.has(w) && !c && (whole![at! + all.length] === '-' || (/^[NO]/.test(w) && /^'?(?:,(?:[NOSPC]?\d{1,2})'?){0,8}-/.test(whole!.slice(at! + all.length, at! + all.length + 60))));
       if (isFormula(w) && !locant) return pre + subscripted(w) + charge;
       return c && IONS.has(w + c) ? pre + w + charge : all;
     });

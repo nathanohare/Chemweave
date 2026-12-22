@@ -160,8 +160,9 @@ function termAt(text: string, at: number): string | null {
   if (!terms || (at > 0 && WORD_CHAR.test(text[at - 1]))) return null;
   // (after a hyphen, only behind a locant: the THF of "2-THF", not the DMF of "N-DMF")
   if (at > 1 && text[at - 1] === '-' && /\p{L}[A-Za-z0-9]{0,20}$/u.test(text.slice(Math.max(0, at - 22), at - 1))) return null;
-  // (σp⁺ is another constant than σp)
-  return terms.find((t) => text.slice(at, at + t.length).toLowerCase() === t && !/[\p{L}\p{N}⁺⁻]/u.test(text[at + t.length] ?? '')) ?? null;
+  // (σp⁺ is another constant than σp, typed "σp+" or "sigma p-" as well)
+  return terms.find((t) => text.slice(at, at + t.length).toLowerCase() === t && !/[\p{L}\p{N}⁺⁻]/u.test(text[at + t.length] ?? '')
+    && !(/^(?:σ|sigma)/.test(t) && /^[+−-](?![\p{L}\p{N}])/u.test(text.slice(at + t.length, at + t.length + 2)))) ?? null;
 }
 
 /**

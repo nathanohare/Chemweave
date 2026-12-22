@@ -10,7 +10,7 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readFlashPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -294,8 +294,8 @@ export function nameHtml(state: NameState): string {
 }
 
 
-/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say). */
-export interface BenchValue { v: number; measured: boolean; at?: number | null }
+/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `q`, the < > ~ its source writes before it. */
+export interface BenchValue { v: number; measured: boolean; at?: number | null; q?: string }
 /** The bench values of a structure, as far as they are known: °C, g/mL, kPa and n. */
 export type Bench = Partial<Record<'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri', BenchValue>>;
 
@@ -307,12 +307,14 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   const out: Bench = {};
   const m = (k: keyof Bench, v: number | null) => { if (v !== null && isFinite(v)) out[k] = { v, measured: true }; };
   if (c) {
-    m('density', readDensity(c.density));
+    m('density', readDensity(c.density, c.title));
     m('bp', readTemperature(c.boilingPoint));
     m('mp', readTemperature(c.meltingPoint));
     const vp = readPressureAt(c.vaporPressure ?? []);
-    if (vp && isFinite(vp.kPa)) out.vp = { v: vp.kPa, measured: true, at: vp.at };
-    m('flash', readTemperature(c.flashPoint ?? []));
+    // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
+    const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20;
+    if (vp && isFinite(vp.kPa) && !gas) out.vp = { v: vp.kPa, measured: true, at: vp.at, ...(vp.q ? { q: vp.q } : {}) };
+    m('flash', readFlashPoint(c.flashPoint ?? []));
     m('ri', readRefractiveIndex(c.refractiveIndex ?? []));
   }
   const p = r.props;
@@ -354,7 +356,7 @@ const BENCH_TIPS: Record<string, string> = {
 function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   if (k === 'density') return `${x.v.toFixed(x.measured ? 3 : 2)} g/mL`;
   if (k === 'ri') return x.v.toFixed(4);
-  if (k === 'vp') return esc(pressureText(x.v, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
+  if (k === 'vp') return esc((x.q ?? '') + pressureText(x.v, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
   return tempText(x.v, prefs.units.temp);
 }
 
@@ -411,7 +413,7 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
       const x = bench[key];
       if (!x) return null;
       // plain text (the box writes values as text): raised exponents as superscript digits
-      const v = key === 'vp' ? pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
+      const v = key === 'vp' ? (x.q ?? '') + pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
       // (a vapor pressure with the temperature it is for, as in the panel: 25 °C for an estimate)
       const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
       return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: at !== null ? `${v} (${tempText(at, prefs.units.temp)})` : v };

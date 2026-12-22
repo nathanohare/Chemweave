@@ -6,3 +6,4 @@ Fixed: Find Structure in Files searches Excel templates (.xltx and .xltm) too.
 Fixed: Compound Library: Import SD File reads a name, number or CAS number from the first field that has one. A blank Name field before a filled IUPAC Name field left the compound without a name.
 Fixed: Compound Library: formulas have subscripts in the table, in Edit Compound, in tips and messages, and in SI Project's From Compound Library list.
 Fixed: Crystal Structure: the formulas in the list of molecules shown have subscripts.
+Fixed: Find Structure in Files: a search for structures that contain the drawn one lists a file as not read in full when the chemistry engine gave no answer for a structure in it. It was passed over without a word.

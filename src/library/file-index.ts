@@ -6,6 +6,7 @@
 
 import { PASSWORD_NOTE } from '../io/ooxml';
 import type { Found, Spot } from './structures';
+import { ENGINE_BROKE, ENGINE_SKIPPED } from '../chem/client';
 import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
 
 export interface IndexedStructure {
@@ -25,6 +26,8 @@ export interface IndexedFile {
   read: number;
   /** Why it couldn't be read. */
   error?: string;
+  /** How many of its structures the chemistry engine stops on, and at how many readings in a row it did. */
+  broke?: { structures: number; times: number };
   /** Atom lists, query atoms and query bonds narrowed while reading this file. */
   query?: QueryCounts;
 }
@@ -94,23 +97,26 @@ export function freshEntry(ix: FileIndex, f: { path: string; size: number; modif
 }
 
 /** What the index keeps for the structures found in a file, given their SMILES. */
-export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: (string | null | undefined)[], now = Date.now()): IndexedFile {
+export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now()): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
-    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), smiles: smiles[i] ?? null })),
+    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), smiles: smiles[i] || null })),
   };
 }
 
+/** The engine's SMILES for a structure: null for one it read and refused, undefined for one it gave no answer for (worth asking again), false for one it stopped on. */
+export type EngineSmiles = string | null | undefined | false;
+
 /**
- * The chemistry engine's SMILES for molfiles: null for a structure it read and refused, undefined for
- * one it gave no answer for (it stopped, or took too long). Rejects when it answered none of them.
+ * The chemistry engine's SMILES for molfiles (EngineSmiles). Rejects when it answered none of them.
  * `analyze`: ChemClient's.
  */
-export async function engineSmiles(molblocks: string[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles: string; error?: string; engineFailed?: true }[] }>): Promise<(string | null | undefined)[]> {
+export async function engineSmiles(molblocks: string[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles: string; error?: string; engineFailed?: true }[] }>): Promise<EngineSmiles[]> {
   if (!molblocks.length) return [];
   const { results } = await analyze(molblocks.map((molblock) => ({ molblock, map: [] })));
   return molblocks.map((_, i) => {
     const r = results[i];
+    if (r?.engineFailed && (r.error === ENGINE_BROKE || r.error === ENGINE_SKIPPED)) return false;
     return !r || r.engineFailed ? undefined : r.error ? null : r.smiles || null;
   });
 }
@@ -130,8 +136,8 @@ export interface SearchDeps {
   read(path: string): Promise<Uint8Array>;
   /** The structures in a file (see foundInFile). */
   found(bytes: Uint8Array, path: string, query?: QueryCounts): Promise<Found[]>;
-  /** RDKit's SMILES for each molfile (engineSmiles): null where it can't be read, undefined where the engine gave no answer. */
-  smiles(molblocks: string[]): Promise<(string | null | undefined)[]>;
+  /** RDKit's SMILES for each molfile (engineSmiles). */
+  smiles(molblocks: string[]): Promise<EngineSmiles[]>;
   /** Which of these SMILES contain the query (see substructureMatches). */
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** After each file: how many done, of how many, and the file. */
@@ -170,6 +176,8 @@ export async function searchFiles(files: { path: string; size: number; modified:
     const inside = await deps.contains(query, list.map((w) => w.s.smiles!));
     list.forEach((w, i) => {
       const exact = w.s.smiles === query;
+      // (null: the engine gave no answer for it, so it may hold the query: the file is listed as not searched in full)
+      if (!exact && inside[i] == null && !out.failed.some((x) => x.path === w.path)) out.failed.push({ path: w.path, why: 'The chemistry engine gave no answer for one or more of its structures.' });
       if (!(exact || inside[i])) return;
       const h: Hit = { path: w.path, structure: w.s, exact };
       out.hits.push(h);
@@ -193,7 +201,11 @@ export async function searchFiles(files: { path: string; size: number; modified:
         // (the engine stopped on some of them: the others are searched, and the file is listed as not
         // read in full and read again next time)
         const missed = found.filter((_, i) => smiles[i] === undefined).length;
-        if (missed) entry.error = `The chemistry engine gave no answer for ${missed} of its ${found.length} structures.`;
+        // (one it stopped on may be read another time, but one it stops on twice in a row does so each
+        // time: asked at every search, it would restart the engine at every search)
+        const structures = smiles.filter((s) => s === false).length, was = ix.files[f.path];
+        if (structures) entry.broke = { structures, times: was && was.size === f.size && was.modified === f.modified ? (was.broke?.times ?? 0) + 1 : 1 };
+        if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${missed + structures} of its ${found.length} structures.`;
       } catch (e) {
         entry = { size: f.size, modified: f.modified, read: Date.now(), structures: [], error: e instanceof Error ? e.message : String(e) };
       }
@@ -201,6 +213,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
       out.read++;
     }
     if (entry.error) out.failed.push({ path: f.path, why: entry.error });
+    else if (entry.broke) out.failed.push({ path: f.path, why: `The chemistry engine stops on ${entry.broke.structures} of its ${entry.structures.length} structures.` });
     if (entry.query) addQueryCounts(out.query ??= {}, entry.query);
     const withSmiles = entry.structures.filter((s) => s.smiles);
     if (mode === 'contains') {

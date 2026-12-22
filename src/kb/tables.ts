@@ -370,7 +370,7 @@ export function sortRows(rows: RowMatch[], col: KbColumn, down: boolean): RowMat
 export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColumn[], part?: string) => KbColumn[]): string {
   const clean = (v: Cell) => (v === null || v === undefined ? '' : String(v).replace(/[\t\n]+/g, ' '));
   // a number with a typographic minus pastes as text: in a numeric column it goes as a plain one
-  // and 9.8 × 10⁻¹¹ as 9.8E-11, which a sheet reads as a number
+  // and 9.8 × 10⁻¹¹ as 9.8E-11, which a sheet reads as a number (a limit's as <4E-8)
   // A number in brackets (a Hammett constant the paper marks as less certain) goes without them, since a
   // sheet reads (0.53) as −0.53; an Uncertain column at the end then names the columns it was in.
   const bracketed = (c: KbColumn, v: Cell) => (c.numeric && typeof v === 'string' ? /^\(([-−]?\d+(?:\.\d+)?)\)$/.exec(v.trim())?.[1] ?? null : null);
@@ -380,7 +380,7 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
     if (!c.numeric || typeof v !== 'string') return clean(v);
     const t = v.trim();
     if (/^−\d+(?:\.\d+)?$/.test(t)) return t.replace('−', '-');
-    const e = /^(−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
+    const e = /^([<>~]?−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
     return e ? `${e[1].replace('−', '-')}E${plainRaised(e[2])}` : clean(v);
   };
   // (`order`: the columns in the order the window shows them, by table part; a heading is cleaned
@@ -408,9 +408,10 @@ function headingShift(heading: string): '1H' | '13C' | null {
   const named = /shift|ppm|δ/i.test(h);
   const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?([ch])(?![a-z0-9])/i.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
   if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
-  if (named && /\bcarbon\b/i.test(h)) return '13C';
-  // (ppm beside a deuterated solvent's name, "CDCl3 (ppm)", heads a column of an impurity table)
-  return /shift|δ|^\(?ppm\)?$/i.test(h) || (named && /\bproton\b|\bNMR\b|\b(?:CDCl3|CD2Cl2|CD3OD|CD3CN|C6D6|D2O)\b|-d\d/i.test(h)) ? '1H' : null;
+  // (not carbon monoxide's ppm, a concentration)
+  if (named && /\bcarbon\b(?!\s+(?:mon|di|tetra|black))/i.test(h)) return '13C';
+  // (ppm beside a deuterated solvent's name, "CDCl3 (ppm)", "(CD3)2SO", "d6-DMSO", "TFA-d", or plain DMSO's, heads a column of an impurity table)
+  return /shift|δ|^\(?ppm\)?$/i.test(h) || (named && /\bproton\b|\bNMR\b|\b(?:CDCl3|CD2Cl2|C6D6|D2O|DMSO)\b|\bCD3|\bd\d{0,2}-|-d\d{0,2}\b/i.test(h)) ? '1H' : null;
 }
 
 /**

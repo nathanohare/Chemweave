@@ -14,6 +14,8 @@ import { findRows, parseUserTable, tableTsv, type Cell, type KbTable } from '../
 import { importedPeaks } from '../src/chem/nmr/known-peaks';
 import { defaultImpurityTable, impurityMatch } from '../src/si/nmr';
 import { explained } from '../src/ui/knowledge-base';
+import { readDensity, readFlashPoint, readPressureAt } from '../src/chem/bench';
+import { benchValues } from '../src/ui/analysis-panel';
 
 const blank: CompoundRecord = { name: 'x', cid: 0, formula: null, mw: null, smiles: null, vp: null, bp: null, mp: null, density: null, flash: null };
 const vp = (text: string) => { const r = constantsRow({ ...blank, vp: { text, source: 'HSDB' } }); return [r.vp, r.vpAt]; };
@@ -175,5 +177,79 @@ describe('issue 1515: names, abbreviations and the other tables', () => {
     expect(eta('Isobutanol')).toBeCloseTo(3.453, 2);
     expect(eta('1,2-Dimethoxyethane')).toBeCloseTo(0.414, 2);
     expect(eta('Diglyme')).toBeCloseTo(1.011, 1);
+  });
+});
+
+describe('review of the batch: one reading of a source for the Knowledge Base and the Analysis panel', () => {
+  // (1 mm Hg = 0.133322 kPa, NIST SP 811, appendix B.8; the texts are written as HSDB and NIOSH write theirs)
+  const kPa = (...t: string[]) => { const r = readPressureAt(t); return r && [Number((r.kPa / 0.133322).toPrecision(4)), r.q, r.at]; };
+  const row = (r: object) => constantsRow({ cid: 1, name: 'x', formula: null, mw: null, smiles: null, vp: null, bp: null, mp: null, density: null, flash: null, ...r } as never);
+  const said = (text: string) => ({ text, source: 'test' });
+  it('the panel reads a vapor pressure as Physical Constants does', () => {
+    expect(kPa('10-7 mm Hg @ 25 °C')).toEqual([1e-7, '', 25]);
+    expect(kPa('<0.01 mm Hg at 25 °C')).toEqual([0.01, '<', 25]);
+    expect(kPa('3.2 kPa (24 mm Hg) at 25 °C')).toEqual([24, '', 25]);
+    expect(kPa('118 [mm Hg] @20 °C')).toEqual([118, '', 20]);
+    expect(kPa('1 mg/L = 137.2 ppm at 25 °C 760 mm Hg. VP: less than 0.01 mm Hg at 25 °C')).toEqual([0.01, '<', 25]);
+    expect(kPa('0.71 - 0.85 mm Hg at 20 °C')).toEqual([0.71, '', 20]); // a range's first number, as for the panel's other values
+    expect(kPa('<1 mm Hg', '0.4 mm Hg at 20 °C')).toEqual([0.4, '', 20]); // a value before a limit
+  });
+  it('and shows its limit, but not 1 atm for a gas', () => {
+    const c = (o: object) => benchValues({} as never, { cid: 1, title: 'x', iupac: '', cas: [], hazards: {}, meltingPoint: [], boilingPoint: [], density: [], ...o } as never);
+    expect(c({ vaporPressure: ['<0.01 mm Hg at 25 °C'] }).vp).toMatchObject({ q: '<', at: 25 });
+    expect(c({ vaporPressure: ['760 [mm Hg]'], boilingPoint: ['-88.6 °C'] }).vp).toBeUndefined();
+    expect(c({ flashPoint: ['24.4 °C (Tag open cup), 17.8 °C (Tag closed cup)'] }).flash!.v).toBeCloseTo(17.8);
+  });
+  it('the panel reads the compound\'s own density', () => {
+    expect(readDensity(['Density: 0.7149 /1-Octene/; 0.7199 g/cu cm @ 20 °C /2-Octene (E)/'], '1-Octene')).toBe(0.7149);
+    expect(readDensity(['3.179 /Monohydrate/'])).toBe(3.179);
+    for (const t of ['Bulk density: 0.358 g/cu cm', '0.543 g/mL tapped bulk density', '0.43 (bulk at 20 °C)', '1.26 g/cu cm /Aqueous soln/', '1.1 at 20 °C /30% in water/', 'Density 1.2 /in water/']) expect(readDensity([t]), t).toBeNull();
+    expect(readDensity(['1.103 at 25 °C /Thiabendazole hypophosphite/'], 'Thiabendazole')).toBeNull();
+    expect(readDensity(['1.77 /Sodium hypophosphite monohydrate/'], 'Sodium hypophosphite')).toBe(1.77);
+  });
+  it('the panel takes the closed-cup flash point', () => {
+    expect(readFlashPoint(['24.4 °C (Tag open cup), 17.8 °C (Tag closed cup)'])).toBeCloseTo(17.8);
+    expect(readFlashPoint(['70 °F (21 °C) (OPEN CUP)', '10 °C (closed cup)'])).toBeCloseTo(10);
+    expect(readFlashPoint(['Open cup: 38 °C, closed cup: 28 °C'])).toBeCloseTo(28);
+    expect(readFlashPoint(['70 °F (21 °C) (OPEN CUP)'])).toBeCloseTo(21.1, 1);
+  });
+  it('another salt\'s value, a solution\'s and its water\'s are left out', () => {
+    expect(row({ name: 'Thiabendazole', density: said('Amber liquid; density: 1.103 at 25 °C /Thiabendazole hypophosphite/') }).density).toBeNull();
+    expect(row({ name: 'Titanium dioxide', density: said('4.17 g/cu cm /Titanium(IV)oxide (Brookite)/') }).density).toBe(4.17);
+    expect(row({ name: 'Emamectin', vp: said('3.8X10-8 mm Hg at 21 °C /Emamectin benzoate/') }).vp).toBeNull();
+    expect(row({ name: 'Sodium silicate', smiles: '[O-][Si](=O)[O-].[Na+].[Na+]', vp: said('18 [mm Hg]') }).vp).toBeNull();
+    expect(row({ name: 'Ethane', smiles: 'CC', bp: said('-88.6 °C'), vp: said('760 [mm Hg]') }).vp).toBe('gas');
+    // 1 hPa = 0.750062 mmHg
+    expect(row({ vp: said('4 hPa at 20 °C') })).toMatchObject({ vp: '3', vpAt: 20 });
+  });
+  it('"not more than" is a limit from above', () => {
+    expect(row({ vp: said('not more than 5 mm Hg at 20 °C') }).vp).toBe('<5');
+    expect(row({ vp: said('Not less than 5 mm Hg at 20 °C') }).vp).toBe('>5');
+    expect(row({ vp: said('silica 5 mm Hg at 20 °C') }).vp).toBe('5');
+  });
+  it('a label counts from where it is written, and does not beat a value that opens the text', () => {
+    expect(row({ vp: said('1 ppm = 4.1 mg/cu m, VP: 0.5 mm Hg at 25 °C') })).toMatchObject({ vp: '0.5', vpAt: 25 });
+    expect(row({ vp: said('1 mm Hg at 20 °C; vapor pressure, kPa: 5 kPa at 100 °C') })).toMatchObject({ vp: '1', vpAt: 20 });
+  });
+  it('a density with a packed one after it is still read', () => {
+    expect(row({ density: said('1.5 g/cu cm (loosely packed 0.8)') }).density).toBe(1.5);
+  });
+  it('headings of deuterated solvents are proton shifts, and carbon monoxide is none', () => {
+
+    for (const h of ['Chloroform-d (ppm)', '(CD3)2SO (ppm)', 'd6-DMSO (ppm)', 'DMSO (ppm)', 'CD3COCD3 (ppm)', 'TFA-d (ppm)']) expect(shiftOf(h), h).toBe('1H');
+    expect(shiftOf('Carbon monoxide (ppm)')).toBeNull();
+    expect(shiftOf('Carbon (ppm)')).toBe('13C');
+  });
+  it('σp⁺ typed with a plain + is not explained as σp', () => {
+    expect(explainPieces('σp+ values').some((p) => p.tip)).toBe(false);
+    expect(explainPieces('σp values').some((p) => p.tip)).toBe(true);
+  });
+  it('N2\',N2\'-dimethyl keeps both locants', () => {
+    expect(prettyChem("N1-benzyl-N2',N2'-dimethyl")).toBe("N1-benzyl-N2',N2'-dimethyl");
+  });
+  it('a small limit is copied as a number a sheet can read', () => {
+    const t = PHYSICAL_CONSTANTS, r = row({ vp: said('<4X10-8 mm Hg at 25 °C') });
+    expect(r.vp).toBe('<4 × 10⁻⁸');
+    expect(tableTsv(t, [{ row: r }] as never).split('\n')[1]).toContain('<4E-8');
   });
 });

@@ -58,12 +58,12 @@ export class LigandLibraryWindow {
   get isOpen(): boolean { return !!this.d; }
 
   open(query = ''): void {
-    this.searched = '';
     if (this.d) {
       if (query) { this.search.value = query; this.fill(); }
       this.search.focus();
       return;
     }
+    this.searched = '';
     const d = (this.d = el('dialog', { className: 'refs-dialog kb-window ligand-library' }));
     d.setAttribute('aria-label', 'Ligand Library');
     d.addEventListener('keydown', (e) => {
