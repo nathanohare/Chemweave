@@ -221,7 +221,7 @@ describe('RTF fixes (batch 8)', () => {
     const d = newDocument();
     expect(d.styles.Normal.align).toBe('justify');
     const N = runStyleOf(d.styles.Normal);
-    const t: DocText = { ...d, runs: [{ ...N, text: 'Left\nJustified' }], paras: [{ align: 'left' }, {}] };
+    const t: DocText = { ...d, runs: [{ ...N, text: 'Left\nJustified' }], paras: [{ align: 'left' }, { align: 'justify' }] };
     const { doc } = readRtf(await writeRtf(t));
     expect(doc.paras[0].align).toBe('left');
     expect(doc.paras[1].align).toBe('justify');

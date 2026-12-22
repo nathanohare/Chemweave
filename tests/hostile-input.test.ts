@@ -84,6 +84,8 @@ const mzmlOf = (n: number) => {
 
 interface Reader { entry: string; fn: string; sample: string; name?: string; nest?: (n: number) => string; depth?: number; grow?: (n: number) => string; growTo?: number; bigBytes?: number; args?: unknown[] }
 export const READERS: Reader[] = [
+  // (one value of a compound's record, from PubChem's sources)
+  { entry: 'src/chem/source-values.ts', fn: 'readVaporPressure', sample: 'Vapor pressure = 3.2 kPa (24 mm Hg) at 25 °C; 10-7 mm Hg @ 20 °C' },
   { entry: 'src/io/chem-formats.ts', fn: 'readMolfile', sample: MOL, grow: molOf, growTo: 999 },
   { entry: 'src/io/chem-formats.ts', fn: 'readSdfMols', sample: SDF },
   { entry: 'src/io/chem-formats.ts', fn: 'readRxnFile', sample: RXN },

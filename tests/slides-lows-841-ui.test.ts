@@ -407,6 +407,30 @@ describe('Slides ▸ Morph and radicals', () => {
     expect(f.texts.filter((t) => t.text === '•').length).toBe(1);
   }));
 
+  it('puts a radical-ion sign\'s dot after the head element, not on it, when an H is stacked above it (R2PH•+)', arial(() => {
+    // a dimethylphosphine radical cation, (CH3)2PH•+ (textbook radical-ion notation: Clayden, Greeves and Warren,
+    // Organic Chemistry, 2nd ed., chapter 37): two bonds below P put its H above it, wider in Arial than P
+    const doc = new Doc();
+    const ids = doc.edit('b', () => {
+      const p = doc.addAtom(100, 100, 15, { radical: 'doublet', charge: 1, hideCharge: true });
+      const out = [p.id];
+      for (const ang of [210, 330]) {
+        const c = doc.addAtom(100 + 14.4 * Math.cos((ang * Math.PI) / 180), 100 - 14.4 * Math.sin((ang * Math.PI) / 180), 6);
+        doc.addBond(p.id, c.id, 1);
+        out.push(c.id);
+      }
+      return out;
+    });
+    const sc = sceneOf(doc, ids, new Renderer(noCanvas, noCanvas));
+    const node = sc.nodes.get(String(ids[0]))!;
+    const P = node.label!.glyphs.find((g) => g.text === 'P')!, H = node.label!.glyphs.find((g) => g.text === 'H')!;
+    // (the H is on a line of its own, and ends past the P)
+    expect(H.dy).not.toBeCloseTo(P.dy, 1);
+    expect(H.dx + arialWidth('H', H.size)).toBeGreaterThan(P.dx + arialWidth('P', P.size));
+    expect(node.charge!.glyph.text).toBe('•+');
+    expect(node.charge!.glyph.dx).toBeGreaterThanOrEqual(P.dx + arialWidth('P', P.size) - 0.01);
+  }));
+
   it('draws a radical\'s dot as big as the still drawing\'s, and clear of a charge beside a bare carbon', arial(() => {
     const doc = new Doc();
     const ids = doc.edit('b', () => {

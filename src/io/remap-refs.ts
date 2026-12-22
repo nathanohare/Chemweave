@@ -1,7 +1,7 @@
 // Things copied into a drawing get new ids. What points at other things by id has to follow:
 // an arrow's chosen roles (reaction steps, a Smart Scheme's order) and a frame's members.
 
-import type { Attachment, Doc, Frame, Glue, MorphStep, Pin, StepRoles } from '../model';
+import { mapSpeciesAtoms, type Attachment, type Doc, type Frame, type Glue, type MorphStep, type Pin, type StepRoles } from '../model';
 import { structureKey } from '../design/newman';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 
@@ -32,7 +32,7 @@ export function remapFrames(doc: Doc, maps: IdMaps): void {
   for (const id of maps.shapes.values()) {
     const f = doc.shapes.get(id)?.frame;
     if (!f) continue;
-    doc.updateShape(id, { frame: { ...f, atoms: keep(f.atoms, maps.atoms), captions: keep(f.captions, maps.captions), arrows: keep(f.arrows, maps.arrows), shapes: keep(f.shapes, maps.shapes) } });
+    doc.updateShape(id, { frame: { ...f, atoms: keep(f.atoms, maps.atoms), ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (x) => maps.atoms.get(x)) } : {}), captions: keep(f.captions, maps.captions), arrows: keep(f.arrows, maps.arrows), shapes: keep(f.shapes, maps.shapes) } });
     // (a Smart Scheme's record of the "+" and "−" marks it put on its text boxes names the copies)
     const sm = doc.shapes.get(id)?.smart;
     if (sm?.marked) {
@@ -184,7 +184,12 @@ export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf,
       out = o;
       break;
     }
-    case 's.frame': { const f = v as Frame; out = { ...f, atoms: list('a', f.atoms), captions: list('c', f.captions), arrows: list('r', f.arrows), shapes: list('s', f.shapes) }; break; }
+    case 's.frame': {
+      const f = v as Frame, { speciesAtoms, ...rest } = f;
+      const species = Array.isArray(speciesAtoms) ? { speciesAtoms: mapSpeciesAtoms(speciesAtoms, (id) => idOf('a', id)) } : {};
+      out = { ...rest, atoms: list('a', f.atoms), ...species, captions: list('c', f.captions), arrows: list('r', f.arrows), shapes: list('s', f.shapes) };
+      break;
+    }
     default: return v;
   }
   return strict && lost ? undefined : out;

@@ -401,7 +401,7 @@ describe('imported tables that can\'t be read', () => {
   it('the note is among what Check Data found', async () => {
     const st = { text: '1H NMR (400 MHz, CDCl3) δ 5.55 (s, 1H).', results: new Map<string, { res: { findings: { text: string }[] } }>() };
     const self = {
-      checkState: () => st, shown: new Map([[0, { rows: [], molblock: '' }]]), host: { importedTables: async () => '[{' }, solvent: 'CDCl3', nuc: '1H', nucOf: () => '1H', render: () => {},
+      checkState: () => st, shown: new Map([[0, { rows: [], molblock: '', solvent: 'CDCl3' }]]), host: { importedTables: async () => '[{' }, solvent: 'CDCl3', nuc: '1H', nucOf: () => '1H', render: () => {},
     };
     await (NmrPanel.prototype as unknown as { runCheck(this: object, i: number, d: HTMLElement): Promise<void> }).runCheck.call(self, 0, document.body);
     expect(st.results.get('1H')!.res.findings.map((f) => f.text).join(' ')).toMatch(/tables you imported into the Knowledge Base could not be read/);
