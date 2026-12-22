@@ -8,7 +8,6 @@ Fixed: Canvas: an ID label dragged far from its structure stays linked to that s
 Fixed: Canvas: a linked label moved in ChemDraw now stays where it was put, instead of jumping back at the next change here.
 Fixed: Canvas: deleting an ID label now closes the gap it leaves above the formula and masses under it.
 Fixed: Canvas and Slides: opening the text of a shape, table cell or text box and closing it with nothing typed no longer adds an Undo step or marks the file as changed.
-Fixed: Canvas: clicking a crossed, dashed or bold double bond with the Double Bond tool now makes it a plain double bond.
 Fixed: Canvas and Slides: redoing Hide no longer leaves the hidden objects selected, so Delete can't remove something that isn't shown.
 Fixed: Canvas: right-clicking inside a ring no longer offers an orbital diagram's commands (Add Level, Edit Title).
 Fixed: Canvas and Slides: resizing a text box or cropping a picture no longer shows hints for Shift and Ctrl, which do nothing there.
