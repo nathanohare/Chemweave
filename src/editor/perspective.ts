@@ -246,8 +246,10 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   // (a small 3-D shape is hardly thicker than that: its centres' bonds don't lie in a plane)
   const flats = new Map<number, V3>();
   let shaped = false;
+  // (a wedge that shows a biaryl's axis is on a ring atom, flat whichever way it is turned: it is drawn by its depths)
+  const axial = sheet || !centres.size ? null : new Set(drawnAxes(doc, ids).flatMap((x) => x.shownBy.map((bid) => doc.bonds.get(bid)!.a1)));
   if (!sheet) for (const c of centres) {
-    if (doc.neighbors(c).length < 3 || doc.neighbors(c).some((a) => a.depth === undefined) || doc.atoms.get(c)!.depth === undefined) continue;
+    if (axial?.has(c) || doc.neighbors(c).length < 3 || doc.neighbors(c).some((a) => a.depth === undefined) || doc.atoms.get(c)!.depth === undefined) continue;
     const flat = flatCentre(doc, c);
     // (one whose depths say what its wedge does is drawn by them)
     const own = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b.a1 === c && isWedge(b.display));
