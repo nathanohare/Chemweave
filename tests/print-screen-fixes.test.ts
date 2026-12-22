@@ -152,6 +152,12 @@ describe('printed notes, handouts and outlines', () => {
     expect(Math.max(...lines.map((l) => wide(l.text.trimEnd(), 12)))).toBeLessThanOrEqual(200);
     expect(lines.map((l) => l.text).join('').replace(/ /g, '')).toBe(`See${smiles}here`);
   });
+  it('wraps a long author name in printed comments', () => {
+    const [svg] = notes.commentPagesSvg({ w: 300, h: 400 }, 1, [{ author: 'Researcher '.repeat(12).trim(), date: '', text: 'Note' }], wide);
+    const lines = [...svg.matchAll(/<text[^>]*>([^<]*)</g)].map((m) => m[1]).filter((t) => t.includes('Researcher'));
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join(' ').match(/Researcher/g)).toHaveLength(12);
+  });
   it('reads a damaged Handout Master as one there is a layout for', () => {
     for (const bad of [0, -1, 5, NaN, '3', undefined]) expect(notes.handoutSetup({ perPage: bad }).perPage).toBe(3);
     expect(notes.handoutSetup({ perPage: 6, landscape: true, frame: false })).toEqual({ perPage: 6, landscape: true, frame: false });
