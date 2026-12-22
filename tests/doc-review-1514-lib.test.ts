@@ -8,9 +8,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyRefList, emptyLibrary, mergeLibraries, toLibRef, type LibraryData } from '../src/library/library';
 import { applyZotero, fromPubmed, fromZotero, parsePmids, pubmedAuthor, type ZoteroLink } from '../src/library/online';
-import { blankRef, cleanRef, formatReference, parseRis, shortLabel, type Reference } from '../src/document/references';
-import { cslFromRef, refFromCsl } from '../src/document/live-cites';
+import { blankRef, cleanRef, formatReference, parseBibtex, parseRis, shortLabel, type Reference } from '../src/document/references';
+import { cslFromRef, endNoteRecord, fromEndNote, refFromCsl } from '../src/document/live-cites';
 import { paintRuns, runLook } from '../src/format-painter';
+import { clearFormatting } from '../src/richtext';
 import { typedLink, typedLinkLength } from '../src/links';
 import { emptyTable, mergeDown, mergeRight } from '../src/table';
 import { INSERT_MENU, type CommandDef } from '../src/commands/registry';
@@ -83,6 +84,11 @@ describe('ids of new library references', () => {
     const out = applyRefList(libraryOf(ref('r-1', 'One')), [ref('r-1', 'One'), ref('r-2', 'Two'), ref('r-2', 'Three')], 2000);
     expect(out.references.map((r) => r.title)).toEqual(['One', 'Two', 'Three']);
     expect(new Set(out.references.map((r) => r.id)).size).toBe(3);
+    // (also one with the id of a reference that is in the list before it)
+    const twice = applyRefList(libraryOf(ref('r-1', 'One')), [ref('r-1', 'One'), ref('r-1', 'Other')], 2000);
+    expect(twice.references.map((r) => r.title)).toEqual(['One', 'Other']);
+    expect(twice.references[0].id).toBe('r-1');
+    expect(twice.references[1].id).not.toBe('r-1');
   });
 });
 
@@ -95,6 +101,24 @@ describe('titles with tags', () => {
     const csl = { id: 'x', type: 'article-journal', title: '<span class="nocase">Ring</span> <sup>13</sup>C', 'container-title': 'J. <i>Test</i>' };
     expect(refFromCsl(csl)).toMatchObject({ title: 'Ring 13C', journal: 'J. Test' });
     expect(parseRis('TY  - JOUR\nTI  - CO<sub>2</sub>\nER  - ')[0].title).toBe('CO2');
+    expect(parseBibtex('@article{a, title = {CO<sub>2</sub> <i>in situ</i>}, journal = {J. <i>Test</i>}}')[0]).toMatchObject({ title: 'CO2 in situ', journal: 'J. Test' });
+  });
+  it('from an EndNote citation are plain text, and its record goes back as it was, also from a file that kept the tags', () => {
+    const record = '<record><rec-number>1</rec-number><ref-type name="Journal Article">17</ref-type><titles><title>CO&lt;sub&gt;2&lt;/sub&gt;</title><secondary-title>J. &lt;i&gt;Test&lt;/i&gt;</secondary-title></titles></record>';
+    const got = fromEndNote(`<EndNote><Cite><RecNum>1</RecNum>${record}</Cite></EndNote>`)!.items[0].ref;
+    expect(got).toMatchObject({ title: 'CO2', journal: 'J. Test' });
+    expect(endNoteRecord(got)).toBe(got.live!.record);
+    expect(endNoteRecord({ ...got, title: 'CO<sub>2</sub>', journal: 'J. <i>Test</i>' })).toBe(got.live!.record);
+    expect(endNoteRecord({ ...got, title: 'Changed' })).toContain('<title>Changed</title>');
+  });
+  it('with other tags and with characters HTML names are plain text too', () => {
+    const title = (t: string) => fromZotero(item('A', { title: t }), NONE).title;
+    expect(title('H<inf>2</inf>O by <a href="https://example.org/">Doe</a>')).toBe('H2O by Doe');
+    expect(title('<p>One</p><p>two <font color="red">red</font> <italic>it</italic></p>')).toBe('One two red it');
+    expect(title('<math><msub><mi>x</mi><mn>2</mn></msub></math> rays')).toBe('x2 rays');
+    expect(title('10&nbsp;&deg;C, 1&ndash;2&nbsp;&micro;m')).toBe('10 °C, 1–2 µm');
+    expect(title('&alpha;-, &Delta;- and &sigma;-bonds; caf&eacute;, Bostr&ouml;m, &Aring;')).toBe('α-, Δ- and σ-bonds; café, Boström, Å');
+    for (const t of ['a <a and b> c', 'the mean <a> of it', '&constructor; and &b;', 'R&D; more']) expect(title(t)).toBe(t);
   });
   it('keep signs that are not tags, and spaces', () => {
     const title = (t: string) => fromZotero(item('A', { title: t }), NONE).title;
@@ -119,6 +143,9 @@ describe('a Zotero item\'s creators', () => {
     expect(authors(['author', 'Doe'], ['editor', 'Roe'], ['editor', 'Poe'])).toEqual(['Doe, X.']);
     expect(authors(['editor', 'Roe'], ['inventor', 'Doe'], ['', 'Poe'])).toEqual(['Doe, X.', 'Poe, X.']);
   });
+  it('a program, talk or film is by who made it, not by its other contributors', () => {
+    for (const kind of ['programmer', 'presenter', 'director', 'artist', 'podcaster']) expect(authors(['contributor', 'Low'], [kind, 'Doe'])).toEqual(['Doe, X.']);
+  });
   it('with no author, by its editors', () => {
     expect(authors(['editor', 'Roe'], ['contributor', 'Low'], ['editor', 'Poe'])).toEqual(['Roe, X.', 'Poe, X.']);
     expect(authors()).toEqual([]);
@@ -130,10 +157,26 @@ describe('PubMed IDs in pasted records', () => {
     expect(parsePmids('1. J Test. 2019;1:1. PMID: 31234567\n\n2. J Am Chem Soc. 2020;2:2. PMID: 31234568\r\n\r\n3. J Test.')).toEqual(['31234567', '31234568']);
     expect(parsePmids('PMID: 31234567 2. J Test. 2020')).toEqual(['31234567']);
     expect(parsePmids('PMID: 31234567,\n2. J Test. 2020')).toEqual(['31234567']);
+    for (const next of [', 2. J Am Chem Soc', '; 2. J Test', ' 2.J Test', ' and 1024. J Test', '\n\n2.\nJ Test', '\n3 J Test']) expect(parsePmids(`PMID: 31234567${next}`)).toEqual(['31234567']);
+    expect(parsePmids('PMIDs:\n1. 31234567\n2. 31234568')).toEqual(['31234567', '31234568']);
+  });
+  it('MEDLINE\'s mark is read, so its dates are not taken for ids', () => {
+    expect(parsePmids('PMID- 31234567\nOWN - NLM\nDCOM- 20200101\n\nPMID- 31234568\nLR  - 20210101')).toEqual(['31234567', '31234568']);
+  });
+  it('a mark with no id after it gives none', () => {
+    expect(parsePmids('the one with a PMID and 12 others')).toEqual([]);
+    expect(parsePmids('PMID 12345678901')).toEqual([]);
+  });
+  it('a long text is read at once', () => {
+    const start = performance.now();
+    for (const s of [' ', '\n', ', ', 'and ', '31234567 ', '31234567\n', '2. ', 'PMID ', '.', ')']) for (const end of ['', 'x', '7']) for (const mark of ['PMID: 31234567\n31234567', '']) parsePmids(mark + s.repeat(100000) + end);
+    expect(performance.now() - start).toBeLessThan(6000);
   });
   it('ids listed after a mark all count, on one line or several', () => {
     expect(parsePmids('PMIDs 31234567 31234568, 12; 13 and 14.')).toEqual(['31234567', '31234568', '12', '13', '14']);
-    expect(parsePmids('PMIDs 31234567, 200. See also')).toEqual(['31234567', '200']);
+    expect(parsePmids('PMIDs 31234567, 31234568. See also')).toEqual(['31234567', '31234568']);
+    expect(parsePmids('PMIDs 31234567, 31234568, and 31234569')).toEqual(['31234567', '31234568', '31234569']);
+    expect(parsePmids('PMIDs: 31234567\n31234568, 31234569.\n\n987654\t12345\nJ Test 1234567')).toEqual(['31234567', '31234568', '31234569', '987654', '12345']);
     expect(parsePmids('PMIDs: 31234567,\n31234568 and\n12')).toEqual(['31234567', '31234568', '12']);
     expect(parsePmids('PMID\r\n31234567\r\n31234568\r\n31234569\r\n')).toEqual(['31234567', '31234568', '31234569']);
   });
@@ -165,6 +208,24 @@ describe('PubMed author names', () => {
     expect(textOf(r)).toContain('Smith, J. A., Jr.');
     expect(shortLabel(r)).toBe('Smith 2020');
   });
+  it('a suffix goes to a reference manager as one, and comes back', () => {
+    const r = { ...ref('r-1', 'T'), authors: ['Smith, Jr., J. A.', 'Doe, Jane', 'Example Group'] };
+    const csl = cslFromRef(r);
+    expect(csl.author).toEqual([{ family: 'Smith', given: 'J. A.', suffix: 'Jr.' }, { family: 'Doe', given: 'Jane' }, { literal: 'Example Group' }]);
+    expect(refFromCsl(csl).authors).toEqual(r.authors);
+    const record = endNoteRecord(r);
+    expect(record).toContain('<author>Smith, J. A., Jr.</author><author>Doe, Jane</author><author>Example Group</author>');
+    const back = fromEndNote(`<EndNote><Cite>${record}</Cite></EndNote>`)!.items[0].ref;
+    expect(textOf(back)).toContain('Smith, J. A., Jr.');
+    expect(cslFromRef({ ...back, live: undefined }).author).toEqual(csl.author);
+  });
+  it('a suffix a file saved before had left out stays in the manager\'s own data', () => {
+    const csl = { id: 'x', type: 'article-journal', title: 'T', author: [{ family: 'Smith', given: 'J. A.', suffix: 'Jr.' }] };
+    const live = { app: 'zotero' as const, id: 'x', item: csl };
+    const old = cleanRef({ id: 'r-1', type: 'article', title: 'T', authors: ['Smith, J. A.'], live });
+    expect(cslFromRef(old)).toEqual(csl);
+    expect(cslFromRef({ ...old, authors: ['Smith, J. B.'] }).author).toEqual([{ family: 'Smith', given: 'J. B.' }]);
+  });
 });
 
 describe('Copy as SVG of a cropped or turned picture in a document', () => {
@@ -184,6 +245,10 @@ describe('Copy as SVG of a cropped or turned picture in a document', () => {
     expect((await documentPictureSvgToShare({ ...pic, flipH: true }))?.svg).toMatch(/scale\(-1|matrix\(-1/);
     expect((await documentPictureSvgToShare({ ...pic, rot: 0, crop: { l: 0, t: 0, r: 0, b: 0 } }))?.svg).toContain(src);
   });
+  it('gives a picture with room round it (cut by less than nothing) with that room', async () => {
+    const got = await documentPictureSvgToShare({ ...pic, crop: { l: -0.5, t: 0, r: -0.5, b: 0 } });
+    expect(got?.svg).toMatch(/<image[^>]* x="10" y="0" width="20" height="10"/);
+  });
   it('the command gives the picture picked whatever its crop and turn', () => {
     const main = readFileSync(join(__dirname, '../src/main.ts'), 'utf8');
     const at = main.indexOf('function pickedPictureSvg(');
@@ -202,6 +267,10 @@ describe('Format Painter: the look of text', () => {
   it('takes them off what plain text is painted over', () => {
     expect(paintRuns([{ ...look, text: 'styled' } as TextRun], 0, 6, runLook({ bold: true }))).toEqual([{ bold: true, text: 'styled' }]);
   });
+  it('Clear Formatting takes them off too, and text effects, and keeps the link', () => {
+    const runs = [{ ...look, outline: '#00ff00', outlineW: 1, shadow: true, link: 'https://example.org/', text: 'styled' } as TextRun];
+    expect(clearFormatting(runs, 0, 6)).toEqual([{ link: 'https://example.org/', text: 'styled' }]);
+  });
 });
 
 describe('typed web addresses with brackets', () => {
@@ -214,6 +283,9 @@ describe('typed web addresses with brackets', () => {
     }
     expect(typedLink('https://example.org/a[1]')).toBe('https://example.org/a[1]');
     expect(typedLink('https://example.org/a)')).toBe('https://example.org/a');
+    expect(typedLink('https://example.org/a)b(c)')).toBe('https://example.org/a)b(c)');
+    expect(typedLink('https://example.org/a(b))')).toBe('https://example.org/a(b)');
+    expect(typedLink('https://example.org/)(')).toBe('https://example.org/)(');
     expect(typedLinkLength(')'.repeat(100000))).toBe(0);
   });
 });

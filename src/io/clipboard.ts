@@ -964,7 +964,8 @@ export function missedPicturesNote(n: number): string {
  */
 export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; rot?: number; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
   const k = pictureScale(o.scale), w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
-  const c = o.crop, cropped = !!c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0);
+  // (less than 0, as Word has it, is room round the picture)
+  const c = o.crop, cropped = !!c && !!(c.l || c.t || c.r || c.b);
   if (hasFx(o.fx) || cropped || (o.rot ?? 0) % 360 || o.flipH || o.flipV) {
     const d = new Doc();
     // (without a drawing of ours the picture holds from before, as below)

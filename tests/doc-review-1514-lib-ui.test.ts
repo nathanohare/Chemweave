@@ -102,6 +102,14 @@ describe('the ruler on a list item', () => {
       expect(drag(g, at.mark, 5, at.mark)).toEqual([]);
     });
   }
+  it('a list item stops at the margin of its level, so Decrease List Level never leaves it out in the margin', () => {
+    const f = doc([{ list: 'bullet', level: 2, indent: 18 }], 'Water');
+    const g = rulerGeometryOf(f, view)!;
+    for (const [from, y] of [[g.list!.mark + 18, 5], [g.list!.text + 18, 20]]) expect(drag(g, from, y, 0)[0][0]).toEqual({ indent: undefined });
+    // (one a file has out in the margin stays where it is)
+    const out = rulerGeometryOf(doc([{ list: 'bullet', level: 2, indent: -9 }], 'Water'), view)!;
+    expect(drag(out, out.list!.mark - 9, 5, -20)).toEqual([]);
+  });
   it('moves ordinary text\'s first line as before', () => {
     const f = doc([{ indent: 36, firstLine: 18 }], 'Water');
     const g = rulerGeometryOf(f, view)!;

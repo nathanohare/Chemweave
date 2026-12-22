@@ -146,7 +146,8 @@ export class Ruler {
       case 'first': out.first = Math.max(Math.min(0, out.first), Math.min(width - out.right - 9, pt)); break;
       case 'hang': out.left = Math.max(Math.min(0, out.left), Math.min(width - out.right - 9, pt)); break;
       // (the first line moves with it, and is kept short of the right indent too: no further right than the room the farther of the two has)
-      case 'left': { const dd = Math.max(Math.min(0, -Math.min(out.left, out.first)), Math.min(Math.max(0, width - out.right - 9 - Math.max(out.left, out.first)), pt - left)); out.left += dd; out.first += dd; break; }
+      // (a list item goes no further out than its level's own place at the margin: past it, Decrease List Level would leave it in the margin)
+      case 'left': { const dd = Math.max(Math.min(0, -(p.list ? left : Math.min(out.left, out.first))), Math.min(Math.max(0, width - out.right - 9 - Math.max(out.left, out.first)), pt - left)); out.left += dd; out.first += dd; break; }
       case 'right': out.right = Math.max(Math.min(0, out.right), Math.min(width - Math.max(out.left, out.first) - 9, width - pt)); break;
       case 'tab': if (d.grip.kind !== 'tab') break; if (d.off) out.tabs.splice(d.grip.i, 1); else out.tabs[d.grip.i] = { ...out.tabs[d.grip.i], pos: Math.max(1, Math.min(width, pt)) }; break;
     }

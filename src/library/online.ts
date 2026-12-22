@@ -19,26 +19,55 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 export const PUBMED_SUMMARY = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=';
 
+/** What marks the PubMed ids after it: a link, "PMID:", "PMIDs", MEDLINE's "PMID- " or "PubMed ID". */
+const PMID_MARK = /(?:pubmed\.ncbi\.nlm\.nih\.gov\/|ncbi\.nlm\.nih\.gov\/pubmed\/|[?&]pmid=|\b(?:PMIDs?|PubMed\s+IDs?)\b(?:\s*[-:#])?)\s*(?=\d|$)/gi;
+
+/** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
+function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
+  const ids: string[] = [];
+  // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
+  const next = /(?:[\s,;&]|\band\b)*(?!\d{1,4}\.\s*[\p{L}\p{N}])(\d{1,9})(?![\p{L}\p{N}_])/iuy;
+  next.lastIndex = at;
+  for (let m = next.exec(line); m; m = next.exec(line)) { ids.push(m[1]); at = next.lastIndex; }
+  const rest = /(?:[\s,;&.]|\band\b)*$/iy;
+  rest.lastIndex = at;
+  return { ids, whole: rest.test(line) };
+}
+
 /**
  * PubMed ids in text: "31234567", "PMID: 31234567", "PMIDs 31234567 and 31234568", "PubMed ID
  * 31234567", a pubmed.ncbi.nlm.nih.gov or ncbi.nlm.nih.gov/pubmed link (or ?pmid=), several at once.
- * Text that marks its ids gives only those (and the ids listed straight after a mark), so a pasted
- * citation's year, volume and pages aren't taken for ids: nor is the number of the next record in a list
- * ("PMID: 31234567", then "2. J Am Chem Soc"). Unmarked text gives a list of bare
+ * Text that marks its ids gives only those, and the ids listed straight after a mark (on the lines after
+ * it too, while a line holds only ids), so a pasted citation's year, volume and pages aren't taken for
+ * ids, nor the number of the next record in a list. Unmarked text gives a list of bare
  * numbers, or else only the numbers long enough to be a PMID (7 to 9 digits).
  */
 export function parsePmids(text: string): string[] {
-  const out: string[] = [];
-  const add = (id: string) => { if (!out.includes(id)) out.push(id); };
-  const marked = /(?:pubmed\.ncbi\.nlm\.nih\.gov\/|ncbi\.nlm\.nih\.gov\/pubmed\/|[?&]pmid=|\bPMIDs?\b[:#]?\s*|\bPub[Mm]ed\s+IDs?\b[:#]?\s*)(\d{1,9}(?:(?:[^\S\r\n]*(?:,|;|&|\band\b)[^\S\r\n]*|(?:\s*(?:,|;|&|\band\b)\s*|[^\S\r\n]+)(?!\d{1,3}\.\s)|\s+(?=\d{7,9}[^\S\r\n]*[,;]?[^\S\r\n]*(?:[\r\n]|$)))\d{1,9}\b)*)/gi;
-  for (const m of text.matchAll(marked)) for (const id of m[1].match(/\d{1,9}/g) ?? []) add(id);
-  if (out.length) return out;
+  const out = new Set<string>();
+  const add = (id: string) => out.add(id);
+  /** Whether the ids after a mark can go on in the next line. */
+  let open = false;
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (open) {
+      const { ids, whole } = idsFrom(line, 0);
+      // (a list number alone on its line, its record on the next, ends them)
+      open = whole && !/^\s*\d{1,4}\.\s*$/.test(line);
+      if (open) { ids.forEach(add); continue; }
+    }
+    for (const m of line.matchAll(PMID_MARK)) {
+      const { ids, whole } = idsFrom(line, m.index + m[0].length);
+      ids.forEach(add);
+      open = whole;
+    }
+  }
+  if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
   // (only trailing punctuation goes: a number in brackets, such as a year, means the text is not a list)
-  const parts = text.split(/[\s,;]+|\band\b/).map((p) => p.replace(/[.:]+$/, '')).filter(Boolean);
-  if (parts.length && parts.every((p) => /^\d{1,9}$/.test(p))) parts.forEach(add);
-  else for (const p of parts) { const bare = p.replace(/^[([]+|[)\]]+$/g, ''); if (/^\d{7,9}$/.test(bare)) add(bare); }
-  return out;
+  const parts = text.split(/[\s,;]+|\band\b/).filter((p) => !/^[.:]*$/.test(p));
+  const alone = parts.map((p) => /^(\d{1,9})[.:]*$/.exec(p)?.[1]);
+  if (alone.every((id) => id)) alone.forEach((id) => add(id!));
+  else for (const p of parts) { const id = /^[([]*(\d{7,9})[)\].:]*$/.exec(p)?.[1]; if (id) add(id); }
+  return [...out];
 }
 
 /** "Smith JA" (PubMed's way) as "Smith, J. A.", and "Smith JA Jr" as "Smith, Jr., J. A."; a group's name stays as it is. */
@@ -114,8 +143,9 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
     .filter((c) => kinds.includes(str(c.creatorType)))
     .map((c) => (str(c.lastName) ? `${str(c.lastName)}, ${str(c.firstName)}`.replace(/,\s*$/, '') : str(c.name)))
     .filter(Boolean);
-  // (a chapter's editors didn't write it: they, then its contributors, stand in only when it names no author)
-  const authors = [named('author', 'inventor', ''), named('editor'), named('contributor')].find((l) => l.length) ?? [];
+  // (who made it, by the name Zotero has for that in each type of item; a chapter's editors didn't write it:
+  // they, then its contributors, stand in only when it names no author)
+  const authors = [named('author', 'inventor', 'programmer', 'presenter', 'artist', 'director', 'performer', 'podcaster', 'interviewee', 'cartographer', 'sponsor', ''), named('editor'), named('contributor')].find((l) => l.length) ?? [];
   const year = /\b(\d{4})\b/.exec(str(d.date))?.[1] ?? '';
   const journal = type === 'chapter' ? str(d.bookTitle)
     : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle);

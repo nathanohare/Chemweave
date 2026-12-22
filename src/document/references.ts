@@ -210,17 +210,36 @@ type Json = Record<string, unknown>;
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
 
-/** The tags a title is marked up with (HTML's looks, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
-const TITLE_TAG = /<\/?(?:i|b|u|em|strong|sub|sup|sc|scp|span|small|br|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>/gi;
+/** HTML's names for the signs titles have (the letters are in namedChar). */
+const NAMED: Record<string, string> = {
+  nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', shy: '', ndash: '–', mdash: '—', minus: '−', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»',
+  prime: '′', Prime: '″', hellip: '…', middot: '·', bull: '•', deg: '°', plusmn: '±', times: '×', larr: '←', rarr: '→', harr: '↔', le: '≤', ge: '≥', ne: '≠', asymp: '≈',
+  sim: '∼', infin: '∞', radic: '√', part: '∂', reg: '®', copy: '©', trade: '™', micro: 'µ', sup1: '¹', sup2: '²', sup3: '³', frac12: '½', frac14: '¼', frac34: '¾',
+  szlig: 'ß', aelig: 'æ', AElig: 'Æ', oelig: 'œ', OElig: 'Œ', oslash: 'ø', Oslash: 'Ø', aring: 'å', Aring: 'Å', eth: 'ð', ETH: 'Ð', thorn: 'þ', THORN: 'Þ',
+};
+const GREEK = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega'.split(' ');
+const ENTITY_ACCENTS: Record<string, string> = { grave: '\u0300', acute: '\u0301', circ: '\u0302', tilde: '\u0303', uml: '\u0308', caron: '\u030c', cedil: '\u0327' };
+
+/** The character HTML names so ("ndash", "alpha", "Delta", "eacute"), or null for no such name known here. */
+function namedChar(name: string): string | null {
+  if (Object.hasOwn(NAMED, name)) return NAMED[name];
+  const g = GREEK.indexOf(name[0].toLowerCase() + name.slice(1));
+  if (g >= 0) return String.fromCharCode((name[0] < 'a' ? 0x391 : 0x3b1) + g);
+  const m = /^([A-Za-z])(grave|acute|circ|tilde|uml|caron|cedil)$/.exec(name);
+  return m ? (m[1] + ENTITY_ACCENTS[m[2]]).normalize('NFC') : null;
+}
+
+/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
+const TITLE_TAG = /<\/?(?:i|b|u|a(?=\s)|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>|<\/a>/gi;
 
 /**
- * A title as Zotero, PubMed or a RIS file has it, as plain text: "CO<sub>2</sub>" → "CO2", also with its
+ * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
  */
 export function plainTitle(text: string): string {
   // (the entities first, one at a time; the x on each side keeps one that is a space)
-  const decoded = text.replace(/&#?\w+;/g, (e) => stripTags(`x${e}x`).slice(1, -1));
-  return decoded.replace(TITLE_TAG, (t) => (/^<\/?br/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
+  const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
+  return decoded.replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
 }
 
 /** Text without the HTML tags and entities Crossref titles can carry (<i>, <sub>, &amp;). */
@@ -381,8 +400,8 @@ export function parseBibtex(text: string): Reference[] {
     const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
     const authors = (e.author ?? '').split(/\s+and\s+/).filter((a) => a.trim()).map((a) => flipName(delatex(a)));
     refs.push(cleanRef({
-      type, authors, title: delatex(e.title ?? ''),
-      journal: delatex(e.journal || e.journaltitle || e.booktitle || ''),
+      type, authors, title: plainTitle(delatex(e.title ?? '')),
+      journal: plainTitle(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: e.year || (e.date ?? '').slice(0, 4),
       volume: e.volume ?? '', issue: e.number ?? '', pages: delatex(e.pages ?? ''), doi: e.doi ?? '', url: e.url ?? '',
       publisher: delatex(e.publisher || e.school || e.institution || ''), note: delatex(e.note ?? ''),
@@ -719,10 +738,15 @@ export const piecesText = (ps: Piece[]): string => ps.map((p) => p.text).join(''
 
 interface Name { family: string; given: string; suffix: string; literal: boolean }
 
-/** "Fulmer, Gregory R." → family Fulmer, given Gregory R.; "Smith, Jr., John" → suffix Jr.; a name without a comma is a group's, printed as it is. */
-function parseName(a: string): Name {
+/** What comes after a name, not part of it. */
+const NAME_SUFFIX = /^(?:Jr|Sr|II|III|IV|2nd|3rd|\dth)\.?$/i;
+
+/** "Fulmer, Gregory R." → family Fulmer, given Gregory R.; "Smith, Jr., John" or "Smith, John, Jr." → suffix Jr.; a name without a comma is a group's, printed as it is. */
+export function nameParts(a: string): Name {
   const parts = a.split(',').map((s) => s.trim());
   if (parts.length < 2) return { family: a.trim(), given: '', suffix: '', literal: true };
+  // (family, given, suffix: how EndNote, RIS files and Zotero's given names have it)
+  if (parts.length === 3 && NAME_SUFFIX.test(parts[2]) && !NAME_SUFFIX.test(parts[1])) return { family: parts[0], suffix: parts[2], given: parts[1], literal: false };
   if (parts.length >= 3) return { family: parts[0], suffix: parts[1], given: parts.slice(2).join(' '), literal: false };
   return { family: parts[0], given: parts[1], suffix: '', literal: false };
 }
@@ -744,7 +768,7 @@ export function initials(given: string): string {
 
 /** "Fulmer, G. R." or "G. R. Fulmer", with initials as the style writes them. */
 function nameAs(a: string, f: CiteFormat): string {
-  const n = parseName(a);
+  const n = nameParts(a);
   if (n.literal) return n.family;
   let ini = initials(n.given);
   if (f.initials === 'G.R.') ini = ini.replace(/\.\s+(?=\p{Lu})/gu, '.');

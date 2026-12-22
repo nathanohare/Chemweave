@@ -4556,7 +4556,7 @@ export class DocumentMode {
       case 'clear-formatting': case 'clear-char-formatting': {
         if (f.box) {
           // as in the body (clearFormatting): a formula stays a formula, and a link keeps its link look
-          const plain: Partial<rt.RunStyle> = Object.fromEntries(rt.CLEARED.filter((k) => k !== 'formula').map((k) => [k, undefined]));
+          const plain: Partial<rt.RunStyle> = Object.fromEntries(rt.RUN_LOOK_KEYS.filter((k) => k !== 'formula').map((k) => [k, undefined]));
           // (the runs in the selection, in the order setStyleEach visits them)
           const hit: TextRun[] = [];
           let at = 0;

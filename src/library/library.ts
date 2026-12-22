@@ -377,8 +377,11 @@ export function applyRefList(lib: LibraryData, refs: Reference[], now = Date.now
   const old = new Map(lib.references.map((r) => [r.id, r]));
   const same = (a: Reference, b: Reference) => JSON.stringify(cleanRef(a)) === JSON.stringify(cleanRef(b));
   const taken = new Set(old.keys());
+  /** Ids given to a reference of the new list: a second one with it is a new reference. */
+  const used = new Set<string>();
   const next: LibReference[] = refs.map((r) => {
-    const had = old.get(r.id);
+    const had = used.has(r.id) ? undefined : old.get(r.id);
+    used.add(r.id);
     if (!had) {
       const made = toLibRef(r, taken, now);
       taken.add(made.id);
