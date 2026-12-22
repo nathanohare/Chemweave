@@ -934,14 +934,16 @@ function conflictsOf(s: State): Conflict[] {
       continue;
     }
     const mine = s.view(g.entry.who);
-    if (all.isQuiet(g) || !g.of.some((v) => mine.shown(v.key) === v)) continue;
+    // (what they put back since is not deleted by them any more)
+    const of = g.of.filter((v) => mine.shown(v.key) === v);
+    if (all.isQuiet(g) || !of.length) continue;
     const d = g.of[0];
     // (one who knew deleted it too: that one waits)
     if (s.versions(d.key).some((v) => v.ord > d.ord && v.group?.contested && replaces(v, d) && s.view(v.entry!.who).shown(d.key) === v)) continue;
     const form = d.value !== null && d.reg.type !== 'in';
     const stays = (v: Ver): Put => { const x = all.shown(v.key); return x ? put(x) : [v.key, null, null]; };
-    const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, g.of)), ...g.of.flatMap((v) => namesOf(v))])].sort();
-    push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...g.of, ...g.with].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...g.of, ...g.with].map(stays) }, g.ord);
+    const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, of)), ...of.flatMap((v) => namesOf(v))])].sort();
+    push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...of, ...g.with].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...of, ...g.with].map(stays) }, g.ord);
   }
   for (const all2 of s.aliases.values()) {
     const got = all.reference(all2);

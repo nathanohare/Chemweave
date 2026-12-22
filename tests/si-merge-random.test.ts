@@ -88,11 +88,13 @@ class Run {
     this.madeBy(p, files, now);
     const all = this.has(p);
     // (who takes something out as a whole takes out both versions of what waited in it)
+    const scheme = /^deletes the scheme (k-\w+)/.exec(what)?.[1], page = [...before.keys()].find((k) => k.includes(`/${scheme}_`) && k.endsWith('/scheme.json'));
     const whole = /^deletes ([cs]-\w+)/.exec(what)?.[1] ?? (/^(deletes the table|rows|columns)/.test(what) ? TABLE : /^deletes the procedure/.test(what) ? GP : null);
     // (what is deleted for good goes with what waited in it, which they had before them)
     const inTrash = (key: string): boolean => [...before.keys()].some((k) => k.startsWith('trash/') && (k.includes(`/${key.slice(0, key.indexOf(':'))}_`) || key.startsWith(`:${k}`)));
     for (const o of open) if (/(for good|the table|the procedure)$/.test(what) ? o.key.includes(whole!) : what === 'empties the Trash' && inTrash(o.key)) for (const w of this.saidBy(p, JSON.stringify(o))) if (!all.has(w)) this.removed.add(w);
-    if (whole) for (const w of wordsIn(new Map([...other].filter(([k]) => k.includes(whole))))) if (!all.has(w)) this.removed.add(w);
+    const ids = whole ? [whole] : scheme && page ? [scheme, ...((JSON.parse(dec(before.get(page))).children ?? []) as string[])] : [];
+    if (ids.length) for (const w of wordsIn(new Map([...other].filter(([k]) => ids.some((x) => k.includes(x)))))) if (!all.has(w)) this.removed.add(w);
     expect(waits.filter((w) => !all.has(w) && !this.removed.has(w)), `what waited still waits after ${what}`).toEqual([]);
     this.look(p);
   }
