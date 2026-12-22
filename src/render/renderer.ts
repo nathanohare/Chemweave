@@ -24,7 +24,7 @@ import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, sh
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
-import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
+import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
@@ -1041,7 +1041,21 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** A numbered point of attachment: a black diamond with the number in white. */
+  /** A polymer bead point of attachment: a shaded ball at the end of the bond. */
+  private drawAttachBead(ctx: CanvasRenderingContext2D, doc: Doc, a: Atom): void {
+    const k = a.s ?? 1, r = attachBeadSize(doc.style.labelSize * k);
+    const ball: Shape = { id: -1, kind: 'oval', x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r, filled: true, fill: 'shaded', ...(a.color ? { color: a.color } : {}) };
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+    this.paintFill(ctx, ball, ball.x1, ball.y1, 2 * r, 2 * r);
+    ctx.strokeStyle = a.color ?? '#000';
+    ctx.lineWidth = 0.6 * doc.style.lineWidth * k;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** A point of attachment drawn as a black diamond, its number (when it has one) in white. */
   private drawAttachDiamond(ctx: CanvasRenderingContext2D, doc: Doc, a: Atom, curFont: string): string {
     const L = doc.style.labelSize * (a.s ?? 1);
     const h = attachDiamondSize(L);
@@ -1053,6 +1067,7 @@ export class Renderer {
     ctx.lineTo(a.x - h, a.y);
     ctx.closePath();
     ctx.fill();
+    if (a.attachNum === undefined) { ctx.fillStyle = '#000'; return curFont; }
     const text = String(a.attachNum);
     const size = 0.75 * L;
     const f = `${size}px ${FONT_STACK}`;
@@ -1259,6 +1274,7 @@ export class Renderer {
       if (a.showNumber && a.atomNumber && !typing) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
       if (hasAttachDiamond(a) && !typing) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
       if (a.attach === 'Star' && !typing) this.drawAttachStar(ctx, doc, a);
+      if (a.attach === 'PolymerBead' && !typing) this.drawAttachBead(ctx, doc, a);
       if (checks?.forAtom(a)) warns.push(this.warningBox(doc, a, info));
     }
     curFont = this.drawStereoLabels(ctx, doc, atoms, bondSet, curFont);

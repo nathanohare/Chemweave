@@ -65,7 +65,7 @@ import { prefsOf, schemePrefs, spacing } from '../chem/scheme-layout';
 import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes, type PushIssue, type PushReading } from '../chem/push-electrons';
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
-import { removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
+import { canMarkH, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
@@ -136,6 +136,10 @@ export type Tool =
   | { kind: 'symbol'; symbol: SymbolKind }
   /** A sign set as a caption where clicked (‡ for a transition state). */
   | { kind: 'mark'; text: string }
+  /** Makes the atom clicked a point of attachment, or gives it one on a new bond. */
+  | { kind: 'attach'; attach: AttachKind }
+  /** Shows the clicked carbon's hydrogen as a mark on it: a dot (toward the viewer) or a dash (away). */
+  | { kind: 'hdot'; mark: 'dot' | 'dash' }
   /** Puts the element picked in the periodic table on atoms (or new atoms in empty space). */
   | { kind: 'element' }
   /** Mass fragmentation: a line dragged across bonds (or a click on one) breaks them, and each piece gets its formula and mass. */
@@ -150,7 +154,10 @@ export type Tool =
   | { kind: 'ink'; ink: InkPen | 'eraser' };
 
 /** Marks put on atoms for mechanisms: a lone pair, a radical's dot, a circled charge, δ+ / δ−, or an orbital's single lobe. */
-export type SymbolKind = 'LonePair' | 'Electron' | 'CirclePlus' | 'CircleMinus' | 'DeltaPlus' | 'DeltaMinus' | 'RadicalCation' | 'RadicalAnion' | 'Lobe';
+export type SymbolKind = 'LonePair' | 'Electron' | 'CirclePlus' | 'CircleMinus' | 'DeltaPlus' | 'DeltaMinus' | 'RadicalCation' | 'RadicalAnion' | 'Plus' | 'Minus' | 'Lobe';
+
+/** The points of attachment there are commands for: a wavy bond, a star, a numbered diamond and a polymer bead. */
+export type AttachKind = 'Wavy' | 'Star' | 'Numbered' | 'PolymerBead';
 
 /** How a new arrow looks (everything else is the document's default). */
 export type ArrowStyle = Partial<Pick<Arrow, 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'noGo' | 'noGoKind' | 'dipole' | 'equilibrium' | 'sweep' | 'elbow' | 'from' | 'to' | 'bez' | 'pin'>> & {
@@ -181,6 +188,10 @@ export const TOOLS: Record<string, Tool> = {
   'bond-double': { kind: 'bond', order: 2, display: 'solid' },
   'bond-double-dash': { kind: 'bond', order: 2, display: 'solid', line2: 'dash' },
   'bond-double-bold': { kind: 'bond', order: 2, display: 'solid', line2: 'bold' },
+  'bond-double-hash': { kind: 'bond', order: 2, display: 'solid', line2: 'hash' },
+  'bond-double-both': { kind: 'bond', order: 2, display: 'bold' },
+  'bond-either': { kind: 'bond', order: 2, display: 'wavy' },
+  'bond-aromatic': { kind: 'bond', order: 1.5, display: 'solid' },
   'bond-triple': { kind: 'bond', order: 3, display: 'solid' },
   'bond-quadruple': { kind: 'bond', order: 4, display: 'solid' },
   'bond-dative': { kind: 'bond', order: 1, display: 'dative' },
@@ -210,6 +221,8 @@ export const TOOLS: Record<string, Tool> = {
   arrow: { kind: 'arrow', style: {} },
   'arrow-dashed': { kind: 'arrow', style: { line: 'dashed' } },
   'arrow-hollow': { kind: 'arrow', style: { headType: 'hollow' } },
+  'arrow-bold': { kind: 'arrow', style: { line: 'bold' } },
+  'arrow-open': { kind: 'arrow', style: { headType: 'angle' } },
   'arrow-double': { kind: 'arrow', style: { tailStyle: 'full' } },
   'arrow-equilibrium': { kind: 'arrow', style: { headStyle: 'halfLeft', tailStyle: 'halfLeft', equilibrium: true } },
   'arrow-retro': { kind: 'arrow', style: { headType: 'angle', retro: true } },
@@ -234,6 +247,7 @@ export const TOOLS: Record<string, Tool> = {
   'shape-line': { kind: 'shape', shape: { kind: 'line' }, from: 'corner' },
   'shape-line-dashed': { kind: 'shape', shape: { kind: 'line', dashed: true }, from: 'corner' },
   'shape-line-bold': { kind: 'shape', shape: { kind: 'line', bold: true }, from: 'corner' },
+  'shape-line-dotted': { kind: 'shape', shape: { kind: 'line', dashed: true, dotted: true }, from: 'corner' },
   'shape-freeform': { kind: 'pen' },
   'ink-pen': { kind: 'ink', ink: 'pen' },
   'ink-highlighter': { kind: 'ink', ink: 'highlighter' },
@@ -244,6 +258,18 @@ export const TOOLS: Record<string, Tool> = {
   'bracket-ts': { kind: 'bracket', bracket: 'square', form: 'ts' },
   'bracket-left': { kind: 'bracket', bracket: 'square', form: 'left' },
   'bracket-right': { kind: 'bracket', bracket: 'square', form: 'right' },
+  'bracket-round-left': { kind: 'bracket', bracket: 'round', form: 'left' },
+  'bracket-round-right': { kind: 'bracket', bracket: 'round', form: 'right' },
+  'bracket-curly-left': { kind: 'bracket', bracket: 'curly', form: 'left' },
+  'bracket-curly-right': { kind: 'bracket', bracket: 'curly', form: 'right' },
+  'sym-plain-plus': { kind: 'symbol', symbol: 'Plus' },
+  'sym-plain-minus': { kind: 'symbol', symbol: 'Minus' },
+  'sym-hdot': { kind: 'hdot', mark: 'dot' },
+  'sym-hdash': { kind: 'hdot', mark: 'dash' },
+  'attach-point-numbered': { kind: 'attach', attach: 'Numbered' },
+  'attach-point-star': { kind: 'attach', attach: 'Star' },
+  'attach-point-bead': { kind: 'attach', attach: 'PolymerBead' },
+  'attach-point-wavy': { kind: 'attach', attach: 'Wavy' },
   'sym-lonepair': { kind: 'symbol', symbol: 'LonePair' },
   'sym-radical': { kind: 'symbol', symbol: 'Electron' },
   'sym-plus': { kind: 'symbol', symbol: 'CirclePlus' },
@@ -2165,6 +2191,8 @@ export class Editor {
       case 'eraser':
       case 'element':
       case 'mark':
+      case 'attach':
+      case 'hdot':
         return 'none';
       case 'bond':
       case 'chain':
@@ -2650,6 +2678,19 @@ export class Editor {
         this.placeSymbol(t.symbol, h, p);
         return;
       }
+      case 'attach': {
+        if (h?.kind !== 'atom') { this.onNotice('Click an atom to put the attachment point on it.'); return; }
+        const a = doc.atoms.get(h.id)!;
+        if (a.multi) { this.onNotice('The center of a ring or π-bond can\'t be an attachment point.'); return; }
+        // (used on a point of its own kind, the tool takes it off again)
+        this.setAttachPoint(h.id, attachKindOf(a) === t.attach ? null : t.attach);
+        return;
+      }
+      case 'hdot': {
+        if (h?.kind !== 'atom') { this.onNotice('Click a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon.'); return; }
+        this.markH(h.id, t.mark);
+        return;
+      }
       case 'mark': {
         doc.edit('Add ' + t.text, () => {
           const c = doc.addCaption({ x: 0, y: 0, runs: [{ text: t.text }], justify: 'left' });
@@ -2812,7 +2853,11 @@ export class Editor {
       // (a double bond tool with its own second line, dashed or bold, gives the bond that line)
       // (a bond drawn as a double for a ChemDraw order this program has none for, 2.5, becomes a plain
       // double bond: the order chosen by hand replaces the file's; coordinators #1065, from #1002)
-      if (b.order !== 2 || b.line2 !== t.line2 || b.fileOrder) doc.updateBond(id, { order: 2, display: 'solid', line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
+      // (nor is one crossed, bold or dashed as a whole the plain tool's kind; a wedged one, a ring's in perspective, keeps its wedge)
+      const other = b.display !== t.display && !(t.display === 'solid' && (isWedge(b.display) || b.display === 'hash'));
+      // (a crossed double bond has no side for its second line: used on one, its tool makes it plain again)
+      if (b.order === 2 && !other && t.display === 'wavy') doc.updateBond(id, { display: 'solid' });
+      else if (b.order !== 2 || other || b.line2 !== t.line2 || b.fileOrder) doc.updateBond(id, { order: 2, display: t.display, line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
       else {
         const next: Record<string, Bond['dpos']> = { auto: 'center', center: 'right', right: 'left', left: 'auto' };
         doc.updateBond(id, { dpos: next[b.dpos] });
@@ -2850,7 +2895,7 @@ export class Editor {
     } else {
       // (the tool's own order too: the Partial Bond tool makes a half bond, as dragging a new one does)
       const same = b.display === t.display && b.order === t.order;
-      doc.updateBond(id, same ? { order: 1, display: 'solid' } : { order: t.order, display: t.display });
+      doc.updateBond(id, { ...(same ? { order: 1, display: 'solid' } : { order: t.order, display: t.display }), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
     }
     // (a dashed or bold second line goes with the double bond: clicked round to double again, it is plain)
     dropSecondLine(doc, id);
@@ -3480,10 +3525,10 @@ export class Editor {
         if (end.atom) {
           const ex = doc.bondBetween(a.id, end.atom.id);
           if (!ex) doc.addBond(a.id, end.atom.id, t.order, t.display);
-          // (drawn from one end to the other of a bond it would change, a Double or Triple Bond changes it as
+          // (drawn from one end to the other of a bond it would change, a double, triple or aromatic bond tool changes it as
           // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
           // would turn its second line to another side)
-          else if ((t.order === 2 || t.order === 3) && t.display === 'solid' && (ex.fileOrder || ex.order !== t.order || ex.display !== 'solid' || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
+          else if ((t.order === 2 || t.order === 3 || t.order === 1.5) && (ex.fileOrder || ex.order !== t.order || ex.display !== t.display || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
         }
         this.secondLine(t, a.id, to.id);
         this.lastEdited = to.id;
@@ -4336,7 +4381,7 @@ export class Editor {
   /** How big a symbol is across, for keeping it clear of the label. */
   private symbolSize(kind: SymbolKind): number {
     if (kind === 'LonePair') return 2.6;
-    if (kind === 'CirclePlus' || kind === 'CircleMinus') return 4.5;
+    if (kind === 'CirclePlus' || kind === 'CircleMinus' || kind === 'Plus' || kind === 'Minus') return 4.5;
     if (kind === 'RadicalCation' || kind === 'RadicalAnion') return 6.5;
     if (kind === 'DeltaPlus' || kind === 'DeltaMinus') return 0.9 * this.doc.style.bondLength;
     if (kind === 'Lobe') return this.lobeLook().size * this.doc.style.bondLength;
@@ -4359,14 +4404,15 @@ export class Editor {
   /**
    * Put a lone pair, radical dot, circled charge or δ+ / δ− on the clicked atom, in the most open
    * space round it (or toward `aim`, when it was dragged round the atom), or where the click was.
-   * A circled charge also gives the atom that charge (shown by the circle instead of in its label).
+   * A circled or plain charge sign also gives the atom that charge (shown by the sign instead of in its label).
    */
   private placeSymbol(kind: SymbolKind, h: Hit, p: Vec, aim?: Vec): void {
     const doc = this.doc;
     const atom = h?.kind === 'atom' ? doc.atoms.get(h.id)! : null;
     if (kind === 'Lobe') { this.placeLobe(atom, p, aim); return; }
     const delta = kind === 'DeltaPlus' || kind === 'DeltaMinus';
-    const circled = kind === 'CirclePlus' || kind === 'CircleMinus';
+    const plus = kind === 'CirclePlus' || kind === 'Plus';
+    const signed = plus || kind === 'CircleMinus' || kind === 'Minus';
     const size = this.symbolSize(kind);
     let at = p, dir = { x: 0, y: -1 };
     if (atom && aim) ({ at, dir } = { at: symbolAt(doc, this.measure(), atom.id, aim, size), dir: aim });
@@ -4384,10 +4430,14 @@ export class Editor {
       // a circled sign on an atom that already has a charge: the charge changes by one and is
       // shown as the + and − keys show it (one circled sign for a charge of one, the sign in the
       // label for more, none for none), so the signs drawn always say the atom's charge
-      if (atom && circled && atom.charge) {
-        applyCharge(doc, atom.id, atom.charge + (kind === 'CirclePlus' ? 1 : -1), true, () => at);
-        // (the sign that shows it now, if any, is selected, as a symbol placed is)
-        for (const sg of ownSymbols(doc, doc.atoms.get(atom.id)!, CHARGE_SIGNS)) this.sel.shapes.add(sg.id);
+      if (atom && signed && atom.charge) {
+        applyCharge(doc, atom.id, atom.charge + (plus ? 1 : -1), true, () => at);
+        // (the sign that shows it now, if any, is the tool's kind, circled or plain, and is selected, as a symbol placed is)
+        for (const sg of ownSymbols(doc, doc.atoms.get(atom.id)!, CHARGE_SIGNS)) {
+          const positive = sg.symbol === 'CirclePlus' || sg.symbol === 'Plus';
+          doc.updateShape(sg.id, { symbol: kind === 'Plus' || kind === 'Minus' ? (positive ? 'Plus' : 'Minus') : positive ? 'CirclePlus' : 'CircleMinus' });
+          this.sel.shapes.add(sg.id);
+        }
         return;
       }
       // a radical cation or anion on an atom that already has a charge: the atom becomes a radical
@@ -4423,7 +4473,7 @@ export class Editor {
       }
       // a radical's dot makes the atom a radical (one hydrogen fewer)
       if (atom && kind === 'Electron' && !atom.radical) doc.updateAtom(atom.id, { radical: 'doublet' });
-      if (atom && circled) doc.updateAtom(atom.id, { charge: atom.charge + (kind === 'CirclePlus' ? 1 : -1), hideCharge: true });
+      if (atom && signed) doc.updateAtom(atom.id, { charge: atom.charge + (plus ? 1 : -1), hideCharge: true });
     });
     this.changed();
   }
@@ -8302,12 +8352,31 @@ export class Editor {
   }
 
   /**
-   * Right-click > Attachment Point: make an atom a point of attachment of this kind (a wavy bond,
-   * a star or a numbered diamond), or a plain carbon again (null). An atom at the end of a single
-   * bond becomes the point itself; an atom with more bonds (a ring carbon) gets a new bond out to
-   * one, so the point sits right on it. False when nothing changed.
+   * Show a carbon's one hydrogen as an H-Dot (toward the viewer) or H-Dash (away), the mark it has
+   * already taking it off again. Says why, and changes nothing, on an atom that can't take one.
    */
-  setAttachPoint(id: number, kind: 'Wavy' | 'Star' | 'Numbered' | null): boolean {
+  markH(id: number, mark: 'dot' | 'dash'): boolean {
+    const a = this.doc.atoms.get(id);
+    if (!a) return false;
+    const off = a.hDot === mark;
+    if (!off && !canMarkH(this.doc, id)) {
+      this.onNotice('H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon.');
+      return false;
+    }
+    this.doc.edit(off ? 'Remove H-Dot or H-Dash' : mark === 'dot' ? 'H-Dot' : 'H-Dash', () => this.doc.updateAtom(id, { hDot: off ? undefined : mark }));
+    this.lastEdited = id;
+    this.changed();
+    return true;
+  }
+
+  /**
+   * Right-click > Attachment Point, and the attachment point tools: make an atom a point of
+   * attachment of this kind (a wavy bond, a star, a numbered diamond or a polymer bead), or a plain
+   * carbon again (null). An atom at the end of a single bond becomes the point itself; an atom with
+   * more bonds (a ring carbon), one on its own, or an N, O or other atom with a hydrogen to give up
+   * gets a new bond out to one, so the point sits right on it. False when nothing changed.
+   */
+  setAttachPoint(id: number, kind: AttachKind | null): boolean {
     const a = this.doc.atoms.get(id);
     if (!a || a.multi) return false;
     if (kind === null && !a.attach) return false;
@@ -8322,15 +8391,17 @@ export class Editor {
    * Make an atom a point of attachment, or a plain carbon again, as setAttachPoint says, inside an
    * edit (the atom is not a multicentre point). Gives the atom that is the point now.
    */
-  private putAttachPoint(id: number, kind: 'Wavy' | 'Star' | 'Numbered' | null): number {
+  private putAttachPoint(id: number, kind: AttachKind | null): number {
     const doc = this.doc, a = doc.atoms.get(id)!;
     const look = (at: number, num?: number): Partial<Atom> => kind === 'Numbered'
       ? { attach: 'Unspecified', attachNum: num ?? nextNumber(doc, at, (x) => (x.attach ? x.attachNum : undefined)) }
       : { attach: kind!, attachNum: undefined };
+    // (an OH or NH2 stays, bonded to the point: making it the point would take the O or N out of the drawing)
+    const keepsAtom = a.z !== 6 && a.z !== 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0;
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
     else if (a.attach) doc.updateAtom(id, look(id, a.attach === 'Unspecified' || a.attach === 'Diamond' ? a.attachNum : undefined));
-    else if (doc.degree(id) <= 1 && !doc.neighbors(id).some((n) => n.attach)) doc.updateAtom(id, { ...plain, ...look(id) });
+    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) doc.updateAtom(id, { ...plain, ...look(id) });
     else {
       // (never joined to an atom of a locked structure that happens to be where it lands: a new atom there instead)
       const t = sprout(doc, id, 1, 'solid', 0, undefined, this.pickableAtom);
@@ -11065,12 +11136,12 @@ export class Editor {
       const n = perp(dir);
       for (const k of [-1.12, 1.12]) { const c = add(at, mul(n, k)); ctx.moveTo(c.x + 0.55, c.y); ctx.arc(c.x, c.y, 0.55, 0, Math.PI * 2); }
       ctx.fill();
-    } else if (kind === 'CirclePlus' || kind === 'CircleMinus') {
+    } else if (kind === 'CirclePlus' || kind === 'CircleMinus' || kind === 'Plus' || kind === 'Minus') {
       const r = this.symbolSize(kind) / 2;
       ctx.lineWidth = this.doc.style.lineWidth;
-      ctx.arc(at.x, at.y, r, 0, Math.PI * 2);
+      if (kind === 'CirclePlus' || kind === 'CircleMinus') ctx.arc(at.x, at.y, r, 0, Math.PI * 2);
       ctx.moveTo(at.x - r * 0.6, at.y); ctx.lineTo(at.x + r * 0.6, at.y);
-      if (kind === 'CirclePlus') { ctx.moveTo(at.x, at.y - r * 0.6); ctx.lineTo(at.x, at.y + r * 0.6); }
+      if (kind === 'CirclePlus' || kind === 'Plus') { ctx.moveTo(at.x, at.y - r * 0.6); ctx.lineTo(at.x, at.y + r * 0.6); }
       ctx.stroke();
     } else {
       ctx.arc(at.x, at.y, 0.6, 0, Math.PI * 2);
@@ -11673,6 +11744,12 @@ function radicalDotsOf(doc: Doc, a: Atom): Shape[] {
 export function typedGroup(text: string): boolean {
   const t = text.trim();
   return GROUP_LIKE.has(t) && isBuiltInNickname(t);
+}
+
+/** Which kind of attachment point an atom is, as the commands name them (a file's diamond is Numbered); undefined for an atom that is none. */
+export function attachKindOf(a: Atom): AttachKind | undefined {
+  if (!a.attach) return undefined;
+  return a.attach === 'Wavy' || a.attach === 'Star' || a.attach === 'PolymerBead' ? a.attach : 'Numbered';
 }
 
 /** The charge signs (⊕, ⊖, or + and − moved off a label) that are an atom's own (see symbolsBeside). */

@@ -128,6 +128,20 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
   return [...out];
 }
 
+/**
+ * Whether an atom can show its hydrogen as an H-Dot or H-Dash: a carbon with no label, charge or
+ * radical, three single bonds to atoms, and so one hydrogen (a ring fusion, or a ring carbon with a
+ * substituent). These are the carbons whose mark gives them a configuration (molfile.ts); on any
+ * other the mark would say nothing.
+ */
+export function canMarkH(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id);
+  if (!a || a.z !== 6 || a.label || a.showCarbon || a.charge || a.radical || a.multi || a.attach) return false;
+  const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!);
+  return bonds.length === 3 && bonds.every((b) => b.order === 1 && !doc.atoms.get(b.a1)?.multi && !doc.atoms.get(b.a2)?.multi)
+    && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) === 1;
+}
+
 /** Draw each of these atoms' hydrogens as H atoms on bonds. Returns how many were added. */
 export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
   let added = 0;

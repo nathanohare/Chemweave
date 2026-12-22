@@ -85,7 +85,12 @@ export function attachStarSize(labelSize: number): number {
   return 0.32 * labelSize;
 }
 
-/** Whether an attachment point is drawn as a numbered diamond (rather than a wavy line). */
+/** The shaded ball of a polymer bead point of attachment: its radius, from the label size. */
+export function attachBeadSize(labelSize: number): number {
+  return 0.65 * labelSize;
+}
+
+/** Whether an attachment point is drawn as a black diamond, with its number in it when it has one. */
 export function hasAttachDiamond(a: Atom): boolean {
-  return !!a.attach && a.attachNum !== undefined && (a.attach === 'Unspecified' || a.attach === 'Diamond');
+  return a.attach === 'Unspecified' || a.attach === 'Diamond';
 }
