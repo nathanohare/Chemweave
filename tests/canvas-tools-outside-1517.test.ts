@@ -72,7 +72,8 @@ describe('an attachment point on a label with a hydrogen', () => {
     click('attach-point-star', atom(x));
     expect(points(doc)).toHaveLength(1);
     expect(doc.atoms.get(x)!.label).toBe(after);
-    expect(doc.atoms.get(x)!.z).toBe(z === 6 && /^N/.test(after ?? '') ? 7 : z);
+    // (a label typed again is kept under its heavy atom: N, not the H of H3N+)
+    expect(doc.atoms.get(x)!.z).toBe((z === 6 && /^N/.test(after ?? '')) || z === 1 ? 7 : z);
     expect(doc.degree(x)).toBe(2);
     expect(problems(doc)).toEqual([]);
     doc.undo();
