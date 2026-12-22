@@ -5,6 +5,7 @@
 
 import type { Master, NotesHF, SlideSize } from './deck';
 import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
+import { widePieces } from '../text/layout';
 
 /** Notes Master: the page's way up, how much of it the slide's picture takes, and the notes' type. */
 export interface NotesPageSetup { landscape?: boolean; slide?: number; font?: string; size?: number }
@@ -101,7 +102,7 @@ export function notesLines(text: string, box: Box, size: number, measure: (s: st
   const lead = size * 1.25;
   let y = box.y + size;
   for (const para of text.split('\n')) {
-    const words = para.split(/(\s+)/);
+    const words = para.split(/(\s+)/).flatMap(widePieces);
     let line = '';
     const push = () => { if (y <= box.y + box.h) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
     if (!para.trim()) { push(); continue; }

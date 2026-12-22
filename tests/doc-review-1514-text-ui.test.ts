@@ -8,6 +8,7 @@ import { docMode } from './doc-mode-harness';
 import { CaptionEditor, type CaptionResult, type EditorHost } from '../src/ui/caption-editor';
 import { objectRun, type DocText } from '../src/document/document';
 import * as rt from '../src/richtext';
+import { listMarkers } from '../src/text/paragraphs';
 import type { ParaStyle } from '../src/model';
 
 type Private = { startCell(id: number, r: number, c: number): boolean; stopBox(): void; tabKey(shift: boolean): void };
@@ -69,5 +70,11 @@ describe('lines selected whole in a document', () => {
     f.ed.selectAll();
     dm.run('bulletlib-2');
     expect(f.t.paras.map((p) => [p.bullet, !!p.cont])).toEqual([['■', false], ['■', true], ['■', false]]);
+  }, 60000);
+  it('Multilevel List makes one item of a paragraph with a line break', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'a\nb\nc' }], paras: [{}, { soft: true }, {}] });
+    f.ed.selectAll();
+    dm.run('multilevel-legal');
+    expect(listMarkers(f.t.paras)).toEqual(['1', null, '2']);
   }, 60000);
 });

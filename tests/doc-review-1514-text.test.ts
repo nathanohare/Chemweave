@@ -10,13 +10,17 @@ import { applyFormat } from '../src/text/format';
 import { grammarIssues } from '../src/text/grammar';
 import { htmlToRich, richToHtml } from '../src/text/html';
 import { breakPoints, caretPos, layoutText, placeAt, placeInLine, wordAt, type TextFrame } from '../src/text/layout';
-import { editParas, formatNumber, listMarkers } from '../src/text/paragraphs';
-import { afterTyping, DEFAULT_TYPING } from '../src/text/typing';
+import { editParas, formatNumber, indentPatch, listMarkers } from '../src/text/paragraphs';
+import { afterTyping, DEFAULT_TYPING, finishTyped } from '../src/text/typing';
 import { decide, shownOnly, trackedReplace } from '../src/document/revisions';
+import { notesLines } from '../src/deck/notes-pages';
+import { layoutEntries } from '../src/deck/slide-refs';
+import { DocLayouter } from '../src/document/doc-layout';
+import { cellWidthRanges } from '../src/document/fit-columns';
 import { SheetView } from '../src/ui/sheet-view';
 import { chemPieces } from '../src/sheet/cell-text';
 import { noteLabel } from '../src/document/document';
-import { writeOdt } from '../src/io/odt';
+import { readOdt, writeOdt } from '../src/io/odt';
 import { newDocument } from '../src/document/document';
 import { strFromU8, unzipSync } from 'fflate';
 import * as rt from '../src/richtext';
@@ -51,6 +55,20 @@ describe('Backspace at the start of a hanging-indent paragraph', () => {
     ed.undo();
     expect(ed.t.paras).toEqual([{ indent: 36, firstLine: -36 }]);
     expect(ed.canUndo).toBe(false);
+  });
+  it('Decrease Indent shortens the hanging indent and never puts the first line in the margin', () => {
+    const ed = editor('A reference', [{ indent: 36, firstLine: -36 }]);
+    ed.indent(-1);
+    expect(ed.t.paras).toEqual([{ indent: 18, firstLine: -18 }]);
+    ed.indent(-1);
+    expect(ed.t.paras).toEqual([{}]);
+    ed.undo();
+    expect(ed.t.paras).toEqual([{ indent: 18, firstLine: -18 }]);
+    // (room left of the first line is used first, and one put in the margin on purpose stays where it is)
+    expect(indentPatch({ indent: 72, firstLine: -36 }, -1, 18)).toEqual({ indent: 54 });
+    expect(indentPatch({ firstLine: -36 }, -1, 18)).toEqual({ indent: 0 });
+    expect(indentPatch({ indent: 10, firstLine: -36 }, -1, 18)).toEqual({ indent: 0, firstLine: -26 });
+    expect(indentPatch({ indent: 36, firstLine: -36 }, 1, 18)).toEqual({ indent: 54 });
   });
 });
 
@@ -101,6 +119,18 @@ describe('Chinese and Japanese text', () => {
     expect(at('化学反应式。化学', 25)).toEqual(['化学反应', '式。化学']);
     expect(at('one two three', 40)).toEqual(['one two', 'three']);
   });
+  it('is measured by its widest character when a table is fitted to its contents', () => {
+    // (a font whose い is narrower than its other characters)
+    const lay = new DocLayouter({ measure: (s, size) => [...s].reduce((w, ch) => w + (ch === 'い' ? 0.5 : 1) * size, 0), drawingSize: () => ({ w: 1, h: 1 }) });
+    const min = (text: string) => cellWidthRanges(lay, newDocument(), { cols: [100], rows: [[{ runs: [{ text }] }]], lines: 'grid' })[0][0]!.min;
+    expect(min('いいあ')).toBeCloseTo(min('あ'), 6);
+    expect(min('いいあ')).toBeGreaterThan(min('いい'));
+  });
+  it('wraps in printed notes pages and the references on a slide too', () => {
+    const m = (s: string): number => s.length * 5;
+    expect(notesLines('化学反应式。化学', { x: 0, y: 0, w: 25, h: 100 }, 10, m).map((l) => l.text)).toEqual(['化学反应', '式。化学']);
+    expect(layoutEntries([{ id: 'a', label: '', pieces: [{ text: '化学反应式。化学' }] }], 25, 10, m).map((l) => l.pieces.map((p) => p.text).join(''))).toEqual(['化学反应', '式。化学']);
+  });
   it('leaves other text as it was', () => {
     expect(breakPoints('the tert-butyl group', undefined, true)).toEqual([4, 9, 15, 20]);
     expect(breakPoints('EtOAc/hexanes −78 °C', undefined, true)).toEqual([14, 18, 20]);
@@ -125,6 +155,13 @@ describe('pasting a copied line in front of a paragraph', () => {
   });
   it('keeps the next paragraph when a whole line is replaced by a copied one', () => {
     expect(editParas([{}, { ...heading, marks: ['Intro'] }], 'Body\nHead', 0, 5, 'x\n', [{ align: 'center' }, {}])).toEqual([{ align: 'center' }, { ...heading, marks: ['Intro'] }]);
+  });
+  it('leaves a Shift+Enter line in its item after pasted items of the same list', () => {
+    const paras: ParaStyle[] = [{ list: 'number' }, { list: 'number', cont: true, soft: true }];
+    const items: ParaStyle[] = [{ list: 'number' }, { list: 'number' }, {}];
+    expect(editParas(paras, 'one\ntwo', 4, 4, 'x\ny\n', items)).toEqual([paras[0], items[0], items[1], paras[1]]);
+    // (after other text there is no item for it to go on in)
+    expect(editParas(paras, 'one\ntwo', 4, 4, 'x\n', [{}, {}])[2]).toEqual({ list: 'number' });
   });
   it('does so with Track Changes on', () => {
     const got = trackedReplace({ runs: [{ text: 'Head' }], paras: [heading] }, 0, 0, [{ text: 'x\n' }], [{}, {}], who);
@@ -151,6 +188,13 @@ describe('deleting a blank line or whole paragraph above a heading', () => {
     expect(editParas([{ list: 'number', startAt: 3 }, { list: 'number' }], 'a\nb', 0, 2, '')).toEqual([{ list: 'number', startAt: 3 }]);
     // (the second line of an item whose first line goes is the item)
     expect(editParas([{ list: 'number' }, { list: 'number', cont: true, soft: true }], 'a\nb', 0, 2, '')).toEqual([{ list: 'number' }]);
+  });
+  it('leaves it one when the blank line is selected and typed over', () => {
+    const ed = editor('One\n\nResults', [{}, {}, heading]);
+    ed.select(4, 5);
+    ed.type('x');
+    expect(ed.text).toBe('One\nxResults');
+    expect(ed.t.paras).toEqual([{}, heading]);
   });
   it('still joins a paragraph to one with text left in it', () => {
     expect(editParas([{ align: 'center' }, { style: 'Heading1' }], 'One\nTwo', 3, 4, '')).toEqual([{ align: 'center' }]);
@@ -181,6 +225,15 @@ describe('paragraph commands on a line selected with Shift+Down', () => {
     expect(ed.t.paras[1]).toEqual({});
     // (what is copied still has a style for each line break and one more)
     expect(ed.selected().paras).toHaveLength(2);
+  });
+  it('and the buttons show that paragraph, from either end of the selection', () => {
+    for (const [a, b] of [[0, 4], [4, 0]]) {
+      const ed = editor('One\nTwo', [{ align: 'center' }, { align: 'right' }]);
+      ed.select(a, b);
+      expect(ed.currentAlign()).toBe('center');
+      ed.setCaret(4);
+      expect(ed.currentAlign()).toBe('right');
+    }
   });
   it('change every paragraph when the whole text is selected, an empty last one too', () => {
     const ed = editor('One\n');
@@ -217,6 +270,23 @@ describe('a look the text already has', () => {
   });
 });
 
+describe('a link the text already has', () => {
+  it('makes no step of Undo, nor does Remove Link where there is none', () => {
+    const ed = editor('see here');
+    ed.select(4, 8);
+    ed.setLink('https://example.com/');
+    const steps = ed.lastStep;
+    ed.setLink('https://example.com/');
+    expect(ed.lastStep).toBe(steps);
+    ed.setLink('https://example.org/');
+    expect(ed.lastStep).not.toBe(steps);
+    ed.undo();
+    ed.select(0, 3);
+    ed.removeLink();
+    expect(ed.canRedo).toBe(true);
+  });
+});
+
 describe('Backspace after Shift+Enter', () => {
   it('takes out the line break in a list item', () => {
     const ed = editor('Item', [{ list: 'number' }]);
@@ -237,11 +307,11 @@ describe('Backspace after Shift+Enter', () => {
 describe('a and an in the grammar check', () => {
   const articles = (t: string) => grammarIssues(t).filter((x) => /sound/.test(x.message)).map((x) => `${t.slice(x.start, x.end)}>${x.fix}`);
   it('takes un- before a stem starting with i for a vowel sound', () => {
-    for (const w of ['unidentified', 'unintended', 'unimportant', 'uninhibited', 'unisolated', 'unilluminated', 'unirradiated']) {
+    for (const w of ['unidentified', 'unintended', 'unimportant', 'uninhibited', 'unisolated', 'unilluminated', 'unirradiated', 'unisolated', 'uninsulated', 'unimpaired', 'unitalicized']) {
       expect(articles(`This gave an ${w} byproduct.`)).toEqual([]);
       expect(articles(`This gave a ${w} byproduct.`)).toEqual(['a>an']);
     }
-    for (const w of ['unit', 'unique', 'universal', 'uniform', 'union', 'unified', 'unicorn', 'unilateral', 'unimolecular', 'unidirectional', 'uniaxial', 'univalent', 'uninuclear']) {
+    for (const w of ['unit', 'unique', 'universal', 'uniform', 'union', 'unified', 'unicorn', 'unilateral', 'unimolecular', 'unidirectional', 'uniaxial', 'univalent', 'uninuclear', 'unidentate', 'uninegative', 'uninodal', 'unital', 'unimodal', 'united', 'unitary']) {
       expect(articles(`This is a ${w} step.`)).toEqual([]);
       expect(articles(`This is an ${w} step.`)).toEqual(['an>a']);
     }
@@ -253,6 +323,7 @@ describe('abbreviations read as words in the grammar check', () => {
   it('leaves a MOF and a HOMO–LUMO gap, and still finds a FTIR', () => {
     expect(articles('We made a MOF with a HOMO–LUMO gap, a LUMO and a SOMO.')).toEqual([]);
     expect(articles('We made a MOF-5 film.')).toEqual([]);
+    expect(articles('It is a HAT step of a MOM ether, a MEM ether, a NICS value, a MIL-101 film and a LED lamp.')).toEqual([]);
     expect(articles('We took a FTIR spectrum and an DFT study.')).toEqual(['a>an', 'an>a']);
   });
 });
@@ -287,6 +358,10 @@ describe('characters of two code units under the mouse', () => {
       expect(halves).not.toContain(placeAt(lay, x, 0).offset);
     }
     expect(caretPos(lay, 4).x).toBeCloseTo(20);
+  });
+  it('nor where the halves are in two runs', () => {
+    const two = layoutText({ runs: [{ text: 'a\ud835' }, { text: '\udc65b', bold: true }], justify: 'left' }, 10, (t, s) => t.length * s * 0.5);
+    for (let x = 0; x < 25; x += 1) expect(placeInLine(two, 0, x).offset).not.toBe(2);
   });
   it('a double-click selects whole characters', () => {
     for (const at of [2, 3, 4, 5, 6]) expect(wordAt(text, at)).toEqual([2, 6]);
@@ -324,6 +399,13 @@ describe('tab-separated text without spaces in a document', () => {
     expect(lay.lines).toHaveLength(3);
     for (const l of lay.lines) expect(l.pieces.filter((g) => !g.tab).map((g) => g.x)).toEqual([0, 50, 100, 150].map((x) => expect.closeTo(x, 6)));
   });
+  it('goes on past a center or right stop too, once its stops are used', () => {
+    const tabs: ParaStyle['tabs'] = [{ pos: 100, kind: 'center' }, { pos: 200, kind: 'right' }];
+    const lay = layoutText(doc(values.join('\t'), { wrap: 200, paras: [{ tabs }] }), 10, measure);
+    expect(lay.lines.length).toBeGreaterThan(5);
+    for (const l of lay.lines) for (const g of l.pieces) expect(g.x + g.w).toBeLessThanOrEqual(200 + 1e-6);
+    expect(lay.lines[0].pieces.filter((g) => !g.tab).map((g) => g.x)).toEqual([0, 92.5, 185].map((x) => expect.closeTo(x, 6)));
+  });
   it('keeps the page number of a contents line with the words before it', () => {
     expect(linesOf(doc('A long heading\t12', { wrap: 75, paras: [{ tabs: [{ pos: 75, kind: 'right' }] }] }))).toEqual(['A long ', 'heading\t12']);
   });
@@ -348,6 +430,10 @@ describe('lettered lists past z', () => {
     const files = unzipSync(await writeOdt({ ...d, runs: [{ text: 'a\nb' }], paras }));
     const xml = Object.keys(files).filter((n) => n.endsWith('.xml')).map((n) => strFromU8(files[n])).join('');
     expect(xml).toContain('style:num-format="a" style:num-letter-sync="true"');
+    // (and read back, the 28th is numbered as it was)
+    const many: ParaStyle[] = [{ list: 'number' }, ...Array.from({ length: 28 }, (): ParaStyle => ({ list: 'number', level: 1 }))];
+    const back = readOdt(await writeOdt({ ...d, runs: [{ text: many.map(() => 'x').join('\n') }], paras: many })).doc;
+    expect(listMarkers(back.paras)[28]).toBe('bb.');
   });
 });
 
@@ -361,6 +447,18 @@ describe('Bullets and Numbering on a list with a Shift+Enter line', () => {
       expect(ed.t.paras).toEqual(list('number', soft));
       ed.list('number');
       expect(ed.t.paras.some((p) => p.list)).toBe(false);
+    }
+  });
+  it('change the whole item from the Shift+Enter line in it', () => {
+    for (const at of [2, 0]) {
+      const ed = editor('a\nb\nc', list('bullet', true));
+      ed.setCaret(at);
+      ed.list('number');
+      expect(ed.t.paras).toEqual([{ list: 'number' }, { list: 'number', cont: true, soft: true }, { list: 'bullet' }]);
+      ed.list('number');
+      expect(ed.t.paras.map((p) => p.list)).toEqual([undefined, undefined, 'bullet']);
+      ed.undo();
+      expect(ed.t.paras[1].cont).toBe(true);
     }
   });
   it('make one item of a paragraph with a line break in a document', () => {
@@ -377,9 +475,11 @@ describe('core@shell formulas as they are typed', () => {
     expect(subs('Fe3O4@SiO2 ')).toBe('342');
     expect(subs('(Fe3O4@SiO2) ')).toBe('342');
     expect(subs('with Fe3O4@SiO2. ')).toBe('342');
+    // (a core or shell with no number, one with a letter in front, one in brackets of its own, more than one shell)
+    for (const [s, want] of [['Au@SiO2 ', '2'], ['CdSe@CeO2. ', '2'], ['γ-Fe2O3@SiO2 ', '232'], ['(NH4)2SO4@C ', '424'], ['Fe3O4@C ', '34'], ['Fe3O4@C. ', '34'], ['(Fe3O4@Au). ', '34'], ['Au@SiO2@Pd ', '2']]) expect([s, subs(s)]).toEqual([s, want]);
   });
   it('and e-mail addresses stay as they are', () => {
-    for (const s of ['jdoe@example.com ', 'CO2@example.com ']) {
+    for (const s of ['jdoe@example.com ', 'CO2@example.com ', 'jdoe-CO2@example.com ']) {
       const { ed, type } = typing();
       type(s);
       expect(ed.t.runs.some((r) => r.sub)).toBe(false);
@@ -393,7 +493,7 @@ describe('core@shell formulas as they are typed', () => {
 
 describe('a web address typed after an opening bracket', () => {
   it('is linked and its text left as typed', () => {
-    for (const [open, close] of [['(', ')'], ['[', ']'], ['“', '”'], ['("', '")']]) {
+    for (const [open, close] of [['(', ')'], ['[', ']'], ['“', '”'], ['("', '")'], ['<', '>'], ['（', '）']]) {
       const { ed, type } = typing();
       type(`see ${open}https://example.com/CO2/uM/data${close} `);
       expect(ed.text).toBe(`see ${open}https://example.com/CO2/uM/data${close} `);
@@ -411,4 +511,37 @@ it('applies a look from the buttons to a line and keeps its neighbors', () => {
   ed.select(0, 4);
   applyFormat(ed, { kind: 'indent', by: 1 });
   expect(ed.t.paras[1]).toEqual({ align: 'right' });
+});
+
+describe('a word typed in a cell or caption, when it is closed', () => {
+  const subs = (ed: TextEditing) => ed.t.runs.filter((r) => r.sub).map((r) => r.text).join('');
+  it('is finished after another change is undone and redone', () => {
+    const { ed, type } = typing();
+    type('CH2Cl2');
+    ed.select(0, 2);
+    ed.setStyle({ bold: true });
+    ed.undo();
+    ed.redo();
+    ed.undo();
+    ed.setCaret(6);
+    finishTyped(ed);
+    expect(subs(ed)).toBe('22');
+  });
+  it('is left as typed after its own formatting is undone', () => {
+    const { ed, type } = typing();
+    type('CH2Cl2)');
+    expect(subs(ed)).toBe('22');
+    ed.undo();
+    finishTyped(ed);
+    expect(subs(ed)).toBe('');
+  });
+  it('is not taken for the next word after a replacement that made the text shorter', () => {
+    const { ed, type } = typing('CH2Cl2', { ...DEFAULT_TYPING, replacements: [['-->', '→']] });
+    ed.setCaret(0);
+    type('--> ');
+    expect(ed.text).toBe('→ CH2Cl2');
+    ed.setCaret(8);
+    finishTyped(ed);
+    expect(subs(ed)).toBe('');
+  });
 });

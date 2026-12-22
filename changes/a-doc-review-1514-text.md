@@ -1,10 +1,10 @@
-Fixed: Text: Backspace at the start of a paragraph with a hanging indent takes the whole indent off, instead of leaving the first line in the margin.
+Fixed: Text: Backspace at the start of a paragraph with a hanging indent takes the whole indent off, and Decrease Indent shortens it, instead of leaving the first line in the margin.
 Fixed: Copy and paste: a table row that starts with an empty cell pastes on a line of its own, with its columns in place, instead of joining the row above.
-Fixed: Text: Chinese and Japanese text wraps at the edge of the page, text box or cell, and lines don't start with closing punctuation or end with an opening bracket.
+Fixed: Text: Chinese and Japanese text wraps at the edge of the page, text box or cell, on printed notes pages and in the references on a slide, and lines don't start with closing punctuation or end with an opening bracket.
 Fixed: Copy and paste: a whole copied line pasted in front of a heading or list item leaves the heading a heading and the item an item.
 Fixed: Text: deleting a blank line or a whole paragraph above a heading leaves the heading in its own style, also when the deletion was tracked and is accepted.
 Fixed: Text: Center, Bullets, styles and other paragraph commands on a line selected with Shift+Down no longer change the paragraph below it too.
-Fixed: Text: choosing a font, size or other look the text already has no longer adds an empty Undo step or clears Redo.
+Fixed: Text: choosing a font, size, link or other look the text already has no longer adds an empty Undo step or clears Redo.
 Fixed: Text: Backspace right after Shift+Enter removes the line break, instead of taking the line out of its list or indent first.
 Fixed: Spelling and Grammar: "an unidentified", "an unintended" and the like are no longer marked as wrong, and "a unidentified" is.
 Fixed: Spelling and Grammar: "a MOF", "a HOMO–LUMO gap" and other abbreviations read as words are no longer marked as wrong.

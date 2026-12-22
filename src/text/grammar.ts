@@ -16,10 +16,11 @@ export interface GrammarIssue {
 
 /** Words "an" goes before though they start with a consonant letter, and "a" before though they start with a vowel. */
 const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|S\b|X\b)/;
-// (uni- said "you": not un- before a stem that starts with i, as in unidentified, unintended or unimportant)
-const A_WORDS = /^(?:uni(?!d(?:ent|eal|iom)|gn|llu|m(?:ag|m|p)|n(?!uc|om)|od|ron|rr|s(?:ol|su)|t(?:al|em|er))|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
+const A_WORDS = /^(?:uni|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
+/** un- before a stem starting with i, said "un" (unidentified); any other uni- is said "you" (unit, unidentate). */
+const UN_I = /^un(?:ideal|identif|idiom|ignit|illumin|illustr|imagin|impair|imped|implement|import|impos|impregn|impress|improv|incorporat|indent|index|infect|influenc|inform|inhabit|inhibit|initiat|inject|inspect|inspir|instal|instruct|insulat|insur|integrat|intelligi|intend|intent|interest|interpret|interrupt|intuitiv|invit|involv|iodinat|ironed|irradiat|isolat|isomeri[sz]|issued|italic|itemi)/i;
 /** Abbreviations read as a word ("a MOF") or letter by letter ("an MOF"), so either article is left; and unionized, which is union-ized or un-ionized. */
-const EITHER = /^(?:(?:MOF|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA|MOPS|MES|MALDI|NOESY|ROESY|RAFT|ROMP|FRET|FISH|SAM|SAR|SIM|SIMS|SMILES|SMARTS|SQUID|LASER|LASSO|RAM|ROM|REACH|SHELX[A-Z]*|SADABS|SALEN)s?(?![\p{L}])|unioni[sz])/u;
+const EITHER = /^(?:(?:MOF|HOF|MIL|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA|MOPS|MES|MALDI|NOESY|ROESY|RAFT|ROMP|FRET|FISH|SAM|SAR|SIM|SIMS|SMILES|SMARTS|SQUID|LASER|LASSO|LED|HAT|SET|MOM|MEM|NICS|SAXS|SERS|HAADF|RAM|ROM|REACH|SHELX[A-Z]*|SADABS|SALEN)s?(?![\p{L}])|unioni[sz])/u;
 /** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
 const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */
@@ -59,7 +60,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
       out.push(articleIssue(m.index!, art, vowelSound));
       continue;
     }
-    const vowel = AN_WORDS.test(next) || (VOWEL_START.test(next) && !A_WORDS.test(next));
+    const vowel = AN_WORDS.test(next) || UN_I.test(next) || (VOWEL_START.test(next) && !A_WORDS.test(next));
     if (vowel === (art.toLowerCase() === 'an')) continue;
     // one letter on its own ("a b"), and words that are not English ("a la") are left
     if (next.length < 2) continue;

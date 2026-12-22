@@ -6479,9 +6479,7 @@ export class DocumentMode {
       const [a, b] = ed.selectedParas();
       const paras = fitParas(f.t.paras, paraCount(ed.text));
       const [first, last] = numberedListRange(paras, a, b);
-      const box = !!f.box;
-      if (box) ed.setItems({ list: 'number', scheme: scheme || undefined, cont: undefined });
-      else ed.setParas(first, last, { list: 'number', scheme: scheme || undefined }, 'list');
+      ed.setItems({ list: 'number', scheme: scheme || undefined, cont: undefined }, f.box ? undefined : [first, last]);
     } else if (what === 'watermark') {
       if (v === 'remove') this.setPageLook({ watermark: undefined }, 'Remove Watermark');
       else if (v === 'custom') void this.customWatermark();

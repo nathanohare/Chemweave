@@ -170,9 +170,11 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   if (atStart && restWhole && !inserted) return [...all.slice(0, a), paraAfterDeleted(all[a], all[b]), ...all.slice(b + 1)];
   // text put in that ends in a line break: what comes after it starts a paragraph of its own
   const endsLine = inserted.endsWith('\n'), apart = endsLine && restWhole;
-  let base = all[a];
+  // (typed over paragraphs selected whole: in the one left, as when they are deleted first)
+  const over = atStart && restWhole && !breaks;
+  let base = over ? paraAfterDeleted(all[a], all[b]) : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
-  if (b > a && !apart && (all[b]?.marks || all[b]?.xe || all[b]?.ta)) base = cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(all[b].marks ?? [])])], xe: [...(base.xe ?? []), ...(all[b].xe ?? [])], ta: [...(base.ta ?? []), ...(all[b].ta ?? [])] });
+  if (b > a && !apart && !over && (all[b]?.marks || all[b]?.xe || all[b]?.ta)) base = cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(all[b].marks ?? [])])], xe: [...(base.xe ?? []), ...(all[b].xe ?? [])], ta: [...(base.ta ?? []), ...(all[b].ta ?? [])] });
   const carry = (): ParaStyle => {
     const p = { ...base };
     delete p.cont;
@@ -200,6 +202,9 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // the paragraphs went in front of it and are no items of that list)
     const own = carry();
     delete own.soft;
+    // (a line that goes on in an item still does, after items of the same list)
+    const above = insertedParas[breaks - 1];
+    if (atStart && base.cont && above?.list === base.list && (above?.level ?? 0) === (base.level ?? 0)) { own.cont = true; own.soft = base.soft; }
     if (atStart && insertedParas[breaks - 1]?.list !== 'number') { own.startAt = base.startAt; own.restart = base.restart; }
     mid[breaks] = cleanPara(own);
   }
@@ -473,7 +478,7 @@ export function splitParagraphs(runs: TextRun[]): TextRun[][] {
 export const MAX_LIST_LEVEL = 8;
 
 /** A line made with Shift+Enter that goes on in the item (or paragraph) above it. */
-const goesOn = (p: ParaStyle): boolean => !!p.cont || (!!p.soft && !p.list);
+export const goesOn = (p: ParaStyle): boolean => !!p.cont || (!!p.soft && !p.list);
 
 /**
  * Bullets or Numbering pressed on these paragraphs (Word's): they all become items of that kind,
@@ -490,11 +495,13 @@ export function itemPatches(selected: readonly ParaStyle[], patch: Partial<ParaS
   return selected.map((p, i) => (patch.list && i > 0 && goesOn(p) ? { ...patch, cont: true } : patch));
 }
 
-/** Increase or Decrease Indent (Tab, Shift+Tab) on a paragraph: a list item a level deeper or back out, any other paragraph indented by `step` points (never pushed back into the margin past where it is). */
+/** Increase or Decrease Indent (Tab, Shift+Tab) on a paragraph: a list item a level deeper or back out, any other paragraph indented by `step` points (never pushed back into the margin past where it is, a hanging first line neither). */
 export function indentPatch(p: ParaStyle, delta: 1 | -1, step: number): Partial<ParaStyle> {
   if (p.list) return { level: Math.max(0, Math.min(MAX_LIST_LEVEL, (p.level ?? 0) + delta)) };
   const cur = p.indent ?? 0;
-  return { indent: Math.max(Math.min(0, cur), cur + delta * step) };
+  const indent = Math.max(Math.min(0, cur), cur + delta * step), first = p.firstLine ?? 0;
+  const least = Math.min(0, cur + first) - indent;
+  return { indent, ...(first < 0 && first < least ? { firstLine: least || undefined } : {}) };
 }
 
 /**

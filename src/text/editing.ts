@@ -9,7 +9,7 @@ import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { cleanPara, editParas, fitParas, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
+import { cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -31,7 +31,7 @@ export interface RichText {
 export const INDENT_STEP = 18;
 
 /** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
-interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean }
+interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean; typedTo?: number }
 
 export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' | 'lineStart' | 'lineEnd' | 'textStart' | 'textEnd';
 
@@ -79,7 +79,7 @@ export class TextEditing {
    */
   guard: ((before: RichText, after: RichText) => boolean) | null = null;
   refused: () => void = () => {};
-  /** Where the text last typed or pasted here ends (-1: none since it was opened, or since Undo). */
+  /** Where the text last typed or pasted here ends (-1: none since it was opened). */
   typedTo = -1;
   /** How much of the last tracked deletion stayed in place, struck through. */
   private keptLast = 0;
@@ -182,9 +182,9 @@ export class TextEditing {
     return [paraAt(text, start), paraAt(text, before ? end - 1 : end)];
   }
 
-  /** The style of the paragraph the caret is in. */
+  /** The style of the paragraph the caret is in (the last one selected, when the selection only reaches the start of the next). */
   currentPara(): ParaStyle {
-    return this.t.paras[paraAt(this.text, this.focus)] ?? {};
+    return this.t.paras[Math.min(paraAt(this.text, this.focus), this.selectedParas()[1])] ?? {};
   }
 
   /** How the caret's paragraph is lined up. */
@@ -219,8 +219,10 @@ export class TextEditing {
       return;
     }
     this.lastKind = { kind, time: now, at };
-    this.pushStep({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
+    this.pushStep(this.snap());
   }
+
+  private snap(): Snap { return { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream, typedTo: this.typedTo }; }
 
   /** A step of Undo made by a command that changed nothing, made after all if a change follows it. */
   private held: Snap | null = null;
@@ -238,7 +240,7 @@ export class TextEditing {
       // a command that changes nothing (Decrease Indent at no indent, a look already set) makes no
       // step of Undo, so Undo never seems to do nothing; a change it goes on to make (kind null)
       // still gets a step of its own (it is not added to the step before, which is another command's)
-      if (sameText(this.t, t)) this.held = { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream };
+      if (sameText(this.t, t)) this.held = this.snap();
       else { this.held = null; this.snapshot(kind, focus); }
     } else if (this.held) {
       if (!sameText(this.t, t)) { this.pushStep(this.held); this.held = null; }
@@ -629,6 +631,7 @@ export class TextEditing {
     const got = setLinkRuns(this.t.runs, start, end, link, text);
     const inserted = rt.plainText(got.runs).slice(start, got.end);
     const t: RichText = { ...this.t, runs: got.runs, paras: text !== undefined ? editParas(this.t.paras, before, start, end, inserted) : this.t.paras };
+    if (sameRunsByValue(this.t.runs, t.runs)) t.runs = this.t.runs;
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
   }
 
@@ -646,7 +649,8 @@ export class TextEditing {
       if (!here) return;
       start = here.start; end = here.end;
     }
-    this.commit('link', { ...this.t, runs: removeLinkRuns(this.t.runs, start, end) }, this.anchor, this.focus);
+    const runs = removeLinkRuns(this.t.runs, start, end);
+    this.commit('link', { ...this.t, runs: sameRunsByValue(this.t.runs, runs) ? this.t.runs : runs }, this.anchor, this.focus);
   }
 
   /** Size, font or colour: on the selection, or for what is typed next. */
@@ -724,15 +728,23 @@ export class TextEditing {
     this.commit('align', { ...this.t, justify, paras }, this.anchor, this.focus);
   }
 
+  /** The paragraphs from `a` to `b`, out to the whole of the items their Shift+Enter lines are in. */
+  private wholeItems([a, b]: [number, number]): [number, number] {
+    const paras = this.t.paras;
+    while (a > 0 && paras[a] && goesOn(paras[a])) a--;
+    while (paras[b + 1] && goesOn(paras[b + 1])) b++;
+    return [a, b];
+  }
+
   /** Bullets or numbers on the selected paragraphs; off again if they all have them already. */
   list(kind: 'bullet' | 'number'): void {
-    const [a, b] = this.selectedParas();
+    const [a, b] = this.wholeItems(this.selectedParas());
     this.setItems(listPatch(fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1), kind));
   }
 
-  /** Make the selected paragraphs list items (`patch`: their bullet or numbering); a Shift+Enter line stays a line of the item above it. */
-  setItems(patch: Partial<ParaStyle>): void {
-    const [a, b] = this.selectedParas();
+  /** Make the selected paragraphs (or those from `of[0]` to `of[1]`) list items (`patch`: their bullet or numbering); a Shift+Enter line stays a line of the item above it. */
+  setItems(patch: Partial<ParaStyle>, of: [number, number] = this.selectedParas()): void {
+    const [a, b] = this.wholeItems(of);
     const each = itemPatches(fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1), patch);
     this.setEachPara(a, b, (_p, i) => each[i - a], 'list');
   }
@@ -826,7 +838,7 @@ export class TextEditing {
     }
     // (nothing changed, the look was already there: no step of Undo that does nothing)
     if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return;
-    let anchor = this.anchor, focus = this.focus;
+    let anchor = this.anchor, focus = this.focus, typedTo = this.typedTo;
     const moved = (at: number, e: FixEdit, len: number) => (at >= e.end ? at + len - (e.end - e.start) : at > e.start ? e.start + len : at);
     const who = this.track?.();
     for (const e of [...edits].filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start)) {
@@ -841,14 +853,20 @@ export class TextEditing {
         paras = got.t.paras;
         anchor = shift(anchor);
         focus = shift(focus);
+        typedTo = shift(typedTo);
         continue;
       }
       paras = editParas(paras, text, e.start, e.end, e.text!);
       runs = rt.replaceRange(runs, e.start, e.end, [{ ...style, text: e.text! }]);
       anchor = moved(anchor, e, e.text!.length);
       focus = moved(focus, e, e.text!.length);
+      typedTo = moved(typedTo, e, e.text!.length);
     }
+    // (Undo of this change leaves the word as typed: it is not changed again when the box is closed)
+    const was = this.t, before = this.typedTo;
+    this.typedTo = -1;
     this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
+    this.typedTo = this.t === was ? before : typedTo;
   }
 
   // ------------------------------------------------------------------ undo
@@ -883,12 +901,12 @@ export class TextEditing {
     const s = from.pop();
     if (!s) return;
     if (this.guard && !this.guard(this.t, s.t)) { from.push(s); this.refused(); return; }
-    to.push({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
+    to.push(this.snap());
     this.t = s.t;
     this.anchor = s.anchor;
     this.focus = s.focus;
     this.upstream = !!s.upstream;
-    this.typedTo = -1;
+    this.typedTo = s.typedTo ?? -1;
     this.lastKind = { kind: '', time: 0, at: -1 };
     this.pending = null;
     this.goalX = null;

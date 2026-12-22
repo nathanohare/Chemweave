@@ -148,6 +148,20 @@ export function isFormula(word: string): boolean {
   return formulaMatches(word).some((m) => m.start === 0 && m.end === word.length);
 }
 
+const ELEMENTS_ONLY = new RegExp(`^[([{]*(?:${alternatives(ELEMENTS)}){1,12}`);
+
+/**
+ * Whether one part of a core@shell word (Fe3O4@SiO2, Au@CeO2) is a formula, or ends in one
+ * (γ-Fe2O3), closing brackets and punctuation after it apart; `elements`: or element symbols with
+ * no number (Au, CdS).
+ */
+export function formulaPart(part: string, elements = false): boolean {
+  const rest = (end: number): boolean => /^[.,;:!?)\]}"'”’»]*$/.test(part.slice(end));
+  if (formulaMatches(part).some((m) => rest(m.end))) return true;
+  const m = elements ? ELEMENTS_ONLY.exec(part) : null;
+  return !!m && rest(m[0].length);
+}
+
 /**
  * Where an ion's charge is when a formula match is followed by a sign: the places of its digit
  * and of the sign (text/charge-digits.ts reads it, by the IUPAC rule: a sign no letter or digit

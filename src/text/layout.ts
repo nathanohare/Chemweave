@@ -662,11 +662,17 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // words: from one break point to the next, with the spaces after them
     const words: Word[] = [];
     let ws = 0;
-    // (not after a hidden tab, nor where text is lined up at a center, right or decimal stop: a
-    // contents line's page number goes on to the next line with the words before its tab)
-    const lined = hasTabs && stops.some((st) => st.kind !== 'left');
+    // (not after a hidden tab, nor after as many tabs as there are stops where text is lined up at
+    // a center, right or decimal one: a contents line's page number goes on to the next line with
+    // the words before its tab)
     const kept = new Set<number>();
-    for (const s of pSegs) if (s.tab && (lined || s.hide)) kept.add(s.start - paraStart + 1);
+    let atStops = stops.some((st) => st.kind !== 'left') ? stops.length + (!ps.list && firstLine < 0 ? 1 : 0) : 0;
+    let lined = hasTabs && atStops > 0;
+    for (const s of pSegs) {
+      if (!s.tab) continue;
+      if (s.hide || atStops-- > 0) kept.add(s.start - paraStart + 1);
+      else if (f.boxes) lined = false;
+    }
     for (const bp of breakPoints(pText, around, !!f.boxes)) {
       if (bp < pLen && kept.has(bp)) continue;
       let be = bp;
@@ -1246,8 +1252,8 @@ export function placeInLine(lay: TextLayout, li: number, x: number): Place {
   const pieces = textPieces(l);
   if (!pieces.length) return { offset: l.start, upstream: false };
   for (const g of pieces) {
-    // (not between the two halves of a character outside the basic plane: an emoji, 𝑥)
-    for (let k = 0; k <= g.text.length; k++) if (!midChar(g.text, k)) consider(g.start + k, g.x + placeX(lay, g, k));
+    // (not between the two halves of a character outside the basic plane, an emoji or 𝑥, also where they are in two pieces)
+    for (let k = 0; k <= g.text.length; k++) if (!insideChar(g.text, k)) consider(g.start + k, g.x + placeX(lay, g, k));
   }
   return { offset: best, upstream: !l.last && best === l.end && best > l.start };
 }
@@ -1345,6 +1351,9 @@ function textPieces(l: LaidLine): Glyphs[] {
 
 /** Whether a place is between the two halves (UTF-16) of one character. */
 const midChar = (text: string, k: number): boolean => /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(Math.max(0, k - 1), k + 1));
+
+/** The same in a piece of a line, whose first or last character can be half of one (the other half in the next piece). */
+const insideChar = (piece: string, k: number): boolean => /[\udc00-\udfff]/.test(piece[k] ?? '') || (k > 0 && k === piece.length && /[\ud800-\udbff]/.test(piece[k - 1]));
 
 /** Start and end of the word around a place (for double-click). */
 export function wordAt(text: string, offset: number): [number, number] {

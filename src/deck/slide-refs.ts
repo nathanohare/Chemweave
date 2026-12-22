@@ -9,6 +9,7 @@
 
 import { citeFormat, preferredStyle, type CiteFormat } from '../document/cite-styles';
 import { bibLabel, cleanRef, findDuplicate, formatReference, newRefId, normaliseDoi, type CiteStyle, type Piece, type Reference } from '../document/references';
+import { widePieces } from '../text/layout';
 
 /** How each reference is written on a slide: the short form, the first author and the short form, or the style's full entry. */
 export type RefForm = 'short' | 'author' | 'full';
@@ -329,7 +330,7 @@ export function layoutEntries(entries: RefEntry[], width: number, size: number, 
       else cur.pieces.push({ text, ...(look.italic ? { italic: true } : {}), ...(look.bold ? { bold: true } : {}), x: cur.width });
       cur.width += w;
     };
-    for (const p of e.pieces) for (const word of p.text.split(/(\s+)/)) if (word) push(word, p);
+    for (const p of e.pieces) for (const word of p.text.split(/(\s+)/).flatMap(widePieces)) if (word) push(word, p);
     lines.push(trimLine(cur, size, measure));
   }
   return lines;

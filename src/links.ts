@@ -129,7 +129,7 @@ function mailLike(s: string): boolean {
 /** `word` without the punctuation after it (a full stop ends the sentence, not the link), counted back from its end. */
 function withoutTrailingPunctuation(word: string): string {
   let i = word.length;
-  while (i > 0 && '.,;:!?)]\'"’”'.includes(word[i - 1])) i--;
+  while (i > 0 && '.,;:!?)]>\'"’”）］｝＞」』〉》'.includes(word[i - 1])) i--;
   return word.slice(0, i);
 }
 
