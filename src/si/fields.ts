@@ -28,7 +28,8 @@ export interface Part {
   default?: string;
   /**
    * The default is not stored when the field is added: the part is left empty and worked out when
-   * read (the HRMS adduct, by the ionization: hrmsAdduct). A stored default still reads as not typed.
+   * read (the HRMS adduct, by the ionization: hrmsAdduct). A stored default still reads as not typed,
+   * unless it is marked typed (typedPart).
    */
   defaultNotStored?: boolean;
   placeholder?: string;
@@ -38,6 +39,8 @@ export interface Part {
   learn?: boolean;
   /** Other fields' parts whose values this one offers too, as "field.part". */
   learnAlso?: readonly string[];
+  /** Help shown behind an "i" after the part's label. */
+  info?: string;
 }
 
 export interface FieldDef {
@@ -140,7 +143,7 @@ export const CORE_FIELDS: readonly FieldDef[] = [
   { key: 'nmr', label: 'NMR peak reports', kind: 'nmr' },
   { key: 'hrms', label: 'HRMS', kind: 'parts', parts: [
     { key: 'ionization', label: 'Ionization', kind: 'combo', choices: IONIZATION_METHODS, default: 'ESI' },
-    // (left empty on a new item, so it follows the ionization: EI is read as [M]+•; earlier versions stored [M+H]+)
+    // (left empty on a new item, so it follows the ionization: EI is read as [M]+•, negative ESI as [M−H]−; earlier versions stored [M+H]+)
     { key: 'adduct', label: 'Adduct', kind: 'combo', choices: ADDUCTS, default: '[M+H]+', defaultNotStored: true },
     num('found', 'Found m/z', { htmlLabel: 'Found <i>m</i>/<i>z</i>', placeholder: '188.1073' }),
   ], filledParts: ['found'] },
@@ -166,8 +169,11 @@ export const LIBRARY_FIELDS: readonly FieldDef[] = [
     text('sentence', 'Printed as', { placeholder: 'automatic' }),
   ], filledParts: ['method'], description: 'Printed as a sentence at the end of the experimental procedure, e.g. “The crude product was purified by flash column chromatography (SiO₂, 10% EtOAc/hexanes).” Type in “Printed as” to print a custom sentence instead.' },
   { key: 'ir', label: 'IR', kind: 'parts', parts: [{ key: 'method', label: 'Method', kind: 'combo', choices: IR_METHODS, default: 'ATR' }, text('bands', 'Bands (cm⁻¹)', { placeholder: '2925, 1715, 1250' })], filledParts: ['bands'] },
-  { key: 'rotation', label: 'Optical rotation [α]D', htmlLabel: 'Optical rotation [α]<sub>D</sub>', kind: 'parts', parts: [
-    num('value', '[α]D', { htmlLabel: '[α]<sub>D</sub>', placeholder: '+23.5' }), num('temperature', 'T', { placeholder: '20', suffix: '°C' }),
+  { key: 'rotation', label: 'Optical rotation [α]', kind: 'parts', parts: [
+    num('value', '[α]', { placeholder: '+23.5' }),
+    // (empty: the sodium D line, 589 nm, printed [α]D, as every project saved before had it)
+    num('wavelength', 'λ', { placeholder: 'D line', suffix: 'nm', info: 'The wavelength the rotation was measured at, such as 546: it prints as [α]₅₄₆. Leave it empty for the sodium D line (589 nm), which prints as [α]D. Versions of Chemweave from before this box print every value as [α]D.' }),
+    num('temperature', 'T', { placeholder: '20', suffix: '°C' }),
     num('c', 'c', { placeholder: '1.0' }), text('solvent', 'Solvent', { placeholder: 'CHCl₃' }),
   ], filledParts: ['value', 'c', 'solvent'] },
   { key: 'ee', label: 'Enantiomeric excess / ratio', kind: 'parts', parts: [
@@ -267,16 +273,62 @@ export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SM
 // (a sign right after EI, EIMS or HREIMS that ends the words or is put in brackets: "EI−", "EI-, 70 eV",
 // "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF")
 const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)?\s*(?:\(\s*[-−–⁻]\s*\)|[-−–](?=\s*(?:$|[),;/]))|⁻(?![a-z\d]))/i;
-/** Whether an HRMS ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI". */
-export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+/** Whether an electron ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI" (for ESI: negativeEsi). */
+export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+
+/** The wavelengths a rotation is measured at, in nm. */
+export const ROTATION_NM: readonly [number, number] = [200, 1100];
+/** Whether a text is a wavelength a rotation can be measured at, typed as a plain number: "546", "589.3"; not "0", "-5", "1e3" or "5460". */
+export const rotationWavelength = (text: string): boolean => /^[1-9]\d{2,3}(?:\.\d{1,3})?$/.test(text) && Number(text) >= ROTATION_NM[0] && Number(text) <= ROTATION_NM[1];
+
+// (electrospray by its names: "ESI", "HRESIMS", "ESI-MS", "nano-ESI", "ES-", "electrospray")
+// (and its two gentler forms: nanospray, "NSI", and cold spray, "CSI")
+const ESI = /(?:^|[^a-z])(?:hr|nano|n|h)?-?(?:esi?|[nc]si)(?:-?ms)?(?![a-z])|electro-?\s?spray/i;
+// (another method named: negativeEsi isn't for it)
+const OTHER_METHOD = /APCI|APPI|MALDI|DART|FAB|(?:^|[^a-z])(?:hr|p|n)?(?:LDI|DESI|CI|FD|FI|ASAP)(?:ms)?(?![a-z])/i;
+// (a minus that is the ion's: in brackets, "ESI (−)", "(-)-ESI"; "-ve"; right after ESI or its MS and ending the words,
+// "ESI−", "ESI-MS-, 3 kV", "ESI- mode"; or right before ESI and starting them, "-ESI". One between words is a dash: "ESI-TOF")
+const MINUS_IN_BRACKETS = /[([]\s?[-‐‑−–⁻]\s?(?:ion|mode)?\s?[)\]]/i;
+const MINUS_VE = /(?:^|[\s([]|si|es|ms|spray)[-‐‑−–]\s?ve(?![a-z])/i;
+// (right after the name and with a space after it, "ESI- TOF", is a sign; "ESI-mode" and "ESI-ion trap" have a hyphen)
+const MINUS_AFTER = /(?:^|[^a-z])(?:hr|nano|n|h)?-?(?:esi?|[nc]si|electro-?\s?spray)(?:[\s-]?ms)?(?:[\s/]?(?:⁻|[-‐‑−–](?=\s?(?:$|[),;/\]])))|[-‐‑−–](?=\s))/i;
+const MINUS_BEFORE = /(?:^|[([])\s?[-‐‑−–⁻]\s?(?:hr|nano|n)?-?(?:esi?|[nc]si)(?![a-z])/i;
+const POSITIVE = /[+⁺±]|(?:^|[^a-z])pos(?:itive)?(?![a-z])/i;
+/**
+ * Whether an ionization says negative-mode electrospray: "ESI−", "ESI (−)", "(−)-ESI", "ESI, negative", "HRESIMS neg.",
+ * "ESI NI"; or "negative" with no method named. Not one that names another method, or positive mode too ("ESI+/−").
+ */
+export function negativeEsi(ionization: string): boolean {
+  // (runs of spaces read as one, and no more than any ionization is long: the patterns have no long run to try)
+  const ion = ionization.slice(0, 200).replace(/\s+/g, ' ').trim();
+  if (OTHER_METHOD.test(ion) || eiIonization(ion) || POSITIVE.test(ion)) return false;
+  return negativeIonization(ion) || (ESI.test(ion) && [MINUS_IN_BRACKETS, MINUS_VE, MINUS_AFTER, MINUS_BEFORE].some((x) => x.test(ion)));
+}
 
 /**
  * The adduct an HRMS item with none typed is read as, by its ionization: electron ionization (EI)
- * gives the radical ion, [M]+• (or [M]−• for a negative ion said so); anything else [M+H]+.
+ * gives the radical ion, [M]+• (or [M]−• for a negative ion said so); negative-mode ESI the
+ * deprotonated one, [M−H]− (maintainer, 2026-12-21); anything else [M+H]+.
  */
 export function defaultAdduct(ionization: string): string {
-  if (!eiIonization(ionization)) return '[M+H]+';
+  if (!eiIonization(ionization)) return negativeEsi(ionization) ? '[M−H]−' : '[M+H]+';
   return negativeIonization(ionization) ? '[M]−•' : '[M]+•';
+}
+
+/**
+ * Kept beside an HRMS item's adduct (true) when it was typed or chosen, not filled in by an earlier version, which
+ * stored [M+H]+ in every new item: a typed one is never taken for that default, so nothing fills over it.
+ */
+export const ADDUCT_TYPED_KEY = 'adduct_typed';
+/** Mark (or, emptied, unmark) the adduct just set in an HRMS value as typed. */
+export function markAdductTyped(value: Record<string, unknown>): void {
+  if (partText(value.adduct).trim()) value[ADDUCT_TYPED_KEY] = true; else delete value[ADDUCT_TYPED_KEY];
+}
+/** A part's stored text that counts as typed ('' when none): not its default, unless marked typed (the HRMS adduct). */
+export function typedPart(def: FieldDef, part: Part | undefined, value: Record<string, unknown>, key: string = part?.key ?? ''): string {
+  const t = partText(value[key]).trim();
+  if (def.key === 'hrms' && key === 'adduct' && value[ADDUCT_TYPED_KEY] === true) return t;
+  return t !== partText(part?.default).trim() ? t : '';
 }
 
 /** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct). */
