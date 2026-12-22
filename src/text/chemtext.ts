@@ -148,8 +148,6 @@ export function isFormula(word: string): boolean {
   return formulaMatches(word).some((m) => m.start === 0 && m.end === word.length);
 }
 
-const ELEMENTS_ONLY = new RegExp(`^[([{]*(?:${alternatives(ELEMENTS)}){1,12}`);
-
 /**
  * Whether one part of a core@shell word (Fe3O4@SiO2, Au@CeO2) is a formula, or ends in one
  * (γ-Fe2O3), closing brackets and punctuation after it apart; `elements`: or element symbols with
@@ -158,8 +156,8 @@ const ELEMENTS_ONLY = new RegExp(`^[([{]*(?:${alternatives(ELEMENTS)}){1,12}`);
 export function formulaPart(part: string, elements = false): boolean {
   const rest = (end: number): boolean => /^[.,;:!?)\]}"'”’»]*$/.test(part.slice(end));
   if (formulaMatches(part).some((m) => rest(m.end))) return true;
-  const m = elements ? ELEMENTS_ONLY.exec(part) : null;
-  return !!m && rest(m[0].length);
+  const m = elements ? /^[([{]*((?:[A-Z][a-z]?)+)/.exec(part) : null;
+  return !!m && rest(m[0].length) && m[1].match(/[A-Z][a-z]?/g)!.every((el) => ELEMENTS.includes(el));
 }
 
 /**
