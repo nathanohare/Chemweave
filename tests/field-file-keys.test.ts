@@ -5,7 +5,7 @@
 // text typed on the drawing, through one handler (editor/field-keys.ts).
 
 import { describe, expect, it } from 'vitest';
-import { FIELD_FILE_KEYS, fieldFileCommand, fieldKeyHandler, isTypingField } from '../src/editor/field-keys';
+import { FIELD_FILE_KEYS, fieldFileCommand, fieldKeyHandler, fileKeyAction, isTypingField, type FieldKeyMode } from '../src/editor/field-keys';
 import { threadCard, type ThreadActions } from '../src/ui/comment-cards';
 import { OutlineView } from '../src/ui/outline-view';
 import { Doc } from '../src/model';
@@ -64,12 +64,12 @@ describe('file keys from a text box', () => {
 });
 
 describe('the window\'s handler for the file keys (what is typed goes in first)', () => {
-  const MAPS: Record<'slides' | 'command', Record<string, string>> = { slides: { 'Ctrl+N': 'command new-slides', 'Ctrl+M': 'command new-slide' }, command: { 'Ctrl+N': 'command new', 'Ctrl+S': 'command save' } };
+  const MAPS: Record<FieldKeyMode | 'command', Record<string, string>> = { sheet: { 'Ctrl+N': 'command new-sheet', 'Ctrl+D': 'command fill-down' }, document: { 'Ctrl+N': 'command new-document' }, slides: { 'Ctrl+N': 'command new-slides', 'Ctrl+M': 'command new-slide' }, command: { 'Ctrl+N': 'command new', 'Ctrl+S': 'command save' } };
   /** The handler on the window, with what it ran and when the box's text had gone in. */
-  function install(slides = false, atRun: () => void = () => undefined) {
+  function install(mode: FieldKeyMode | null = null, atRun: () => void = () => undefined) {
     const ran: string[] = [];
     let flushed = 0;
-    const h = fieldKeyHandler({ lookup: (ctx, c) => MAPS[ctx][c], slides: () => slides, flush: () => { flushed++; }, run: (n) => { atRun(); ran.push(n); } });
+    const h = fieldKeyHandler({ lookup: (ctx, c) => MAPS[ctx][c], mode: () => mode, flush: () => { flushed++; }, run: (n) => { atRun(); ran.push(n); } });
     window.addEventListener('keydown', h, true);
     return { ran, flushed: () => flushed, off: () => window.removeEventListener('keydown', h, true) };
   }
@@ -109,7 +109,7 @@ describe('the window\'s handler for the file keys (what is typed goes in first)'
     title.append('Aldol reactions');
     title.dispatchEvent(new Event('input'));
     let titleAtSave = '';
-    const k = install(false, () => { titleAtSave = slideOutline(d.docOf(0)).title ?? ''; });
+    const k = install(null, () => { titleAtSave = slideOutline(d.docOf(0)).title ?? ''; });
     const was = k.ran.length;
     try {
     press(title, 's');
@@ -127,11 +127,42 @@ describe('the window\'s handler for the file keys (what is typed goes in first)'
   it('in a presentation, Ctrl+N from a text box is New Presentation, as from the slide', () => {
     document.body.innerHTML = '<div class="sp-rich" contenteditable="true"></div>';
     const box = document.querySelector('.sp-rich')!;
-    const inDeck = install(true);
+    const inDeck = install('slides');
     try { press(box, 'n'); } finally { inDeck.off(); }
-    const inCanvas = install(false);
+    const inCanvas = install(null);
     try { press(box, 'n'); } finally { inCanvas.off(); }
     expect(inDeck.ran).toEqual(['new-slides']);
     expect(inCanvas.ran).toEqual(['new']);
+  });
+  it('in a document or a spreadsheet, Ctrl+N from a text box beside it is New Document or New Spreadsheet', () => {
+    document.body.innerHTML = '<input class="df-find" type="text">';
+    const box = document.querySelector('input')!;
+    for (const [mode, name] of [['document', 'new-document'], ['sheet', 'new-sheet']] as const) {
+      const k = install(mode);
+      try {
+        press(box, 'n');
+        // (the file's other keys still come from the keys for anywhere, and its editing keys stay with the box)
+        press(box, 's');
+        press(box, 'd');
+      } finally { k.off(); }
+      expect(k.ran).toEqual([name, 'save']);
+    }
+  });
+
+  it('a file key the showing file uses for an editing command still runs the file command from a text box, as in the File view', () => {
+    document.body.innerHTML = '<input class="df-find" type="text">';
+    const had = MAPS.sheet['Ctrl+S'];
+    MAPS.sheet['Ctrl+S'] = 'command fill-down';
+    const k = install('sheet');
+    try { press(document.querySelector('input')!, 's'); } finally { k.off(); if (had) MAPS.sheet['Ctrl+S'] = had; else delete MAPS.sheet['Ctrl+S']; }
+    expect(k.ran).toEqual(['save']);
+  });
+
+  it('in the File view, Ctrl+N makes the kind of file showing, and that file\'s editing keys are left alone', () => {
+    const look = (ctx: FieldKeyMode | 'command', c: string) => MAPS[ctx][c];
+    expect(fileKeyAction('Ctrl+N', 'document', look)).toBe('command new-document');
+    expect(fileKeyAction('Ctrl+N', null, look)).toBe('command new');
+    expect(fileKeyAction('Ctrl+S', 'sheet', look)).toBe('command save');
+    expect(fileKeyAction('Ctrl+D', 'sheet', look)).toBeNull();
   });
 });
