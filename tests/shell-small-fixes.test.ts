@@ -185,7 +185,7 @@ describe('Batch Convert into a folder', () => {
   it('writes each file as it is made, not all of them at the end', () => {
     const b = fn('async function batchConvert(');
     const loop = b.indexOf('for (const f of files)');
-    const write = b.indexOf('await writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true })');
+    const write = b.indexOf('writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true })');
     expect(write).toBeGreaterThan(loop);
     // (the loop at the end that wrote every collected file is gone)
     expect(b).not.toContain('for (const o of out) { const name = await freeBatchName');
@@ -214,7 +214,7 @@ describe('the 3-D Model window and the Newman projection of a molecule that has 
     expect(b.slice(0, b.indexOf('viewer3d.show('))).not.toContain('molToSmiles');
     for (const line of b.split('\n').filter((l) => l.includes('chem.molToSmiles('))) expect(line).toContain('.catch(() => null)');
     expect(b).toContain('const request = ++model3dRequest;');
-    expect(b.indexOf('if (request !== model3dRequest) return;')).toBeLessThan(b.indexOf('viewer3d.show('));
-    expect(b.slice(b.indexOf('} catch (e) {'))).toContain('if (request !== model3dRequest) return;');
+    expect(b.indexOf('if (request !== model3dRequest || !viewer3d.waiting(building)) return;')).toBeLessThan(b.indexOf('viewer3d.show('));
+    expect(b.slice(b.indexOf('} catch (e) {'))).toContain('if (request !== model3dRequest');
   });
 });

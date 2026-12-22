@@ -200,7 +200,8 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const bracketsOf = repeatBracketsOf(doc);
   const own = new Set<number>();
   for (const u of us) for (const id of u.atoms.length ? bracketsOf(new Set(u.atoms)) : []) {
-    if (u.shapes.includes(id) || own.has(id)) continue;
+    // (empty brackets that were there before a structure just pasted inside them stay where they are)
+    if (u.shapes.includes(id) || own.has(id) || (!doc.addedNow('s', id) && u.atoms.every((a) => doc.addedNow('a', a)))) continue;
     own.add(id);
     u.shapes.push(id);
     // (a frame round its contents keeps its own box)
@@ -472,10 +473,11 @@ export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<n
   return all;
 }
 
-export function snapshot(doc: Doc, sel: Selection, m: Measure): Snapshot {
+/** What a selection moves, as it is now. `bracketsOf`: the drawing's repeat brackets as already read (repeatBracketsOf), for a command that takes many snapshots of it. */
+export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repeatBracketsOf(doc)): Snapshot {
   sel = withFrameContents(doc, sel);
   // (a structure turned, turned over or resized takes its repeat brackets with it, picked or not)
-  const brackets = repeatBracketsOf(doc)(sel.atoms);
+  const brackets = bracketsOf(sel.atoms);
   if (brackets.length) sel = { ...sel, shapes: new Set([...sel.shapes, ...brackets]) };
   const pick = <T>(ids: Set<number>, map: Map<number, T>) => [...ids].map((id) => map.get(id)).filter((x): x is T => !!x);
   // bonds turned over with a flip: those inside the selection
@@ -510,7 +512,8 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
   }
   if (mirror) {
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
-    for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] });
+    // (the dashed line of a triple bond is on the left unless it says otherwise)
+    for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] }); else if (b.order === 3 && b.line2) doc.updateBond(b.id, { dpos: 'right' });
   }
   for (const { c, box, mirroredBox } of snap.captions) {
     // text that turns with the selection turns about its own start, which goes where it is taken

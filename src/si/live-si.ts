@@ -21,9 +21,11 @@ import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, ROTATION_NM, rotationWavelength, emptyValue, fieldDef, markAdductTyped, nucleusLabel, partText, typedPart, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
 import { countQueries, queryNotes, readMolfile } from '../io/chem-formats';
 import { v2000Counts } from '../chem/engine-guard';
+import { cxLeftOutNote } from '../chem/reaction-io';
 import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, offPage, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
+import { pushAll } from '../io/min-max';
 
 /** A change that can't be made as asked: nothing was saved. Its message lists the problems. */
 export class LiveSiError extends Error {}
@@ -353,8 +355,8 @@ function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkn
     if (v !== null && typeof v !== 'string') { problems.push(`${def.label} ▸ ${k}: give it as text${typeof v === 'number' ? `, with the digits as printed ("${v}")` : ''}.`); continue; }
     // (spaces around a value are never kept: " mg" is "mg")
     const text = (v ?? '').trim();
-    if (part) problems.push(...partProblems(def, part, text));
-    else if (def.key === 'hrms' && text && text !== partText(cur[k]) && !MARKER.test(text)) problems.push(...hrmsExtraProblems(ctx, c, k, text));
+    if (part) pushAll(problems, partProblems(def, part, text));
+    else if (def.key === 'hrms' && text && text !== partText(cur[k]) && !MARKER.test(text)) pushAll(problems, hrmsExtraProblems(ctx, c, k, text));
     if (!part && MARKER.test(text)) problems.push(`${def.label} ▸ ${k}: a marker such as [MISSING] prints in a box as it is. Leave the box empty and flag the field (app_flag_si_field) instead.`);
     if (partText(cur[k]) === text) continue;
     const now = typedPart(def, part, cur, k);
@@ -424,7 +426,7 @@ function planProcedure(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
       const norm = (t: string): string => t.toLowerCase().split(/\s+/).join(' ').trim();
       for (const [k, v] of Object.entries(value.values)) {
         if (typeof v !== 'string') { problems.push(`Experimental procedure ▸ values ▸ ${k}: give it as text.`); continue; }
-        problems.push(...linkProblems(ctx, `Experimental procedure ▸ values ▸ ${k}`, v));
+        pushAll(problems, linkProblems(ctx, `Experimental procedure ▸ values ▸ ${k}`, v));
         const stored = Object.keys(vals).find((x) => norm(x) === norm(k)) ?? k;
         const now = partText(vals[stored]).trim();
         if (partText(vals[stored]) === v) continue;
@@ -466,7 +468,7 @@ function planCitations(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: 
   const what = fieldOf(ctx, c, def);
   if ('text' in value) {
     if (typeof value.text !== 'string') problems.push(`${def.label} ▸ text: give it as text.`);
-    else if (problems.push(...linkProblems(ctx, `${def.label} ▸ text`, value.text)), partText(cur.text) !== value.text) {
+    else if (pushAll(problems, linkProblems(ctx, `${def.label} ▸ text`, value.text)), partText(cur.text) !== value.text) {
       const now = partText(cur.text).trim();
       if (now && now !== KNOWN_COMPOUND_SENTENCE && !replace) conflicts.push(keepTyped(`${what} ▸ text`, now));
       next.text = value.text;
@@ -546,7 +548,8 @@ export function molfileProblems(text: string): string[] {
  * A molfile pasted as a compound's structure (si-mode.ts Paste Structure), as the reader takes it:
  * `refused` when it has an atom list ([C,N], NOT [C,N] or an empty one), a query with no formula,
  * which the reader would narrow to one atom, as molfileProblems refuses one for the Live Link;
- * `notes` for its other query features the reader narrows (query bonds, query atom properties).
+ * `notes` for its other query features the reader narrows (query bonds, query atom properties), and
+ * for the records of an SD file's text after the first, which are not used.
  */
 export function pastedMolfileQueries(text: string): { refused: string | null; notes: string[] } {
   let mol: ReturnType<typeof readMolfile> = null;
@@ -555,7 +558,8 @@ export function pastedMolfileQueries(text: string): { refused: string | null; no
   if (!mol) return { refused: null, notes: [] };
   const n = countQueries(mol, {});
   if (n.queryAtoms || n.queryNotLists || n.queryEmptyLists) return { refused: COPIED_ATOM_LIST, notes: [] };
-  return { refused: null, notes: queryNotes(n).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`) };
+  const rest = cxLeftOutNote(text);
+  return { refused: null, notes: [...(rest ? [rest] : []), ...queryNotes(n).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`)] };
 }
 
 const COPIED_ATOM_LIST = 'The copied structure has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).';
@@ -682,7 +686,7 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
   if (badLabel) { problems.push(`${where}: ${badLabel}`); return null; }
   if (r.id !== undefined && r.id !== null && typeof r.id !== 'string') { problems.push(`${where}: "id" is a report's id as text, such as "r-3a4b5c6d".`); return null; }
   const linked = linkProblems(ctx, where, text);
-  if (linked.length) { problems.push(...linked); return null; }
+  if (linked.length) { pushAll(problems, linked); return null; }
   return { c, nucleus, text, label, ...(typeof r.id === 'string' && r.id.trim() ? { id: r.id.trim() } : {}) };
 }
 

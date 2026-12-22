@@ -9,6 +9,8 @@ import * as rt from '../richtext';
 import { rowHeights } from '../table';
 import { continuesLine, fitParas, paraCount, reorderedParas, wholeParas } from '../text/paragraphs';
 import { OBJECT_CHAR, type DocText } from './document';
+import { pushAll } from '../io/min-max';
+import { utcAt } from '../utc-date';
 
 export type SortType = 'text' | 'number' | 'date';
 
@@ -57,21 +59,21 @@ export function dateValue(s: string): number | null {
   const t = s.trim();
   if (!t) return null;
   const iso = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
-  if (iso) return Date.UTC(+iso[1], +iso[2] - 1, +iso[3]);
+  if (iso) return utcAt(+iso[1], +iso[2] - 1, +iso[3]);
   // 2026/10/22 (year first: before the US form, which would read it as 26/10/22)
   const ymd = /(\d{4})\/(\d{1,2})\/(\d{1,2})/.exec(t);
-  if (ymd) return Date.UTC(+ymd[1], +ymd[2] - 1, +ymd[3]);
+  if (ymd) return utcAt(+ymd[1], +ymd[2] - 1, +ymd[3]);
   const us = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(t);
-  if (us) { const y = +us[3] < 100 ? 2000 + +us[3] : +us[3]; return Date.UTC(y, +us[1] - 1, +us[2]); }
+  if (us) { const y = us[3].length < 4 && +us[3] < 100 ? 2000 + +us[3] : +us[3]; return utcAt(y, +us[1] - 1, +us[2]); }
   // 22 Oct 2026, 22 October 2026, 22-Oct-2026
   const dmy = /\b(\d{1,2})[ -]([A-Za-z]{3,9})\.?,?[ -](\d{4})\b/.exec(t);
-  if (dmy && monthOf(dmy[2]) >= 0 && +dmy[1] >= 1 && +dmy[1] <= 31) return Date.UTC(+dmy[3], monthOf(dmy[2]), +dmy[1]);
+  if (dmy && monthOf(dmy[2]) >= 0 && +dmy[1] >= 1 && +dmy[1] <= 31) return utcAt(+dmy[3], monthOf(dmy[2]), +dmy[1]);
   // October 22, 2026, Oct. 22 2026
   const mdy = /\b([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})\b/.exec(t);
-  if (mdy && monthOf(mdy[1]) >= 0 && +mdy[2] >= 1 && +mdy[2] <= 31) return Date.UTC(+mdy[3], monthOf(mdy[1]), +mdy[2]);
+  if (mdy && monthOf(mdy[1]) >= 0 && +mdy[2] >= 1 && +mdy[2] <= 31) return utcAt(+mdy[3], monthOf(mdy[1]), +mdy[2]);
   // October 2026, Oct 2026: the first of the month
   const my = /\b([A-Za-z]{3,9})\.?,? (\d{4})\b/.exec(t);
-  if (my && monthOf(my[1]) >= 0) return Date.UTC(+my[2], monthOf(my[1]), 1);
+  if (my && monthOf(my[1]) >= 0) return utcAt(+my[2], monthOf(my[1]), 1);
   return null;
 }
 
@@ -184,7 +186,7 @@ export function sortParagraphs(t: DocText, first: number, last: number, o: SortO
   for (let at = 0; at < n; at++) {
     const src = place[at];
     const rs = bodies[src] ?? [];
-    runs.push(...rs);
+    pushAll(runs, rs);
     if (at === n - 1) break;
     if (breaks[src]) { runs.push(breaks[src]); continue; }
     // (the document's last paragraph, moved up, had none: the look of the text before it)

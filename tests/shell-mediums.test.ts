@@ -26,7 +26,7 @@ import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
 import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag';
 import { genericNamesOf } from '../src/chem/markush';
 import { readSdRecords } from '../src/io/sheet-files';
-import { extractDrawing } from '../src/io/clipboard';
+import { copiedDrawing } from '../src/io/clipboard';
 import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
@@ -282,7 +282,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, extractDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups,
+    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');
@@ -685,7 +685,7 @@ describe('Batch Convert writes nothing when every input failed', () => {
       ask: async () => ({ format: 'smi', dpi: '300' }), batchChoices: {}, BATCH_FORMATS: [], BATCH_INPUTS: [], chem: { ready: true }, doc: { style: {} },
       pickFolder: async () => null, saveFileDialog: async () => ({ ref: { kind: 'none' }, name: 'list.smi' }), withExtension: (n: string) => n,
       pathExists: async () => false, joinPath: (a: string, b: string) => `${a}/${b}`, readBatchFile: async () => { throw new Error('unreadable'); },
-      smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', uniqueName: () => 'x',
+      smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', writeNewBatchFile: async () => 'x', fileThereAlready: () => false, uniqueName: () => 'x',
       writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts, batchSummary,
       sdProgress: () => {}, endSdProgress: () => {},
     });

@@ -7,7 +7,7 @@
 
 import { startsAsCdxml } from '../io/cdxml-sniff';
 import { NO_TEXT_IN_DRAWING, copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
-import { popupHost } from './popup-host';
+import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { newId } from '../si/ids';
@@ -231,6 +231,8 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
     if (st.fontStyle === 'italic') g.italic = true;
     if (/underline/.test(st.textDecoration)) g.underline = true;
+    if (st.verticalAlign === 'super') g.valign = 'super';
+    else if (st.verticalAlign === 'sub') g.valign = 'sub';
     for (const c of node.childNodes) walk(c, g);
   };
   /** Whether anything shows after `node` in its paragraph (text or a link). */
@@ -871,9 +873,10 @@ export class SiRichBox {
       menu.append(b);
     });
     const r = sel.getRangeAt(0).getBoundingClientRect();
-    menu.style.left = `${r.left}px`;
-    menu.style.top = `${r.bottom + 4}px`;
     popupHost(this.el).append(menu);
+    // (added first, to be measured: inside the window's right edge and bottom)
+    menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${popTop(r, menu.offsetHeight)}px`;
     // (the caret gone from the "@…", by a click or the arrows: nothing to choose for)
     const moved = (): void => { if (sel.anchorNode !== node || sel.anchorOffset <= start || sel.anchorOffset > end) this.closeMenu(); };
     document.addEventListener('selectionchange', moved);

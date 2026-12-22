@@ -49,7 +49,7 @@ import { cmdSel, htmlText } from './ui/escape';
 import { QUICK_ACCESS_FROM, buttonFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
+import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
@@ -71,6 +71,7 @@ import { ChemClient } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
 import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
+import { unreadPart } from './chem/name-error';
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
@@ -81,11 +82,11 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
-import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
+import { compareMode, nmrQuality, nmrSpectrumMhz, pngBlob, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
 import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeNoteMs, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
@@ -122,7 +123,7 @@ import { moveStructure } from './chem/move-structure';
 import { relaidWithBrackets, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
@@ -134,14 +135,14 @@ import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui'
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, removeLink, retypedLink, setLink, slideOfLink } from './links';
 import { mayOpenObject } from './ui/confirm';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
-import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
+import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
-import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
+import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, saltWarning, unbalancedIons } from './chem/counterion';
@@ -170,6 +171,8 @@ import { CanvasKeys } from './ui/canvas-keys';
 import { addKeyframe, insertKeyframe, keyframeAround, keyRect, keysBounds, moveKeyframe, removeKeyframe, unionRect, ZOOM_IN_MAX, TEXTURES, PARALLAX_MAX, type CanvasLook, type CanvasShow, type Texture } from './deck/canvas';
 import { mix } from './render/fills';
 import { splitCanvas, type SplitSlide } from './deck/canvas-export';
+import { deckPictures, shapePictures } from './deck/deck-pictures';
+import { canvasPngUrl } from './render/canvas-url';
 import { DesignLibrary, GEO_DRAG_TYPE, pickDesignSize, sizeLabel, setShapeInk } from './ui/design-panel';
 import { ShapeMenu } from './ui/shape-menu';
 import { whenIconsLoaded } from './design/icons';
@@ -196,10 +199,12 @@ import type { PresenterView } from './ui/presenter-view';
 import { editDrawingStyle } from './ui/style-dialog';
 import { usedObjects, type DocText, type SiLink } from './document/document';
 import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
-import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
+import { STYLE_PRESETS, applyStyle, chooseStyle, isNewTabStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { unreadFills } from './render/fx-ready';
+import { LeftOutPictures } from './render/left-out';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -276,7 +281,7 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNi
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { StructureChecks } from './chem/warnings';
+import { partAromatic, StructureChecks } from './chem/warnings';
 import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
@@ -288,9 +293,10 @@ import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
-import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, freeBatchName, readBatchFile, releaseBatchName, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
+import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
-import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
+import { moveBelow, placeNumber } from './editor/number-place';
+import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, textsUnder, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
@@ -301,7 +307,7 @@ import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, fileKeyAction, historyKeyHandler, isTypingField, leaveTypedBox, type FieldKeyMode } from './editor/field-keys';
+import { fieldKeepsUndo, fieldKeyHandler, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -314,7 +320,7 @@ import { followTypedSize, pageSizeFields, pageSizeOf } from './ui/page-size-fiel
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
-import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
+import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, measureOf, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
 import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
@@ -351,7 +357,8 @@ import { withBondRotamers } from './chem/bond-rotamers';
 import { groupLabel, groupName, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
-import type { ChartChoice } from './ui/newman-chart-tab';
+import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
+import { NOT_RELAXED } from './chem/conformer-rank';
 import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues } from './editor/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
@@ -393,6 +400,10 @@ import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { ProblemsPlace } from './ui/problems-place';
 import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
+import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
+import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
+import { extent } from './chem/resonance-draw';
+import { drawHint, drawResonance, placePracticeCopy } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
 import { labelTipBonds, labelTipJoins, starAtoms } from './chem/label-tip';
@@ -482,6 +493,7 @@ const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
 import { dragPress } from './ui/drag-press';
 import { withoutBom } from './text/bom';
+import { trimEndChars } from './text/space-runs';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -821,6 +833,7 @@ const MULTIPLE_BONDS: PaletteDef = {
     { name: 'bond-either', title: 'Double (Either): a crossed double bond, E or Z not specified' },
     { name: 'bond-aromatic', title: 'Aromatic bond (order 1.5), drawn with a dashed second line' },
     { name: 'bond-triple', title: 'Triple bond' },
+    { name: 'bond-triple-dash', title: 'Tautomeric Triple Bond: a triple bond with a dashed third line (between double and triple, as in the hybrid of an azide). Used on one, it moves the dashed line. ChemDraw shows it as a plain triple bond' },
     { name: 'bond-quadruple', title: 'Quadruple bond (metal–metal)' },
   ],
   columns: 3,
@@ -1330,6 +1343,8 @@ function showToolStatus(): void {
   // (the first tool is picked before the tabs exist: its hint comes once they do)
   if (!statusReady) { queueMicrotask(() => { statusReady = true; showToolStatus(); }); return; }
   if (stepHintOn || (ws.active.mode === 'sheet' || ws.active.mode === 'document') && !splitDrawing) return;
+  // (an SI project's own line, its compounds, flags and warnings, unless a structure is being drawn for it)
+  if (ws.active.mode === 'si' && !splitDrawing && !cellEdit) return;
   // while text is typed: the keys that work in it
   if (typingKeys) {
     const keys = typingKeys.split(' · ').map((k): [string, string] => { const i = k.indexOf(': '); return [k.slice(0, i), k.slice(i + 2)]; });
@@ -1606,7 +1621,8 @@ window.addEventListener('drop', (e) => {
   // a drop zone on the page used the files already (the SI Project's report boxes, manuscript
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
-  void dropFiles([...(e.dataTransfer?.files ?? [])].map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), { x: e.clientX, y: e.clientY });
+  const files = [...(e.dataTransfer?.files ?? [])], at = { x: e.clientX, y: e.clientY };
+  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
@@ -1647,6 +1663,7 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
     try {
       // (files no zone took, or whose zone went meanwhile, are left to the window, which says itself what it couldn't open)
       if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })))) return;
+      await workOnSideDropped(at);
       await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
     } catch (err) { flash(`Could not open the dropped file: ${dropFailureReason(err)}.`); }
   })).catch((err) => console.error('file drops:', err));
@@ -1654,6 +1671,25 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
 
 /** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
 interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+
+/** In a split screen, files dropped on a side go to that side: it is worked on first, as after a click on it. */
+async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
+  const st = splitState();
+  // (while a structure for a figure or cell is drawn, the sides stay as they are)
+  if (!st || cellEdit || modalWindowOpen()) return;
+  const beside = !!pointIn(splitBody, at);
+  if (st.live) {
+    if (beside) setSplitSide(true);
+    else if (pointIn($(st.main.mode === 'sheet' ? '#sheet-pane' : '#doc-pane'), at)) setSplitSide(false);
+    return;
+  }
+  if (!beside) return;
+  ws.activate(st.other);
+  if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
+  else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+  // (its drawing takes up its place on the screen before the point dropped on is read in it)
+  await nextFrame();
+}
 
 async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   // (nothing behind a modal window takes a drop, as it takes no click)
@@ -1794,7 +1830,7 @@ stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindo
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: !!(e.target as HTMLElement | null)?.closest?.('dialog'), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: keyNotForPage(e), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -1829,8 +1865,8 @@ async function typeClipboardText(field: HTMLElement): Promise<void> {
   const at = document.activeElement;
   if (!text || !box || at !== box || !(at === field || at.contains(field) || field.contains(at)) || !isTyping(at)) return;
   putCaret(box, caret);
-  // (as typed, so the box's own Undo takes it back)
-  document.execCommand('insertText', false, text);
+  // (as typed, so the box's own Undo takes it back; a one-line rich field has no lines of its own to keep them on, as an input hasn't)
+  document.execCommand('insertText', false, at.closest('[data-paste-text-only]') ? text.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(' ') : text);
 }
 
 /** Where the caret (or selection) is in a text box: an input's or text area's offsets, else the page's selection. */
@@ -1880,12 +1916,12 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
     // on slides, structures can take the slide master's bond length; elsewhere they keep their size
     const deck = deckNow();
-    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, below the title
     const area = slideContentArea(), b = got.doc.bounds(), L = typicalBondLength(got.doc);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
+      if (k < 0.999) fitPasted(got.doc, doc.style, L * k, doc.textStyles);
     }
     // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
     // where the paste goes is taken first, as the window moves the pointer off the page)
@@ -1897,7 +1933,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const keep = pick === 'keep';
     const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
@@ -2926,8 +2962,8 @@ async function insertActionButton(): Promise<void> {
 
 async function actionSettings(): Promise<void> {
   const d = deckNow();
-  const shapes = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && s.kind === 'geo' && !isDataFrame(s));
-  if (!d || !shapes.length) { flash('Select an action button or a shape on a slide first (Insert ▸ Shapes ▸ Action buttons).'); return; }
+  const shapes = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && takesAction(s));
+  if (!d || !shapes.length) { flash('Select an action button, a shape or a box on a slide first (Insert ▸ Shapes ▸ Action buttons).'); return; }
   const cur = shapes[0].link ?? '';
   const slides = d.slides.map((s, i) => ({ value: `#slide=${s.id}`, label: `Slide ${i + 1}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}` }));
   const jumps = [...Object.entries(SHOW_JUMPS), ...Object.entries(SHOW_TOOLS)].map(([value, label]) => ({ value, label }));
@@ -3288,9 +3324,12 @@ async function show3dModel(): Promise<void> {
   if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
   const ids = [...doc.fragmentOf(root)];
   // (a numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, never the propane its drawn atoms are)
-  const ex = drawnOutMolfile(doc, ids);
+  const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
+  // (a ring drawn aromatic that no double bonds fit counts as single bonds, so its model would be the saturated ring's)
+  const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
+  if (notAromatic) { flash(notAromatic, 8000); return; }
   const oneUnit = hasNumbered(doc, ids);
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
@@ -3300,11 +3339,12 @@ async function show3dModel(): Promise<void> {
   const request = ++model3dRequest;
   if (!viewer3d) viewer3d = new (await import('./ui/viewer3d')).Viewer3d((m) => flash(m));
   if (request !== model3dRequest) return;
-  viewer3d.showBusy('3-D Model');
+  const building = viewer3d.showBusy('3-D Model');
   try {
     viewer3d.tools = conformerTools(ex.molblock);
     const m = await model3d.build(ex.molblock, 12, 1);
-    if (request !== model3dRequest) return;
+    // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
+    if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
       if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
@@ -3338,7 +3378,7 @@ async function show3dModel(): Promise<void> {
       }
     }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
   } catch (e) {
-    if (request !== model3dRequest) return;
+    if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.close();
     flash((e as Error).message || 'Could not build a 3-D model of this structure.');
   }
@@ -3438,6 +3478,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
         const xyz0 = m.conformers[0].xyz;
         const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`));
         let points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
+        const ran: ScanRan = { relaxed: r.relaxed };
         let method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
         if (c.method === 'xtb') {
           const run = conformerTools(ex.molblock).xtb;
@@ -3447,12 +3488,13 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
           const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, stopped, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
           const e0 = Math.min(...es);
           points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
-          method = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''} at MMFF94s+ scan shapes`;
+          ran.energies = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''}`;
+          method = `${ran.energies} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
         }
         const profile = fitProfile(points);
         const view = newmanView(m, xyz0, f, b, { drawn });
         const centres = newmanCentres(srcDoc, readMolfile(ex.molblock), ex.map, f, b, (mi) => atomRs(mi));
-        return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ...(centres ? { centres } : {}) };
+        return { points, profile, extrema: extrema(profile), front: view.front, back: view.back, phi0: norm360(torsion(xyz0, c.a, f, b, c.d)), method, ran, ...(centres ? { centres } : {}) };
       });
     },
     /** Each end named by its group as written from the other end (CH(OH)CH3), once the conformers are in. */
@@ -3471,7 +3513,8 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       conformerRuns.want(method);
       const [m] = await Promise.all([modelFor(method, progress), stereoReady]);
       const [f, b] = ends(rev);
-      return newmanConformers(m, m.conformers, f, b, { drawn });
+      const cs = newmanConformers(m, m.conformers, f, b, { drawn });
+      return m.method === NOT_RELAXED ? cs.map((c) => ({ ...c, unrelaxed: true as const })) : cs;
     },
     async drawn(rev: boolean): Promise<NewmanConformer | string> {
       conformerRuns.want('drawn');
@@ -3500,6 +3543,7 @@ interface ChartScan {
   back: NewmanGroup[];
   phi0: number;
   method: string;
+  ran: ScanRan;
   centres?: [NewmanCentre, NewmanCentre];
 }
 
@@ -3543,7 +3587,7 @@ function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf
     kind, front: conf.view.front, back: conf.view.back, turn: choice.turn,
     conformer: choice.source === 'drawn' ? 0 : choice.index,
     ...(conf.energy !== null ? { energy: conf.energy } : {}),
-    method: choice.source === 'drawn' ? 'as drawn' : choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+',
+    method: choice.source === 'drawn' ? 'as drawn' : conf.unrelaxed ? NOT_RELAXED : choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+',
     source: choice.source,
     look: structuredClone(look),
     ...(srcDoc === doc ? { link: { atoms: w.ids, front: f, back: b, key: structureKey(doc, w.ids) } } : {}),
@@ -3641,6 +3685,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
     host: {
       pairs: (rev) => w.pairs(rev),
       scan: (rev, c, progress) => w.scan(rev, c, progress),
+      ran: (scan) => (scan as ChartScan).ran,
       paint: (_rev, c, scan, canvas) => paintTorsionPreview(torsionData(scan as ChartScan, c), canvas),
       copy: (c, scan) => void copyText(torsionCsv(torsionData(scan as ChartScan, c)), `Copied ${(scan as ChartScan).points.length} angles and energies: paste them into a spreadsheet.`),
     },
@@ -3760,6 +3805,7 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
     };
     const up = (e: PointerEvent) => { if (gone()) { done(null); return; } if (drag) { e.stopPropagation(); done(inside(e) ? e : null); } };
     const key = (e: KeyboardEvent) => {
+      if (modalWindowOpen()) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
       else onZoomAfterFrame();
     };
@@ -4042,7 +4088,7 @@ function startBondPick(chartFirst: boolean): void {
   };
   const onKey = (e: KeyboardEvent) => {
     if (ws.active !== tab0) { close(false); return; }
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !modalWindowOpen()) {
       e.preventDefault();
       e.stopPropagation();
       close(true);
@@ -4106,7 +4152,7 @@ const nmrPanel = new NmrPanel({
   redraw: () => editor.requestOverlay(),
   copy: (text) => navigator.clipboard.writeText(text),
   flash: (text, ms) => flash(text, ms),
-  copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]),
+  copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(png) })]),
   placePicture: (png) => placePicture(png, 'image/png', null),
   importedTables: () => knowledgeBaseHost.readImported(),
   saveSpectra: (mol, entries) => saveSpectraToLibrary(mol, entries),
@@ -4310,9 +4356,7 @@ interface NameError { error: string; bad?: string; details?: string }
 
 /** A short message for a name that couldn't be read, with the part the name reader stopped at. */
 function unreadableName(name: string, parser: string): NameError {
-  const ctx = /not understandable in the context it was used:\s*(.+?)\s*\.?$/m.exec(parser)?.[1];
-  const sect = /following section of the name:\s*(.+?)\s*(?:The following|$)/m.exec(parser)?.[1];
-  const bad = [ctx, sect].find((x) => x && name.includes(x.trim()))?.trim();
+  const bad = unreadPart(name, parser);
   return { error: `Couldn't read "${name.trim()}". Check the spelling, or try a CAS number, SMILES or a simpler name.`, bad };
 }
 
@@ -4531,8 +4575,8 @@ function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefin
     case 'delete-all-comments': return ws.active.mode === 'slides' ? slideCmts?.whyNoComments() ?? null : undefined;
     case 'animate-step': return pickedReactionArrow() === undefined ? 'Select a reaction arrow first, or use Animate Reaction for the whole scheme.' : null;
     case 'action-settings': {
-      const ok = !!deckNow() && [...editor.sel.shapes].some((id) => { const s = doc.shapes.get(id); return !!s && s.kind === 'geo' && !isDataFrame(s); }); // as actionSettings picks them (review F312)
-      return ok ? null : 'Select an action button or a shape on a slide first (Insert ▸ Shapes ▸ Action buttons).';
+      const ok = !!deckNow() && [...editor.sel.shapes].some((id) => { const s = doc.shapes.get(id); return !!s && takesAction(s); }); // as actionSettings picks them (review F312)
+      return ok ? null : 'Select an action button, a shape or a box on a slide first (Insert ▸ Shapes ▸ Action buttons).';
     }
     default: return whyNot(cmd, picked);
   }
@@ -4642,13 +4686,13 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
   // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
-  // drawn out; one that can't be sent is left out: assistantSmilesEach)
-  const smilesOf = async (frags: Set<number>[]) => (await assistantSmilesEach(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x);
+  // drawn out; one that can't be sent is left out: structuresSmiles)
+  const smilesOf = (frags: Set<number>[]) => structuresSmiles(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure());
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
     const got = await smilesOf(picked);
     if (gone()) return null;
-    if (got.length) items.push({ id: 'selection', label: got.length === 1 ? 'the selected structure as SMILES' : `the ${got.length} selected structures as SMILES`, text: got.join('\n'), on: true });
+    if (got.count) items.push({ id: 'selection', label: got.count === 1 ? 'the selected structure as SMILES' : `the ${got.count} selected structures as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
   const m = editor.measure();
   const schemeAt = schemeItems(doc, m);
@@ -4687,7 +4731,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
     }
     const got = await smilesOf(frags);
     if (gone()) return null;
-    if (got.length) items.push({ id: 'drawing', label: got.length === 1 ? 'the structure in the drawing as SMILES' : `the ${got.length} structures in the drawing as SMILES`, text: got.join('\n'), on: true });
+    if (got.count) items.push({ id: 'drawing', label: got.count === 1 ? 'the structure in the drawing as SMILES' : `the ${got.count} structures in the drawing as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
   return items;
 }
@@ -4778,7 +4822,7 @@ function liveDoc(t: Tab): Doc | null {
 
 function liveTab(which: string | number | null): Tab {
   if (which === null) return focusTab();
-  const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : ws.tabs.find((x) => x.name === which) ?? ws.tabs.find((x) => x.name.toLowerCase() === which.toLowerCase());
+  const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : tabNamed(which, ws.tabs, focusTab());
   if (!t) throw new Error(`No tab ${typeof which === 'number' ? `number ${which}` : `named "${which}"`} is open. Open tabs: ${ws.tabs.map((x, i) => `${i + 1}. ${x.name}`).join('; ')}.`);
   return t;
 }
@@ -4824,11 +4868,11 @@ const liveHost: LiveHost = {
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
     // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
-    // (with the ions typed as text and grouped with each: assistantSmilesEach, which takes all it needs from the drawing before it waits)
+    // (with the ions typed as text and grouped with each: structuresSmiles, which takes all it needs from the drawing before it waits)
     const shown = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
     const frags = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
-    const selected = shown ? (await assistantSmilesEach(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x) : [];
-    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
+    const got = shown ? await structuresSmiles(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure()) : null;
+    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected: got?.smiles ?? [], ...(got?.note ? { selectedNote: got.note } : {}) };
   },
   insert: async (cdxml, replace, who, notes = []) => {
     const t = liveFront();
@@ -4836,12 +4880,12 @@ const liveHost: LiveHost = {
     try { src = readCdxml(cdxml).doc; } catch (e) { throw new Error(`The drawing couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
     if (isEmpty(src)) throw new Error('The drawing to add is empty.');
     const deck = deckNow();
-    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, as a paste is
     const area = slideContentArea(), b = src.bounds(), L = typicalBondLength(src);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(src, doc.style, L * k);
+      if (k < 0.999) fitPasted(src, doc.style, L * k, doc.textStyles);
     }
     // (in place of the selected structures, centred where they were; else where a paste goes)
     const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
@@ -5292,6 +5336,12 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when Clean Up is pressed again and only the layout on the page keeps the repeat groups. */
+const NO_OTHER = 'No other layout keeps the same atoms inside the repeat brackets, so the structures stay as they are.';
+
+/** Said when it left some of the structures as drawn for that and laid out the rest. */
+const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
+
 /** Structure > Clean Up Structure. Pressed again on the same structures, it steps through other ways of laying them out. */
 async function cleanUpStructures(): Promise<void> {
   // (the engine's layouts are for the drawing showing when it was asked: review F319)
@@ -5302,7 +5352,9 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
-  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
+  else if (r.only) flash(NO_OTHER, 5000);
+  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
+  else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
 
 /**
@@ -5326,9 +5378,11 @@ async function smartClean(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
   const r = editor.smartCleanScheme(seeds);
-  if (!r) flash('Nothing to clean up: the structures and the scheme are already tidy.');
-  else if (r === 'tidied') flash('Scheme tidied. Smart Clean again to fit each arrow to its own text.', 4000);
-  else if (r === 'fitted') flash('Each arrow fitted to its own text. Smart Clean again to make them all the same length.', 4000);
+  const held = editor.bracketsHeld ? SOME_HELD : '';
+  if (!r) flash(held || 'Nothing to clean up: the structures and the scheme are already tidy.', held ? 6000 : undefined);
+  else if (r === 'tidied') flash(`Scheme tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
+  else if (r === 'fitted') flash(`Each arrow fitted to its own text. ${held || 'Smart Clean again to make them all the same length.'}`, held ? 6000 : 4000);
+  else if (held) flash(held, 6000);
 }
 
 /** Arrow Type: make the selected arrows reaction, mechanism or plain arrows. */
@@ -5355,18 +5409,19 @@ async function cleanUpChoices(): Promise<void> {
       atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
       bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
     }));
-    // (its repeat brackets where they will go)
-    const fit = relaidWithBrackets(d, laid);
+    // (its repeat brackets where they will go, and as drawn where brackets elsewhere on the page keep it from being laid out)
+    const fit = relaidWithBrackets(doc, laid);
     d.bulk(() => {
       for (const l of fit.layouts) { for (const [id, p] of l.atoms) d.updateAtom(id, p); for (const [id, p] of l.bonds) d.updateBond(id, p); }
-      for (const [id, at] of fit.brackets) d.updateShape(id, at);
+      for (const [id, at] of fit.brackets) if (d.shapes.has(id)) d.updateShape(id, at);
     });
     const pic = recordPicture(d, 6);
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
   };
   const got = await askCleanUpOption(labels, preview);
   if (!got) return;
-  if (!editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror)) && editor.bracketsHeld) flash(BRACKETS_HELD, 5000);
+  const did = editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
+  if (editor.bracketsHeld) flash(did ? SOME_HELD : BRACKETS_HELD, did ? 6000 : 5000);
 }
 
 /**
@@ -5389,6 +5444,7 @@ function schemeFrom(got: Record<string, string>): Partial<SchemePrefs> {
     listLeft: got.listLeft !== 'false',
     helpers: got.helpers === 'true', fit: got.fit === 'true', sameLength: got.sameLength === 'true',
     roleReach: bonds(got.roleReach), roleLane: bonds(got.roleLane),
+    numberAbove: got.numberPlace === 'above',
   };
 }
 
@@ -5419,6 +5475,9 @@ async function schemeSettings(): Promise<void> {
     dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results), 0.2),
     dist('resultsMin', 'Minimum gap between arrow and Results', String(Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10), 0.5),
     { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
+    { name: 'hNumbers', label: 'Compound numbers', value: '', type: 'heading', sec: 'numbers' },
+    { name: 'numberPlace', label: 'Number a structure that has a yield', value: p.numberAbove ? 'above' : 'below', options: [{ value: 'below', label: 'Below the yield' }, { value: 'above', label: 'Above the yield' }],
+      help: 'Where Number Compounds and Add ID Label put a new number when a yield or other text is already under the structure. Above the yield moves that text down.' },
     { name: 'hRoles', label: 'Reaction roles and guides', value: '', type: 'heading', sec: 'roles' },
     { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
     { name: 'roles', label: 'Outline the roles of a selected reaction arrow', type: 'checkbox', value: String(editor.showRoles),
@@ -5468,7 +5527,7 @@ async function numberCompounds(): Promise<void> {
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
-  const n = editor.numberCompounds({ start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
+  const n = editor.numberCompounds({ above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
 }
@@ -5508,13 +5567,19 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   const fresh = newIds(numbering.style, base, unlabelled, inUse, numbering.prefix, numbering.suffix);
   if (!fresh) { flash('Roman numerals go up to MMMCMXCIX (3999), so there is no next one for this ID label. Count another way in Number Compounds, then add it again.', 8000); return; }
   const made: number[] = [];
+  // (a yield under a structure already: the number goes below it, or above it, as Number Compounds puts it)
+  const items = schemeItems(doc, m), textsOf = textsUnder(items, doc, doc.style.bondLength);
+  // (under the ion the ID goes under, the largest of a salt's)
+  const standing = (f: ReadonlySet<number>) => { const [it] = items.filter((x) => x.atoms.some((a) => f.has(a))).sort((p, q) => q.atoms.length - p.atoms.length); return it && textsOf(it); };
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
       const k = keys.size ? wholeKey(doc, keys, f) : undefined;
       const text = role === 'caption' ? '' : (k && known.get(k)) || fresh.shift()!;
       if (k && role === 'label' && !known.has(k)) known.set(k, text);
+      const under = role === 'label' ? standing(f) : undefined;
       const c = doc.addCaption(lookCaption(doc, role, f, [{ text }]));
       placeAttached(doc, c, m);
+      if (placeNumber(doc, c.id, under, schemePrefs.numberAbove, m)) moveBelow(doc, under!, c.id, m);
       made.push(c.id);
     }
   });
@@ -6777,6 +6842,7 @@ const ws: Workspace = new Workspace(doc, {
   // (a box that takes its text only when left, such as a sheet's text box, is left first, so the tab reads unsaved)
   closing: () => { leaveTypedBox(); finishTab(); },
   typingHeld: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
+  typingCell: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingCell(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform still being drawn ends in it)
   paneLeave: () => { editor.finishUnfinished(); editor.closeCaption(); },
   // (a canvas beside a document or sheet reloaded from disk: at the zoom and scroll it had there)
@@ -6838,8 +6904,8 @@ const ws: Workspace = new Workspace(doc, {
   chemdrawObjects: (program) => (program === 'Word' ? officeStructures.docx : officeStructures.pptx) === 'chemdraw',
   opened: (tab) => { keeper.opened(tab); void noteFileCompounds(tab).catch(() => {}); },
   styleSheet: (tab, style) => void offerStyleSheet(tab, style),
-  dropped: (tab) => {
-    keeper.dropped(tab);
+  dropped: (tab, heir) => {
+    keeper.dropped(tab, heir);
     // an SI project: Chem SI Assistant can open it for editing again
     // (once what was being typed in it has been written: the history and the lock go after the last save)
     // (and its Word snapshot saved, if it changed since the last one, while the lock is still held)
@@ -8744,9 +8810,11 @@ function fitSoon(): void {
   if (fitQueued) return;
   fitQueued = requestAnimationFrame(() => { fitQueued = 0; fitTabs(); });
 }
-/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs and its tabs. */
+/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs. */
 const fitWatch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => fitSoon()) : null;
 function watchFit(el: Element | null): void { if (el) fitWatch?.observe(el); }
+/** A ribbon's tabs coming and going: its list of tabs has no box of its own (display: contents), so no change of size tells. */
+const tabsWatch = new MutationObserver(() => fitSoon());
 // (the window narrower or wider, the menu bar's or a ribbon's tabs wider or narrower, the fonts loaded: fitted again)
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
@@ -9090,18 +9158,21 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   // an object in a document someone sent could be a program in disguise: anything but a
   // document or picture is opened only after the person says yes, as Word asks
   if (!await mayOpenObject(written.name)) return null;
-  let path: string;
+  let path: string, dir = '';
+  // (its temporary copy goes with the tab: the file may be private. One its program still holds open may stay, on Windows)
+  const discard = () => { if (dir) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
   try {
-    const dir = await invoke<string>('ole_object_folder');
+    dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
     await writeFile({ kind: 'path', path }, written.name, file.bytes, { description: written.name, extension: written.extension, mime: 'application/octet-stream' }, { own: true });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
   } catch (e) {
+    discard();
     return `Could not open ${written.name}: ${String(e)}`;
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
-  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
+  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), gone: discard, emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
   return null;
 }
 
@@ -9280,7 +9351,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const kept = parts.map((p) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms, groups); return { mb, src: ms[0] }; });
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   // (with its chiral flag and its repeat groups' brackets: put back from the library as drawn)
-  const drawn = parts.map((p) => extractDrawing(d, libraryPart(d, p, owners, groups)).contents());
+  const drawn = parts.map((p) => copiedDrawing(d, libraryPart(d, p, owners, groups)).contents());
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
@@ -9742,7 +9813,8 @@ function fileRefHolders(): RefHolder[] {
   const out: RefHolder[] = [];
   for (const t of [here, ...ws.fileTabs.filter((x) => x !== here)]) {
     const changed = () => ws.noteChange(t);
-    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, changed));
+    // (a table cell, note or header typed into starts again from the text as changed: it holds a copy of its own)
+    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, () => { docMode?.typingAgain(t.document); changed(); }));
     else if (t.deck) out.push(deckHolder(String(t.id), t.name, t.deck, t.mode === 'design', changed));
   }
   return out;
@@ -10210,7 +10282,7 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   const { found: drawings, pages, leftOut } = found;
   const missed = leftOut.length ? ` A picture on page${leftOut.length > 1 ? 's' : ''} ${leftOut.join(', ')} could not be read and wasn’t searched.` : '';
   if (!drawings.length) { flash(`No drawings were found in this PDF.${missed} If its pages are scans, try Import Structures from Picture on a screenshot.`, 8000); return; }
-  flash(`Found ${drawings.length} drawings.${missed}`, missed ? 8000 : undefined);
+  flash(`Found ${drawings.length} ${drawings.length === 1 ? 'drawing' : 'drawings'}.${missed}`, missed ? 8000 : undefined);
   await importPdfDrawings({ ...importHost, place: placeReadIn(from, importHost.place) }, drawings, pages, {
     file: f.name,
     title: 'Import Structures from PDF',
@@ -10381,32 +10453,26 @@ async function drawingStyleDialog(): Promise<void> {
   const hasStructures = deck ? deck.slides.some((_, i) => deck.docOf(i).atoms.size > 0)
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
+  const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
   const got = await editDrawingStyle({
     current, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
-    isDefault: modeStyleFor(mode) === current.name, hasStructures,
+    isDefault, hasStructures,
     preview: (st, focus) => stylePreview(st, undefined, undefined, focus),
     // a style saved in the window is kept even when the window is cancelled
     saveOwn: (own) => { ownStyles = own; storeSettings(); },
     onOpenSchemes: () => settingsWindow.open('schemes'),
   });
   if (!got || focusTab() !== tab) return;
-  ownStyles = got.own;
   // Set as Default: new files start in it too
   if (settingsWindow.mode === 'default') got.forNew = true;
-  if (got.forNew) modeStyles[mode] = got.style.name;
-  else if (modeStyleFor(mode) === current.name) {
-    // the box was ticked and is now not: no longer the default for new tabs, back to the standard
-    // one (or, where that is this style, plain ACS). A box never ticked changes no default, even
-    // when the style picked is the default already (review F024).
-    delete modeStyles[mode];
-    if (modeStyleFor(mode) === got.style.name) modeStyles[mode] = 'ACS Document 1996';
-  }
-  if (modeStyles[mode] && !styleNamed(modeStyles[mode]!, ownStyles)) {
-    // a default that isn't a built-in style is kept as one of your own, so new tabs can find it
-    ownStyles = [...ownStyles, { ...got.style }];
-  }
+  // (another window of this same file is not another tab in the style)
+  const others = ws.tabs.filter((t) => t !== tab && !(deck && t.deck === deck) && !(book && t.book === book) && !(file && t.document === file));
+  const openStyles = others.flatMap((t) => (t.si ? siStyleOf(t.si) : t.deck?.master.drawing ?? t.book?.drawingStyle ?? t.document?.t.drawingStyle ?? liveDoc(t)?.style)?.name ?? []);
+  const kept = chooseStyle({ own: got.own, modeStyles }, mode, MODE_STYLE_DEFAULTS[mode], got, isDefault, openStyles);
+  ownStyles = kept.own;
+  modeStyles = kept.modeStyles;
   storeSettings();
-  const next = got.style;
+  const next = kept.style;
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));
@@ -11056,7 +11122,7 @@ async function batchConvert(): Promise<void> {
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
         // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
-        try { const name = await freeBatchName(it.name, format, used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true }); } finally { releaseBatchName(folder, name); } }
+        try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready); }
         catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
       } else out.push({ stem: it.name, bytes });
       done++;
@@ -11067,7 +11133,7 @@ async function batchConvert(): Promise<void> {
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
-      if (folder) { smiName = await freeBatchName('converted', 'smi', used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(smiName) }, smiName, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true }); } finally { releaseBatchName(folder, smiName); } }
+      if (folder) smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true, createNew: true }), fileThereAlready);
       else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
     } else if (!folder) {
       const zip: Record<string, Uint8Array> = {};
@@ -11177,31 +11243,16 @@ interface PdfWatch { hide(): void; show(): void; progress(done: number, total: n
 
 /** The pictures in a tab that may carry effects (its slides, master and layouts, a document's pictures and figures, or the drawing). */
 function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
-  const out: FxPicture[] = [];
-  // (a shape filled with a picture too: its picture is cut to the shape once loaded)
-  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) { if (s.kind === 'picture') out.push(s); else if (s.picFill?.src) out.push({ src: s.picFill.src }); } };
   if (tab.document && tab.mode === 'document') {
-    for (const o of Object.values(tab.document.t.objects)) {
-      if (o?.kind === 'picture') out.push(o);
-      else if (o?.kind === 'drawing') add(o.contents.shapes);
-    }
-  } else if (tab.deck) {
-    const deck = tab.deck;
-    // (with the slides', master's and title slides' background pictures and the master's logo, which
-    // are drawn too: coordinators #866)
-    const bg = (b: { kind: string; src?: string } | undefined) => { if (b?.kind === 'picture' && b.src) out.push({ src: b.src }); };
-    for (const i of slides ?? deck.slides.map((_s, k) => k)) { add(deck.docOf(i).shapes.values()); bg(deck.slides[i]?.background); }
-    add(deck.master.items?.shapes);
-    for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
-    bg(deck.master.fill);
-    // (pictures in a PowerPoint template's own artwork)
-    add(deck.master.art?.master?.contents?.shapes);
-    for (const l of Object.values(deck.master.art?.layouts ?? {})) add(l?.contents?.shapes);
-    bg(deck.master.titleSlide?.fill);
-    if (deck.master.logo?.src) out.push({ src: deck.master.logo.src });
-  } else add(ws.docOf(tab).shapes.values());
-  return out;
+    return Object.values(tab.document.t.objects).flatMap((o): FxPicture[] => (o?.kind === 'picture' ? [o] : o?.kind === 'drawing' ? shapePictures(o.contents.shapes) : []));
+  }
+  const deck = tab.deck;
+  if (deck) return deckPictures(deck, slides ?? deck.slides.map((_s, k) => k));
+  return shapePictures(ws.docOf(tab).shapes.values());
 }
+
+/** Said when a drawing to export holds nothing but pictures that couldn't be read. */
+const PICTURE_NOT_READ = 'Not exported: the picture could not be read. Try again once it shows.';
 
 /** Wait for the R/S and E/Z labels of what is about to be exported, printed or shown (`slides`: these only, a canvas slide's as its pages have them). */
 const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise<boolean> =>
@@ -11225,21 +11276,26 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   let attach: PdfAttachment[] | null = null;
   // (hidden slides left out, to say so)
   let left = 0;
+  // (pictures left out because the settings that hide part of them couldn't be worked in, to say so too)
+  let unmade = 0;
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen, figures as shapes and text so they stay sharp
     // (a figure laid out while its picture loaded, the picture there now: laid out again first, not at its placeholder size)
     if (figures.takeLoadingSeen()) docMode?.fontsChanged();
-    pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
+    pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
     refreshZooms(deck);
+    // (a layout's picture is counted once, not for every slide it is on)
+    const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).map((p) => ({
       w: deck.size.w, h: deck.size.h,
-      items: recordSlide(p.page, p.doc),
+      items: recordSlide(p.page, p.doc, undefined, (_n, them) => lost.page(them)),
     })));
+    unmade = lost.count;
     if (!pages.length) { flash('Every slide is hidden, so there is nothing to put in a PDF. Right-click a slide ▸ Hide Slide to show it again.'); return; }
   } else {
     // a copy of the drawing, the picture recorded from it and the drawing to attach, before the Save As window opens, which
@@ -11247,7 +11303,12 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     // opens the PDF again as the drawing: only what the PDF shows, and not with a cropped picture, which the drawing keeps whole.
     const taken = takeForExport(doc, { keep: keepDrawingInPictures, cdxmlName: withExtension(name, 'cdxml'), margin: 18, measure: measureText });
     const pic = taken.pic;
-    if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
+    if (!pic) {
+      const lost = unreadFxPictures(taken.snap).length + unreadFills(taken.snap);
+      flash(lost ? PICTURE_NOT_READ : 'There is nothing to put in a PDF yet.', lost ? 8000 : undefined);
+      return;
+    }
+    unmade = pic.missed ?? 0;
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
     if (taken.inside !== null) attach = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(taken.inside) }];
@@ -11263,7 +11324,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   let missed = 0;
   try {
     // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
-    missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+    missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
     const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
@@ -11271,7 +11332,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed || !labels ? 8000 : undefined);
+  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed + unmade ? `; ${leftOutOfPages(missed, unmade)}` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed + unmade || !labels ? 8000 : undefined);
 }
 
 // ---------------------------------------------------------------- printing
@@ -11281,7 +11342,7 @@ const pageSvgOf = (p: PdfPage) => {
   return itemsToSvg(p.items, { x1: x, y1: y, x2: x + p.w, y2: y + p.h }, true);
 };
 
-const missedNote = (missed: number) => (missed ? `${missed === 1 ? 'one cropped picture could not be read or cut and is' : `${missed} cropped pictures could not be read or cut and are`} left out` : '');
+const missedNote = (missed: number, effects = 0) => (missed + effects ? leftOutOfPages(missed, effects, 'are') : '');
 
 /**
  * File > Print (Ctrl+P) and Print Preview: the Print screen for the tab in front, its choices down
@@ -11320,7 +11381,7 @@ function printSource(tab: Tab): PrintSource | null {
   // part would still be in a PDF printed from here for anyone to take out (one that can't be read is left out)
   const cut = async (lists: Item[][]): Promise<{ lists: Item[][]; missed: number }> => {
     const pages = lists.map((items) => ({ items }));
-    const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+    const missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
     return { lists: pages.map((p) => p.items), missed };
   };
   if (sheetActive()) {
@@ -11352,7 +11413,7 @@ function printSource(tab: Tab): PrintSource | null {
           const total = wb ? wb.sheets.reduce((n, _s, i) => n + sheetMode.printedCount(i), 0) : 0;
           for (let i = 0; wb && i < wb.sheets.length; i++) {
             const one = { sheet: i, selection: false, ignoreArea: false };
-            const objects = await sheetMode.printedObjects(one, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+            const objects = await sheetMode.printedObjects(one, imagePixels, printCutProgress).finally(endPrintCutProgress);
             // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
             if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
             const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: { from: pages.length + 1, total } });
@@ -11363,7 +11424,7 @@ function printSource(tab: Tab): PrintSource | null {
           return pages.length ? { pages, note: missedNote(missed) } : { error: 'There is nothing in this workbook to print.' };
         }
         const how = { selection: o.sheetWhat === 'selection', ignoreArea: o.sheetWhat === 'used' };
-        const objects = await sheetMode.printedObjects(how, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+        const objects = await sheetMode.printedObjects(how, imagePixels, printCutProgress).finally(endPrintCutProgress);
         // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
         if (sheetMode.view.sheet !== objects.sheet) return { error: 'The sheet changed while its pictures were made ready.' };
         const got = sheetMode.printedSheet({ ...how, file: tab.name, cut: objects });
@@ -11391,12 +11452,13 @@ function printSource(tab: Tab): PrintSource | null {
       make: async (o) => {
         const review = reviewOf(o.markup);
         const only = o.which === 'selection' ? (o.markup ? picked.marked : picked.plain) : null;
-        const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic);
+        let unmade = 0;
+        const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
         if (!pages.length) return { error: 'There is nothing in this document to print.' };
-        const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+        const missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
         let current = 0;
         try { current = docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
-        return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed) };
+        return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed, unmade) };
       },
     };
   }
@@ -11408,8 +11470,10 @@ function printSource(tab: Tab): PrintSource | null {
     const pagesOf = (i: number) => { let p = split.get(i); if (!p) { p = slidePages(deck, i); split.set(i, p); } return p; };
     // (each slide's picture, its keyframe k: those of a printout cut together, each picture read once)
     const slides = async (list: [number, number][]) => {
-      const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc); }));
-      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, true)), missed: got.missed };
+      // (a layout's picture is counted once, not for every slide it is on)
+      const lost = new LeftOutPictures();
+      const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc, undefined, (_n, them) => lost.page(them)); }));
+      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, true)), missed: got.missed, unmade: lost.count };
     };
     const W = deck.size.w, H = deck.size.h;
     if (tab.mode === 'design') {
@@ -11418,7 +11482,7 @@ function printSource(tab: Tab): PrintSource | null {
         makeKey: () => '',
         make: async () => {
           const got = await slides(deck.slides.map((_s, i): [number, number] => [i, 0]));
-          return { pages: got.svgs.map((html) => ({ html, w: W, h: H })), current: deck.index, note: missedNote(got.missed) };
+          return { pages: got.svgs.map((html) => ({ html, w: W, h: H })), current: deck.index, note: missedNote(got.missed, got.unmade) };
         },
       };
     }
@@ -11451,7 +11515,7 @@ function printSource(tab: Tab): PrintSource | null {
             // a slide's comments after its last keyframe
             if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: W, h: H });
           });
-          return { pages, note: missedNote(got.missed) };
+          return { pages, note: missedNote(got.missed, got.unmade) };
         }
         // the outline and handouts are laid out on the paper chosen (the usual paper here when none is)
         const paper = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
@@ -11469,7 +11533,7 @@ function printSource(tab: Tab): PrintSource | null {
             pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + 1, measure, placeSvg), w: size.w, h: size.h });
             if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: size.w, h: size.h });
           });
-          return { pages, note: missedNote(got.missed) };
+          return { pages, note: missedNote(got.missed, got.unmade) };
         }
         const setup: HandoutSetup = o.slideLayout === 'master' ? { ...(m.handout ?? defaultHandout()) } : { ...(m.handout ?? defaultHandout()), perPage: Number(o.slideLayout) as HandoutSetup['perPage'] };
         setup.frame = o.frame;
@@ -11478,7 +11542,7 @@ function printSource(tab: Tab): PrintSource | null {
         for (let first = 0, page = 1; first < firsts.length; first += setup.perPage, page++) {
           pages.push({ html: handoutPageSvg(m, deck.size, setup, firsts.slice(first, first + setup.perPage), page, placeSvg, paper), w: L.page.w, h: L.page.h });
         }
-        return { pages, note: missedNote(got.missed) };
+        return { pages, note: missedNote(got.missed, got.unmade) };
       },
     };
   }
@@ -11509,10 +11573,10 @@ function printSource(tab: Tab): PrintSource | null {
         // the page in the middle of the window (Print Current Page)
         const v = renderer.visibleRect(0), at = pageKey(Math.floor((v.x1 + v.x2) / 2 / pg.w), Math.floor((v.y1 + v.y2) / 2 / pg.h));
         const current = Math.max(0, list.findIndex(({ c, r }) => pageKey(c, r) === at));
-        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed)].filter(Boolean).join('; ') };
+        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed, pic.missed)].filter(Boolean).join('; ') };
       }
       const b = pic.box;
-      return { pages: [{ html: itemsToSvg(items, b, true), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed) };
+      return { pages: [{ html: itemsToSvg(items, b, true), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed, pic.missed) };
     },
   };
 }
@@ -11570,6 +11634,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   let png: (k: number) => HTMLCanvasElement;
   let snap: Doc | null = null;
   let unmade = 0;
+  const vector = type === SVG || type === EMF || type === EPS;
   if (deck) {
     const i = deck.index;
     refreshZooms(deck, i);
@@ -11581,12 +11646,12 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
     const slide = snapshotOf(at.doc);
-    // (as for a drawing below: a picture whose effects picture isn't there is left out of an SVG,
+    // (as for a drawing below: a picture whose effects picture isn't there is left out of an SVG, EMF or EPS,
     // and said, not written whole; the copy is the export's alone)
-    unmade = type === SVG ? dropUnreadFx(slide) : 0;
+    unmade = vector ? dropUnreadFx(slide) : 0;
     // (and the same for the master's, layout's and template artwork's pictures drawn behind it)
-    const layers = type === SVG ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;
-    items = () => ({ items: recordSlide(page, slide, layers).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
+    const layers = vector ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;
+    items = () => ({ items: recordSlide(page, slide, layers, (n) => { unmade += n; }).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
     png = (k) => {
       const c = document.createElement('canvas');
       paintSlide(c, w, h, k, page, slide);
@@ -11598,12 +11663,18 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     snap = taken.snap;
     inside = taken.inside;
     note = taken.note;
-    // (an SVG is a file given to someone: a picture cut to a shape or with its background removed
+    // (an SVG, EMF or EPS is a file given to someone: a picture cut to a shape or with its background removed
     // whose effects picture isn't there would be in it whole, so it is left out, and said; the
-    // copy is the SVG's alone)
-    unmade = type === SVG ? dropUnreadFx(snap) : 0;
+    // copy is the file's alone)
+    unmade = vector ? dropUnreadFx(snap) : 0;
     const pic = unmade ? recordPicture(snap, 4) : taken.pic;
-    if (!pic) { flash(unmade ? 'Not exported: the picture could not be read. Try again once it shows.' : 'There is nothing to export yet.', unmade ? 8000 : undefined); return; }
+    if (!pic) {
+      const lost = unmade + unreadFxPictures(snap).length + unreadFills(snap);
+      flash(lost ? PICTURE_NOT_READ : 'There is nothing to export yet.', lost ? 8000 : undefined);
+      return;
+    }
+    // (a shape's picture fill that isn't there is left out as it is recorded)
+    if (vector) unmade += pic.missed ?? 0;
     const b = pic.box;
     w = b.x2 - b.x1; h = b.y2 - b.y1;
     const back = clear ? [] : [{ kind: 'path' as const, segs: [{ k: 'M' as const, x: b.x1, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y2 }, { k: 'L' as const, x: b.x1, y: b.y2 }, { k: 'Z' as const }], fill: '#ffffff' }];
@@ -11614,14 +11685,14 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       return pictureCanvas(snap!, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
     };
   }
-  const recorded = type === SVG || type === EMF || type === EPS ? items() : null;
+  const recorded = vector ? items() : null;
   const target = await saveFileDialog(withExtension(name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   try {
     if (type === SVG) {
       // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
       const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      const cut = await cropPicturesForSvg(p.items, imagePixels);
       const text = itemsToSvg(cut.items, p.box);
       await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
       const left = cut.missed + unmade;
@@ -11631,16 +11702,18 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       const p = recorded!;
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
       let missed = 0;
-      const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
+      const emf = await itemsToEmfWithPictures(p.items, p.box, async (src, part) => { const px = await imagePixels(src, part).catch(() => null); if (!px && !part) missed++; return px; });
       await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
-      if (missed) note += ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
+      const left = missed + unmade;
+      if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
     }
     else if (type === EPS) {
       // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
       const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      const cut = await cropPicturesForSvg(p.items, imagePixels);
       await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
-      if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
+      const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
+      if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;
     }
     else {
       const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
@@ -11828,9 +11901,10 @@ templateChem.toStructure = async (smiles, wb) => {
 
 /**
  * Cells to the clipboard: our own copy (formulas, structures and formats), an HTML table (Excel
- * and Word keep bold, colours and borders) and tab-separated text.
+ * and Word keep bold, colours and borders) and tab-separated text. 'text' when a browser took only
+ * the text, which can't say it is this copy (a pending Cut needs that to move the cells).
  */
-async function writeCells(own: string, text: string, html: string): Promise<void> {
+async function writeCells(own: string, text: string, html: string): Promise<void | 'text'> {
   forgetCopy();
   if (nativeClipboard) {
     const enc = new TextEncoder();
@@ -11841,6 +11915,7 @@ async function writeCells(own: string, text: string, html: string): Promise<void
     await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
   } catch {
     await navigator.clipboard.writeText(text);
+    return 'text';
   }
 }
 
@@ -11851,7 +11926,7 @@ function cdxmlOnClipboard(text: string): Doc | null {
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
 async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
-  const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
+  const dec = (b: Uint8Array) => trimEndChars(new TextDecoder().decode(b), '\0');
   // (with what the paste says about a ChemDraw copy's element lists, read as plain labels or atoms)
   const drawingOf = (d: Doc): Pick<ClipboardCells, 'drawing' | 'drawingNote'> => {
     fitPasted(d, sheetStyle());
@@ -11967,7 +12042,7 @@ function selectionContents(): Contents | string {
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
   const atoms = new Set(frags.flatMap((f) => [...f]));
   const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-  return extractDrawing(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+  return copiedDrawing(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
@@ -12189,7 +12264,7 @@ host.addEventListener('pointerdown', (e) => {
 // last drawn, text being typed); then Cancel, asking first when something was drawn (ui/in-place.ts)
 let askingDiscard = false;
 window.addEventListener('keydown', (e) => {
-  if (!cellEdit || e.key !== 'Escape' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+  if (!cellEdit || e.key !== 'Escape' || e.defaultPrevented || isTyping(e.target) || keyNotForPage(e, '.menu, #backstage')) return;
   const act = escapeAction({ toolsBusy: editor.escapeHasWork(), changed: doc.canUndo() });
   if (act === 'tools') return;
   e.preventDefault();
@@ -12207,7 +12282,7 @@ window.addEventListener('keydown', (e) => {
 }, true);
 window.addEventListener('keydown', (e) => {
   // Ctrl+Enter: Done
-  if (cellEdit && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !isTyping(e.target)) {
+  if (cellEdit && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !isTyping(e.target) && !modalWindowOpen()) {
     e.preventDefault();
     e.stopPropagation();
     void doneCellStructure();
@@ -12217,7 +12292,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (!sheetActive() || e.defaultPrevented) return;
   const t = e.target as HTMLElement | null;
-  if (isTyping(t) || t?.closest?.('dialog, .menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
+  if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
   if (sheetKey(e)) { e.preventDefault(); return; }
   if (!t || t === document.body) sheetMode.focus();
 });
@@ -12231,6 +12306,9 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'ink-snap': () => COMMANDS['ink-snap'](),
   'ink-convert': () => COMMANDS['ink-convert'](),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
@@ -12773,6 +12851,8 @@ interface SiFileState {
   autoPack?: string;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /**
    * Recovered with no stamp of the file it saves to (the copy was set aside before one was taken):
    * the file may have changed since, so the first save asks, as for a file changed elsewhere.
@@ -13145,7 +13225,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
     // (a stamp that couldn't be read after the save: the next save asks, as at open)
     st.stampUnknown = !st.stamp;
@@ -13300,8 +13380,8 @@ async function toggleSiAutoSave(t: Tab): Promise<void> {
   }
   t.autoSave = on;
   const st = siFileStates.get(t.si) ?? siWebStates.get(t.si)!;
-  if (on) st.autoPaused = false;
-  flash(on ? `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
+  if (on && !st.untilSaved) st.autoPaused = false;
+  flash(on ? st.untilSaved ? `AutoSave on for ${t.name}: it starts once you save the project (Ctrl+S).` : `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
   renderTabs();
 }
 
@@ -13335,7 +13415,10 @@ async function recoverSiCopies(): Promise<void> {
   for (const o of offer) {
     const file = o.src.file && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, o.src.file!)) ? o.src.file : null;
     // (the stamp kept with the copy, null when none could be taken then: never one taken now, after the file may have changed)
-    await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
+    const p = await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
+    // (as for every file reopened after a crash, src/keep/keeper.ts: AutoSave waits for a Save by hand)
+    const st = p && siFileStates.get(p);
+    if (st) st.autoPaused = st.untilSaved = true;
   }
 }
 
@@ -13374,6 +13457,8 @@ interface SiWebState {
   saving: Promise<boolean> | null;
   discarded: boolean;
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /** Its recovery copy in the browser's storage is under this name (si-recovery/<id>). */
   recoveryId: string;
   /** The change count the recovery copy has (to copy only what changed). */
@@ -13576,7 +13661,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
     if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
     st.counter.saved = changes;
@@ -13609,8 +13694,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
 
 /** The project as a .chemsi, packed from memory (what Save writes, and the recovery copy). */
 async function packWeb(st: SiWebState): Promise<Uint8Array> {
-  const [{ packMemory }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
-  return packMemory(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+  const [{ packMemoryInTurns }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
+  return packMemoryInTurns(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
 }
 
 // A recovery copy of each web SI project with unsaved changes, in the browser's storage: a few
@@ -13967,6 +14052,7 @@ const siAccess: SiAccess = {
     if (had && (await had.view) === null && siCompiled.get(link.path) === had) siCompiled.delete(link.path);
     await rereadLinkedSi(link.path, true);
   },
+  saved: async (link) => { const p = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path))?.si; if (p) await siMode?.saved(p); },
   openCompound: (link, key) => {
     const tab = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path));
     if (tab) { openSiCompound(tab, key); return; }
@@ -14151,9 +14237,11 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
     const h = await nativeFirst(['HTML Format']);
     const html = h ? fromCfHtml(h[1]) : undefined;
-    if (text || html) return { text, html };
+    if (text) return { text, html };
+    // (HTML with no text, as a web page's Copy Image puts beside its picture: both, and the document takes the picture when the HTML gives nothing)
     const p = await readNativeClipboard();
-    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {};
+    if (p.kind === 'drawing') return drawn(p.doc);
+    return { ...(html ? { html } : {}), ...(p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {}) };
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
@@ -14168,7 +14256,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   const cells = e ? null : copiedCellsHtml(text);
   if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
-  return {};
+  return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
 /** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML). */
@@ -14200,6 +14288,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'ink-snap': () => COMMANDS['ink-snap'](),
   'ink-convert': () => COMMANDS['ink-convert'](),
   'insert-shapes': () => {
@@ -14299,7 +14390,7 @@ const DOC_ANY = new Set(['export-pdf', 'print']);
 window.addEventListener('keydown', (e) => {
   if (!docActive() || e.defaultPrevented) return;
   const t = e.target as HTMLElement | null;
-  if (isTyping(t) || t?.closest?.('dialog, .menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
+  if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
   if (docKey(e)) { e.preventDefault(); return; }
   if (!t || t === document.body) docMode.focus();
 });
@@ -15408,7 +15499,13 @@ const COMMANDS: Record<string, () => unknown> = {
   'arrow-symmetric-join': () => { const j = editor.pickedJoin(); if (!j || !editor.setJoinKind(j.id, j.join, 'symmetric')) flash(WHY.joinHandle); },
   'arrow-shape-u': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('u')) flash('The selected arrows are U-turns already.'); },
   'arrow-shape-loop': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('loop')) flash('The selected arrows are loops already.'); },
-  'arrow-reverse': () => { if (!editor.reverseArrows()) flash(WHY.curved); },
+  'arrow-reverse': async () => {
+    if (!editor.reverseNeedsPairs) { if (!editor.reverseArrows()) flash(WHY.curved); return; }
+    const here = sameDrawing('Reverse Direction');
+    const { stepPairs } = await import('./morph/step-pairs');
+    if (here.left()) return;
+    editor.reverseArrows((id) => stepPairs(doc, id, renderer));
+  },
   'arrow-smooth-path': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.tidyPaths('smooth')) flash('The selected arrows have no sharp corners.'); },
   'arrow-simplify-path': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.tidyPaths('simplify')) flash('The selected arrows can\'t be drawn with fewer bends.'); },
   'flip-arrow-bend': () => { if (!editor.flipArrowBend()) flash(WHY.curved); },
@@ -15428,6 +15525,9 @@ const COMMANDS: Record<string, () => unknown> = {
     else flash(warnings.length ? `Drawn. ${warnings[0].text}` : 'Next intermediate drawn from the arrows.', warnings.length ? 7000 : 3000);
   },
   'check-arrows': () => checkArrows(),
+  'resonance-structures': () => { if (resonanceCardOpen()) closeResonanceCard(); else previewResonance(); },
+  'draw-resonance': () => { const r = pickedResonance(); if (r) placeResonance(r); },
+  'practice-resonance': () => { const r = pickedResonance(); if (r) practiceResonance(r); },
   'attach-arrow': () => {
     const n = editor.attachArrows();
     flash(n ? `${n === 1 ? 'Attached to' : `${n} objects attached to`} the structure.` : WHY.attach);
@@ -15609,9 +15709,9 @@ const COMMANDS: Record<string, () => unknown> = {
     flash(names.length ? 'On the clipboard: ' + names.join(', ') : 'The clipboard is empty.', 15000);
   },
 };
+// Format ▸ Favorites on the right-click menu: the first twenty by number, in every kind of tab with formatting to keep
+for (let i = 0; i < 20; i++) for (const c of [COMMANDS, SHEET_COMMANDS, DOC_COMMANDS]) c[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPictureStyle(p.look);
-// the right-click menu's Format Favorites (the first twenty)
-for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
 COMMANDS['command-log'] = () => {
@@ -15929,7 +16029,7 @@ function placeOneRow(): void {
     const tablist = row.querySelector(':scope > .rb-tablist')!;
     // (its ribbon's tabs coming and going, an object's own among them, fit the row again)
     watchFit(row);
-    watchFit(tablist);
+    tabsWatch.observe(tablist, { subtree: true, childList: true, attributeFilter: ['hidden'] });
     if (qa.previousElementSibling !== tablist) tablist.after(qa);
     if (search.previousElementSibling !== (tabsInMenu ? tabsEl : qa) || search.parentElement !== row) qa.after(search);
   }
@@ -15987,7 +16087,7 @@ function focusWork(): void {
  * it (null when that part isn't showing).
  */
 const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
-  { inside: 'header', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
+  { inside: 'header, #quick-bar', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
   { inside: '#tabs', first: () => $('#tabs').querySelector<HTMLElement>('[aria-selected="true"]') ?? $('#tabs').querySelector<HTMLElement>('[role="tab"], button') },
   { inside: '.ribbon', first: () => [...document.querySelectorAll<HTMLElement>('.ribbon')].find(onScreenEl)?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], button:not([disabled])') ?? null },
   { inside: '#tools', first: () => onScreenEl($('#tools')) ? $('#tools').querySelector<HTMLElement>('button.tool.active') ?? $('#tools').querySelector<HTMLElement>('button.tool') : null },
@@ -15996,11 +16096,24 @@ const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
 ];
 function onScreenEl(el: Element): boolean { return el.getClientRects().length > 0; }
 
+/**
+ * Which of the window's parts holds this (-1: none). Parts are one inside another (the file tabs in
+ * the header or the ribbon's row, Quick Access in that row), so it is the innermost one.
+ */
+function regionOf(a: Element): number {
+  let at = -1, box: Element | null = null;
+  REGIONS.forEach((r, i) => {
+    const el = a.closest(r.inside);
+    if (el && (!box || (box !== el && box.contains(el)))) { at = i; box = el; }
+  });
+  return at;
+}
+
 /** Move the keys to the next (or previous) part of the window. */
 function cycleRegion(step: 1 | -1): void {
   showMenu(null);
   const a = document.activeElement as HTMLElement | null;
-  let at = a ? REGIONS.findIndex((r) => a.closest(r.inside)) : -1;
+  let at = a ? regionOf(a) : -1;
   if (at < 0) at = step > 0 ? -1 : REGIONS.length;
   for (let k = 1; k <= REGIONS.length; k++) {
     const r = REGIONS[(at + step * k + REGIONS.length * 2) % REGIONS.length];
@@ -16019,22 +16132,22 @@ window.addEventListener('keydown', (e) => {
   altAlone = false;
   // Ctrl+F6 works from anywhere, a text box too
   const chord = chordOf(e);
-  const region = chord && !(e.target as HTMLElement | null)?.closest?.('dialog') ? keymap.lookup('command', chord, e) : null;
+  const region = chord && !keyNotForPage(e) ? keymap.lookup('command', chord, e) : null;
   const step = region === 'command next-region' ? 1 : region === 'command prev-region' ? -1 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
-  if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
+  if (e.key === 'Escape' && backstage?.isOpen && !keyNotForPage(e)
     && !showingBeside(null) && !showingBeside(null, '.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
     e.preventDefault(); e.stopImmediatePropagation();
     backstage.close();
     return;
   }
-  if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null)) {
+  if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null) && !modalWindowOpen()) {
     e.preventDefault(); e.stopImmediatePropagation();
     showMenu(null);
     return;
   }
-  if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) return;
+  if (isTyping(e.target) || keyNotForPage(e)) return;
   if (e.key === 'F10' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
     e.preventDefault();
     if (backstage?.isOpen) backstage.close();
@@ -16049,16 +16162,32 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
-// Undo and Redo in the SI Project tab, and in Slide Sorter and Notes Page view (which keep the slide's own keys off),
-// on the keys set for them (a text box keeps its own undo while typing)
+// F5, Ctrl+R, Ctrl+P and Ctrl+S behind a modal window: not the browser's either
+window.addEventListener('keydown', (e) => holdPageKeys(e), true);
+// Escape ends a pending Cut or Copy in a sheet wherever the keys are (the ribbon, the formula bar), as it does in the grid;
+// in a window or an open menu it only closes that
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !sheetActive() || cellEdit || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+  sheetMode?.escapeCopy();
+});
+// Undo and Redo in the SI Project tab, in a document's Find box, and in Slide Sorter and Notes Page view (which keep the slide's own keys off),
+// on the keys set for them (a text box keeps its own undo while something typed in it can be undone; on a slide's notes, always)
+watchFieldTyping();
+historyKeys.of = (e) => {
+  const chord = chordOf(e);
+  const action = chord ? keymap.lookup('command', chord, e) : null;
+  const verb = action ? parseAction(action).arg : '';
+  return verb === 'undo' || verb === 'redo' ? verb : null;
+};
 const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;
-window.addEventListener('keydown', historyKeyHandler({ active: () => ws.active.mode === 'si' || slidesCovered(), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
+const inDocFind = (e: KeyboardEvent) => docActive() && !!(e.target as HTMLElement | null)?.closest?.('.doc-find');
+window.addEventListener('keydown', historyKeyHandler({ active: (e) => !keyNotForPage(e, '.menu, #backstage') && (ws.active.mode === 'si' || inDocFind(e) || slidesCovered()), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Alt') return;
   const alone = altAlone;
   altAlone = false;
   if (!alone || pointerHeld) { if (!inMenuBar()) document.body.classList.remove('show-mnemonics'); return; }
-  if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) { document.body.classList.remove('show-mnemonics'); return; }
+  if (isTyping(e.target) || keyNotForPage(e)) { document.body.classList.remove('show-mnemonics'); return; }
   e.preventDefault();
   if (backstage?.isOpen) { backstage.close(); document.body.classList.remove('show-mnemonics'); }
   else if (inMenuBar() || openMenu) leaveMenuBar();
@@ -16491,7 +16620,7 @@ splitInsert.addEventListener('click', async () => {
   if (!pair || cellEdit) return;
   editor.closeCaption();
   const live = ws.pane === pair.drawing || ws.active === pair.drawing;
-  const part = extractDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copySelection() : null);
+  const part = copiedDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copySelection() : null);
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
@@ -16502,7 +16631,7 @@ splitInsert.addEventListener('click', async () => {
     sheetMode?.putStructure(part.contents());
   } else {
     const deck = deckNow();
-    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     const here = sameDrawing('The structure', 'inserted');
     if (!(await labelsAllowPaste(part, 'inserted')) || here.left()) return;
     const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
@@ -17014,7 +17143,7 @@ const restartHooks: RestartHooks = {
   // (an SI project's AutoSave is held off by its own state)
   // (a project open from the browser's files as well as the desktop's)
   paused: (t) => keeper.isPaused(t) || !!(t.si && (siFileStates.get(t.si) ?? siWebStates.get(t.si))?.autoPaused),
-  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
+  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = st.untilSaved = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
   adopt: (t, file, data, token) => keeper.adopt(t, file, data, token),
@@ -17155,7 +17284,7 @@ const feedback = new FeedbackDialog({
       g.fillStyle = '#fff';
       g.fillRect(0, 0, out.width, out.height);
       g.drawImage(c, 0, 0);
-      return out.toDataURL('image/png');
+      return canvasPngUrl(out);
     } catch {
       return null;
     }
@@ -17437,6 +17566,8 @@ async function drawingPreferences(): Promise<void> {
       help: 'Check Arrows validates curved arrows as electron movement; Draw Next Intermediate draws the resulting structure (Chemistry ▸ Mechanism Arrows).' },
     { name: 'fromMinus', label: 'Allow arrows to start from a minus charge', type: 'checkbox', value: String(arrowRules.fromMinus),
       help: 'Off: a curved arrow started at an atom with no lone pair drawn adds the lone pair and starts from it. On: it starts from the minus charge. A lone pair that is already drawn is always used.' },
+    { name: 'resonanceTips', label: 'Show resonance structures when pointing at a structure', type: 'checkbox', value: String(resonanceTips.enabled),
+      help: 'Rest the pointer on a structure to see its resonance structures in a tooltip. Chemistry ▸ Resonance Structures shows them at any time.' },
     { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2 },
     { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2,
       help: 'The same for every arrowhead, measured from the letters, bond line or carbon corner it points at. Leave blank to scale automatically with bond length.' },
@@ -17496,6 +17627,7 @@ async function drawingPreferences(): Promise<void> {
   editor.options.arrowProducts = r.arrowProducts === 'true';
   showArrowProducts();
   arrowRules.fromMinus = r.fromMinus === 'true';
+  resonanceTips.enabled = r.resonanceTips === 'true';
   arrowGaps.start = arrowGap(r.startGap);
   arrowGaps.end = arrowGap(r.endGap);
   editor.requestOverlay();
@@ -18091,6 +18223,7 @@ function currentSettings(): Settings {
     rerouteArrows: editor.options.rerouteArrows,
     arrowProducts: editor.options.arrowProducts,
     arrowFromMinus: arrowRules.fromMinus,
+    resonanceTips: resonanceTips.enabled,
     arrowStartGap: arrowGaps.start,
     arrowEndGap: arrowGaps.end,
     cursorAids: { ...editor.aids },
@@ -18375,6 +18508,8 @@ function applySettings(s: Settings): void {
     replacements: s.replacements,
     dictionary: s.dictionary,
   });
+  // (one the settings being applied don't have is taken away, as Delete Abbreviation does)
+  for (const name of Object.keys(ownNicknames)) if (!Object.keys(s.nicknames).includes(name)) removeNickname(name);
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
@@ -18399,6 +18534,7 @@ function applySettings(s: Settings): void {
   editor.options.arrowProducts = s.arrowProducts;
   showArrowProducts();
   arrowRules.fromMinus = s.arrowFromMinus;
+  resonanceTips.enabled = s.resonanceTips;
   arrowGaps.start = s.arrowStartGap;
   arrowGaps.end = s.arrowEndGap;
   editor.aids = { ...s.cursorAids };
@@ -19359,7 +19495,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
-    nmrPanel.attach(panel, []);
+    nmrPanel.attach(panel, [], true);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
@@ -19958,6 +20094,89 @@ function showArrowProducts(): void {
   for (const el of document.querySelectorAll<HTMLElement>('[data-cmd="draw-from-arrows"], [data-cmd="check-arrows"], #arrow-products-rule')) el.hidden = !editor.options.arrowProducts;
 }
 
+/** Why there is nothing to show, for each kind of structure without resonance structures. */
+const NO_RESONANCE: Record<NoResonance, string> = {
+  none: 'This structure has no other reasonable resonance structures: it has no lone pair, charge or empty orbital next to a π bond.',
+  aromatic: 'Draw the ring with alternating single and double bonds first (Chemistry ▸ Highlight and Fill ▸ Aromatic Rings: Circle or Kekulé).',
+  metal: 'Resonance structures are found for main-group structures, not through a metal.',
+  folded: 'A label here (such as Ph or CO₂Et) hides a multiple bond. Expand it to see its resonance structures.',
+  valence: 'An atom here has more than eight electrons. Fix it first (Chemistry ▸ Check Structure).',
+};
+
+/** The resonance structures of the picked structure (or the only one drawn), or null with the reason said. */
+function pickedResonance(): Resonance | null {
+  const atoms = new Set(editor.sel.atoms);
+  for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
+  if (!atoms.size) { const all = doc.fragments(); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
+  if (!atoms.size) { flash(WHY.structure); return null; }
+  // (a counterion picked with it, Na⁺ say, has nothing to show)
+  const more = [...atoms].filter((id) => doc.neighbors(id).length);
+  if (more.length && more.length < atoms.size) { atoms.clear(); for (const id of more) atoms.add(id); }
+  const first = [...atoms][0], own = doc.fragmentOf(first);
+  if ([...atoms].some((id) => !own.has(id))) { flash('Select one structure at a time to see its resonance structures.'); return null; }
+  const r = resonanceOf(doc, atoms);
+  if (typeof r === 'string') { flash(NO_RESONANCE[r], 6000); return null; }
+  return r;
+}
+
+/** Where the drawing is on screen. */
+const canvasRoom = (): Rect => { const b = renderer.overlay.getBoundingClientRect(); return { x1: b.left, y1: b.top, x2: b.right, y2: b.bottom }; };
+
+function placeResonance(r: Resonance, picks = r.list, o: { hybrid?: boolean; labels?: boolean } = {}): void {
+  editor.selectThese(drawResonance(doc, r, picks, o, measureOf));
+  editor.changed();
+}
+
+/** The resonance card beside the structure. It goes when the drawing changes. */
+function previewResonance(given?: Resonance): void {
+  const r = given ?? pickedResonance();
+  if (!r) return;
+  const room = canvasRoom(), box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
+  const e = extent(r.base, measureOf(r.base));
+  for (const c of [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x1, y: e.y2 }, { x: e.x2, y: e.y2 }]) {
+    const p = renderer.toScreen(c);
+    box.x1 = Math.min(box.x1, p.x + room.x1); box.x2 = Math.max(box.x2, p.x + room.x1);
+    box.y1 = Math.min(box.y1, p.y + room.y1); box.y2 = Math.max(box.y2, p.y + room.y1);
+  }
+  const at = doc, version = doc.version;
+  resonanceWatch = () => { if (editor.doc !== at || at.version !== version) closeResonanceCard(); };
+  resonanceTips.hide();
+  showResonanceCard(r, { measure: measureOf, paint: drawDrawing, beside: box, room }, {
+    draw: (picks, o) => placeResonance(r, picks, o),
+    practice: () => practiceResonance(r),
+    closed: () => { resonanceWatch = null; renderer.overlay.focus?.(); },
+  });
+}
+/** Closes the card once what it shows is no longer what is drawn. */
+let resonanceWatch: (() => void) | null = null;
+
+/** Practice: a copy of the structure to change, and the card that checks it. */
+function practiceResonance(r: Resonance): void {
+  const at = doc;
+  const room = canvasRoom(), ids = [...r.base.atoms.keys()], picked = r.picked;
+  // The starting structure as it is now: it may have been moved since. Null once it is no longer the same one.
+  const fresh = (): Resonance | null => {
+    if (ids.some((id) => !at.atoms.has(id))) return null;
+    const now = resonanceOf(at, picked), same = (x: Resonance) => JSON.stringify([[...x.base.atoms.values()].map((a) => [a.id, a.z, a.label, a.charge]), x.list.map((c) => [c.nb, c.pi])]);
+    return typeof now !== 'string' && same(now) === same(r) ? now : null;
+  };
+  showPracticeCard(r, {
+    room, doc: () => at, fresh,
+    changed: () => flash('The structure you started from has changed, so practice has ended. Choose Practice Resonance Structures to start again.', 6000),
+    addCopy: (now) => {
+      const c = placePracticeCopy(at, now, measureOf);
+      editor.selectThese({ atoms: new Set(c.map.values()), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+      editor.changed();
+      return c.map;
+    },
+    hint: (flows) => { drawHint(at, flows, measureOf); editor.changed(); },
+    point: (atoms) => { editor.selectThese({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }); },
+    answers: (now) => previewResonance(now),
+    closed: () => { resonanceWatch = null; },
+  });
+  resonanceWatch = () => { if (editor.doc !== at) closeResonanceCard(); };
+}
+
 /** Check Arrows: each problem with the mechanism arrows in turn, selected and said (like Check Structure). */
 let arrowIssue = 0;
 function checkArrows(): void {
@@ -20310,7 +20529,9 @@ function bondMenu(): MenuItem[] {
         { label: 'Second Line Position', items: (['auto', 'left', 'center', 'right'] as const).map((v): MenuItem => ({ cmd: `bond-pos:${v}`, label: { auto: 'Automatic', left: 'Left', center: 'Centered', right: 'Right' }[v], checked: all((b) => b.dpos === v) })) },
       ] : []),
     ] },
-    { label: 'Triple', items: [as(3, 'solid', 'Plain'), as(3, 'bold', 'Bold')] },
+    { label: 'Triple', items: [as(3, 'solid', 'Plain'), as(3, 'bold', 'Bold'),
+      ...(all((b) => b.order === 3) ? [null, { cmd: 'bond-line2:plain', label: 'Solid Third Line', checked: all((b) => !b.line2) }, { cmd: 'bond-line2:dash', label: 'Dashed Third Line (Tautomeric)', checked: all((b) => b.line2 === 'dash') }] : []),
+    ] },
     { label: 'Other', items: [
       as(4, 'solid', 'Quadruple'), as(1.5, 'solid', 'Aromatic'), as(PARTIAL, 'dash', 'Partial (Transition State)'), null,
       as(1, 'hydrogen', 'Hydrogen Bond'), as(1, 'ionic', 'Ionic Bond'),
@@ -20327,8 +20548,8 @@ function bondFromMenu(name: string): boolean {
   const [kind, a, b2] = name.split(':');
   doc.edit('Bond Type', () => {
     for (const b of bonds) {
-      // (a second line is a double bond's: a bond of another order has none to style)
-      if (kind === 'bond-line2') { if (b.order === 2) doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] }); }
+      // (a second line is a double bond's, a third a triple bond's: a bond of another order has none to style)
+      if (kind === 'bond-line2') { if (b.order === 2 || b.order === 3) doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] }); }
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;
@@ -20481,6 +20702,7 @@ function drawingMenu(): MenuItem[] {
         { cmd: 'clean-up-options' }, null,
         { cmd: 'stereo-labels' }, { cmd: 'aromatic-circles' }, { cmd: 'explicit-h' }, { cmd: 'lone-pairs' }, null,
         { cmd: 'contract-label' }, { cmd: 'expand-label' }, { cmd: 'expand-label-full' }, { cmd: 'join' }, null,
+        { cmd: 'resonance-structures' }, { cmd: 'draw-resonance' }, { cmd: 'practice-resonance' }, null,
         { cmd: 'hapto-bond' }, { cmd: 'split-hapto' }, { cmd: 'hapto-kekule' }, null,
         { cmd: 'enhanced-stereo' }, { cmd: 'chiral-flag' }, { cmd: 'repeat-group' }, { cmd: 'rgroup-table' }, { cmd: 'expand-generic' }, null,
         { cmd: 'check-structure' }, { cmd: 'save-template' }, { cmd: 'define-nickname' }, null,
@@ -20667,13 +20889,24 @@ function groupTipTarget(e: PointerEvent) {
   const joins = labelTipJoins(d, a);
   return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), ...(a.charge ? { charge: a.charge } : {}), x: e.clientX, y: e.clientY };
 }
+// resonance structures on hover (Settings ▸ Structure Drawing; off at first)
+const resonanceTips = new ResonanceTip((atom) => { const r = resonanceOf(doc, [atom], true); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
+function resonanceTipTarget(e: PointerEvent) {
+  if (!resonanceTips.enabled || e.buttons || editor.tool.kind !== 'select') return null;
+  const rect = renderer.overlay.getBoundingClientRect();
+  const h = editor.hitTest(renderer.toDoc(e.clientX - rect.left, e.clientY - rect.top));
+  const atom = h?.kind === 'atom' ? h.id : h?.kind === 'bond' ? editor.doc.bonds.get(h.id)?.a1 : undefined;
+  if (atom === undefined) return null;
+  return { atom, key: `${atom}|${editor.doc.version}`, x: e.clientX, y: e.clientY };
+}
+renderer.overlay.addEventListener('pointermove', (e) => resonanceTips.over(groupTipTarget(e) && labelTips.enabled ? null : resonanceTipTarget(e)));
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date
 renderer.overlay.addEventListener('pointermove', (e) => labelTips.over(groupTipTarget(e)));
-for (const ev of ['pointerdown', 'pointerleave', 'wheel'] as const) renderer.overlay.addEventListener(ev, () => labelTips.hide());
-window.addEventListener('keydown', () => labelTips.hide());
+for (const ev of ['pointerdown', 'pointerleave', 'wheel'] as const) renderer.overlay.addEventListener(ev, () => { labelTips.hide(); resonanceTips.hide(); });
+window.addEventListener('keydown', () => { labelTips.hide(); resonanceTips.hide(); });
 // anywhere off the drawing (a panel, a menu, another window) the tooltip goes too
-window.addEventListener('pointermove', (e) => { if (e.target !== renderer.overlay) labelTips.hide(); }, true);
-window.addEventListener('blur', () => labelTips.hide());
+window.addEventListener('pointermove', (e) => { if (e.target !== renderer.overlay) { labelTips.hide(); resonanceTips.hide(); } }, true);
+window.addEventListener('blur', () => { labelTips.hide(); resonanceTips.hide(); });
 document.addEventListener('visibilitychange', () => labelTips.hide());
 
 /** Show the page dark (screen only) or as it is, and tick the menu and the eye button. */
@@ -20886,7 +21119,7 @@ brush.onChange = () => {
 
 // Escape puts the brush down (before anything else sees the key; a window's own Escape comes first)
 window.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !brush.held || (e.target as Element | null)?.closest?.('dialog')) return;
+  if (e.key !== 'Escape' || !brush.held || keyNotForPage(e)) return;
   e.preventDefault();
   e.stopPropagation();
   brush.drop();
@@ -20933,7 +21166,7 @@ function selectionLook(): FavoriteLook | null {
 async function saveFavorite(replacing?: FormatFavorite): Promise<void> {
   const look = selectionLook();
   if (!look) {
-    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : WHY.favorite);
+    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : docActive() ? 'Click in the text, or select a shape or picture, with the style you want to keep first.' : WHY.favorite);
     return;
   }
   let name = replacing?.name;
@@ -22090,9 +22323,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows',
+    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
@@ -22372,7 +22605,8 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
   const p = gridPage();
   if (!p || !editor.hasSelection()) return null;
   const here = sameDrawing('The paste', 'moved inside the page');
-  const walls = wallRect(p), box = editor.selBox();
+  // (with both halves of a pair of repeat brackets drawn as one shape)
+  const walls = wallRect(p), box = editor.movingBox([]);
   if (!box) return null;
   // a paste is kept a little way in from a fixed edge, not right against it
   const inner = insetWalls(walls, PASTE_MARGIN, box);
@@ -22407,13 +22641,13 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
       const moves = wrapPieces(pieces.map((u) => u.box), left + gap / 2, right - gap / 2, top + gap / 2, gap);
       pieces.forEach((u, i) => moveUnit(doc, u, moves[i]));
     }
-    const now = editor.selBox();
+    const now = editor.movingBox([]);
     if (now) { const d = clampMove(now, { x: 0, y: 0 }, insetWalls(walls, PASTE_MARGIN, now)); if (d.x || d.y) for (const u of units(doc, sel, editor.measure())) moveUnit(doc, u, d); }
     // (moved in, it may be over what was there: beside that instead, still inside)
     if (!inPlace) editor.placeClear(placingPage());
   });
   editor.changed();
-  return crossesWalls(editor.selBox() ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
+  return crossesWalls(editor.movingBox([]) ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
 }
 
 /** Settings ▸ Canvas Page and Navigation: default new-canvas page, ruler units, page grid, Document Map, edge arrows and dot grid. */
@@ -22921,6 +23155,7 @@ const slideText = new SlideTextRibbon($('#ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 const designText = new SlideTextRibbon($('#design-ribbon'), {
   format: (f) => editor.formatText(f),
@@ -22930,6 +23165,7 @@ const designText = new SlideTextRibbon($('#design-ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 /** The text groups of the ribbon showing (Presentation or Design) follow the text being edited. */
 const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active.mode === 'design' ? designText : null);
@@ -23081,7 +23317,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

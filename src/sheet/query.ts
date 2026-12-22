@@ -4,10 +4,12 @@
 // steps are kept with the workbook, so Refresh reads the data again and runs the same steps on
 // it. Everything here is pure: reading the file or page is the caller's job.
 
+import { trimChars } from '../text/space-runs';
 import { CellError, ERR, Value, compareValues, isError, numberText, readTyped, maxOf } from './values';
 import { readDateTime } from './dates';
 import { parseDelimited } from './csv';
 import { withoutBom } from '../text/bom';
+import { withoutPassword } from '../web-error';
 
 /** What a column holds, as Power Query's data types (any: left as it came). */
 export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'datetime' | 'logical';
@@ -89,7 +91,7 @@ export function newQueryName(base: string, taken: string[]): string {
 
 /** A name Excel takes for a table: letters, digits, _ and . only, starting with a letter or _. */
 export function tableNameFor(name: string, taken: string[]): string {
-  let b = name.replace(/[^A-Za-z0-9_.]+/g, '_').replace(/^_+|_+$/g, '') || 'Query';
+  let b = trimChars(name.replace(/[^A-Za-z0-9_.]+/g, '_'), '_') || 'Query';
   if (!/^[A-Za-z_]/.test(b)) b = '_' + b;
   // names that read as cell references (A1, R1C1) aren't allowed
   if (/^[A-Za-z]{1,3}\d+$/.test(b) || /^[RC]$/i.test(b)) b = '_' + b;
@@ -647,11 +649,9 @@ function pick(t: QTable, keep: number[]): QTable {
 /** The source described in a line, for the Queries & Connections list. */
 export function sourceText(src: QuerySource): string {
   // (an address without its name and password, and what follows its ?, where keys are)
-  // (a password with a / ? # or @ of its own isn't an address any more: all up to the last @ goes)
-  const reads = (url: string) => { try { return !!new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`); } catch { return false; } };
   const web = (url: string) => {
-    const [, start, rest, more] = (reads(url) ? /^([a-z]+:\/\/)?(?:[^/?#]*@)?([^?#]*)([?#]?)/i : /^([a-z]+:\/\/)?(?:.*@)?([^?#]*)([?#]?)/i).exec(url)!;
-    return `${start ?? ''}${rest}${more ? '?…' : ''}`;
+    const scheme = /^[a-z]+:\/\//i.test(url) ? '' : 'https://';
+    return withoutPassword(scheme + url).slice(scheme.length).replace(/[?#].*$/s, '?…');
   };
   const file = (f: string) => f.replace(/^.*[\\/]/, '');
   switch (src.kind) {

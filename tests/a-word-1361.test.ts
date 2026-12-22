@@ -425,7 +425,7 @@ describe('outside review: embedded objects and pictures', () => {
     const base = newDocument();
     const fileOf = (fx: object) => writeDocx({ ...base, runs: [objectRun(1, runStyleOf(base.styles.Normal))], paras: [paraFromStyle(base.styles.Normal, {})], objects: { 1: { kind: 'picture' as const, src: PNG1, w: 120, h: 80, fx } } }, { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } });
     const [cut] = await readOffice('example.docx', await fileOf({ shape: 'ellipse' }), 'Example');
-    await expect(writeDrawing(cut!, 'png')).rejects.toThrow('1 picture cut to a shape, with a color made see-through or its background removed was left out');
+    await expect(writeDrawing(cut!, 'png')).rejects.toThrow('1 picture with Crop to Shape, a Transparent Color or a removed background was left out');
     const [bright] = await readOffice('example.docx', await fileOf({ bright: 0.2 }), 'Example');
     expect((await writeDrawing(bright!, 'png')).notes.join(' ')).toContain('1 picture was drawn without its picture corrections');
   }, 30_000);

@@ -880,6 +880,55 @@ describe('16. PivotTable Grand Totals match Excel convention in both Fields pane
     expect(checkOf('Grand Totals for Rows').checked).toBe(true);
     expect(checkOf('Grand Totals for Columns').checked).toBe(false);
   });
+  it('a click that leaves the PivotTable name box still counts (coordinators #1518)', async () => {
+    const { mode, wb, priv } = rig();
+    const s = wb.sheet;
+    wb.edit('d', () => [['Catalyst', 'Yield'], ['Pd', '80'], ['Ni', '60']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v))));
+    const pt0: PivotTable = {
+      id: newPivotId(), name: 'PivotTable1', source: '=Sheet1!$A$1:$B$3', at: { row: 0, col: 5 },
+      rows: ['Catalyst'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {},
+      layout: 'compact', subtotals: true, grandRows: true, grandCols: true,
+    };
+    wb.edit('p', () => writePivot(s, pt0));
+    mode.view.selectCell(0, 5);
+    (priv.pivots as SheetPivots).fieldsWindow(s, pt0.id);
+    const labels = [...ToolWindow.open!.d.querySelectorAll('label')];
+    const name = labels.find((l) => l.textContent!.startsWith('PivotTable name'))!.querySelector('input')!;
+    const totals = labels.find((l) => l.textContent!.startsWith('Grand Totals for Columns'))!.querySelector('input')!;
+    // the mouse goes down on the check box, which takes the cursor out of the name box; then it is let go
+    totals.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    name.value = 'Yields';
+    name.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(totals.isConnected).toBe(true);
+    totals.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    totals.click();
+    await wait(20);
+    expect(s.pivots[0]).toMatchObject({ name: 'Yields', grandRows: false });
+  });
+  it('a name typed goes to its own PivotTable when the press shows another (coordinators #1518)', async () => {
+    const { mode, wb, priv } = rig();
+    const s = wb.sheet;
+    wb.edit('d', () => [['Catalyst', 'Yield'], ['Pd', '80'], ['Ni', '60']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v))));
+    const make = (name: string, col: number): PivotTable => ({
+      id: newPivotId(), name, source: '=Sheet1!$A$1:$B$3', at: { row: 0, col },
+      rows: ['Catalyst'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {},
+      layout: 'compact', subtotals: true, grandRows: true, grandCols: true,
+    });
+    const one = make('First', 5), two = make('Second', 10);
+    wb.edit('p', () => { writePivot(s, one); writePivot(s, two); });
+    mode.view.selectCell(0, 5);
+    const pivots = priv.pivots as SheetPivots;
+    pivots.fieldsWindow(s, one.id);
+    const name = [...ToolWindow.open!.d.querySelectorAll('label')].find((l) => l.textContent!.startsWith('PivotTable name'))!.querySelector('input')!;
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    name.value = 'Renamed';
+    name.dispatchEvent(new Event('change', { bubbles: true }));
+    pivots.fieldsWindow(s, two.id);
+    document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    await wait(20);
+    expect(s.pivots.map((p) => p.name).sort()).toEqual(['Renamed', 'Second']);
+    expect(s.pivots.find((p) => p.id === two.id)!.name).toBe('Second');
+  }, SLOW);
 });
 
 describe('17. Live conditional-format preview does not mutate condFormats', () => {

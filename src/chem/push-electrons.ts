@@ -16,14 +16,17 @@ import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
-import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, type PushEnd } from './mechanism';
+import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, type PushEnd } from './mechanism';
 import { pairCount, pairDirs } from './lone-pairs';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
+import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph } from './labels';
+import { undrawnCount } from './undrawn-hydrogens';
 import { joinsLater, laterJoinValence } from './later-joins';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
@@ -89,9 +92,25 @@ const HEAVY_GROUP_14 = new Set([14, 32]);
 /** The message of an atom that would go past its octet (readPushes). */
 const PAST_OCTET = /: more than an octet\./;
 
-/** The arrows among these that push electrons, in the order they were drawn. */
+/** The arrows among these that push electrons and show, in the order they were drawn. */
 export function pushArrowsOf(doc: Doc, ids: Iterable<number>): Arrow[] {
-  return [...ids].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isPushArrow(r)).sort((a, b) => a.id - b.id);
+  const hidden = figureHeld(doc).hidden.arrows;
+  return [...ids].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isPushArrow(r) && !isHidden(r) && !hidden.has(r.id)).sort((a, b) => a.id - b.id);
+}
+
+/**
+ * The bond that holds the pair a hydride reagent typed as one label gives ("a B–H", "an Al–H", "a B–D"): NaBH4, NaCNBH3,
+ * NaBH(OAc)3, LiAlD4 or Zn(BH4)2, or BH3CN with a −, whose B or Al has no lone pair. A salt is told by its text, as the label
+ * reader puts the − of NaCNBH3 elsewhere and can't read every group. Null for any other atom, and for a
+ * BH4−, whose hydrogens can be pointed at in its label.
+ */
+function hydrideInLabel(doc: Doc, id: number): string | null {
+  const a = doc.atoms.get(id);
+  if (!a?.label || doc.degree(id) || undrawnCount(doc, id)) return null;
+  const t = a.label.trim(), salt = /^(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])/.test(t) ? /(B|Al)([HD])(?![a-z])|([HD])\d?(B|Al)(?![a-z])/.exec(t) : null;
+  if (salt) return `${(salt[1] ?? salt[4]) === 'B' ? 'a B' : 'an Al'}–${salt[2] ?? salt[3]}`;
+  const at = atomLabelGraph(a, 0)?.atoms.find((x, i) => (x.z === 5 || x.z === 13) && !!x.hCount && (x.charge === -1 || (i === 0 && a.charge === -1)));
+  return at ? (at.z === 5 ? 'a B–H' : 'an Al–H') : null;
 }
 
 /**
@@ -106,6 +125,14 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
   const dn = new Map<number, number>(), de = new Map<string, number>();
   // where each atom's electrons went, to tell a backwards arrow
   const gaveTo = new Map<number, number[]>();
+  // Which end of a bond to a hydrogen goes with its electrons, wherever along it the arrow starts: the hydrogen (a hydride, of BH4−
+  // or AlH4− or in a 1,2-shift; with a fishhook a hydrogen atom), or the other where a second arrow takes the hydrogen as a proton.
+  const ends = new Map(arrows.map((r) => [r, endAtoms(doc, arrowEnd(doc, m, r, 'head'))]));
+  const goes = (r: Arrow, k: number, src: number[]): number | null => {
+    const hs = src.filter((id) => { const a = doc.atoms.get(id)!; return a.z === 1 && (!a.label || /^[HDT]$/.test(a.label)); });
+    if (hs.length !== 1 || src.length !== 2) return null;
+    return k === 2 && arrows.some((o) => o !== r && ends.get(o)!.includes(hs[0])) ? src.find((id) => id !== hs[0])! : hs[0];
+  };
   for (const r of arrows) {
     const k = r.headStyle === 'full' ? 2 : 1;
     if (r.tailStyle !== 'none') { say('warning', 'A double-headed curved arrow doesn\'t show electron direction, so it was skipped.', { arrows: [r.id] }); continue; }
@@ -114,6 +141,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (from.kind === 'gap') { say('error', 'This arrow starts in the gap between two atoms that aren\'t bonded, where there are no electrons. Start it at a lone pair, a bond or an atom.', { arrows: [r.id], atoms: [from.a1, from.a2] }); continue; }
     if (to.kind === 'point') { say('error', 'This arrow doesn\'t point at an atom, a bond or the gap where a new bond forms.', { arrows: [r.id] }); continue; }
     const src = from.kind === 'atom' ? [from.id] : pairOf(doc, from);
+    const hydride = from.kind === 'atom' ? hydrideInLabel(doc, from.id) : null;
+    if (hydride) { say('error', `The electrons ${doc.atoms.get(src[0])!.label} gives are in ${hydride} bond. Use Expand Label on it, then start the arrow at that bond.`, { arrows: [r.id], atoms: src }); continue; }
     // where the electrons go: onto an atom (as a lone pair), or into a bond (old or new)
     let dest: { atom: number } | { bond: [number, number] } | null = null;
     if (to.kind === 'atom') {
@@ -121,10 +150,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       if (from.kind !== 'atom' && src.includes(to.id)) dest = { atom: to.id };
       else if (from.kind === 'atom') dest = { bond: [from.id, to.id] };
       else {
-        // a bond's electrons reaching for another atom: the new bond is from the end nearer it
+        // a bond's electrons reaching for another atom: the new bond is from the end nearer it, or from its hydrogen
         const t = doc.atoms.get(to.id)!;
         const [x, y] = src.map((id) => doc.atoms.get(id)!);
-        dest = { bond: [dist(x, t) <= dist(y, t) ? x.id : y.id, to.id] };
+        dest = { bond: [goes(r, k, src) ?? (dist(x, t) <= dist(y, t) ? x.id : y.id), to.id] };
       }
     } else {
       const pq = pairOf(doc, to);
@@ -135,7 +164,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
           : 'This arrow moves electrons into a bond they aren\'t next to. Point it at the atom they go to, or start it on that bond\'s atom or an adjacent bond.', { arrows: [r.id], atoms: pq });
         continue;
       }
-      dest = { bond: pq };
+      // (the gap from the boron of a B–H bond to a carbon: the hydrogen goes there all the same)
+      const h = to.kind === 'gap' ? goes(r, k, src) : null, far = pq.find((id) => !src.includes(id));
+      dest = { bond: h !== null && far !== undefined ? [h, far] : pq };
     }
     steps.push({ arrow: r.id, k, from, to });
     if (from.kind === 'atom') bump(dn, from.id, -k); else bump(de, key(src[0], src[1]), -k);
@@ -178,7 +209,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     // or loses a bond or a pair is no longer one (:CCl2 + Cl⁻ gives the carbanion CCl3⁻)
     const carbene = a.radical === 'singlet' || a.radical === 'triplet';
     const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
-    const e = electronsOf(doc, id);
+    const e = electronsOf(doc, id, true);
     after.set(id, { charge: Number.isInteger(charge) ? charge : a.charge, radical, h: e ? e.h : null });
     if (!e || !Number.isInteger(charge)) continue;
     const about = { arrows: arrowsAt([id]), atoms: [id] };
@@ -190,13 +221,13 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       else if (e.nb === 1 && dnA < -1) text = `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.`;
       else text = `More arrows start at ${who} than it has lone pairs for.`;
       // a backwards arrow: from where electrons are wanted to where they are
-      const back = (gaveTo.get(id) ?? []).some((o) => { const eo = electronsOf(doc, o); return !!eo && eo.nb >= 2; });
+      const back = (gaveTo.get(id) ?? []).some((o) => { const eo = electronsOf(doc, o, true); return !!eo && eo.nb >= 2; });
       if (back) text += ' Is the arrow drawn the wrong way around? It should run from the electrons to where they go.';
       say('error', text, about);
       continue;
     }
     if (a.z === 1 && nb + 2 * (bonds + e.h) > 2) { say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about); continue; }
-    const shell = nb + 2 * (bonds + e.h);
+    const shell = nb + 2 * (bonds + e.h) + e.dative;
     if (OCTET.has(a.z) && shell > 8) {
       const n = bonds + e.h;
       const pi = (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
@@ -307,7 +338,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     for (const id of atoms) {
       const a = doc.atoms.get(id)!;
       const copy = structuredClone(a);
-      delete copy.grp; delete copy.grpName; delete copy.xyz; delete copy.alt;
+      delete copy.grp; delete copy.grpName; delete copy.xyz; delete copy.alt; delete copy.hybrid;
       // (a charge whose sign isn't drawn again, as one hidden in the Layers panel, is shown in the label)
       if (copy.hideCharge && !symbols.get(id)?.some(showsCharge)) delete copy.hideCharge;
       if (copy.multi) copy.multi = copy.multi.filter((x) => atoms.has(x));
@@ -317,6 +348,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (!atoms.has(b.a1) || !atoms.has(b.a2)) continue;
       const copy = structuredClone(b);
       delete copy.z;
+      // (a resonance hybrid's product is drawn as the structure its bonds are of)
+      if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
     for (const [id, x] of reading.after) {
@@ -425,12 +458,18 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // dots): the pair nearest where an arrow from this atom starts is counted last, and goes first
       const ownPairs = list.filter(isLonePair);
       const used = new Set<number>();
+      let unpaired = unpairedOn(doc, id);
       for (const st of reading.steps) {
         const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
         if (!tail) continue;
         // (the pair of this atom nearest the tail: the tail starts the gap it was drawn with beyond the pair's
         // dots, which today's Settings may not give, so any gap Settings allows is allowed on top of the half bond)
         let best: Shape | undefined, bestD = 0.5 * L + ARROW_GAP_MAX;
+        // (a radical's fishhook takes its unpaired electron, not a pair, unless it starts nearer one of its pairs than its dot)
+        if (st.k === 1 && unpaired > 0) {
+          const dots = list.filter((s) => s.symbol === 'Electron').map((s) => dist(centre(s), tail)), pair = Math.min(...ownPairs.map((s) => dist(centre(s), tail)));
+          if (!dots.length || Math.min(...dots) <= pair) { unpaired--; continue; }
+        }
         for (const s of ownPairs) { const d = dist(centre(s), tail); if (!used.has(s.id) && d < bestD) { bestD = d; best = s; } }
         if (best) used.add(best.id);
       }
@@ -460,7 +499,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
           : { x1: at.x - half, y1: at.y - half, x2: at.x + half, y2: at.y + half };
         // stuck to its atom, so it can be picked and moves with it
         const sh = out.addShape({ kind: 'symbol', symbol: kind, ...box });
-        const pin = symbolPin(out, sh);
+        // (to this atom, however far out a large label puts it)
+        const pin = makePin(out, 'atom', [id], at, shapeAxis(sh));
         if (pin) out.updateShape(sh.id, { pin });
       };
       // (a radical's dot is spaced with its pairs)

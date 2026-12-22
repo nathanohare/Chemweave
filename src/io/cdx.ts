@@ -779,10 +779,12 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
     // library read them plain)
     const tagType = e.nodeName === 'objecttag' && a.name === 'Value' ? e.getAttribute('TagType') : null;
     const plain = p.kind === 'str' && ((e.nodeName === 'objecttag' && a.name !== 'Value') || (e.nodeName === 'chemicalproperty' && a.name === 'Name'));
-    const data = tagType === 'Double' || tagType === 'Long' ? encodeValue({ ...p, kind: tagType === 'Double' ? 'f64' : 'i32' }, v)
+    const data = tagNumber(tagType) ? encodeValue({ ...p, kind: tagType === 'Double' ? 'f64' : 'i32' }, v)
       : plain ? encode1252(v) : encodeValue(p, v);
     // (a number whose tag shows the same text is read back from the tag: exactAgain)
     if ((a.name === 'AtomNumber' && numberText(e) !== v) || a.name === 'SRULabel') { if (loses(v)) lostText++; }
+    // (a nickname, a comment, an annotation or the value of an object tag; the file's own name, the program's and people's, and a page's header are nothing drawn)
+    else if (((p.kind === 'str' && a.name !== 'AtomNumber' && !/^(?:Creation|Modification)/.test(a.name) && !/^(?:CDXML|page)$/.test(e.nodeName) && !tagNumber(tagType)) || p.kind === 'genlist') && loses(v)) lostNotes++;
     if (data) writeProp(out, a.name === 'Formula' && e.nodeName === 'fragment' ? TAG_MOLE_FORMULA : p.tag, data);
   }
   // (once for the object: not again where another position of its own, a circle's center, stopped too,
@@ -798,6 +800,9 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
 
 /** How many atom numbers and bracket labels of the CDX being written lost characters (see cdxmlToCdx). */
 let lostText = 0;
+/** How many of its other texts did: nicknames, comments, annotations and object tags. */
+let lostNotes = 0;
+const tagNumber = (type: string | null): boolean => type === 'Double' || type === 'Long';
 /** Whether a text has characters a CDX property can't hold (they are written as ?). */
 const loses = (v: string): boolean => decode1252(encode1252(v)) !== v.replace(/\r/g, '\n');
 
@@ -992,7 +997,7 @@ export function fitObjectIds(root: Element): Map<string, string> {
 export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   clamped = 0;
   unwritten = {};
-  lostText = 0;
+  lostText = lostNotes = 0;
   const root = new DOMParser().parseFromString(withoutDoctype(xml), 'application/xml').documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('not a CDXML document');
   if (/\d{10}/.test(xml)) fitObjectIds(root);
@@ -1031,6 +1036,7 @@ export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   out.u16(0);
   if (clamped) notes?.push(`${clamped === 1 ? 'a position' : `${clamped} positions`} more than 32,767 points from the page's origin ${clamped === 1 ? 'was' : 'were'} stopped at that distance (a ChemDraw file cannot hold more): move the drawing nearer the origin`);
   if (lostText) notes?.push(`${lostText === 1 ? 'an atom number or bracket label has' : `${lostText} atom numbers or bracket labels have`} characters a CDX file can't hold, saved as ? (a CDXML file keeps them)`);
+  if (lostNotes) notes?.push(`${lostNotes === 1 ? 'a nickname, comment or tag has' : `${lostNotes} nicknames, comments or tags have`} characters a CDX file can't hold, saved as ? (a CDXML file keeps them)`);
   const left = skippedText(unwritten);
   if (left) notes?.push(`${left} left out, as Chemweave can't write ${/^1 [^,]*$/.test(left) ? 'it' : 'them'} in a CDX file (a CDXML file keeps ${/^1 [^,]*$/.test(left) ? 'it' : 'them'})`);
   return out.done();
@@ -1116,6 +1122,7 @@ function decodeValue(p: Prop, d: Uint8Array): string | null {
       if (len < 2) return null;
       const count = v.getInt16(0, true), items: string[] = [];
       let at = 2;
+      // budget: each one read moves on by 2 bytes or more, so there are no more than the property's bytes hold
       for (let i = 0; i < Math.abs(count) && at < len; i++) {
         if (p.kind === 'elemlist') { if (at + 2 > len) break; items.push(String(v.getUint16(at, true))); at += 2; continue; }
         // each name: its length, then a text (a style-run count and the characters)
@@ -1251,6 +1258,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
       fr.u16(); // Mac or Windows names
       const n = fr.u16();
       const table: Node = { name: 'fonttable', attrs: [], children: [] };
+      // budget: each one takes 6 bytes or more, so there are no more than the table's bytes hold
       for (let i = 0; i < n && fr.left >= 6; i++) {
         const fid = fr.u16(), cs = fr.u16(), nl = fr.u16();
         ctx.charsets.set(fid, cs);

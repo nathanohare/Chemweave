@@ -329,7 +329,7 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
     expect(src).toContain('embedDrawingOf(doc, sel)');
     // (what is shown is read before the copy waits for its pictures, so a change made meanwhile is not in it)
     expect(src).toContain('const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;');
-    expect(src.indexOf('const hiddenOut =')).toBeLessThan(src.indexOf('await fxDrawingReady(part)'));
+    expect(src.indexOf('const hiddenOut =')).toBeLessThan(src.indexOf('await fxDrawingReady(part, true)'));
     expect(src).toContain('const shownPart = hiddenOut ?? part;');
     expect(src).toContain('withDrawing(plainEmf, shownOwn)');
     expect(src).toContain("['Embed Source', enc.encode(own)]");
@@ -340,7 +340,7 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
   it('a Word object\'s CDX and a table cell\'s CDXML keep the whole drawing, and a Slides file\'s SVG holds only what is shown', () => {
     const pptx = readFileSync(join(__dirname, '..', 'src/io/pptx-write.ts'), 'utf8');
     const job = fnSource('private async drawingJob(', pptx);
-    expect(job).toContain('const part = shownOle(extractDrawing(d, sel));');
+    expect(job).toContain('const part = shownOle(extractDrawing(d, sel, without));');
     expect(job).toContain('svgWithDrawing(pic.svg, shownCdxml, box)');
     expect(job).toContain('[TAG.cdxml]: cdxml');
     expect(main).toContain("writeCdxml(drawing, { name: 'picture.cdxml'");

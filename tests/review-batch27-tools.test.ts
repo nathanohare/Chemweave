@@ -389,7 +389,7 @@ describe('F1051 to F1053: Subtotal', () => {
     });
     const { view } = fakeView(wb);
     let t = { data: range(1, 0, 2, 1), header: 0 as number | null };
-    const ui = new SheetOutline({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), flash: vi.fn(), table: () => t });
+    const ui = new SheetOutline({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), editSheet: (s, l, fn) => { wb.edit(l, () => fn(s)); return true; }, flash: vi.fn(), table: () => t });
     ui.subtotal();
     const d = lastDialog();
     for (const l of d.querySelectorAll('fieldset label')) if (l.textContent === 'Yield') l.querySelector('input')!.checked = true;
@@ -415,7 +415,7 @@ describe('F1051 to F1053: Subtotal', () => {
   it('F1051: no header row found: the window still opens, reads the first row as the headings and says so', () => {
     const wb = book();
     const { view } = fakeView(wb);
-    const ui = new SheetOutline({ view: view as never, edit: () => {}, flash: vi.fn(), table: () => ({ data: range(0, 0, 3, 2), header: null }) });
+    const ui = new SheetOutline({ view: view as never, edit: () => {}, editSheet: () => true, flash: vi.fn(), table: () => ({ data: range(0, 0, 3, 2), header: null }) });
     ui.subtotal();
     const d = lastDialog();
     expect(d.textContent).toContain('No header row was found, so row 1 is read as the headings');
@@ -443,7 +443,7 @@ describe('F1051 to F1053: Subtotal', () => {
   it('F1052: the numeric column is ticked though its first data row is blank', () => {
     const wb = book();
     const { view } = fakeView(wb);
-    const ui = new SheetOutline({ view: view as never, edit: () => {}, flash: vi.fn(), table: () => ({ data: range(1, 0, 3, 2), header: 0 }) });
+    const ui = new SheetOutline({ view: view as never, edit: () => {}, editSheet: () => true, flash: vi.fn(), table: () => ({ data: range(1, 0, 3, 2), header: 0 }) });
     ui.subtotal();
     const d = lastDialog();
     const ticked = [...d.querySelectorAll('fieldset label')].filter((l) => l.querySelector<HTMLInputElement>('input')!.checked).map((l) => l.textContent);
@@ -453,7 +453,7 @@ describe('F1051 to F1053: Subtotal', () => {
   it('F1053: OK on another sheet does not insert subtotal rows there', async () => {
     const wb = book();
     const { view, state } = fakeView(wb);
-    const ui = new SheetOutline({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), flash: vi.fn(), table: () => ({ data: range(1, 0, 3, 2), header: 0 }) });
+    const ui = new SheetOutline({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), editSheet: (s, l, fn) => { wb.edit(l, () => fn(s)); return true; }, flash: vi.fn(), table: () => ({ data: range(1, 0, 3, 2), header: 0 }) });
     ui.subtotal();
     const d = lastDialog();
     // (a column ticked on purpose, so the window gets as far as the sheet check)

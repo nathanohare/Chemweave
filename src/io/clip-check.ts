@@ -11,6 +11,7 @@
 // (insertDrawing), and a bond to an atom that isn't there is left out here. Whatever the check
 // lets through and still fails to paste is undone and the CDXML pasted instead (pasteFallback).
 
+import { hybridsOnPage } from '../chem/hybrid';
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown, soundKept } from '../model';
 import { emptyTable } from '../table';
@@ -114,7 +115,7 @@ const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true
   spaceBefore: 0, spaceAfter: 0, indent: 0, style: '', ppx: '', pageBreak: true, colBreak: true, firstLine: 0, line: 0, keepNext: true,
   keepLines: true, clear: true, frame: { w: 0, align: oneOf('left', 'center', 'right'), wrap: oneOf('square', 'topBottom'), gap: 0 }, noWidow: true, rtl: true, indentRight: 0, linePt: 0, lineRule: oneOf('exact', 'atLeast'), section: null, noLineNumbers: true,
   noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0, restart: true,
-  border: null, shade: '', xe: [null], ta: [null], cc: '' } satisfies Record<keyof ParaStyle, Spec>;
+  border: null, shade: '', xe: [null], ta: [null], cc: '', leftOut: () => false } satisfies Record<keyof ParaStyle, Spec>;
 const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt } satisfies Record<keyof Pin, Spec>;
 const frame = { atoms: ids, speciesAtoms: [ids], captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true } satisfies Record<keyof Frame, Spec>;
 const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
@@ -125,7 +126,7 @@ const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft:
   glowTransparency: 0 } satisfies Record<keyof HighlightStyle, Spec>;
 const enh = { type: oneOf('abs', 'and', 'or'), group: 0 } satisfies Record<keyof EnhancedStereo, Spec>;
 const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
-  role: oneOf('label', 'caption', 'descriptors'), show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true } satisfies Record<keyof Attachment, Spec>;
+  role: oneOf('label', 'caption', 'descriptors'), outer: true, show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true } satisfies Record<keyof Attachment, Spec>;
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
@@ -155,13 +156,13 @@ const atom = {
   showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
   attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
   // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)
-  ecount: null, turnMorph: morph,
+  ecount: null, hybrid: (v) => hybridsOnPage.allowed && (v === true || v === 'charge'), turnMorph: morph,
 } satisfies Record<keyof Atom, Spec>;
 const bond = {
   id: 0, a1: 0, a2: 0, order: 0, fileOrder: (v: unknown) => typeof v === 'string' && fileOrderShown(v) !== null,
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
-  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
+  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true, hybrid: (v) => hybridsOnPage.allowed && (v === 1.5 || v === 2 || v === 3),
   spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
@@ -176,7 +177,7 @@ const arrow = {
   line: oneOf('solid', 'dashed', 'bold', 'wavy'), noGo: true, noGoKind: oneOf('hash'), dipole: true, equilibrium: true, boldWidth: 0,
   hashSpacing: length, shaftSpacing: length, sweep: 0, headLength: 0, headWidth: 0, headCenter: 0, color: '', lineWidth: 0, step, reagentFor: 0,
   from: { shape: 0, port: 0 }, to: { shape: 0, port: 0 }, elbow: true, morph, bez: [pt], ellipse: { center: pt, major: pt, minor: pt, angular: 0 },
-  pin: { tail: pin, head: pin }, bent: true, textLook, kind: oneOf('reaction', 'mechanism', 'plain'), name: '',
+  pin: { tail: pin, head: pin }, bent: true, hidden: true, textLook, kind: oneOf('reaction', 'mechanism', 'plain'), name: '',
 } satisfies Record<keyof Arrow, Spec>;
 const L = 14.4;
 /**
@@ -197,7 +198,7 @@ const shape = {
   textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'), lineWidth: 0, transparency: 0,
   x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: oneOf('faded', 'shaded', 'gradient'),
   fill2: '', gradAngle: 0, gradRadial: true, pattern: oneOf('hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'),
-  patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
+  patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
   shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
   picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '',
   repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
@@ -242,6 +243,13 @@ function runsSound(runs: unknown): boolean {
 /** A pin that holds nothing (null, or {}: an arrow whose ends were both let go is left with one): no pin. */
 const noPin = (p: unknown): boolean => p === undefined || p === null || (obj(p) && !Object.keys(p).length);
 
+/** A structure stored in an energy diagram has its lists, and text for each repeat bracket's count, as a drawing's own has (without them the diagram could not be drawn again). */
+function soundRepeats(drawn: unknown): boolean {
+  if (drawn === undefined || drawn === null) return true;
+  if (!obj(drawn) || ![drawn.atoms, drawn.bonds, drawn.captions, drawn.arrows, drawn.shapes].every((l) => Array.isArray(l) && l.every(obj))) return false;
+  return (drawn.shapes as Obj[]).every((s) => s.repeat === undefined || typeof s.repeat === 'string');
+}
+
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
 function inner(o: Obj, kind: string): boolean {
   if (!runsSound(o.runs ?? [])) return false;
@@ -264,7 +272,7 @@ function inner(o: Obj, kind: string): boolean {
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
-  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string')))) return false;
+  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string' && soundRepeats(q.drawn))))) return false;
   return true;
 }
 

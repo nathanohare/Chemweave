@@ -33,6 +33,7 @@ import { fragmentSource } from '../src/chem/fragments';
 import { plainMeasure } from '../src/chem/reaction';
 import { assistantSmilesEach } from '../src/chem/assistant-smiles';
 import { ACS_1996 } from '../src/style';
+import { partAromatic } from '../src/chem/warnings';
 
 const L = 14.4;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -324,8 +325,8 @@ describe('the drawn atoms of a numbered repeat group are one unit, not the molec
     let place!: (v: unknown) => Promise<void>;
     const go = runnable<() => Promise<void>>(between('async function show3dModel(', '\n}\n'), 'show3dModel', {
       ...kit, doc: d, flash, editor: { sel: { atoms: new Set([first]) }, changed: () => {} }, WHY: { model3d: '' }, sameDrawing: () => ({ left: () => false }), compoundKey: () => 'k',
-      model3dRequest: 0, viewer3d: { showBusy: () => {}, show: (_m: unknown, _t: string, p: typeof place) => { place = p; }, close: () => {} }, conformerTools: () => ({}), model3d: { build },
-      settlePendingEdits: () => {}, placeView: () => ({ unshown: 0 }), deckNow: () => null, chem: { molToSmiles: async () => 'C' }, undo: () => {}, unclearStereoMessage: () => '',
+      model3dRequest: 0, viewer3d: { showBusy: () => {}, waiting: () => true, show: (_m: unknown, _t: string, p: typeof place) => { place = p; }, close: () => {} }, conformerTools: () => ({}), model3d: { build },
+      settlePendingEdits: () => {}, placeView: () => ({ unshown: 0 }), deckNow: () => null, chem: { molToSmiles: async () => 'C' }, undo: () => {}, unclearStereoMessage: () => '', partAromatic,
     });
     await go();
     expect(carbons(build.mock.calls[0][0])).toBe(6);

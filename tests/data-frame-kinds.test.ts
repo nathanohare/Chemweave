@@ -86,6 +86,7 @@ describe('frames of drawings kept as data', () => {
     const main = readFileSync('src/main.ts', 'utf8');
     expect(painter).toMatch(/paintableShape = \(s: Shape\) => LOOK_KINDS\.has\(s\.kind\) && !isDataFrame\(s\)/);
     expect(panel).toMatch(/all\.length === 1 && isDataFrame\(all\[0\]\)/);
-    expect(main).toMatch(/async function actionSettings[\s\S]{0,200}!isDataFrame\(s\)/);
+    expect(main).toMatch(/async function actionSettings[\s\S]{0,200}takesAction\(s\)/);
+    expect(readFileSync('src/model.ts', 'utf8')).toMatch(/export const takesAction = [^\n]*!isDataFrame\(s\)/);
   });
 });

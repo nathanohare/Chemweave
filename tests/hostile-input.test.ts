@@ -99,6 +99,9 @@ export const READERS: Reader[] = [
   { entry: 'src/io/sheet-files.ts', fn: 'readSdRecords', sample: SDF },
   { entry: 'src/io/sheet-files.ts', fn: 'readSdf', sample: SDF, args: ['Sheet1'] },
   { entry: 'src/io/sheet-files.ts', fn: 'parseSdf', sample: SDF },
+  // (the tags a resonance hybrid's bonds and atoms are kept in)
+  { entry: 'src/chem/hybrid.ts', fn: 'readHybridBond', sample: '{"order":2,"drawn":1.5}', args: [1.5] },
+  { entry: 'src/chem/hybrid.ts', fn: 'readHybridAtom', sample: '{"charge":-1,"radical":"doublet","file":-1,"z":8}', args: [8, -1] },
   { entry: 'src/chem/cif.ts', fn: 'readCif', sample: CIF, grow: cifOf },
   { entry: 'src/io/cdxml.ts', fn: 'readCdxml', sample: CDXML, nest: (n) => '<CDXML>' + '<group>'.repeat(n) + '</group>'.repeat(n) + '</CDXML>', depth: XML_DEPTH, grow: cdxmlOf },
   { entry: 'src/si/ms-reports.ts', fn: 'readMzml', sample: MZML, nest: (n) => '<mzML>' + '<run>'.repeat(n) + '</run>'.repeat(n) + '</mzML>', depth: XML_DEPTH, grow: mzmlOf, growTo: 5_000 },
@@ -158,7 +161,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/io/xlsx-relocate.ts#readGridName', 'src/io/xlsx-print.ts#readBlock', 'src/page-grid.ts#readPageTag', 'src/deck/canvas.ts#readCanvasTag',
     'src/text/chemdraw-text.ts#parseTextTag', 'src/io/cdxml-table.ts#parseTableTag', 'src/document/live-cites.ts#readCiteField', 'src/document/live-cites.ts#readMendeleyTag',
     'src/document/revisions.ts#parseRev', 'src/document/revisions.ts#parseFmt', 'src/document/fields.ts#parseFieldInstr', 'src/document/index-toa.ts#parseXe',
-    'src/document/index-toa.ts#parseTa', 'src/document/index-toa.ts#parseIndex', 'src/document/index-toa.ts#parseToa', 'src/render/vector.ts#parseFont',
+    'src/document/index-toa.ts#parseTa', 'src/document/index-toa.ts#parseIndex', 'src/document/index-toa.ts#parseToa', 'src/document/toc.ts#parseToc', 'src/render/vector.ts#parseFont',
     'src/render/vector.ts#readColor', 'src/render/vector.ts#parseColor', 'src/io/docx-table-styles.ts#readTableStyle', 'src/si/flag-threads.ts#parseAnchor',
     'src/recognise/to-drawing.ts#parseSymbol',
   ],

@@ -14,7 +14,7 @@ export { tidyStyle };
 import { descriptorChoices } from './analysis-panel';
 import { captionReading, speciesSummary } from '../chem/species';
 import { COMMON_ADDUCTS } from '../chem/hrms';
-import { DOT_DENSITY, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
+import { DOT_DENSITY, hasOutline, lineClear, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
 import { chargeSpot } from '../chem/charge-signs';
 import { setStereoShown, setStereoText } from '../chem/stereo';
@@ -54,7 +54,7 @@ import { newmanTextSize } from '../design/newman';
 import { bindNumericStep, setAutoNumber } from './num-range';
 import { TLC_LOOKS, GEL_LOOKS, LOCK_SPOTS_INFO, type PlateData } from '../design/plates';
 import { DIAGRAM_COLOURS, DIAGRAM_LAYOUTS, type DiagramData } from '../design/diagrams';
-import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, typeKey, typeText, type MetalCount } from '../chem/electrons';
+import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, ligandKey, typeText, type MetalCount } from '../chem/electrons';
 import { ECOUNT_RANGE } from '../chem/ecount-settings';
 import type { ElectronCountSettings } from '../model';
 
@@ -667,6 +667,10 @@ export class StylePanel {
     if (l || box) this.subheading('Border');
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
+    // (ink has a line of its own, not an outline)
+    const seeThrough = (x: Shape) => hasOutline(x) && !isInk(x);
+    const outlined = any(seeThrough);
+    if (outlined) this.number('Outline Transparency (%)', Math.round(lineClear(outlined) * 100), 5, 0, 100, (v) => set('Outline Transparency', seeThrough, () => ({ lineTransparency: v ? Math.min(1, v / 100) : undefined })), 'How much shows through the outline: 0 is solid');
     if (l) {
       const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
       // (whichever shape was selected first: a box before a line doesn't hide the line's setting)
@@ -1595,7 +1599,7 @@ export class StylePanel {
       const split = document.createElement('button');
       split.type = 'button';
       split.textContent = 'Split into Single Bonds';
-      split.title = 'Replace the hapto bond with an ordinary bond from the metal to each atom (σ bonds, or a κ chelate)';
+      split.title = 'Replace the hapto bond with a bond from the metal to each atom. The ligand keeps its hydrogens; an alkene is drawn as a metallacyclopropane.';
       split.addEventListener('click', () => this.edit('Split Hapto Bond', () => { splitHapto(this.doc, b.id); }));
       row.append(split);
       this.body.appendChild(row);
@@ -1618,6 +1622,10 @@ export class StylePanel {
     if (b.order === 2 && b.display !== 'wavy') {
       this.select('Second line', DOUBLE_POS, b.dpos, (v) => set('Double Bond Position', { dpos: v }));
       this.select('Second line style', SECOND_LINES, b.line2 ?? '', (v) => set('Second Line Style', { line2: (v || undefined) as Bond['line2'] }));
+    }
+    if (b.order === 3) {
+      this.select('Third line style', SECOND_LINES.filter(([v]) => v === '' || v === 'dash'), b.line2 ?? '', (v) => set('Third Line Style', { line2: (v || undefined) as Bond['line2'] }));
+      if (b.line2) this.select('Third line', DOUBLE_POS.filter(([v]) => v === 'left' || v === 'right'), b.dpos === 'right' ? 'right' : 'left', (v) => set('Third Line Position', { dpos: v }));
     }
     this.color('Color', b.color, (v) => set('Bond Color', { color: v }));
     this.color('Highlight', b.highlight, (v) => { set(v ? 'Highlight' : 'Remove Highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
@@ -1934,7 +1942,7 @@ export class StylePanel {
     for (const r of c.ligands) {
       let type: string | HTMLElement = typeText(r.type);
       // (set by hand by its name and the type worked out for it: a bridging Cl's X and L rows are apart)
-      const key = typeKey(r.name, r.auto);
+      const key = ligandKey(r);
       if (!r.mm) {
         const sel = document.createElement('select');
         sel.setAttribute('aria-label', `Type of ${r.name}`);
@@ -2070,7 +2078,7 @@ export class StylePanel {
     reset.type = 'button';
     reset.textContent = 'Reset Types';
     // (only types that still match a ligand count: one kept for a ligand since deleted does nothing)
-    const anyOwn = c.ligands.some((r) => !r.mm && own[typeKey(r.name, r.auto)] !== undefined);
+    const anyOwn = c.ligands.some((r) => !r.mm && own[ligandKey(r)] !== undefined);
     reset.disabled = !anyOwn;
     reset.title = anyOwn ? 'Use the ligand types calculated from the drawing again' : 'Every ligand type is already the automatic one';
     reset.addEventListener('click', () => set('Reset Types', (now) => ({ ...now, types: undefined })));

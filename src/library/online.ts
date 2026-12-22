@@ -6,6 +6,7 @@
 
 import { cleanRef, newRefId, plainTitle, type RefType } from '../document/references';
 import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
+import { trimEndChars } from '../text/space-runs';
 
 /** Read a web address's text (the desktop app reads it itself; a browser where the site allows it). */
 /** Read an address as text, with these request headers (an API key goes in one, never in the address). */
@@ -63,19 +64,23 @@ export function parsePmids(text: string): string[] {
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
   // (only trailing punctuation goes: a number in brackets, such as a year, means the text is not a list)
-  const parts = text.split(/[\s,;]+|\band\b/).filter((p) => !/^[.:]*$/.test(p));
-  const alone = parts.map((p) => /^(\d{1,9})[.:]*$/.exec(p)?.[1]);
-  if (alone.every((id) => id)) alone.forEach((id) => add(id!));
-  else for (const p of parts) { const id = /^[([]*(\d{7,9})[)\].:]*$/.exec(p)?.[1]; if (id) add(id); }
+  const parts = text.split(/[\s,;]+|\band\b/).filter((p) => trimEndChars(p, '.:'));
+  const alone = parts.map((p) => trimEndChars(p, '.:')).filter((p) => /^\d{1,9}$/.test(p));
+  if (alone.length === parts.length) alone.forEach(add);
+  else for (const p of parts) { const bare = trimEndChars(p.replace(/^[([]+/, ''), ')].:'); if (/^\d{7,9}$/.test(bare)) add(bare); }
   return [...out];
 }
 
 /** "Smith JA" (PubMed's way) as "Smith, J. A.", and "Smith JA Jr" as "Smith, Jr., J. A."; a group's name stays as it is. */
 export function pubmedAuthor(name: string): string {
   const n = name.trim().normalize('NFC');
-  const m = /^(.+?)\s+(\p{Lu}{1,4})(?:\s+(Jr|Sr|2nd|3rd|\dth|II|III|IV)\.?)?$/u.exec(n);
+  const split = (t: string) => /^(.*\S)\s+(\p{Lu}{1,4})$/u.exec(t);
+  // (a suffix after the initials; with none, "Smith II" has II as its initials)
+  const last = /\s(Jr|Sr|2nd|3rd|\dth|II|III|IV)\.?$/.exec(n);
+  const before = last && split(n.slice(0, last.index).trimEnd());
+  const m = before ?? split(n);
   if (!m) return n;
-  const suffix = m[3] ? `, ${/^[JS]r$/.test(m[3]) ? `${m[3]}.` : m[3]}` : '';
+  const suffix = before && last ? `, ${/^[JS]r$/.test(last[1]) ? `${last[1]}.` : last[1]}` : '';
   return `${m[1]}${suffix}, ${[...m[2]].map((c) => `${c}.`).join(' ')}`;
 }
 
@@ -127,7 +132,7 @@ export interface ZoteroLink {
 
 /** "123456", "users/123456", "groups/98765" or a group's link (zotero.org/groups/98765/its-name/items) as the library's path; null when it isn't one. */
 export function zoteroLibrary(text: string): string | null {
-  const t = text.trim().replace(/^https?:\/\/(?:www\.)?zotero\.org\//, '').replace(/\/+$/, '');
+  const t = trimEndChars(text.trim().replace(/^https?:\/\/(?:www\.)?zotero\.org\//, ''), '/');
   if (/^\d+$/.test(t)) return `users/${t}`;
   const m = /^(users|groups)\/(\d+)(?:\/|$)/.exec(t);
   return m ? `${m[1]}/${m[2]}` : null;

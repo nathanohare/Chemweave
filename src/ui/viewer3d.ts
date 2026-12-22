@@ -8,19 +8,25 @@
 // points, ranked with populations), Refine with xTB (the desktop app runs the person's own xtb),
 // and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
 
+import { trimChars } from '../text/space-runs';
 import { FloatBox } from './float-box';
 import { popupHost } from './popup-host';
 import { SYMBOLS } from '../chem/elements';
 import { molProgramLine } from '../chem/molfile-header';
+import { needsV3000, v2000Molfile, v3000Molfile, type MAtom, type MBond } from '../chem/molfile';
 import type { Model3d } from '../chem/model3d-build';
 import { hornFit, rotation } from '../morph/rotate';
 import { ident, mul, axisTurn, skeleton, cleanerNearby, cleanestView, type M3, type P3 } from '../chem/view3d';
 import { depthShadePrefs } from '../render/depth-shade';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
-import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
+import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { keyForWindowOver } from './window-drop';
+
+/** A metal of groups 3 to 12, whose complexes can be cis and trans (not a sodium or tin atom's). */
+const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 57 && z <= 80) || (z >= 89 && z <= 112);
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -269,8 +275,11 @@ export class Viewer3d {
     this.canvas.focus();
   }
 
-  /** Something to show while the model is being built. */
-  showBusy(title: string): void {
+  /**
+   * Something to show while the model is being built. The number given back is this build's, for
+   * `waiting`: what is built is shown only while the window still waits for it.
+   */
+  showBusy(title: string): number {
     this.abandon();
     this.model = null;
     // (the last structure's results are not this one's, and its methods and Export can't be used until it is built)
@@ -285,6 +294,12 @@ export class Viewer3d {
     this.note.hidden = true;
     this.box.show();
     this.draw();
+    return this.run;
+  }
+
+  /** Whether the window still waits for the build showBusy gave this number: not once it is closed, or shows another structure. */
+  waiting(build: number): boolean {
+    return this.open && build === this.run;
   }
 
   close(): void {
@@ -336,14 +351,14 @@ export class Viewer3d {
     const m = this.model;
     this.list.replaceChildren();
     if (!m) return;
-    const e0 = m.conformers[0]?.energy ?? null;
+    const e0 = finiteEnergy(m.conformers[0]?.energy);
     const table = document.createElement('table');
     table.innerHTML = '<thead><tr><th>#</th><th>ΔE (kcal/mol)</th><th>Population</th></tr></thead>';
     const body = document.createElement('tbody');
     m.conformers.forEach((c, i) => {
       const tr = document.createElement('tr');
       tr.setAttribute('role', 'option');
-      const de = c.energy !== null && e0 !== null ? c.energy - e0 : null;
+      const e = finiteEnergy(c.energy), de = e !== null && e0 !== null ? e - e0 : null;
       const pop = c.population === undefined ? '' : c.population >= 0.995 ? '>99%' : c.population < 0.005 ? '<1%' : `${Math.round(c.population * 100)}%`;
       for (const t of [String(i + 1), de === null ? '' : `${i ? '+' : ''}${de.toFixed(2)}`, pop]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); }
       if ((c.degeneracy ?? 1) > 1) tr.title = `Has ${c.degeneracy} equivalent forms (mirror images, or equivalent atoms swapped), counted in its population`;
@@ -366,7 +381,9 @@ export class Viewer3d {
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
       : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
-    this.note.textContent = text ? text + ' ' : '';
+    // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
+    const rough = m?.atoms.some((a) => COMPLEX_METAL(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
+    this.note.textContent = [text, rough].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
   }
@@ -520,7 +537,10 @@ export class Viewer3d {
     const shown = m.atoms.map((a) => this.showH || a.z !== 1);
     const radius = Math.max(2, ...pts.filter((_, i) => shown[i]).map(([x, y]) => Math.hypot(x, y)));
     const scale = (Math.min(w, h) / 2 / (radius + 1.6)) * this.zoom;
-    const cam = (radius + 1.6) * 6;
+    // (the camera stands off by the whole model's radius, depth included: by the width seen alone, a long
+    // molecule seen end-on reached past the camera)
+    const deep = Math.max(radius, ...pts.filter((_, i) => shown[i]).map(([x, y, z]) => Math.hypot(x, y, z)));
+    const cam = (deep + 1.6) * 6;
     // a little perspective: nearer atoms a little larger
     const proj = (p: [number, number, number]) => {
       const f = cam / (cam - p[2]);
@@ -550,7 +570,8 @@ export class Viewer3d {
         const p = P[b.a], q = P[b.b];
         const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
         const nx = -(q.y - p.y) / len, ny = (q.x - p.x) / len;
-        const lines = this.style === 'ball-stick' && !b.aromatic ? Math.min(3, b.order) : 1;
+        // (a coordination bond to a metal has order 0 in the model: one line, as in the other styles)
+        const lines = this.style === 'ball-stick' && !b.aromatic ? Math.max(1, Math.min(3, b.order)) : 1;
         const gap = Math.min(stickW * 1.3, 0.16 * scale);
         for (const [atom, sign] of [[b.a, 1], [b.b, -1]] as const) {
           const C = pts[atom], r = Math.min(leave(m.atoms[atom].z), d / 2 - 0.01);
@@ -636,10 +657,12 @@ export class Viewer3d {
     const p = { ...this.pan };
     this.pan = { x: p.x * 3, y: p.y * 3 };
     try { this.draw(ctx, { w, h, k: 3 }); } finally { this.pan = p; }
-    const blob = await new Promise<Blob | null>((res) => off.toBlob(res, 'image/png'));
+    // (the PNG goes in as a promise, so the clipboard is asked while the click still counts: Safari and
+    // the macOS app insist on this)
+    const png = new Promise<Blob>((resolve, reject) => off.toBlob((b) => (b ? resolve(b) : reject(new Error('no picture'))), 'image/png'));
+    png.catch(() => { /* told below, also when the clipboard is refused before the picture is made */ });
     try {
-      if (!blob) throw new Error('no picture');
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
       this.flash('Copied the 3-D view as a picture.');
     } catch {
       this.flash('Could not copy the picture here. Take a screenshot instead.');
@@ -718,7 +741,7 @@ export class Viewer3d {
     const close = () => { menu.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); if (this.closeMenu === close) this.closeMenu = null; };
     this.closeMenu = close;
     const away = (e: Event) => { if (!menu.contains(e.target as Node) && e.target !== this.exportBtn) close(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); this.exportBtn.focus(); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !keyForWindowOver(e, menu)) { e.preventDefault(); e.stopPropagation(); close(); this.exportBtn.focus(); } };
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', esc, true);
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
@@ -728,10 +751,10 @@ export class Viewer3d {
   private async exportAll(kind: 'xyz' | 'sdf'): Promise<void> {
     const t = this.tools, m = this.model;
     if (!t || !m) return;
-    const base = (this.box.title || 'conformers').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformers';
-    const e0 = m.conformers[0]?.energy ?? null;
+    const base = trimChars((this.box.title || 'conformers').replace(/[^\w-]+/g, '_'), '_') || 'conformers';
+    const e0 = finiteEnergy(m.conformers[0]?.energy);
     const method = m.method ?? 'MMFF94s+';
-    const de = (i: number) => { const e = m.conformers[i].energy; return e !== null && e0 !== null ? (e - e0).toFixed(3) : ''; };
+    const de = (i: number) => { const e = finiteEnergy(m.conformers[i].energy); return e !== null && e0 !== null ? (e - e0).toFixed(3) : ''; };
     const text = m.conformers.map((_, i) => kind === 'xyz'
       ? xyzFile(m, i, `${base} conformer ${i + 1}${de(i) ? ` dE=${de(i)} kcal/mol` : ''} ${method}`)
       : `${molfile3d(m, i, `${base} conformer ${i + 1}`).replace(/M {2}END\n$/, 'M  END\n')}${de(i) ? `> <dE (kcal/mol)>\n${de(i)}\n\n` : ''}> <Method>\n${method}\n\n$$$$\n`).join('');
@@ -877,11 +900,11 @@ export class Viewer3d {
     o.multiplicity = spin.multiplicity;
     const impossible = chargeProblem(m, o.charge, o.multiplicity);
     if (impossible) { this.flash(`${impossible} No file was written. Change Charge or Multiplicity and save again; the other settings were kept.`); return; }
-    const base = (this.box.title || 'conformer').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformer';
+    const base = trimChars((this.box.title || 'conformer').replace(/[^\w-]+/g, '_'), '_') || 'conformer';
     const which = got.which === 'all' ? m.conformers.map((_, i) => i) : [this.conf];
     const files = which.map((i) => {
       const name = `${base}_conf${i + 1}`;
-      const e = m.conformers[i].energy, e0 = m.conformers[0].energy;
+      const e = finiteEnergy(m.conformers[i].energy), e0 = finiteEnergy(m.conformers[0].energy);
       const title = `${base} conformer ${i + 1}${e !== null && e0 !== null ? ` (+${(e - e0).toFixed(2)} kcal/mol, ${m.method ?? 'MMFF94s+'})` : ''}`;
       const f = qmInput(m, i, { ...o, title }, name);
       return { name: `${name}.${f.ext}`, text: f.text };
@@ -911,31 +934,23 @@ function shade(hex: string, k: number): string {
   return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
 }
 
-/** A conformer as a V2000 molfile with 3-D coordinates (Å), hydrogens included, with its charges and isotope labels. */
+/**
+ * A conformer as a molfile with 3-D coordinates (Å), hydrogens included, with its charges, isotope
+ * labels and radicals: V2000, or V3000 for a complex with coordination bonds (V2000 has no bond type
+ * for them) and for more atoms or bonds than V2000's three columns can count.
+ */
 export function molfile3d(m: Model3d, conf: number, name = ''): string {
   const xyz = m.conformers[conf].xyz;
-  const f = (v: number) => v.toFixed(4).padStart(10);
-  const i3 = (v: number) => String(v).padStart(3);
-  const lines = [name.slice(0, 80), molProgramLine('3D'), '', `${i3(m.atoms.length)}${i3(m.bonds.length)}  0  0  0  0  0  0  0  0999 V2000`];
-  m.atoms.forEach((a, i) => {
-    const sym = (SYMBOLS[a.z] ?? 'C').padEnd(3);
-    // OpenChemLib's y runs down: turn it back to a right-handed frame
-    lines.push(`${f(xyz[3 * i])}${f(-xyz[3 * i + 1])}${f(-xyz[3 * i + 2])} ${sym} 0  0  0  0  0  0  0  0  0  0  0  0`);
-  });
-  for (const b of m.bonds) lines.push(`${i3(b.a + 1)}${i3(b.b + 1)}${i3(b.order)}  0`);
-  const charged = m.atoms.map((a, i) => [i, a.charge] as const).filter(([, c]) => c);
-  for (let k = 0; k < charged.length; k += 8) {
-    const part = charged.slice(k, k + 8);
-    lines.push(`M  CHG${i3(part.length)}${part.map(([i, c]) => ` ${i3(i + 1)} ${i3(c)}`).join('')}`);
-  }
-  // (isotope labels, ¹³C or D, as M  ISO lines: the mass number of each labeled atom)
-  const labeled = m.atoms.map((a, i) => [i, a.mass ?? 0] as const).filter(([, u]) => u);
-  for (let k = 0; k < labeled.length; k += 8) {
-    const part = labeled.slice(k, k + 8);
-    lines.push(`M  ISO${i3(part.length)}${part.map(([i, u]) => ` ${i3(i + 1)} ${i3(u)}`).join('')}`);
-  }
-  lines.push('M  END', '');
-  return lines.join('\n');
+  // OpenChemLib's y runs down: turn it back to a right-handed frame
+  const atoms: MAtom[] = m.atoms.map((a, i) => ({
+    sym: SYMBOLS[a.z] ?? 'C', x: xyz[3 * i], y: -xyz[3 * i + 1], z: -xyz[3 * i + 2],
+    charge: a.charge, iso: a.mass ?? 0, ...(a.radical ? { rad: a.radical } : {}),
+  }));
+  // (a coordination bond, order 0 in the model, is type 9 and goes from the donor, its first atom as drawn: the N of
+  // H3N→PtCl2, but the Pt of Pt→BF3)
+  const bonds: MBond[] = m.bonds.map((b) => ({ a: b.a, b: b.b, order: b.order > 0 ? b.order : 9, stereo: 0 }));
+  const v3000 = atoms.length > 999 || bonds.length > 999 || needsV3000(atoms, bonds) !== null;
+  return (v3000 ? v3000Molfile : v2000Molfile)([name.slice(0, 80), molProgramLine('3D'), ''], atoms, bonds);
 }
 
 /** How much the back of a model fades: how much lighter the far colour is than the near one (black to 60% grey: 0.6). */
@@ -944,11 +959,17 @@ function fadeAmount(): number {
   return Math.max(0, Math.min(0.9, lum(depthShadePrefs.far) - lum(depthShadePrefs.near)));
 }
 
+/** A conformer's energy, or null when it has none or it is not a number. */
+const finiteEnergy = (e: number | null | undefined): number | null => (typeof e === 'number' && Number.isFinite(e) ? e : null);
+
 /**
  * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
  * hartrees for xTB, kcal/mol for the force field), never beside the ΔE wording as if it were one.
  */
-export function conformerTip(method: string, e: number | null, lowest: number | null): string {
+export function conformerTip(method: string, energy: number | null, least: number | null): string {
+  if (method === NOT_RELAXED) return 'MMFF94s+ has no parameters for one of the atoms, so these shapes are the torsion library\'s own, not relaxed, with no energies or populations.';
+  // (an energy that is not a number, from a run that went wrong, is none: never "NaN kcal/mol")
+  const e = finiteEnergy(energy), lowest = finiteEnergy(least);
   const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
   const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`;

@@ -9,6 +9,7 @@ import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
 import { asLinked, linkedHf, sectionsOf } from './sections';
+import { pushAll } from '../io/min-max';
 
 /** What separates the cells in the text: tabs, commas, semicolons, each paragraph its own cell, or another character. */
 export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string };
@@ -243,7 +244,7 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle): (
       const ps = cellParas(t, cell, sep, N);
       if (ch === '\n') {
         if (o.r !== r) continue;
-        out.push(...ps);
+        pushAll(out, ps);
         continue;
       }
       // (a separator added between cells: the look of the text before it, not its marks)
@@ -251,14 +252,14 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle): (
       first = false;
       ps.forEach((p, i) => {
         if (i > 0) line.push({ text: '\n' });
-        line.push(...p.runs);
+        pushAll(line, p.runs);
         // (a cell after the first goes on in the paragraph of the one before: its first paragraph's bookmarks go there)
         const [head, ...more] = p.paras;
         const last = lineParas[lineParas.length - 1];
-        if (i > 0 || !last) lineParas.push(...p.paras);
+        if (i > 0 || !last) pushAll(lineParas, p.paras);
         else {
           if (head?.marks) lineParas[lineParas.length - 1] = { ...last, marks: [...new Set([...(last.marks ?? []), ...head.marks])] };
-          lineParas.push(...more);
+          pushAll(lineParas, more);
         }
         marks = withMarks(marks, p.marks);
       });
@@ -283,7 +284,7 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
   lines.forEach((l, i) => {
     if (i > 0) runs.push({ text: '\n' });
     const clean = l.runs.map((r) => ({ ...r, text: r.text }));
-    runs.push(...clean);
+    pushAll(runs, clean);
     // a paragraph break inside a cell's text makes more paragraphs
     const n = paraCount(rt.plainText(clean));
     // (a cell's index entries and citations go with its text, on the first paragraph it makes)
@@ -389,7 +390,7 @@ export function mergeBlock(t: TableData, b: CellBlock): TableData {
       if (!cell.runs.some((x) => x.text)) continue;
       if (any) runs.push({ ...(runs.length ? rt.lookOnly(rt.styleOf(runs[runs.length - 1])) : {}), text: '\n' });
       any = true;
-      runs.push(...cell.runs);
+      pushAll(runs, cell.runs);
       const n = paraCount(rt.plainText(cell.runs));
       for (let i = 0; i < n; i++) paras.push(cell.paras?.[i] ?? {});
     }

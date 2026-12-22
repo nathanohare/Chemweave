@@ -20,7 +20,7 @@ export interface DocNavHost {
   goToPara(p: number): void;
   goToHit(hit: NavHit): void;
   /** Change the document (one undo step), the caret at the start of paragraph `para`. */
-  apply(t: DocText, kind: string, para: number): void;
+  apply(t: DocText, kind: string, para: number, moved: (p: number) => number): void;
   /** Promote or demote a heading with everything under it. */
   level(para: number, op: 'promote' | 'demote'): void;
   /** Delete a heading with everything under it. */
@@ -49,6 +49,8 @@ export class DocNav {
   private searchedQ = '';
   private heads: NavHeading[] = [];
   private queued = false;
+  /** The words searched for aren't lit up on the pages (the pane was closed, or another document came up): refresh lights them again. */
+  private unlit = false;
   private dragFrom: number | null = null;
 
   constructor(pane: HTMLElement, private host: DocNavHost) {
@@ -74,6 +76,8 @@ export class DocNav {
     this.search.addEventListener('input', () => { this.runSearch(); if (this.search.value.trim()) this.showTab('results'); });
     this.search.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      // (Enter and Escape while an input method puts a word together are the word's)
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') { e.preventDefault(); this.step(e.shiftKey ? -1 : 1); }
       if (e.key === 'Escape') { e.preventDefault(); this.search.value = ''; this.runSearch(); this.host.focus(); }
     });
@@ -84,7 +88,7 @@ export class DocNav {
   toggle(on = !this.open, searching = false): void {
     this.el.hidden = !on;
     this.el.parentElement?.classList.toggle('nav-open', on);
-    if (!on) this.host.showFound(null);
+    if (!on) { this.host.showFound(null); this.unlit = true; }
     this.host.resized();
     if (on) {
       this.refresh();
@@ -104,11 +108,14 @@ export class DocNav {
     this.queued = true;
     requestAnimationFrame(() => {
       this.queued = false;
+      // (closed again before the frame)
+      if (!this.open) return;
       const t = this.host.text();
       const file = this.host.file?.();
       // another document: what was kept for the last one (folds, the result being visited) goes
-      if (file !== this.shownFile) { this.folded.clear(); this.at = -1; this.searchedT = null; this.shownT = null; }
+      if (file !== this.shownFile) { this.folded.clear(); this.at = -1; this.searchedT = null; this.shownT = null; this.unlit = true; }
       const q = this.search.value;
+      if (this.unlit) { this.unlit = false; if (q.trim()) this.host.showFound(q); }
       // the words are looked for again only when the text changed (not for the caret moving)
       if (q.trim() && (t !== this.searchedT || q !== this.searchedQ)) { this.runSearch(false); return; }
       if (t === this.shownT && file === this.shownFile && this.tab === this.shownTab) { this.markHere(); return; }
@@ -257,7 +264,7 @@ export class DocNav {
           to = this.folded.has(key) || !kids ? subtreeEnd(levels, h.para) : heads[i + 1].para;
         }
         const moved = moveHeading(t, from, to);
-        if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
+        if (moved) this.host.apply(moved.t, 'Move Heading', moved.para, moved.moved);
       });
       this.list.append(row);
     });
@@ -273,7 +280,7 @@ export class DocNav {
       end.classList.remove('nav-drop-before');
       if (from === null) return;
       const moved = moveHeading(t, from, levelsOf(t).length);
-      if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
+      if (moved) this.host.apply(moved.t, 'Move Heading', moved.para, moved.moved);
     });
     this.list.append(end);
   }

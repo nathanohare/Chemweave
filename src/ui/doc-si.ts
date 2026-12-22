@@ -33,6 +33,8 @@ export interface SiAccess {
   renumber(link: SiLink, ids: { key: string; to: string }[]): Promise<number | null>;
   /** Read the SI project again from its folder when it isn't open in a tab (it may have been changed in Chem SI Assistant). */
   reread?(link: SiLink): Promise<void>;
+  /** When the SI project is open in a tab: done once what was last typed there is in it. */
+  saved?(link: SiLink): Promise<void>;
 }
 
 export interface DocSiHost {
@@ -49,6 +51,8 @@ export interface DocSiHost {
   stopBox?(): void;
   /** In a table cell: its typing starts again from here, so what was typed so far is the document's step of Undo. */
   cellAgain?(): void;
+  /** The document changed under a cell, box, note or header typed into: its typing starts again from the text as it is now. */
+  typingAgain?(): void;
 }
 
 /**
@@ -155,7 +159,8 @@ export class DocSiUI {
       }
       if (!await this.mayRead(link)) return null;
     }
-    if (fresh) await si.reread?.(link).catch(() => {});
+    // (asked for now: with what was typed last in the SI project's own tab, which may still be on its way into it)
+    if (fresh) { await si.saved?.(link).catch(() => {}); await si.reread?.(link).catch(() => {}); }
     const view = await si.view(link);
     return view ? { link, view } : null;
   }
@@ -198,7 +203,8 @@ export class DocSiUI {
     if (!got || this.f !== f) return;
     let link: SiLink | null = cur ?? null;
     if (got.which === 'unlink') {
-      f.ed.update({ ...f.t, siLink: undefined } as DocText, 'Unlink SI');
+      // (a protected document can refuse the change: it says so itself, and nothing was done; so below)
+      if (!f.ed.update({ ...f.t, siLink: undefined } as DocText, 'Unlink SI')) return;
       this.host.flash('Unlinked from the SI. SI fields keep the text they show.');
       return;
     }
@@ -209,7 +215,7 @@ export class DocSiUI {
     if (got.which === 'keep') { if (!(await this.mayRead(link)) || this.f !== f) return; }
     else allowSiRead(link.path);
     const linkedNow = link.path !== cur?.path || link.title !== cur?.title;
-    if (linkedNow) f.ed.update({ ...f.t, siLink: link } as DocText, 'Link SI');
+    if (linkedNow && !f.ed.update({ ...f.t, siLink: link } as DocText, 'Link SI')) return;
     const linkedAs = f.t;
     if (!cur) this.host.reveal?.();
     // (what the link brings in is one step of Undo with the link, as the Make Compound Numbers window says)
@@ -242,8 +248,11 @@ export class DocSiUI {
       }
     }
     const up = updateSiFields(t, got.view);
+    const before = f.t;
     // (`linked`: the text the link was just made in; what it brings in joins that step, unless the text was typed in since: that step is the typing's)
-    if (up.t !== f.t) f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make Compound Numbers' : 'Update from SI');
+    if (up.t !== f.t && !f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make Compound Numbers' : 'Update from SI')) return;
+    // (a cell, box or note typed into has its own copy of its text: it starts again from the text with the numbers and labels in it)
+    if (up.t !== before) this.host.typingAgain?.();
     if (!say && !up.missing.length) return;
     const parts = [made ? `${made} compound number${made === 1 ? '' : 's'} made` : '', changed.length ? `renumbered by first mention: ${changed.map((x) => `${x.from}→${x.to}`).join(', ')}` : '', up.changed ? `${up.changed} SI label${up.changed === 1 ? '' : 's'} updated` : '', up.missing.length ? `${up.missing.length} point${up.missing.length === 1 ? 's' : ''} at something no longer in the SI` : ''].filter(Boolean);
     this.host.flash(`Linked to “${short(got.link.title, 40)}”${parts.length ? ': ' + parts.join('; ') : ': up to date'}.`, 8000);
@@ -419,8 +428,7 @@ export class DocSiUI {
     if (f.box) this.host.stopBox?.();
     const t = useSiValue(f.t, x);
     if (!t) return false;
-    f.ed.update(t, 'Use SI Value');
-    return true;
+    return f.ed.update(t, 'Use SI Value');
   }
 
   /** The check shown in a window (until the panel it belongs in is built): problems, then notes. */
@@ -448,19 +456,20 @@ export class DocSiUI {
       if (this.f?.box) this.host.stopBox?.();
       this.f?.ed.together(() => { for (const x of last) if (this.useSiValue(x)) n++; });
       const left = last.length - n;
-      this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.${left ? ` ${left} left as ${left === 1 ? 'it was' : 'they were'}: the table changed after it was checked.` : ''}`);
+      // (nothing said over the message of a protected document that refused it)
+      if (n || !f?.t.protect) this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.${left ? ` ${left} left as ${left === 1 ? 'it was' : 'they were'}: the table changed after it was checked.` : ''}`);
     }
   }
 
   /** The SI field, or compound number linked to an SI compound, under a point (its object id), from the laid-out text. */
-  static fieldAt(lay: TextLayout, t: DocText, x: number, y: number): number | null {
+  static fieldAt(lay: TextLayout, t: DocText, x: number, y: number, gone?: DocFile['gone']): number | null {
     if (!t.siLink) return null;
     for (const l of lay.lines) {
       if (y < l.y - l.ascent || y > l.y + l.descent) continue;
       for (const g of l.pieces) {
         if (g.obj === undefined || x < g.x || x > g.x + g.w) continue;
         if (t.objects[g.obj]?.kind === 'si') return g.obj;
-        return isCompoundNumber(t, g.obj) && numberKey(t, g.obj) ? g.obj : null;
+        return isCompoundNumber(t, g.obj) && numberKey(t, g.obj, gone) ? g.obj : null;
       }
     }
     return null;

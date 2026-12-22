@@ -14,6 +14,7 @@ import { selectionBox } from '../editor/arrange';
 import { padRect, paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
+import { pushAll } from '../io/min-max';
 import { fullStyle, highlightSizes } from '../render/highlight';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps, expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES, paraKey, wholeOfParas,
@@ -23,6 +24,7 @@ import type { View } from '../render/renderer';
 import { captionGroups, captionParas, paraBands, Player } from '../deck/playback';
 import { isCamera, timedCamera, unionRect } from '../deck/canvas';
 import { onImageReady } from '../render/images';
+import { modalWindowOpen } from './window-drop';
 import { onStereoWorkedOut } from '../chem/off-screen-stereo';
 
 /** Click numbers by the original animation row, using the same paragraph expansion as playback. */
@@ -392,7 +394,7 @@ export class AnimationUI {
   private triggerChoices = new Map<string, AnimTarget>();
   /** The Animation Painter's animations (copied from an object on a slide), and whether it keeps painting. */
   private painter: { anims: Anim[]; from: Part; slide?: object | null; sticky: boolean } | null = null;
-  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
+  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter && !modalWindowOpen()) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
 
   /** Pick up the selected object's animations, to give to the next object clicked. */
   private startPainter(sticky: boolean): void {
@@ -806,7 +808,7 @@ export class AnimationUI {
     const last = all.lastIndexOf(had[had.length - 1]);
     let n = 0;
     const anims = all.flatMap((a) => (mine(a) ? place[n++] : [a]));
-    if (last < 0) anims.push(...fresh);
+    if (last < 0) pushAll(anims, fresh);
     this.picked = fresh.length ? anims.indexOf(fresh[0]) : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
     // (with the real shape made for it, one step: Undo puts the structure back as it was too)

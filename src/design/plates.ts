@@ -177,7 +177,7 @@ export function scaleBandSizes(rows: SpotRow[], scale: number): SpotRow[] {
 function boxNumber(typed: string, kind: PlateKind): string {
   // (a sign before the number would hide it, and a comma left at its end says nothing)
   const text = trimEndWhere(typed.trim().replace(/^[~≈<>≤≥]\s*(?=[\d.,])/, ''), (c) => /[\s,;]/.test(c));
-  const [, num, rest] = /^([\d.,]*)([^]*)$/.exec(text)!;
+  const num = /^[\d.,]*/.exec(text)![0], rest = text.slice(num.length);
   if (kind !== 'tlc' && (THOUSANDS.test(num) || /^[1-9]\d\d,0\d\d$/.test(num))) return num.replace(',', '') + rest;
   if (kind !== 'tlc' && /^\d{3,},/.test(num)) return text;
   return /^\d*,\d+$/.test(num) ? num.replace(',', '.').replace(/^\./, '0.') + rest : text;

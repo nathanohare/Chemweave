@@ -517,6 +517,18 @@ export function percentAxis(a: ChartAxis): ChartAxis {
 }
 
 /**
+ * A log axis's range with room at its ends: a share of the decades the data spans, divided off and multiplied on, so
+ * the bounds stay above zero (taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides
+ * points under 1). Bounds a log axis can't have (zero or less, not finite) are given back as they are, and so is an
+ * end whose room would take it past the largest or smallest number: never infinite, zero or not-a-number ones.
+ */
+export function padLog(lo: number, hi: number, share: number): [number, number] {
+  if (!(lo > 0) || !(hi > 0) || !Number.isFinite(lo) || !Number.isFinite(hi)) return [lo, hi];
+  const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
+  return [lo / f > 0 ? lo / f : lo, Number.isFinite(hi * f) ? hi * f : hi];
+}
+
+/**
  * Draw a chart, and say where its parts went. On a dashboard, `shown` is the same chart's data
  * with its own pick applied: the bars, slices, nodes and bands the pick leaves out are faded, the
  * rest drawn as usual, so the pick stands out as it does in PowerBI.
@@ -684,12 +696,6 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
-  // (on a log axis the padding is a share of the decades the data spans, divided off and multiplied on, so the bounds
-  // stay above zero: taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides points under 1)
-  const padLog = (lo: number, hi: number, share: number): [number, number] => {
-    const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
-    return [lo / f, hi * f];
-  };
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
     growY(0);
@@ -887,11 +893,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (stackable) up.forEach((v, j) => (lower[j] = v));
       return { d, up, low };
     });
+    // (on a log axis zero is at minus infinity: an edge there runs along the axis' lowest value, which is
+    // the top of the plot when the axis is reversed, not always the bottom)
+    const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
     for (const f of fills) {
       ctx.beginPath();
-      f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), clampY(valAt(v), plot)) : ctx.moveTo(catAt(j), clampY(valAt(v), plot))));
+      f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), edgeY(v)) : ctx.moveTo(catAt(j), edgeY(v))));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
-      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
+      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), stackable ? edgeY(f.low[j]) : clampY(base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
       (ctx as CanvasRenderingContext2D).fill();
@@ -995,7 +1004,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
         const x = ptX(d, j);
         if (!Number.isFinite(v) || !Number.isFinite(x) || x < plot.x || x > plot.x + plot.w) return;
         ctx.moveTo(x, zeroY);
-        ctx.lineTo(x, clampY(Y(vAxis.frac(v)), plot));
+        ctx.lineTo(x, vAxis.log && !(v > 0) ? zeroY : clampY(Y(vAxis.frac(v)), plot));
       });
       ctx.stroke();
       ctx.setLineDash([]);

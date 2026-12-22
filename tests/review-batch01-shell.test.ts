@@ -6,7 +6,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
+import { DATA_FRAME_KINDS, type Shape, takesAction } from '../src/model';
 import { namedWithStereoGroups } from '../src/chem/namer';
+import { STYLE_PRESETS, chooseStyle } from '../src/drawing-styles';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -93,10 +95,16 @@ describe('F023: a burst of pictures loading is one redraw', () => {
 });
 
 describe('F024: Drawing Style changes the default for new files only when its box was changed', () => {
-  it('the default is cleared only when the file\'s style was the default (the box was ticked)', () => {
-    const b = body('drawingStyleCommand', 'const got = await editDrawingStyle({');
-    expect(b).toContain('else if (modeStyleFor(mode) === current.name) {');
-    expect(b).not.toContain('|| modeStyleFor(mode) === got.style.name) {');
+  const own = [{ ...STYLE_PRESETS[0].style, name: 'Group' }];
+  it('a box never ticked changes no default, even when the style picked is the default already', () => {
+    expect(chooseStyle({ own, modeStyles: { drawing: 'Group' } }, 'drawing', undefined, { style: own[0], forNew: false }, false).modeStyles).toEqual({ drawing: 'Group' });
+  });
+  it('a box ticked and then cleared takes the default away', () => {
+    expect(chooseStyle({ own, modeStyles: { drawing: 'Group' } }, 'drawing', undefined, { style: own[0], forNew: false }, true).modeStyles).toEqual({});
+  });
+  it('the window is told whether the style was the default as it opened, and the answer goes by that', () => {
+    const b = body('drawingStyleCommand', 'const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);');
+    expect(b).toContain('MODE_STYLE_DEFAULTS[mode], got, isDefault, openStyles);');
   });
 });
 
@@ -110,8 +118,9 @@ describe('F025, F026: Batch Convert', () => {
   it('into a folder, never writes over a file already there', () => {
     expect(b).toContain('const taken = (name: string) => pathExists(inFolder(name));');
     // (each file is named and written as it is made, so a big batch is never all in memory: review of 2026-11-30)
-    expect(b).toContain('const name = await freeBatchName(it.name, format, used, taken, folder);');
-    expect(b).toContain("await freeBatchName('converted', 'smi', used, taken, folder)");
+    // (and only as a new file, the file system's own test, the next name tried when one is there already)
+    expect(b).toContain('await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready);');
+    expect(b).toContain("smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true, createNew: true }), fileThereAlready);");
     expect(b).not.toContain('`${folder}/converted.smi`');
   });
 });
@@ -231,8 +240,11 @@ describe('F312: Action Settings is offered for the shapes it works on', () => {
   it('the can-run check leaves out every data frame, as actionSettings does', () => {
     const at = main.indexOf("case 'action-settings': {");
     const c = main.slice(at, main.indexOf('}\n', main.indexOf('return ok', at)));
-    expect(c).toContain("s.kind === 'geo' && !isDataFrame(s)");
-    expect(c).not.toContain('!s.diagram && !s.energy');
+    expect(c).toContain('takesAction(s)');
+    expect(body('actionSettings', 'async function actionSettings(')).toContain('takesAction(s)');
+    const s = { id: 1, kind: 'geo' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    expect(takesAction(s)).toBe(true);
+    for (const k of DATA_FRAME_KINDS) expect(takesAction({ ...s, [k]: {} } as unknown as Shape), k).toBe(false);
   });
 });
 

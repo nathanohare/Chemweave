@@ -6,14 +6,14 @@
 import { sdTitle } from '../io/sd-text';
 import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
-import { minOf } from '../io/min-max';
+import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
 import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
-import { splitSmilesList, molblockEnd } from '../io/batch-convert';
+import { fileLines, splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
@@ -23,7 +23,7 @@ import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
 import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
-import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
+import { fxSrc, fxSrcToShare, showsFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles } from '../chem/reaction-io';
@@ -34,6 +34,8 @@ import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
+import { markupRuns } from '../render/chart-draw';
+import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -374,14 +376,14 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
           };
         }
       }
-      if (d) partial.push(...(narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
+      if (d) pushAll(partial, (narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}), ...(numbering ? { numbering } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
     if (flatFailed) notes.push(flatFailedNote(flatFailed, file));
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
-    const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
+    const smilesRecords = () => fileLines(text()).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
     const lines = records(smilesRecords);
     const warnings: string[] = [];
     let extraWarnings = 0;
@@ -416,7 +418,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
-      partial.push(...(narrowedOf.get(d) ?? []));
+      pushAll(partial, narrowedOf.get(d) ?? []);
     } else which.push('its structure');
   }
   return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}), ...(notes.length ? { notes } : {}) };
@@ -739,18 +741,27 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
   // (pictures with picture corrections, which the command line can't work in, having no browser to
   // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
-  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
-  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections.
+  // A hidden picture isn't drawn at all, so nothing of it is missing: as the renderer's sortedShapes)
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && showsFx(s) && !s.hidden && !s.ole?.hidden);
   const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
+  // (shapes filled with a picture, which is cut to the shape: left out the same way, counted as the picture is made)
+  let fillsLeft = 0;
   const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
+  // (for every format drawn from recordPicture; the note on the corrections only where a picture is really drawn)
+  const fxLeftOut = (): string[] => [
+    ...(fillsLeft ? [`the picture filling ${fillsLeft === 1 ? 'a shape' : `${fillsLeft} shapes`} was left out, as the command line can't cut it to the shape: export it from the app`] : []),
+    ...(fxHidden ? [`${plural(fxHidden, 'with Crop to Shape, a Transparent Color or a removed background was', 'with Crop to Shape, a Transparent Color or a removed background were')} left out, as the command line can't work that in: export it from the app`] : []),
+  ];
   const fxNotes = (): string[] => [
-    ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
+    ...fxLeftOut(),
     ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
   ];
   const picture = () => {
     const p = recordPicture(doc, 4, undefined, cliMeasure);
     if (!p) throw new Error(fxHidden ? `${d.name}: ${fxNotes()[0]}.` : `${d.name}: the drawing is empty.`);
+    fillsLeft = Math.max(0, (p.missed ?? 0) - fxHidden);
     return p;
   };
   /** A note for pictures in the drawing that a format here can't hold. */
@@ -791,8 +802,8 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
       // (a dpi with decimals is made to the nearest whole one: that is not "too big")
       return { data: r.png, notes: [...fxNotes(), ...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
-    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
-    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
+    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: [...fxLeftOut(), ...pictureNote(p, 'left out of the EMF file, which holds the lines and text only')] }; }
+    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: [...fxLeftOut(), ...pictureNote(p, 'drawn as gray boxes in the PDF file')] }; }
     case 'pptx': case 'docx': return writeOffice(d, format, { chemdrawObjects: o.chemdrawObjects });
   }
 }
@@ -1088,11 +1099,26 @@ export async function describe(d: Drawing): Promise<{ name: string; counts: Reco
   return { name: d.name, counts, structures: await structures(d) };
 }
 
-/** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes and tables (a table's title, each cell and its notes). */
+/** "slide 2 is empty", for the slides of a PowerPoint file (their records, counting from 0) with no drawing. */
+export function emptyNote(file: string, empty: readonly number[] | undefined): string {
+  return empty?.length ? `${file}: ${empty.length === 1 ? `slide ${empty[0] + 1} is` : `slides ${empty.map((i) => i + 1).join(', ')} are`} empty.` : '';
+}
+
+/** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes, tables (a table's title, each cell and its notes), TLC plates and gels (lane names and the line under them) and charts (titles and series names). */
 export function captionTexts(doc: Doc): string[] {
   const texts = [...doc.captions.values()].map((c) => c.runs);
-  for (const { text, table } of doc.shapes.values()) {
+  const seen = { cells: 0, chars: 0 };
+  for (const { text, table, plate, chart } of doc.shapes.values()) {
     if (text) texts.push(text.runs);
+    // (lane names only where the plate shows them)
+    if (plate) for (const t of [...(plate.labels ? plate.lanes.map((l) => l.label) : []), plate.note]) texts.push([{ text: t ?? '' }]);
+    // (a damaged chart, with no axes or cells that aren't text, only loses its own text)
+    if (chart) try {
+      const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
+      for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title)]) texts.push([{ text: t }]);
+      // (the names alone: the data they are of is not text, and can be far more of it than the file has)
+      for (const name of boxSeriesNames(chart, seen)) texts.push([{ text: name }]);
+    } catch { /* what was read of it */ }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)
     texts.push(table.title ?? []);

@@ -7,6 +7,7 @@ import { isCovered } from '../table';
 import { fitParas, paraCount } from '../text/paragraphs';
 import type { OwnText } from './flat-text';
 import type { CellBlock } from './table-styles';
+import { pushAll } from '../io/min-max';
 
 /** The cells of a block, row by row (none that a merged cell covers). */
 export function blockCells(t: TableData, b: CellBlock): { r: number; c: number }[] {
@@ -24,10 +25,10 @@ export function joinTexts(texts: readonly OwnText[]): OwnText {
   let look = rt.lookOnly(rt.styleOf(texts.flatMap((x) => x.runs).find((r) => r.text) ?? { text: '' }));
   texts.forEach((x, i) => {
     if (i) runs.push({ ...look, text: '\n' });
-    runs.push(...x.runs);
+    pushAll(runs, x.runs);
     const last = x.runs.filter((r) => r.text).at(-1);
     if (last) look = rt.lookOnly(rt.styleOf(last));
-    paras.push(...fitParas(x.paras, paraCount(rt.plainText(x.runs))));
+    pushAll(paras, fitParas(x.paras, paraCount(rt.plainText(x.runs))));
   });
   return { runs, paras };
 }

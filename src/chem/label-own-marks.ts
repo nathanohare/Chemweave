@@ -63,12 +63,14 @@ export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined
  * `used` is each atom's bond total, the first's with the label's bond to the rest. `to`: the atom, where the caller knows it.
  * Returns that atom, or -1.
  */
-export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number, to?: number): number {
+export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number, to: number | undefined, bonds: readonly { a: number; b: number; order: number }[]): number {
   if (!charge || labelCharge(label)) return -1;
   const hs = (i: number) => atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), atoms[i].charge);
-  const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0);
+  const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0, bonds);
+  if (at < 0) return -1;
   const m = atoms[at];
-  if (at !== 0 && m.hCount) m.hCount -= 1;
+  // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
+  if (at !== 0 && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
   m.charge += charge;
   return at;
 }
@@ -82,7 +84,7 @@ export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext
   const atoms = g.atoms.map((m) => ({ ...m }));
   const used = atoms.map((_, k) => (k === 0 ? ext : 0));
   for (const b of kekulize(g)) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
-  placeLabelCharge(label, atoms, used, charge, to);
+  placeLabelCharge(label, atoms, used, charge, to, g.bonds);
   return { ...g, atoms };
 }
 
@@ -109,7 +111,11 @@ export function signIsTheTexts(text: string, bare: string, charge: number, ext: 
   const typed = labelGraph(text, ext), plain = atomLabelGraph({ label: bare, charge }, ext);
   if (!typed || !plain) return false;
   // (sulfate alone is read whole with its two charges, one on each of two oxygens, which one atom's −2 is not)
-  if ((ext > 0 || Math.abs(charge) === 1) && species(typed) === species(withLabelCharge(plain, bare, charge, ext))) return false;
+  const beside = withLabelCharge(plain, bare, charge, ext);
+  // (a first atom full with its written hydrogens, the CH2 of CH2CO2−, passes the charge on: the same
+  // species either way, and the sign stays in the text, as it was typed)
+  const passed = !!plain.atoms[0].hCount && beside.atoms[0].charge === plain.atoms[0].charge;
+  if ((ext > 0 || Math.abs(charge) === 1) && !passed && species(typed) === species(beside)) return false;
   const charges = (l: readonly (readonly [number, number])[]) => l.filter(([, q]) => q).map((x) => x.join(':')).sort().join(' ');
   return charges(inner) === charges(typed.atoms.map((m) => [m.z, m.charge] as const));
 }

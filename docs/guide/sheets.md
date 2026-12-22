@@ -19,7 +19,7 @@ The ribbon has **Home**, **Insert**, **Page Layout**, **Formulas**, **Data**, **
 Cells work as in Excel:
 
 - Type, then Enter or Tab. F2 or a double-click edits a cell. The arrow keys, Ctrl+arrow, Ctrl+Z and Ctrl+Y work as you expect.
-- Drag column and row borders to resize them. The worksheet tabs at the bottom switch sheets; Shift+F11 adds one.
+- Drag column and row borders to resize them. One dragged shut (or given a size of 0) is hidden: select across it and choose **Show Hidden Columns** or **Show Hidden Rows** (Ctrl+Shift+0, Ctrl+Shift+9) to have it back at its size. The worksheet tabs at the bottom switch sheets; Shift+F11 adds one.
 - Drag the small square at the corner of the selection to fill. Compound numbers count on: drag **2a** down for 2b, 2c…, or **S1** for S2, S3. Hold Ctrl while dragging to copy instead. Ctrl+D and Ctrl+R fill down and right.
 - **Home** tab ▸ **Insert** and **Delete** add or remove rows, columns and worksheets.
 - **Find…** (Ctrl+F) searches the text in cells.
@@ -112,7 +112,7 @@ For `ISOMZ` and `ISOABUND`, the compound can also be a formula in quotes (`"C9H8
 
 You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 
-`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H.
+`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H, and any other group of the Knowledge Base's Hammett table by its name there (i-C3H7, CHF2, OCH=CH2).
 
 `HAMMETT(structure, quantity, reference)` reads the groups off a drawn structure instead. The reference is the position they are counted from: `"wavy"` for a wavy bond on the ring carbon, `"star"`, `"bead"` for a polymer bead, or a diamond's number. The quantity is `"sigma"` (σm for meta groups, σp for para), `"sm"`, `"sp"`, `"sp+"`, `"sp-"`, `"F"`, `"R"` or `"group"`. Several groups add up. Ortho groups give #N/A, since Hammett σ has no ortho values, unless you add `"ortho=sp"`.
 
@@ -161,7 +161,7 @@ The **View** tab has **Normal**, **Page Break Preview** (what prints, page by pa
 
 ## Finding and changing data
 
-- **Find & Select ▾** (Home tab): **Find** (Ctrl+F) and **Replace** (Ctrl+H) search the selection, the sheet or the whole workbook, in formulas, values or notes, with `?` and `*` wildcards. **Find All** lists every match. **Go To** (Ctrl+G or F5) jumps to a cell or name, and **Go To Special…** selects blanks, constants, formulas, structures, differences, precedents, dependents and more. With blanks selected, type a value and press Ctrl+Enter to fill them all.
+- **Find & Select ▾** (Home tab): **Find** (Ctrl+F) and **Replace** (Ctrl+H) search the selection, the sheet or the whole workbook, in formulas, values or notes, with `?` and `*` wildcards. **Find** also matches superscripts and subscripts typed plainly (m2 finds m², Cl- finds Cl⁻) and takes a minus sign and a hyphen as the same; **Replace** changes only exactly what you type. **Find All** lists every match. **Go To** (Ctrl+G or F5) jumps to a cell or name, and **Go To Special…** selects blanks, constants, formulas, structures, differences, precedents, dependents and more. With blanks selected, type a value and press Ctrl+Enter to fill them all.
 - **Fill ▾** ▸ **Series…** fills a linear, growth or date series (days, weekdays, months, years), with a step and a stop value. **Flash Fill** (Ctrl+E) learns from one or two examples typed beside a table (initials, a surname, parts joined with punctuation) and fills the rest of the column.
 - **Paste ▾** ▸ **Paste Special…** (Ctrl+Alt+V) pastes values, formulas, formats, notes, validation or column widths only; adds, subtracts, multiplies or divides into the cells below (multiply a column of mmol by 1000 to get µmol); skips blanks; or transposes rows into columns.
 - **Data** tab ▸ **Text to Columns** splits one column by delimiters or fixed widths, with a preview and a format for each new column. **Remove Duplicates** removes rows whose chosen columns repeat.
@@ -221,7 +221,7 @@ Click in a table of records with a header row (one row per run: catalyst, solven
 - Click a field in an area for its menu: move it, **Filter Items…** (clear items to leave out), **Sort A to Z** or **Z to A**, **Value Field Settings…** (Sum, Count, Average, Max, Min, Product, StdDev, Var…; show as % of the grand total, of the row or of the column; its name and number format), or **Remove Field**.
 - **Layout**: Compact, Outline or Tabular form; subtotals; grand totals for rows and columns; Σ Values on Rows; text for empty cells; the PivotTable's name.
 
-Click in a report to show the **PivotTable** tab: **Field List**, **Refresh** (after the records change), **Refresh All**, **Change Data Source…**, **Report Layout**, **Subtotals**, **Grand Totals**, **PivotChart**, **Show Details** (the records behind the number in the active cell, on a new sheet), **Select** and **Clear**. The right-click menu on a report has the same, with **Summarize Values By** and **Show Values As**.
+Click in a report to show the **PivotTable** tab: **Field List**, **Refresh** (after the records change), **Refresh All**, **Change Data Source…**, **Report Layout**, **Subtotals**, **Grand Totals**, **PivotChart**, **Show Details** (the records behind the number in the active cell, on a new sheet; when they have changed since the last refresh, it asks you to refresh first), **Select** and **Clear**. The right-click menu on a report has the same, with **Summarize Values By** and **Show Values As**.
 
 A **PivotChart** (Insert tab, or the PivotTable tab) charts the report and changes with it. PivotTables are saved as Excel's own, set to refresh when Excel opens the file.
 

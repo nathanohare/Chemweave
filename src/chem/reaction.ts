@@ -390,7 +390,7 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
   if (!per || per.doc !== doc || per.arrows.length !== arrows.length || per.arrows.some((a, i) => a !== arrows[i])) {
     per = { doc, arrows, by: new Map() };
     for (const a of arrows) {
-      if (!isStepArrow(doc, a)) continue;
+      if (!isShownStep(doc, a)) continue;
       const st = rolesOf(a, items, bond);
       // (an arrow not yet a step, one with nothing at one end, claims nothing)
       if (!isStep(st)) continue;
@@ -470,6 +470,9 @@ export function isStepArrow(doc: Doc, r: Arrow): boolean {
   return isStepArrowAmong(r, doc.chartArrowIds());
 }
 
+/** A step arrow (isStepArrow) that shows: not one hidden in the Selection Pane, alone, with its ChemDraw object or with its figure. */
+export const isShownStep = (doc: Doc, r: Arrow): boolean => isStepArrow(doc, r) && !arrowHidden(doc, r);
+
 /** isStepArrow with the chart arrows given: an arrow as it was, with the charts' arrows as they were (a file's, as read). */
 export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): boolean {
   return isReactionArrow(r) && !chartArrowIds.has(r.id);
@@ -481,7 +484,12 @@ export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): 
  */
 export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean } = {}): { arrow: Arrow; roles: StepRoles }[] {
   const all = arrowRoles(doc, items, o);
-  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
+  // (a row that went on, in its file, from one hidden since: what was before its arrow is not shown to lead to it, so it is no step)
+  // (only one that starts from what a hidden step makes: another scheme's stays)
+  const hid = !o.keepHidden && [...doc.arrows.values()].some((r) => isStepArrow(doc, r) && !isShownStep(doc, r));
+  const find = itemFinder(items), made = new Set(!hid ? [] : arrowRoles(doc, items, { keepHidden: true }).filter(({ arrow }) => !isShownStep(doc, arrow))
+    .flatMap(({ arrow, roles }) => [...roles.products, ...(arrow.step?.products ?? [])]).map((ref) => find(ref) ?? ref));
+  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step && !(!arrow.step.manual && isStep(arrow.step) && arrow.step.reactants.some((ref) => made.has(find(ref) ?? ref))));
 }
 
 /** reactionSteps before the arrows with nothing at one end are left out: every reaction arrow's roles, the rows linked. */

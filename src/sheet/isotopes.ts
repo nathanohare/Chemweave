@@ -9,7 +9,7 @@
 import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
-import { hasWildcard, withoutCharge } from '../chem/formula';
+import { chargeAtEnd, hasWildcard, withoutCharge } from '../chem/formula';
 import { CellError, ERR, isError, type Value } from './values';
 import { colIndex, parseCellRef } from './refs';
 import { elementNumber } from '../chem/elements';
@@ -113,11 +113,10 @@ export function isotopeCell(text: string, filled: (row: number, col: number) => 
  * charge bigger than one) is +2.
  */
 export function formulaWithCharge(text: string): { counts: Map<string, number>; charge: number } | null {
-  const m = /^(.*?)(?:(?:\s+(\d+))?([+-]))?$/.exec(text.trim().replace(/[−–]/g, '-'));
-  if (!m) return null;
-  const counts = formulaCounts(m[1].trim());
+  const t = text.trim().replace(/[−–]/g, '-'), c = chargeAtEnd(t);
+  const counts = formulaCounts((c?.body ?? t).trim());
   if (!counts) return null;
-  return { counts, charge: m[3] ? (m[3] === '+' ? 1 : -1) * (m[2] ? Number(m[2]) : 1) : 0 };
+  return { counts, charge: c ? (c.sign === '+' ? 1 : -1) * (c.size ? Number(c.size) : 1) : 0 };
 }
 
 /** The molecule an isotope function was given: a structure's properties, or a formula. */

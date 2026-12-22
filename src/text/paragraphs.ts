@@ -5,7 +5,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 
-const KEYS = ['list', 'level', 'cont', 'soft', 'align', 'rtl', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'pageBreak', 'colBreak', 'firstLine', 'line', 'keepNext', 'keepLines', 'clear', 'frame', 'noWidow', 'indentRight', 'linePt', 'lineRule', 'section', 'noLineNumbers', 'noHyphen', 'marks', 'tabs', 'scheme', 'bullet', 'numType', 'startAt', 'restart', 'numLook', 'border', 'shade', 'xe', 'ta', 'cc', 'ppx', 'wpx'] as const;
+const KEYS = ['list', 'level', 'cont', 'soft', 'align', 'rtl', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'pageBreak', 'colBreak', 'firstLine', 'line', 'keepNext', 'keepLines', 'clear', 'frame', 'noWidow', 'indentRight', 'linePt', 'lineRule', 'section', 'noLineNumbers', 'noHyphen', 'marks', 'tabs', 'scheme', 'bullet', 'numType', 'startAt', 'restart', 'numLook', 'border', 'shade', 'xe', 'ta', 'cc', 'ppx', 'wpx', 'leftOut'] as const;
 
 /** A paragraph style with nothing unset or zero, so two styles compare simply. */
 export function cleanPara(p: ParaStyle | undefined): ParaStyle {
@@ -59,7 +59,7 @@ export interface LineJoinOptions {
  * What a paragraph looks like apart from what is only its own line's (its line, page or section break above, bookmarks,
  * index entries, Word's kept properties), and, with `numberless`, its item's number's (Start At, Restart Numbering).
  */
-const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, section: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
+const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, section: undefined, leftOut: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
 
 /**
  * Whether paragraph `ps` carries on the one before it (`prev`) after a line break (Shift+Enter,
@@ -167,6 +167,8 @@ export function carriedPara(base: ParaStyle): ParaStyle {
   delete p.pageBreak;
   delete p.colBreak;
   delete p.section;
+  // (nor are the pages left out before or after it left out again)
+  delete p.leftOut;
   // (and starting below the figures beside it)
   delete p.clear;
   // and so do bookmarks, index entries and marked citations
@@ -195,7 +197,28 @@ export function paraAfterDeleted(first: ParaStyle, left: ParaStyle): ParaStyle {
 export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefined)[]): ParaStyle {
   const from = others.filter((o): o is ParaStyle => !!(o?.marks || o?.xe || o?.ta));
   if (!from.length) return p;
-  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])], ta: [...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])] });
+  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...new Set([...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])])], ta: [...new Set([...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])])] });
+}
+
+/** The bookmarks (by name, in any case), index entries and marked citations of some paragraphs, for withoutMarks. */
+export interface HeldMarks { names: Set<string>; entries: Set<object> }
+export function marksOf(paras: Iterable<ParaStyle | null | undefined>, { names, entries }: HeldMarks = { names: new Set(), entries: new Set() }): HeldMarks {
+  for (const p of paras) {
+    for (const m of p?.marks ?? []) names.add(m.toLowerCase());
+    for (const x of p?.xe ?? []) entries.add(x);
+    for (const x of p?.ta ?? []) entries.add(x);
+  }
+  return { names, entries };
+}
+
+/**
+ * A paragraph's style without the marks in `held`. A bookmark is known by its name, as there is one of each; an index entry
+ * or marked citation is the entry itself, not one that reads the same: a word is often marked in many paragraphs (Mark All).
+ */
+export function withoutMarks(p: ParaStyle, held: HeldMarks): ParaStyle {
+  const has = (x: object) => held.entries.has(x);
+  if (!p.marks?.some((m) => held.names.has(m.toLowerCase())) && !p.xe?.some(has) && !p.ta?.some(has)) return p;
+  return cleanPara({ ...p, marks: p.marks?.filter((m) => !held.names.has(m.toLowerCase())), xe: p.xe?.filter((x) => !has(x)), ta: p.ta?.filter((x) => !has(x)) });
 }
 
 /**
@@ -243,8 +266,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   // pasted paragraphs replace the style of the one pasted into when they start it
   // (but what carry() leaves with the first part of a split paragraph is where the paragraph is,
   // not how it looks: a section break, a page or column break before it, starting below the
-  // figures beside it, its bookmarks, index entries and marked citations; they stay, so pasting at
-  // a section's first paragraph keeps the section, and the pasted paragraph's own are added)
+  // figures beside it; they stay, so pasting at a section's first paragraph keeps the section.
+  // Its bookmarks, index entries and marked citations go down with its text, when it has any left)
   if (insertedParas?.[0] && breaks > 0 && atStart) {
     const got = insertedParas[0];
     const keep: Partial<ParaStyle> = {};
@@ -252,10 +275,16 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.pageBreak) keep.pageBreak = base.pageBreak;
     if (base.colBreak) keep.colBreak = base.colBreak;
     if (base.clear) keep.clear = base.clear;
-    if (base.marks || got.marks) keep.marks = [...(base.marks ?? []), ...(got.marks ?? [])];
-    if (base.xe || got.xe) keep.xe = [...(base.xe ?? []), ...(got.xe ?? [])];
-    if (base.ta || got.ta) keep.ta = [...(base.ta ?? []), ...(got.ta ?? [])];
+    if (base.leftOut) keep.leftOut = base.leftOut;
+    const below = !apart && end < text.length && text[end] !== '\n';
     mid[0] = cleanPara({ ...got, ...keep });
+    if (below) mid[breaks] = withMarksOf(mid[breaks], base);
+    else mid[0] = withMarksOf(mid[0], base);
+  } else if (insertedParas?.[0] && breaks > 0) {
+    // (pasted after other text, the first pasted paragraph is part of that one now: its marks with it)
+    mid[0] = withMarksOf(mid[0], insertedParas[0]);
+    // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
+    if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
@@ -271,6 +300,26 @@ export function patchParas(paras: ParaStyle[], first: number, last: number, patc
 export const BULLETS = ['•', '–', '•', '–', '»'];
 /** The bullet a list level shows when the paragraph names none (levels 0 to 8; a level out of that range is read as the nearest). */
 export function defaultBullet(level: number): string { return BULLETS[Math.max(0, Math.min(8, level)) % BULLETS.length]; }
+
+/** Bullets of symbol fonts (Symbol and Wingdings, at U+F020 to U+F0FF; LibreOffice's OpenSymbol; Courier New's o), as the characters they show. */
+const SYMBOL_BULLETS = new Map([['\uf0b7', '•'], ['\uf0a7', '■'], ['\uf0d8', '➢'], ['\uf0fc', '✓'], ['\uf076', '◆'], ['\uf0a8', '◆'], ['\uf06f', '○'], ['o', '○'], ['\uf0ab', '★'], ['\uf02d', '–'], ['\ue00a', '•'], ['\ue00c', '■']]);
+/** Fonts whose letters are signs: a character's code in one is its place in the font (OpenSymbol and StarSymbol are not: they have Unicode's own characters). */
+const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+/** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
+const OTHER_SIGNS = /^["']?(wingdings ?[23]|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+/**
+ * The bullet a file's list level shows (its first character, in the font the level names, if any), as a character any font can show;
+ * undefined for none, and for a sign of a symbol font not known here, whose letter would be another sign.
+ */
+export function bulletIn(text: string | null | undefined, font?: string): string | undefined {
+  const ch = [...(text ?? '')][0];
+  if (!ch) return undefined;
+  if (font && OTHER_SIGNS.test(font.trim())) return undefined;
+  const sign = font && SIGN_FONTS.test(font.trim()) && ch.charCodeAt(0) < 0x100 ? String.fromCharCode(0xf000 + ch.charCodeAt(0)) : ch;
+  const got = SYMBOL_BULLETS.get(sign) ?? sign;
+  // (nor a character that shows nothing: a zero-width space, a soft hyphen)
+  return got.trim() && !/[\p{Cc}\p{Cf}\ue000-\uf8ff]/u.test(got) ? got : undefined;
+}
 
 /** How a level's numbers are written, by Word's names. */
 export type NumFormat = 'decimal' | 'lowerLetter' | 'upperLetter' | 'lowerRoman' | 'upperRoman';

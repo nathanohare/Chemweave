@@ -85,6 +85,7 @@ export const W14_FX = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill'
 /** A run's text effects as Word wrote them (its w14 elements one after another), each by its name. */
 export function w14Parts(xml: string): Map<string, string> {
   const out = new Map<string, string>();
+  // redos-ok: the \b lets the name end only where its letters do, so there is one way to split it from what follows
   for (const m of xml.matchAll(/<w14:(\w+)\b[^>]*?(?:\/>|>[^]*?<\/w14:\1>)/g)) out.set(m[1], m[0]);
   return out;
 }
@@ -200,6 +201,12 @@ export interface DocxModel {
   chartPrints?: Record<number, string>;
   /** How near a colour Remove Background takes, for each picture by its id ("Picture 4"), which Word has no place for. */
   pictureTol?: Record<number, number>;
+  /**
+   * The SVG original of each picture that went in with effects worked into it, by the picture's id ("Picture 4"): Word's
+   * layer for the original holds a bitmap. With the prints of that bitmap (`layer`) and of the picture shown (`shown`), so
+   * it is used only while the file's picture is the one written; `same` in place of `src`: the id whose SVG it shares.
+   */
+  svgOriginals?: Record<number, { src?: string; same?: number; layer: string; shown: string }>;
   /** Design's theme, style set and paragraph spacing, by name. */
   design?: import('../document/document').DocDesign;
   /**

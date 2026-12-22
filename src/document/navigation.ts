@@ -12,6 +12,7 @@ import { sectionsInPlace } from './sections';
 import { isInkObject } from './ink-objects';
 import { findIn, type FindOptions } from './find';
 import { placesInText } from './goto';
+import { pushAll } from '../io/min-max';
 
 export interface NavHeading {
   /** The heading's paragraph. */
@@ -70,7 +71,7 @@ export function shownHeadings(heads: NavHeading[], folded: Set<number>): NavHead
  * paragraph `to` (the number of paragraphs for the end). Null when it would land inside itself
  * or not move. Gives the new text and where the heading now is.
  */
-export function moveHeading(t: DocText, from: number, to: number): { t: DocText; para: number } | null {
+export function moveHeading(t: DocText, from: number, to: number): { t: DocText; para: number; moved: (p: number) => number } | null {
   const levels = levelsOf(t);
   const n = levels.length;
   const end = subtreeEnd(levels, from);
@@ -101,11 +102,12 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
   if (to >= n) for (let q = from; q < end; q++) order.push(q);
   const runs: TextRun[] = [];
   order.forEach((p, i) => {
-    runs.push(...body(p));
+    pushAll(runs, body(p));
     if (i < order.length - 1) runs.push(brk(p));
   });
   // (section breaks stay at their places: one moved to the top would be lost)
-  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order) }, para: order.indexOf(from) };
+  const where = new Map(order.map((old, i) => [old, i]));
+  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order) }, para: where.get(from)!, moved: (p) => where.get(p) ?? p };
 }
 
 /** Where a search found something: in the text, a table cell, a text box, a footnote or an endnote. */

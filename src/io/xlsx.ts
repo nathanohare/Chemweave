@@ -19,10 +19,11 @@ import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula } from './ooxml';
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
-import { fromDataUrl } from '../render/images';
+import { dataUrl, fromDataUrl } from '../render/images';
+import { placedSrc, srcTurn, uprightPicture } from '../render/upright';
 import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreSheet, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover, type PutBack } from './xlsx-relocate';
-import { officeTarget, linkFromTarget } from '../links';
+import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
@@ -83,6 +84,7 @@ import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOl
 import type { ObjectNotes } from './chemdraw-object';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
 import { maxOf, minOf, pushAll } from './min-max';
+import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
@@ -1758,7 +1760,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       }
       let pic: string | undefined;
       if (o.kind === 'picture') {
-        const img = o.src ? dataUrlBytes(o.src) : null;
+        // (a photo turned by its Exif orientation goes in upright)
+        const up = o.src && srcTurn(o.src) > 1 ? await uprightPicture(fromDataUrl(o.src)) : null;
+        const img = o.src ? dataUrlBytes(up ? dataUrl(up.bytes, up.mime) : o.src) : null;
         if (!img) continue;
         imageNo++;
         const media = `xl/media/image${imageNo}.${img.ext}`;
@@ -1775,7 +1779,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const vmlPath = `xl/drawings/vmlDrawing${vmlNo + 1}.vml`;
     const objects = [...(own.ole ?? []), ...made];
     const ole = !standIn && objects.length ? writeSheetOle(pkg, objects, path, vmlPath, (si + 1) * 1024 + 1 + (notes ? s.notes.size : 0), oleState) : null;
-    if (ole) anchors.push(...ole.anchors);
+    if (ole) pushAll(anchors, ole.anchors);
     let drawingXml = '';
     const sheetRels = path;
     if (anchors.length) {
@@ -1806,19 +1810,23 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const dvOut = standIn ? [] : s.validations.filter((v) => validationUsesChemistry(v, chemHere));
     if (dvOut.length) { ms.validationsLeftOut = dvOut; ms.validationsLeftOutAt = dvOut.map((v) => s.validations.indexOf(v)); }
     const dvXml = standIn ? '' : validationsXml(s.validations.filter((v) => !dvOut.includes(v)), ruleFormula, longList, book.date1904 ? DAYS_1900_TO_1904 : 0);
-    // links (Insert > Link): a place in the workbook as Excel's location, anything else through a relationship
+    // links (Insert > Link): a place in the workbook as Excel's location, anything else through a relationship,
+    // with the place in another file as its location
     // (a block of cells with the same link is one hyperlink with a range: Excel holds at most 65,530
     // hyperlinks in a worksheet, "Excel specifications and limits", support.microsoft.com)
     const linkXml: string[] = [];
     for (const B of linkBlocks(s)) {
       const ref = B.r1 === B.r2 && B.c1 === B.c2 ? cellName(B.r1, B.c1) : `${cellName(B.r1, B.c1)}:${cellName(B.r2, B.c2)}`;
       if (B.link.startsWith('#')) linkXml.push(`<hyperlink ref="${ref}" location="${xmlAttr(B.link.slice(1))}" display="${xmlAttr(s.shownText(B.r1, B.c1))}"/>`);
-      else linkXml.push(`<hyperlink ref="${ref}" r:id="${pkg.relate(path, REL.hyperlink, officeTarget(B.link), true)}"/>`);
+      else {
+        const { target, place } = officeLink(B.link);
+        linkXml.push(`<hyperlink ref="${ref}" r:id="${pkg.relate(path, REL.hyperlink, target, true)}"${place ? ` location="${xmlAttr(place)}"` : ''}/>`);
+      }
     }
     const hyperlinks = linkXml.length ? `<hyperlinks>${linkXml.join('')}</hyperlinks>` : '';
     // printing: page setup, and the print area and titles as the workbook's names
     const page = pageSetupXml(own.pageSetup);
-    printTitleNames.push(...printNames(own.pageSetup, s.name, si));
+    pushAll(printTitleNames, printNames(own.pageSetup, s.name, si));
     const code = vba && own.codeName ? ` codeName="${xmlAttr(own.codeName)}"` : '';
     const outlinePr = outlinePrXml(s);
     const tabColor = own.excel?.tabColor ?? '';
@@ -2847,6 +2855,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
       }
       blanks.finish(s);
+      // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
       if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) s.setColWidth(c, defW);
       // (after the cells, which would otherwise take Excel's fit off)
       for (const [r, px] of fitted) s.setFittedRow(r, px);
@@ -2855,6 +2864,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (s.fileRowHeight?.zero) {
         let last = -1;
         for (const r of listed) if (r > last) last = r;
+        // budget: a row past Excel's last one isn't listed (above)
         for (let r = 0; r <= last; r++) if (!listed.has(r)) s.setRowHidden(r, true);
       }
 
@@ -3107,6 +3117,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const o = cells.place(at.from), x = Math.max(o.x, -minOf(ink.pieces.map((p) => p.x)) / 0.75), y = Math.max(o.y, -minOf(ink.pieces.map((p) => p.y)) / 0.75);
           return { ink, placement: at.placement, at: ink.pieces.map((p) => cells.cell(x + p.x / 0.75, y + p.y / 0.75)) };
         });
+        for (const o of got.objects) if (o.kind === 'picture' && o.src) o.src = placedSrc(o.src, o.rot) ?? o.src;
         foreignPictures += got.skipped;
         reshapedPictures += got.reshaped;
         if (got.objects.length) { for (const o of got.objects) seenObjectId(o.id); s.setObjects(got.objects); }
@@ -3270,7 +3281,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         return false;
       });
       // (a dashboard holds no embedded objects: those Excel added go to the sheet beside it with the cells)
-      if (ole.length) { const onDash = excelOn.get(s); if (onDash) onDash.ole = ole; else s.ole = ole; oleObjects.push(...ole); }
+      if (ole.length) { const onDash = excelOn.get(s); if (onDash) onDash.ole = ole; else s.ole = ole; pushAll(oleObjects, ole); }
       if (commentsPath || threadedPath) {
         const notes = readNotes(commentsPath ? pkg.xml(commentsPath) : null, shownNotes(vmlPath ? pkg.text(vmlPath) : null), threadedPath ? pkg.xml(threadedPath) : null, personsDoc);
         // (a dashboard holds no notes: those Excel added go to the sheet beside it with the cells)
@@ -3307,7 +3318,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const R = parseRange(h.getAttribute('ref') ?? '');
         const rel = linkRels.get(rAttr(h, 'id') ?? '');
         const loc = h.getAttribute('location');
-        const link = rel?.external ? linkFromTarget(rel.target) + (loc ? `#${loc}` : '') : loc ? `#${loc}` : null;
+        const link = rel?.external ? linkFromTarget(rel.target, loc ?? '') : loc ? `#${loc}` : null;
         if (!R || !link) continue;
         // (every cell of it; one on a very big block, such as whole columns, stops past the last cell in use, and is said)
         const all = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) <= 250000;
@@ -3320,6 +3331,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         r2 = R.r1 + rows - 1;
         c2 = R.c1 + width - 1;
         linksLeft -= rows * width;
+        // budget: 250,000 linked cells at most (linksLeft, above)
         for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
     });
@@ -3602,8 +3614,9 @@ function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: st
   for (const p of file.parts) {
     if (at.has(p.path)) continue;
     const home = p.path.slice(0, p.path.lastIndexOf('/') + 1);
-    const [, stem, digits, ext] = /^(.*?)(\d*)(\.[^.]*)?$/.exec(p.path.slice(home.length))!;
-    const want = home === dir ? `${home}${stem}${n}${ext ?? ''}` : `${home}${stem}${digits}_c${n}${ext ?? ''}`;
+    const name = p.path.slice(home.length), dot = name.lastIndexOf('.');
+    const base = dot < 0 ? name : name.slice(0, dot), ext = dot < 0 ? '' : name.slice(dot);
+    const want = home === dir ? `${home}${splitDigits(base)[0]}${n}${ext}` : `${home}${base}_c${n}${ext}`;
     let to = want;
     for (let k = 2; pkg.has(to) || [...at.values()].some((v) => partKey(v) === partKey(to)); k++) to = want.replace(/(\.[^./]*)?$/, (e) => `_${k}${e}`);
     at.set(p.path, to);

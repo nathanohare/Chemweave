@@ -56,6 +56,9 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
   const p = before.protect;
   if (!p) return true;
   if (!sameProtection(p, after.protect)) return false;
+  // (an object put in the document ahead of its place in the text, as Insert does: with no text to
+  // go into, it would be left there unseen, with a step of Undo. Tracked text can still be put in)
+  if (p.edit !== 'trackedChanges') for (const k in after.objects) if (!(k in before.objects)) return false;
   switch (p.edit) {
     case 'readOnly': return canon(before, {}) === canon(after, {});
     case 'comments': return canon(before, { comments: true }) === canon(after, { comments: true });

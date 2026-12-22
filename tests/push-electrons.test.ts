@@ -217,6 +217,38 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(implicitHydrogens(6, product.out.valenceSum(ids.c), product.out.atoms.get(ids.c)!.charge)).toBe(1);
   });
 
+  // Borohydride gives a carbonyl carbon a hydrogen with the pair of its B–H bond, never the boron: Clayden, Greeves, Warren, Organic Chemistry, 2nd ed., Oxford 2012, ch. 6.
+  it.each([['toward the carbonyl', 1], ['away from it', -1]])('a B–H bond drawn %s gives its hydrogen, not its boron', (_n, way) => {
+    const doc = new Doc();
+    const { b, h, c, o } = doc.edit('build', () => {
+      const b = doc.addAtom(100, 100, 5, { charge: -1 }).id, h = doc.addAtom(100 + (way as number) * L, 100, 1).id, c = doc.addAtom(100 + 4 * L, 100, 6).id, o = doc.addAtom(100 + 4.5 * L, 100 - 0.866 * L, 8).id;
+      doc.addBond(b, h, 1); doc.addBond(c, o, 2);
+      return { b, h, c, o };
+    });
+    push(doc, bond(doc, b, h), atom(c));
+    push(doc, bond(doc, c, o), atom(o));
+    const { out, errors } = run(doc);
+    expect(errors).toEqual([]);
+    expect(out.bondBetween(h, c)?.order).toBe(1);
+    expect([out.bondBetween(b, c), out.bondBetween(b, h)]).toEqual([undefined, undefined]);
+    expect([b, h, c, o].map((x) => out.atoms.get(x)!.charge)).toEqual([0, 0, 0, -1]);
+  });
+
+  // A base takes a proton while its C–H pair makes the new bond: the pair stays on the carbon (electrophilic substitution, ch. 21 there).
+  it('a C–H bond whose hydrogen a base takes gives its carbon', () => {
+    const doc = new Doc();
+    const { c, h, n, e } = doc.edit('build', () => {
+      const c = doc.addAtom(100, 100, 6, { charge: 0 }).id, h = doc.addAtom(100 + L, 100, 1).id, n = doc.addAtom(100 + 3 * L, 100 + L, 7).id, e = doc.addAtom(100 + 3 * L, 100 - L, 6, { charge: 1 }).id;
+      doc.addBond(c, h, 1);
+      return { c, h, n, e };
+    });
+    push(doc, atom(n), atom(h));
+    push(doc, bond(doc, c, h), atom(e));
+    const { out, errors } = run(doc);
+    expect(errors.map((x) => x.text)).toEqual([]);
+    expect([!!out.bondBetween(c, e), !!out.bondBetween(n, h), !!out.bondBetween(c, h)]).toEqual([true, true, false]);
+  });
+
   it('counts a bond to a metal among the neighbors of an aromatic ring atom', () => {
     // OpenStax Organic Chemistry, “Aromatic Ions”: cyclopentadienide, C₅H₅⁻, one H on each carbon.
     // A σ bond from that carbon to Li (PubChem, “Lithium cyclopentadienide”) gives it four neighbors

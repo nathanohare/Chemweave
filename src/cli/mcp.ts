@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { callApp } from './live';
-import { view, wholeArg, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
+import { view, wholeArg, withBooleans, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
@@ -24,7 +24,7 @@ interface Tool {
 }
 
 const PNG_PROPS = {
-  dpi: { type: 'number', minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
+  dpi: { type: ['number', 'string'], minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
   background: { type: 'string', description: 'PNG only: a CSS color behind the drawing, such as "white" (default transparent).' },
 };
 
@@ -74,8 +74,8 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         path: { type: 'string', description: 'The file to read (absolute, or relative to the folder the server started in).' },
-        limit: { type: 'integer', minimum: 1, description: `The most drawings to describe (default ${READ_LIMIT}); the rest are counted.` },
-        offset: { type: 'integer', minimum: 0, description: 'Drawings to skip first (default 0), to page through a big file.' },
+        limit: { type: ['integer', 'string'], minimum: 1, description: `The most drawings to describe (default ${READ_LIMIT}); the rest are counted.` },
+        offset: { type: ['integer', 'string'], minimum: 0, description: 'Drawings to skip first (default 0), to page through a big file.' },
       },
       required: ['path'],
     },
@@ -186,7 +186,7 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         path: { type: 'string', description: 'The file to look at.' },
-        index: { type: 'integer', minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
+        index: { type: ['integer', 'string'], minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
       },
       required: ['path'],
     },
@@ -219,7 +219,7 @@ const TOOLS: Tool[] = [
       const { drawings } = await readDrawings(`${name.replace(/\.[^.]*$/, '') || 'drawing'}.cdxml`, new TextEncoder().encode(got.cdxml));
       const d = drawings[0];
       if (!d) throw new Error(`"${name}" couldn't be read.`);
-      const text = JSON.stringify({ tab: name, kind: got.kind, front: got.front, selected: got.selected ?? [], ...(await describe(d)), text: captionTexts(d.doc) }, null, 1);
+      const text = JSON.stringify({ tab: name, kind: got.kind, front: got.front, selected: got.selected ?? [], ...(typeof got.selectedNote === 'string' ? { selectedNote: got.selectedNote } : {}), ...(await describe(d)), text: captionTexts(d.doc) }, null, 1);
       const picture = args.picture === false ? [] : await view(d);
       return picture.length ? [{ type: 'text', text }, ...picture] : text;
     },
@@ -254,7 +254,7 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         path: { type: 'string', description: 'The file (a full path).' },
-        index: { type: 'integer', minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
+        index: { type: ['integer', 'string'], minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
         replace: { type: 'boolean', description: 'In place of the selected structures: each structure with a selected atom is removed whole (default false).' },
       },
       required: ['path'],
@@ -424,7 +424,7 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
       if (!tool) return fail(-32602, `Unknown tool: ${String(name)}`);
       const args = (isObject(msg.params?.arguments) ? msg.params!.arguments : {}) as Record<string, unknown>;
       try {
-        const out = await tool.run(args);
+        const out = await tool.run(withBooleans(args, (tool.inputSchema.properties ?? {}) as Record<string, unknown>));
         return reply({ content: typeof out === 'string' ? [{ type: 'text', text: out }] : out });
       } catch (e) {
         // (a tool's own failure is its result, so the assistant can read why and try again)

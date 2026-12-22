@@ -9,6 +9,7 @@ import { safeColor } from '../render/css-string';
 import { mix } from '../render/fills';
 import { BEVELS, GLOW_SIZES, GLOW_TRANSPARENCY, REFLECTIONS, SOFT_EDGES } from '../render/shape-fx';
 import type { MenuItem } from './context-menu';
+import { popTop } from './popup-host';
 
 /** The six strengths of a Shape Style, lightest first. */
 export const STYLE_LOOKS = [
@@ -33,7 +34,7 @@ export function styleColours(text: string, accent: string, accent2: string): str
 export function stylePatch(look: StyleLook, c: string): Partial<Shape> & { textColor: string } {
   const clear: Partial<Shape> = {
     filled: true, fillColor: c, color: c, fill: undefined, fill2: undefined, gradAngle: undefined, gradRadial: undefined,
-    pattern: undefined, transparency: undefined, picFill: undefined, dashed: undefined, dotted: undefined,
+    pattern: undefined, transparency: undefined, lineTransparency: undefined, picFill: undefined, dashed: undefined, dotted: undefined,
     shadow: undefined, shadowSize: undefined, shadowBlur: undefined, shadowColor: undefined, shadowOpacity: undefined, shadowAngle: undefined,
     glow: undefined, softEdge: undefined, bevel: undefined, reflection: undefined,
   };
@@ -177,7 +178,7 @@ export function showStyleGallery(button: HTMLElement | { left: number; bottom: n
   document.body.append(pop);
   const r = button instanceof HTMLElement ? button.getBoundingClientRect() : button;
   pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - pop.offsetWidth - 4))}px`;
-  pop.style.top = `${r.bottom + 4}px`;
+  pop.style.top = `${popTop({ top: 'top' in r ? r.top : r.bottom, bottom: r.bottom }, pop.offsetHeight)}px`;
   pop.querySelector<HTMLButtonElement>('button')?.focus();
   const outside = (e: Event) => {
     if (e instanceof KeyboardEvent) {

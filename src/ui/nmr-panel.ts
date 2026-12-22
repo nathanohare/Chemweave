@@ -2,6 +2,7 @@
 // Analysis panel, with numbered markers on the drawing that match the table's atom numbers.
 // The shifts come from the lookup in src/chem/nmr (public/nmr/nmr-hose.dat), loaded on first use.
 
+import { trimEndChars } from '../text/space-runs';
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners, type JGraph } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
@@ -19,7 +20,7 @@ import type { Model3d } from '../chem/model3d-build';
 import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
 import { importedForCheck, knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
-import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
+import { autoRange, pngBlob, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
 import type { LibraryForms } from '../library/structures';
 import { fixedText, plainFixed } from './minus-text';
@@ -318,7 +319,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
   if (nuc === '19F' || nuc === '31P') return xListHtml(rows, nuc);
   const c = nuc === '13C';
   const all = rows.map((r, k) => ({ r, k, h: c ? r.c13 : r.h1 })).filter((x) => x.h && (c || x.r.hCount));
-  const left = c ? [] : [...new Set(all.filter((x) => x.r.exch).map((x) => `${rows[x.k].label.replace(/\d+$/, '')}`))];
+  const left = c ? [] : [...new Set(all.filter((x) => x.r.exch).map((x) => `${trimEndChars(rows[x.k].label, '0123456789')}`))];
   const list = all.filter((x) => c || !x.r.exch).sort((a, b) => b.h!.value - a.h!.value);
   if (!list.length) return `<p class="muted small">No ${c ? 'carbons' : 'hydrogens'} to predict.${left.length ? ` ${left.join(', ')} shifts are not predicted.` : ''}</p>`;
   const tip = left.length ? ` <span class="info-icon" tabindex="0" role="img" aria-label="About ${left.join(', ')}" title="${esc(`${left.join(', ')} shifts are not predicted: they move with concentration, water and temperature, and the peak is often broad or not seen.`)}">i</span>` : '';
@@ -471,7 +472,7 @@ export interface NmrHost {
   copy(text: string): Promise<void>;
   flash(text: string, ms?: number): void;
   /** Copies a PNG picture; optional. */
-  copyPicture?(png: Uint8Array): Promise<void>;
+  copyPicture?(png: Promise<Uint8Array>): Promise<void>;
   /** Puts a PNG picture on the drawing; optional. */
   placePicture?(png: Uint8Array): void;
   /** Keeps peak reports with the structure in the Compound Library; optional. */
@@ -605,8 +606,8 @@ export class NmrPanel {
   /** Whether structure i is the one the Spectrum window, now open, shows. */
   private inWindow(i: number): boolean { return !!this.win?.visible && this.winItem === i; }
 
-  /** Adds an NMR section to each structure's block in the panel (after the panel is rebuilt). */
-  attach(panel: HTMLElement, items: (Item | null)[]): void {
+  /** Adds an NMR section to each structure's block in the panel (after the panel is rebuilt). `none`: nothing is selected, so an empty list is no new one on its way. */
+  attach(panel: HTMLElement, items: (Item | null)[], none = false): void {
     this.items = items;
     this.shown.clear();
     // (the Spectrum window lets go of the last selection's spectrum, so it can't be shown or exported
@@ -615,8 +616,8 @@ export class NmrPanel {
     this.hot = [];
     this.hovered = { i: -1, row: null, from: 'list' };
     const seq = ++this.seq;
-    // (the window goes on with its own structure, wherever it now is in the list; an empty list is a new one on its way)
-    if (this.win?.visible && items.length) this.followWindow(items);
+    // (the window goes on with its own structure, wherever it now is in the list; an empty list is a new one on its way, unless nothing is selected)
+    if (this.win?.visible && (items.length || none)) this.followWindow(items);
     const frags = [...panel.querySelectorAll<HTMLElement>(':scope > .frag')];
     if (this.host.unavailable) {
       const note = this.host.unavailable;
@@ -1043,6 +1044,8 @@ export class NmrPanel {
 
   /** Draws the panel's small spectrum (panel width, at the spectrum window's frequency). */
   private drawStrip(i: number, d: HTMLElement, hotRow: number | null): void {
+    // (a closed section shows none, and has no width to draw it to: opening it fills it again)
+    if (d instanceof HTMLDetailsElement && !d.open) return;
     const box = d.querySelector<HTMLElement>('.nmr-strip');
     const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
     if (!box || !data) return;
@@ -1097,6 +1100,8 @@ export class NmrPanel {
     // one wait at a time: a second click starts again, and closing the window or another structure stops it
     if (!tries) { this.stopCheckWait(); this.host.showPanel?.(); }
     this.checkWait = 0;
+    // (the window's structure is no longer selected: no section of it is on its way)
+    if (i < 0) { this.host.flash('Select a structure to check its NMR data.'); return; }
     if (i !== this.winItem || !this.win?.visible || this.items[i]?.molblock !== molblock) return;
     const d = document.querySelector<HTMLDetailsElement>(`details.nmr[data-item="${i}"]`);
     if (!d || !d.getClientRects().length) {
@@ -1163,7 +1168,7 @@ export class NmrPanel {
       // a prediction made for another solvent is not shown (the solvent changed with no section to predict again)
       data: (sf, q) => (this.shown.get(this.winItem)?.solvent === this.solvent ? this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)) : null),
       hover: (row) => this.hoverRow(this.winItem, row, 'window'),
-      copyPicture: (png) => (this.host.copyPicture ? this.host.copyPicture(png) : navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })])),
+      copyPicture: (png) => (this.host.copyPicture ? this.host.copyPicture(png) : navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(png) })])),
       putOnCanvas: (png) => { if (this.host.placePicture) this.host.placePicture(png); else this.host.flash('Pictures can\'t be placed on this page.'); },
       flash: (t) => this.host.flash(t),
       closed: () => this.stopCheckWait(),

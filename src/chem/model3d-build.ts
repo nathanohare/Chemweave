@@ -7,7 +7,8 @@
 // in xtb.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
-import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
+import { doubleBonds } from './matching';
+import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, NOT_RELAXED, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
 
@@ -48,15 +49,99 @@ export function absoluteMolfile(molblock: string): string {
   return molblock;
 }
 
+/**
+ * The drawing's molfile as OpenChemLib's molecule, its stereocentres as drawn (absoluteMolfile) and its aromatic
+ * bonds (type 4: a ring drawn with a circle, the ring of a Ph or py label) written as alternating single and double
+ * ones. OpenChemLib gives a type 4 bond no double bond, so benzene would be built as cyclohexane. One with no
+ * alternating pattern gives a molecule with no atoms, which can't be built, not one with hydrogens added.
+ */
+export function drawnMolecule(molblock: string): Molecule {
+  const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+  return alternating(mol) ? mol : new Molecule(0, 0);
+}
+
+/** Writes a molecule's delocalized bonds as single and double ones; false when no pattern fits. */
+function alternating(mol: Molecule): boolean {
+  const n = mol.getAllAtoms(), ring: number[] = [], sigma = new Array<number>(n).fill(0);
+  for (let b = 0; b < mol.getAllBonds(); b++) {
+    const type = mol.getBondType(b), order = type === Molecule.cBondTypeDelocalized ? 1 : mol.getBondOrder(b);
+    if (type === Molecule.cBondTypeDelocalized) ring.push(b);
+    sigma[mol.getBondAtom(0, b)] += order;
+    sigma[mol.getBondAtom(1, b)] += order;
+  }
+  if (ring.length) {
+    const edges = ring.map((b): [number, number] => [mol.getBondAtom(0, b), mol.getBondAtom(1, b)]);
+    const inRing = new Set(edges.flat());
+    // The most bonds each element of a ring makes, a neutral one's and a cation's (carbon loses one either way).
+    const role = Array.from({ length: n }, (_, i): 'must' | 'may' | 'none' => {
+      if (!inRing.has(i)) return 'none';
+      const z = mol.getAtomicNo(i), q = mol.getAtomCharge(i), open = mol.getAtomRadical(i) !== 0;
+      const group = z === 6 || z === 14 ? 14 : z === 7 || z === 15 || z === 33 ? 15 : z === 8 || z === 16 || z === 34 || z === 52 ? 16 : z === 5 ? 13 : 0;
+      if (!group) return 'none';
+      const max = group === 14 ? 4 - Math.abs(q) : group === 13 ? 3 - q : 18 - group + q;
+      const stated = mol.getAtomAbnormalValence(i), room = (stated >= 0 ? Math.min(max, stated) : max) - sigma[i];
+      return room < 1 ? 'none' : group === 14 && !q && !open ? 'must' : 'may';
+    });
+    const double = doubleBonds(role, edges);
+    if (!double) return false;
+    const twice = new Set(double.map((k) => ring[k]));
+    for (const b of ring) mol.setBondType(b, twice.has(b) ? Molecule.cBondTypeDouble : Molecule.cBondTypeSingle);
+  }
+  // (benzene's radical cation or anion, drawn with its charge and its electron on one ring carbon: a carbon with
+  // both has no room for its double bond, so the electron is on the carbon it was joined to by it)
+  for (let i = 0; i < n; i++) {
+    if (mol.getAtomicNo(i) !== 6 || Math.abs(mol.getAtomCharge(i)) !== 1 || mol.getAtomRadical(i) !== Molecule.cAtomRadicalStateD) continue;
+    for (let b = 0; b < mol.getAllBonds(); b++) {
+      const k = mol.getBondAtom(0, b) === i ? mol.getBondAtom(1, b) : mol.getBondAtom(1, b) === i ? mol.getBondAtom(0, b) : -1;
+      if (k < 0 || mol.getBondType(b) !== Molecule.cBondTypeDouble || mol.getAtomicNo(k) !== 6 || mol.getAtomCharge(k) || mol.getAtomRadical(k)) continue;
+      mol.setBondType(b, Molecule.cBondTypeSingle);
+      mol.setAtomRadical(i, 0);
+      mol.setAtomRadical(k, Molecule.cAtomRadicalStateD);
+      break;
+    }
+  }
+  return true;
+}
+
+/**
+ * The shapes OpenChemLib builds of a molecule, one after another (null when there are no more), or null when it takes
+ * the molecule for one it can't build. A ring whose two sides are alike gets only half its turns there, and where
+ * those clash none at all: phenyl acetate has no shape, m-tolyl acetate has (OpenChemLib 9.25.1). It is then asked
+ * again with every atom told apart by a mass, which each shape is given back without.
+ */
+export function shapesOf(core: Molecule, seed: number, options?: { strategy: number; maxTorsionSets: number }): (() => Molecule | null) | null {
+  const start = (m: Molecule): ConformerGenerator | null => {
+    const g = new ConformerGenerator(seed);
+    return (options ? g.initializeConformers(m, options) : g.initializeConformers(m)) ? g : null;
+  };
+  const heavy = core.getAllAtoms(), told = core.getCompactCopy();
+  const gen = start(core);
+  if (!gen) return null;
+  const first = gen.getNextConformerAsMolecule();
+  if (first) { let given = false; return () => (given ? gen.getNextConformerAsMolecule() : ((given = true), first)); }
+  for (let i = 0; i < heavy; i++) if (told.getAtomicNo(i) > 1) told.setAtomMass(i, 2 * told.getAtomicNo(i) + (i % 12));
+  const again = start(told);
+  if (!again) return () => null;
+  return () => {
+    const c = again.getNextConformerAsMolecule();
+    if (c) for (let i = 0; i < heavy; i++) c.setAtomMass(i, core.getAtomMass(i));
+    return c;
+  };
+}
+
 /** A molecule's atoms and bonds (the drawn atoms first, in molfile order) and its conformers, lowest energy first. */
 export interface Model3d {
-  /** Each atom: element, charge, and its mass number when it is labeled with an isotope (¹³C, D). */
-  atoms: { z: number; charge: number; mass?: number }[];
+  /**
+   * Each atom: element, charge, its mass number when it is labeled with an isotope (¹³C, D), and its
+   * radical state when it has one, as a molfile numbers it (1 singlet, 2 doublet, 3 triplet).
+   */
+  atoms: { z: number; charge: number; mass?: number; radical?: number }[];
+  /** Each bond; order 0 is a coordination bond, a donor's lone pair on a metal. */
   bonds: { a: number; b: number; order: number; aromatic: boolean }[];
   /** Single bonds drawn as a chiral axis (a hindered biaryl's), by their two atoms. */
   axes?: [number, number][];
   conformers: Conformer[];
-  /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
+  /** What the shapes and energies are from: 'MMFF94s+' (the default), 'GFN2-xTB' (refined with xTB), or NOT_RELAXED (no energies). */
   method?: string;
   /**
    * The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine), or 3 for a
@@ -113,7 +198,7 @@ export function withoutLoneIons(mol: Molecule): { core: Molecule; ions: number[]
   mol.ensureHelperArrays(Molecule.cHelperNeighbours);
   const ions: number[] = [];
   for (let i = 0; i < mol.getAllAtoms(); i++) {
-    if (mol.getAtomicNo(i) > 1 && mol.getAllConnAtoms(i) === 0 && mol.getImplicitHydrogens(i) === 0) ions.push(i);
+    if (mol.getAtomicNo(i) > 1 && mol.getAllConnAtomsPlusMetalBonds(i) === 0 && mol.getImplicitHydrogens(i) === 0) ions.push(i);
   }
   if (!ions.length || ions.length === mol.getAllAtoms()) return { core: mol, ions: [] };
   const core = mol.getCompactCopy();
@@ -139,6 +224,7 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
     out.setAtomCharge(a, c.getAtomCharge(k));
     // (and its isotope label, which a QM input asks for)
     out.setAtomMass(a, c.getAtomMass(k));
+    out.setAtomRadical(a, c.getAtomRadical(k));
     out.setAtomX(a, c.getAtomX(k)); out.setAtomY(a, c.getAtomY(k)); out.setAtomZ(a, c.getAtomZ(k));
     at[k] = a;
   };
@@ -197,6 +283,7 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
     const a = out.addAtom(mol.getAtomicNo(i));
     out.setAtomCharge(a, q);
     out.setAtomMass(a, mol.getAtomMass(i));
+    out.setAtomRadical(a, mol.getAtomRadical(i));
     out.setAtomX(a, spot[0]); out.setAtomY(a, spot[1]); out.setAtomZ(a, spot[2]);
   }
   for (let k = coreHeavy; k < n; k++) copyAtom(k);
@@ -214,21 +301,22 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
  * once, lowest energy first, within `opts.window` of the lowest, with their populations.
  */
 export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Model3d | null {
-  const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+  const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
-  const gen = new ConformerGenerator(seed);
-  if (!gen.initializeConformers(core, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) })) return null;
+  const next = shapesOf(core, seed, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) });
+  if (!next) return null;
   const found: Conformer[] = [];
-  let shape: Molecule | null = null, tried = 0;
+  let shape: Molecule | null = null, tried = 0, relaxed = false;
   for (; tried < opts.starts; tried++) {
-    const g = gen.getNextConformerAsMolecule();
+    const g = next();
     if (!g) break;
     let energy: number | null = null;
     try {
       const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
       ff.minimise({ maxIts: 6000 });
       energy = ff.getTotalEnergy();
+      relaxed = true;
     } catch {
       energy = null;
     }
@@ -241,7 +329,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   }
   if (!shape || !found.length) return null;
   const model = { ...describe(shape), ...chiralAxes(mol) };
-  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: 'MMFF94s+', starts: tried };
+  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
 }
 
 /**
@@ -343,7 +431,10 @@ function describe(shape: Molecule): Omit<Model3d, 'conformers'> {
   for (let i = 0; i < shape.getAllAtoms(); i++) {
     // (an isotope label kept, so a QM input asks for that nuclide's mass: 0 is the natural mixture)
     const mass = shape.getAtomMass(i);
-    atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i), ...(mass ? { mass } : {}) });
+    // (a radical kept too, so a molfile says it: a reader would fill the atom's valence with a hydrogen.
+    // OpenChemLib keeps a molfile's 1, 2 or 3 as bits 4 and 5)
+    const radical = (shape.getAtomRadical(i) & Molecule.cAtomRadicalState) >> 4;
+    atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i), ...(mass ? { mass } : {}), ...(radical ? { radical } : {}) });
   }
   const bonds = [];
   for (let b = 0; b < shape.getAllBonds(); b++) {
@@ -368,21 +459,22 @@ function drawnMultiplicity(mol: Molecule): { multiplicity?: number } {
 
 /** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
 export function buildModel(molblock: string, count: number, seed: number): Model3d | null {
-  const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+  const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
-  const gen = new ConformerGenerator(seed);
-  if (!gen.initializeConformers(core)) return null;
+  const next = shapesOf(core, seed);
+  if (!next) return null;
   const conformers: Conformer[] = [];
-  let shape: Molecule | null = null;
+  let shape: Molecule | null = null, relaxed = false;
   for (let k = 0; k < count; k++) {
-    const g = gen.getNextConformerAsMolecule();
+    const g = next();
     if (!g) break;
     let energy: number | null = null;
     try {
       const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
       ff.minimise();
       energy = ff.getTotalEnergy();
+      relaxed = true;
     } catch {
       energy = null; // no MMFF parameters (most metals): keep the generator's geometry
     }
@@ -397,5 +489,5 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const model = { ...describe(shape), ...chiralAxes(mol) };
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
-  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: 'MMFF94s+' };
+  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
 }

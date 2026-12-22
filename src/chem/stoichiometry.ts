@@ -12,7 +12,7 @@
 // There are no green metrics (E-factor, PMI, atom economy): the maintainer, 2026-11-03 and 2026-11-28, not
 // wanted. Tables made before keep the rows they were saved with.
 
-import { Workbook } from '../sheet/workbook';
+import { Workbook, valueInput } from '../sheet/workbook';
 import { oneSpace } from '../text/space-runs';
 
 /** A species' role; Conditions is the text of the temperature, time and atmosphere, and of the yield and ee written with them, which is not a species. */
@@ -27,6 +27,8 @@ export interface StoichRow {
   mw?: number;
   /** Equivalents written with it on the drawing, as "NaH (1.2 equiv)" (else 1). */
   equiv?: number;
+  /** A note for its Equiv cell (SpeciesEntry.equivNote). */
+  equivNote?: string;
   /** A solution's concentration written with it, as "n-BuLi (2.5 M in hexanes)" (mol/L). */
   conc?: number;
   /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
@@ -202,10 +204,12 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
     const refRow = (sm >= 0 ? sm : weighed >= 0 ? weighed : rows.findIndex((r) => r.generic)) + 1;
     rows.forEach((r, i) => {
       const y = i + 1, n = y + 1;
-      sh.setInput(y, 0, r.name);
+      // (text kept as text: a compound numbered 2 or 1/2 is a name, not a number or a date)
+      sh.setInput(y, 0, valueInput(r.name));
       sh.setInput(y, 1, r.role);
-      if (r.formula) sh.setInput(y, 2, r.formula);
+      if (r.formula) sh.setInput(y, 2, valueInput(r.formula));
       if (r.conc) sh.setInput(y, 9, String(r.conc));
+      if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
       const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
@@ -236,7 +240,7 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
     // the conditions, on a line of their own under the table (not a row of it: they have no amounts)
     if (conditions) {
       sh.setInput(g.conditions, 0, 'Conditions');
-      sh.setInput(g.conditions, 1, conditions);
+      sh.setInput(g.conditions, 1, valueInput(conditions));
       sh.patchStyle({ r1: g.conditions, c1: 0, r2: g.conditions, c2: 0 }, { bold: true });
     }
     // the first product with a calculated or hand-entered weight supplies the yield

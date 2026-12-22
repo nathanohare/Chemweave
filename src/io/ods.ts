@@ -169,7 +169,8 @@ function lastDot(p: string): number {
 function dateValue(v: string): number | null {
   const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d):(\d\d(?:\.\d+)?))?/.exec(v);
   if (!m) return null;
-  const day = dateSerial(Number(m[1]), Number(m[2]), Number(m[3]));
+  // (a time of day alone, as some programs write it: on the null date, day 0, which dateSerial has no number for)
+  const day = m[4] && v.startsWith('1899-12-30') ? 0 : dateSerial(Number(m[1]), Number(m[2]), Number(m[3]));
   if (day === null) return null;
   return day + (m[4] ? (Number(m[4]) * 3600 + Number(m[5]) * 60 + Number(m[6])) / 86400 : 0);
 }
@@ -333,14 +334,22 @@ function readStyles(docs: (Document | null)[]): Styles {
     }
   }
   // the parent's settings first, then the style's own (a loop of parents is cut where it repeats)
-  const resolved = (name: string, seen: Set<string>): Record<string, unknown> => {
-    const o = own.get(name);
-    if (!o || seen.has(name)) return {};
-    seen.add(name);
-    return { ...(o.parent ? resolved(o.parent, seen) : {}), ...o.s };
+  // (the nearest 100 at most, a real file's going a few deep: a damaged file can base tens of thousands
+  // each on the next, which overflowed the stack when read by calling itself)
+  const resolved = (name: string): Record<string, unknown> => {
+    const levels: Record<string, unknown>[] = [];
+    const seen = new Set<string>();
+    for (let at: string | null = name; at !== null && levels.length < 100 && !seen.has(at);) {
+      const o = own.get(at);
+      if (!o) break;
+      seen.add(at);
+      levels.push(o.s);
+      at = o.parent;
+    }
+    return Object.assign({}, ...levels.reverse()) as Record<string, unknown>;
   };
   for (const name of own.keys()) {
-    const all = resolved(name, new Set());
+    const all = resolved(name);
     const s: CellStyle = {};
     for (const [k, v] of Object.entries(all)) if (v !== false && v !== null) (s as Record<string, unknown>)[k] = v;
     out.cells.set(name, s);
@@ -748,8 +757,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
 
 /** A percentage's format: whole percents, else two places (45% and 12.50%). */
 const percentFormat = (v: number): string => (Number.isInteger(+(v * 100).toFixed(9)) ? '0%' : '0.00%');
-/** A date's format: with its time of day when the date-value has one. */
-const dateFormat = (raw: string, v: number): string => (raw.includes('T') && v % 1 ? 'yyyy-mm-dd h:mm' : 'yyyy-mm-dd');
+/** A date's format: with its time of day when the date-value has one, and that alone before day 1, which has no date to show. */
+const dateFormat = (raw: string, v: number): string => (raw.includes('T') && v < 1 ? 'h:mm:ss' : raw.includes('T') && v % 1 ? 'yyyy-mm-dd h:mm' : 'yyyy-mm-dd');
 
 /** The number format a formula cell's value type needs (as the same type of constant gets, below). */
 function formulaFormat(cell: Element, type: string | null): string | undefined {

@@ -10,6 +10,7 @@
 // as that isotope (isotope-masses.ts, from the same evaluation).
 
 import { isotopeMassOf } from '../si/isotope-masses';
+import { trimEndChars } from '../text/space-runs';
 
 /** Mass of the electron, u (CODATA 2018). */
 export const ELECTRON = 0.000548579909065;
@@ -93,12 +94,12 @@ export function parseAdduct(text: string): Adduct {
   // number, as in [M+⁷Li]+, written [7Li]; the rest is raised only after the closing bracket, or at
   // the end without one, where it is the charge, never a count)
   // (a radical's mark at the end, M+•, M+H+•, is left off first)
-  let t = text.replace(/\s+/g, '').replace(/[·•.]+$/, '').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  let t = trimEndChars(text.replace(/\s+/g, ''), '·•.').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
   // (a charge written half raised is read whole: M²+ and M2⁺ are M²⁺, and so is [M+2H]²+; a plain
   // number before a raised sign is the charge only straight after M or the closing bracket)
   t = t.replace(/^(\[?\d*M\]?|.*\])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([+\-−])$/, (_, a: string, d: string, sg: string) => a + plain(d) + sg).replace(/^(\[?\d*M\]?|.*\])(\d+)([⁺⁻])$/, (_, a: string, d: string, sg: string) => a + d + plain(sg));
   const close = t.lastIndexOf(']') + 1;
-  let tail = close ? t.slice(close) : /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*$/.exec(t)![0];
+  let tail = close ? t.slice(close) : t.slice(trimEndChars(t, '⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹·•.').length);
   let head = t.slice(0, t.length - tail.length).replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([A-Z][a-z]?)/g, (all, d: string, sym: string) => {
     if (isotopeMassOf(sym, Number(plain(d))) === null) throw new Error(`In “${text}”, ${all} is not an isotope Chemweave knows. A raised number before an element is its mass number, as in ⁷Li.`);
     return `[${plain(d)}${sym}]`;
@@ -109,6 +110,7 @@ export function parseAdduct(text: string): Adduct {
   tail = plain(tail).replace(/[·•.]+(?=[+-]$)/, '').replace(/([+-])[·•.]+$/, '$1');
   t = head + tail;
   const s = t.replace(/[−–‐‑‒]/g, '-');
+  // redos-ok: an adduct is at most MAX_ADDUCT_LENGTH characters (checked above)
   const m = /^\[?(\d*)M((?:[+-]\d*(?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)*)\]?(\d*)([+-]?)$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;

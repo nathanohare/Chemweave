@@ -2,7 +2,7 @@
 // selected arrow or shape shows, and what dragging one of those handles does. Shared by the
 // editor and the renderer.
 
-import type { Arrow, Shape, Glue } from './model';
+import type { Arrow, Atom, Bond, Doc, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, norm, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
 import { inkLine, lineNear } from './design/ink';
@@ -58,9 +58,10 @@ const ROUND = 0.004;
 /**
  * ChemDraw's arc of an ellipse as Bézier pieces (the controls and joins between the ends, as an
  * arrow's `bez` has them, on the page): centre c, half-axes u (major) and v (minor) from it, going
- * |angularSize| degrees round from the tail, the way that ends nearer the head, or `way` (+1 from u toward v; half
- * an ellipse ends there both ways). Null when it is
- * a circle (an arc arrow draws that itself) or not an ellipse at all.
+ * |angularSize| degrees round from the tail, the way that ends nearer the head (half an ellipse ends
+ * there both ways: then anticlockwise on the page for a positive angle, as a file has it), or the
+ * way given (1: as u turns toward v). Null when it is a circle (an arc arrow draws that itself) or
+ * not an ellipse at all.
  */
 export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, angularSize: number, way?: 1 | -1): Vec[] | null {
   const ru = Math.hypot(u.x, u.y), rv = Math.hypot(v.x, v.y);
@@ -75,7 +76,10 @@ export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, a
   // (no more than a whole turn: a file's huge or endless angle would otherwise make endless pieces)
   const span = Math.min(2 * Math.PI, (Math.abs(angularSize) * Math.PI) / 180);
   const off = (sg: number) => dist(E(t0 + sg * span), head);
-  const sweep = (way ?? (off(1) <= off(-1) ? 1 : -1)) * span;
+  const nearer = off(-1) - off(1);
+  // (as near as a file's two decimals can tell)
+  const half = Math.abs(nearer) < Math.max(0.03, 1e-4 * Math.max(ru, rv));
+  const sweep = (way ?? (half ? wayOf(angularSize, det) : nearer > 0 ? 1 : -1)) * span;
   const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)));
   const out: Vec[] = [];
   for (let i = 0; i < n; i++) {
@@ -88,11 +92,14 @@ export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, a
   return out;
 }
 
+/** Which way round (1: as u turns toward v, with `det` their cross product) an AngularSize goes: positive is anticlockwise, on a page whose y runs down. */
+const wayOf = (angularSize: number, det: number): 1 | -1 => (angularSize > 0) === (det < 0) ? 1 : -1;
+
 /**
- * An arrow's ChemDraw ellipse on the page (its centre, the ends of its half-axes and its
- * AngularSize), for writing it back as ChemDraw's arc arrow; null once its curve is no longer
- * that arc (reshaped, or flipped), when it is drawn and saved as the curve it is. `way`: +1 when it goes from its
- * major axis toward its minor one.
+ * An arrow's ChemDraw ellipse on the page (its centre, the ends of its half-axes, its AngularSize
+ * and the way it goes round, 1 as the major axis turns toward the minor), for writing it back as
+ * ChemDraw's arc arrow; null once its curve is no longer that arc (reshaped, or flipped), when it
+ * is drawn and saved as the curve it is.
  */
 export function arrowEllipse(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'ellipse'>): { center: Vec; major: Vec; minor: Vec; angularSize: number; way: 1 | -1 } | null {
   const e = r.ellipse;
@@ -100,11 +107,16 @@ export function arrowEllipse(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'ellipse'>
   if (!e?.center || !e.major || !e.minor || !r.bez?.length) return null;
   const P = (q: Vec) => chordPoint(r.tail, r.head, q);
   const center = P(e.center), major = P(e.major), minor = P(e.minor);
-  const tol = 1e-3 * Math.max(1, dist(r.tail, r.head));
-  // (whichever way round its curve goes: half an ellipse ends at the head both ways)
+  const u = sub(major, center), v = sub(minor, center), bez = r.bez.map(P);
+  // (a file's two decimals put the ends a little off the ellipse, so the arc from the other end, of an arrow turned round, is
+  // up to 0.07 pt from the one it was read with)
+  const tol = Math.max(0.08, 1e-3 * dist(r.tail, r.head));
+  // the way its curve goes, not worked out again from its ends (for half an ellipse they don't say)
   for (const way of [1, -1] as const) {
-    const pts = ellipseArcPoints(center, sub(major, center), sub(minor, center), r.tail, r.head, e.angular, way);
-    if (pts && pts.length === r.bez.length && pts.every((p, i) => dist(p, P(r.bez![i])) <= tol)) return { center, major, minor, angularSize: e.angular, way };
+    const pts = ellipseArcPoints(center, u, v, r.tail, r.head, e.angular, way);
+    if (!pts || pts.length !== bez.length || pts.some((p, i) => dist(p, bez[i]) > tol)) continue;
+    const size = Math.abs(e.angular);
+    return { center, major, minor, way, angularSize: wayOf(size, u.x * v.y - u.y * v.x) === way ? size : -size };
   }
   return null;
 }
@@ -124,10 +136,9 @@ export function arrowEllipseFrame(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'elli
   const e = arrowEllipse(r);
   if (e) {
     const c = e.center, u = sub(e.major, c), v = sub(e.minor, c);
-    const t0 = local(c, u, v, r.tail);
     // (no more than a whole turn, as its curve was made: an angle kept from a file past a turn)
     const span = Math.min(2 * Math.PI, (Math.abs(e.angularSize) * Math.PI) / 180);
-    return { c, u, v, t0, sweep: e.way * span };
+    return { c, u, v, t0: local(c, u, v, r.tail), sweep: e.way * span };
   }
   if (!r.sweep || r.bez?.length) return null;
   const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
@@ -144,17 +155,19 @@ export function arrowEllipseFrame(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'elli
 export function ellipseArrow(c: Vec, u: Vec, v: Vec, t0: number, sweep: number): Pick<Arrow, 'tail' | 'head' | 'sweep' | 'bez' | 'ellipse'> {
   const E = (t: number) => add(c, add(mul(u, Math.cos(t)), mul(v, Math.sin(t))));
   const tail = E(t0), head = E(t0 + sweep);
-  const deg = (Math.abs(sweep) * 180) / Math.PI;
+  // (as it is kept, so the curve made again from it has the same pieces)
+  const deg = Math.round(((Math.abs(sweep) * 180) / Math.PI) * 1000) / 1000;
   // the longer half-axis is the major one, as ChemDraw keeps them
-  const long = len(u) >= len(v), [a, b] = long ? [u, v] : [v, u];
-  const pts = ellipseArcPoints(c, a, b, tail, head, deg, (sweep >= 0) === long ? 1 : -1);
+  const swap = len(u) < len(v), [a, b] = swap ? [v, u] : [u, v];
+  const way = (sweep >= 0) === swap ? -1 : 1;
+  const pts = ellipseArcPoints(c, a, b, tail, head, deg, way);
   if (!pts) {
     // a circle: an arc, turning the way u turns toward v
     const turn = u.x * v.y - u.y * v.x >= 0 ? 1 : -1;
     return { tail, head, sweep: sweep * turn, bez: undefined, ellipse: undefined };
   }
   const L = (q: Vec) => chordLocal(tail, head, q);
-  return { tail, head, sweep: 0, bez: pts.map(L), ellipse: { center: L(c), major: L(add(c, a)), minor: L(add(c, b)), angular: Math.round(deg * 1000) / 1000 } };
+  return { tail, head, sweep: 0, bez: pts.map(L), ellipse: { center: L(c), major: L(add(c, a)), minor: L(add(c, b)), angular: wayOf(deg, a.x * b.y - a.y * b.x) === way ? deg : -deg } };
 }
 
 /**
@@ -186,12 +199,13 @@ const shoulderOf = (angle: number) => 0.5 * Math.sqrt((3 + Math.cos(angle)) / (1
 /** Where an arc's width handle sits: on the curve, half way up, on the head's side. */
 export const arcShoulder = (a: ArcSpan): Vec => add(a.mid, add(mul(a.top, 0.5), mul(a.half, shoulderOf(a.angle))));
 
-/** An arc's width for its height, by its ellipse's axes (1 is a circle). */
+/** An arc's width for its height: its whole ellipse's, along the line between its ends and square to it (1 for a circle). */
 export function arcRatio(a: ArcSpan): number {
   const { u, v } = spanAxes(a);
-  // its width is the axis nearer the way its ends lie
-  const across = Math.abs(dot(u, a.half)) / len(u) >= Math.abs(dot(v, a.half)) / len(v);
-  return across ? len(u) / Math.max(len(v), 1e-9) : len(v) / Math.max(len(u), 1e-9);
+  // (measured this way it changes smoothly as a leaning ellipse is reshaped)
+  const along = norm(a.half), up = perp(along);
+  const reach = (d: Vec) => Math.hypot(dot(u, d), dot(v, d));
+  return reach(along) / Math.max(reach(up), 1e-9);
 }
 
 /** The top of an arc set straight up from the middle of its ends (an ellipse from a file may lean). */
@@ -431,8 +445,8 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
 }
 
 export function arrowBox(r: Arrow): Rect {
-  // (a bent double arrow's outer shaft and its head stick out past the curve by both)
-  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1;
+  // (a bent double arrow's outer shaft and its head stick out past the curve by both; a wavy line's waves by 2.5 line widths)
+  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + (r.line === 'wavy' ? 2.5 * (r.lineWidth ?? 2) : 0);
   return padRect(boxOf(arrowPoints(r)), pad);
 }
 
@@ -803,6 +817,8 @@ function snapEnd(from: Vec, p: Vec, free: boolean): Vec {
 
 /** How near an arc's axes must be to the same length to snap to a circle while a handle is dragged. */
 const ROUND_SNAP = 0.04;
+/** The same for a width, whose handle moves less for each percent. */
+const ROUND_SNAP_WIDE = 0.1;
 
 /**
  * What dragging an arrow's handle to `p` changes. `free` (Alt) turns off snapping; `step` (Shift) bends in 15° steps.
@@ -825,8 +841,9 @@ export function dragArrowHandle(r: Arrow, which: HandleId, p: Vec, free: boolean
     let { top, angle } = a;
     if (which === 'eb') {
       let want = dot(sub(p, a.mid), up);
-      // (never quite flat: at least a point high, on the side the pointer is)
-      if (Math.abs(want) < 1) want = (want || h) < 0 ? -1 : 1;
+      // (never quite flat: at least a point high, or as high as it was if that is less, on the side the pointer is)
+      const least = Math.min(1, Math.abs(h));
+      if (Math.abs(want) < least) want = (want || h) < 0 ? -least : least;
       const round = w * Math.tan(angle / 2);
       if (!free && !leans(a) && Math.abs(Math.abs(want) - round) < ROUND_SNAP * round) want = Math.sign(want) * round;
       top = mul(top, want / h);
@@ -837,7 +854,10 @@ export function dragArrowHandle(r: Arrow, which: HandleId, p: Vec, free: boolean
       const cos = out > 0 && k > 1 ? (3 - k) / (k - 1) : 1;
       angle = inArc(a, Math.acos(Math.max(-1, Math.min(1, cos))));
       const round = angleOfRatio(a, 1);
-      if (!free && !leans(a) && Math.abs(out - shoulderOf(round)) < ROUND_SNAP * shoulderOf(round) / 2) angle = round;
+      // (by the width it makes: a shallow arc's handle hardly moves for a much wider ellipse)
+      // (nor over a long way on a deep one, whose handle moves far)
+      const off = w * Math.abs(Math.abs(out) - shoulderOf(round));
+      if (!free && !leans(a) && off < 1.5 && Math.abs(Math.tan(angle / 2) / Math.tan(round / 2) - 1) < ROUND_SNAP_WIDE) angle = round;
     }
     const patch: Partial<Arrow> = spanArrow(r, { ...a, top, angle });
     // turned over: a half head keeps its barb on the outside of the curve
@@ -923,4 +943,12 @@ export function padRect(r: Rect, d: number): Rect {
 export function unionRect(a: Rect | null, b: Rect): Rect {
   if (!a) return { ...b };
   return { x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) };
+}
+
+/** The lines a bond is drawn as, end to end: one, or a hapto bond's from the metal to each atom (renderer.ts bondOrSpokes). */
+export function drawnLines(doc: Doc, b: Bond, p: Atom, q: Atom): [Atom, Atom][] {
+  const c = b.spokes ? (q.multi ? q : p.multi ? p : null) : null;
+  if (!c) return [[p, q]];
+  const metal = c === q ? p : q;
+  return c.multi!.flatMap((id): [Atom, Atom][] => { const m = doc.atoms.get(id); return m ? [[metal, m]] : []; });
 }

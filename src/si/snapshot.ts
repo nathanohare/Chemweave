@@ -6,8 +6,9 @@
 // the project, and can be large). Files that are compressed already (PDFs, pictures, zips) are
 // stored as they are, which is much faster.
 
-import { zipSync, type Zippable } from 'fflate';
+import { trimEndChars } from '../text/space-runs';
 import { fitStem, slugify } from './ids';
+import { zipInTurns, type PackFile } from './unpack-memory';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
 import { MemoryFolder, isAppFile, ownInSpecial, sharedSpecialFolder, type SiFolder } from './folder';
@@ -24,7 +25,7 @@ const pad = (n: number): string => String(n).padStart(2, '0');
  * either is not snapshotted, rather than written as a zip that can't be made or opened.
  * (coordinators #808, from #585)
  */
-// (and no more than a zip without ZIP64, as zipSync writes, can count: 65,535 entries)
+// (and no more than a zip without ZIP64, as fflate writes, can count: 65,535 entries)
 export const SNAPSHOT_MAX_FILES = 65_535;
 export const SNAPSHOT_MAX_BYTES = 1024 ** 3;
 
@@ -138,11 +139,11 @@ export async function saveSnapshot(p: SiProject, label = '', now = new Date()): 
   if (p.readOnly) throw new SiProjectError('This SI project is open read-only.');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const name = label.trim() ? `${stamp}_${slugify(label, 40)}` : stamp;
-  const top = p.folder.where.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || 'SI project';
+  const top = trimEndChars(p.folder.where.replace(/\\/g, '/'), '/').split('/').pop() || 'SI project';
   const { files, bytes: listed, count } = await snapshotList(p);
   const tooBig = () => new SiProjectError(`This project is too large for a snapshot (more than ${SNAPSHOT_MAX_FILES.toLocaleString('en-US')} files and folders, or ${SNAPSHOT_MAX_BYTES / 1024 ** 3} GB). To keep a copy of it, copy the project folder in your file manager, or move large data files out of the project.`);
   if (count > SNAPSHOT_MAX_FILES || listed > SNAPSHOT_MAX_BYTES) throw tooBig();
-  const tree: Zippable = {};
+  const tree: PackFile[] = [];
   let read = 0;
   for (const f of files) {
     const bytes = await p.folder.readBytes(f);
@@ -150,9 +151,10 @@ export async function saveSnapshot(p: SiProject, label = '', now = new Date()): 
     // (a size the listing didn't give, or a file grown since: counted as read)
     read += bytes.length;
     if (read > SNAPSHOT_MAX_BYTES) throw tooBig();
-    tree[`${top}/${f}`] = [bytes, { level: STORED.test(f) ? 0 : 6 }];
+    tree.push({ path: `${top}/${f}`, bytes, level: STORED.test(f) ? 0 : 6 });
   }
-  const zip = zipSync(tree, { mtime: now });
+  // (a little at a time, so the window answers while a large project is packed)
+  const zip = await zipInTurns(tree, { mtime: now });
   const beside = besideFolderOf(p);
   const into = beside ?? p.folder;
   const dir = beside ? `${fitStem((p.file ?? '').replace(/\\/g, '/').split('/').pop()?.replace(/\.[^.]*$/, '') || top, ' Snapshots')} Snapshots` : SNAPSHOTS_DIR;

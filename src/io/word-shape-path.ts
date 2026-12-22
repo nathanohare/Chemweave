@@ -7,11 +7,26 @@
 import type { Vec } from '../geom';
 import { kid, kids, MAX_COORD } from './ooxml';
 
-/** One path: its Bézier points (the start, then two handles and a point for each segment), whether it is closed, and whether it may be filled. */
-export interface WordPath { pts: Vec[]; closed: boolean; filled: boolean }
+/** One path: its Bézier points (the start, then two handles and a point for each segment), whether it is closed, whether it may be filled, and which a:path it is part of (its place among them). */
+export interface WordPath { pts: Vec[]; closed: boolean; filled: boolean; of?: number }
 
 /** A shape's paths; `cut`: it had more paths or points than are read, so a path was thinned (less detail) or the first ones are kept and the rest left out; `thinnedOnly`: thinned, with nothing left out. */
 export type WordPaths = WordPath[] & { cut?: boolean; thinnedOnly?: boolean };
+
+/** The paths as the figures they are: the closed ones of one a:path are filled together (a ring's outer edge and its hole), so they are one figure; any other path is one of its own. */
+export function wordOutlines(paths: WordPaths): (WordPath & { all: Vec[][] })[] {
+  const out: (WordPath & { all: Vec[][] })[] = [];
+  const together = new Map<number, Vec[][]>();
+  for (const p of paths) {
+    const key = p.closed && p.filled ? p.of : undefined;
+    const had = key === undefined ? undefined : together.get(key);
+    if (had) { had.push(p.pts); continue; }
+    const all = [p.pts];
+    if (key !== undefined) together.set(key, all);
+    out.push({ ...p, all });
+  }
+  return out;
+}
 
 /** The lines and connectors Word draws with no fill (ECMA-376 Part 1, 20.1.10.56 ST_ShapeType). */
 export const WORD_LINE_PRST = /^(?:line|lineInv|straightConnector1|bentConnector[2-5]|curvedConnector[2-5])$/;
@@ -94,7 +109,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
   let thinned = false;
   // (the points of the paths done, for MAX_PATH_POINTS)
   let total = 0;
-  for (const path of kids(kid(geom, 'pathLst'), 'path')) {
+  for (const [of, path] of kids(kid(geom, 'pathLst'), 'path').entries()) {
     // (a size given that can't be read, too big to be a number, or less than none: the shape isn't read (none is the shape's own size, as the default), rather than drawn at the wrong scale)
     const wIn = path.getAttribute('w'), hIn = path.getAttribute('h');
     if ((wIn !== null && !((num(wIn) ?? -1) >= 0)) || (hIn !== null && !((num(hIn) ?? -1) >= 0))) return null;
@@ -145,7 +160,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
       if (ps.some((p) => !p)) return null;
       const p = ps as Vec[];
       const n = step.localName;
-      if (n === 'moveTo' && p[0]) { done(); cur = { pts: [p[0]], closed: false, filled }; continue; }
+      if (n === 'moveTo' && p[0]) { done(); cur = { pts: [p[0]], closed: false, filled, of }; continue; }
       if (!cur) continue;
       const c: WordPath = cur;
       // (the end of a segment read and not kept goes in before the path is closed: a close joins the outline's true last point to its start)
@@ -180,6 +195,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         const cx = last.x - rx * Math.cos(a0), cy = last.y - ry * Math.sin(a0);
         const parts = Math.max(1, Math.ceil(Math.abs(da) / (Math.PI / 2)));
         const d = da / parts, k = (4 / 3) * Math.tan(d / 4);
+        // budget: the sweep is two turns at most (turns, above), so a few quarter turns
         for (let i = 0; i < parts; i++) {
           const t0 = a0 + i * d, t1 = t0 + d;
           c.pts.push(

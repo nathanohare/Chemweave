@@ -18,10 +18,13 @@ import {
   spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, type Crop, type InkMap, type SpectrumLayout,
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
-import { structureFit, structurePicture } from '../si/compile-doc';
+import { leaveWords, structureFit, structurePicture } from '../si/compile-doc';
+import { spectrumRuns } from '../si/format';
+import { nucleusLabel } from '../si/fields';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
 import { dragPress } from './drag-press';
+import { pushAll } from '../io/min-max';
 
 export interface SiSpectraHost {
   project: SiProject;
@@ -35,8 +38,8 @@ export interface SiSpectraHost {
   sizeOf(c: Contents): { w: number; h: number } | null;
   /** A structure as SVG markup, in the project's style. */
   pictureOf(mol: string): string | null;
-  /** The pages of a PDF as pictures (null when it can't be read). */
-  pdfPages(bytes: Uint8Array, most?: number): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
+  /** The pages of a PDF as pictures (null when it can't be read), the first `most` when given; `each` is given each as soon as it is drawn, with how many there are. */
+  pdfPages(bytes: Uint8Array, most?: number, each?: (page: { src: string; w: number; h: number; failed?: boolean; of: number }) => void): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
   /** The part of a picture that isn't blank margin (auto-crop). */
   contentBox(src: string): Promise<Crop | null>;
   /** Where a picture has ink (a structure box placed on blank space). */
@@ -120,9 +123,17 @@ export class SiSpectraPage {
   readonly el = el('div', 'si-card si-spectra-page');
   private entries: Entry[] = [];
   private index = 0;
+  /** Spectra still being read (more join the list as they are). */
+  private loading = true;
+  /** Reading them stopped with an error. */
+  private broke = false;
+  /** A spectrum was picked from the list on this page, or the person is using the one shown: it stays the one shown. */
+  private chosen = false;
   /** File (true) or page (false) settings, for a PDF of several pages. */
   private wholeFile = false;
   private list = el('div', 'si-spectra-list');
+  /** The spectrum each of the list's buttons shows. */
+  private listed = new WeakMap<Element, Entry>();
   private stage = el('div', 'si-spectra-stage');
   private settings = el('div', 'si-spectra-settings');
   /** The compound's structure as the box shows it: its drawing's SVG, or its picture's data URL (a picture-only compound). */
@@ -145,10 +156,26 @@ export class SiSpectraPage {
     body.append(this.list, right);
     this.el.append(h, body);
     this.list.append(el('p', 'muted si-note', 'Reading the spectra…'));
+    // (from the first press, key or scroll on the spectrum or its settings, one read later doesn't take its place)
+    for (const kind of ['pointerdown', 'keydown', 'wheel', 'input']) right.addEventListener(kind, () => { if (this.current) this.chosen = true; }, { capture: true, passive: true });
     void this.load();
+    void leaveWords(this.p).then((w) => { this.words = w; if (w.size) this.renderStage(); }, () => {});
   }
 
   private get p(): SiProject { return this.host.project; }
+  /** The project's own words, printed as written (its dictionary), once read. */
+  private words: ReadonlySet<string> = new Set();
+  /** A header line or caption with its superscripts, subscripts and italics, as Compile prints it. */
+  private printed(parts: string[], made: boolean): Node[] {
+    return spectrumRuns(parts, made, this.p.settings.format_text !== false, { words: this.words }).map((r) => {
+      const t = document.createTextNode(r.text);
+      const tag = r.valign === 'super' ? 'sup' : r.valign === 'sub' ? 'sub' : r.italic ? 'i' : null;
+      if (!tag) return t;
+      const x = el(tag);
+      x.append(t);
+      return x;
+    });
+  }
   private get defaults(): SpectrumLayout { return sectionDefaults(this.host.section, this.p.settings); }
   get current(): Entry | null { return this.entries[this.index] ?? null; }
   private get several(): boolean { return (this.current?.pages ?? 1) > 1; }
@@ -160,14 +187,42 @@ export class SiSpectraPage {
     const at = this.fileIndex();
     const own = Object.keys(this.own()).length > 0;
     const page = this.pageOwn();
-    return { up: at > 0, down: at >= 0 && at < files.length - 1, manual: Array.isArray(this.host.compound.data.spectra_order), several: this.several, scope: this.scope, own, moved: POSITION_KEYS.some((k) => k in page) };
+    return { up: !this.loading && at > 0, down: !this.loading && at >= 0 && at < files.length - 1, manual: Array.isArray(this.host.compound.data.spectra_order), several: this.several, scope: this.scope, own, moved: POSITION_KEYS.some((k) => k in page) };
   }
 
   // ------------------------------------------------------------------ reading
 
   private async load(): Promise<void> {
+    try {
+      await this.readAll();
+    } catch (e) {
+      // (what was read stays; the page doesn't go on saying that more is coming)
+      this.broke = true;
+      this.host.flash(`Not all of the spectra could be read: ${e instanceof Error ? e.message : String(e)}`, 8000);
+    } finally {
+      this.loading = false;
+      // (the settings being changed meanwhile are left as they are)
+      if (this.entries.length) { this.renderList(); this.host.chosen(this); } else this.render();
+    }
+  }
+
+  private async readAll(): Promise<void> {
     const c = this.host.compound;
-    const out: Entry[] = [];
+    const last = lastShown.get(c.id);
+    const nameOf = (e: Entry) => `${e.key}/${e.file}/${e.page}`;
+    // (each file's pages are shown as soon as they are drawn, the first at once: a compound with one long PDF
+    // or several is not a blank page until the last page is there)
+    const show = (more: Entry[]): void => {
+      const cur = this.current;
+      const first = !this.entries.length;
+      pushAll(this.entries, more);
+      this.inOrder();
+      // (the one shown last time comes to the front when its file is read, unless another was picked meanwhile)
+      const was = this.chosen ? -1 : this.entries.findIndex((e) => nameOf(e) === last);
+      this.index = Math.max(0, was >= 0 ? was : cur && (this.chosen || last !== undefined) ? this.entries.indexOf(cur) : 0);
+      if (first || this.current !== cur) this.render(); else this.renderList();
+    };
+    await this.loadStructure();
     for (const [key, item] of spectrumItems(c)) {
       const file = String(item.file ?? '');
       if (!file) continue;
@@ -177,13 +232,16 @@ export class SiSpectraPage {
       const bytes = await this.p.folder.readBytes(path).catch(() => null);
       const bkey = bytes ? bytesKey(bytes) : '';
       let pages: Pages | null = null;
+      // (a page that could not be drawn keeps its place and number, and says so)
+      const entryOf = (pg: Pages[number], page: number, of: number): Entry => ({ key, item, file, page, pages: of, src: pg.failed ? null : pg.src, aspect: pg.h / pg.w, crop: null, ...(pg.failed ? { problem: `Page ${page} of this PDF could not be drawn; Compile prints a box in its place.` } : {}) });
+      const drawn: Entry[] = [];
       const hit = kept.get(path);
       if (bytes && hit?.key === bkey) {
         pages = hit.pages;
         kept.delete(path);
         kept.set(path, hit);   // (the most lately used last)
       } else if (bytes) {
-        if (/\.pdf$/i.test(file)) pages = await this.host.pdfPages(bytes).catch(() => null);
+        if (/\.pdf$/i.test(file)) pages = await this.host.pdfPages(bytes, undefined, (pg) => { const e = entryOf(pg, drawn.length + 1, pg.of); drawn.push(e); show([e]); }).catch(() => null);
         else {
           const mime = pictureMime(file, bytes);
           const px = mime ? imageSize(bytes, mime) : null;
@@ -195,14 +253,16 @@ export class SiSpectraPage {
           keepPages(this.p, path, { key: bkey, pages });
         }
       }
-      if (!pages?.length) { out.push({ key, item, file, page: 1, pages: 1, src: null, aspect: 1.3, crop: null, problem: pages === null ? 'This file is missing or can’t be read as a picture or PDF.' : 'This PDF has no pages.' }); continue; }
-      // (a page that could not be drawn keeps its place and number, and says so)
-      pages.forEach((pg, i) => out.push({ key, item, file, page: i + 1, pages: pages!.length, src: pg.failed ? null : pg.src, aspect: pg.h / pg.w, crop: null, ...(pg.failed ? { problem: `Page ${i + 1} of this PDF could not be drawn; Compile prints a box in its place.` } : {}) }));
+      // (a file given up on part of the way: its message in place of the pages shown so far)
+      if (drawn.length && drawn.length !== pages?.length) { this.entries = this.entries.filter((e) => !drawn.includes(e)); drawn.length = 0; }
+      if (!pages?.length) { show([{ key, item, file, page: 1, pages: 1, src: null, aspect: 1.3, crop: null, problem: pages === null ? 'This file is missing or can’t be read as a picture or PDF.' : 'This PDF has no pages.' }]); continue; }
+      if (!drawn.length) show(pages.map((pg, i) => entryOf(pg, i + 1, pages!.length)));
     }
-    this.entries = out;
-    const last = lastShown.get(c.id);
-    const found = out.findIndex((e) => `${e.key}/${e.file}/${e.page}` === last);
-    this.index = found >= 0 ? found : 0;
+  }
+
+  /** The compound's structure, as the box on each spectrum shows it. */
+  private async loadStructure(): Promise<void> {
+    const c = this.host.compound;
     const mol = this.p.hasStructure(c) ? await this.p.readStructure(c).catch(() => '') : '';
     const contents = mol ? this.host.contentsOf(mol) : null;
     const svg = mol ? this.host.pictureOf(mol) : null;
@@ -217,7 +277,6 @@ export class SiSpectraPage {
       const pic = pdf ? (pdf.failed ? null : { src: pdf.src, ...structureFit(pdf) }) : bytes ? structurePicture(file, bytes) : null;
       if (pic) this.structure = { src: pic.src, own: { w: pic.w, h: pic.h } };
     }
-    this.render();
   }
 
   /** The first page of a structure kept as a PDF, drawn once for its bytes (pagesRead). */
@@ -251,6 +310,7 @@ export class SiSpectraPage {
   private async write(own: Json, scope = this.scope): Promise<void> {
     const e = this.current;
     if (!e) return;
+    this.chosen = true;
     const item = e.item;
     if (scope === 'file') {
       if (Object.keys(own).length) item.layout = own; else delete item.layout;
@@ -323,6 +383,8 @@ export class SiSpectraPage {
   private fileIndex(): number { const e = this.current; return e ? this.files().findIndex(([k, f]) => k === e.key && f === e.file) : -1; }
 
   async move(step: number): Promise<void> {
+    // (an order kept now would leave out the files still being read)
+    if (this.loading) return;
     const files = this.files();
     const at = this.fileIndex();
     const to = at + step;
@@ -347,11 +409,15 @@ export class SiSpectraPage {
    */
   private reorder(): void {
     const cur = this.current;
+    this.inOrder();
+    this.index = Math.max(0, cur ? this.entries.indexOf(cur) : 0);
+    this.render();
+  }
+
+  private inOrder(): void {
     const order = spectrumItems(this.host.compound).map(([, i]) => i);
     const rank = (e: Entry): number => { const r = order.indexOf(e.item); return r < 0 ? order.length : r; };
     this.entries = this.entries.map((e, n) => ({ e, n })).sort((a, b) => rank(a.e) - rank(b.e) || a.n - b.n).map((x) => x.e);
-    this.index = Math.max(0, cur ? this.entries.indexOf(cur) : 0);
-    this.render();
   }
 
   setScope(file: boolean): void { this.wholeFile = file; this.render(); }
@@ -359,6 +425,7 @@ export class SiSpectraPage {
   /** The ribbon's Spectrum tab. */
   async command(cmd: string): Promise<void> {
     if (this.p.readOnly && cmd !== 'section') { this.host.flash('This SI project is open read-only.'); return; }
+    if (this.current) this.chosen = true;
     switch (cmd) {
       case 'up': await this.move(-1); return;
       case 'down': await this.move(1); return;
@@ -383,23 +450,29 @@ export class SiSpectraPage {
   }
 
   private renderList(): void {
+    // (made again as more spectra are read: the one with the keyboard's focus keeps it)
+    const focused = this.listed.get(document.activeElement as Element);
     const keys = this.list.contains(document.activeElement);
     this.list.replaceChildren();
-    if (!this.entries.length) { this.list.append(el('p', 'muted si-note', 'No spectra yet: add them in the compound’s Spectra field.')); return; }
+    if (!this.entries.length && this.loading) { this.list.append(el('p', 'muted si-note', 'Reading the spectra…')); return; }
+    if (!this.entries.length) { this.list.append(el('p', 'muted si-note', this.broke ? 'The spectra could not be read.' : 'No spectra yet: add them in the compound’s Spectra field.')); return; }
     this.entries.forEach((e, i) => {
       const b = el('button', 'si-spectra-item');
       b.type = 'button';
-      const type = String(e.item.type || e.file);
+      const type = e.item.type ? nucleusLabel(String(e.item.type)) : e.file;
       b.append(el('span', 'si-spectra-type', type), el('span', 'si-spectra-file', e.pages > 1 ? `${e.file} · page ${e.page}` : e.file));
       const has = Object.keys(this.pageOwn(e)).length + Object.keys(this.fileOwn(e)).length > 0;
       if (has) { const m = el('span', 'si-spectra-own', '•'); m.title = 'Has settings of its own'; b.append(m); }
       b.classList.toggle('on', i === this.index);
       b.setAttribute('aria-pressed', String(i === this.index));
-      b.addEventListener('click', () => { this.index = i; this.remember(); this.render(); });
+      b.addEventListener('click', () => { this.index = i; this.chosen = true; this.remember(); this.render(); });
       this.list.append(b);
+      this.listed.set(b, e);
+      if (e === focused) b.focus({ preventScroll: true });
     });
-    // (the keys stay in the list, on the spectrum chosen)
-    if (keys) this.list.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
+    if (this.loading) this.list.append(el('p', 'muted si-note', 'Reading more spectra…'));
+    // (the keys stay in the list: on the spectrum they were on, or the one chosen when that one is gone)
+    if (keys && !this.list.contains(document.activeElement)) this.list.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
   }
 
   /**
@@ -465,7 +538,8 @@ export class SiSpectraPage {
     paper.style.width = `${g.slot.w * k}px`;
     paper.style.height = `${g.slot.h * k}px`;
     if (eff.header_line) {
-      const head = el('div', 'si-spectra-head', headerParts(this.host.compound, e.item, g.id, e.page).join(''));
+      const head = el('div', 'si-spectra-head');
+      head.append(...this.printed(headerParts(this.host.compound, e.item, g.id, e.page), !String(e.item.title ?? '').trim()));
       head.style.fontSize = `${HEADER_PT * k}px`;
       paper.append(head);
     }
@@ -512,7 +586,7 @@ export class SiSpectraPage {
     idEl.style.fontSize = `${g.idSize * k}px`;
     idEl.style.fontWeight = eff.id_bold ? '700' : '400';
     label.append(idEl);
-    if (g.caption) { const cap = el('div', '', g.caption); cap.style.fontSize = `${eff.caption_size * k}px`; label.append(cap); }
+    if (g.caption) { const cap = el('div'); cap.append(...this.printed([g.caption], !String(this.current?.item.struct_caption ?? '').trim())); cap.style.fontSize = `${eff.caption_size * k}px`; label.append(cap); }
     box.append(pic, label);
     for (const corner of ['nw', 'ne', 'sw', 'se']) { const hd = el('span', `si-spectra-handle ${corner}`); hd.dataset.corner = corner; box.append(hd); }
     if (this.p.readOnly) return box;

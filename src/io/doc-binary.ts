@@ -223,7 +223,7 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
   return id ? { scheme: id } : {};
 }
 
-/** The most fields kept open at once; a field begun deeper is read flat (its text is its enclosing field's), as the ODT reader caps its nesting. */
+/** The most fields kept open at once; when one more begins, the outermost is let go (what it shows is kept, not its link). */
 const MAX_FIELD_DEPTH = 64;
 
 /**
@@ -237,31 +237,38 @@ class FieldStack {
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: { inCode: boolean; code: string; link?: string }[] = [];
   private links: { inCode: boolean; code: string; link?: string }[] = [];
-  /** Fields begun past the cap, not kept: their ends and separators are matched to them first; each is true while still in its instruction. */
-  private flatCode: boolean[] = [];
-  /** How many of those are still in their instruction (what is read then is that instruction, not text). */
-  private flatInCode = 0;
-  /** Where the instruction of a field past the cap is read to and dropped. */
+  /**
+   * The outermost fields let go past the cap, in the order they began: each is true while still in its instruction. It is the outermost
+   * and not the newest that go, so fields that never end (a damaged file) don't cost the links after them.
+   */
+  private goneCode: boolean[] = [];
+  /** How many of those are still in their instruction (what is read in one then is that instruction, not text). */
+  private goneInCode = 0;
+  /** Where the instruction of a field let go is read to and dropped. */
   private sink = { inCode: true, code: '' };
 
-  private get flat(): number { return this.flatCode.length; }
-
-  get length(): number { return this.all.length + this.flat; }
+  get length(): number { return this.all.length + this.goneCode.length; }
 
   begin(): void {
-    if (this.all.length >= MAX_FIELD_DEPTH) { this.flatCode.push(true); this.flatInCode++; return; }
+    if (this.all.length >= MAX_FIELD_DEPTH) {
+      const old = this.all.shift()!;
+      this.goneCode.push(old.inCode);
+      if (old.inCode) { this.goneInCode++; this.codes.shift(); }
+      if (this.links[0] === old) this.links.shift();
+    }
     const f = { inCode: true, code: '' };
     this.all.push(f);
     this.codes.push(f);
   }
 
   separate(): void {
-    if (this.flat) {
-      if (this.flatCode[this.flat - 1]) { this.flatCode[this.flat - 1] = false; this.flatInCode--; }
+    const f = this.all[this.all.length - 1];
+    if (!f) {
+      const last = this.goneCode.length - 1;
+      if (this.goneCode[last]) { this.goneCode[last] = false; this.goneInCode--; }
       return;
     }
-    const f = this.all[this.all.length - 1];
-    if (!f || !f.inCode) return;
+    if (!f.inCode) return;
     f.inCode = false;
     this.codes.pop();
     f.link = hyperlinkOf(f.code);
@@ -269,17 +276,18 @@ class FieldStack {
   }
 
   end(): void {
-    if (this.flat) { if (this.flatCode.pop()) this.flatInCode--; return; }
     const f = this.all.pop();
-    if (!f) return;
+    if (!f) { if (this.goneCode.pop()) this.goneInCode--; return; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
   code(): { code: string } | undefined {
-    if (this.flatInCode) { this.sink.code = ''; return this.sink; }
-    return this.codes[this.codes.length - 1];
+    const f = this.codes[this.codes.length - 1];
+    if (f || !this.goneInCode) return f;
+    this.sink.code = '';
+    return this.sink;
   }
 
   /** The link the text read now is in, if any. */
@@ -306,6 +314,7 @@ function keepUsedMarks(t: DocText): void {
   };
   t.paras = t.paras.map(keep);
   for (const o of Object.values(t.objects)) {
+    if (o.kind === 'note' && o.paras) o.paras = o.paras.map(keep);
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) if (c.paras) c.paras = c.paras.map(keep);
   }
 }
@@ -500,9 +509,11 @@ class DocReader {
     if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
     const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to), 'pap');
-    const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap);
     // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
-    this.text(chars.slice(0, ccpText), chp, pap, notes, this.bookmarks(fcLcb(21), fcLcb(22), ccpText), this.sections(fcLcb(6)));
+    // (the footnotes' characters follow the text's, 2.4.1: a bookmark in a footnote starts there)
+    const marks = this.bookmarks(fcLcb(21), fcLcb(22), ccpText + ccpFtn);
+    const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap, marks);
+    this.text(chars.slice(0, ccpText), chp, pap, notes, marks, this.sections(fcLcb(6)));
     const first = this.firstPage;
     const doc = this.b.finish(first ? { page: { ...this.b.doc.page, ...first } } : {});
     keepUsedMarks(doc);
@@ -543,13 +554,13 @@ class DocReader {
   }
 
   /**
-   * The bookmarks of the text, by the character each starts at: the names of SttbfBkmk ([MS-DOC] SttbfBkmk: an STTB of
+   * The bookmarks of the text and its footnotes, by the character each starts at: the names of SttbfBkmk ([MS-DOC] SttbfBkmk: an STTB of
    * extended characters, fExtend 0xFFFF, cData, cbExtra 0, then each name as its length and UTF-16 characters, 1 to 40 of them)
    * and the starts of PlcfBkf (2.8.10: the character positions of the starts, one more than there are bookmarks, then an FBKF of
    * 4 bytes for each). The nth name belongs to the nth start (the example of a bookmark in [MS-DOC], "parallel to the SttbfBkmk").
-   * Only a start inside the text itself counts; a name met again is the first one's.
+   * Only a start inside those (before `endCp`) counts; a name met again is the first one's.
    */
-  private bookmarks(names: { fc: number; lcb: number }, starts: { fc: number; lcb: number }, ccpText: number): Map<number, string[]> {
+  private bookmarks(names: { fc: number; lcb: number }, starts: { fc: number; lcb: number }, endCp: number): Map<number, string[]> {
     const out = new Map<number, string[]>();
     const t = this.tbl;
     if (names.lcb < 6 || names.fc + 6 > t.length || starts.lcb < 12 || starts.fc + 12 > t.length) return out;
@@ -570,7 +581,7 @@ class DocReader {
       for (let k = 0; k < Math.min(cch, 40); k++) name += String.fromCharCode(this.u16(t, at + 2 * k));
       at += 2 * cch;
       const cp = this.u32(t, starts.fc + 4 * i);
-      if (!name || seen.has(name) || cp >= ccpText) continue;
+      if (!name || seen.has(name) || cp >= endCp) continue;
       seen.add(name);
       const list = out.get(cp);
       if (list) list.push(name); else out.set(cp, [name]);
@@ -711,6 +722,7 @@ class DocReader {
     at += 2;
     if (count === 0xffff) { count = this.u16(t, at); at += 2; }
     at += 2; // cbExtra
+    // budget: a 16-bit number, and each name takes a byte or more of the font table
     for (let i = 0; i < count && at < fc + lcb; i++) {
       const cb = t[at];
       const start = at + 1 + 39;
@@ -737,6 +749,7 @@ class DocReader {
     // the default fonts (rgftcStandardChpStsh): the first, for Latin text
     if (cbStshi >= 14) this.defaultFont = this.u16(t, fc + 2 + 12);
     let at = fc + 2 + cbStshi;
+    // budget: a 16-bit number, and each style takes 2 bytes or more of the style sheet
     for (let i = 0; i < cstd && at < fc + lcb; i++) {
       const cb = this.u16(t, at);
       at += 2;
@@ -760,6 +773,7 @@ class DocReader {
     const chpx = stk === 1 ? 1 : stk === 2 ? 0 : -1;
     let list: { ilfo?: number; level?: number; off?: boolean } | undefined;
     let own: Pap | undefined;
+    // budget: four bits, 15 at most
     for (let k = 0; k < cupx && p + 2 <= end; k++) {
       const n = this.u16(t, p);
       // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
@@ -852,6 +866,7 @@ class DocReader {
       const raw = this.u32(t, at + 4 * (count + 1) + 8 * i + 2);
       const packed = (raw & 0x40000000) !== 0;
       const start = packed ? (raw & ~0x40000000) / 2 : raw;
+      // budget: each pass adds a character, up to n (no more than the stream's bytes)
       for (let k = 0; k < cp1 - cp0 && out.length < n; k++) {
         const f = packed ? start + k : start + 2 * k;
         // a piece that runs past the end of the stream stops there
@@ -898,7 +913,7 @@ class DocReader {
   }
 
   /** The footnotes' text (each a note object), by the place of its mark in the text. */
-  private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[]): Map<number, DocObject> {
+  private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], bookmarks: Map<number, string[]>): Map<number, DocObject> {
     const out = new Map<number, DocObject>();
     if (!ref.lcb || !txt.lcb || !ccpFtn) return out;
     const storyEnd = Math.min(chars.length, ccpText + ccpFtn);
@@ -911,10 +926,14 @@ class DocReader {
       const runs: TextRun[] = [];
       /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
       const breaks: boolean[] = [];
+      /** The bookmarks that start in the note, each with its paragraph's first line (how many breaks are before it). */
+      const marks: { name: string; line: number }[] = [];
+      let line = 0;
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields = new FieldStack();
       // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
       for (let cp = a; cp < b && cp < storyEnd; cp++) {
+        for (const name of bookmarks.get(cp) ?? []) marks.push({ name, line });
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
@@ -932,6 +951,7 @@ class DocReader {
         const shown = text === ch && code !== 0x09 ? this.shownChar(c, ch) : { text, look: this.look(c) };
         if (!shown.text) continue;
         if (text === '\n') breaks.push(code === 0x0b);
+        if (code === 0x0d) line = breaks.length;
         const link = fields.link();
         runs.push({ ...shown.look, ...(link ? { link } : {}), text: shown.text });
       }
@@ -943,7 +963,10 @@ class DocReader {
       // (each paragraph after the first follows a break: those cut from its start are passed over)
       const skipped = text.slice(0, lead).split('\n').length - 1;
       const after = breaks.slice(skipped, skipped + paraCount(trimmed) - 1);
-      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(after.some(Boolean) ? { paras: [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))] } : {}) });
+      const paras: ParaStyle[] = [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))];
+      // (one on a line cut from the note's start or end is on the first or last line kept)
+      for (const m of marks) (paras[Math.max(0, Math.min(paras.length - 1, m.line - skipped))].marks ??= []).push(m.name);
+      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || after.some(Boolean) ? { paras } : {}) });
     }
     return out;
   }
@@ -1218,8 +1241,7 @@ class DocReader {
 export function hyperlinkOf(code: string): string | undefined {
   const got = hyperlinkParts(code);
   if (!got) return undefined;
-  const url = got.file.trim() ? linkFromTarget(got.file) : '';
-  return got.mark ? `${url}#${got.mark}` : url;
+  return got.file.trim() ? linkFromTarget(got.file, got.mark) : got.mark ? `#${got.mark}` : '';
 }
 
 /** Open an old Word document (.doc) as a document. */
