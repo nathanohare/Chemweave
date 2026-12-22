@@ -32,6 +32,7 @@ import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { pagesApart, tablesApart } from '../document/split-tables';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -1963,7 +1964,10 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new RtfWriter(t, deps);
+  // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
+  const apart = tablesApart(t, false);
+  t = apart.t;
+  const w = new RtfWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
@@ -2016,6 +2020,9 @@ function headingLinkPara(link: string | undefined): number {
   const m = link ? /^#heading:(\d+)$/.exec(link) : null;
   return m ? Number(m[1]) : -1;
 }
+
+/** Between two tables with nothing between them, which would open as one: an empty paragraph 1 point high. */
+const TABLE_GAP = '\\pard\\plain\\sl-20\\slmult0\\fs2\\par\n';
 
 class RtfWriter {
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
@@ -2815,11 +2822,13 @@ class RtfWriter {
       const paras = Array.from({ length: runsOf.length }, (_, i): ParaStyle => b.paras?.[i] ?? {});
       const at = this.listing(paras);
       let out = '';
+      let afterTable = false;
       for (let p = 0; p < runsOf.length; p++) {
         const rs = runsOf[p], li = at(p);
         const only = rs.filter((r) => r.text);
         const tb = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-        if (tb?.kind === 'table') { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
+        if (tb?.kind === 'table') { out += (afterTable ? TABLE_GAP : '') + this.tableMarks(paras[p]) + await this.table(tb.table); afterTable = true; continue; }
+        afterTable = false;
         out += `${await this.paragraph(paras[p], rs, li)}\\par `;
       }
       return out;
@@ -2833,6 +2842,7 @@ class RtfWriter {
     // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
     const paras = laidParas(own);
     let out = '';
+    let afterTable = false;
     // each item's list, and its number or bullet as shown here (levels, Start At, restarts, numbering schemes)
     const at = this.listing(paras);
     const tableAt = (p: number) => {
@@ -2856,7 +2866,8 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
+      if (tb) { out += (afterTable && !brk ? TABLE_GAP : '') + this.tableMarks(paras[p]) + await this.table(tb.table); afterTable = true; continue; }
+      afterTable = false;
       out += `${await this.lines(g, runsOf, paras, li, at, false, false, ownOf)}\\par\n`;
     }
     return out;

@@ -22,6 +22,7 @@ import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
+import { pagesApart, tablesApart } from '../document/split-tables';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
@@ -1378,12 +1379,14 @@ function odText(t: string): string {
  */
 class ListState {
   private open: ('bullet' | 'number')[] = [];
+  /** What each open list has open: an item, or a header (no number or bullet). */
+  private items: ('list-item' | 'list-header')[] = [];
   private nat: (number | undefined)[] = [];
   constructor(private info: ListInfo[]) {}
 
   private closeTo(depth: number): string {
     let out = '';
-    while (this.open.length > depth) { out += '</text:list-item></text:list>'; this.open.pop(); }
+    while (this.open.length > depth) { out += `</text:${this.items.pop()}></text:list>`; this.open.pop(); }
     this.nat.length = Math.min(this.nat.length, this.open.length);
     return out;
   }
@@ -1404,11 +1407,13 @@ class ListState {
     const shown = given !== undefined && Number.isFinite(given) ? Math.max(0, Math.min(MAX_START, Math.round(given))) : undefined;
     const natural = nat[depth - 1] === undefined ? 1 : nat[depth - 1]! + 1;
     const item = shown !== undefined && shown !== natural ? `<text:list-item text:start-value="${shown}">` : '<text:list-item>';
-    // a line that goes on in the item above (cont) stays in that item
-    if (open.length === depth && !ps.cont) out += `</text:list-item>${item}`;
+    // a line that goes on in the item above (cont) stays in that item; with that item closed (a table
+    // between them, which a list can't hold) it is in a list header, which has no number or bullet (ODF 1.3 Part 3, 5.3.4)
+    if (open.length === depth && !ps.cont) { out += `</text:${this.items.pop()}>${item}`; this.items.push('list-item'); }
     while (open.length < depth) {
       const k = open.length === depth - 1 ? ps.list : open[open.length - 1] ?? ps.list;
-      out += `<text:list text:style-name="${k === 'number' ? 'Numbering' : 'Bullets'}">${open.length === depth - 1 ? item : '<text:list-item>'}`;
+      out += `<text:list text:style-name="${k === 'number' ? 'Numbering' : 'Bullets'}">${open.length < depth - 1 ? '<text:list-item>' : ps.cont ? '<text:list-header>' : item}`;
+      this.items.push(open.length === depth - 1 && ps.cont ? 'list-header' : 'list-item');
       open.push(k);
     }
     if (!ps.cont) { nat.length = depth - 1; if (shown !== undefined) nat[depth - 1] = shown; }
@@ -1925,7 +1930,10 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new OdtWriter(t, deps);
+  // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
+  const apart = tablesApart(t, false);
+  t = apart.t;
+  const w = new OdtWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();
