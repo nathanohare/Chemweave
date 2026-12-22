@@ -93,7 +93,7 @@ export class SheetSparklines {
       const p = readRef(wb, place.value, home);
       if (!p) return 'The location range isn\'t a block of cells.';
       if (p.sheet !== home) return 'Put the sparklines on this sheet.';
-      const g = makeSparklines(kind, d.range, p.range, d.sheet !== home ? d.sheet.name : undefined);
+      const g = makeSparklines(kind, d.range, p.range, d.sheet !== home ? d.sheet.name : undefined, { row: d.sheet.lastRow, col: d.sheet.lastCol });
       if (typeof g === 'string') return g;
       // on the sheet the window was opened on, whichever sheet is showing now (cells can be picked on another)
       this.view.commitEdit();
@@ -270,7 +270,7 @@ export class SheetSparklines {
       const p = readRef(wb, place.value, s);
       if (!d || !p) return 'Give the data and the location as blocks of cells.';
       if (p.sheet !== s) return 'Put the sparklines on this sheet.';
-      const made = makeSparklines(g.kind, d.range, p.range, d.sheet !== s ? d.sheet.name : undefined);
+      const made = makeSparklines(g.kind, d.range, p.range, d.sheet !== s ? d.sheet.name : undefined, { row: d.sheet.lastRow, col: d.sheet.lastCol });
       if (typeof made === 'string') return made;
       // cells of the group's block without a sparkline (cleared one by one) stay without: the same ones
       // counted along the block when it keeps its length, else those still in it

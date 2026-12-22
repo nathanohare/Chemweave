@@ -39,6 +39,7 @@ import { flagOwners, stickFlag } from '../chem/chiral-flag';
 import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
+import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
@@ -1978,9 +1979,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       // (an OH at one end of an η³ O–C(=O)–O chain is a hydrogencarbonate's: drawn plain, that O would be a
-      // carbonate's, which has no hydrogen on a metal. With OH at both ends it is a carbonate as files
-      // written here before had it, both ends with the hydrogen their one bond gives)
-      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown) && !(hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) !== hShown);
+      // carbonate's, which has no hydrogen on a metal (Doc.valenceSum). With OH at both ends it is a carbonate as
+      // files written here before had it, both ends with the hydrogen their one bond would give alone)
+      const writtenBefore = hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) === hShown ? 1 : 0;
+      const implicitOk = auto && (!hasImplicitH(atom.z) || [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
       if (implicitOk && atom.z === 6) atom.showCarbon = true;
       if (!implicitOk) {
@@ -3036,7 +3038,8 @@ export function pictureSeen(el: Element): { hash: string; px?: { w: number; h: n
     if (!mime) return { hash };
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
-    const px = imageSize(bytes, mime);
+    // (as stored, not turned by a photo's Exif orientation: as earlier versions wrote it, and as another program that drops the tag gives it back)
+    const px = mime === 'image/jpeg' ? rasterSize(bytes, mime) : imageSize(bytes, mime);
     return px ? { hash, px } : { hash };
   }
   return null;
