@@ -439,6 +439,12 @@ export class Presenter {
     const r = this.rehearse;
     if (!r || r.i < 0) return;
     const t = +this.elapsed().toFixed(1);
+    // (a slide come back to and left while paused was only looked at: its time and recording stay)
+    if (r.paused !== null && t === 0 && r.times.has(r.i)) {
+      void r.rec?.finish();
+      r.i = -1;
+      return;
+    }
     // a slide visited again (Back, Home) has its latest visit's time, and so its recording: the total is of those
     r.before += t - (r.times.get(r.i) ?? 0);
     r.times.set(r.i, t);

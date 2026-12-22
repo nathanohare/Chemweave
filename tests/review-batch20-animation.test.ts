@@ -252,6 +252,11 @@ it('numbers paragraph clicks before the next animation', () => {
   const fake = { showsMarkers: true, anims: () => anims, current: () => [], hooks: { doc: () => doc, deck: () => null, selection: noSel } };
   (AnimationUI.prototype as unknown as { drawMarkers(c: CanvasRenderingContext2D, s: number): void }).drawMarkers.call(fake, ctx, 1);
   expect(fillText.mock.calls.map(([t]) => t)).toEqual(['1, 2', '3']);
+  // (the whole box fading out between them is a click of its own, as the show plays it)
+  anims.splice(1, 0, newAnim({ kind: 'caption', id: a.id }, 'fade', true));
+  fillText.mockClear();
+  (AnimationUI.prototype as unknown as { drawMarkers(c: CanvasRenderingContext2D, s: number): void }).drawMarkers.call(fake, ctx, 1);
+  expect(fillText.mock.calls.map(([t]) => t).join(' ')).toMatch(/3.*4$/);
 });
 
 it('edits Key Views without changing their triggers, delays or order', async () => {
@@ -277,4 +282,20 @@ it('edits Key Views without changing their triggers, delays or order', async () 
   expect(got[0]).toMatchObject({ trigger, start: 'after', delay: 2, dur: 3 });
   expect(got[1]).toBe(other);
   expect(got[2]).toMatchObject({ start: 'with', delay: 1, dur: 4 });
+});
+
+it('a Key View removed or moved leaves the others their own timing', async () => {
+  const doc = new Doc();
+  const a = doc.edit('draw', () => doc.addAtom(20, 20));
+  const target = { kind: 'atom' as const, id: a.id };
+  const anims: Anim[] = [1, 2, 3].map((delay) => ({ ...newAnim(target, 'turn3d'), delay }));
+  const sel = noSel(); sel.atoms.add(a.id);
+  const setAnims = vi.fn();
+  const v = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const fake = { picked: 0, anims: () => anims, setAnims, hooks: {
+    deck: () => null, doc: () => doc, selection: () => sel, flash() {},
+    keyViews: async () => ({ dur: anims[0].dur, views: [v, v, v], from: [2, 0, null] }),
+  } };
+  await AnimationUI.prototype.keyViews.call(fake as unknown as AnimationUI);
+  expect((setAnims.mock.calls[0][0] as Anim[]).map((x) => x.delay)).toEqual([3, 1, 0]);
 });

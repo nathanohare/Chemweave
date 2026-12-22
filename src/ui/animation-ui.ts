@@ -15,7 +15,7 @@ import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
-  expandParas, splitParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
+  expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
 import type { View } from '../render/renderer';
@@ -28,7 +28,9 @@ function clickNumbers(doc: Doc, anims: Anim[], parts: Part[]): Map<number, numbe
   const paras = (id: number) => captionParas(doc, id);
   const expanded = anims.flatMap((a, i) => expandParas([a], paras).map((anim) => ({ anim, i })));
   const split = splitParas(parts, expanded.map((x) => x.anim), (id) => paras(id)?.length ?? 1);
-  const main = expanded.filter(({ anim }) => !anim.trigger && (isCamera(anim) || partOf(split, anim.target)));
+  // (an effect on the whole of a text box played by paragraph goes on each of its paragraphs, as the show has it)
+  const played = expanded.flatMap(({ anim, i }) => wholeOnParas([anim], split).map((one) => ({ anim: one, i })));
+  const main = played.filter(({ anim }) => !anim.trigger && (isCamera(anim) || partOf(split, anim.target)));
   const out = new Map<number, number[]>();
   let n = 0;
   for (const st of buildSteps(main.map((x) => x.anim))) {
@@ -64,7 +66,7 @@ export interface AnimationHooks {
    * Turn in 3-D: the Key Views window for a structure on the slide (named by one of its atoms),
    * starting from the views it turns to now. Null: cancelled.
    */
-  keyViews?(atom: number, views: number[][], dur: number): Promise<{ views: number[][]; dur: number } | null>;
+  keyViews?(atom: number, views: number[][], dur: number): Promise<{ views: number[][]; from?: (number | null)[]; dur: number } | null>;
 }
 
 const svg = (body: string, size = 22) => `<svg viewBox="0 0 22 22" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -753,11 +755,13 @@ export class AnimationUI {
     // (the slide or its animations changed while the window was open: the views were made for others)
     if (!got || this.hooks.deck() !== deck || deck?.current !== slide || this.hooks.doc() !== doc || this.anims().some((a, i) => a !== all[i]) || this.anims().length !== all.length) return;
     const target = had[0]?.target ?? targetOf(part);
+    // (which of the views it had each one is: one removed or moved doesn't pass its timing on to another)
+    const old = (i: number) => { const k = got.from ? got.from[i] : i; return k === null || k === undefined ? undefined : had[k]; };
     // (each view keeps what starts it and when; one added comes on a click, of the same trigger as the last)
     const lastTrigger = had[had.length - 1]?.trigger;
     const fresh = got.views.map((view, i): Anim => ({
-      ...(had[i] ?? { target, effect: 'turn3d', start: 'click', delay: 0, ...(lastTrigger ? { trigger: lastTrigger } : {}) }),
-      dur: got.dur === dur ? had[i]?.dur ?? dur : got.dur, view,
+      ...(old(i) ?? { target, effect: 'turn3d', start: 'click', delay: 0, ...(lastTrigger ? { trigger: lastTrigger } : {}) }),
+      dur: got.dur === dur ? old(i)?.dur ?? dur : got.dur, view,
     }));
     // each view in the place of the one it was, new ones after the last (or at the end)
     const last = all.lastIndexOf(had[had.length - 1]);

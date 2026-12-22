@@ -367,6 +367,8 @@ describe('Reaction pairing: odd drawings, large ones and damaged files', () => {
   it('rejects an unknown-only stage and accepts an intentionally empty stage', () => {
     const d = new Doc();
     expect(() => readMapping(d, '{"stages":[{},{"paris":{}}]}', 2)).toThrow(MappingFileError);
+    expect(() => readMapping(d, '{"stages":[{},{"exact":true,"piars":{}}]}', 2)).toThrow('"piars"');
+    expect(() => readMapping(d, '{"pairs":{},"shfits":[]}', 1)).toThrow('"shfits"');
     expect(readMapping(d, '{"stages":[{},{}]}', 2)).toEqual([{}, {}]);
   });
 

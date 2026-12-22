@@ -7208,7 +7208,7 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
       if (same.left()) { flash('The key views were not set: another slide came up while the 3-D shape was being built.', 6000); return null; }
       if (why) flash(`${why} It turns as a flat sheet.`, 6000);
     }
-    return { views: got.views, dur: got.dur };
+    return { views: got.views, from: got.from, dur: got.dur };
   },
 });
 

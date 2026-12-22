@@ -65,6 +65,40 @@ function turn(doc: Doc, ids: number[], deg: number): void {
 const angle = (doc: Doc, ids: number[]) => { const a = doc.atoms.get(ids[0])!, b = doc.atoms.get(ids[ids.length - 1])!; return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI; };
 
 describe('Energy diagrams: a species changed by hand is drawn once when the diagram is drawn again', () => {
+  it('a species\' atom bonded into your own molecule elsewhere leaves that molecule where it is', () => {
+    for (const species of [chains([4]), chains([1], 8)]) {
+      const { doc, frame, drawn, redraw } = drawing(species);
+      const mine: number[] = [];
+      doc.edit('mine', () => {
+        for (let j = 0; j < 8; j++) {
+          const a = doc.addAtom(700 + j * L, 600 + (j % 2) * 4, 7);
+          if (j) doc.addBond(mine[j - 1], a.id, 1);
+          mine.push(a.id);
+        }
+        // the species' last atom, taken off it and stuck to the chain
+        const x = drawn()[drawn().length - 1];
+        for (const b of [...(doc.adj.get(x) ?? [])]) doc.removeBond(b);
+        doc.updateAtom(x, { x: 700 - L, y: 604 });
+        doc.addBond(x, mine[0], 1);
+      });
+      redraw();
+      for (const [j, id] of mine.entries()) expect(doc.atoms.get(id)).toMatchObject({ x: 700 + j * L, z: 7 });
+      expect(frame().energy!.paths[0].points[0].drawn!.atoms.some((a) => a.z === 7)).toBe(false);
+    }
+  });
+
+  it('a group larger than the species bonded to it at its level is the species\' own', () => {
+    const { doc, frame, drawn, redraw } = drawing(chains([1], 8));
+    doc.edit('group', () => {
+      const o = doc.atoms.get(drawn()[0])!;
+      let last = o.id;
+      for (let j = 1; j < 5; j++) { const a = doc.addAtom(o.x + j * L, o.y + (j % 2) * 4, 6); doc.addBond(last, a.id, 1); last = a.id; }
+    });
+    redraw();
+    expect(frame().energy!.paths[0].points[0].drawn!.atoms).toHaveLength(5);
+    expect(doc.atoms.size).toBe(5);
+  });
+
   it('turned, it stays turned, and one Undo takes the redraw back', () => {
     const { doc, id, drawn } = drawing(chains([4]), chains([4]));
     const was = angle(doc, drawn());
