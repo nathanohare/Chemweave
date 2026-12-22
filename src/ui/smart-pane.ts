@@ -5,6 +5,7 @@
 import { radioGroup } from './radio-keys';
 import type { Doc, TextRun } from '../model';
 import type { Rect } from '../geom';
+import { besideSpot } from './beside';
 import type { Measure } from '../editor/arrange';
 import {
   canRemoveSlot,
@@ -46,6 +47,8 @@ export interface SmartPaneHooks {
   screenRect(r: Rect): Rect;
   /** Where the drawing shows on the screen (the pane keeps inside it). */
   area(): Rect;
+  /** What floats over the drawing (the Style panel, the Drawing Tools), for the list to stay clear of. */
+  taken?(): Rect[];
   slotRuns(id: number, k: number, parts: TextPart[]): void;
   stepRuns(id: number, k: number, part: StepPart, parts: TextPart[]): void;
   /** Make species k a dashed box to draw or paste its structure in. */
@@ -479,10 +482,7 @@ export class SmartPane {
     const compact = this.folded || this.el.classList.contains('tucked');
     const w = this.el.offsetWidth || (compact ? 116 : 268);
     const h = this.el.offsetHeight || (compact ? 28 : 260);
-    let x = r.x2 + 12;
-    if (x + w > area.x2 - 6) x = r.x1 - w - 12;
-    x = Math.max(area.x1 + 6, Math.min(x, area.x2 - w - 6));
-    const y = Math.max(area.y1 + 6, Math.min(r.y1, area.y2 - h - 6));
+    const { x, y } = besideSpot(r, w, h, area, this.hooks.taken?.() ?? [], 12, 6);
     this.el.style.left = `${Math.round(x)}px`;
     this.el.style.top = `${Math.round(y)}px`;
   }
