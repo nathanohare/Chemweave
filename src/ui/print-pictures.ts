@@ -185,15 +185,16 @@ async function pageTones(page: HTMLElement): Promise<Map<Element, Tone>> {
     const behind = el.matches('img, image') ? null : /url\("(data:image\/svg[^"]*)"\)/i.exec(el.style.backgroundImage)?.[1];
     const src = behind === null ? hrefOf(el) : behind;
     if (!src || !/^(data:image\/|blob:)/i.test(src)) return;
-    let d: Drawn;
+    let d: Drawn, part: { w: number; h: number } | null = null;
     if (behind) {
       // (a data bar, an icon or a sparkline: at its own size, from the cell's corner)
-      const img = await load(src), k = (el as HTMLElement).offsetWidth ? el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth : 1;
-      d = { w: (img?.naturalWidth ?? 0) * k, h: (img?.naturalHeight ?? 0) * k, fill: 'stretch' };
+      const img = await load(src), { w, h } = drawnSize(el, page);
+      part = { w: (img?.naturalWidth ?? 0) / (el as HTMLElement).offsetWidth, h: (img?.naturalHeight ?? 0) / (el as HTMLElement).offsetHeight };
+      d = { w: w * part.w, h: h * part.h, fill: 'stretch' };
     } else d = drawnSize(el, page);
     if (!(d.w >= 0.5) || !(d.h >= 0.5)) return;
     const tone = await toneOf(src, d);
-    if (tone) out.set(el, behind ? { ...tone, w: d.w, h: d.h } : tone);
+    if (tone) out.set(el, part ? { ...tone, ...part } : tone);
   }));
   return out;
 }

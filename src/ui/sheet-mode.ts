@@ -2861,6 +2861,7 @@ export class SheetMode {
 
   /** How many pages a sheet of the workbook prints on (Print Entire Workbook's page numbers). */
   printedCount(i: number): number {
+    this.view.commitEdit();
     const s = this.book?.sheets[i];
     return s ? this.view.asSheet(i, () => pagesPrinted(s, this.printDeps(), { file: '' })) : 0;
   }

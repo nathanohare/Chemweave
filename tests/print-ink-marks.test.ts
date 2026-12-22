@@ -144,6 +144,18 @@ describe('bonds in Pure Black and White', () => {
     expect(seen(tint, 40, 45)).toBe(BLACK);
     expect(getComputedStyle(tint.querySelector('text')!).fill).toBe('rgb(0, 0, 0)');
   });
+  it('beside a slanting one that words are on keep their color, in its box though not in it', () => {
+    // (jsdom has no path geometry: the triangle's own test here)
+    const inBoxes = (SVGElement.prototype as unknown as { isPointInFill: (p: { x: number; y: number }) => boolean }).isPointInFill;
+    const triangle = 'M0 0L100 0L0 100Z', holes = 'M10 40L20 40L20 50L10 50Z';
+    Object.assign(SVGElement.prototype, { isPointInFill(this: SVGElement, p: { x: number; y: number }) { return this.getAttribute('d') === triangle ? p.x >= 0 && p.y >= 0 && p.x + p.y <= 100 : inBoxes.call(this, p); } });
+    const p = printed(`${fill(triangle + holes + box(60, 60, 70, 70), '#000000', 'data-ink="1"')}<text x="10" y="17" data-w="8" fill="#000000">1</text>`);
+    Object.assign(SVGElement.prototype, { isPointInFill: inBoxes });
+    const [rest, own] = [...p.querySelectorAll('path')].filter((x) => !x.closest('[data-again]'));
+    expect(rest.getAttribute('d')).toBe(box(60, 60, 70, 70));
+    expect(own.getAttribute('d')).toBe(triangle + holes);
+    expect([rest.style.fill, own.style.fill]).toEqual(['', '#ffffff']);
+  });
   it('of one path are looked at apart where words are on one of them', () => {
     const p = printed(`${fill(box(10, 10, 90, 30) + box(10, 50, 90, 60), '#30a0ff', 'data-ink="1"')}<text x="30" y="22" data-w="30" fill="#000000">reflux</text>`);
     expect(seen(p, 20, 20)).toBe(WHITE);
@@ -155,10 +167,30 @@ describe('bonds in Pure Black and White', () => {
     document.body.replaceChildren(page);
     const cell = page.querySelector('td')!;
     cell.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
-    // (the bar's own picture is as wide as the bar's cell, 200, dark for its first half)
-    fixInk(page, new Map([[cell, { cols: 2, rows: 1, cells: [2, 0], w: 200, h: 100 }]]));
+    // (the bar's own picture is as large as the cell, dark for its first half)
+    fixInk(page, new Map([[cell, { cols: 2, rows: 1, cells: [2, 0], w: 1, h: 1 }]]));
     expect(seen(page, 50, 45)).toBe(WHITE);
     expect(seen(page, 150, 45)).toBe(BLACK);
+  });
+  it('and arrows over a data bar in a dark cell are white past the bar too, and black on a light one', () => {
+    for (const [cells, on] of [[[2, 0], WHITE], [[1, 0], BLACK]] as const) {
+      const page = document.createElement('div');
+      page.innerHTML = `<table><tr><td style="background-color:#000000;color:#ffffff">5</td></tr></table>${recolorMarkup(`<svg overflow="visible">${wedge(10, 40, 190, 50)}</svg>`, 'bw')}`;
+      document.body.replaceChildren(page);
+      const cell = page.querySelector('td')!;
+      cell.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+      fixInk(page, new Map([[cell, { cols: 2, rows: 1, cells, w: 1, h: 1 }]]));
+      expect([seen(page, 50, 45), seen(page, 150, 45)]).toEqual([on, WHITE]);
+    }
+  });
+  it('in white are black on the light part of a picture', () => {
+    const p = printed(`<image x="0" y="0" width="200" height="100"/>${wedge(50, 40, 250, 50, '#ffffff')}`, (page) => new Map([[page.querySelector('image')!, { cols: 2, rows: 1, cells: [2, 1] }]]));
+    expect([75, 125, 225].map((x) => seen(p, x, 45))).toEqual([WHITE, BLACK, WHITE]);
+  });
+  it('are followed down a page of banded rows', () => {
+    const rows = Array.from({ length: 200 }, (_, i) => fill(box(0, i * 10, 100, i * 10 + 10), i % 2 ? '#ffffff' : '#203060')).join('');
+    const p = printed(`${rows}${wedge(40, 0, 50, 2000)}`);
+    expect([5, 15, 1985, 1995].map((y) => seen(p, 45, y))).toEqual([WHITE, BLACK, WHITE, BLACK]);
   });
   it('by the thousand over a picture take a few looks at the page, not some for each', () => {
     const many = Array.from({ length: 3000 }, (_, i) => `M${i % 50 * 4} ${Math.floor(i / 50) + 10}h2`).join('');

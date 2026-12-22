@@ -313,15 +313,16 @@ export class PrintScreen {
     i.min = String(attrs.min);
     i.max = String(attrs.max);
     i.step = String(attrs.step);
-    i.value = String(value);
+    let was = i.value = String(value);
     // (Ctrl+P prints before the field is left: print sets what is typed)
     i.addEventListener('input', () => { this.typed = commit; });
     const commit = () => {
       this.typed = null;
-      const v = Number(i.value);
-      if (!Number.isFinite(v)) { i.value = String(value); return; }
+      if (i.value === was) return;
+      const v = i.value.trim() ? Number(i.value) : NaN;
+      if (!Number.isFinite(v)) { i.value = was; return; }
       const c = Math.min(attrs.max, Math.max(attrs.min, v));
-      i.value = String(c);
+      was = i.value = String(c);
       set(c);
     };
     i.addEventListener('change', commit);
@@ -351,6 +352,7 @@ export class PrintScreen {
 
   private buildSide(): void {
     const o = this.o, src = this.src, mode = src.mode;
+    this.typed = null;
     const focusedName = (document.activeElement as HTMLElement | null)?.closest('.ps-row')?.querySelector('.ps-name')?.textContent ?? null;
     const els: HTMLElement[] = [];
     // title, Print and Copies (Word's Print page has them at the top)
@@ -723,8 +725,9 @@ export class PrintScreen {
     this.busy = true;
     this.printBtn.disabled = true;
     this.typed?.();
+    // (a margin being dragged stays where it is now)
+    this.dragEnd();
     // (a sheet's paper choices are its own page setup, changed as they are picked: none can be meanwhile, nor its margins dragged)
-    this.drag = null;
     this.side.inert = this.stage.inert = true;
     // (the choices as they are now: one changed while the pages are made is for the next printout)
     const o = this.snapshot();

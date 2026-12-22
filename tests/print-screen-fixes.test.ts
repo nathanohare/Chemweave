@@ -91,6 +91,22 @@ describe('the Print screen', () => {
     expect(print.mock.calls[0][0].pages[0]).toContain('scale(0.5)');
   });
 
+  it('keeps the scale it had when Ctrl+P is pressed with the box empty, or typed back as it was', async () => {
+    const print = vi.fn();
+    for (const typed of ['', '80']) {
+      print.mockClear();
+      const s = openPrintScreen(source({ make: async () => ({ pages: [page(1)] }) }), { print, flash: vi.fn() });
+      await wait();
+      choose(s, 'Scaling', 'custom');
+      const box = () => [...s.el.querySelectorAll('.ps-row')].find((r) => r.querySelector('.ps-name')?.textContent === 'Scale')!.querySelector('input')!;
+      box().value = '80'; box().dispatchEvent(new Event('change'));
+      box().value = typed; box().dispatchEvent(new Event('input'));
+      box().dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true }));
+      await wait();
+      expect(print.mock.calls[0][0].pages[0]).toContain('scale(0.8)');
+    }
+  });
+
   it('keeps several pages on one sheet apart, whatever the custom scale', () => {
     const at = placeOnSheet({ w: 612, h: 792 }, { paper: { w: 612, h: 792 }, orientation: 'portrait', margins: { top: 0, right: 0, bottom: 0, left: 0 }, scaling: 'custom', scale: 2, perSheet: 4 });
     const [a, b] = at.cells;

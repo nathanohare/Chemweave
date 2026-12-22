@@ -61,12 +61,12 @@ const THIN = 4;
 /** The most work done on one page, so a drawing of any size is quickly made: shapes compared, letters written, and letters of paths looked through. What is past it prints as it is. */
 const MOST = { compared: 2e7, written: 5e6, layers: 60, split: 200, pieces: 300_000, pathLetters: 4e7 };
 
-/** How dark a picture is, place by place: `cells` row by row, 0 clear, 1 light, 2 dark (print-pictures.ts makes it). `w`, `h`: the size it is drawn at, from the top left of its element, when not all of it. */
+/** How dark a picture is, place by place: `cells` row by row, 0 clear, 1 light, 2 dark (print-pictures.ts makes it). `w`, `h`: how much of its element it covers, from the top left, when not all of it (1: all). */
 export interface Tone { cols: number; rows: number; cells: ArrayLike<number>; w?: number; h?: number }
 
 /** What a mark can be on, as printed: `dark` prints black, `tint` is a light color that prints white, `white` is white itself. */
 type Look = 'dark' | 'tint' | 'white';
-interface Ground extends InkBox { el: Element; order: number; fill: Look | null; stroke: Look | null; tone?: Tone; mark?: boolean; /** The part of the page it is cut off outside (a slide in a handout). */ view: InkBox | null }
+interface Ground extends InkBox { el: Element; /** plainBox of it, once asked. */ plain?: boolean; order: number; fill: Look | null; stroke: Look | null; tone?: Tone; mark?: boolean; /** The part of the page it is cut off outside (a slide in a handout). */ view: InkBox | null }
 
 interface Mark { el: SVGGeometryElement; box: InkBox; order: number; white: boolean }
 
@@ -189,13 +189,15 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
 /** What an element is to the marks over it: its fill, and its outline when that is wide enough to lose a bond on (`wide`, in CSS pixels). */
 function groundOf(el: Element, cs: CSSStyleDeclaration, seen: number, shape: boolean, order: number, mark: boolean, tone?: Tone): Omit<Ground, keyof InkBox | 'view'> & { wide: number } | null {
   const none = { el, order, mark, fill: null, stroke: null, wide: 0 };
-  if (tone) return seen >= 0.5 ? { ...none, tone } : null;
   const look = (paint: string, clear: string, tint: boolean): Look | null => {
     const ink = seen * alphaOf(clear) < 0.5 ? null : inkOf(paint);
     return ink === 'black' ? 'dark' : ink && (tint ? 'tint' : 'white');
   };
   const tint = el.hasAttribute('data-tint');
-  if (!(el instanceof SVGElement)) return { ...none, fill: look(cs.backgroundColor, '1', tint) };
+  const at = tone && seen >= 0.5 ? { tone } : {};
+  // (a cell's data bar is over its color)
+  if (!(el instanceof SVGElement)) return { ...none, ...at, fill: look(cs.backgroundColor, '1', tint) };
+  if (tone) return { ...none, ...at };
   if (!shape || !(mark || el.matches(SHAPES))) return null;
   const m = cs.stroke === 'none' ? null : matrixOf(el), wide = m ? (parseFloat(cs.strokeWidth) || 0) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) : 0;
   return { ...none, wide, fill: look(cs.fill, cs.fillOpacity, tint), stroke: mark || wide >= THIN ? look(cs.stroke, cs.strokeOpacity, false) : null };
@@ -232,10 +234,11 @@ function takeOut(el: SVGGeometryElement, x: number, y: number): SVGGeometryEleme
   const parts = (el.getAttribute('d') ?? '').split(/(?=M)/).filter(Boolean).map((d) => {
     const v = (d.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number), b = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
     for (let i = 0; i + 1 < v.length; i += 2) { b.x1 = Math.min(b.x1, v[i]); b.x2 = Math.max(b.x2, v[i]); b.y1 = Math.min(b.y1, v[i + 1]); b.y2 = Math.max(b.y2, v[i + 1]); }
-    return { d, b };
+    return { d, b, from: { x: v[0], y: v[1] } };
   });
   if (!p) return null;
   const one = el.cloneNode(false) as SVGGeometryElement;
+  one.removeAttribute('id');
   el.after(one);
   const hit = parts.find(({ d, b }) => {
     if (p.x < b.x1 || p.x > b.x2 || p.y < b.y1 || p.y > b.y2) return false;
@@ -243,16 +246,18 @@ function takeOut(el: SVGGeometryElement, x: number, y: number): SVGGeometryEleme
     return inFill(one, x, y);
   });
   if (!hit) { one.remove(); return null; }
-  const mine = (q: (typeof parts)[number]) => q.b.x1 >= hit.b.x1 && q.b.x2 <= hit.b.x2 && q.b.y1 >= hit.b.y1 && q.b.y2 <= hit.b.y2;
-  one.setAttribute('d', parts.filter(mine).map((q) => q.d).join(''));
-  el.setAttribute('d', parts.filter((q) => !mine(q)).map((q) => q.d).join(''));
+  // (a hole starts and has its middle in the shape; a short bond beside a slanting one is only in its box)
+  const within = (x: number, y: number) => { try { return one.isPointInFill(new DOMPoint(x, y)); } catch { return true; } };
+  const mine = new Set(parts.filter((q) => q === hit || (q.b.x1 >= hit.b.x1 && q.b.x2 <= hit.b.x2 && q.b.y1 >= hit.b.y1 && q.b.y2 <= hit.b.y2 && within(q.from.x, q.from.y) && within((q.b.x1 + q.b.x2) / 2, (q.b.y1 + q.b.y2) / 2))));
+  one.setAttribute('d', parts.filter((q) => mine.has(q)).map((q) => q.d).join(''));
+  el.setAttribute('d', parts.filter((q) => !mine.has(q)).map((q) => q.d).join(''));
   return one;
 }
 
 /**
  * The one rule for bonds, arrows and symbols: each is drawn again in the other color, seen only where
  * its own color is lost. A black one is drawn white over what prints black, and a white one black over
- * a light color that prints white. So one half on a dark shape is white there and black beside it, and
+ * a light color that prints white or the light part of a picture. So one half on a dark shape is white there and black beside it, and
  * none is ever an outline or two lines. One with words on it keeps its color, for them, and only its
  * outline is drawn again. Marks drawn one after another are done together, however many there are.
  */
@@ -274,7 +279,8 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
     for (const g of near) {
       if (g.fill) compared -= put(layers, g, g.fill === (white ? 'tint' : 'dark'), 'fill', box);
       if (g.stroke) compared -= put(layers, g, g.stroke === (white ? 'tint' : 'dark'), 'stroke', box);
-      if (g.tone) { compared -= put(layers, g, false, 1, box); if (!white) compared -= put(layers, g, true, 2, box); }
+      // (every place, then the dark ones over them)
+      if (g.tone) compared -= put(layers, g, white, 1, box) + put(layers, g, !white, 2, box);
       if (compared < 0 || layers.length > MOST.layers) break;
     }
     if (compared < 0) break;
@@ -311,6 +317,8 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
 }
 
 const meets = (a: InkBox, b: InkBox) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1;
+/** Whether two boxes share more than an edge (rows of cells, one under another, don't). */
+const overlap = (a: InkBox, b: InkBox) => a.x1 + 0.05 < b.x2 && a.x2 - 0.05 > b.x1 && a.y1 + 0.05 < b.y2 && a.y2 - 0.05 > b.y1;
 
 /** Things under some marks that are painted one after another and that the marks' color is lost on, or shows on, alike; `whole`: under all of them. */
 interface Layer { lost: boolean; whole?: boolean; masked?: boolean; parts: { g: Ground; what: Part }[] }
@@ -321,7 +329,7 @@ type Part = 'fill' | 'stroke' | 1 | 2;
 function put(layers: Layer[], g: Ground, lost: boolean, what: Part, box: InkBox): number {
   let took = 1;
   // (all on one plain box, a slide's background: nothing before it shows)
-  if (what === 'fill' && plainBox(g.el) && g.x1 <= box.x1 && g.y1 <= box.y1 && g.x2 >= box.x2 && g.y2 >= box.y2) {
+  if (what === 'fill' && g.x1 <= box.x1 && g.y1 <= box.y1 && g.x2 >= box.x2 && g.y2 >= box.y2 && (g.plain ??= plainBox(g.el))) {
     layers.length = 0;
     if (lost) layers.push({ lost, whole: true, parts: [] });
     return took;
@@ -331,7 +339,7 @@ function put(layers: Layer[], g: Ground, lost: boolean, what: Part, box: InkBox)
     const l = layers[i];
     if (l.lost === lost) { if (!l.whole) l.parts.push({ g, what }); return took; }
     took += l.parts.length;
-    if (l.whole || l.parts.some((p) => meets(p.g, g))) { layers.push({ lost, parts: [{ g, what }] }); return took; }
+    if (l.whole || l.parts.some((p) => overlap(p.g, g))) { layers.push({ lost, parts: [{ g, what }] }); return took; }
   }
   if (lost) layers.unshift({ lost, parts: [{ g, what }] });
   return took;
@@ -372,7 +380,11 @@ function cutTo(parts: Layer['parts'], masked: boolean, base: DOMMatrix, box: Ink
   const cut = document.createElementNS(SVG, masked ? 'mask' : 'clipPath');
   if (masked) for (const [k, v] of Object.entries({ maskUnits: 'userSpaceOnUse', x: num(b.x1), y: num(b.y1), width: num(b.x2 - b.x1), height: num(b.y2 - b.y1) })) cut.setAttribute(k, v);
   for (const { g, what } of parts) {
-    let m = matrixOf(g.el), it = m && (typeof what === 'number' ? toneShape(g, g.tone!, what, boxIn(box, m.inverse())) : shapeOf(g, what));
+    const html = g.el instanceof SVGElement ? null : placed(g);
+    let m = html ? html.m : matrixOf(g.el);
+    // (an HTML element's place is far from the marks' own, as the page is laid out out of sight: its corners are worked out in their space, not rounded with a matrix)
+    const to = html && inv.multiply(html.m), at: At = (x, y) => { const p = to ? new DOMPoint(x, y).matrixTransform(to) : { x, y }; return `${num(p.x)} ${num(p.y)}`; };
+    let it = m && (typeof what === 'number' ? toneShape(html ?? attrBox(g.el), g.tone!, what, boxIn(box, m.inverse()), at) : html ? pathOf(boxPath(html.x, html.y, html.x + html.w, html.y + html.h, at)) : shapeOf(g, what));
     if (!m || !it) continue;
     // out from the shape, through the clips it is cut by (each in the space of what it is on), to where the marks are
     for (let p: Element | null = g.el; p instanceof SVGElement; p = p.parentElement) {
@@ -384,7 +396,7 @@ function cutTo(parts: Layer['parts'], masked: boolean, base: DOMMatrix, box: Ink
       it = by;
       m = to;
     }
-    it = moved(it, inv.multiply(m));
+    if (!html) it = moved(it, inv.multiply(m));
     const off = cutOff(g, box);
     if (off) {
       const v = boxIn(off, inv, 0), size = [v.x1, v.y1, v.x2 - v.x1, v.y2 - v.y1].map(num), by = document.createElementNS(SVG, 'svg');
@@ -417,9 +429,31 @@ function moved(it: SVGElement, m: DOMMatrix): SVGElement {
   return on;
 }
 
-/** A shape's or a cell's fill, or its outline, in white in its own space. */
+/** A place as a path writes it. */
+type At = (x: number, y: number) => string;
+const boxPath = (x1: number, y1: number, x2: number, y2: number, at: At) => `M${at(x1, y1)}L${at(x2, y1)}L${at(x2, y2)}L${at(x1, y2)}Z`;
+
+interface Place { x: number; y: number; w: number; h: number }
+/** An HTML element's box along its own sides, and the way from there to the window: a turned one's box on the page has its sides swapped, or is larger. */
+function placed(g: Ground): Place & { m: DOMMatrix } {
+  const w = g.x2 - g.x1, h = g.y2 - g.y1;
+  let t: DOMMatrix | null = null;
+  for (let p: Element | null = g.el; p; p = p.parentElement) {
+    const by = getComputedStyle(p).transform;
+    if (by && by !== 'none') t = t ? new DOMMatrix(by).multiply(t) : new DOMMatrix(by);
+  }
+  if (!t || Math.abs(t.b) + Math.abs(t.c) < 1e-6) return { x: g.x1, y: g.y1, w, h, m: new DOMMatrix() };
+  const own = g.el as HTMLElement, ow = own.offsetWidth, oh = own.offsetHeight;
+  // (about its middle, which is the same turned or not)
+  return { x: -ow / 2, y: -oh / 2, w: ow, h: oh, m: new DOMMatrix([t.a, t.b, t.c, t.d, (g.x1 + g.x2) / 2, (g.y1 + g.y2) / 2]) };
+}
+function attrBox(el: Element): Place {
+  const side = (a: string) => Number.parseFloat(el.getAttribute(a) ?? '') || 0;
+  return { x: side('x'), y: side('y'), w: side('width'), h: side('height') };
+}
+
+/** An SVG shape's fill, or its outline, in white in its own space. */
 function shapeOf(g: Ground, what: 'fill' | 'stroke'): SVGElement {
-  if (!(g.el instanceof SVGElement)) return pathOf(`M${num(g.x1)} ${num(g.y1)}h${num(g.x2 - g.x1)}v${num(g.y2 - g.y1)}h${num(g.x1 - g.x2)}Z`);
   const it = document.createElementNS(SVG, g.el.localName);
   const copy = (names: string[]) => { for (const a of names) { const v = g.el.getAttribute(a); if (v !== null) it.setAttribute(a, v); } };
   copy(['d', 'x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'points']);
@@ -440,10 +474,8 @@ function pathOf(d: string): SVGElement {
 }
 
 /** The places of a picture that are `least` or darker, in the box near them, a rectangle for each stretch of rows alike. */
-function toneShape(g: Ground, t: Tone, least: number, b: InkBox): SVGElement | null {
-  const side = (a: string) => Number.parseFloat(g.el.getAttribute(a) ?? '') || 0;
-  const [x, y, w, h] = g.el instanceof SVGElement ? [side('x'), side('y'), side('width'), side('height')] : [g.x1, g.y1, t.w ?? g.x2 - g.x1, t.h ?? g.y2 - g.y1];
-  const cw = w / t.cols, ch = h / t.rows;
+function toneShape({ x, y, w, h }: Place, t: Tone, least: number, b: InkBox, at: At): SVGElement | null {
+  const cw = (w * (t.w ?? 1)) / t.cols, ch = (h * (t.h ?? 1)) / t.rows;
   if (!(cw > 0) || !(ch > 0)) return null;
   const c1 = Math.max(0, Math.floor((b.x1 - x) / cw)), c2 = Math.min(t.cols, Math.ceil((b.x2 - x) / cw)), r1 = Math.max(0, Math.floor((b.y1 - y) / ch)), r2 = Math.min(t.rows, Math.ceil((b.y2 - y) / ch));
   // (a rectangle goes on down while the rows have the same stretch: a picture dark all over is one, which prints as a sharp clip)
@@ -459,7 +491,7 @@ function toneShape(g: Ground, t: Tone, least: number, b: InkBox): SVGElement | n
     for (const [k, top] of open) {
       if (row.has(k)) continue;
       const [from, to] = k.split(' ').map(Number);
-      d.push(`M${num(x + from * cw)} ${num(y + top * ch)}h${num((to - from) * cw)}v${num((r - top) * ch)}h${num((from - to) * cw)}Z`);
+      d.push(boxPath(x + from * cw, y + top * ch, x + to * cw, y + r * ch, at));
     }
     open = row;
   }
