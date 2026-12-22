@@ -262,11 +262,27 @@ function lineUpMiddle(a: string, b: string): { map: number[]; gaveUp: [number, n
  */
 function lineUpStored(raw: string, printed: string, markup: Markup): { map: number[]; gaveUp: [number, number] | null; hidden: StoredLine[] } {
   if (!markup) return { ...lineUpMiddle(raw, printed), hidden: [] };
-  const all = markup === 'name' ? namePlainWithPlaces(raw) : plainWithPlaces(raw);
+  const all = markup === 'name' ? namePlainWithPlaces(raw) : withoutLinks(raw, plainWithPlaces(raw));
   const hidden = markup === 'name' ? [] : hiddenObjects(raw, printed);
   const { plain, at } = hidden.length ? withoutLines(all, hidden, raw.length) : all;
   const { map, gaveUp } = lineUpMiddle(plain, printed);
   return { map: map.map((j) => (j < 0 ? -1 : at[j])), gaveUp, hidden };
+}
+
+/** `plainWithPlaces` without the mentions' and citations' links: the program prints their labels, so no printed letter is one of an id's. */
+function withoutLinks(raw: string, all: { plain: string; at: number[] }): { plain: string; at: number[] } {
+  const links = linksIn(raw);
+  if (!links.length) return all;
+  const at: number[] = [];
+  let plain = '', k = 0;
+  for (let i = 0; i < all.at.length; i++) {
+    const p = all.at[i];
+    while (k < links.length && links[k][1] <= p) k++;
+    if (k < links.length && p >= links[k][0]) continue;
+    plain += all.plain[i];
+    at.push(p);
+  }
+  return { plain, at };
 }
 
 /** A line of a stored text: its place, up to its line break. */
@@ -535,34 +551,37 @@ function keepParagraphText(raw: string, out: string, ra: number, rb: number): st
 }
 
 const LINKS = /@(?:cite|struct)?\{[^{}]*\}/g;
+/** Where the mentions, citations and structure links of a stored text are, in order. */
+const linksIn = (raw: string): [number, number][] => [...raw.matchAll(LINKS)].filter((m) => !escapedAt(raw, m.index)).map((m) => [m.index, m.index + m[0].length]);
 /** Whether ra or rb falls strictly inside a mention, citation or structure link of the stored text. */
 function insideLink(raw: string, ra: number, rb: number): boolean {
-  for (const m of raw.matchAll(LINKS)) {
-    if (escapedAt(raw, m.index)) continue;
-    const a = m.index, b = a + m[0].length;
-    if ((a < ra && ra < b) || (a < rb && rb < b)) return true;
-  }
-  return false;
+  return linksIn(raw).some(([a, b]) => (a < ra && ra < b) || (a < rb && rb < b));
 }
 
 /**
  * Where text typed after the last mention or citation of the stored text [from, to) goes (`to` -1: up to the
- * end of its line): after the link, and after the superscript or subscript, or the bold, italics or underline
- * of the link alone, that ends with it; -1 with no link there.
+ * end of its line; only a link of the line `to` is on counts): after the link, and after the superscript or
+ * subscript that ends with it, or the bold, italics or underline of the link alone; -1 with no link there.
  */
 function afterLinks(raw: string, from: number, to: number): number {
   const lineEnd = raw.indexOf('\n', from);
   const most = to >= 0 ? to : lineEnd < 0 ? raw.length : lineEnd;
-  let start = -1, end = -1;
-  for (const m of raw.slice(from, most).matchAll(LINKS)) if (!escapedAt(raw, from + m.index)) { start = from + m.index; end = start + m[0].length; }
-  if (end < 0) return -1;
+  const least = Math.max(from, most > 0 ? raw.lastIndexOf('\n', most - 1) + 1 : 0);
+  const last = linksIn(raw).filter(([a, b]) => a >= least && b <= most).pop();
+  if (!last) return -1;
   const toks = markerTokens(raw);
-  let k = toks.findIndex((t) => t.start === end), b = toks.findIndex((t) => t.end === start);
-  for (; k >= 0 && k < toks.length && toks[k].start === end && toks[k].end <= most; k++) {
-    const alone = b >= 0 && toks[b].end === start && toks[b].kind === toks[k].kind;
-    if (raw[end] !== '}' && !(alone && toks[k].kind !== 'other')) break;
-    end = toks[k].end;
-    if (alone) start = toks[b--].start;
+  // the looks turned on just before the link (an odd one of its kind on the line), with nothing between
+  const line = toks.filter((t) => t.end <= last[0] && t.start >= raw.lastIndexOf('\n', last[0]) + 1);
+  const own = new Set<Marker['kind']>();
+  for (let i = line.length - 1, at = last[0]; i >= 0 && line[i].end === at && line[i].kind !== 'other'; at = line[i--].start) {
+    const { kind } = line[i];
+    if (line.filter((t) => t.kind === kind).length % 2) own.add(kind);
+  }
+  let end = last[1];
+  for (const t of toks) {
+    if (t.start < end) continue;
+    if (t.start > end || t.end > most || !(raw[end] === '}' || own.delete(t.kind))) break;
+    end = t.end;
   }
   return end;
 }
@@ -749,19 +768,62 @@ export function printedHunks(before: string, now: string): { pa: number; pb: num
   return out;
 }
 
+/** How many characters of one text or the other differ between their same start and their same end. */
+function differing(a: string, b: string): number {
+  let pre = 0, suf = 0;
+  const most = Math.min(a.length, b.length);
+  while (pre < most && a[pre] === b[pre]) pre++;
+  while (suf < most - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+  return Math.max(a.length, b.length) - pre - suf;
+}
+
+/** The most texts between labels, times those taken out, that are told apart when some are taken out whole. */
+const MAX_EMPTIED = 20000;
+
+/**
+ * The texts `now` of a field between its labels, with '' put in for each of `was` taken out whole (the labels
+ * on its two sides are then one stretch): those that leave the least changed. Null when there are more than before.
+ */
+function withEmptied(was: readonly string[], now: readonly string[]): string[] | null {
+  const gone = was.length - now.length;
+  if (gone <= 0) return gone ? null : [...now];
+  if (gone * was.length > MAX_EMPTIED) return null;
+  // least[i][g]: the least changed in was[i..] when g of them are taken out
+  const least = Array.from({ length: was.length + 1 }, () => new Array<number>(gone + 1).fill(Infinity));
+  least[was.length][0] = 0;
+  const keep = (i: number, g: number): number => { const j = i - (gone - g); return j >= 0 && j < now.length && least[i + 1][g] < Infinity ? differing(was[i], now[j]) + least[i + 1][g] : Infinity; };
+  const drop = (i: number, g: number): number => (g > 0 ? was[i].length + least[i + 1][g - 1] : Infinity);
+  for (let i = was.length - 1; i >= 0; i--) for (let g = 0; g <= gone; g++) least[i][g] = Math.min(keep(i, g), drop(i, g));
+  const out: string[] = [];
+  for (let i = 0, g = gone; i < was.length; i++) {
+    if (keep(i, g) <= drop(i, g)) out.push(now[i - (gone - g)]);
+    else { out.push(''); g--; }
+  }
+  return out;
+}
+
 /**
  * printedHunks of two of printedOf's `marked` texts, with their places in the text without the labels. The
  * text on each side of a label is compared on its own, so a change beside a label is on the side it was made.
  */
 function markedHunks(before: string, now: string): { pa: number; pb: number; typed: string; afterLabel?: boolean }[] {
-  const was = before.split(LABEL), is = now.split(LABEL);
-  if (was.length !== is.length) return printedHunks(unlabelled(before), unlabelled(now));
+  const was = before.split(LABEL), is = withEmptied(was, now.split(LABEL));
+  if (!is) return printedHunks(unlabelled(before), unlabelled(now));
   let at = 0;
   return was.flatMap((w, k) => {
-    const from = at;
+    const from = at, x = is[k];
     at += w.length;
-    return w === is[k] ? [] : printedHunks(w, is[k]).map((h) => ({ pa: from + h.pa, pb: from + h.pb, typed: h.typed, afterLabel: k > 0 && h.pa === 0 }));
+    if (w === x) return [];
+    // (typing just after the label, also when the letter typed is the one that was there)
+    if (k > 0 && x.length > w.length && x.endsWith(w)) return [{ pa: from, pb: from, typed: x.slice(0, x.length - w.length), afterLabel: true }];
+    return printedHunks(w, x).map((h) => ({ pa: from + h.pa, pb: from + h.pb, typed: h.typed, afterLabel: k > 0 && h.pa === 0 }));
   });
+}
+
+/** Whether a label is inside a stretch of a `marked` text (its places are those without the labels). */
+function labelInside(marked: string, { start, end }: TakenOut): boolean {
+  let at = 0;
+  return marked.split(LABEL).slice(0, -1).some((part) => { at += part.length; return at > start && at < end; });
 }
 
 /** More changes than this in one write are taken as one rewrite of the field. */
@@ -798,7 +860,8 @@ function deletionOf(before: string, now: string, took: TakenOut): { pa: number; 
  */
 export function applyPrintedChange(raw: string, markedBefore: string, markedNow: string, markup: Markup, took?: TakenOut | null): string | null {
   const before = unlabelled(markedBefore), now = unlabelled(markedNow);
-  const known = took ? deletionOf(before, now, took) : null;
+  // (text taken out on both sides of a label is two deletions: the label is still there)
+  const known = took && !labelInside(markedBefore, took) ? deletionOf(before, now, took) : null;
   let hunks: ReturnType<typeof markedHunks> = known ? [known] : markedHunks(markedBefore, markedNow);
   // (many changes, as a field retyped, aren't separate edits but one rewrite: one change, as before)
   if (hunks.length > MAX_HUNKS) {

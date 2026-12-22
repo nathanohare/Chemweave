@@ -12,7 +12,7 @@ import { compileSi } from '../src/si/compile-doc';
 import { plainText } from '../src/richtext';
 import { frontSrc, sectionSrc, sourceAccess, type SourceSpan } from '../src/si/source-map';
 import { SiPreview } from '../src/ui/si-preview';
-import { applyPrintedChange, editKind, printedOf, shiftSpans } from '../src/si/preview-edit';
+import { applyPrintedChange, applyToRaw, editKind, printedOf, shiftSpans, takeOut } from '../src/si/preview-edit';
 
 const ROOT = join(__dirname, 'fixtures', 'si-example');
 const folder = (): MemoryFolder => {
@@ -90,17 +90,18 @@ describe('typing in the Live Preview beside a citation', () => {
     const cite = '@cite{r-3e32d107}';
     const [before, after] = label(FRONT, 'silica gel (40–63 µm).');
     expect(type(front, FRONT, after, [' See', ' below.'])).toBe(front.replace(cite, `${cite} See below.`));
+    expect(type(front, FRONT, after, [','])).toBe(front.replace(cite, `${cite},`));
     expect(type(front, FRONT, before, ['*'])).toBe(front.replace(cite, `\\*${cite}`));
   });
 });
 
 describe('text typed beside a label in the stored text', () => {
   const src = 's:s-1|content|@text';
-  /** The printed text of `parts` of the field, with a label the program writes between each two. */
+  /** The printed text of `parts` of the field, with a label the program writes between each two (a ¶ before a part: it starts a paragraph with the label). */
   const marked = (...parts: string[]): string => {
     let t = '';
     const ss: SourceSpan[] = [];
-    parts.forEach((p, i) => { if (i) t += p.startsWith('\n') ? '\n1a' : '1a'; const q = p.replace(/^\n/, ''); ss.push({ start: t.length, end: t.length + q.length, src }); t += q; });
+    parts.forEach((p, i) => { if (i) t += p.startsWith('¶') ? '\n1a' : '1a'; const q = p.replace(/^¶/, ''); ss.push({ start: t.length, end: t.length + q.length, src }); t += q; });
     return printedOf(t, ss, src).marked;
   };
   it('goes after a superscript citation, not into its superscript', () => {
@@ -111,13 +112,40 @@ describe('text typed beside a label in the stored text', () => {
     expect(applyPrintedChange('with **@{c-1} was** made', marked('with ', ' was made'), marked('with ', ', was made'), true)).toBe('with **@{c-1}, was** made');
   });
   it('goes after a mention at the start of a paragraph', () => {
-    expect(applyPrintedChange('One.\n@{c-1} was', marked('One.', '\n was'), marked('One.', '\n, was'), true)).toBe('One.\n@{c-1}, was');
+    expect(applyPrintedChange('One.\n@{c-1} was', marked('One.', '¶ was'), marked('One.', '¶, was'), true)).toBe('One.\n@{c-1}, was');
   });
   it('goes on its own side of each of two mentions', () => {
     const raw = 'a @{c-1} @{c-2} b', was = marked('a ', ' ', ' b');
     expect(applyPrintedChange(raw, was, marked('a ', '  ', ' b'), true)).toBe('a @{c-1}  @{c-2} b');
     expect(applyPrintedChange(raw, was, marked('a x', ' ', 'y b'), true)).toBe('a x@{c-1} @{c-2}y b');
     expect(applyPrintedChange(raw, was, marked('a ', 'x y', ' b'), true)).toBe('a @{c-1}x y@{c-2} b');
+  });
+  it('goes after a mention followed by letters its id has too', () => {
+    const raw = 'We used @{c-ad564675}-derived ester with @{c-1ece4eb2} here for 1--2 h.', was = ['We used ', '-derived ester with ', ' here for 1–2 h.'];
+    for (const w of [',', '\n', '-', '-d']) expect(applyPrintedChange(raw, marked(...was), marked(was[0], w + was[1], was[2]), true)).toBe(raw.replace('-derived', `${w}-derived`));
+    // (and a word there can be replaced)
+    expect(applyToRaw(raw, was.join(''), 8, 16, '-based', true)).toBe(raw.replace('-derived', '-based'));
+  });
+  it('takes on no look of the number alone, and none that starts after it', () => {
+    const was = marked('with ', ' was');
+    for (const look of ['*', '**', '***', '__', '__**']) expect(applyPrintedChange(`with ${look}@{c-1}${look} was`, was, marked('with ', ', was'), true)).toBe(`with ${look}@{c-1}${look}, was`);
+    expect(applyPrintedChange('**a**@{c-1}**b**', marked('a', 'b'), marked('a', 'Xb'), true)).toBe('**a**@{c-1}X**b**');
+    // (a space typed before a space in italics)
+    expect(applyPrintedChange('x @{c-1}* was*', marked('x ', ' was'), marked('x ', '  was'), true)).toBe('x @{c-1} * was*');
+  });
+  it('is saved on its side when a text between two labels is deleted in the same save', () => {
+    expect(applyPrintedChange('a @{c-1} @{c-2} b', marked('a ', ' ', ' b'), marked('a ', 'x b'), true)).toBe('a @{c-1}@{c-2}x b');
+    expect(applyPrintedChange('a @{c-1}b @{c-2}c @{c-3} d', marked('a ', 'b ', 'c ', ' d'), marked('aQ ', 'c ', ' d'), true)).toBe('aQ @{c-1}@{c-2}c @{c-3} d');
+    expect(applyPrintedChange('a @{c-1} b @{c-3}.', marked('a ', ' b ', '.'), marked('a ', ', b '), true)).toBe('a @{c-1}, b @{c-3}');
+  });
+  it('a figure’s line kept with its own caption takes no text typed after a later label', () => {
+    expect(applyToRaw('One.\n!table{t-1} @{c-9}\n!table{t-2} Cap', 'One.\nCap', 5, 5, 'X', true, true)).toBe('One.\n!table{t-1} @{c-9}\n!table{t-2} XCap');
+  });
+  it('text deleted on both sides of a label, in one save, leaves the mention', () => {
+    // (Backspace before the label, then Delete after it: both touch the same place of the printed text)
+    const took = takeOut(takeOut(undefined, 4, 5)!, 4, 5);
+    expect(took).not.toBeNull();
+    expect(applyPrintedChange('with @{c-1} was', marked('with ', ' was'), marked('with', 'was'), true, took)).toBe('with@{c-1}was');
   });
   it('text deleted beside a label leaves the mention', () => {
     expect(applyPrintedChange('with @{c-1} was', marked('with ', ' was'), marked('with ', 'was'), true)).toBe('with @{c-1}was');
