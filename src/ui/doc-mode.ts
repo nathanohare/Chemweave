@@ -8009,7 +8009,9 @@ export class DocumentMode {
     if (wrapSel) {
       const stays = this.placeRefused(), fly = wrapSel.closest<HTMLElement>('.rb-fly');
       wrapSel.disabled = fig === null || !!stays;
-      if (fly) { const tip = fly.dataset.wrapTip ??= fly.title; fly.title = stays ? `${stays}\n\n${tip}` : tip; }
+      // (on the list itself: its gallery button takes the tooltip from there)
+      const tip = wrapSel.dataset.tip ??= fly?.querySelector<HTMLElement>('.rb-fly-btn')?.title ?? fly?.title ?? '';
+      wrapSel.title = stays ? `${stays}\n\n${tip}` : tip;
       pick('#doc-wrap', fig === null ? 'inline' : floatOf(f.t.objects[fig])?.wrap ?? 'inline');
       const inl = wrapSel.querySelector<HTMLOptionElement>('option[value="inline"]');
       if (inl) inl.disabled = fig !== null && f.t.objects[fig]?.kind === 'textbox';

@@ -17,7 +17,7 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula } from './ooxml';
-import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, uprightPicture } from '../render/upright';
@@ -2356,6 +2356,9 @@ function added(all: ObjectNotes | null, more: ObjectNotes | null): ObjectNotes |
   return all;
 }
 
+/** What is said when text cells point to text the file doesn't have. */
+const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
+
 /** Open an Excel file. */
 export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
   let pkg: PackageReader;
@@ -2516,7 +2519,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
 
   if (model?.drawingStyle) book.drawingStyle = { ...book.drawingStyle, ...model.drawingStyle };
   // other programs' data (custom XML, custom properties, add-ins' settings), to save back
-  book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => warnings.push(note), ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
+  book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
   // links to other workbooks (formulas reading [1]Sheet1!A1), kept as they are to save back in the same order
   for (const ref of kids(kid(root, 'externalReferences'), 'externalReference')) {
@@ -2765,6 +2768,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           let spillsOver: Range | undefined;
           if (t === 's' && v !== null) {
             const item = shared[Number(v)];
+            if (!item && !warnings.includes(TEXT_MISSING)) warnings.push(TEXT_MISSING);
             value = item?.text ?? '';
             chem = !!item?.chem;
             fileRuns = item?.runs;
@@ -3164,7 +3168,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const descr = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
           const alt = descr ? { alt: descr } : {};
           // the file's own chart part, kept to write back while the chart isn't changed here (not a PivotChart's, which follows its PivotTable)
-          const tree = cref?.namespaceURI === C_NS && !kid(cdoc.documentElement, 'pivotSource') ? readTree(pkg, target!) : null;
+          const tree = cref?.namespaceURI === C_NS && !kid(cdoc.documentElement, 'pivotSource') ? readTree(pkg, target!, false, () => { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }) : null;
           const withFile = (c: Chart): Chart => (tree ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
           // (where it is and its size as the file has them: moved or resized in Excel)
           for (const l of got.lost ?? []) notKept.add(l);

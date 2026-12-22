@@ -1519,6 +1519,7 @@ export class SiMode {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="table"]')!;
     const design = this.ribbon.querySelector<HTMLElement>('[data-si-tab="tabledesign"]')!;
     if (t === this.activeTable && !tab.hidden === !!t) { if (t) this.tableState(t); return; }
+    if (t !== this.activeTable) this.leaveField((x) => x !== 'fig-width');
     this.activeTable = t;
     tab.hidden = !t;
     design.hidden = !t;
@@ -1856,12 +1857,16 @@ export class SiMode {
     ], { run: () => {} });
   }
 
+  /** A value typed in a ribbon box for the table or figure picked so far goes to that one before another is picked. */
+  private leaveField(mine: (field: string) => boolean): void {
+    const typing = document.activeElement;
+    if (typing instanceof HTMLInputElement && typing.dataset.siField && mine(typing.dataset.siField)) typing.blur();
+  }
+
   /** A figure picked (or none): the Picture Format tab shows (or goes), with that figure's width. */
   private figureChosen(f: SiFigureEditor | null): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="figure"]')!;
-    // (a width typed for the figure before goes to that one first)
-    const typing = document.activeElement;
-    if (f !== this.activeFigure && typing instanceof HTMLInputElement && typing.dataset.siField === 'fig-width') typing.blur();
+    if (f !== this.activeFigure) this.leaveField((x) => x === 'fig-width');
     // (a structure picked in the Live Preview lets go: one Picture Format at a time)
     if (f && this.placedStructure) this.preview?.letGo();
     this.activeFigure = f;

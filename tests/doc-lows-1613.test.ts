@@ -14,6 +14,7 @@ import { leaveTypedBox } from '../src/editor/field-keys';
 import { SlideTextRibbon } from '../src/ui/slide-text-ribbon';
 import { AnimationUI } from '../src/ui/animation-ui';
 import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
+import { buildSelectGalleries } from '../src/ui/select-gallery';
 import { SiMode } from '../src/ui/si-mode';
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
@@ -97,14 +98,21 @@ describe('a drawing window answered when another drawing shows', () => {
     await ok(answer);
     return { did, says: d.says };
   };
-  const doc = { style: { bondLength: 14.4 }, shapes: new Map([[1, { torsion: { insets: 'all', names: 'textbook' } }]]) };
-  const editor = (did: () => void) => ({ hasSelection: () => true, selectionBondLength: () => 0, scaleSelection: did, rotateSelection: did, rotateBy: did, turnSelection: did, putNewmanProjection: did, putTorsionChart: did });
-  const all = (did: () => void) => ({ editor: new Proxy(editor(did) as Record<string, unknown>, { get: (t, k: string) => t[k] ?? did }), doc, lastTurn: {}, scaleFactor: () => 2, newmanPrefs: { look: {} }, deckNow: () => null, lastTableStyle: '', SLIDE_TABLE_STYLES: [], insertTableOf: did });
+  const doc = { edit: undefined as unknown, page: null, bounds: () => null, atoms: new Map(), style: { bondLength: 14.4 }, shapes: new Map([[1, { torsion: { insets: 'all', names: 'textbook' } }]]) };
+  const editor = (did: () => void) => ({ hasSelection: () => true, selectionBondLength: () => 0, scaleSelection: did, rotateSelection: did, rotateBy: did, sel: { atoms: new Set() }, wholeDrawingFragments: () => [1, 2], toggleChainEnds: () => { did(); return 'changed'; }, turnSelection: did, putNewmanProjection: did, putTorsionChart: did });
+  const all = (did: () => void) => ({ editor: new Proxy(editor(did) as Record<string, unknown>, { get: (t, k: string) => t[k] ?? did }), lastTurn: {}, scaleFactor: () => 2, newmanPrefs: { look: {} }, deckNow: () => null, lastTableStyle: '', SLIDE_TABLE_STYLES: [], insertTableOf: did, doc: { ...doc, edit: did },
+    fullLook: () => ({ bold: true }), numbering: { style: 'numbers', prefix: '', suffix: '' }, startText: () => '1', parseIdStart: () => 1,
+    selectedOrbitals: () => [1], readOrbital: () => ({ spec: { kind: 'p', look: 'plain', angle: 0, size: 14.4, flip: false } }), orbitalAtom: () => undefined, orbitalFields: () => [{ name: 'size', value: '1' }], PHASE_COLOURS: ['#0000ff', '#ff0000'], boxHex: () => undefined, orbitalSize: () => 2, readAngle: () => 0, orbitalChoice: {}, restyleOrbitals: did,
+    askWholeDrawing: true, storeSettings: () => {}, PAPER: [], SIDES: [], SIDE_NAMES: {}, pageSizeFields: () => [], followTypedSize: null });
   const cases: [string, unknown[], Record<string, string>][] = [
     ['rotateDialog', [], { angle: '30', dir: 'cw' }],
     ['scaleDialog', [], { pct: '200' }],
     ['newmanLookOnly', [1, { kind: 'newman', turn: 0, look: {} }], { turn: '30' }],
     ['editTorsion', [1], {}],
+    ['numberCompounds', [], { start: '1', style: 'numbers', same: 'false' }],
+    ['editOrbital', [], { size: '2' }],
+    ['toggleTerminalMethyls', [], {}],
+    ['pageSetup', [], { paper: 'none' }],
     ['insertTable', [], { rows: '2', cols: '2' }],
   ];
   it.each(cases)('%s: says so and changes nothing', async (name, args, answer) => {
@@ -112,10 +120,10 @@ describe('a drawing window answered when another drawing shows', () => {
     expect(did).not.toHaveBeenCalled();
     expect(says).toEqual([expect.stringMatching(/another drawing is showing now/)]);
   });
-  it.each(cases.slice(0, 4))('%s: goes through where the same drawing still shows', async (name, args, answer) => {
+  it.each(cases.slice(0, 7))('%s: goes through where the same drawing still shows', async (name, args, answer) => {
     const { did, says } = await run(name, all, args, answer, false);
     expect(did).toHaveBeenCalled();
-    expect(says).toEqual([]);
+    expect(says.filter((x) => /another drawing/.test(x))).toEqual([]);
   });
 });
 
@@ -191,12 +199,24 @@ describe('a value typed in a box just before a press elsewhere', () => {
     expect(got[0]).toBe(chart.id);
   });
 
+  it('a table’s column width goes to that table when a figure is clicked', () => {
+    const ribbon = document.createElement('div');
+    ribbon.innerHTML = '<button data-si-tab="table"></button><button data-si-tab="tabledesign"></button>';
+    document.body.append(ribbon);
+    const table = { id: 't' }, got: unknown[] = [];
+    const mode = Object.assign(Object.create(SiMode.prototype) as object, { ribbon, activeTable: table as unknown, tableUI: { painting: false } });
+    typedBox(ribbon, () => got.push(mode.activeTable), { siField: 'col-width' });
+    try { (mode as unknown as { tableChosen(t: unknown): void }).tableChosen(null); } catch { /* (the rest of the tab isn't here) */ }
+    expect(got[0]).toBe(table);
+    expect(mode.activeTable).toBeNull();
+  });
+
   it('a figure’s Custom width goes to that figure when another one is clicked', () => {
     const ribbon = document.createElement('div');
     ribbon.innerHTML = '<button data-si-tab="figure"></button>';
     document.body.append(ribbon);
     const first = { id: 'a' }, second = { id: 'b' }, got: unknown[] = [];
-    const mode = { ribbon, activeFigure: first as unknown, placedStructure: null, preview: null };
+    const mode = Object.assign(Object.create(SiMode.prototype) as object, { ribbon, activeFigure: first as unknown, placedStructure: null, preview: null });
     typedBox(ribbon, () => got.push(mode.activeFigure), { siField: 'fig-width' });
     const chosen = (SiMode.prototype as unknown as { figureChosen(f: unknown): void }).figureChosen;
     try { chosen.call(mode, second); } catch { /* (the rest of the tab isn't here) */ }
@@ -249,7 +269,7 @@ describe('Format Picture on several pictures', () => {
     const says: string[] = [];
     const js = ts.transpileModule(main.slice(at, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const run = (got: object, own: unknown[]) => new Function('applyPictureFormat', 'doc', 'pics', 'got', 'own', 'flash', js)(() => {}, {}, own.map(() => ({})), got, own, (m: string) => says.push(m));
-    run({ reset: true }, [undefined, { w: 1, h: 1 }, undefined]);
+    run({ reset: true }, [undefined, { w: 1, h: 1 }, { w: 0, h: 0 }]);
     expect(says).toEqual([expect.stringMatching(/^One picture could not be read/)]);
     run({ reset: true }, [undefined, { w: 1, h: 1 }]);
     run({}, [undefined, undefined]);
@@ -280,10 +300,11 @@ describe('Position and Wrap Text for a structure that stays in its line', () => 
     expect(can()).toEqual(PLACES.map(() => 'A structure or picture in a table cell stays in its line.'));
     expect(dm.cannotRun('wrap-inline') ?? null).toBeNull();
     // (the ribbon's Wrap Text list too)
-    const refresh = () => { (dm as unknown as { updateRibbon(): void }).updateRibbon(); const s = document.querySelector<HTMLSelectElement>('#doc-wrap')!; return [s.disabled, s.closest<HTMLElement>('.rb-fly')!.title.startsWith('A structure or picture in a table cell')]; };
-    expect(refresh()).toEqual([true, true]);
+    buildSelectGalleries();
+    const refresh = async () => { (dm as unknown as { updateRibbon(): void }).updateRibbon(); await tick(); const b = document.querySelector<HTMLButtonElement>('#doc-wrap ~ .rb-fly-btn')!; return [b.disabled, b.title.startsWith('A structure or picture in a table cell'), b.title.endsWith('How text wraps around the selected structure, picture or text box')]; };
+    expect(await refresh()).toEqual([true, true, true]);
     picked.mockReturnValue(2);
-    expect(refresh()).toEqual([false, false]);
+    expect(await refresh()).toEqual([false, false, true]);
     expect(can()).toEqual(PLACES.map(() => null));
   });
 });
@@ -313,6 +334,31 @@ describe('damaged parts of Office files', () => {
     expect(files['xl/sharedStrings.xml']).toBeTruthy();
     files['xl/sharedStrings.xml'] = strToU8('<sst><si><t>hel');
     await expect(readXlsx(zipSync(files))).rejects.toThrow(/holds its text is damaged.*was not changed.*Open and Repair/);
+  });
+
+  it('a workbook with a text cell whose text is missing opens with a note', async () => {
+    const wb = new Workbook(['Runs']);
+    wb.edit('type', () => wb.sheet.setInput(0, 0, 'hello'));
+    const files = unzipSync(await writeXlsx(wb, {} as XlsxPictures));
+    const missing = (w: string[]) => w.filter((x) => /text of some cells is missing/.test(x)).length;
+    expect(missing((await readXlsx(zipSync(files))).warnings)).toBe(0);
+    files['xl/sharedStrings.xml'] = strToU8('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>');
+    expect(missing((await readXlsx(zipSync(files))).warnings)).toBe(1);
+  });
+
+  it('a damaged custom XML part or its properties are not written back, with a note', async () => {
+    const plain = unzipSync(await writeDocx({ ...newDocument(), runs: [{ text: 'Body' }] }, deps));
+    const open = async (item: string, props: string) => {
+      const files: Record<string, Uint8Array> = { ...plain, 'customXml/item7.xml': strToU8(item), 'customXml/itemProps7.xml': strToU8(props),
+        'customXml/_rels/item7.xml.rels': rels(rel('rId1', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps', 'itemProps7.xml')) };
+      const { doc, warnings } = await readDocx(zipSync(files));
+      const out = Object.values(unzipSync(await writeDocx(doc, deps))).map((b) => strFromU8(b, true)).join('');
+      return [out.includes('kept-data'), out.includes('<broken'), warnings.filter((w) => /only keeps for other programs/.test(w)).length];
+    };
+    const good = '<ds:datastoreItem ds:itemID="{1}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"/>';
+    expect(await open('<a>kept-data</a>', good)).toEqual([true, false, 0]);
+    expect(await open('<a>kept-data</a>', '<ds:datastoreItem><broken')).toEqual([true, false, 1]);
+    expect(await open('<a>kept-data<broken', good)).toEqual([false, false, 1]);
   });
 
   const GLOSSARY = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument';

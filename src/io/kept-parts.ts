@@ -167,28 +167,30 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
   const add = (path: string) => { const key = partKey(path); if (!items.has(key)) items.set(key, path); };
   for (const r of pkg.rels(opts.main).values()) if (r.type === KEPT_REL.customXml && !r.external) add(r.target);
   for (const name of pkg.names()) if (/^customXml\/item\d+\.xml$/i.test(name)) add(name);
+  let hurt = false;
+  const damaged = () => { hurt = true; };
   const xmlParts: KeptXml[] = [];
   for (const path of items.values()) {
     const text = pkg.text(path);
     if (text === null) continue;
     let root: Element | null = null;
-    try { root = pkg.xml(path)?.documentElement ?? null; } catch { root = null; }
+    try { root = pkg.xml(path)?.documentElement ?? null; } catch { damaged(); }
     // (ink's parts hang by the same relationship as custom XML: kept with it, a line of ink erased here would stay in the file)
     if (!root || root.namespaceURI === NS.inkml || opts.ours?.(root)) continue;
     const propsPath = pkg.relOfType(path, KEPT_REL.customXmlProps);
-    const props = propsPath ? pkg.text(propsPath) : null;
+    const whole = !propsPath || pkg.bytes(propsPath) === null || readableXml(pkg, propsPath);
+    if (!whole) damaged();
+    const props = propsPath && whole ? pkg.text(propsPath) : null;
     xmlParts.push({ xml: text, ...(props ? { props } : {}) });
   }
   if (xmlParts.length) out.xml = xmlParts;
   // custom document properties
   const propsPath = pkg.relOfType('', KEPT_REL.customProps);
   let propsRoot: Element | null = null;
-  try { propsRoot = propsPath ? pkg.xml(propsPath)?.documentElement ?? null : null; } catch { propsRoot = null; }
+  try { propsRoot = propsPath ? pkg.xml(propsPath)?.documentElement ?? null : null; } catch { damaged(); }
   const props = kids(propsRoot, 'property').filter((p) => !opts.ownProp?.(p.getAttribute('name') ?? '')).map(elementXml);
   if (props.length) out.props = props;
   // add-ins' task panes and settings, from the package and from the main part
-  let hurt = false;
-  const damaged = () => { hurt = true; };
   const trees: KeptTree[] = [];
   for (const [from, part] of [['', ''], ['main', opts.main]] as const) {
     for (const r of pkg.rels(part).values()) {
@@ -338,7 +340,8 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
     const type = pkg.contentType(path);
     // (its name or type can say XML of a part that isn't: Microsoft's Open XML SDK gives an embedded .docx the type of its main part)
     const isXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')) && isText(bytes);
-    if (isXml && damaged && !readableXml(pkg, path)) {
+    // (one named .xml that isn't even text is damaged too)
+    if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !readableXml(pkg, path)) {
       broken.add(partKey(path));
       damaged(path);
       return false;

@@ -2642,12 +2642,13 @@ async function editOrbital(): Promise<void> {
   const atomId = orbitalAtom(doc, list[0]);
   const atom = atomId !== undefined ? doc.atoms.get(atomId) : undefined;
   const was: Record<string, string> = { kind: first.spec.kind, look: first.spec.look, angle: String(Math.round(first.spec.angle * 10) / 10), size: String(Math.round((first.spec.size / doc.style.bondLength) * 100) / 100), flip: String(!!first.spec.flip), c0: boxHex(first.spec.colours?.[0], PHASE_COLOURS[0]), c1: boxHex(first.spec.colours?.[1], PHASE_COLOURS[1]) };
+  const here = sameDrawing(list.length > 1 ? 'The orbitals' : 'The orbital', 'redrawn');
   const got = await ask(list.length > 1 ? `Edit ${list.length} Orbitals` : 'Edit Orbital', orbitalFields(was), {
     ok: 'Apply',
     preview: { title: 'Preview', draw: (vals) => orbitalPreview({ ...orbitalSpec(vals, atom), ...(vals.size === was.size ? { size: first.spec.size } : {}) }, atom, first.at) },
     note: list.length > 1 ? 'Only the settings you change are applied to each orbital; each keeps its own angle and size unless you change them.' : 'Draws the orbital again with these settings, on the same atom.',
   });
-  if (!got) return;
+  if (!got || here.left()) return;
   // only what was changed: several orbitals each keep their own angle and size
   const patch: Partial<OrbitalSpec> = {};
   if (got.kind !== was.kind) patch.kind = got.kind as OrbitalKind;
@@ -2945,7 +2946,7 @@ async function actionSettings(): Promise<void> {
   const regions = (d.slides[d.index].canvas?.keys ?? []).map((k, n) => ({ value: `#key=${k.id}`, label: `Zoom to ${k.title?.trim() || `view ${n + 1}`}` }));
   const kind = !cur ? 'none' : cur in SHOW_JUMPS || cur in SHOW_TOOLS || keyOfLink(cur) !== null || slideOfLink(cur) !== null ? 'place' : 'url';
   // (a link to a slide or keyframe since deleted stays as it is until another place is chosen)
-  const gone = kind === 'place' && ![...jumps, ...regions, ...slides].some((x) => x.value === cur) ? [{ value: cur, label: slideOfLink(cur) !== null ? 'A deleted slide' : 'A deleted keyframe' }] : [];
+  const gone = kind === 'place' && ![...jumps, ...regions, ...slides].some((x) => x.value === cur) ? [{ value: cur, label: slideOfLink(cur) !== null ? 'A deleted slide' : d.slides.some((x) => x.canvas?.keys.some((k) => `#key=${k.id}` === cur)) ? 'A keyframe on another slide' : 'A deleted keyframe' }] : [];
   const here = sameDrawing('The action', 'applied');
   const got = await ask('Action Settings', [
     { name: 'kind', label: 'On a click', value: kind, options: [{ value: 'none', label: 'Nothing' }, { value: 'place', label: 'Go to a slide' }, { value: 'url', label: 'Open a web page or file' }] },
@@ -5463,6 +5464,7 @@ async function schemeSettings(): Promise<void> {
  */
 async function numberCompounds(): Promise<void> {
   const next = editor.sel.atoms.size ? editor.nextCompoundNumber() : 1;
+  const here = sameDrawing('Numbering the compounds', 'done');
   const got = await ask('Number Compounds', [
     { name: 'style', label: 'Count', value: numbering.style, options: [
       { value: 'numbers', label: '1, 2, 3 …' }, { value: 'letters', label: '1a, 1b, 1c …' }, { value: 'lower', label: 'a, b, c …' },
@@ -5478,7 +5480,7 @@ async function numberCompounds(): Promise<void> {
     { name: 'old', label: 'Existing IDs', value: 'renumber', options: [{ value: 'renumber', label: 'Renumber' }, { value: 'keep', label: 'Keep' }] },
     { name: 'reagents', label: 'Reagents over arrows', value: 'skip', options: [{ value: 'skip', label: 'Leave unnumbered' }, { value: 'number', label: 'Number them too' }] },
   ], { ok: 'Number', note: 'Numbers each selected structure (or all), following the scheme\'s arrows, otherwise left to right and top to bottom. Each number is linked to its structure and can be edited. For 1a, 1b…, “Start at” sets the number.' });
-  if (!got) return;
+  if (!got || here.left()) return;
   const style = got.style as IdStyle;
   const start = parseIdStart(got.start, style);
   const typed = got.start.trim().length > 24 ? `${got.start.trim().slice(0, 20)}…` : got.start.trim();
@@ -5486,7 +5488,6 @@ async function numberCompounds(): Promise<void> {
   Object.assign(numbering, { style, prefix: got.prefix, suffix: got.suffix, same: got.same === 'true', align: got.align === 'true' });
   let keyOf: ((atoms: number[]) => string | undefined) | undefined;
   if (numbering.same) {
-    const here = sameDrawing('Numbering the compounds', 'done');
     const keys = await structureKeys();
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
@@ -10306,7 +10307,7 @@ async function formatPicture(): Promise<void> {
   if (here.left()) return;
   applyPictureFormat(doc, pics, got, own);
   // (a picture whose own size isn't known can't be cropped to proportions or go back to its own)
-  const unsized = got.reset || got.ratio ? own.filter((x, i) => i && !x).length : 0;
+  const unsized = got.reset || got.ratio ? own.filter((x, i) => i && !(x && x.w > 0 && x.h > 0)).length : 0;
   if (unsized) flash(`${unsized === 1 ? 'One picture' : `${unsized} pictures`} could not be read, so ${unsized === 1 ? 'its' : 'their'} proportions were left as they were.`, 7000);
   // (changed(): the file shows as having unsaved changes, and AutoSave and Close know of them)
   editor.changed();
@@ -16916,10 +16917,11 @@ let linkLook: Settings['linkLook'] = 'style';
  */
 async function toggleTerminalMethyls(): Promise<void> {
   if (!editor.sel.atoms.size && askWholeDrawing && editor.wholeDrawingFragments().length > 1) {
+    const here = sameDrawing('The change', 'made');
     const r = await ask('Change Every Structure on the Page?', [
       { name: 'again', label: 'Don\u2019t ask again (Edit ▸ Settings ▸ General)', type: 'checkbox', value: 'false' },
     ], { ok: 'Change Every Structure', note: 'Nothing is selected, so this shows or hides the terminal methyls on every structure on the page. To change only some, cancel and select them first.' });
-    if (!r) return;
+    if (!r || here.left()) return;
     if (r.again === 'true') { askWholeDrawing = false; storeSettings(); }
   }
   flash(editor.toggleChainEnds(), 5000);
@@ -22864,6 +22866,7 @@ async function pageSetup(): Promise<void> {
   const paper = p ? PAPER.find((x) => (Math.abs(x.w - p.w) < 1 && Math.abs(x.h - p.h) < 1) || (Math.abs(x.w - p.h) < 1 && Math.abs(x.h - p.w) < 1)) : undefined;
   const walls = p ? wallsOf(p) : { l: 0, t: 0 };
   const count = p ? pageCount(pageExtent(p, doc.bounds())) : { across: 1, down: 1 };
+  const here = sameDrawing('The page setup', 'applied');
   const got = await ask('Page Setup', [
     { name: 'paper', label: 'Paper', value: !p ? 'none' : paper?.name ?? 'custom', options: [...PAPER.map((x) => ({ value: x.name, label: x.label })), { value: 'custom', label: 'Custom Size' }, { value: 'none', label: 'No page (infinite canvas)' }] },
     { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }], follow: followTypedSize },
@@ -22874,7 +22877,7 @@ async function pageSetup(): Promise<void> {
     ...SIDES.map((sd) => ({ name: `fix-${sd}`, label: `Fixed ${SIDE_NAMES[sd]} edge`, type: 'checkbox' as const, value: String(walls[sd] !== undefined) })),
     { name: 'dflt', label: 'Use this for new canvases', type: 'checkbox', value: 'false' },
   ], { ok: 'Apply', note: 'Paper sizes; the drawing area is inset 0.5 in from each edge, as in ChemDraw. When pages grow with the drawing, up to three edges can be fixed (a new canvas fixes top and left). Right-click the drawing ▸ Page Edges to change them.' });
-  if (!got) return;
+  if (!got || here.left()) return;
   let next: PageSetup | null = null;
   if (got.paper !== 'none') {
     const grow = got.grow !== 'keep';
