@@ -156,6 +156,26 @@ export function parasBetween(text: string, start: number, end: number): [number,
   return [paraAt(text, start), paraAt(text, end)];
 }
 
+/** The style of a new paragraph made after one of this style, as Enter makes it. */
+export function carriedPara(base: ParaStyle): ParaStyle {
+  const p = { ...base };
+  delete p.cont;
+  // a list restart or start number belongs to the item that starts it, not the next item made by Enter
+  delete p.restart;
+  delete p.startAt;
+  // a page break stays with the first part of a paragraph split in two
+  delete p.pageBreak;
+  delete p.colBreak;
+  delete p.section;
+  // (and starting below the figures beside it)
+  delete p.clear;
+  // and so do bookmarks, index entries and marked citations
+  delete p.marks;
+  delete p.xe;
+  delete p.ta;
+  return p;
+}
+
 /**
  * The style of the paragraph left when the ones before it, from the start of `first`, are deleted
  * whole: its own. Only where the text is stays from the first (a section, page or column break
@@ -204,24 +224,7 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
   if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
-  const carry = (): ParaStyle => {
-    const p = { ...base };
-    delete p.cont;
-    // a list restart or start number belongs to the item that starts it, not the next item made by Enter
-    delete p.restart;
-    delete p.startAt;
-    // a page break stays with the first part of a paragraph split in two
-    delete p.pageBreak;
-    delete p.colBreak;
-    delete p.section;
-    // (and starting below the figures beside it)
-    delete p.clear;
-    // and so do bookmarks, index entries and marked citations
-    delete p.marks;
-    delete p.xe;
-    delete p.ta;
-    return cleanPara(p);
-  };
+  const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
   if (apart) mid[breaks] = all[b];

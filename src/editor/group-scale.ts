@@ -105,7 +105,9 @@ export function placeGroupText(doc: Doc, texts: GroupText[], fx: number, fy: num
   for (const { c, frame } of texts) {
     const side = onSide(c.rot), m = middle(c, frame);
     const patch: Partial<Caption> = { x: c.x, y: c.y };
-    if (c.wrap !== undefined) patch.wrap = Math.max(12, c.wrap * (side ? fy : fx));
+    // (the margins of a box from PowerPoint keep their size: its whole width goes with the group)
+    const room = c.inBox ? c.inBox.l + c.inBox.r : 0;
+    if (c.wrap !== undefined) patch.wrap = Math.max(12, (c.wrap + room) * (side ? fy : fx) - room);
     if (c.boxH !== undefined) patch.boxH = Math.max(6, c.boxH * (side ? fx : fy));
     doc.updateCaption(c.id, patch);
     const now = doc.captions.get(c.id)!, got = middle(now, frameOf(now));

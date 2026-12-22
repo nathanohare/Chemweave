@@ -14,11 +14,11 @@ import { parseNoDoctype } from './xml';
 import { chartPictureNow } from '../render/chart-box-paint';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
-import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, type OleMark, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
+import { Doc, Caption, Shape, flipsFreely, sameData, type BoxText, TextRun, type Contents, type OleMark, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
 import { bakedPart, isAdjustGd, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, type Rect, type Vec } from '../geom';
-import { layoutText, ASCENT, FONT_STACK, PPT_SINGLE, type Measure } from '../text/layout';
+import { layoutText, ASCENT, FONT_STACK, PPT_ASCENT, PPT_SINGLE, type Measure } from '../text/layout';
 import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
 import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
@@ -39,7 +39,7 @@ import { extractDrawing } from './clipboard';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes, runTextXml } from './ooxml';
-import { SLIDE_SIZE_TYPES, hasItems } from '../deck/deck';
+import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -360,11 +360,11 @@ export interface DeckData {
 }
 
 /**
- * Where PowerPoint puts the first baseline below the top of a text box, as a fraction of the
- * text size (Arial's ascent). Our layout keeps 0.8 of the size above the baseline, so text
- * boxes are moved up by the difference to keep the text where it was.
+ * Where PowerPoint puts the first baseline below the top of a text box (text/layout.ts). Our
+ * layout keeps 0.8 of the size above the baseline, so text boxes are moved up by the difference
+ * to keep the text where it was.
  */
-export const PPT_ASCENT = 0.905;
+export { PPT_ASCENT };
 
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
@@ -1089,14 +1089,14 @@ class Writer {
     const m = this.deck.master;
     const size = this.deck.size;
     // the master's own title and text boxes (Slide Master view), Title and Content's as they come
-    const frames = masterBoxes(m).map((b) => ({ ph: b.ph, x: b.x * size.w, y: b.y * size.h, w: b.w * size.w, h: b.h * size.h, justify: b.justify }));
+    const boxes = masterBoxes(m), frames = boxes.map((b) => boxFrame(b, size));
     const d = decorFrames(size, m);
     const P = 'ppt/slideMasters/slideMaster1.xml';
     const logo = m.logo && d.logo ? await this.picture(P, m.logo.src, d.logo, 'Logo', 90, null) : '';
     const tree = [
       await this.items(P, m.items, 'title-content'),
-      phShape(2, 'Title Placeholder 1', '<p:ph type="title"/>', frames[0], 'Click to edit Master title style', 'anchor="t"'),
-      phShape(3, 'Text Placeholder 2', '<p:ph type="body" idx="1"/>', frames[1], 'Click to edit Master text styles', 'anchor="t"'),
+      phShape(2, 'Title Placeholder 1', '<p:ph type="title"/>', frames[0], 'Click to edit Master title style', boxes[0].lst),
+      phShape(3, 'Text Placeholder 2', '<p:ph type="body" idx="1"/>', frames[1], 'Click to edit Master text styles', boxes[1].lst),
       footerShape(4, 'Footer Placeholder 3', '<p:ph type="ftr" sz="quarter" idx="3"/>', d.footer, m, ''),
       footerShape(5, 'Slide Number Placeholder 4', '<p:ph type="sldNum" sz="quarter" idx="4"/>', d.number, m, '‹#›'),
       footerShape(6, 'Date Placeholder 5', '<p:ph type="dt" sz="half" idx="2"/>', d.date, m, dateText(m)),
@@ -1134,19 +1134,20 @@ class Writer {
     const shapes = decor.map((sh, k) => decorXml(sh, first + k));
     pushAll(shapes, frames.map((f, i) => {
       const prompt = f.ph === 'title' ? 'Click to edit Master title style' : f.ph === 'subtitle' ? 'Click to edit Master subtitle style' : 'Click to edit Master text styles';
-      const algn = f.justify === 'center' ? 'ctr' : 'l';
-      // (a PowerPoint layout's own text styles for the placeholder, as it had them)
+      const algn = algnOf(f.justify), usual = algnOf(masterBoxes(m)[f.ph === 'title' ? 0 : 1].justify);
       // (its own look from Slide Master view, over the master's)
       const look = def.fmt?.[f.ph];
-      const lst = look ? lvl1Xml({
-        ...(f.ph === 'subtitle' ? { algn: 'ctr', bullet: 'none' as const, size: m.subtitleSize } : f.ph === 'title' ? { algn } : {}),
+      const asRead = !own && def.boxes[i]?.lst !== undefined && sameData(look, def.fmtRead?.[f.ph]);
+      // (a PowerPoint layout's own text styles for the placeholder, as it had them while its look is as read)
+      const lst = asRead ? withAlgn(def.boxes[i].lst!, algn, usual) : look ? lvl1Xml({
+        ...(f.ph === 'subtitle' ? { algn, bullet: 'none' as const, size: m.subtitleSize } : f.ph === 'title' || algn !== usual ? { algn } : {}),
         ...(own ? { color: f.ph === 'title' ? c.titleColor : c.textColor } : {}),
         ...look,
-      }) : def.boxes[i]?.lst ?? (f.ph === 'subtitle'
-        ? `<a:lvl1pPr marL="0" indent="0" algn="ctr"><a:buNone/><a:defRPr sz="${Math.round(m.subtitleSize * 100)}">${fill(c.textColor)}</a:defRPr></a:lvl1pPr>`
-        : f.ph === 'title' ? `<a:lvl1pPr algn="${algn}"><a:defRPr>${fill(c.titleColor)}</a:defRPr></a:lvl1pPr>` : '');
+      }) : f.ph === 'subtitle'
+        ? `<a:lvl1pPr marL="0" indent="0" algn="${algn}"><a:buNone/><a:defRPr sz="${Math.round(m.subtitleSize * 100)}">${fill(c.textColor)}</a:defRPr></a:lvl1pPr>`
+        : f.ph === 'title' ? `<a:lvl1pPr algn="${algn}"><a:defRPr>${fill(c.titleColor)}</a:defRPr></a:lvl1pPr>` : withAlgn('', algn, usual);
       return phShape(i + 2, `${f.ph === 'title' ? 'Title' : f.ph === 'subtitle' ? 'Subtitle' : def.boxes[i]?.pptType === 'body' ? 'Text Placeholder' : 'Content Placeholder'} ${i + 1}`, f.ph === 'title' ? phs.title! : phs.bodies[other++],
-        f, prompt, 'anchor="t"', lst);
+        f, prompt, lst);
     }));
     const fm = { ...m, footerColor: c.footerColor };
     shapes.push(footerShape(frames.length + 2, `Footer Placeholder ${frames.length + 1}`, '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, fm, ''));
@@ -2162,6 +2163,9 @@ class Writer {
     const grown = (lay.box.y2 - (lay.lines[0]?.y ?? 0)) + PPT_ASCENT * firstSize + 0.1 * firstSize;
     const height = c.ph && c.boxH ? Math.max(c.boxH, lay.box.y2 - lay.box.y1) : c.fit && c.boxH ? Math.max(c.boxH, c.fit === 'shrink' ? 0 : grown) : grown;
     let box = { x1: c.x, y1: top, x2: c.x + Math.max(width, 1), y2: top + height };
+    // (one lined up in its box as PowerPoint does it: that box, with its margins)
+    const b = c.boxH !== undefined ? c.inBox : undefined;
+    if (b) box = { x1: c.x - b.l, y1: c.y - b.dy, x2: c.x + Math.max(width, 1) + b.r, y2: c.y - b.dy + c.boxH! };
     // a PowerPoint text box: its own frame (size, anchor, margins), moved with its text and resized as it was here
     let ph = '';
     if (c.ph) {
@@ -2207,12 +2211,12 @@ class Writer {
     const wrap = c.wrap !== undefined || c.ph ? 'square' : 'none';
     // AutoFit: shrink text on overflow (at the size it is shrunk to here), a box that keeps its
     // size, or one that grows with its text
-    const fit = c.ph || c.fit === 'fixed' ? '<a:noAutofit/>'
+    const fit = c.fit === 'fixed' || (c.ph && c.fit !== 'shrink') ? '<a:noAutofit/>'
       : c.fit === 'shrink' ? `<a:normAutofit${lay.fontScale && lay.fontScale < 1 ? ` fontScale="${Math.round(lay.fontScale * 100000)}"` : ''}/>`
       : '<a:spAutoFit/>';
     const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
     const vert = c.dir ? ` vert="${c.dir}"` : '';
-    const bodyPr = (frame && c.ph ? noShrink(frame.bodyPr) : frame?.bodyPr) ?? `<a:bodyPr wrap="${wrap}"${vert} lIns="0" tIns="0" rIns="0" bIns="0"${cols} rtlCol="0" anchor="t">${fit}</a:bodyPr>`;
+    const bodyPr = (frame && c.ph ? noShrink(frame.bodyPr) : frame?.bodyPr) ?? `<a:bodyPr wrap="${wrap}"${vert} ${boxAttrs(b, cols)}>${fit}</a:bodyPr>`;
     // the caption's exact settings, used when it comes back unchanged from PowerPoint
     const plain = c.runs.map((r) => r.text).join('');
     const at = [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].map((v) => +v.toFixed(2));
@@ -2282,7 +2286,11 @@ class Writer {
     const known = styled && Object.values(PPT_STYLE_IDS).includes(t.style ?? '');
     const linesAt = (r: number, c: number): Partial<Record<Side, CellLine>> => {
       const o = coveringCell(t, r, c);
-      if (styled) return slideCellLook(t, o.r, o.c)!.lines;
+      // (the table's own line color, Style panel ▸ Line color, over the style's)
+      if (styled) {
+        const of = slideCellLook(t, o.r, o.c)!.lines;
+        return s.color ? Object.fromEntries((Object.entries(of) as [Side, CellLine][]).map(([k, l]) => [k, { ...l, color }])) : of;
+      }
       const x = b[r][c];
       const out: Partial<Record<Side, CellLine>> = {};
       for (const k of ['left', 'right', 'top', 'bottom'] as Side[]) if (x[k] > 0) out[k] = { w: x[k], color };
@@ -2336,7 +2344,7 @@ class Writer {
     // as saved (relink, pptx-read.ts), which keeps what PowerPoint has no place for)
     const tblEl = fragment(tbl);
     const pr = tblEl ? slideTablePrint(tblEl) : null;
-    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
+    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
@@ -2796,11 +2804,26 @@ function picPhShape(id: number, name: string, ph: string, box: Rect, lst: string
     `<p:spPr>${xfrm(box)}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle>${lst}</a:lstStyle><a:p><a:endParaRPr ${lang} dirty="0"/></a:p></p:txBody></p:sp>`;
 }
 
+/** A text's margins in its box and which way it is lined up in it, up and down (none, and at the top, for a box made here). */
+const boxAttrs = (t: BoxText | undefined, cols = ''): string =>
+  `lIns="${emu(t?.l ?? 0)}" tIns="${emu(t?.t ?? 0)}" rIns="${emu(t?.r ?? 0)}" bIns="${emu(t?.b ?? 0)}"${cols} rtlCol="0" anchor="${t?.anchor ?? 't'}"`;
+
+const algnOf = (j: Caption['justify']): string => (j === 'center' ? 'ctr' : j === 'right' ? 'r' : j === 'justify' ? 'just' : 'l');
+
+/** A placeholder's kept text styles with its first level lined up as its box is here (`usual`: how the master has it). */
+function withAlgn(lst: string, algn: string, usual: string): string {
+  const m = /<a:lvl1pPr\b([^>]*?)(\/?)>/.exec(lst);
+  if (!m) return algn === usual ? lst : `<a:lvl1pPr algn="${algn}"/>${lst}`;
+  const had = /\salgn="([^"]*)"/.exec(m[1])?.[1];
+  if ((had ?? usual) === algn || (had === 'dist' && algn === 'just')) return lst;
+  return lst.replace(m[0], () => `<a:lvl1pPr${m[1].replace(/\salgn="[^"]*"/, '')} algn="${algn}"${m[2]}>`);
+}
+
 /** A placeholder in a master or layout, with the prompt PowerPoint shows. */
-function phShape(id: number, name: string, ph: string, f: { x: number; y: number; w: number; h: number }, prompt: string, bodyAttrs: string, lst = ''): string {
+function phShape(id: number, name: string, ph: string, f: Pick<Frame, 'x' | 'y' | 'w' | 'h' | 'text'>, prompt: string, lst = ''): string {
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr>` +
     `<p:spPr>${xfrm({ x1: f.x, y1: f.y, x2: f.x + f.w, y2: f.y + f.h })}${ph.includes('type="title"') || ph.includes('type="body"') ? '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' : ''}</p:spPr>` +
-    `<p:txBody><a:bodyPr vert="horz" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" ${bodyAttrs}><a:noAutofit/></a:bodyPr><a:lstStyle>${lst}</a:lstStyle>` +
+    `<p:txBody><a:bodyPr vert="horz" ${boxAttrs(f.text)}><a:noAutofit/></a:bodyPr><a:lstStyle>${lst}</a:lstStyle>` +
     `<a:p><a:r><a:rPr ${lang}/><a:t>${runTextXml(prompt)}</a:t></a:r><a:endParaRPr ${lang}/></a:p></p:txBody></p:sp>`;
 }
 
@@ -2853,7 +2876,7 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
 /** The master's title style. */
 function titleLevel(m: Master): string {
   const f = masterFmt(m, 'title');
-  return `<a:lvl1pPr algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
+  return `<a:lvl1pPr algn="${algnOf(masterBoxes(m)[0].justify)}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, true)}${levelBulletXml(f.bullet ?? 'none', 0)}` +
     `<a:defRPr sz="${Math.round(m.titleSize * 100)}" b="${m.titleBold ? 1 : 0}"${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.titleColor)}"/></a:solidFill><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/><a:cs typeface="+mj-cs"/></a:defRPr></a:lvl1pPr>`;
 }
 
@@ -2861,11 +2884,12 @@ function titleLevel(m: Master): string {
 function bodyLevels(m: Master): string {
   const em = m.bodySize;
   const f = masterFmt(m, 'body');
+  const algn = algnOf(masterBoxes(m)[1].justify);
   const out: string[] = [];
   for (let l = 0; l < 9; l++) {
     const markLeft = l * 1.6 * em, textLeft = markLeft + 1.1 * em;
     // (the master's bullets and spacing, from Slide Master view; bullets on every level as they come)
-    out.push(`<a:lvl${l + 1}pPr marL="${emu(textLeft)}" indent="${emu(markLeft - textLeft)}" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1">` +
+    out.push(`<a:lvl${l + 1}pPr marL="${emu(textLeft)}" indent="${emu(markLeft - textLeft)}" algn="${algn}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1">` +
       `<a:lnSpc><a:spcPct val="${Math.round((f.lineSpacing ?? 1) * 100000)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
       `<a:defRPr sz="${Math.round(em * 100)}"${f.bold ? ' b="1"' : ''}${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.textColor)}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${l + 1}pPr>`);
   }
