@@ -4929,6 +4929,8 @@ export class Editor {
     const atoms = new Set<number>();
     for (const id of changed) if (!atoms.has(id)) for (const x of doc.fragmentOf(id)) atoms.add(x);
     const from = boxOf(doc, atoms, arrows.map((r) => r.id))!;
+    // (past the end of a label at its right, and clear of one at the product's left: OCOCH₃, HO)
+    for (const id of atoms) for (const b of m.atomBoxes(doc.atoms.get(id)!)) from.x2 = Math.max(from.x2, b.x2 - 0.25 * doc.style.bondLength);
     const main = out.fragments().filter((f) => [...f].some((id) => changed.has(id))).sort((p, q) => q.size - p.size)[0] ?? new Set<number>();
     // (the changed atoms that stayed where they were drawn: a structure brought alongside doesn't count)
     const inMain = [...changed].filter((id) => main.has(id));
@@ -4936,7 +4938,8 @@ export class Editor {
     const centre = stayed.length ? stayed : inMain;
     const meanY = (d: Doc) => centre.reduce((t, id) => t + d.atoms.get(id)!.y, 0) / Math.max(1, centre.length);
     const level = centre.length ? meanY(doc) : (from.y1 + from.y2) / 2;
-    const pb = out.bounds() ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
+    const pb = { ...(out.bounds() ?? { x1: 0, y1: 0, x2: 0, y2: 0 }) }, mo = this.pageMeasure(out);
+    for (const a of out.atoms.values()) for (const b of mo.atomBoxes(a)) { pb.x1 = Math.min(pb.x1, b.x1 + 0.25 * L); pb.x2 = Math.max(pb.x2, b.x2 - 0.25 * L); }
     const dy0 = level - (centre.length ? meanY(out) : (pb.y1 + pb.y2) / 2);
     const len = sp.minArrow;
     // the block (arrow and product) goes there if the space is free, else as near as it can

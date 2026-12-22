@@ -28,7 +28,7 @@ export function stereoHydrogens(doc: Doc, id: number): HydrogenBond[] {
   const a = doc.atoms.get(id)!;
   if (a.hDot || doc.degree(id) !== 3) return [];
   const bonds = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).map((b) => {
-    const look = b.a1 !== id ? 0 : b.display === 'wedge' || b.display === 'hollowWedge' ? 1 : b.display === 'hashWedge' ? -1 : 0;
+    const sense = stereoAnchor(doc, b) === id ? stereoSense(b) : null, look = sense === 'up' ? 1 : sense === 'down' ? -1 : 0;
     return { look, t: normAngle(angleOf(sub(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, a))) };
   }).sort((x, y) => x.t - y.t);
   const front = bonds.some((b) => b.look > 0), back = bonds.some((b) => b.look < 0);

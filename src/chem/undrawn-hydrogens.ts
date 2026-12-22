@@ -8,8 +8,9 @@ import type { Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, normAngle, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { electronsOf, OCTET } from './atom-electrons';
+import { labelCharge } from '../label-charge';
 import { bondLength, lookFrom, sproutDir, sproutPair } from './chemgeom';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { hydrogenLook, stereoHydrogens } from './hydrogens';
 import { labelGraph, labelLessOneH, labelOverValent } from './labels';
@@ -22,28 +23,52 @@ export interface UndrawnH { atom: number; way: Vec }
 /** What the label of an acid or alcohol written as text leaves when its O–H or S–H hydrogen is drawn: OEt for EtOH. `side`: where the H is written. */
 interface AcidLabel { label: string; z: number; side: -1 | 1; /** How many characters before the O or S that carries it. */ at: number }
 
-const heavyAtoms = (label: string, ext: number): string => labelGraph(label, ext)?.atoms.map((x) => x.z).filter((z) => z !== 1).sort((x, y) => x - y).join() ?? '';
-/** A carboxylate, as a label starts that is joined by its O. */
-const ACYL_O = 'O2C';
 /** The oxyacids whose formula doesn't show which atom the hydrogen is on. */
 const OXYACIDS: Record<string, string> = { HNO3: 'ONO2', H2SO4: 'OSO3H', H3PO4: 'OPO3H2', HCO2H: 'OCHO', HCOOH: 'OCHO' };
 const acids = new Map<string, AcidLabel | null>();
 
-/** The O–H or S–H of a molecule written as one label (EtOH, HOAc, TsOH, CF3CO2H, H2SO4), or null. */
+/**
+ * How a label's heavy atoms are joined, as text: each atom's element, charge and hydrogens told apart by its neighbors'
+ * (Morgan's method, J. Chem. Doc. 1965, 5, 107). Two labels of one molecule give the same, however they are written. Null
+ * for one that can't be read. `gains`: atom 0 has one more hydrogen than the label says, the one that was taken off.
+ */
+function skeleton(label: string, ext: number, gains = false): string | null {
+  const g = labelGraph(label, ext);
+  if (!g) return null;
+  const near = g.atoms.map((_x, i) => g.bonds.flatMap((b) => (b.a === i ? [b.b] : b.b === i ? [b.a] : [])));
+  const hydrogens = g.atoms.map((x, i) => (gains && i === 0 ? 1 : (x.hCount ?? implicitHydrogens(x.z, g.bonds.reduce((n, b) => n + (b.a === i || b.b === i ? b.order : 0), 0), x.charge)) + near[i].filter((k) => g.atoms[k].z === 1).length));
+  let is = g.atoms.map((x, i) => `${x.z}${x.generic ?? ''}/${x.charge}/${hydrogens[i]}`);
+  // bounded: ten rounds, enough to reach across any group with a name
+  for (let k = 0; k < 10; k++) { const names = is.map((x, i) => `${x}(${near[i].filter((o) => g.atoms[o].z !== 1).map((o) => is[o]).sort().join()})`), order = [...new Set(names)].sort(); is = is.map((x, i) => `${x.split('#')[0]}#${order.indexOf(names[i])}`); }
+  return is.filter((_x, i) => g.atoms[i].z !== 1).sort().join(' ');
+}
+
+/** The groups a label is written from, the last first, each with its atom before its hydrogens: CH2CH3 for CH3CH2, CH2NH2 for H2NCH2. Null where they can't be told apart. */
+function turnedRound(label: string): string | null {
+  const parts = label.match(/HO2C|HOOC|H\d*[NOS]|\([^()]*\)\d*|C(?:(?:H|F|Cl|Br|I)\d*)+|[NOS](?:H\d*)?|[A-Z][a-z]*\d*/g) ?? [];
+  if (parts.length > 40 || parts.join('') !== label) return null;
+  return parts.reverse().map((x) => (/^HO(?:2|O)C$/.test(x) ? 'CO2H' : x.replace(/^(H\d*)([NOS])$/, '$2$1'))).join('');
+}
+
+/** The O–H or S–H of a molecule written as one label (EtOH, HOAc, TsOH, CH3COOH, H2SO4), or null. */
 function acidLabel(label: string): AcidLabel | null {
   const t = label.trim(), known = acids.get(t);
   if (known !== undefined) return known;
-  const last = /^(.+)([OS])H$/.exec(t), acyl = /^(.+)C(?:O2|OO)H$/.exec(t), first = /^H([OS].+)$/.exec(t);
+  const last = /^(.+)([OS])H$/.exec(t), acyl = /^(.+)C(?:O2|OO)H$/.exec(t), first = /^H([OS].+)$/.exec(t), acylFirst = /^H(?:O2|OO)C(.+)$/.exec(t);
+  const both = (x: string) => { const y = turnedRound(x); return y && y !== x ? [y, x] : [x]; };
   // (each label starts with the atom that keeps the bond, as one typed on a bond does)
   const tries: AcidLabel[] = [
-    ...(OXYACIDS[t] ? [{ label: OXYACIDS[t], z: 8, side: /H$/.test(t) ? 1 : -1, at: /H$/.test(t) ? t.length - 2 : t.indexOf('O') } as AcidLabel] : []),
+    ...(OXYACIDS[t] ? [{ label: OXYACIDS[t], z: 8, side: /H$/.test(t) ? 1 : -1, at: /H$/.test(t) ? t.length - (t.endsWith('O2H') ? 3 : 2) : t.indexOf('O') } as AcidLabel] : []),
     ...(first ? [{ label: first[1], z: first[1][0] === 'S' ? 16 : 8, side: -1, at: 1 } as AcidLabel] : []),
-    ...(acyl ? [{ label: `${ACYL_O}${acyl[1]}`, z: 8, side: 1, at: t.length - (t.endsWith('O2H') ? 3 : 2) } as AcidLabel] : []),
-    ...(last ? [{ label: last[2] + last[1], z: last[2] === 'S' ? 16 : 8, side: 1, at: t.length - 2 } as AcidLabel] : []),
+    ...(acylFirst ? ['O2C', 'OCO'].map((o) => ({ label: o + acylFirst[1], z: 8, side: -1, at: 1 }) as AcidLabel) : []),
+    ...(acyl ? both(acyl[1]).flatMap((x) => ['O2C', 'OCO'].map((o) => ({ label: o + x, z: 8, side: 1, at: t.length - (t.endsWith('O2H') ? 3 : 2) }) as AcidLabel)) : []),
+    ...(last ? both(last[1]).map((x) => ({ label: last[2] + x, z: last[2] === 'S' ? 16 : 8, side: 1, at: t.length - 2 }) as AcidLabel) : []),
   ];
-  // (and is a whole molecule, with no room for a bond: not COOH or CH2OH, a group on its own)
-  const whole = OXYACIDS[t] || labelOverValent(t.replace(/SH$/, 'OH').replace(/^HS/, 'HO'), 1, 0).length ? heavyAtoms(t, 0) : '';
-  const found = (whole && tries.find((x) => labelGraph(x.label, 1)?.atoms[0]?.z === x.z && heavyAtoms(x.label, 1) === whole && !labelOverValent(x.label, 1, 0).length)) || null;
+  // (and is a whole molecule, with no room for a bond: not COOH or CH2OH, a group on its own; nor a base, NaOH)
+  const whole = !OXYACIDS[t] && labelOverValent(t.replace(/SH$/, 'OH').replace(/^HS/, 'HO'), 1, 0).length && !labelGraph(t, 0)?.atoms.some((x) => isMetal(x.z)) ? skeleton(t, 0) : null;
+  // (the same molecule both on its bond and, once the hydrogen has gone, on its own: O2CCH3 is an acetate only on a bond)
+  const same = (x: AcidLabel) => OXYACIDS[t] === x.label || whole !== null && [0, 1].every((ext) => skeleton(x.label, ext, true) === whole);
+  const found = tries.find((x) => labelGraph(x.label, 1)?.atoms[0]?.z === x.z && same(x) && !labelOverValent(x.label, 1, 0).length) ?? null;
   if (acids.size > 500) acids.clear();
   acids.set(t, found);
   return found;
@@ -166,6 +191,8 @@ export function drawUndrawnH(doc: Doc, m: Measure, h: UndrawnH): { h: number; bo
   if (from.x !== a.x) doc.updateAtom(a.id, { x: from.x });
   if (acid) doc.updateAtom(a.id, { label: acid.label, z: acid.z, fileLabel: false, hByRule: undefined });
   else if (a.label) doc.updateAtom(a.id, { ...lessOneH(doc, a.id), fileLabel: false, hByRule: undefined });
+  // (one typed on its own keeps the hydrogens it was typed with: NH2 is not made ammonia by its bond, addBond)
+  if (a.asTyped) doc.updateAtom(a.id, { asTyped: undefined });
   const made = doc.addAtom(at.x, at.y, 1, look.atom);
   // (an H-Dot's or a stereocentre's hydrogen on its wedge, as Show Explicit Hydrogens draws it)
   const display = hydrogenLook(doc, a, count, h.way);
@@ -175,12 +202,15 @@ export function drawUndrawnH(doc: Doc, m: Measure, h: UndrawnH): { h: number; bo
   return { h: made.id, bond: bond.id };
 }
 
-/** A labelled atom's label and element with one hydrogen fewer: no label where the atom's own would say the same (OH), else its element first (BH3−). */
-function lessOneH(doc: Doc, id: number): { label: string | null; z: number } {
+/**
+ * A labelled atom's label and element with one hydrogen fewer: no label where the atom's own would say the same (OH), else its
+ * element first (NH). A charge typed in the label (NH4+) becomes the atom's, which an arrow changes.
+ */
+function lessOneH(doc: Doc, id: number): { label: string | null; z: number; charge: number } {
   const a = doc.atoms.get(id)!, t = a.label!.trim(), z = labelZ(t, a.z), bare = labelWithoutCharge(t, z), own = labelHydrogens(bare, z);
-  if (own === null) return { label: labelLessOneH(t, a.z)!.label, z: a.z };
-  const sign = t.slice(bare.length);
-  return { label: !sign && hasImplicitH(z) && implicitHydrogens(z, doc.valenceSum(id) + 1, a.charge) === own - 1 ? null : hLabel(z, own - 1) + sign, z };
+  const typed = labelCharge(t), charge = a.charge || typed;
+  if (own === null) return { label: labelLessOneH(typed ? bare : t, a.z)!.label, z: a.z, charge };
+  return { label: hasImplicitH(z) && implicitHydrogens(z, doc.valenceSum(id) + 1, charge) === own - 1 ? null : hLabel(z, own - 1), z, charge };
 }
 
 /** The atom a hit is on: itself, or that of its lone pair or charge. */

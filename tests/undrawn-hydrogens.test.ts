@@ -11,6 +11,11 @@ import { drawUndrawnH, givesProton, isCarbonH, onlyBondsToGive, originOf, undraw
 import { angleOf, dist, normAngle, sub } from '../src/geom';
 
 const L = new Doc().style.bondLength;
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const canon = (smi: string): string => { const m = RDKit.get_mol(smi, JSON.stringify({ removeHs: true })); try { return m.get_smiles(); } finally { m.delete(); } };
+/** A drawing's SMILES, its hydrogens not drawn. */
+const smilesOf = (doc: Doc): string => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock); try { return canon(m.get_smiles()); } finally { m.delete(); } };
 const made = (z: number, label: string | null = null, charge = 0, on: { order?: 1 | 2 | 3; n?: number } = {}) => {
   const doc = new Doc();
   let id = 0;
@@ -50,7 +55,7 @@ describe('undrawn hydrogens', () => {
   // (no source needed: each label is the same formula with its acid hydrogen taken off)
   it.each<[string, number, string, number, string | null, number]>([
     ['EtOH', 6, 'EtOH', 0, 'OEt', 8], ['HOAc', 6, 'HOAc', 0, 'OAc', 8], ['TsOH', 6, 'TsOH', 0, 'OTs', 8], ['CF3CO2H', 6, 'CF3CO2H', 0, 'O2CCF3', 8], ['HNO3', 7, 'HNO3', 0, 'ONO2', 8],
-    ['H2O', 8, 'H2O', 0, null, 8], ['BH4-', 5, 'BH4-', 0, 'BH3-', 5], ['H3O+', 8, 'H3O+', 0, 'OH2+', 8], ['PhSH', 6, 'PhSH', 0, 'SPh', 16],
+    ['H2O', 8, 'H2O', 0, null, 8], ['BH4-', 5, 'BH4-', 0, null, 5], ['AlH4-', 13, 'AlH4-', 0, 'AlH3', 13], ['H3O+', 8, 'H3O+', 0, null, 8], ['NH4+', 7, 'NH4+', 0, null, 7], ['PhSH', 6, 'PhSH', 0, 'SPh', 16],
   ])('%s leaves the rest of its label', (_n, z, label, charge, left, el) => {
     const { doc, id, m } = made(z, label, charge);
     const n = undrawnCount(doc, id), o = originOf(doc, m, id), way = undrawnWays(doc, m, id)[0], at = undrawnAt(doc, m, { atom: id, way });
@@ -66,6 +71,31 @@ describe('undrawn hydrogens', () => {
     doc.undo();
     expect(doc.atoms.get(id)!.label).toBe(label);
     expect(doc.atoms.size).toBe(1);
+  });
+
+  // (no source needed: a molecule and the same one with a hydrogen drawn have the same formula and charge, both read by RDKit)
+  it.each(['CH3COOH', 'CH3CO2H', 'PhCO2H', 'PhCOOH', 'EtCO2H', 'CH3CH2COOH', 'CCl3CO2H', 'CF3COOH', 'HOOCCOOH', 'HOOCCH2COOH', 'NH2CH2COOH', '(CH3)3CCOOH', '(CH3)2CHOH', 'CH3CH2OH', 'HOAc', 'TsOH', 'PhSH', 'HCO2H'])('%s with its acid hydrogen drawn is the same molecule, and leaves its anion', (label) => {
+    const { doc, id, m } = made(6, label), was = smilesOf(doc);
+    let h = 0;
+    doc.edit('x', () => { h = drawUndrawnH(doc, m, { atom: id, way: undrawnWays(doc, m, id)[0] })!.h; });
+    expect(smilesOf(doc)).toBe(was);
+    doc.edit('x', () => { doc.removeAtom(h); doc.updateAtom(id, { charge: -1 }); });
+    const ion = smilesOf(doc);
+    expect(ion).toMatch(/\[[OS]-\]/);
+    // (the ion with its proton back is the acid)
+    expect(canon(ion.replace(/\[([OS])-\]/, '$1'))).toBe(was);
+  });
+
+  it('a base written as one label (NaOH) offers no hydrogen', () => {
+    for (const label of ['NaOH', 'KOH', 'LiOH', 'NaSH']) { const { doc, id } = made(8, label); expect(undrawnCount(doc, id)).toBe(0); }
+  });
+
+  // (no source needed: what was typed, NH2 with its two hydrogens, still has two)
+  it.each([[7, 'NH2'], [7, 'NH'], [8, 'OH'], [6, 'CH3'], [6, 'CH2'], [16, 'SH'], [14, 'SiH3'], [13, 'AlH3']])('%s typed on its own as %s keeps its hydrogens', (z, label) => {
+    const { doc, id, m } = made(z as number, label as string), n = undrawnCount(doc, id);
+    doc.edit('typed', () => { doc.updateAtom(id, { asTyped: true }); });
+    doc.edit('x', () => { drawUndrawnH(doc, m, { atom: id, way: undrawnWays(doc, m, id)[0] }); });
+    expect(undrawnCount(doc, id)).toBe(n - 1);
   });
 
   it('the O of EtOH and of a typed H2O is where it is written, not at the first letter', () => {
@@ -93,23 +123,20 @@ describe('undrawn hydrogens', () => {
 });
 
 describe('a stereocentre\'s hydrogen', () => {
-  let RDKit: any;
-  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
-  const smiles = (doc: Doc): string => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock), n = RDKit.get_mol(m.get_smiles()); try { return n.get_smiles(); } finally { m.delete(); n.delete(); } };
   // (no source needed: the same drawing before and after, read by RDKit)
   it.each([[90, 210, 330], [150, 30, 270], [90, 210, 0], [180, 0, 90], [120, 240, 0], [200, 340, 90], [90, 170, 10], [90, 150, 30], [90, 200, 0]])('keeps its configuration once drawn, bonds at %s, %s and %s°', (...at) => {
     const wrong: unknown[] = [];
-    for (const toward of [undefined, { x: 1, y: 0.2 }, { x: -1, y: 0.2 }]) for (const look of ['wedge', 'hashWedge', 'hollowWedge'] as const) for (let w = 0; w < 3; w++) for (const second of ['none', 'same', 'other'] as const) {
+    for (const toward of [undefined, { x: 1, y: 0.2 }, { x: -1, y: 0.2 }]) for (const look of ['wedge', 'hashWedge', 'hollowWedge', 'bold', 'hash', 'dash'] as const) for (const inward of [false, true]) for (let w = 0; w < 3; w++) for (const second of ['none', 'same', 'other'] as const) {
       const doc = new Doc();
       let c = 0;
       doc.edit('x', () => {
         c = doc.addAtom(100, 100, 6).id;
-        at.forEach((t, i) => { const r = (t * Math.PI) / 180, o = doc.addAtom(100 + L * Math.cos(r), 100 + L * Math.sin(r), [8, 7, 6][i]); doc.addBond(c, o.id, 1, i === w ? look : second === 'none' || i !== (w + 1) % 3 ? 'solid' : (look === 'hashWedge') === (second === 'same') ? 'hashWedge' : 'wedge'); });
+        at.forEach((t, i) => { const r = (t * Math.PI) / 180, o = doc.addAtom(100 + L * Math.cos(r), 100 + L * Math.sin(r), [8, 7, 6][i]); const plain = i === w && inward && !look.includes('edge'); doc.addBond(plain ? o.id : c, plain ? c : o.id, 1, i === w ? look : second === 'none' || i !== (w + 1) % 3 ? 'solid' : /^hash|dash/.test(look) === (second === 'same') ? 'hashWedge' : 'wedge'); });
       });
-      const m = plainMeasure(doc), was = smiles(doc);
+      const m = plainMeasure(doc), was = smilesOf(doc);
       doc.edit('h', () => { drawUndrawnH(doc, m, { atom: c, way: undrawnWays(doc, m, c, toward)[0] }); });
       // (two wedges that don't settle it without the hydrogen may with it)
-      if (was.includes('@') && smiles(doc) !== was) wrong.push([toward, look, w, second, was, smiles(doc), Math.round(angleOf(sub([...doc.atoms.values()].find((x) => x.z === 1)!, doc.atoms.get(c)!)) * 180 / Math.PI)]);
+      if (was.includes('@') && smilesOf(doc) !== was) wrong.push([toward, look, w, second, was, smilesOf(doc), Math.round(angleOf(sub([...doc.atoms.values()].find((x) => x.z === 1)!, doc.atoms.get(c)!)) * 180 / Math.PI)]);
     }
     expect(wrong).toEqual([]);
   });
