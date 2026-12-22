@@ -42,7 +42,7 @@ export interface AnimationHooks {
   keyframe?(id: number): void;
   /**
    * Turn in 3-D: the Key Views window for a structure on the slide (named by one of its atoms),
-   * starting from the views it turns to now. Null: cancelled. `since`: the deck's newest step before
+   * starting from the views it turns to now. Null: canceled. `since`: the deck's newest step before
    * the structure was given its real 3-D shape for it, when it was, which the views join as one step.
    */
   keyViews?(atom: number, views: number[][], dur: number): Promise<{ views: number[][]; dur: number; since?: { step: object | undefined } } | null>;

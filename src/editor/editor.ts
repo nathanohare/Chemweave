@@ -108,7 +108,7 @@ import {
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { scaleFigure } from '../design/figure-scale';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
-import { isEmptyText } from '../deck/deck';
+import { isEmptyText, scaleDrawn } from '../deck/deck';
 import { crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
@@ -8171,8 +8171,8 @@ export class Editor {
         const p1 = at({ x: sh.x1, y: sh.y1 }), p2 = at({ x: sh.x2, y: sh.y2 });
         // (a rounded box's corners and a frame's gap round its contents grow with it too; coordinators #932, from #905)
         doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}),
-          // (and the sizes a TLC plate, MO diagram, torsion chart or layout diagram is drawn again from)
-          ...scaleFigure(sh, f),
+          // (and the sizes an energy diagram, TLC plate, MO diagram, torsion chart or layout diagram is drawn again from)
+          ...scaleFigure(sh, f, (c) => scaleDrawn(c, f)),
           ...(sh.radius !== undefined || sh.rounded ? { radius: (sh.radius ?? 6 * doc.style.lineWidth) * f } : {}), ...(sh.frame ? { frame: { ...sh.frame, padX: sh.frame.padX * f, padY: sh.frame.padY * f } } : {}) });
       }
     });

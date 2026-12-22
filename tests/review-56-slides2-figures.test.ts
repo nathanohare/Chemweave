@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// Figures kept as data (TLC plates, MO diagrams, torsion charts, layout diagrams) after a Slide Size
-// change, Scale or a paste at another bond length: the next edit draws them at the size they are now.
+// Figures kept as data (energy diagrams, TLC plates, MO diagrams, torsion charts, layout diagrams) after a
+// Slide Size change, Scale, a paste at another bond length or on a zoomed keyframe's slide: the next edit
+// draws them at the size they are now.
 // And 3-D Rotation with the real 3-D shape as one Undo step.
 
 import { readFileSync } from 'node:fs';
@@ -18,6 +19,8 @@ import { newDiagram, type DiagramData } from '../src/design/diagrams';
 import { NEWMAN_LOOK } from '../src/design/newman';
 import type { TorsionData } from '../src/design/torsion';
 import { extrema, fitProfile } from '../src/chem/torsion-profile';
+import { plotFromBox, type EnergyData } from '../src/design/energy';
+import { keyframeDoc } from '../src/deck/canvas-export';
 import { fitPasted } from '../src/io/fit-drawing';
 import { AnimationUI } from '../src/ui/animation-ui';
 
@@ -143,6 +146,121 @@ describe('a TLC plate', () => {
     const s = [...src.shapes.values()].find((x) => x.plate)!, was = [...doc.shapes.values()].find((x) => x.plate)!;
     expect(s.plate!.w).toBeCloseTo(was.plate!.w * 2, 6);
     expect(s.plate!.margins!.l).toBeCloseTo(was.plate!.margins!.l * 2, 6);
+  });
+});
+
+/** Two made-up levels, ethene drawn at the second, with line widths and text sizes of its own. (no source needed: energies to draw, none checked) */
+function energy(doc: Doc): EnergyData {
+  const t = new Doc();
+  t.style = { ...doc.style };
+  t.bulk(() => { const a = t.addAtom(0, 0), b = t.addAtom(doc.style.bondLength, 0); t.addBond(a.id, b.id, 2); });
+  return {
+    paths: [{ name: '', color: '#000000', points: [{ label: 'A', g: 0 }, { label: 'B', g: 5, drawn: t.contents() }] }], quantity: 'ΔG', unit: 'kcal/mol', style: 'levels',
+    values: true, digits: 1, axis: true, barrier: false, w: 300, h: 160, look: { levelWidth: 2, joinWidth: 1, axisWidth: 1.5, labelSize: 12 },
+  };
+}
+
+describe('an energy diagram', () => {
+  function drawn() {
+    const o = open();
+    o.ed.putEnergyDiagram(energy(o.doc), { x: 400, y: 250 });
+    return { ...o, id: [...o.doc.shapes.values()].find((s) => s.energy)!.id };
+  }
+  /** What the diagram in `doc` shows: where its plot is and how big, and where its structure is and how long its bond. */
+  const seen = (doc: Doc, id: number) => {
+    const [a, b] = [...doc.atoms.values()];
+    const s = doc.shapes.get(id)!, p = plotFromBox(shapeBox(s), s.energy!, doc.style.bondLength);
+    return { plot: { x: p.at.x, y: p.at.y, w: p.w, h: p.h }, atoms: doc.atoms.size, bond: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
+  /** The diagram in `doc` edited, and that it is still where it was, as big as it was, its structure drawn once. */
+  function editedInPlace(doc: Doc, ed: Editor, id: number): void {
+    const was = seen(doc, id);
+    ed.putEnergyDiagram({ ...doc.shapes.get(id)!.energy!, paths: doc.shapes.get(id)!.energy!.paths.map((p) => ({ ...p, points: p.points.map((q, i) => (i ? { ...q, g: 5.1 } : q)) })) }, { x: 0, y: 0 }, id);
+    const now = seen(doc, id);
+    expect(now.atoms).toBe(2);
+    expect(now.bond).toBeCloseTo(was.bond, 3);
+    // (the words round the plot are laid out afresh, so its frame can differ)
+    for (const x of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(now.plot[x] - was.plot[x]), x).toBeLessThan(1);
+    expect(Math.abs(now.x - was.x)).toBeLessThan(2);
+  }
+
+  it.each([1.5, 0.5])('resized with Scale (%s) is edited at that size', (f) => {
+    const { ed, doc, id } = drawn();
+    const L = seen(doc, id).bond;
+    ed.selectThese({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) });
+    expect(ed.scaleSelection(f)).toBe(true);
+    const e = doc.shapes.get(id)!.energy!;
+    expect([e.w, e.h]).toEqual([300 * f, 160 * f]);
+    // (its lines grow as the arrows it drew do; text keeps its size)
+    expect(e.look).toEqual({ levelWidth: 2 * f, joinWidth: f, axisWidth: 1.5 * f, labelSize: 12 });
+    expect(seen(doc, id).bond).toBeCloseTo(L * f, 6);
+    editedInPlace(doc, ed, id);
+  });
+
+  it('has its own line widths at the new size after a Slide Size change', () => {
+    const { d, doc, id } = drawn();
+    d.setSize({ ...SMALL }, 'fit');
+    expect(doc.shapes.get(id)!.energy!.look).toEqual({ levelWidth: 1, joinWidth: 0.5, axisWidth: 0.75, labelSize: 12 });
+  });
+
+  it('keeps its plot in place when a text at its edge is deleted', () => {
+    const { ed, doc, id } = drawn();
+    const was = seen(doc, id).plot, box = mid(doc.shapes.get(id)!);
+    const caps = doc.shapes.get(id)!.frame!.captions.map((c) => doc.captions.get(c)!);
+    const lowest = caps.reduce((a, b) => (b.y > a.y ? b : a)), first = caps.reduce((a, b) => (b.x < a.x ? b : a));
+    doc.edit('Delete', () => { for (const c of new Set([lowest.id, first.id])) doc.removeCaption(c); });
+    ed.changed();
+    expect(mid(doc.shapes.get(id)!).h).toBeLessThan(box.h);
+    const now = seen(doc, id).plot;
+    for (const x of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(now[x] - was[x]), x).toBeLessThan(0.05);
+  });
+
+  it('pasted at another bond length is edited at that size', () => {
+    const { ed, doc, id } = drawn();
+    const src = new Doc();
+    src.style = { ...doc.style };
+    src.restoreContents(doc.contents());
+    fitPasted(src, src.style, src.style.bondLength * 2);
+    const s = src.shapes.get(id)!;
+    const e = s.energy!, k = e.w / 300;
+    expect(k).toBeCloseTo(2, 6);
+    expect(e.h).toBeCloseTo(320, 6);
+    // (its text goes with it here)
+    expect(e.look).toEqual({ levelWidth: 2 * k, joinWidth: k, axisWidth: 1.5 * k, labelSize: 12 * k });
+    doc.bulk(() => doc.restoreContents(src.contents()));
+    editedInPlace(doc, ed, id);
+  });
+
+  it('pasted into a drawing in another style keeps its structure as it looks, drawn once at the next edit', () => {
+    const { ed, doc, id } = drawn();
+    const src = new Doc();
+    src.style = { ...doc.style, labelSize: doc.style.labelSize * 1.5, lineWidth: doc.style.lineWidth * 2 };
+    src.restoreContents(doc.contents());
+    fitPasted(src, doc.style);
+    doc.bulk(() => doc.restoreContents(src.contents()));
+    editedInPlace(doc, ed, id);
+    expect([...doc.atoms.values()].map((a) => a.s)).toEqual([1.5, 1.5]);
+  });
+});
+
+describe('a keyframe zoomed out to twice the slide', () => {
+  it('has its figures\' sizes as it draws them', () => {
+    const { ed, doc } = open();
+    ed.putEnergyDiagram(energy(doc), { x: 400, y: 250 });
+    ed.putPlateAt(newPlate('tlc', doc.style.bondLength), { x: 1000, y: 250 });
+    ed.putTorsionChart(chart(), { at: { x: 450, y: 700 } });
+    ed.putDiagramAt(newDiagram('process', 'Start\nEnd'), { x: 1200, y: 700 });
+    const find = (d: Doc) => ({ e: [...d.shapes.values()].find((s) => s.energy)!.energy!, p: [...d.shapes.values()].find((s) => s.plate)!.plate!, t: [...d.shapes.values()].find((s) => s.torsion)!.torsion!, d: [...d.shapes.values()].find((s) => s.diagram)!.diagram! });
+    const was = find(doc);
+    const half = keyframeDoc(doc, { x1: 0, y1: 0, x2: 1920, y2: 1080 }, { w: 960, h: 540 });
+    const now = find(half);
+    for (const x of ['e', 'p', 't', 'd'] as const) expect([x, now[x].w, now[x].h]).toEqual([x, was[x].w / 2, was[x].h / 2]);
+    const c = now.e.paths[0].points[1].drawn!, live = [...half.atoms.values()];
+    expect(Math.hypot(c.atoms[0].x - c.atoms[1].x, c.atoms[0].y - c.atoms[1].y)).toBeCloseTo(Math.hypot(live[0].x - live[1].x, live[0].y - live[1].y), 6);
+    expect(c.atoms.map((a) => a.s)).toEqual(live.map((a) => a.s));
+    // and one at the slide's own size is as it was
+    const same = keyframeDoc(doc, { x1: 100, y1: 0, x2: 1060, y2: 540 }, { w: 960, h: 540 });
+    expect([...same.shapes.values()].find((s) => s.energy)!.energy).toEqual(was.e);
   });
 });
 

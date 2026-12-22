@@ -7,16 +7,31 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { splitCanvas } from '../src/deck/canvas-export';
-import { recordSlide } from '../src/deck/slide-view';
+import * as slideView from '../src/deck/slide-view';
+import { Renderer } from '../src/render/renderer';
+import { SlideList } from '../src/ui/slide-list';
 import { checkDrawing, repeatedTitles, type Issue } from '../src/accessibility';
 import { defaultView, rulerText, type SlideView } from '../src/deck/guides';
 import * as notesLook from '../src/deck/notes-look';
 import { lineStart } from '../src/text/line-start';
+
+vi.mock('../src/deck/slide-view', async (orig) => ({
+  ...(await orig<typeof import('../src/deck/slide-view')>()),
+  // (the slide list's pictures need a real canvas)
+  paintSlide: () => undefined,
+}));
+const { recordSlide } = slideView;
+// (no canvas in the test page: narrow letters, a fifth of an em each)
+const ctx: unknown = new Proxy({}, {
+  get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 20 }) : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: () => undefined }) : () => undefined),
+  set: () => true,
+});
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -160,6 +175,109 @@ describe('Layout on the slides picked in the slide list', () => {
   });
 });
 
+describe('Layout and the slide list\'s picks', () => {
+  (Element.prototype as { scrollIntoView: () => void }).scrollIntoView = noop;
+  /** A deck with its slide list, told of its changes as main.ts tells it, and Layout on what is picked there. */
+  function listed(n: number) {
+    const d = deck(n);
+    d.go(0);
+    const el = document.createElement('div');
+    document.body.append(el);
+    const list = new SlideList(el, { go: (i) => d.go(i), remove: noop, duplicate: noop, add: noop, copy: noop, cut: noop, paste: noop, menu: noop });
+    list.show(d);
+    let pages = d.slides;
+    d.onChange = () => { if (d.slides !== pages) { pages = d.slides; list.rebuild(); } else list.switched(); };
+    const click = (i: number, ctrlKey = false) => (list as unknown as { onClick(e: MouseEvent, i: number): void }).onClick(new MouseEvent('click', { ctrlKey }), i);
+    const layout = (l: string) => runnable<(l: string) => void>(mainBody('function setLayout('), 'setLayout', { deckNow: () => d, finishTyping: noop, pickedSlides: () => list.pickedList() })(l);
+    return { d, list, click, layout };
+  }
+  const changed = (d: Deck) => d.slides.flatMap((s, i) => (s.layout === 'blank' ? [i] : []));
+
+  it('the slide showing is changed after it was Ctrl+clicked out of the picks', () => {
+    const { d, list, click, layout } = listed(5);
+    click(1);
+    click(2, true);
+    click(3, true);
+    click(3, true);
+    layout('blank');
+    expect(d.current!.layout).toBe('blank');
+  });
+
+  it('another picked slide shows in place of one Ctrl+clicked out of the picks', () => {
+    const { d, list, click, layout } = listed(5);
+    click(1);
+    click(2, true);
+    click(3, true);
+    click(3, true);
+    layout('blank');
+    expect(d.index).toBe(2);
+    expect(list.pickedList()).toEqual([1, 2]);
+    expect(changed(d)).toEqual([1, 2]);
+  });
+
+  it('a slide Ctrl+clicked out that does not show leaves the one showing, and the last one picked stays', () => {
+    const { d, list, click } = listed(5);
+    click(1);
+    click(3, true);
+    click(1, true);
+    expect([d.index, list.pickedList()]).toEqual([3, [3]]);
+    click(3, true);
+    expect([d.index, list.pickedList()]).toEqual([3, [3]]);
+  });
+
+  it('layouts picked in Slide Master view are not slides picked once it closes', () => {
+    const { d, click, layout } = listed(5);
+    click(1);
+    d.openMasterView();
+    click(2);
+    click(3, true);
+    d.closeMasterView();
+    layout('blank');
+    expect(changed(d)).toEqual([1]);
+  });
+
+  it('opening and closing Slide Master view each leave only the page showing picked', () => {
+    const { d, list, click } = listed(5);
+    click(1);
+    click(2, true);
+    d.openMasterView();
+    expect(list.pickedList()).toEqual([d.index]);
+    click(1);
+    click(2, true);
+    click(3, true);
+    d.closeMasterView();
+    expect(list.pickedList()).toEqual([2]);
+  });
+
+  it('slides picked in the list are let go when Outline View hides it', () => {
+    const { d, list, click, layout } = listed(5);
+    click(1);
+    click(3, true);
+    const outlineView = { shown: false, show: (v: boolean) => { outlineView.shown = v; } };
+    const el = document.createElement('div');
+    runnable<(v: string) => void>(mainBody('function setSlideView('), 'setSlideView', {
+      deckNow: () => d, ws: { active: { mode: 'slides' } }, flash: noop, finishTyping: noop, sorterOn: false, setSorter: noop, outlineView, notesView: { shown: false }, slideList: list, $: () => el,
+      editor: {}, resize: noop, showSlideState: noop, showSlideViewButtons: noop, slideViewNow: () => 'outline', overlay: el,
+    })('outline');
+    layout('blank');
+    expect(changed(d)).toEqual([3]);
+  });
+
+  it('Undo and Redo go to the first slide changed when none of them shows, and stay on one that was', () => {
+    const { d } = listed(5);
+    d.setLayout('blank', [2, 3]);
+    d.go(0);
+    d.undo();
+    expect(d.index).toBe(2);
+    d.go(3);
+    d.redo();
+    expect(d.index).toBe(3);
+    d.go(4);
+    d.undo();
+    expect(d.index).toBe(2);
+  });
+});
+
 describe('Enter in the speaker notes', () => {
   /** The notes box with `text` and a caret, after Enter. A | is where the caret is. */
   function enter(shown: string, shiftKey = false): string {
@@ -205,7 +323,7 @@ describe('Slide guides and rulers', () => {
     if (view) d.settings.view = { ...defaultView(d.size), ...view };
     const before = { steps: d.historyLength, edits: d.edits, view: structuredClone(d.settings.view) };
     const host = document.createElement('div');
-    const drag = runnable<(...a: unknown[]) => void>(`let guideDrag = null;\n${mainBody('function slideViewOf(')}\n${mainBody('function startGuideDrag(')}`, 'startGuideDrag', {
+    const drag = runnable<((...a: unknown[]) => void) & { shown: () => { view: SlideView } | null }>(`let guideDrag = null;\n${mainBody('function slideViewOf(')}\n${mainBody('function startGuideDrag(')}`, 'Object.assign(startGuideDrag, { shown: () => guideDrag })', {
       finishTyping: noop, host, defaultView, rulerText, addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
       renderer: { overlay: document.createElement('canvas'), view: { ox: 100, oy: 100, scale: 1 }, repaintAll: noop }, editor: { requestScene: noop },
       rulerPrefs: { units: 'in', from: 'corner' }, guideTip: { show: noop, hide: noop },
@@ -226,7 +344,7 @@ describe('Slide guides and rulers', () => {
       drag(d, next, { axis: 'x', i: copy ? next.guides.x.length - 1 : 0 }, ev('pointerdown', x, 300, t), copy ? 'Copy guide' : 'Move guide');
     };
     const untouched = () => { expect({ steps: d.historyLength, edits: d.edits, view: d.settings.view }).toEqual(before); };
-    return { d, move, up, ruler, guide, untouched };
+    return { d, move, up, ruler, guide, untouched, shown: drag.shown };
   }
 
   for (const t of ['mouse', 'touch', 'pen']) {
@@ -267,6 +385,18 @@ describe('Slide guides and rulers', () => {
       expect(g.d.settings.view!.guides.x).toEqual([101]);
     });
   }
+
+  it('a press on a ruler does not show hidden guides until it is dragged', () => {
+    const g = guides();
+    g.ruler(300, 9, 'mouse');
+    expect(g.shown()).toBeNull();
+    g.move(301, 10, 'mouse');
+    expect(g.shown()).toBeNull();
+    g.move(300, 190, 'mouse');
+    expect(g.shown()!.view).toMatchObject({ showGuides: true, guides: { y: [270, 90] } });
+    g.up(300, 190, 'mouse');
+    expect(g.shown()).toBeNull();
+  });
 
   it('a drag onto the slide still adds a guide, and one dragged off is still removed, each in one step', () => {
     const g = guides();
@@ -309,19 +439,54 @@ describe('Slide guides and rulers', () => {
 });
 
 describe('Check Accessibility in Slide Master view', () => {
-  it('checks the deck\'s own slides, as it does with the view closed, and leaves the view open', () => {
-    const d = deck(3);
-    d.docOf(1).bulk(() => { for (const c of [...d.docOf(1).captions.values()]) if (c.ph === 'title') d.docOf(1).updateCaption(c.id, { runs: [{ text: 'Results' }] }); });
+  function checked(d: Deck) {
+    // (measured as drawn, by a renderer of the test's own standing in for the screen's)
+    const captionBoxesOn = 'captionBoxesOn' in slideView ? slideView.captionBoxesOn : undefined;
+    const nothing = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const screen = new Renderer(nothing, nothing);
     const check = runnable<() => Issue[]>(mainBody('function accessibilityIssues('), 'accessibilityIssues', {
       sheetActive: () => false, docActive: () => false, deckNow: () => d, ws: { active: { mode: 'slides' } }, doc: d.host,
-      checkDrawing, repeatedTitles, renderer: { captionBox: (c: Caption) => ({ x1: c.x, y1: c.y, x2: c.x + 10, y2: c.y + 10 }) }, pageFills: () => [],
+      checkDrawing, repeatedTitles, renderer: { captionBox: (c: Caption) => { screen.useStyle(d.host); return screen.captionBox(c); } }, captionBoxesOn,
     });
-    const closed = check().map((x) => [x.rule, x.where]);
+    return () => check().map((x) => [x.rule, x.where, x.detail]);
+  }
+  const withTitle = () => {
+    const d = deck(3);
+    d.docOf(1).bulk(() => { for (const c of [...d.docOf(1).captions.values()]) if (c.ph === 'title') d.docOf(1).updateCaption(c.id, { runs: [{ text: 'Results' }] }); });
+    return d;
+  };
+
+  it('checks the deck\'s own slides, as it does with the view closed, and leaves the view open', () => {
+    const d = withTitle(), check = checked(d);
+    const closed = check();
     expect(closed.length).toBeGreaterThan(0);
     d.openMasterView();
     const pages = d.slides.length;
-    expect(check().map((x) => [x.rule, x.where])).toEqual(closed);
+    expect(check()).toEqual(closed);
     expect(d.inMasterView).toBe(true);
     expect(d.slides).toHaveLength(pages);
+  });
+
+  it('judges contrast on the master as the view has it now, and changes nothing', () => {
+    const d = withTitle(), check = checked(d);
+    expect(check().some(([rule]) => rule === 'contrast')).toBe(false);
+    d.openMasterView();
+    d.setMaster({ ...d.master, background: d.master.titleColor });
+    const was = { steps: d.historyLength, edits: d.edits, slides: d.slides.slice(), index: d.index, real: d.outOfView(() => d.slides.map((_, i) => JSON.stringify(d.docOf(i).contents()))) };
+    const open = check();
+    expect(open.some(([rule, where]) => rule === 'contrast' && String(where).includes('slide 2'))).toBe(true);
+    expect({ steps: d.historyLength, edits: d.edits, slides: d.slides.slice(), index: d.index, real: d.outOfView(() => d.slides.map((_, i) => JSON.stringify(d.docOf(i).contents()))) }).toEqual(was);
+    d.closeMasterView();
+    expect(check()).toEqual(open);
+  });
+
+  it('measures the slide being edited as the view closed does', () => {
+    const d = withTitle(), check = checked(d);
+    // ten narrow letters over a dark box: by half an em a letter their middle is past the box's edge
+    d.host.edit('Text', () => { d.host.addCaption({ x: 100, y: 400, runs: [{ text: 'iiiiiiiiii', size: 20 }] }); d.host.addShape({ kind: 'rect', x1: 95, y1: 380, x2: 135, y2: 410, filled: true, fillColor: '#202020' }); });
+    const closed = check();
+    expect(closed.some(([rule]) => rule === 'contrast')).toBe(true);
+    d.openMasterView();
+    expect(check()).toEqual(closed);
   });
 });

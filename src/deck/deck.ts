@@ -15,7 +15,6 @@ import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import type { EnergyData } from '../design/energy';
 import { scaleFigure } from '../design/figure-scale';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
@@ -1048,35 +1047,22 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
-      // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
-      ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
-      // (a TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes too, which the next edit draws it from)
-      ...(k !== 1 ? scaleFigure(s, k) : {}),
+      // (an energy diagram's, TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes, which the next edit draws it from)
+      ...(k !== 1 ? scaleFigure(s, k, (c) => scaleDrawn(c, k)) : {}),
     });
   }
 }
 
 /**
- * An energy diagram scaled by k, as its frame and what it drew are: its plot's size and margins,
- * and the structures drawn for its species (kept as drawn, so they are found again on the diagram
- * when it is next drawn, not drawn a second time beside the scaled ones).
+ * A structure kept with a figure (an energy diagram's species) scaled by k, as what is on the slide is: its atoms,
+ * bonds and their own widths, and its text, arrows, shapes and what is pinned to it, about its own origin.
  */
-function scaleEnergy(e: EnergyData, k: number): EnergyData {
-  // (everything in it, as on the slide: its atoms, bonds and their own widths, and its text,
-  // arrows, shapes and what is pinned to it, about its own origin)
-  const scaled = (c: Contents): Contents => {
-    const t = new Doc();
-    t.restoreContents(c);
-    const o = { w: 0, h: 0 };
-    t.bulk(() => scaleContents(t, o, o, k, true));
-    return t.contents();
-  };
-  const mg = e.margins;
-  return {
-    ...e, w: e.w * k, h: e.h * k,
-    ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}),
-    paths: e.paths.map((pa) => ({ ...pa, points: pa.points.map((q) => (q.drawn ? { ...q, drawn: scaled(q.drawn) } : q)) })),
-  };
+export function scaleDrawn(c: Contents, k: number): Contents {
+  const t = new Doc();
+  t.restoreContents(c);
+  const o = { w: 0, h: 0 };
+  t.bulk(() => scaleContents(t, o, o, k, true));
+  return t.contents();
 }
 
 /** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
@@ -1367,7 +1353,7 @@ interface MasterView {
 type HistoryEntry =
   | { kind: 'slide'; slide: Slide }
   /** `own`: how many steps of the slide's own drawing it holds (joinSlideSteps). */
-  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide; own?: number };
+  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide; own?: number; /** The slides it changed, when several. */ slides?: Slide[] };
 
 let deckUids = 0;
 
@@ -1609,9 +1595,12 @@ export class Deck {
     this.onChange();
   }
 
-  /** Record a change to the deck; `slide` is the one slide it changed, gone to on undo and redo so the change is seen. */
-  private record(label: string, undo: () => void, redo: () => void, slide?: Slide): void {
-    this.undoList.push({ kind: 'deck', label, undo, redo, slide });
+  /**
+   * Record a change to the deck; `slide` is the one slide it changed, gone to on undo and redo so the change is seen
+   * (`slides`: the several it changed, the first of them gone to unless one of them shows).
+   */
+  private record(label: string, undo: () => void, redo: () => void, slide?: Slide, slides?: Slide[]): void {
+    this.undoList.push({ kind: 'deck', label, undo, redo, slide, ...(slides ? { slides } : {}) });
     this.redoList.length = 0;
     this.edits++;
     this.onChange();
@@ -1689,7 +1678,7 @@ export class Deck {
     const e = this.undoList[this.undoList.length - 1];
     if (!step || e !== step || e.kind !== 'deck') return false;
     this.undoList.pop();
-    this.showSlide(e.slide);
+    this.showSlide(e);
     e.undo();
     this.edits--;
     if (this.view) this.syncView();
@@ -1772,7 +1761,7 @@ export class Deck {
         return false;
       }
     } else {
-      this.showSlide(e.slide);
+      this.showSlide(e);
       // (a step of the drawing in it waits while another is still being made, as the slide's own do)
       if (e.own && this.host.inStep) { this.undoList.push(e); return false; }
       e.undo();
@@ -1793,7 +1782,7 @@ export class Deck {
       this.go(i);
       if (!this.host.redo()) { this.redoList.push(e); return false; }
     } else {
-      this.showSlide(e.slide);
+      this.showSlide(e);
       if (e.own && this.host.inStep) { this.redoList.push(e); return false; }
       e.redo();
     }
@@ -1805,7 +1794,8 @@ export class Deck {
   }
 
   /** Go to a slide (if it is still in the deck) before its change is undone or redone. */
-  private showSlide(s: Slide | undefined): void {
+  private showSlide({ slide, slides }: { slide?: Slide; slides?: Slide[] }): void {
+    const s = slide ?? (slides && !slides.includes(this.slides[this.index]) ? slides[0] : undefined);
     const i = s ? this.slides.indexOf(s) : -1;
     if (i >= 0 && i !== this.index) this.go(i);
   }
@@ -2319,7 +2309,7 @@ export class Deck {
       this.onSwitch();
     };
     this.onSwitch();
-    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /** Change the master (fonts, colours, background, logo, numbers, drawing style). */

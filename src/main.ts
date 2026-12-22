@@ -148,7 +148,7 @@ import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation
 import { solid } from './deck/background';
 import { pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
-import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
+import { captionBoxesOn, drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { blockWindowInput } from './ui/window-guard';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
@@ -7319,7 +7319,6 @@ function slideViewOf(d: Deck): SlideView {
  */
 function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: number }, e: PointerEvent, label: string, before = slideViewOf(d)): void {
   finishTyping();
-  guideDrag = { which, view };
   const el = renderer.overlay;
   el.style.cursor = which.axis === 'x' ? 'col-resize' : 'row-resize';
   const hostBox = host.getBoundingClientRect();
@@ -7331,6 +7330,8 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     if (ev.pointerId !== e.pointerId) return;
     if (!dragged && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < slack) return;
     dragged = true;
+    // (shown only from here: a press on a ruler does not bring hidden guides up)
+    guideDrag = { which, view };
     const p = { x: (ev.clientX - hostBox.left - renderer.view.ox) / renderer.view.scale, y: (ev.clientY - hostBox.top - renderer.view.oy) / renderer.view.scale };
     let v = which.axis === 'x' ? p.x : p.y;
     // to a sixteenth of an inch (or a millimetre), Alt: anywhere
@@ -7627,7 +7628,8 @@ function setSlideView(v: 'normal' | 'outline' | 'sorter' | 'notes'): void {
   if (v !== 'notes' && notesView.shown) { notesView.show(false); $('#notes-pane').classList.remove('np-hidden'); editor.paused = false; }
   if (v !== 'outline' && outlineView.shown) { outlineView.show(false); $('#slide-list').hidden = ws.active.mode !== 'slides'; if (d) slideList.show(d); }
   if (v === 'sorter') setSorter(true);
-  if (v === 'outline' && !outlineView.shown) { $('#slide-list').hidden = true; outlineView.show(true); }
+  // (the outline has no picks: those of the list it hides are let go, not left for a command to change unseen)
+  if (v === 'outline' && !outlineView.shown) { if (d) slideList.show(d); $('#slide-list').hidden = true; outlineView.show(true); }
   if (v === 'notes' && !notesView.shown) {
     $('#notes-pane').classList.add('np-hidden');
     editor.paused = true;
@@ -13787,13 +13789,13 @@ function accessibilityIssues(): Issue[] {
   if (docActive()) { const t = docMode.file?.t; return t ? checkDocument(t, t.pageColor) : []; }
   const deck = deckNow();
   if (deck && ws.active.mode === 'slides') {
-    // (in Slide Master view the deck's slides are the layout pages: its own slides are checked)
-    if (deck.inMasterView) return deck.outOfView(accessibilityIssues);
+    // (in Slide Master view the deck's slides are the layout pages: its own slides are checked, with the master and layouts as the view has them now)
+    if (deck.inMasterView) return deck.asSaved(accessibilityIssues);
     const out: Issue[] = [];
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideTitle: true, ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });

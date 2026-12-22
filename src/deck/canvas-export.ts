@@ -16,6 +16,7 @@ import { moveUnit, units, type Unit } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import { scaleOwnWidths } from '../style';
+import { scaleFigure } from '../design/figure-scale';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
 import {
@@ -149,13 +150,18 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
     for (const id of u.atoms) if (d.atoms.has(id)) d.removeAtom(id);
   }
   // the window to the slide: moved, and scaled about its corner
-  const k = size.w / Math.max(1e-6, view.x2 - view.x1);
-  const at = (x: number, y: number) => ({ x: (x - view.x1) * k, y: (y - view.y1) * k });
+  scaleToSlide(d, size.w / Math.max(1e-6, view.x2 - view.x1), { x: view.x1, y: view.y1 });
+}
+
+/** A drawing scaled by k about `from`, which goes to the slide's corner: its style, text and all its sizes. Inside a change. */
+function scaleToSlide(d: Doc, k: number, from: { x: number; y: number }): void {
+  const at = (x: number, y: number) => ({ x: (x - from.x) * k, y: (y - from.y) * k });
   const scaled = Math.abs(k - 1) > 1e-9;
   // text in shapes without a size of its own is set in the master's body size (else the caption size)
   const shapeText = d.textStyles?.body?.size ?? d.style.captionSize;
+  const was = d.style;
   if (scaled) {
-    const s = d.style;
+    const s = was;
     d.style = { ...s, bondLength: s.bondLength * k, lineWidth: s.lineWidth * k, boldWidth: s.boldWidth * k, marginWidth: s.marginWidth * k, hashSpacing: s.hashSpacing * k, labelSize: s.labelSize * k, captionSize: s.captionSize * k };
   }
   // (a structure's own widths, read from a file or set by hand, go with the window as the style's do)
@@ -189,6 +195,15 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
       } : {}),
     });
   }
+  // (a structure an energy diagram drew for a species, kept as it is on the diagram)
+  const drawn = (c: Contents): Contents => {
+    const t = new Doc();
+    t.style = { ...was };
+    t.textStyles = d.textStyles;
+    t.restoreContents(c);
+    t.bulk(() => scaleToSlide(t, k, { x: 0, y: 0 }));
+    return t.contents();
+  };
   for (const s of [...d.shapes.values()]) {
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
     d.updateShape(s.id, {
@@ -201,6 +216,8 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
       ...(scaled && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(scaled && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(scaled && s.table ? { table: scaleTable(s.table, k) } : {}),
+      // (the sizes a diagram, plate or chart is drawn again from)
+      ...(scaled ? scaleFigure(s, k, drawn, true) : {}),
     });
   }
 }

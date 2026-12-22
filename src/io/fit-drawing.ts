@@ -1,7 +1,7 @@
 // Resizing a drawing read from elsewhere (the clipboard, a ChemDraw object in a PowerPoint file)
 // for the document it goes into.
 
-import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
+import { Doc, type Bond, type Contents, type ParaStyle, type Pin, type TableData, type TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
@@ -26,6 +26,12 @@ export function typicalBondLength(doc: Doc): number | null {
  * arrowheads grow or shrink with it. Changes `src`, a drawing just read from the clipboard.
  */
 export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
+  const L = typicalBondLength(src);
+  fitBy(src, to, bondLength && L ? bondLength / L : 1);
+}
+
+/** fitPasted, resizing by `k`. */
+function fitBy(src: Doc, to: DocStyle, k: number): void {
   const from = src.style;
   // labels keep their own look (ChemDraw's bold labels stay bold in a drawing whose labels are
   // plain), and bonds their wedge, hash and margin widths where the drawing's own differ
@@ -49,8 +55,6 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
       if (Object.keys(mine).length) src.updateBond(b.id, mine);
     }
   });
-  const L = typicalBondLength(src);
-  const k = bondLength && L ? bondLength / L : 1;
   const ka = (k * from.labelSize) / to.labelSize, kb = (k * from.lineWidth) / to.lineWidth;
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
   if (near(k, 1) && near(ka, 1) && near(kb, 1) && near(from.captionSize, to.captionSize)) return;
@@ -103,6 +107,15 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
     if (own === undefined) delete out.size; else out.size = own;
     return out;
   };
+  // a structure an energy diagram drew for a species, kept as it is on the diagram: found again there when it is next drawn
+  const drawn = (c: Contents): Contents => {
+    const t = new Doc();
+    t.style = { ...from };
+    t.textStyles = src.textStyles;
+    t.restoreContents(c);
+    fitBy(t, to, k);
+    return t.contents();
+  };
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);
   src.bulk(() => {
     for (const a of [...src.atoms.values()]) {
@@ -137,8 +150,8 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
       const lw = s.lineWidth !== undefined ? s.lineWidth * k : s.bold ? from.lineWidth * 2.5 * k : line(from.lineWidth * k);
       src.updateShape(s.id, {
         x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, radius: len(s.radius), shadowSize: len(s.shadowSize), hashSpacing: len(s.hashSpacing),
-        // (a TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes, which its next edit draws it from)
-        ...scaleFigure(s, k, true), ...(s.poly ? { poly: s.poly.map(at) } : {}),
+        // (an energy diagram's, TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes, which its next edit draws it from)
+        ...scaleFigure(s, k, drawn, true), ...(s.poly ? { poly: s.poly.map(at) } : {}),
         ...(outlined || s.lineWidth !== undefined ? { lineWidth: lw } : {}),
         // its text as captions' text is, keeping its size as its own (shapeRun)
         ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(shapeRun), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),

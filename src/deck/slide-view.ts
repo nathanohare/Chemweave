@@ -3,7 +3,7 @@
 // the slide show and PDF pages, so they all look the same.
 
 import { cssFamily, ASCENT } from '../text/layout';
-import { Doc, type Contents } from '../model';
+import { Doc, type Caption, type Contents } from '../model';
 import { Renderer, withMeasure, pictureMeasure, pictureCharWidth } from '../render/renderer';
 import { imageFor } from '../render/images';
 import { VectorContext, VecPath, Item } from '../render/vector';
@@ -13,6 +13,13 @@ import { backgroundColour, paintBackground, type Background } from './background
 import type { Rect } from '../geom';
 import { shownRect, slidePlace, type CanvasData } from './canvas';
 import { canvasBackgroundPicture, drawCanvasBackground, hasLook } from './canvas-look';
+
+/** Where a slide's texts are, measured as they are drawn: for a slide not on the screen. */
+export function captionBoxesOn(doc: Doc): (c: Caption) => Rect {
+  const r = new Renderer(noCanvas, noCanvas);
+  r.useStyle(doc);
+  return (c) => r.captionBox(c);
+}
 
 /** Grey around the slide while editing, as in PowerPoint. */
 export const SURROUND = '#d5d8de';
