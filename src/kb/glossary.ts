@@ -183,7 +183,8 @@ export function explainPieces(text: string): { text: string; tip?: string }[] {
     if (term === null) continue;
     // with a hyphen and more after it the whole word is taken (DMSO-d6), explained by the part before
     let end = i + term.length;
-    while (text[end] === '-' && /[A-Za-z0-9]/.test(text[end + 1] ?? '')) for (end++; /[A-Za-z0-9]/.test(text[end] ?? ''); end++); // bounded: each step moves on in the text
+    // (but not into a second word, as in a solvent pair: DCM-MeOH, EtOAc-hexanes, whose first part alone the tooltip is about)
+    while (text[end] === '-' && /[A-Za-z0-9]/.test(text[end + 1] ?? '') && !/^-[A-Za-z]{3}/.test(text.slice(end, end + 4))) for (end++; /[A-Za-z0-9]/.test(text[end] ?? ''); end++); // bounded: each step moves on in the text
     if (i > last) out.push({ text: text.slice(last, i) });
     out.push({ text: text.slice(i, end), tip: glossaryTip(term)! });
     last = end;

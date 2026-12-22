@@ -634,7 +634,9 @@ export function defaultImpurityTable(): ImpurityRow[] {
 export function projectImpurityTable(settings: Record<string, unknown>): ImpurityRow[] {
   const t = settings.impurity_table;
   if (!Array.isArray(t)) return defaultImpurityTable();
-  return t.filter((r): r is ImpurityRow => !!r && typeof r === 'object' && !Array.isArray(r));
+  return t.filter((r): r is ImpurityRow => !!r && typeof r === 'object' && !Array.isArray(r))
+    // (a row the built-in table had wrong, copied into the project's own when that was first saved: see CARBON_PEAKS)
+    .map((r) => (r.solvent === 'CD3CN' && r.nucleus === '13C' && Number(r.shift) === 54.24 && r.what === 'CH₂Cl₂' ? { ...r, shift: 55.32 } : r));
 }
 
 const PROTON_TOLERANCE = 0.010, CARBON_TOLERANCE = 0.050;

@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownFlash, ownPart, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownFlash, ownPart, ownPressure, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -324,7 +324,7 @@ const rowLinks = (row: Record<string, Cell>): KbSource[] => {
 export function constantsRow(r: CompoundRecord): Record<string, Cell> {
   const mp = tempCell(r.mp?.text), bp = tempCell(r.bp?.text, 'bp'), density = densityCell(r.density?.text, r.name), flash = tempCell(r.flash?.text, 'flash');
   if (bp && waterBoils(Number.parseFloat(String(bp.value)), r.bp!.text, r.smiles)) { bp.value = null; bp.note = noteText(r.bp!.text.replace(/\s+/g, ' ').trim()); }
-  const own = r.vp && !anotherSubstance(r.vp.text, r.name) && !solutionNamed(r.vp.text) ? vpRead(r.vp.text) : null;
+  const own = r.vp ? vpRead(ownPressure(r.vp.text, r.name)) : null;
   const vr = own && !waterVapor(own.mmHg, r.smiles) ? own : null;
   // a pressure over 1 atm, or given only as more than 1 atm (">1 atm"), is a gas's; so is just 1 atm,
   // with no temperature, for a compound that boils below room temperature (ethane's "760 [mm Hg]")

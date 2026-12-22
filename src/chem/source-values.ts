@@ -69,8 +69,8 @@ const VP_LABEL = /\b(?:VP|vapou?r pressures?)\b[^\d;]*$/i;
 const SECOND_PRESSURE = /^ ?(?:\((?:SRC:)? ?[<>~]? ?\d[^();°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)+|\/(?:SRC:)? ?[<>~]? ?\d[^/;°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)?\/)/i;
 /** A temperature right after a pressure ("at 25 °C", "(20 °C)", "@ 20 °C"). */
 const AT_AFTER = /^\s*(?:\(\s*)?(?:(?:at|@)\s*)?([−-]?\d+(?:\.\d+)?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\b/i;
-/** A temperature right before a pressure, with a colon ("At 20 °C: 2.3 kPa"). */
-const AT_BEFORE = /(?:\bat|@) ?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?: ?$/i;
+/** A temperature right before a pressure, with a colon ("At 20 °C: 2.3 kPa", "(77 °F): 0.6 mmHg", or one that starts its clause). */
+const AT_BEFORE = /(?:\bat|@|\(|^|;) ?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?\)? ?: ?$/i;
 /** A limit's words between that temperature and the pressure. */
 const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|approximately) ?$/i;
 
@@ -102,7 +102,7 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
   const atC = (h: Hit): number | null => {
     const after = t.slice(h.end, h.end + 400).split(';')[0];
     const rest = after.replace(SECOND_PRESSURE, '').replace(/^ ?[)/]+ ?(?=at\b|@)/i, ' ').split(/,|\. /)[0];
-    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec(t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, '')));
+    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec((h.at > 80 ? '…' : '') + t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, '')));
   };
   let first: Hit | null = null;
   for (const m of t.matchAll(VP_PATTERN)) {
@@ -194,6 +194,8 @@ const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%
 /** A solution named before its values: "Solution: 225 °F", "88% solution: 42 °C"; "100% solution:" is the compound itself. */
 const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
 const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
+/** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
+const NO_SALT = /^(?:(?:under|over)?estimate|approximate|intermediate|moderate|accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|definite|finite|website|despite|inside|outside|beside|provide|guide)$/;
 /**
  * Whether the remark after a value says it is another substance's: a solution's ("/Aqueous soln/"),
  * or another salt's of the compound called `name` ("/Thiabendazole hypophosphite/" in thiabendazole's
@@ -204,7 +206,7 @@ export function anotherSubstance(after: string, name = ''): boolean {
   if (IN_SOLUTION.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
   for (const [remark] of after.matchAll(SLASH_REMARK)) {
     if (DISSOLVED.test(remark)) return true;
-    if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !own.includes(w))) return true;
+    if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
   }
   return false;
 }
@@ -217,6 +219,16 @@ export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(befor
  * 88% solution: 42 °C" keeps the first, and "40 °C /Ammonium sulfide solution/" nothing.
  */
 export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !solutionNamed(part) && !anotherSubstance(part)).join(';');
+
+/**
+ * A vapor pressure's text up to its first part, between semicolons, that is a solution's or another salt's ("5 mm Hg
+ * at 25 °C; 3 mm Hg /30% aqueous solution/" keeps the first). Those after it are left out too: a source that starts
+ * with a solution mostly goes on with it ("Vapor pressure of saturated solution: 0.901 kPa at 10 °C; 1.319 kPa at 15 °C").
+ */
+export function ownPressure(text: string, name = ''): string {
+  const parts = text.split(';'), end = parts.findIndex((part) => solutionNamed(part) || anotherSubstance(part, name));
+  return (end < 0 ? parts : parts.slice(0, end)).join(';');
+}
 
 /** A commercial product named as what a flash point is of: "COMMERCIAL GRADE IS", "Commercial product may contain", "COMMERCIAL FORMULATIONS OF". */
 const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)\b/i;
