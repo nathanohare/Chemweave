@@ -33,6 +33,9 @@ import { elementNumber } from '../chem/elements';
 /** The non-metals (and metalloids that form anions), whose lone-digit ions are ambiguous. */
 const NON_METALS = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn']);
 
+/** The most ions left as typed that the message names. */
+const MOST_NAMED = 5;
+
 /** Why the last run left an ion as it was ('' when it left none): for the status bar. */
 export const chargeNote = { text: '' };
 
@@ -85,6 +88,9 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);
   }
-  if (unsure.length) chargeNote.text = `Left ${unsure.join(', ')} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.`;
+  // (each ion once, and only the first few by name: a paper's formulas can be hundreds)
+  const kinds = [...new Set(unsure)];
+  const named = kinds.length > MOST_NAMED ? `${kinds.slice(0, MOST_NAMED).join(', ')} and ${kinds.length - MOST_NAMED} more` : kinds.join(', ');
+  if (unsure.length) chargeNote.text = `Left ${named} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.`;
   return out;
 }
