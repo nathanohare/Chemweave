@@ -353,6 +353,22 @@ export function withoutGoneItems(st: ToolboxState, item: (k: string) => boolean,
   return out;
 }
 
+/** The toolboxes with tools that have a new name (`names`: old to new) under that name, each once in a toolbox or fly-out. */
+export function withRenamedTools(st: ToolboxState, names: ReadonlyMap<string, string>): ToolboxState {
+  const now = (k: string) => (k.startsWith('tool:') ? 'tool:' + (names.get(k.slice(5)) ?? k.slice(5)) : names.get(k) ?? k);
+  // (one renamed to what is there already goes; a grid's cell is then empty)
+  const again = (l: readonly (string | null)[], k: string | null, i: number) => k !== null && now(k) !== k && l.some((o, j) => o !== null && now(o) === now(k) && (j < i || o === now(k)));
+  const list = (l: string[]) => l.filter((k, i) => !again(l, k, i)).map(now);
+  const each = <T>(by: Record<string, T> | undefined, f: (v: T) => T) => by && Object.fromEntries(Object.entries(by).map(([id, v]) => [id, f(v)]));
+  const grid = (g: Grid): Grid => ({ ...g, cells: g.cells.map((k, i) => (k === null || again(g.cells, k, i) ? null : now(k))) });
+  const out: ToolboxState = { ...st, custom: list(st.custom) };
+  if (st.items) out.items = each(st.items, list);
+  if (st.grids) out.grids = each(st.grids, grid);
+  if (st.flyouts) out.flyouts = each(st.flyouts, list);
+  if (st.flyGrids) out.flyGrids = each(st.flyGrids, grid);
+  return out;
+}
+
 /** A toolbox's buttons changed. */
 export function withItems(st: ToolboxState, id: string, items: string[]): ToolboxState {
   if (id === 'custom') return { ...st, custom: items };
