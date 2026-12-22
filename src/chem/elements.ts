@@ -370,24 +370,34 @@ export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52])
  * apart from its text: CO2 −, SO3 −). The head atom, unless its bonds already fill its valence:
  * then the group's first uncharged O, S or N that carries a hydrogen, which the charge replaces
  * (CO2 − is the carboxylate's O⁻, not C⁻; SO3 − the sulfonate's). `used` is each atom's bond
- * total, the head's including its bonds outside the group; `hasH` says whether an atom carries a
- * hydrogen (by default an implicit one). -1 when the atoms carry the charge already. Shared by the molfile writer and Expand Label (review
+ * total, the head's including its bonds outside the group, without the hydrogens the label writes on it
+ * (`hCount`), which count for the head: the CH2 of CH2CO2 is full. `hasH` says whether an atom carries a
+ * hydrogen (by default a written or an implicit one). -1 when the atoms carry the charge already. Shared by the molfile writer and Expand Label (review
  * F398), so a label reads and expands the same way.
  */
-export function negativeChargeSite(atoms: readonly { z: number; charge?: number }[], used: readonly number[], head: number, q: number,
-  hasH: (i: number) => boolean = (i) => implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > 0): number {
+export function negativeChargeSite(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[], head: number, q: number,
+  hasH: (i: number) => boolean = (i) => (atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0)) > 0): number {
   if (q >= 0 || atoms.length < 2) return head;
-  // (a phosphate's two, already on its oxygens: atomLabelGraph)
-  if (q === -2 && atoms.filter((x) => x.charge === -1).length === 2) return -1;
-  // (a boron or aluminum with four bonds, of CH2BF3 −, is the borate's: the − is its)
-  const ate = q === -1 ? atoms.findIndex((x, i) => i !== head && (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) === 4) : -1;
+  // (a phosphate's two, already on its oxygens: atomLabelGraph. Not two nitro groups', whose charges cancel)
+  if (q === -2 && atoms.reduce((t, x) => t + (x.charge ?? 0), 0) === -2) return -1;
+  const ate = q === -1 ? ateAtom(atoms, used) : -1;
   if (ate >= 0) return ate;
-  const u = Math.ceil(used[head] - 1e-6);
+  const u = Math.ceil(used[head] - 1e-6) + (atoms[head].hCount ?? 0);
   const most = maxValence(atoms[head].z, q);
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
   // (nor S or Se with an oxo and an OH, a sulfinic acid's: its O takes the charge)
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && u === 4;
-  if (implicitHydrogens(atoms[head].z, u, 0) > 0 || most === undefined || (u <= most && !oxoS)) return head;
-  const k = atoms.findIndex((x, i) => i !== head && (x.z === 8 || x.z === 16 || x.z === 7) && !x.charge && hasH(i));
+  if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
+  // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
+  const open = (z: readonly number[]) => atoms.findIndex((x, i) => i !== head && z.includes(x.z) && !x.charge && hasH(i));
+  const acid = open([8, 16]), k = acid >= 0 ? acid : open([7]);
   return k >= 0 ? k : head;
+}
+
+/**
+ * The boron or aluminum of a group that has four bonds with no charge (BF3 or CH2BH3 on a carbon), so
+ * takes the group's −, or -1. `used` is each atom's bond total without its written hydrogens (`hCount`).
+ */
+export function ateAtom(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[]): number {
+  return atoms.findIndex((x, i) => (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === 4);
 }

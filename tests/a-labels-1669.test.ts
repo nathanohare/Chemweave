@@ -50,12 +50,14 @@ function paths(label: string, charge: number, alone = false) {
   if (mb) doc.edit('Expand Label', () => { expandWithMolblock(doc, lab, mb); });
   return { ...at, expanded: mb ? engine(doc) : null };
 }
+const drawnWarnings = (label: string, charge: number, alone: boolean) => { const { doc, lab } = drawn(label, charge, alone); return atomWarnings(doc, doc.atoms.get(lab)!); };
 const all = (smiles: string) => {
   const s = canon(smiles);
   return { engine: s, file: s, reopened: s, cdxml: s, expanded: s, warnings: [] };
 };
 
 describe('a phosphate label with its 2− beside it', () => {
+  // (phosphate and phosphonate esters: IUPAC 2013 recommendations, P-67)
   it.each([
     ['OPO3', 'COP(=O)([O-])[O-]'], ['PO3', 'CP(=O)([O-])[O-]'], ['CH2OPO3', 'CCOP(=O)([O-])[O-]'],
     ['CH2PO3', 'CCP(=O)([O-])[O-]'], ['AsO3', 'C[As](=O)([O-])[O-]'],
@@ -74,13 +76,46 @@ describe('a phosphate label with its 2− beside it', () => {
     expect(plain(selectedGroup(big.doc, ids)!.smiles)).toMatch(/P\(=O\)\(\[O-\]\)\[O-\]/);
   });
   it('other charges stay where they were: OPO3H −, SO3 − and CO2 −', () => {
+    // (monomethyl phosphate, methanesulfonate and acetate by their names; Clayden, as below, ch. 8)
     expect(paths('OPO3H', -1)).toEqual(all('COP(=O)(O)[O-]'));
     expect(paths('SO3', -1)).toEqual(all('CS(=O)(=O)[O-]'));
     expect(paths('CO2', -1)).toEqual(all('CC(=O)[O-]'));
   });
 });
 
+// The acid of each group is the one that is ionized: carboxylic, sulfonic, thiol and phosphoric OH or SH (Clayden,
+// Organic Chemistry, 2nd ed., ch. 8, acidity); BH3 and AlH3 on a carbon with a − are alkylborohydride and alanate.
+describe('a − beside a label whose first atom is full', () => {
+  it.each([
+    ['CH2CO2', 'CCC(=O)[O-]'], ['CH2CH2CO2', 'CCCC(=O)[O-]'], ['CH2SO3', 'CCS(=O)(=O)[O-]'], ['NHCO2', 'CNC(=O)[O-]'],
+    ['NHSO3', 'CNS(=O)(=O)[O-]'], ['CH2SH', 'CC[S-]'], ['CH2CO2H', 'CCC(=O)[O-]'], ['C6H4OH', undefined], ['CH2BH3', 'CC[BH3-]'],
+  ] as [string, string | undefined][])('%s has it on the acid, the same in every path, with no red box', (label, smiles) => {
+    const got = paths(label, -1);
+    expect(got.warnings).toEqual([]);
+    if (smiles) expect(got).toEqual(all(smiles));
+    else expect(got.engine).toContain('[O-]');
+  });
+  it('keeps the red box of a label that cannot take it, and gives none to an ion', () => {
+    for (const label of ['CH2CH3', 'CMe3']) expect([label, drawnWarnings(label, -1, false)]).not.toEqual([label, []]);
+    for (const [label, charge] of [['PO4', -3], ['PF6', -1]] as const) expect([label, drawnWarnings(label, charge, true)]).toEqual([label, []]);
+    for (const label of ['OPO2S']) expect([label, drawnWarnings(label, -2, false)]).not.toEqual([label, []]);
+  });
+  it('a 2− beside two nitro groups is counted, their own charges cancelling', () => {
+    const { doc } = drawn('C(NO2)2', -2);
+    const m = toMolfile(doc, [...doc.atoms.keys()]).molblock.split('\n').filter((l) => l.startsWith('M  CHG')).flatMap((l) => l.trim().split(/ +/).slice(3).map(Number).filter((_, i) => i % 2));
+    expect(m.reduce((a, b) => a + b, 0)).toBe(-2);
+  });
+});
+
 describe('a − typed after a halogen', () => {
+  it('stays off an atom that has no room for another ligand', () => {
+    // no source needed: only that no boron, phosphorus or carbon gains a charge
+    for (const [label, alone] of [['CH2Cl-', false], ['PO2F2-', true], ['BF3-', true]] as const) {
+      const s = engine(drawn(label, 0, alone).doc);
+      expect([label, /\[(CH?\d?|PH?|BH?)-\]/.test(s ?? '')]).toEqual([label, false]);
+    }
+  });
+  // no source needed: the groups as their labels write them, four bonds on the boron (Molander and Ellis, as above)
   it.each([
     ['BF3-', 0, 'C[B-](F)(F)F'], ['BF3−', 0, 'C[B-](F)(F)F'], ['F3B-', 0, 'C[B-](F)(F)F'], ['CH2BF3-', 0, 'CC[B-](F)(F)F'],
     ['CH2BF3', -1, 'CC[B-](F)(F)F'], ['BF3', -1, 'C[B-](F)(F)F'], ['BCl3-', 0, 'C[B-](Cl)(Cl)Cl'],

@@ -69,7 +69,8 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
   const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0);
   if (at < 0) return -1;
   const m = atoms[at];
-  if (at !== 0 && m.hCount) m.hCount -= 1;
+  // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
+  if (at !== 0 && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
   m.charge += charge;
   return at;
 }

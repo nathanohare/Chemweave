@@ -2080,9 +2080,9 @@ class LabelBuilder {
   /** Atoms with more bonds than their element allows (counting written hydrogens). */
   overValent(charge0 = 0): OverValent[] {
     const out: OverValent[] = [];
-    // (a − beside the label goes on the atom the molfile writer gives it: the OH of OPO3H, the B of CH2BF3)
-    const site = charge0 < 0 ? negativeChargeSite(this.g.atoms, this.g.atoms.map((_, i) => this.used(i)), 0, charge0,
-      (i) => !!this.g.atoms[i].hCount || implicitHydrogens(this.g.atoms[i].z, Math.ceil(this.used(i) - 1e-6), 0) > 0) : 0;
+    // (a − beside the label goes on the atom the molfile writer gives it, in place of its hydrogen: the
+    // OH of OPO3H or CH2CO2H, the B of CH2BF3)
+    const site = charge0 === -1 ? negativeChargeSite(this.g.atoms, this.g.atoms.map((a, i) => this.used(i) - (a.hCount ?? 0)), 0, charge0) : 0;
     this.g.atoms.forEach((a, i) => {
       if (a.dummy || this.body.has(i)) return;
       // (an abbreviation has one bond: the last Me of PhNHMe or PhCOMe, a whole molecule with no bond
@@ -2094,7 +2094,7 @@ class LabelBuilder {
       const q = a.charge + (i === site ? charge0 : 0);
       // (PF6 − and SbF6 −: a negative charge lets a heavier P or Si make six bonds)
       const max = hypervalentAnionMax(a.z, q) ?? maxValence(a.z, q);
-      const used = this.used(i);
+      const used = this.used(i) - (i === site && i > 0 && a.hCount && a.z !== 5 && a.z !== 13 ? 1 : 0);
       if (max !== undefined && used > max) out.push({ atom: i, z: a.z, used, max, h: a.hCount ?? 0 });
     });
     return out;
@@ -2445,17 +2445,17 @@ class LabelBuilder {
   }
 
   /**
-   * The − typed after a halogen that is bonded to another atom is that atom's: BF3− on a carbon is a
-   * trifluoroborate, [B⁻]F3, and AlCl4− an aluminate; a halide with a bond of its own has a valence no halogen has.
+   * The − typed after a halogen of a boron, aluminum, silicon, phosphorus, arsenic or antimony with a bond
+   * more than it has uncharged is that atom's: BF3− on a carbon is a trifluoroborate, [B⁻]F3. Not where
+   * it has a double bond (PO2F2−, whose O takes it), nor a CH2Cl− or BF3− alone, no such ion.
    */
   private halidesCharge(): void {
     this.g.atoms.forEach((a, i) => {
       if (a.charge !== -1 || a.dummy || !HALIDES.has(a.z)) return;
       const own = this.g.bonds.filter((b) => b.a === i || b.b === i);
       const to = own.length === 1 && own[0].order === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
-      if (!c || c.dummy || c.z === 1 || c.charge || this.body.has(to)) return;
-      // (a halogen in the middle, ICl2−, has another atom on it)
-      if (HALIDES.has(c.z) && to !== 0 && this.used(to) < 2) return;
+      if (!c || c.dummy || c.charge || c.hCount || this.body.has(to) || !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
+      if (this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
       a.charge = 0;
       c.charge = -1;
     });
@@ -2463,6 +2463,8 @@ class LabelBuilder {
 }
 
 const HALIDES: ReadonlySet<number> = new Set([9, 17, 35, 53]);
+/** B, Al, Si, P, As and Sb, whose halides take one more ligand with a − of their own. */
+const ATE: ReadonlySet<number> = new Set([5, 13, 14, 15, 33, 51]);
 
 /** A bare O, S or Se, uncounted: the one inside the brackets of C(O), P(S) or P(Se). */
 const bareChalcogen = (it: Item | undefined): it is { tok: Token } => !!it && 'tok' in it && it.tok.kind === 'el'
@@ -3231,7 +3233,8 @@ export function formulaGroups(written: Token[]): Token[] {
 }
 
 /** A label read: its graph, atoms with too many bonds, and the atom each element token made (LabelBuilder.pos). */
-interface LabelRead { g: MiniGraph | null; over: OverValent[]; pos?: Map<number, number>; written?: Set<number> }
+/** `dianion`: the graph has a phosphate's 2− on its oxygens (phosphateDianion). */
+interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; pos?: Map<number, number>; written?: Set<number> }
 
 const graphCache = new Map<string, LabelRead>();
 
@@ -3353,7 +3356,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (r.g && b.shortOfHydrogens()) r.g = null;
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
-    if (anion) { r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
+    if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
     // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
     // dative bond: N≡N and O=O, as the species are, not the N–N or O–O chain a count is read as,
     // which the valence rule fills with hydrogens to hydrazine or hydrogen peroxide)
@@ -3765,7 +3768,7 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   const ion = ext === 0 && a.charge === -1 ? BARE_IONS[a.label?.trim() ?? ''] : undefined;
   if (ion) return ion;
   // (a phosphate's 2−, one on each of two oxygens: the graph carries its charges, negativeChargeSite adds none)
-  if (a.charge === -2 && a.label) return buildLabel(a.label, ext, -2).g;
+  if (a.charge === -2 && a.label) { const r = buildLabel(a.label, ext, -2); if (r.dianion) return r.g; }
   return a.label ? labelGraph(a.label, ext, a.charge ? undefined : bonds) : null;
 }
 
