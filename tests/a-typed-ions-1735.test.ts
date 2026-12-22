@@ -11,8 +11,9 @@ import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
 import { countElectrons } from '../src/chem/electrons';
 import { atomWarnings } from '../src/chem/warnings';
-import { labelPieces, tokenize } from '../src/chem/labels';
-import { splitCharge } from '../src/chem/species';
+import { elementNumber } from '../src/chem/elements';
+import { labelGraph, labelPieces, tokenize } from '../src/chem/labels';
+import { readSpecies, splitCharge } from '../src/chem/species';
 import { labelWithoutCharge } from '../src/chem/hydrogen-count';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -35,7 +36,7 @@ const IONS: [string, string, number][] = [
   ['CrO42-', 'CrO4', -2], ['Cr2O72-', 'Cr2O7', -2], ['MnO42-', 'MnO4', -2], ['UO22+', 'O2U', 2],
   ['PtCl42-', 'Cl4Pt', -2], ['CuCl42-', 'Cl4Cu', -2], ['ZnCl42-', 'Cl4Zn', -2], ['HgI42-', 'HgI4', -2], ['SiF62-', 'F6Si', -2], ['BeF42-', 'BeF4', -2],
   ['Fe(CN)63-', 'C6FeN6', -3], ['Fe(CN)64-', 'C6FeN6', -4], ['Fe(CO)42-', 'C4FeO4', -2], ['Co(NH3)63+', 'CoH18N6', 3], ['Cu(H2O)62+', 'CuH12O6', 2],
-  ['Hg22+', 'Hg2', 2], ['S22-', 'S2', -2], ['S42-', 'S4', -2], ['O22-', 'O2', -2], ['C22-', 'C2', -2],
+  ['Hg22+', 'Hg2', 2], ['S22-', 'S2', -2], ['S42-', 'S4', -2], ['Se22-', 'Se2', -2], ['O22-', 'O2', -2], ['C22-', 'C2', -2],
 ];
 
 describe('an ion typed with its charge straight after a count', () => {
@@ -48,20 +49,28 @@ describe('an ion typed with its charge straight after a count', () => {
     expect(labelPieces(doc.atoms.get(id)!.label!, undefined).map((p) => [p.text, p.sub ? 'sub' : p.sup ? 'sup' : ''])).toEqual([['S', ''], ['O', ''], ['4', 'sub'], ['2−', 'sup']]);
   });
 
-  it('is read the same in text, in a table and by the hydrogen count', () => {
+  it('has the same body and charge in text and for the hydrogen count', () => {
     for (const [label, , charge] of IONS) {
       const body = label.slice(0, -2);
       expect(splitCharge(label), label).toEqual({ body, charge });
-      expect(labelWithoutCharge(label, 1), label).toBe(body);
+      expect(labelWithoutCharge(label, tokenize(label).map((t) => elementNumber(t.text)).find((z) => z !== undefined && z > 1)!), label).toBe(body);
+    }
+    for (const [text, , charge] of IONS.filter(([t]) => /^(SO4|CO3|PO4|HPO4|PtCl4|Hg2|S4)/.test(t))) expect(readSpecies(text), text).toMatchObject({ charge });
+  });
+
+  it('on a structure is a phosphate or arsenate ester with both charges on its own oxygens', () => {
+    for (const [label, smiles] of [['OPO32-', 'COP(=O)([O-])[O-]'], ['OAsO32-', 'CO[As](=O)([O-])[O-]'], ['PO32-', 'CP(=O)([O-])[O-]']]) {
+      const doc = new Doc();
+      const id = doc.edit('Draw', () => { const c = doc.addAtom(0, 0), x = doc.addAtom(20, 0, 6, { label }); doc.addBond(c.id, x.id, 1); return x.id; });
+      const canon = (t: string) => { const m = RDKit.get_mol(t); const out = m?.get_smiles(); m?.delete(); return out; };
+      expect([label, canon(toMolfile(doc, [...doc.atoms.keys()]).molblock), atomWarnings(doc, doc.atoms.get(id)!)]).toEqual([label, canon(smiles), []]);
     }
   });
 
   it('puts the charge on an atom that can have it: no halogen or oxygen has 2−', () => {
     for (const label of ['SiF62-', 'BeF42-', 'SiO44-', 'SiO32-', 'SeO42-']) {
-      const { doc, id } = drawn(label), chg = /M {2}CHG(.*)/.exec(toMolfile(doc, [id]).molblock)![1].trim().split(/\s+/).map(Number);
-      const on = chg.slice(1).filter((_, i) => i % 2);
-      // no source needed: fluorine and oxygen in one bond, of 7 and 6 electrons, take one more
-      expect([label, on.every((q) => q === -1) || (on.length === 1 && chg[1] !== 7)]).toEqual([label, true]);
+      // no source needed: fluorine and oxygen in one bond, of 7 and 6 electrons, take at most one more
+      for (const a of labelGraph(label)!.atoms) if (a.z === 8 || a.z === 9) expect([label, a.charge >= -1]).toEqual([label, true]);
     }
   });
 
@@ -73,6 +82,13 @@ describe('an ion typed with its charge straight after a count', () => {
     expect(count('Fe(CN)64-')).toMatchObject({ charge: -4, oxidation: 2, dn: 6 });
     // the same ion in brackets
     expect(count('[PtCl4]2−')).toMatchObject({ charge: -2, oxidation: 2, dn: 8 });
+    expect(count('[Fe(CN)6]4-')).toMatchObject({ charge: -4, oxidation: 2, dn: 6 });
+    // tetracarbonylferrate is Fe(−2), d10 (ch. 25 and 19), the bis(phosphine) and bipyridine cations Pd(II), d8, and
+    // Cu(II), d9, tetraamminecopper too (ch. 27 and 28), and tris(oxalato)ferrate(III) d5 (ch. 25)
+    expect(count('Fe(CO)42−')).toMatchObject({ charge: -2, oxidation: -2, dn: 10 });
+    expect(count('Pd(PPh3)22+')).toMatchObject({ charge: 2, oxidation: 2, dn: 8 });
+    for (const label of ['Cu(bpy)22+', '[Cu(NH3)4]2+']) expect(count(label), label).toMatchObject({ charge: 2, oxidation: 2, dn: 9 });
+    expect(count('Fe(C2O4)33-')).toMatchObject({ charge: -3, oxidation: 3, dn: 5 });
   });
 });
 
@@ -86,7 +102,13 @@ describe('digits before a sign that count atoms', () => {
     expect(tokenize('Fe3+')).toMatchObject([{ text: 'Fe', count: 1, charge: '3+' }]);
   });
 
+  it('stay the fluorines of the BArF anion', () => {
+    // tetrakis[3,5-bis(trifluoromethyl)phenyl]borate, C32H12BF24−: four C8H3F6 on boron
+    expect(read('BArF24-').slice(0, 2)).toEqual(['C32H12BF24', -1]);
+    expect(readSpecies('BArF24-')).toMatchObject({ charge: -1 });
+  });
+
   it('are said to be unread in a cluster, not read as so many atoms', () => {
-    for (const label of ['Sn94-', 'Bi53+', 'I42+']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
+    for (const label of ['Sn94-', 'Bi53+', 'I42+', 'C602-', 'ReH92-']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
   });
 });

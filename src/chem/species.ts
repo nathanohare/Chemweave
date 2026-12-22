@@ -91,7 +91,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   m = t.length > 1000 ? null : /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
   if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
   // SO42−, Hg22+, Fe(CN)63−: typed on the line, the last digit the charge
-  const at = chargeDigitAt(t);
+  // (not in a species' own name, BArF24−)
+  const at = SPECIES_BY_NAME.has(t.slice(0, -1)) ? undefined : chargeDigitAt(t);
   if (at !== undefined) return { body: unbracket(t.slice(0, at)), charge: chargeOf(t.slice(at)) };
   // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
