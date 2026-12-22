@@ -11,6 +11,7 @@ Added: Canvas: a mechanism arrow started at an atom with no lone pair drawn adds
 Added: Canvas: Show/Hide Lone Pairs (Chemistry ▸ Labels and Numbers, or right-click) draws every lone pair missing from the selected atoms or the whole drawing, and takes them away again.
 Added: Canvas: pointing at an atom with a curved arrow tool shows its undrawn lone pairs in gray: drag from one to draw it with the arrow. Hold Alt and one follows the pointer around the atom.
 Added: Canvas: a lone pair tool that draws a bar instead of two dots, in Chemical Symbols.
+Changed: Canvas: a curved arrow started at a BH₄⁻ whose hydrogens aren't drawn says to draw the hydrogen, whose bond is where the arrow starts.
 Fixed: Canvas: an arrow or symbol stuck to a nitrile, alkyne or other straight part of a structure no longer jumps to the other side when the structure moves.
 Fixed: Canvas: Draw Next Intermediate keeps a charge whose plus or minus sign was moved off its label.
 Fixed: Canvas: mechanism arrows no longer bend around atoms, bonds and arrows of hidden figures.

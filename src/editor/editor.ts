@@ -3781,6 +3781,9 @@ export class Editor {
     const doc = this.doc;
     const at = tailEnd(doc, this.pushSpot(start), start);
     const from = startAt(doc, at, halfHead(t.style) ? 1 : 2);
+    // (BH4−, whose electrons to give are in a bond that isn't drawn)
+    const held = !from && at.kind === 'atom' && !halfHead(t.style) ? electronsOf(doc, at.id) : null;
+    if (held?.h) { this.onNotice('This arrow isn\'t attached: this atom has no lone pair. To start from its bond to a hydrogen, draw the hydrogen first (Show/Hide Explicit Hydrogens).'); return; }
     if (!from) { this.onNotice('This arrow isn\'t attached: there are no electrons to move where it starts. Start at a lone pair, a bond or, for a fishhook, an unpaired electron.'); return; }
     if (from.kind !== 'point' && !sameEnd(from, headEnd(doc, this.pushSpot(end), end)) && !endAt(doc, from, headEnd(doc, this.pushSpot(end), end), end)) this.onNotice('This arrow\'s head isn\'t attached: its electrons can\'t go there. End at an atom with room for them, a bond next to them or the gap where a bond forms.');
   }
