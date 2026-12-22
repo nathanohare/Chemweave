@@ -23,6 +23,7 @@ import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetal
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
+import { lineLigands } from './hapto-kekule';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -683,11 +684,34 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     if (g !== null) groups.set(m, g);
   }
 
+  /** A ligand bonded through the middle of these atoms to each of these metals: ηⁿ, X for an odd number of atoms, then L for each pair. */
+  const eta = (atoms: number[], to: number[]) => {
+    const n = atoms.length;
+    // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
+    const allene = hapticAllene(doc, atoms);
+    const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (atoms.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
+    for (const m of to) add(m, { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
+    // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
+    const charged = atoms.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
+    if (charged !== undefined && n % 2 && !allene) credit(charged, to.length);
+    // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
+    // gives the metal nothing, as in ferrocenecarboxylate)
+    for (const r of atoms) ownCounted.add(r);
+  };
+  // (the same ligand drawn with a line from the metal to each of its atoms, Split Hapto Bond, counts the same)
+  const onLines = new Set<number>();
+  for (const l of lineLigands(doc, metals, frag)) {
+    const spokes = doc.haptoWritten(l.atoms[0])?.spokes;
+    if (![...l.lines.values()].some((b) => spokes?.has(b.id))) continue;
+    eta(l.atoms, [l.metal]);
+    for (const b of l.lines.values()) onLines.add(b.id);
+  }
+
   // bonds to the metals, atom by atom (in order, so a bridging ligand's X goes to the metal with fewest so far)
   const donors = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b);
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
-    const all = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
+    const all = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
     const toMetal = all.filter((b) => isMetalId.has(b.a1 === id ? b.a2 : b.a1));
     if (!toMetal.length) continue;
     const metalOf = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -716,19 +740,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
       continue;
     }
-    // a ring or π-bond bonded through its middle: ηⁿ, X for an odd number of atoms, then L for each pair
+    // a ring or π-bond bonded through its middle
     if (a.multi) {
-      const n = a.multi.length;
-      // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
-      const allene = hapticAllene(doc, a.multi);
-      const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (a.multi.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
-      for (const b of toMetal) add(metalOf(b), { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
-      // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
-      const charged = a.multi.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
-      if (charged !== undefined && n % 2 && !allene) credit(charged, toMetal.length);
-      // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
-      // gives the metal nothing, as in ferrocenecarboxylate)
-      for (const r of a.multi) ownCounted.add(r);
+      eta(a.multi, toMetal.map(metalOf));
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it

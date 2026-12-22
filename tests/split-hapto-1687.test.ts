@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+// Split Hapto Bond, and a ligand drawn with a line from the metal to each of its atoms: the ligand
+// keeps the formula and the electron count it has with one bond to its middle.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc, isMetalAtom, type Atom, type BondDisplay } from '../src/model';
+import { TEMPLATES, freePlacement, placeTemplate } from '../src/chem/templates';
+import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
+import { toMolfile } from '../src/chem/molfile';
+import { hasImplicitH, implicitHydrogens } from '../src/chem/elements';
+import { countElectrons } from '../src/chem/electrons';
+import { StructureChecks } from '../src/chem/warnings';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readScene, sceneToDoc, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, type ChemFormat } from '../src/io/chem-formats';
+
+let RDKit: { get_mol(s: string): { get_descriptors(): string; delete(): void } };
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+
+// Masses of the most abundant isotopes: NIST, Atomic Weights and Isotopic Compositions
+// (physics.nist.gov/cgi-bin/Compositions/stand_alone.pl; Wang et al., Chin. Phys. C 2017, 41, 030003).
+const ISOTOPE: Record<string, number> = { H: 1.00782503, C: 12, N: 14.003074, O: 15.99491462, Si: 27.97692653, Cl: 34.96885268, Cr: 51.94050623, Fe: 55.93493633, Ru: 101.9043441 };
+const massOf = (formula: string) => [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((t, [, el, n]) => t + ISOTOPE[el] * Number(n || 1), 0);
+
+function exactMass(doc: Doc, files = false): number {
+  const m = RDKit.get_mol(toMolfile(doc, [...doc.atoms.keys()], '', { files }).molblock);
+  try { return (JSON.parse(m.get_descriptors()) as { exactmw: number }).exactmw; } finally { m.delete(); }
+}
+/** The hydrogens the drawing counts on its unlabeled atoms. */
+const drawnH = (doc: Doc) => [...doc.atoms.values()].filter((a) => !a.multi && !a.label && hasImplicitH(a.z))
+  .reduce((t, a) => t + implicitHydrogens(a.z, doc.valenceSum(a.id), a.charge), 0);
+const warnings = (doc: Doc) => { const c = new StructureChecks(doc); c.update(); return [...c.bonds.values()].flat(); };
+const hapto = (doc: Doc) => [...doc.bonds.values()].filter((b) => haptoEnd(doc, b)).map((b) => b.id);
+const split = (doc: Doc) => { const ids = hapto(doc); doc.edit('Split Hapto Bond', () => ids.forEach((id) => splitHapto(doc, id))); };
+const electrons = (doc: Doc) => countElectrons(doc, [...doc.atoms.values()].find((a) => isMetalAtom(a))!.id)
+  .map((c) => ({ dn: c.dn, l: c.l, x: c.x, z: c.z, ligands: c.ligands.map((r) => `${r.count} ${r.name} ${r.type}`).sort() }));
+
+interface Ligand {
+  n: number; orders: number | number[]; open?: boolean; metal?: number; atoms?: Record<number, Partial<Atom>>;
+  /** Groups on its atoms: [element, order of the bond]. */ on?: Record<number, [number, number]>;
+  /** A ring fused to its first two atoms: the orders of its new bonds. */ fused?: number[];
+}
+const CP = [2, 1, 2, 1, 1], ARENE = [2, 1, 2, 1, 2, 1];
+/** A ring (or an open chain) and a metal, not bonded yet. */
+function ligand(o: Ligand): { doc: Doc; ids: number[]; metal: number } {
+  const doc = new Doc();
+  let ids: number[] = [], metal = 0;
+  doc.edit('Draw', () => {
+    ids = Array.from({ length: o.n }, (_, i) => doc.addAtom(200 + 14 * Math.cos(i * 2 * Math.PI / o.n), 100 + 14 * Math.sin(i * 2 * Math.PI / o.n), 6, o.atoms?.[i] ?? {}).id);
+    for (let i = 0; i < (o.open ? o.n - 1 : o.n); i++) doc.addBond(ids[i], ids[(i + 1) % o.n], Array.isArray(o.orders) ? o.orders[i] : o.orders);
+    for (const [i, [z, order]] of Object.entries(o.on ?? {})) doc.addBond(ids[+i], doc.addAtom(300 + 20 * +i, 50, z).id, order);
+    if (o.fused) {
+      const chain = [ids[0], ...o.fused.slice(1).map((_, i) => doc.addAtom(400 + 14 * i, 100 + 9 * (i % 2)).id), ids[1]];
+      o.fused.forEach((order, i) => doc.addBond(chain[i], chain[i + 1], order));
+    }
+    metal = doc.addAtom(200, 160, o.metal ?? 26).id;
+  });
+  return { doc, ids, metal };
+}
+/** The same with a line from the metal to each of its atoms. */
+function onLines(o: Ligand, display: BondDisplay = 'solid', order = 1, reverse = false): Doc {
+  const { doc, ids, metal } = ligand(o);
+  doc.edit('Draw', () => { for (const id of ids) reverse ? doc.addBond(id, metal, order, display) : doc.addBond(metal, id, order, display); });
+  return doc;
+}
+/** The same bonded through its middle. */
+function onMiddle(o: Ligand): Doc {
+  const { doc, ids, metal } = ligand(o);
+  doc.edit('Draw', () => bondHapto(doc, metal, ids));
+  return doc;
+}
+
+const template = (id: string) => {
+  const doc = new Doc();
+  doc.edit('Template', () => placeTemplate(doc, TEMPLATES.find((t) => t.id === id)!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)));
+  return doc;
+};
+
+describe('Split Hapto Bond', () => {
+  it('keeps the formula of each complex in the templates, drawn and saved', () => {
+    const cases: [string, string][] = [
+      ['ferrocene', 'C10H10Fe'], ['decamethylferrocene', 'C20H30Fe'], ['bis-benzene-cr', 'C12H12Cr'], ['arene-cr-co3', 'C9H6CrO3'], ['cymene-ru-dimer', 'C20H28Cl4Ru2'],
+    ];
+    for (const [id, formula] of cases) {
+      const doc = template(id), h = drawnH(doc);
+      expect([id, exactMass(doc).toFixed(2)]).toEqual([id, massOf(formula).toFixed(2)]);
+      split(doc);
+      expect(hapto(doc)).toEqual([]);
+      expect([id, exactMass(doc).toFixed(2), exactMass(doc, true).toFixed(2), drawnH(doc)]).toEqual([id, massOf(formula).toFixed(2), massOf(formula).toFixed(2), h]);
+    }
+  });
+  it('keeps the formula and the electron count of every template with a hapto bond, and gives them back when undone', () => {
+    let n = 0;
+    for (const t of TEMPLATES) {
+      const doc = template(t.id);
+      if (!hapto(doc).length || t.id === 'tebbe') continue;
+      n++;
+      const metal = [...doc.atoms.values()].some((a) => isMetalAtom(a));
+      const now = () => [t.id, exactMass(doc).toFixed(3), drawnH(doc), metal && t.id !== 'uranocene' ? electrons(doc).map((c) => [c.dn, c.l + c.x]) : null];
+      const before = now();
+      split(doc);
+      const eta2 = ['alkene-complex', 'ethylene', 'cod', 'nbd'].includes(t.id);
+      // (an alkene becomes a metallacyclopropane, whose two bonds count as X2 for its L)
+      expect(eta2 ? now().slice(0, 3) : now()).toEqual(eta2 ? before.slice(0, 3) : before);
+      doc.undo();
+      expect(now()).toEqual(before);
+    }
+    expect(n).toBeGreaterThan(40);
+  });
+  it('draws a split alkene as a metallacyclopropane and an alkyne as a metallacyclopropene, with their hydrogens', () => {
+    for (const [order, after, formula] of [[2, 1, 'C2H4Fe'], [3, 2, 'C2H2Fe']] as const) {
+      const doc = onMiddle({ n: 2, orders: [order], open: true });
+      expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
+      split(doc);
+      const pi = [...doc.bonds.values()].find((b) => !isMetalAtom(doc.atoms.get(b.a1)) && !isMetalAtom(doc.atoms.get(b.a2)))!;
+      expect([pi.order, doc.bonds.size]).toEqual([after, 3]);
+      expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
+      doc.undo();
+      expect(doc.bonds.get(pi.id)!.order).toBe(order);
+    }
+  });
+  it('gives partial bonds, which take no hydrogen, where a line would take one: an agostic C–H, two atoms of a benzene ring', () => {
+    const cases: [Doc, string][] = [];
+    const agostic = ligand({ n: 2, orders: [1], open: true, atoms: { 1: { z: 1 } } });
+    agostic.doc.edit('Draw', () => bondHapto(agostic.doc, agostic.metal, agostic.ids));
+    cases.push([agostic.doc, 'CH4Fe']);
+    for (const orders of [1.5, ARENE]) {
+      const { doc, ids, metal } = ligand({ n: 6, orders, metal: 24 });
+      doc.edit('Draw', () => bondHapto(doc, metal, [ids[1], ids[2]]));
+      cases.push([doc, 'C6H6Cr']);
+    }
+    for (const [doc, formula] of cases) {
+      expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
+      split(doc);
+      expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
+      expect(hapto(doc)).toEqual([]);
+    }
+  });
+});
+
+describe('a ligand with a line from the metal to each of its atoms', () => {
+  const label = (text: string) => Object.fromEntries([0, 1, 2, 3, 4].map((i) => [i, { label: text }]));
+  const cases: [string, Ligand, string][] = [
+    ['C5H4CH3', { n: 5, orders: CP, on: { 0: [6, 1] } }, 'C6H7Fe'], ['C5H4CH3, aromatic', { n: 5, orders: 1.5, on: { 0: [6, 1] } }, 'C6H7Fe'],
+    ['five CMe labels', { n: 5, orders: CP, atoms: label('CMe') }, 'C10H15Fe'], ['five CH labels', { n: 5, orders: CP, atoms: label('CH') }, 'C5H5Fe'],
+    ['a CSiMe3 label', { n: 5, orders: CP, atoms: { 0: { label: 'CSiMe3' } } }, 'C8H13SiFe'],
+    ['indenyl', { n: 5, orders: 1.5, fused: [1.5, 1.5, 1.5, 1.5, 1.5] }, 'C9H7Fe'],
+    ['benzene', { n: 6, orders: ARENE, metal: 24 }, 'C6H6Cr'], ['benzene, aromatic', { n: 6, orders: 1.5, metal: 24 }, 'C6H6Cr'],
+    ['naphthalene', { n: 6, orders: ARENE, metal: 24, fused: [1, 2, 1, 2, 1] }, 'C10H8Cr'],
+    ['cyclobutadiene', { n: 4, orders: [2, 1, 2, 1] }, 'C4H4Fe'], ['cyclooctatetraene', { n: 8, orders: [2, 1, 2, 1, 2, 1, 2, 1] }, 'C8H8Fe'],
+    ['azulene, by its seven-ring', { n: 7, orders: [1, 2, 1, 2, 1, 2, 1], fused: [2, 1, 2, 1] }, 'C10H8Fe'],
+    ['an allyl with a CH3', { n: 3, orders: [2, 1], open: true, on: { 1: [6, 1] } }, 'C4H7Fe'], ['butadiene', { n: 4, orders: [2, 1, 2], open: true }, 'C4H6Fe'],
+    ['pyrrolyl', { n: 5, orders: [1, 2, 1, 2, 1], atoms: { 0: { z: 7 } } }, 'C4H4NFe'], ['pyridine', { n: 6, orders: ARENE, atoms: { 0: { z: 7 } } }, 'C5H5NFe'],
+  ];
+  it('has the formula it has bonded through its middle, drawn, saved and opened from CDXML', () => {
+    for (const [name, o, formula] of cases) {
+      const lines = onLines(o), middle = onMiddle(o), mass = massOf(formula).toFixed(2);
+      expect([name, exactMass(middle).toFixed(2)]).toEqual([name, mass]);
+      expect([name, exactMass(lines).toFixed(2), exactMass(lines, true).toFixed(2), drawnH(lines)]).toEqual([name, mass, mass, drawnH(middle)]);
+      expect([name, exactMass(readCdxml(writeCdxml(lines)).doc).toFixed(2)]).toEqual([name, mass]);
+    }
+  });
+  it('has it, and its lines, saved as a molfile, MRV, CML or KET file and opened', () => {
+    const files: [ChemFormat, (doc: Doc) => string][] = [['mol', (d) => writeMolFile(d).text], ['mol', (d) => writeMolFile(d, '', { v3000: true }).text], ['mrv', (d) => writeMrvFile(d).text], ['cml', (d) => writeCmlFile(d).text], ['ket', (d) => writeKetFile(d).text]];
+    for (const [name, o, formula] of cases.filter(([n]) => ['C5H4CH3', 'benzene', 'butadiene', 'an allyl with a CH3'].includes(n))) for (const [format, write] of files) {
+      const doc = onLines(o), opened = sceneToDoc(readScene(format, write(doc))!, doc.style).doc;
+      expect([name, format, exactMass(opened).toFixed(2), opened.bonds.size]).toEqual([name, format, massOf(formula).toFixed(2), doc.bonds.size]);
+    }
+  });
+  it('has it with dative, ionic, hydrogen, dashed and partial lines too, whichever way they were drawn', () => {
+    const looks: [BondDisplay, number][] = [['dative', 1], ['ionic', 1], ['hydrogen', 1], ['dashed', 1], ['solid', 0.5]];
+    for (const [display, order] of looks) for (const reverse of [false, true]) {
+      const doc = onLines({ n: 5, orders: CP }, display, order, reverse);
+      for (const files of [false, true]) expect([display, reverse, files, exactMass(doc, files).toFixed(2)]).toEqual([display, reverse, files, massOf('C5H5Fe').toFixed(2)]);
+      expect(drawnH(doc)).toBe(5);
+    }
+  });
+  it('has it where a Cp ring is drawn with its charge', () => {
+    for (const orders of [1.5, CP]) {
+      const doc = onLines({ n: 5, orders, atoms: { 4: { charge: -1 } } });
+      expect([exactMass(doc).toFixed(2), exactMass(doc, true).toFixed(2), drawnH(doc)]).toEqual([massOf('C5H5Fe').toFixed(2), massOf('C5H5Fe').toFixed(2), 5]);
+    }
+  });
+  it('gives the metal the electrons it gives bonded through its middle', () => {
+    for (const [name, o] of cases) if (!o.atoms || o.n !== 5) expect([name, electrons(onLines(o))]).toEqual([name, electrons(onMiddle(o))]);
+    // (Cp is L2X, benzene L3, an allyl LX: Green, J. Organomet. Chem. 1995, 500, 127)
+    const types = (o: Ligand) => electrons(onLines(o))[0].ligands;
+    expect([types({ n: 5, orders: CP }), types({ n: 6, orders: ARENE }), types({ n: 3, orders: [2, 1], open: true })])
+      .toEqual([['1 η⁵-C₅ ring L2X'], ['1 η⁶-arene L3'], ['1 η³-allyl LX']]);
+  });
+  it('leaves a metallacycle and a metallacyclopropene as drawn, with bonds of their own', () => {
+    // (a ferracyclopentene, Fe on both ends of but-2-ene-1,4-diyl; a ferracyclopropene: each line takes a hydrogen's place)
+    const five = ligand({ n: 4, orders: [1, 2, 1], open: true });
+    five.doc.edit('Draw', () => { for (const i of [0, 3]) five.doc.addBond(five.metal, five.ids[i]); });
+    expect(exactMass(five.doc)).toBeCloseTo(massOf('C4H6Fe'), 2);
+    expect(exactMass(onLines({ n: 2, orders: [2], open: true }))).toBeCloseTo(massOf('C2H2Fe'), 2);
+    expect(electrons(five.doc)[0].x).toBe(2);
+  });
+  it('leaves the open face of a boron cage as drawn, each boron with its own hydrogen', () => {
+    // (a square of BH under a boron, joined to one another: no π-ligand, so nothing in it changes)
+    const { doc, ids, metal } = ligand({ n: 4, orders: 1, atoms: { 0: { z: 5 }, 1: { z: 5 }, 2: { z: 5 }, 3: { z: 5 } } });
+    const top = doc.edit('Draw', () => { const t = doc.addAtom(200, 100, 5).id; for (const id of ids) doc.addBond(t, id); return t; });
+    const before = ids.map((id) => doc.valenceSum(id));
+    doc.edit('Draw', () => { for (const id of ids) doc.addBond(metal, id); });
+    expect([before, doc.haptoWritten(ids[0])?.spokes.size ?? 0, doc.degree(top)]).toEqual([[3, 3, 3, 3], 0, 4]);
+  });
+  it('has no warning about its aromatic bonds where they are right', () => {
+    const lines = (o: Ligand) => warnings(onLines(o));
+    for (const [, o] of cases) if (o.orders === 1.5) expect(lines(o)).toEqual([]);
+    expect(lines({ n: 3, orders: 1.5, open: true, on: { 1: [6, 1] } })).toEqual([]);
+  });
+});

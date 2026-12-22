@@ -3353,7 +3353,12 @@ export class Editor {
     if (metals.length !== 1 || rest.length < 2) return WHY.hapto;
     const m = metals[0];
     doc.edit('Add Hapto Bond', () => {
-      for (const a of rest) { const b = doc.bondBetween(m.id, a.id); if (b) doc.removeBond(b.id); }
+      const own = rest.map((a) => doc.bondBetween(m.id, a.id));
+      // (a metallacyclopropane or -propene, whose two bonds to the metal become one, is the alkene or alkyne it
+      // was split from, with its hydrogens kept: see splitHapto)
+      const pi = rest.length === 2 && rest.every((a) => a.z !== 1) && own.every((b) => b?.order === 1 && !outsideValence(b)) ? doc.bondBetween(rest[0].id, rest[1].id) : undefined;
+      if (pi && (pi.order === 1 || pi.order === 2)) doc.updateBond(pi.id, { order: pi.order + 1 });
+      for (const b of own) if (b) doc.removeBond(b.id);
       bondHapto(doc, m.id, rest.map((a) => a.id));
     });
     this.changed();

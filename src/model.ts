@@ -3381,11 +3381,12 @@ export class Doc {
     // carboxylate's O–C–O) counts as the molfile writer writes it, whatever orders its bonds were
     // drawn with: one Kekulé form, and one atom the anion, with one bond fewer to give (the CH2 at an
     // allyl's end, the O of a formate), so the drawing's formula is the file's.
-    const hapto = this.haptoWritten();
+    // One drawn with a line from the metal to each of its atoms counts the same (lineLigands).
+    const hapto = this.haptoWritten(atomId);
     let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
-      if (outsideValence(b)) continue;
+      if (outsideValence(b) || hapto?.spokes.has(bid)) continue;
       const order = hapto?.kekule.get(bid) ?? b.order;
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += order;
       else { own += order; if (order === 1.5) aromatic++; }
@@ -3413,11 +3414,16 @@ export class Doc {
   }
 
   /**
-   * The Kekulé forms of the odd ligands bonded to a metal through their middle, as the molfile
-   * writer writes them (chem/hapto-kekule.ts). Worked out once for each version of the drawing.
+   * The Kekulé forms of the ligands bonded to a metal through their middle, or by a line to each
+   * atom, as the molfile writer writes them (chem/hapto-kekule.ts). Worked out once for each version
+   * of the drawing, and not at all for an atom that can be in none: in a drawing with no hapto bond,
+   * one with no metal of three bonds or more beside it.
    */
-  private haptoWritten(): HaptoKekule | null {
-    if (!this.centresOf.size) return null;
+  haptoWritten(atomId: number): HaptoKekule | null {
+    if (!this.centresOf.size && !(this.adj.get(atomId) ?? []).some((bid) => {
+      const b = this.bonds.get(bid)!, o = b.a1 === atomId ? b.a2 : b.a1;
+      return (this.adj.get(o)?.length ?? 0) >= 3 && isMetalAtom(this.atoms.get(o));
+    })) return null;
     if (this.haptoMemo?.version !== this.version) this.haptoMemo = { version: this.version, got: drawnHaptoKekule(this) };
     return this.haptoMemo.got;
   }

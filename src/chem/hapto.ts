@@ -4,7 +4,7 @@
 // MultiAttachment node), and n in ηⁿ is how many atoms that is (IUPAC Red Book IR-10.2.5.1).
 
 import type { Atom, Bond, BondDisplay, Doc } from '../model';
-import { isCentre, isMetalAtom, outsideValence } from '../model';
+import { PARTIAL, isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment, inPolygon } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
@@ -303,8 +303,8 @@ export function haptoEnd(doc: Doc, b: Bond): Atom | null {
 }
 
 /**
- * Turn a hapto bond into one bond to each of its atoms (some draw ferrocene that way), or
- * bonds from a metal to two or more of these atoms into one hapto bond. Call inside an edit.
+ * Turn a hapto bond into one bond to each of its atoms (some draw ferrocene that way). The
+ * ligand keeps its formula. Call inside an edit.
  */
 export function splitHapto(doc: Doc, bondId: number): number[] {
   const b = doc.bonds.get(bondId);
@@ -314,8 +314,21 @@ export function splitHapto(doc: Doc, bondId: number): number[] {
   if (!c) return [];
   const metal = c.id === b.a1 ? b.a2 : b.a1;
   const out: number[] = [];
+  const display = b.display === 'dative' ? 'solid' : b.display;
+  const atoms = c.multi!, free = atoms.filter((id) => !doc.bondBetween(metal, id));
+  // The two atoms of an alkene or alkyne each get a bond of their own, so their double or triple bond is
+  // drawn with one bond less, a metallacyclopropane or -propene: the ligand keeps its hydrogens.
+  const pi = atoms.length === 2 && free.length === 2 && !outsideValence({ order: 1, display }) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
+  const lower = pi && (pi.order === 2 || pi.order === 3);
+  if (lower) doc.updateBond(pi.id, { order: pi.order === 3 ? 2 : 1 });
   doc.removeBond(bondId);
-  for (const id of c.multi!) if (!doc.bondBetween(metal, id)) out.push(doc.addBond(metal, id, 1, b.display === 'dative' ? 'solid' : b.display, b.s ? { s: b.s } : {}).id);
+  for (const id of free) out.push(doc.addBond(metal, id, 1, display, b.s ? { s: b.s } : {}).id);
+  // The lines to a ring, an allyl or a diene take none of its atoms' valence (lineLigands). One that would
+  // take a hydrogen's place (an agostic C–H, two atoms of a benzene ring) is a partial bond, which doesn't.
+  if (!lower) {
+    const taking = out.filter((id) => { const x = doc.bonds.get(id)!; return !outsideValence(x) && !doc.haptoWritten(x.a2)?.spokes.has(id); });
+    for (const id of taking) doc.updateBond(id, { order: PARTIAL });
+  }
   return out;
 }
 
