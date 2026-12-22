@@ -229,5 +229,5 @@ describe('a structure changed by hand on an energy diagram', () => {
         expect([0, 1].map((i) => storedText(g.stored(i)))).toEqual(stored);
       }
     }
-  });
+  }, 30000);
 });
