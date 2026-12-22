@@ -2218,14 +2218,16 @@ export class SheetView {
     const s = this.sheet!, cell = s.cell(r, c);
     if (!cell) return this.measureRunning(r, c);
     // (every row's last text is measured for the page breaks, after every edit: kept by the cell, which an edit replaces)
-    const text = s.shownText(r, c), style = s.shownStyleAt(r, c), kept = this.runningWidths.get(cell);
-    if (kept && kept.text === text && kept.zoom === this.zoom && (kept.style === style || JSON.stringify(kept.style) === JSON.stringify(style))) return kept.w;
+    const text = s.shownText(r, c), look = this.chemLook(s.shownStyleAt(r, c), s.values.get(keyOf(r, c)) ?? null, runsOf(cell));
+    // (all that decides the width: the font holds the zoom and the workbook's own font too)
+    const key = JSON.stringify([text, this.font(look), look?.chem, look?.strike, look?.pos]), kept = this.runningWidths.get(cell);
+    if (kept?.key === key) return kept.w;
     const w = this.measureRunning(r, c);
-    this.runningWidths.set(cell, { text, style, zoom: this.zoom, w });
+    this.runningWidths.set(cell, { key, w });
     return w;
   }
 
-  private runningWidths = new WeakMap<object, { text: string; style: CellStyle | undefined; zoom: number; w: number }>();
+  private runningWidths = new WeakMap<object, { key: string; w: number }>();
 
   private measureRunning(r: number, c: number): number {
     const s = this.sheet!, v = s.values.get(keyOf(r, c)) ?? null;
