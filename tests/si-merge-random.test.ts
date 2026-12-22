@@ -351,8 +351,9 @@ class Run {
       expect(h.state.conflicts).toEqual(all[0].state.conflicts);
       for (const p of this.people) sameItems(viewOf(h.state, p.who), viewOf(all[0].state, p.who));
     }
-    // nobody who has something before them deleted it
-    this.people.forEach((p, i) => { for (const c of all[0].state.conflicts) if (c.state === 'open' && c.kind === 'deleted' && c.who === p.who && !all[0].state.groups.some((g) => g.entry.who === p.who && g.of.some((v) => v.reg.item === c.key) && g.touches.some((v) => v.entry?.who === p.who))) for (const id of [C, C2]) if (c.ids?.includes(id)) expect([...before[i].keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`)), `${p.who} has ${id}, and does not delete it`).toBe(false); });
+    // nobody who has something before them deleted it (unless someone took back that it stays, which they get only now)
+    const isDue = (id: string): boolean => all[0].state.versions(`${id}@in`).some((v) => !!v.undo);
+    this.people.forEach((p, i) => { for (const c of all[0].state.conflicts) if (c.state === 'open' && c.kind === 'deleted' && c.who === p.who) for (const id of [C, C2]) if (c.ids?.includes(id) && !isDue(id)) expect([...before[i].keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`)), `${p.who} has ${id}, and does not delete it`).toBe(false); });
     // the shared project written and read again
     const p = new Person('t', small()); p.h = all[0]; p.blobs = blobs; p.files = new Map();
     const got = openHistory(reopen(p));
