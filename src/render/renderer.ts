@@ -13,10 +13,11 @@ import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
 import { FADE, tint } from '../colours';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG } from '../geom';
+import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
+import { chainSide } from '../chem/double-bond-side';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
@@ -26,7 +27,7 @@ import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, sh
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
-import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
+import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
@@ -84,8 +85,8 @@ interface AtomCache {
   /** All the label's letters (without the charge), for a bond that starts from a letter further along. */
   allInk: Ink[];
   margin: number;
-  /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops. */
-  charge?: { index: number; hit: Rect[]; cut: Rect[] };
+  /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
+  charge?: { index: number; hit: Rect[]; cut: Rect[]; ink: Ink[]; near: number; gap: number };
   /** The font list the label is set in: the drawing's, or the atom's own. */
   stack: string;
 }
@@ -93,8 +94,9 @@ interface AtomCache {
 /** How far along p→q a bond from p starts so as to clear p's charge: 0 unless it would touch the sign. `extra` is how much further to each side it reaches there than a plain line (a wedge's wide end). */
 function chargeCut(p: Vec, q: Vec, c: AtomCache['charge'], extra = 0): number {
   if (!c) return 0;
-  const m = Math.max(extra, 0), far = (r: Rect) => passParam(p, q, m ? { x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m } : r);
-  return c.hit.every((r) => far(r) <= 0) ? 0 : Math.max(...c.cut.map(far));
+  const plain = c.hit.every((r) => passParam(p, q, r) <= 0) ? 0 : Math.max(...c.cut.map((r) => passParam(p, q, r)));
+  // (a wide end is square across the bond: measured along it, not by a box grown to each side, which would cut a wedge at 30° to a stub)
+  return extra > 0 ? Math.max(plain, inkCut(p, q, c.ink, c.gap, c.near + extra)) : plain;
 }
 
 interface BondCache {
@@ -526,7 +528,8 @@ export class Renderer {
       const grow = (m: number): Rect[] => ink.map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
       // (the signs are small, so three quarters of the label margin keeps the same look of space)
       const near = doc.style.lineWidth * k / 2 + CHARGE_ROOM * size;
-      c.charge = { index: layout.charge, hit: grow(near), cut: grow(Math.max(near, atomMargin(doc.style, a) * 0.75)) };
+      const gap = Math.max(near, atomMargin(doc.style, a) * 0.75);
+      c.charge = { index: layout.charge, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
     }
     return c;
   }
@@ -612,17 +615,7 @@ export class Renderer {
           if (!right || !left) side = right ? 1 : -1;
           else side = right.doubles !== left.doubles ? (right.doubles > left.doubles ? 1 : -1) : right.size !== left.size ? (right.size < left.size ? 1 : -1) : -1;
         } else {
-          // Outside rings: centred at the end of a chain with two bonds at one atom (a ketone) or
-          // none (ethene), otherwise on the side with more substituents, and on the left if even.
-          const n1 = doc.neighbors(p.id).filter((x) => x.id !== q.id);
-          const n2 = doc.neighbors(q.id).filter((x) => x.id !== p.id);
-          const others = [...n1, ...n2];
-          if ((n1.length === 0 || n2.length === 0) && others.length !== 1) side = 0;
-          else {
-            let s = 0;
-            for (const o of others) s += Math.sign(dot(sub(o, p), nrm));
-            side = s === 0 ? -1 : Math.sign(s);
-          }
+          side = chainSide(doc, p, q);
         }
       }
       c.side = side;
@@ -1056,7 +1049,21 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** A numbered point of attachment: a black diamond with the number in white. */
+  /** A polymer bead point of attachment: a shaded ball at the end of the bond. */
+  private drawAttachBead(ctx: CanvasRenderingContext2D, doc: Doc, a: Atom): void {
+    const k = a.s ?? 1, r = attachBeadSize(doc.style.labelSize * k);
+    const ball: Shape = { id: -1, kind: 'oval', x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r, filled: true, fill: 'shaded', ...(a.color ? { color: a.color } : {}) };
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+    this.paintFill(ctx, ball, ball.x1, ball.y1, 2 * r, 2 * r);
+    ctx.strokeStyle = a.color ?? '#000';
+    ctx.lineWidth = 0.6 * doc.style.lineWidth * k;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** A point of attachment drawn as a black diamond, its number (when it has one) in white. */
   private drawAttachDiamond(ctx: CanvasRenderingContext2D, doc: Doc, a: Atom, curFont: string): string {
     const L = doc.style.labelSize * (a.s ?? 1);
     const h = attachDiamondSize(L);
@@ -1068,6 +1075,7 @@ export class Renderer {
     ctx.lineTo(a.x - h, a.y);
     ctx.closePath();
     ctx.fill();
+    if (a.attachNum === undefined) { ctx.fillStyle = '#000'; return curFont; }
     const text = String(a.attachNum);
     const size = 0.75 * L;
     const f = `${size}px ${FONT_STACK}`;
@@ -1274,6 +1282,7 @@ export class Renderer {
       if (a.showNumber && a.atomNumber && !typing) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
       if (hasAttachDiamond(a) && !typing) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
       if (a.attach === 'Star' && !typing) this.drawAttachStar(ctx, doc, a);
+      if (a.attach === 'PolymerBead' && !typing) this.drawAttachBead(ctx, doc, a);
       if (checks?.forAtom(a)) warns.push(this.warningBox(doc, a, info));
     }
     curFont = this.drawStereoLabels(ctx, doc, atoms, bondSet, curFont);
