@@ -43,6 +43,15 @@ export function noteFileSpill(cell: Cell | undefined, R: Range): void {
   if (cell) fileSpills.set(cell, { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 });
 }
 
+/**
+ * The block a formula's cell filled in the file: a legacy array formula's, or a dynamic array formula's this program
+ * can't work out (an error here that fills none).
+ */
+function blockSize(s: Sheet, k: number, c: Cell | undefined): { rows: number; cols: number } | undefined {
+  if (!c) return undefined;
+  return c.array ?? (c.input?.startsWith('=') && !s.spills.has(k) && isError(s.values.get(k)) ? fileSpills.get(c) : undefined);
+}
+
 /** A number for a piece of text (FNV-1a). */
 function hash(text: string, h = 0x811c9dc5): number {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
@@ -107,13 +116,13 @@ export function freeBlock(s: Sheet, key: number, size: { rows: number; cols: num
 }
 
 /**
- * The blocks of a sheet's legacy array formulas of more than one cell that fill none here (their
+ * The blocks of a sheet's array formulas of more than one cell that fill none here (their
  * formulas being ones this program can't work out); those that do fill theirs are in spillOwner.
  */
 function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
   const out: { key: number; R: Range }[] = [];
   for (const [k, c] of s.cells) {
-    const a = c.array;
+    const a = blockSize(s, k, c);
     if (!a || a.rows * a.cols === 1 || !c.input?.startsWith('=') || s.spills.has(k)) continue;
     const r = rowOf(k), col = colOf(k);
     out.push({ key: k, R: { r1: r, c1: col, r2: Math.min(MAX_ROWS - 1, r + a.rows - 1), c2: Math.min(MAX_COLS - 1, col + a.cols - 1) } });
@@ -122,14 +131,14 @@ function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
 }
 
 /**
- * For saving: freeBlock for each legacy array formula's cell, worked out once a sheet (null where
+ * For saving: freeBlock for each cell of an array formula this program can't work out, worked out once a sheet (null where
  * the cell holds none, or one that fills a block here).
  */
 export function blockFinder(): (s: Sheet, k: number) => Range | null {
   const bySheet = new Map<Sheet, { others: { key: number; R: Range }[]; got: Map<number, Range | null> }>();
   return (s, k) => {
-    const c = s.cells.get(k), a = c?.array;
-    if (!a || a.rows * a.cols === 1 || !c.input?.startsWith('=') || s.spills.has(k)) return null;
+    const c = s.cells.get(k), a = blockSize(s, k, c);
+    if (!a || a.rows * a.cols === 1 || !c?.input?.startsWith('=') || s.spills.has(k)) return null;
     let on = bySheet.get(s);
     if (!on) bySheet.set(s, (on = { others: legacyBlocks(s), got: new Map() }));
     let R = on.got.get(k);
@@ -138,12 +147,12 @@ export function blockFinder(): (s: Sheet, k: number) => Range | null {
   };
 }
 
-/** The cells of a legacy array formula's block (other than its own) with values kept from the file. */
+/** The cells of an array formula's block (other than its own) with values kept from the file. */
 export function keptBlockCells(s: Sheet, k: number): number[] {
   const cell = s.cells.get(k);
-  const block = cell && kept.get(cell)?.block;
-  if (!block || !cell.array) return [];
-  return block.filter((b) => b.dr < cell.array!.rows && b.dc < cell.array!.cols).map((b) => keyOf(rowOf(k) + b.dr, colOf(k) + b.dc));
+  const block = cell && kept.get(cell)?.block, size = blockSize(s, k, cell);
+  if (!block || !size) return [];
+  return block.filter((b) => b.dr < size.rows && b.dc < size.cols).map((b) => keyOf(rowOf(k) + b.dr, colOf(k) + b.dc));
 }
 
 /** The other cells of a legacy array formula's block whose values in the file differ from the errors worked out here. */
@@ -311,7 +320,8 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const now = s.values.get(k);
       if (!cell?.input?.startsWith('=') || !isError(now)) continue;
       const value = valueOf(fv);
-      const block = cell.array && cell.array.rows * cell.array.cols > 1 ? blockValues(s, k, cell.array, list) : undefined;
+      const size = blockSize(s, k, cell);
+      const block = size && size.rows * size.cols > 1 ? blockValues(s, k, size, list) : undefined;
       if (!differs(value, now) && !block) continue;
       const used = { h: 0 };
       const refs = refsOf(book, s, cell.input, 0, used);
@@ -482,9 +492,9 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       for (const sh of book.sheets) {
         const m = new Map<number, [number, Value]>();
         for (const [at, c] of sh.cells) {
-          const block = kept.get(c)?.block;
-          if (!block || !c.array) continue;
-          for (const b of block) if (b.dr < c.array.rows && b.dc < c.array.cols) m.set(keyOf(rowOf(at) + b.dr, colOf(at) + b.dc), [at, b.value]);
+          const block = kept.get(c)?.block, size = block && blockSize(sh, at, c);
+          if (!block || !size) continue;
+          for (const b of block) if (b.dr < size.rows && b.dc < size.cols) m.set(keyOf(rowOf(at) + b.dr, colOf(at) + b.dc), [at, b.value]);
         }
         if (m.size) members.set(sh, m);
       }
