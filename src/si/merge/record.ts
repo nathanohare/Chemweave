@@ -266,8 +266,8 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     for (const k of cur.cols) if (!colKeys.includes(k)) { w.write(k, null); w.deletions.push({ of: [k], with: [], ids: [] }); }
     // its rows, by the columns there were
     const both = oldCols.flatMap((i, j) => (i < 0 ? [] : [[i, j] as const])), row = (r: readonly string[], n: 0 | 1): string[] => both.map((x) => r[x[n]]);
-    const olds = cur.cells.map((r) => row(r, 0)), news = g.rows.map((r) => row(r, 1)), had = cur.rows.map((key, i) => ({ key, text: JSON.stringify(olds[i]) })), after = news.map((r) => JSON.stringify(r));
-    const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); }, (i) => `${own} ${after[i]}`, false, rowsOf(olds, news));
+    const olds = cur.cells.map((r) => row(r, 0)), news = g.rows.map((r) => row(r, 1)), had = cur.rows.map((key, i) => ({ key, text: JSON.stringify(olds[i]) })), after = news.map((r) => JSON.stringify(r)), rows = rowsOf(olds, news);
+    const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); }, (i) => (rows.instead.has(i) ? `instead ${had[rows.instead.get(i)!].key}` : `${own} ${after[i]}`), false, rows.from);
     rowKeys.forEach((rk, i) => colKeys.forEach((ck, j) => {
       const key = `${item}@x/${regOf(rk!)!.part}/${regOf(ck!)!.part}`, r = cur.rows.indexOf(rk!), c = oldCols[j];
       const was = r >= 0 && c >= 0 ? cur.cells[r][c] : (view.val(key) ?? BLANK);
@@ -409,10 +409,11 @@ function columnsOf(from: readonly string[][], to: readonly string[][], n: number
  * of what only it says is in. When its cells say different things about that (numbered rows whose
  * contents were sorted), or nothing does (another compound in its place), it is a new one, and the
  * old one is taken out: what someone else typed there meanwhile then waits, and is not given to
- * another compound.
+ * another compound. `instead`: the ones that were written in the place of an old one, so that two
+ * people's are two versions of one row, not one after the other's.
  */
-function rowsOf(olds: readonly (readonly string[])[], news: readonly (readonly string[])[]): (number | null)[] {
-  const out = new Array<number | null>(news.length).fill(null), width = olds[0]?.length ?? 0, texts = (l: readonly (readonly string[])[]): string[] => l.map((r) => JSON.stringify(r));
+function rowsOf(olds: readonly (readonly string[])[], news: readonly (readonly string[])[]): { from: (number | null)[]; instead: Map<number, number> } {
+  const instead = new Map<number, number>(), out = new Array<number | null>(news.length).fill(null), width = olds[0]?.length ?? 0, texts = (l: readonly (readonly string[])[]): string[] => l.map((r) => JSON.stringify(r));
   // (a column that only counts the rows says nothing about what is in one)
   const counts = (l: readonly (readonly string[])[], c: number): boolean => { const n = l.slice(1).flatMap((r) => { const t = wordsOf(r[c]); return t ? [t] : []; }); return n.length > 0 && n.every((t, i) => /^\d{1,6}\W?$/.test(t) && parseInt(t, 10) === parseInt(n[0], 10) + i); };
   const isCount = Array.from({ length: width }, (_, c) => counts(olds, c) && counts(news, c)), name = Math.max(0, isCount.indexOf(false));
@@ -445,9 +446,11 @@ function rowsOf(olds: readonly (readonly string[])[], news: readonly (readonly s
       return !said(x) || !said(y) || width === 1 || (same > 0 && 2 * same >= Math.min(said(x), said(y))) || (one && changed === 1) || isReworded(x[name], y[name]);
     };
     for (const x of stretches(gap.map((i) => from[i]), to.slice(j, end), isOne)) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1 && isOne(from[gap[x.b0]], to[j + x.x0])) pair(gap[x.b0], j + x.x0);
+    const were = gap.filter((i) => left.has(i));
+    for (let k = j; k < end && were.length; k++) if (out[k] === null && said(news[k])) instead.set(k, were.shift()!);
     j = end;
   }
-  return out;
+  return { from: out, instead };
 }
 
 /** What was deleted together, and what went with it: its copy in the Trash, and what says it is there. */

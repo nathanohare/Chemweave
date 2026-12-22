@@ -123,6 +123,17 @@ describe('a value stays with its row', () => {
       expect(tableOf(shared(s)).find((r) => r.includes('TYPED'))![0]).toMatch(/^Tolu/);
     }
   });
+  it('two who put other compounds there are asked which, and two who sort it alike are not', () => {
+    const files = start(NUMBERED, ['1', 'Toluene', ''], ['2', 'Benzene', '']);
+    for (const alike of [true, false]) for (const first of [0, 1]) {
+      const [a, b, s] = team(files, 'a', 'b', 's'), sorted = [['1', 'Benzene', '5'], ['2', 'Toluene', '6']];
+      table(a, (o) => { o.rows = cells(NUMBERED, ...(alike ? sorted : [['1', 'Furan', ''], ['2', 'Pyrrole', '']])); }).save();
+      table(b, (o) => { o.rows = cells(NUMBERED, ...(alike ? sorted : [['1', 'Indole', ''], ['2', 'Quinoline', '']])); }).save();
+      sync(s, both(a, b)[first]);
+      expect([tableOf(shared(s)).length, s.open.length]).toEqual([3, alike ? 0 : 2]);
+      if (!alike) kept(s, 'Furan', 'Pyrrole', 'Indole', 'Quinoline');
+    }
+  });
   it('when two columns’ values were exchanged under their headings, it stays under its heading', () => {
     const files = start(['Run', 'Yield', 'Conversion'], ['1', '50', '90'], ['2', '55', '95'], ['3', '60', '99'], ['4', '', '']);
     for (const first of [0, 1]) {
