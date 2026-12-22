@@ -292,6 +292,8 @@ export interface NetSizes {
   middle?: number[];
   /** The length of each branch step's straight arrow. */
   straight?: number[];
+  /** The least radius of each loop (one made bigger since what is written round it met something). */
+  least?: number[];
 }
 
 export interface NetOptions {
@@ -402,7 +404,7 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
   /** The radius of a loop with its species evenly round it. */
   const evenRadius = (li: number): number => {
     const lp = net.loops[li], N = lp.nodes.length;
-    let R = Math.max(3 * bond, lp.nodes.reduce((s, i) => s + size(i) + 3 * bond, 0) / TAU);
+    let R = Math.max(3 * bond, lp.nodes.reduce((s, i) => s + size(i) + 3 * bond, 0) / TAU, sizes.least?.[li] ?? 0);
     for (let tries = 0; tries < 20 && N > 1; tries++) {
       if (roomy(li, R, 1, (k) => (TAU * k) / N)) break;
       R *= 1.15;
@@ -511,7 +513,7 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
       const ang = (k: number): number | null => (k < m ? aB + s * (span * (k + 1)) / (m + 1) : k === m ? aA : k === N - 1 ? aB : null);
       return { cc, s, ang };
     };
-    let R = Math.max((c / 2) * 1.0001, 3 * bond, (own.reduce((s, i) => s + size(i) + 3 * bond, 3 * bond) + (size(A) + size(B)) / 2) / (1.5 * Math.PI));
+    let R = Math.max((c / 2) * 1.0001, 3 * bond, (own.reduce((s, i) => s + size(i) + 3 * bond, 3 * bond) + (size(A) + size(B)) / 2) / (1.5 * Math.PI), sizes.least?.[j.child] ?? 0);
     // (a species moved off the line, out from the parent's middle, stays clear of the child's middle too)
     if (inner > 0 && (sizes.middle?.[j.child] ?? 0) > 0) R = Math.max(R, Math.hypot(inner + gap + (sizes.middle?.[j.child] ?? 0), c / 2));
     for (let tries = 0; tries < 24; tries++) {
