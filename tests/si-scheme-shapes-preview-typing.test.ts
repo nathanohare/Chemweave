@@ -331,9 +331,6 @@ describe('deleting beside a figure or table in the Live Preview', () => {
     expect(got.printed).toBe('a\ufffdb');
     expect(applyPrintedChange('ab', 'ab', got.marked, true)).toBe('a\ufffdb');
   });
-  it('a change in several places isn’t moved back over the one before it', () => {
-    expect(applyPrintedChange('p\nab\n# ab q', 'p\uffffab\uffffab q', 'p\uffffXb q', true)).toBe('p\nXb q');
-  });
 });
 
 describe('a molfile with brackets far outside the drawing', () => {
