@@ -19,6 +19,8 @@ vi.mock('@tauri-apps/api/core', () => ({
     if (cmd === 'write_lock_file' || cmd === 'remove_lock_file') return;
     if (cmd === 'path_exists') return disk.has(a.path);
     if (cmd === 'file_held') return false;
+    // (the desktop app's own look at a path not written as a share's: none here is on one)
+    if (cmd === 'path_on_network') return false;
     if (cmd === 'file_stamp') return null;
     if (cmd === 'who_am_i') return { user: 'jdoe', host: 'EXAMPLE-PC' };
     throw new Error('unexpected ' + cmd);

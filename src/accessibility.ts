@@ -20,6 +20,7 @@ import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
 import { isInk } from './design/ink';
 import { stackItems } from './editor/stacking';
+import { drawnAtomIds } from './editor/frames';
 import { colorChannels } from './render/css-color';
 import { formulaRunParts } from './richtext';
 
@@ -238,7 +239,10 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   }
   // structures with only their SMILES
   let k = 0;
+  // (not a hidden figure's or object's, as for the pictures above: it isn't drawn, and Go To would select it unseen)
+  const drawn = new Set(drawnAtomIds(doc));
   for (const frag of doc.fragments()) {
+    if (![...frag].some((id) => drawn.has(id))) continue;
     const all = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a);
     const atoms = all.filter((a) => !a.attach && !a.multi);
     if (atoms.length < 2 && !atoms.some((a) => a.label || a.z !== 6)) continue;
@@ -442,7 +446,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
     const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 ? [PAGE_NUMBER] : [])];
     const isNumber = (r: TextRun) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'field' && o.code === 'page'; };
     const runs = body?.runs.map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
-    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
+    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t, hf).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
   }
   // table cells (on their own shading or their table style's), text boxes and notes
   for (const id of used) {

@@ -14,6 +14,7 @@
 // * ChemDraw .cdxml: the structures (read as Chemweave reads CDXML, then RDKit's SMILES) with the
 //   text drawn under them.
 
+import { lineStartsIn } from '../io/line-starts';
 import { unzipSync } from 'fflate';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
@@ -25,7 +26,7 @@ import { bracketsFor } from './cdxml-brackets';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 8;
+export const READER_VERSION = 9;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -72,22 +73,27 @@ export const errName = (e: unknown): string => (e instanceof Error ? (e.name && 
 /** Read one file of the manuscript folder (by its extension). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
   const ext = suffix(name);
-  if (['.pdf', '.docx', '.cdxml'].includes(ext)) {
+  const kind = ext === '.cdx' ? 'cdxml' : ext.slice(1);
+  if (['.pdf', '.docx', '.cdxml', '.cdx'].includes(ext)) {
     if (bytes === null) {
-      return newSource(name, ext.slice(1), { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
+      return newSource(name, kind, { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
     }
     try {
       if (ext === '.pdf') return await readPdf(name, bytes, opts.progress ?? null);
       if (ext === '.docx') return readDocx(name, bytes, opts.progress ?? null);
+      // (by what the file holds: either kind can have the other's extension)
+      const { cdxToCdxml, isCdx } = await import('../io/cdx');
+      if (isCdx(bytes) || (ext === '.cdx' && !/^\s*</.test(new TextDecoder().decode(bytes.subarray(0, 64))))) {
+        return await readCdxml(name, new TextEncoder().encode(cdxToCdxml(bytes)), opts.smiles);
+      }
       return await readCdxml(name, bytes, opts.smiles);
     } catch (e) {
       if (e instanceof Stopped) throw e;
-      return newSource(name, ext.slice(1), { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
+      return newSource(name, kind, { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
     }
   }
-  if (ext === '.cdx') return newSource(name, 'other', { error: `“${name}” is a ChemDraw .cdx file, which Chemweave can't read. In ChemDraw, use File ▸ Save As… and choose “CDXML” as the type, then add that file instead.` });
   if (ext === '.doc') return newSource(name, 'other', { error: `“${name}” is an old-style Word file (.doc). Open it in Word and save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.` });
-  return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml file, so it was not read.` });
+  return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml or .cdx file, so it was not read.` });
 }
 
 function tick(progress: Progress, message: string): void {
@@ -222,7 +228,8 @@ function lineY(lines: P.Line[], rec: Rec): number {
 }
 
 /** A PDF opened for reading its text, with its fonts' own names (bold compound numbers) and without PDF.js's messages. */
-export const readingTask = async (bytes: Uint8Array) => (await pdfTask(bytes, { verbosity: 0, fontExtraProperties: true, password: '' })).task;
+export const readingPdf = (bytes: Uint8Array) => pdfTask(bytes, { verbosity: 0, fontExtraProperties: true, password: '' });
+export const readingTask = async (bytes: Uint8Array) => (await readingPdf(bytes)).task;
 
 export async function readPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<Source> {
   const src = newSource(name, 'pdf');
@@ -299,7 +306,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       src.figure_text = false;
     } else if (figureLabels === 0) {
       src.figure_text = false;
-      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
     }
     return src;
   } finally {
@@ -473,10 +480,11 @@ export function wordTable(rows: string[][]): P.Table | null {
       }
     }
     const outRows: P.TableRow[] = [];
-    for (const row of rows.slice(h + 1)) {
-      if (!row.some((c) => c.trim())) continue;
+    // (each half of a table set in two halves side by side has rows of its own)
+    for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + 1)) {
+      if (!cols.some((k) => row[k]?.trim())) continue;
       const cells: Record<string, string> = {};
-      for (let k = 0; k < Math.min(titles.length, row.length); k++) if (row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
+      for (const k of cols) if (k < row.length && row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
       outRows.push({ cells, fields: P.rowFields(cells), bbox: [] as unknown as P.TableRow['bbox'] });
     }
     return { columns: titles, rows: outRows, bbox: [] as unknown as P.Table['bbox'] };
@@ -659,7 +667,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
   src.tokens = [...tokens].sort();
   if (figures && !emfWithLabels) {
     src.figure_text = false;
-    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
   }
   return src;
 }
@@ -809,7 +817,7 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
 /**
  * A text object's text, with superscript footnote letters as "^a", and its bold runs. (ChemDraw
  * "face": 1 bold, 0x20 subscript, 0x40 superscript, 0x60 formula.) ChemDraw's LineStarts count
- * characters of the text as stored, so the line breaks are placed before any letter becomes "^a".
+ * the text as stored, so the line breaks are placed before any letter becomes "^a".
  */
 export function cdxmlText(t: Element): [string, string[]] {
   const runs: [string, string | null][] = [];
@@ -827,7 +835,10 @@ export function cdxmlText(t: Element): [string, string[]] {
   const starts = t.getAttribute('LineStarts');
   if (starts && !raw.includes('\n') && !raw.includes('\r')) {
     const vals = starts.trim().split(/\s+/).map(Number);
-    cuts = vals.every(Number.isInteger) ? [...new Set(vals.filter((v) => v > 0 && v < raw.length))].sort((a, b) => a - b) : [];
+    const chars = [...raw], at: number[] = [];
+    let n = 0;
+    for (const c of chars) { at.push(n); n += c.length; }
+    cuts = vals.every(Number.isInteger) ? (lineStartsIn(chars, vals) ?? []).map((i) => at[i]) : [];
   }
   const parts: string[] = [];
   let offset = 0;

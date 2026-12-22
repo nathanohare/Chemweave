@@ -22,7 +22,7 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 
 ## Formatting text
 
-- **Home** tab: font, size, color, bold (Ctrl+B), italic (Ctrl+I), underline (Ctrl+U), subscript (Ctrl+=), superscript (Ctrl+Shift+=), bigger and smaller (Ctrl+] and Ctrl+[).
+- **Home** tab: font, size, color, bold (Ctrl+B), italic (Ctrl+I), underline (Ctrl+U), subscript (Ctrl+=), superscript (Ctrl+Shift+=), bigger and smaller (Ctrl+Shift+> and Ctrl+Shift+<, or Ctrl+] and Ctrl+[).
 - **C₉H₈** sets the selection in formula style: numbers lowered, charges raised.
 - **Strikethrough** and **Small Caps** (Ctrl+Shift+K) are beside them. The small arrow at the corner of the **Font** group (its dialog box launcher) has the rest: **Change Case**, **All Caps**, character spacing and kerning, and text effects (fill, outline, shadow).
 - **Clear All Formatting** puts the selected text and its paragraphs back to plain Normal text. Links, comments and formulas stay.

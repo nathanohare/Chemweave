@@ -5,7 +5,7 @@
 
 import { radioGroup } from './radio-keys';
 import { infoIcon } from './toolboxes';
-import { DEFAULT_GUIDES, MAX_GUIDES, GUIDE_COLOURS, parseGuideLength, showGuideLength, GUIDE_SNAPS, type CanvasGuides, type Guide, type GuideKind, type GuideSnap } from '../editor/guides';
+import { DEFAULT_GUIDES, MAJOR_RANGE, MAX_GUIDES, MINOR_RANGE, GUIDE_COLOURS, parseGuideLength, showGuideLength, GUIDE_SNAPS, type CanvasGuides, type Guide, type GuideKind, type GuideSnap } from '../editor/guides';
 
 export interface GuidesToolboxHooks {
   get(): CanvasGuides | null;
@@ -132,11 +132,16 @@ export function buildGuidesToolbox(body: HTMLElement, vertical: boolean, h: Guid
     // (back to the spacing in use: refresh() leaves a box alone while it has the keyboard, so it can't do this)
     const revert = () => { input.value = showGuideLength(now()[key], h.units()); };
     input.addEventListener('change', () => {
-      const pt = parseGuideLength(input.value, h.units());
-      if (pt === null) { revert(); refresh(); return; }
+      const typed = parseGuideLength(input.value, h.units());
+      if (typed === null) { revert(); refresh(); return; }
+      // (no smaller or larger than a file keeps, so the spacing is the same when it is opened again)
+      const [least, most] = key === 'major' ? MAJOR_RANGE : MINOR_RANGE;
+      const pt = Math.min(most, Math.max(least, typed));
       const g = now();
       if (key === 'major') change({ major: pt, minor: Math.min(g.minor, pt) }, 'Major Tick Spacing');
       else change({ minor: Math.min(pt, g.major) }, 'Minor Tick Spacing');
+      // (the spacing used, when it isn't the one typed; refresh() leaves the box alone while it has the keyboard)
+      if (now()[key] !== typed) revert();
     });
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
