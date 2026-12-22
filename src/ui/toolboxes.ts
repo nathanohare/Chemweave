@@ -171,7 +171,7 @@ export function defaultToolboxes(): ToolboxState {
   // the Ink toolbox floats near the foot of the window, free to drag; on a tablet, where the ribbon is a
   // reach away from the pen, it shows from the start, above the atom keypad
   const pad = tablet(), [wide, high] = typeof innerWidth === 'number' ? [innerWidth, innerHeight] : [1280, 800];
-  places.ink = { ...places.ink, shown: pad, x: Math.max(8, Math.round(wide / 2) - (pad ? 330 : 280)), y: Math.max(90, high - (pad ? 260 : 130)), locked: false };
+  places.ink = { ...places.ink, shown: pad, x: Math.max(8, Math.round(wide / 2) - (pad ? 390 : 330)), y: Math.max(90, high - (pad ? 200 : 90)), locked: false };
   // the side panel (Style, Warnings, Analysis) is always shown, floating at the top right of the drawing to start with
   places.details = { shown: true, dock: 'float', x: 900, y: 90, corner: true };
   // the Smart Scheme species list floats beside its scheme until docked (then it is a toolbox, at the right to start with)
@@ -1004,7 +1004,7 @@ export class Toolboxes {
       // (a toolbox hidden for now, in another kind of tab, has no size to place by: it keeps its place)
       if (!f.offsetWidth) continue;
       // (at least its title shows above the status bar, to drag it by: a big one in Touch Mode)
-      const least = Math.max(40, (f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0) + 8);
+      const least = Math.max(40, titleHeight(f) + 8);
       if (st.places[id]?.corner) {
         this.toCorner(f);
         // (a drawing area shorter than the title, in a short window in Touch Mode: the title moves up
@@ -1021,6 +1021,11 @@ export class Toolboxes {
       if (f.style.maxHeight !== room) f.style.maxHeight = room;
     }
   }
+}
+
+/** How tall a toolbox's title is: its title bar's height, or the row's where the title is an end of the row (the Ink toolbox). */
+function titleHeight(f: HTMLElement): number {
+  return f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight || f.querySelector<HTMLElement>(':scope > .tb-head > .tb-grip')?.offsetHeight || 0;
 }
 
 /** A padlock, shut or open, for the lock buttons (in the text colour). */

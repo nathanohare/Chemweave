@@ -2153,7 +2153,7 @@ body.slides-mode #canvas-ribbon, body.design-mode #canvas-ribbon, body.sheet-mod
 .canvas-ribbon .cr-font .cb-size { width: 56px; height: 23px; }
 /* the Ink toolbox: the Draw tab's tools and options in one row (a column, docked down a side) */
 .ink-box, .ink-box .ink-tools, .ink-box .ink-options { display: flex; align-items: center; gap: 8px; }
-.toolbox.floating[data-id='ink'] { max-width: min(760px, calc(100vw - 16px)); }
+.toolbox.floating[data-id='ink'] { max-width: min(900px, calc(100vw - 16px)); }
 .ink-box .ink-tools { gap: 2px; }
 .ink-box .ink-swatches { gap: 5px; }
 .ink-box button.ink-swatch { width: 18px; min-width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; }
@@ -2167,6 +2167,17 @@ html.touch-ui .ink-box :is(.ink-swatches, .ink-field, .ink-field select) { heigh
 .ink-vertical .ink-tools, .ink-vertical .ink-swatches { flex-wrap: wrap; height: auto; }
 .ink-vertical .ink-field { flex-direction: column; align-items: stretch; height: auto; gap: 0; }
 .toolbox .tb-body.ink-box.ink-vertical { width: 84px; }
+/* open along a row it has no title bar over it: its grip and name are the left end of the row, its lock, fold and
+   close buttons the right end (in a narrow window the options wrap under the tools) */
+.toolbox.toolbox.toolbox[data-id='ink']:is(.floating, :not(.locked)):not(.vertical):not(.collapsed) { flex-direction: row; align-items: stretch; gap: 0; overflow: hidden; }
+.toolbox.toolbox.toolbox[data-id='ink']:is(.floating, :not(.locked)):not(.vertical):not(.collapsed) > .tb-head { display: contents; }
+.toolbox[data-id='ink']:not(.vertical):not(.collapsed) > .tb-head > :is(.tb-grip, .tb-title) { display: flex; flex: none; align-items: center; cursor: grab; touch-action: none; user-select: none; }
+.toolbox[data-id='ink'].locked:not(.vertical):not(.collapsed) > .tb-head > :is(.tb-grip, .tb-title) { cursor: default; }
+.toolbox[data-id='ink']:not(.vertical):not(.collapsed) > .tb-head > .tb-grip { padding: 0 4px 0 6px; }
+.toolbox[data-id='ink']:not(.vertical):not(.collapsed) > .tb-head > .tb-title { padding-right: 6px; border-right: 1px solid var(--line); font-size: var(--fs-xs); color: var(--muted); }
+.toolbox[data-id='ink']:not(.vertical):not(.collapsed) > .tb-body { order: 1; min-width: 0; overflow-x: auto; }
+.toolbox[data-id='ink']:not(.vertical):not(.collapsed) > .tb-head > button { order: 2; flex: none; align-self: center; margin: 0; }
+.toolbox[data-id='ink']:not(.vertical):not(.collapsed) > .tb-head > .tb-lock { align-self: stretch; height: auto; border-radius: 0; border-left: 1px solid var(--line); }
 /* Text Color in the Canvas Font group and the Text Formatting toolbox: the A over a color bar of every mode (G5-26) */
 label.cb-colour { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 5px; border: 1px solid transparent; border-radius: var(--r-control); cursor: pointer; font-size: var(--fs-sm); line-height: 1; }
 label.cb-colour:hover { border-color: var(--line); background: var(--accent-soft); }
