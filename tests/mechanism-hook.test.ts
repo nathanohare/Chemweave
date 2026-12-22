@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+//
+// How a short mechanism arrow (from one of an atom's own bonds onto that atom) and one that would be
+// nearly straight are drawn, and that arrows, charges and lone pairs of hidden figures, group labels
+// and arrows already drawn are treated as they should be. The structures are built here.
+
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Doc, type Arrow, type Shape } from '../src/model';
+import { plainMeasure } from '../src/chem/reaction';
+import { arrowClash, arrowPath, arrowRules, isSBez, pushArrow, pushPins, SMALL_HEAD, type PushArrow, type PushEnd } from '../src/chem/mechanism';
+import { chargesByAtoms } from '../src/chem/charge-signs';
+import { mapCurve, mirrorBend } from '../src/chem/pins';
+import { arrowEllipse, arrowEllipseFrame, ellipseArrow } from '../src/objects';
+import { nativeDrawing, nativeDrawingText } from '../src/io/clipboard';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { dist, dot, norm, sub, type Vec } from '../src/geom';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+window.requestAnimationFrame = () => 0;
+beforeAll(() => {
+  // (jsdom has no canvas: one that draws nothing and measures every character 5 units wide)
+  const noop = () => undefined;
+  const ctx: unknown = new Proxy({}, {
+    get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+      : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop }) : noop),
+    set: () => true,
+  });
+  (HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+});
+afterEach(() => { document.body.innerHTML = ''; arrowRules.fromMinus = false; });
+
+const L = new Doc().style.bondLength, DEG = Math.PI / 180;
+const atom = (id: number): PushEnd => ({ kind: 'atom', id });
+const bond = (id: number): PushEnd => ({ kind: 'bond', id });
+const LOOK = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 } as const;
+const off = (a: Vec, b: Vec) => Math.acos(Math.max(-1, Math.min(1, dot(norm(a), norm(b))))) / DEG;
+
+/** Builds a drawing in bond lengths, y up. */
+function build<T>(f: (at: (x: number, y: number, z?: number, more?: object) => number, join: (a: number, b: number, order?: 1 | 2 | 3) => number) => T) {
+  const doc = new Doc();
+  const ids = doc.edit('build', () => f(
+    (x, y, z = 6, more = {}) => doc.addAtom(200 + x * L, 200 - y * L, z, more).id,
+    (a, b, order = 1) => doc.addBond(a, b, order).id,
+  ));
+  return { doc, m: plainMeasure(doc), ...ids };
+}
+const draw = (doc: Doc, p: PushArrow, more: object = {}): number =>
+  doc.edit('arrow', () => doc.addArrow({ ...LOOK, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), ...(p.ellipse ? { ellipse: p.ellipse } : {}), pin: pushPins(doc, p), ...more }).id);
+const editor = (doc: Doc) => {
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const ed = new Editor(doc, new Renderer(scene, overlay), host);
+  ed.paused = true;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return ed as any;
+};
+const signs = (doc: Doc) => [...doc.shapes.values()].filter((s: Shape) => s.symbol === 'Plus' || s.symbol === 'Minus');
+
+/** An oxonium's O with an H and two carbons on it, the whole turned round by `turn` degrees. */
+const oxonium = (turn: number, angles: number[]) => build((at, join) => {
+  const u = (deg: number): [number, number] => [Math.cos((turn + deg) * DEG), Math.sin((turn + deg) * DEG)];
+  const o = at(0, 0, 8, { charge: 1 }), h = at(...u(angles[0]), 1);
+  for (const a of angles.slice(1)) join(o, at(...u(a)));
+  return { o, h, oh: join(o, h) };
+});
+
+describe('a short arrow from a bond onto its own atom', () => {
+  it('leaves the bond at a right angle and points right at the atom, whichever way the bond runs', () => {
+    for (const angles of [[60, 180, 300], [90, 180, 0], [60]]) for (let turn = 0; turn < 360; turn += 30) {
+      const { doc, m, o, h, oh } = oxonium(turn, angles);
+      const r = pushArrow(doc, m, bond(oh), atom(o))!, pts = arrowPath(r, 200), O = doc.atoms.get(o)!, H = doc.atoms.get(h)!;
+      expect(Math.abs(off(sub(pts[2], pts[0]), sub(O, H)) - 90)).toBeLessThan(12);
+      // the head goes from where its base sits on the line to its tip
+      const size = 0.8 * doc.style.lineWidth * SMALL_HEAD.length, base = pts.findLast((p) => dist(p, r.head) >= size)!;
+      expect(off(sub(r.head, base), sub(O, r.head))).toBeLessThan(15);
+      expect(dist(r.head, O)).toBeLessThan(0.8 * L);
+    }
+  });
+
+  it('stays an arc of an ellipse, with its width and height handles, through the clipboard and a binary ChemDraw file', () => {
+    const { doc, m, o, oh } = oxonium(0, [60, 180, 300]);
+    const was = arrowEllipse(doc.arrows.get(draw(doc, pushArrow(doc, m, bond(oh), atom(o))!))!)!;
+    expect(was).not.toBeNull();
+    const pasted = nativeDrawing(nativeDrawingText(doc))!, file = readCdxml(cdxToCdxml(cdxmlToCdx(writeCdxml(doc)))).doc;
+    for (const back of [pasted, file]) {
+      const e = arrowEllipse([...back.arrows.values()][0])!;
+      expect(e).not.toBeNull();
+      expect(e.angularSize).toBeCloseTo(was.angularSize, 0);
+      expect(dist(e.major, e.center)).toBeCloseTo(dist(was.major, was.center), 0);
+    }
+  });
+});
+
+describe('an arrow that would be nearly straight', () => {
+  /** An alcohol's O above and to the left of a carbonyl's C. */
+  const attack = () => build((at, join) => {
+    const n = at(-2.4, 0.7, 8, { just: 'left' }), c = at(0, 0), o = at(0, 1, 8);
+    join(n, at(-2.9, 1.57)); join(c, o, 2); join(c, at(-0.87, -0.5)); join(c, at(0.87, -0.5));
+    return { n, c };
+  });
+  it('is a gentle S that leaves the lone pair straight and points at the atom', () => {
+    const { doc, m, n, c } = attack();
+    const r = pushArrow(doc, m, atom(n), atom(c), { addPair: true })!;
+    expect(isSBez(r.bez)).toBe(true);
+    const pts = arrowPath(r, 100);
+    expect(off(sub(r.head, pts[pts.length - 6]), sub(doc.atoms.get(c)!, r.head))).toBeLessThan(15);
+  });
+  it('stays one curve where one is asked for', () => {
+    const { doc, m, n, c } = attack();
+    expect(isSBez(pushArrow(doc, m, atom(n), atom(c), { addPair: true, arcOnly: true })!.bez)).toBe(false);
+  });
+});
+
+describe('arcs of an ellipse', () => {
+  it('half an ellipse stays one, the same way round, drawn either way', () => {
+    for (const way of [Math.PI, -Math.PI]) {
+      const r = ellipseArrow({ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 0, y: 12 }, 0.3, way);
+      expect(arrowEllipseFrame(r)!.sweep).toBeCloseTo(way);
+    }
+  });
+  it('one with a point missing, as a damaged clipboard may hold, is taken as a plain curve', () => {
+    const r = { ...LOOK, id: 1, tail: { x: 0, y: 0 }, head: { x: 20, y: 0 }, sweep: 0, bez: [{ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }], ellipse: {} } as unknown as Arrow;
+    expect(arrowEllipse(r)).toBeNull();
+    expect(mapCurve(r, (p) => p).ellipse).toBeUndefined();
+    expect(mirrorBend(r).bez).toHaveLength(2);
+  });
+  it('a new curve given to one drops the ellipse it no longer follows', () => {
+    const { doc, m, o, oh } = oxonium(0, [60, 180, 300]);
+    const id = draw(doc, pushArrow(doc, m, bond(oh), atom(o))!);
+    expect(doc.arrows.get(id)!.ellipse).toBeDefined();
+    doc.edit('shape', () => doc.updateArrow(id, { bez: [{ x: 0.2, y: 1 }, { x: 0.8, y: 1 }] }));
+    expect(doc.arrows.get(id)!.ellipse).toBeUndefined();
+  });
+});
+
+describe('charges and arrows', () => {
+  const over = (doc: Doc, p: Vec, more: object = {}) => doc.edit('arrow', () => doc.addArrow({ ...LOOK, tail: { x: p.x - 5, y: p.y - 5 }, head: { x: p.x + 5, y: p.y + 5 }, sweep: 0.4, ...more }).id);
+
+  it('a hidden arrow moves no charge', () => {
+    const { doc, c } = build((at, join) => { const c = at(0, 0, 6, { charge: 1 }); for (const [x, y] of [[-0.87, -0.5], [0.87, -0.5], [0, 1]]) join(c, at(x, y)); return { c }; });
+    const A = doc.atoms.get(c)!;
+    for (let k = 0; k < 8; k++) over(doc, { x: A.x + 0.35 * L * Math.cos((k * Math.PI) / 4), y: A.y + 0.35 * L * Math.sin((k * Math.PI) / 4) }, { ole: { hidden: true } });
+    doc.edit('signs', () => chargesByAtoms(doc, plainMeasure(doc), [c]));
+    expect(signs(doc)).toHaveLength(0);
+  });
+
+  it('a group label such as CO₂⁻ keeps its charge in the label', () => {
+    const { doc, g } = build((at, join) => { const g = at(0, 0, 6, { label: 'CO2', charge: -1 }); join(at(-1, 0), g); return { g }; });
+    const A = doc.atoms.get(g)!;
+    for (const x of [0.6, 1, 1.4]) over(doc, { x: A.x + x * L, y: A.y - 0.3 * L });
+    doc.edit('signs', () => chargesByAtoms(doc, plainMeasure(doc), [g]));
+    expect(signs(doc)).toHaveLength(0);
+  });
+
+  it('a minus charge an arrow starts from stays where the arrow starts', () => {
+    arrowRules.fromMinus = true;
+    const { doc, m, o, c } = build((at, join) => { const o = at(0, 0, 8, { charge: -1 }); join(at(-1, 0), o); return { o, c: at(3, 0.6, 6, { charge: 1 }) }; });
+    draw(doc, pushArrow(doc, m, atom(o), atom(c), { addPair: true })!);
+    doc.edit('signs', () => chargesByAtoms(doc, plainMeasure(doc), [o]));
+    expect(doc.atoms.get(o)!.hideCharge).toBeFalsy();
+    expect(signs(doc)).toHaveLength(0);
+  });
+
+  it('an arrow drawn through points with only its start on an atom is stuck there, with its lone pair', () => {
+    const { doc, o } = build((at, join) => { const o = at(0, 0, 8, { charge: -1 }); join(at(-1, 0), o); return { o }; });
+    const ed = editor(doc);
+    ed.tool = { kind: 'arrow', style: { sweep: 2, headStyle: 'full' } };
+    const O = doc.atoms.get(o)!;
+    ed.route = { from: atom(o), at: [{ x: O.x, y: O.y }], dirs: [null] };
+    ed.finishRoute();
+    const r = [...doc.arrows.values()][0];
+    expect(r.pin?.tail).toBeDefined();
+    expect([...doc.shapes.values()].some((s) => s.symbol === 'LonePair')).toBe(true);
+    doc.undo();
+    expect([doc.arrows.size, doc.shapes.size]).toEqual([0, 0]);
+  });
+
+  it('an arrow drawn before, clear by the old measure, is not seen as in the way', () => {
+    // half a bond from an O's label: near, but not on it
+    const { doc, m } = build((at, join) => { const c = at(0, 0); join(c, at(1, 0, 8)); return {}; });
+    const r = doc.arrows.get(over(doc, { x: 200 + 1 * L, y: 200 - 1.1 * L }))!;
+    expect(arrowClash(doc, m, r)).toBeLessThan(0.3);
+  });
+});

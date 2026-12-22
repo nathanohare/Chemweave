@@ -241,8 +241,7 @@ describe('where an arrow leaves and lands', () => {
     for (const [from, to] of [[atom(nu), b], [atom(nu), c], [{ kind: 'bond', id: oh } as PushEnd, o]] as const) {
       const r = pushArrow(doc, m, from, atom(to))!, pts = arrowPath(r as never), A = doc.atoms.get(to)!;
       const near = pts.filter((p) => dist(p, r.head) > 2), into = norm(sub(r.head, near[near.length - 1]));
-      // (a cramped one from the atom's own bond is a U, whose head comes in level with the bond's end: a little more off)
-      expect(dot(into, norm(sub(A, r.head)))).toBeGreaterThan(Math.cos((from.kind === 'bond' ? 40 : 25) * DEG));
+      expect(dot(into, norm(sub(A, r.head)))).toBeGreaterThan(Math.cos(25 * DEG));
       expect(dist(r.head, A)).toBeLessThan(0.8 * L);
     }
   });

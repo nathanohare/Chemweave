@@ -2128,7 +2128,12 @@ export class Editor {
     if (!d.moved && d.button === 0 && d.moName && e.type !== 'pointercancel') { this.selectOnly({ kind: 'shape', id: d.moName.frame }); this.moActive = d.moName; this.changed(); return; }
     if (d.mode === 'turn3d') { this.finishTurn(d); return; }
     if (d.mode === 'handle' || d.mode === 'rotate') {
-      if (d.moved) { if (d.pairFor) this.addPairOf(d.pairFor); this.doc.commit(); this.changed(); }
+      if (d.moved) {
+        if (d.pairFor) this.addPairOf(d.pairFor);
+        // (an arrow's end now on another atom: a charge there makes way, as for a new arrow)
+        const h = d.hit, end = h && 'which' in h && (h.which === 'tail' || h.which === 'head') ? this.doc.arrows.get(h.id) : undefined;
+        if (end?.pin && isCurved(end) && arrowKind(end) === 'mechanism') this.chargesByArrows([end.id]);
+        this.doc.commit(); this.changed(); }
       return;
     }
     if (d.mode === 'move') {
@@ -3519,11 +3524,15 @@ export class Editor {
     this.addPairOf(push);
     const pin = pushPins(this.doc, push);
     const made = this.addArrow(push.tail, push.head, { ...look, ...(pin ? { pin } : {}) }, push.bez ? 1 : Math.sign(push.sweep));
-    // a charge of the structures it joins goes by its own atom (the + of R–OH2+ by the O), clear of the arrow
-    const joined = new Set<number>();
-    for (const at of [made.pin?.tail, made.pin?.head]) for (const id of at?.ref ?? []) if (this.doc.atoms.has(id) && !joined.has(id)) for (const x of this.doc.fragmentOf(id)) joined.add(x);
-    chargesByAtoms(this.doc, this.measure(), joined);
+    this.chargesByArrows([made.id]);
     return made;
+  }
+
+  /** The charges of the structures these arrows join go by their own atoms (the + of R–OH2+ by the O), clear of the arrows. */
+  private chargesByArrows(ids: number[]): void {
+    const doc = this.doc, joined = new Set<number>();
+    for (const r of ids.map((id) => doc.arrows.get(id))) for (const at of [r?.pin?.tail, r?.pin?.head]) for (const id of at?.ref ?? []) if (doc.atoms.has(id) && !joined.has(id)) for (const x of doc.fragmentOf(id)) joined.add(x);
+    chargesByAtoms(doc, this.measure(), joined);
   }
 
   /** Draws the lone pair an arrow starts from, stuck to its atom, where none was drawn (PushArrow.pair). */
@@ -3669,6 +3678,7 @@ export class Editor {
         this.addPairOf(push);
         doc.updateArrow(r.id, { ...this.pushPatch(r, push), pin: pushPins(doc, push), bent: undefined });
       }
+      this.chargesByArrows(changed.filter(({ r }) => arrowKind(r) === 'mechanism').map(({ r }) => r.id));
     });
     this.changed();
     return changed.length;
@@ -3800,7 +3810,15 @@ export class Editor {
     if (to) { at.push(endCentre(doc, to)); dirs.push(null); }
     if (at.length < 2) {
       const L = doc.style.bondLength;
-      doc.edit('Arrow', () => this.selectOnly({ kind: 'arrow', id: this.addArrow(at[0], add(at[0], { x: L * 2, y: 0 }), t.style).id }));
+      doc.edit('Arrow', () => {
+        const go = { x: 2 * L, y: 0 }, toward = add(at[0], go);
+        // (from an atom or bond, from its electrons, as with more points)
+        const drawn = r.from.kind === 'point' ? null : handStart(doc, m, r.from, toward, halfHead(t.style));
+        const tail = r.from.kind === 'point' ? at[0] : drawn?.tail ?? endPointToward(doc, m, r.from, toward, 'start'), head = add(tail, go);
+        const made = r.from.kind === 'point' || t.style.s ? this.addArrow({ x: tail.x, y: tail.y }, head, t.style)
+          : this.addPushArrow({ tail, head, sweep: t.style.sweep ?? 0, start: drawn?.start ?? r.from, end: { kind: 'point', p: head }, ...(drawn?.pair ? { pair: drawn.pair } : {}) }, t.style);
+        this.selectOnly({ kind: 'arrow', id: made.id });
+      });
       this.changed();
       return true;
     }

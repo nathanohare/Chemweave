@@ -2984,7 +2984,9 @@ export class Doc {
     const a = this.arrows.get(id);
     if (!a) return;
     this.touch('r', id);
-    this.rawSet('r', id, arcInBounds({ ...a, ...patch, id }));
+    // (a new curve is no longer the arc of an ellipse the last one was, unless it comes with its own)
+    const reshaped = 'bez' in patch && patch.bez !== a.bez && !('ellipse' in patch) && a.ellipse;
+    this.rawSet('r', id, arcInBounds({ ...a, ...patch, ...(reshaped ? { ellipse: undefined } : {}), id }));
   }
 
   removeArrow(id: number): void {

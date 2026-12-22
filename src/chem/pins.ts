@@ -212,7 +212,7 @@ const swapHalf = (h: Arrow['headStyle']): Arrow['headStyle'] => (h === 'halfLeft
 /** An arrow's curve and its ellipse with each point moved by `f`, in the frame of the arrow's ends. */
 export function mapCurve(r: Pick<Arrow, 'bez' | 'ellipse'>, f: (q: Vec) => Vec): Pick<Arrow, 'bez' | 'ellipse'> {
   const e = r.ellipse;
-  return { ...(r.bez ? { bez: r.bez.map(f) } : {}), ...(e ? { ellipse: { center: f(e.center), major: f(e.major), minor: f(e.minor), angular: e.angular } } : {}) };
+  return { ...(r.bez ? { bez: r.bez.map(f) } : {}), ...(e?.center && e.major && e.minor ? { ellipse: { center: f(e.center), major: f(e.major), minor: f(e.minor), angular: e.angular } } : {}) };
 }
 
 /** An arrow's line seen in a mirror (the same ends): its bend and half heads on the other side. */

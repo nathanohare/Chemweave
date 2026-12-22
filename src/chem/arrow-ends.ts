@@ -50,10 +50,12 @@ export function startAt(doc: Doc, e: PushEnd, k: 1 | 2): PushEnd | null {
     return o === null ? (symbol === 'CirclePlus' ? null : e) : startAt(doc, { kind: 'atom', id: o }, k);
   }
   const x = electronsOf(doc, e.id), a = doc.atoms.get(e.id);
+  // (gone: undone while the arrow was being drawn)
+  if (!a) return null;
   if (x) return x.nb - (k === 2 ? unpairedOn(doc, e.id) : 0) >= k ? e : null;
   // (its electrons can't be told: a label or metal is taken to have some, but not with a plus charge, unless it is a
   // transition metal, whose d electrons it may give)
-  return a && a.charge > 0 && !(isMetalAtom(a) && (groupNumber(a.z) ?? 0) >= 3 && (groupNumber(a.z) ?? 0) <= 11) ? null : e;
+  return a.charge > 0 && !(isMetalAtom(a) && (groupNumber(a.z) ?? 0) >= 3 && (groupNumber(a.z) ?? 0) <= 11) ? null : e;
 }
 
 /** Can an atom take part in a new bond: it has room in its shell, or a bond that can give way? */

@@ -378,7 +378,7 @@ describe('the rules hold however an arrow is drawn or changed', () => {
     const p = editor(doc);
     for (const id of ids) p.sel.arrows.add(id);
     expect(p.cleanUpArrows()).toBe(2);
-    expect([...doc.shapes.values()].map((s) => s.symbol)).toEqual(['LonePair']);
+    expect([...doc.shapes.values()].map((s) => s.symbol).filter((s) => s === 'LonePair')).toEqual(['LonePair']);
     doc.undo();
     expect(doc.shapes.size).toBe(0);
   });

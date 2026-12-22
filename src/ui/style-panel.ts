@@ -383,9 +383,10 @@ export class StylePanel {
       b.addEventListener('click', () => set('Detach', () => ({ pin: undefined })));
       this.body.append(b);
     }
-    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r) && !(r.ellipse && arcSpan(r))) {
+    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r)) {
       // a ready-made shape between the same two ends (or the arrow's own path, drawn or built up bend by bend)
-      const now = shapeOf(r);
+      // (along an ellipse, as a short mechanism arrow is, it is still one curve)
+      const now = r.ellipse && arcSpan(r) ? 'single' : shapeOf(r);
       const opts: Opt<string>[] = [['single', 'Single curve'], ['s', 'S (two bends)'], ['u', 'U-turn'], ['loop', 'Loop']];
       if (!now) opts.push(['path', `Own path (${(r.bez!.length + 1) / 3} curves)`]);
       this.select('Shape', opts, now ?? 'path', (v) => {

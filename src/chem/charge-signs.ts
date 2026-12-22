@@ -6,8 +6,9 @@
 import type { Doc } from '../model';
 import type { Rect, Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
+import { arrowDrawn, atomDrawn } from '../editor/frames';
 import { angleOf, dist, fromAngle, normAngle, sub } from '../geom';
-import { arrowPath, behindLabel, isAtomSymbol, isElectrons, placedSign, signAt, SIGN_OUT, withoutCharge } from './mechanism';
+import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairsOn, placedSign, signAt, SIGN_OUT, withoutCharge } from './mechanism';
 import { makePin } from './pins';
 import { carbonCharge } from '../render/carbon-charge';
 import { plainMeasure } from './reaction';
@@ -19,8 +20,15 @@ const apart = (a: Rect, b: Rect) => Math.hypot(Math.max(a.x1 - b.x2, b.x1 - a.x2
 /** The size of a sign taken out of a label whose charge fills this box. */
 export const signSize = (box: Rect): number => Math.max(3, Math.min(box.x2 - box.x1, box.y2 - box.y1) * 0.8);
 
-/** Every curved arrow's line, as points no more than a tenth of a bond apart (a shallow curve has few of its own). */
-const lines = (doc: Doc): Vec[] => [...doc.arrows.values()].filter((r) => r.sweep || r.bez).flatMap((r) => {
+/** Every shown symbol, sign or shape. */
+const shown = (doc: Doc) => [...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden);
+
+/** Does an arrow start at this atom's minus sign (as Settings may allow)? Then the sign stays where the arrow starts. */
+const startsAtMinus = (doc: Doc, id: number) => arrowRules.fromMinus && (doc.atoms.get(id)?.charge ?? 0) < 0 && !pairsOn(doc, id).some(isLonePair)
+  && [...doc.arrows.values()].some((r) => (r.sweep || r.bez) && arrowDrawn(doc, r) && r.pin?.tail?.on === 'atom' && r.pin.tail.ref[0] === id);
+
+/** Every shown curved arrow's line, as points no more than a tenth of a bond apart (a shallow curve has few of its own). */
+const lines = (doc: Doc): Vec[] => [...doc.arrows.values()].filter((r) => (r.sweep || r.bez) && arrowDrawn(doc, r)).flatMap((r) => {
   const pts = arrowPath(r), most = 0.1 * doc.style.bondLength;
   return pts.flatMap((p, i) => {
     const q = pts[i + 1] ?? p, n = Math.min(200, Math.max(1, Math.ceil(dist(p, q) / most)));
@@ -34,7 +42,7 @@ const lines = (doc: Doc): Vec[] => [...doc.arrows.values()].filter((r) => r.swee
  */
 function strayCharge(doc: Doc, id: number, arrows: Vec[]): Rect | null {
   const a = doc.atoms.get(id);
-  if (!a || Math.abs(a.charge) !== 1 || a.hideCharge || a.ole?.hidden) return null;
+  if (!a || Math.abs(a.charge) !== 1 || a.hideCharge || a.ole?.hidden || !chargeOnAtom(a) || startsAtMinus(doc, id)) return null;
   // (the charge is laid out last)
   const L = doc.style.bondLength, boxes = plainMeasure(doc).atomBoxes(a), charge = boxes[boxes.length - 1];
   if (!charge) {
@@ -44,7 +52,7 @@ function strayCharge(doc: Doc, id: number, arrows: Vec[]): Rect | null {
     return arrows.some((p) => dist(p, c) < 0.3 * L) ? box : null;
   }
   const at = (p: Vec): Rect => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
-  const hit = [...doc.shapes.values()].some((s) => isElectrons(s) && dist(middle(s), a) < 1.5 * L && apart(charge, { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }) < 0.04 * L)
+  const hit = shown(doc).some((s) => isElectrons(s) && dist(middle(s), a) < 1.5 * L && apart(charge, { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }) < 0.04 * L)
     || arrows.some((p) => apart(charge, at(p)) < 0.08 * L);
   if (hit) return charge;
   // (below its atom: up beside it where there is room)
@@ -61,13 +69,13 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   const a = doc.atoms.get(id)!, L = doc.style.bondLength;
   const label = withoutCharge(m).atomBoxes(a), bonds = doc.neighbors(id).map((n) => angleOf(sub(n, a))), blocked = behindLabel(doc, withoutCharge(m), id);
   const things: Vec[] = [], charges: Vec[] = [];
-  for (const s of doc.shapes.values()) if (s.id !== self && isAtomSymbol(s)) for (const c of [middle(s), { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]) if (dist(c, a) < 1.5 * L) things.push(c);
+  for (const s of shown(doc)) if (s.id !== self && isAtomSymbol(s)) for (const c of [middle(s), { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]) if (dist(c, a) < 1.5 * L) things.push(c);
   // (and other atoms' charges, which it could be read with)
-  for (const s of doc.shapes.values()) if (s.id !== self && (s.symbol === 'Plus' || s.symbol === 'Minus') && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
+  for (const s of shown(doc)) if (s.id !== self && (s.symbol === 'Plus' || s.symbol === 'Minus') && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
   for (const n of doc.neighbors(id)) if (n.charge && !n.hideCharge) { const b = m.atomBoxes(n); if (b.length > 1) charges.push(middle(b[b.length - 1])); }
   const near = arrows.filter((p) => dist(p, a) < 1.5 * L);
-  const others = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 2 * L).flatMap((o) => m.atomBoxes(o));
-  const labeled = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 1.8 * L && m.atomBoxes(o).length);
+  const others = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 2 * L && atomDrawn(doc, o.id)).flatMap((o) => m.atomBoxes(o));
+  const labeled = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 1.8 * L && atomDrawn(doc, o.id) && m.atomBoxes(o).length);
   let best = { x: a.x, y: a.y }, least = Infinity;
   for (const out of SIGN_OUT) for (let deg = -180; deg < 180; deg += 15) {
     const d = fromAngle(deg * DEG), at = signAt(doc, m, id, d, size, out), h = size / 2;
@@ -102,9 +110,9 @@ export function chargesByAtoms(doc: Doc, m: Measure, ids: Iterable<number>): num
   const box = (at: Vec, size: number) => ({ x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
   for (const s of [...doc.shapes.values()]) {
     const id = placedSign(doc, m, s);
-    if (id === null || !all.has(id)) continue;
+    if (id === null || !all.has(id) || startsAtMinus(doc, id)) continue;
     const c = middle(s), size = Math.abs(s.x2 - s.x1);
-    const pairs = [...doc.shapes.values()].filter((o) => o.id !== s.id && isElectrons(o)).map(middle);
+    const pairs = shown(doc).filter((o) => o.id !== s.id && isElectrons(o)).map(middle);
     if (![...arrows, ...pairs].some((p) => dist(p, c) < 0.5 * L)) continue;
     const at = signSpot(doc, m, id, size, arrows, s.id), pin = makePin(doc, 'atom', [id], at) ?? undefined;
     if (dist(at, c) > 0.01 * L) doc.updateShape(s.id, { ...box(at, size), ...(pin ? { pin } : {}) });
