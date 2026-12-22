@@ -525,6 +525,15 @@ function inColumns(f: TextFrame, defaultSize: number, measure: Measure): TextLay
   return { ...lay, boxWidth: f.wrap!, box: { x1: 0, y1: top0, x2: f.wrap!, y2 } };
 }
 
+/**
+ * How far in from its paragraph's indent a list item's bullet or number starts (`mark`), and its text (`text`), in
+ * points: `em` is the item's text size, `markWidth` its number's width (a long one pushes the text along).
+ */
+export function listPlaces(ps: Pick<ParaStyle, 'list' | 'level'>, em: number, markWidth = 0): { mark: number; text: number } {
+  const mark = Math.max(0, Math.min(8, ps.level ?? 0)) * 1.6 * em;
+  return { mark, text: mark + Math.max((ps.list === 'number' ? 1.6 : 1.1) * em, markWidth ? markWidth + 0.3 * em : 0) };
+}
+
 function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextLayout {
   const text = f.runs.map((r) => r.text).join('');
   const n = paraCount(text);
@@ -549,10 +558,9 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     let firstLine = 0;
     let marker: Glyphs | undefined;
     if (ps.list) {
-      const level = Math.max(0, Math.min(8, ps.level ?? 0));
-      const step = 1.6 * em;
-      const markLeft = left + level * step;
-      left = markLeft + (ps.list === 'number' ? 1.6 : 1.1) * em;
+      const indent = left;
+      const markLeft = indent + listPlaces(ps, em).mark;
+      left = indent + listPlaces(ps, em).text;
       const m = markers[p];
       if (m) {
         const first = pSegs[0];
@@ -560,7 +568,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // bullets and numbers are plain (not bold or italic) unless a document says otherwise, in the colour of the text
         const style = (ps.list === 'number' && f.markerStyles?.[p]) || '';
         marker = { text: m, start: paraStart, x: markLeft, w: measure(m, em, family, style), dy: 0, size: em, family, style, color: first?.color };
-        left = Math.max(left, markLeft + marker.w + 0.3 * em);
+        left = indent + listPlaces(ps, em, marker.w).text;
       }
     } else firstLine = ps.firstLine ?? 0;
     const right = ps.indentRight ?? 0;

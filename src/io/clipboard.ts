@@ -48,7 +48,7 @@ import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
-import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
+import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -995,14 +995,21 @@ export function missedPicturesNote(n: number): string {
 
 /**
  * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
- * background removed) drawn as shown, through drawingSvgToShare, never as its original; others as
- * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
+ * background removed), cropped, turned or flipped drawn as shown, through drawingSvgToShare, never as its original;
+ * others as themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
  */
-export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
+export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; rot?: number; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
   const k = pictureScale(o.scale), w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
-  if (hasFx(o.fx)) {
+  // (less than 0, as Word has it, is room round the picture)
+  const c = o.crop, cropped = !!c && !!(c.l || c.t || c.r || c.b);
+  if (hasFx(o.fx) || cropped || (o.rot ?? 0) % 360 || o.flipH || o.flipV) {
     const d = new Doc();
-    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
+    // (without a drawing of ours the picture holds from before, as below)
+    let src = o.src;
+    if (/^data:image\/svg\+xml/.test(src)) {
+      try { src = dataUrl(new TextEncoder().encode(withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes))), 'image/svg+xml'); } catch { /* as it is */ }
+    }
+    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src, ...(o.px ? { px: o.px } : {}), ...(cropped ? { crop: c } : {}), ...(o.fx ? { fx: o.fx } : {}), ...(o.rot ? { rot: o.rot } : {}), ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }

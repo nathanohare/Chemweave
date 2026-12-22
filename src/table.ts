@@ -11,6 +11,7 @@ import type { Justify, RowHeight, TableCell, TableData, TextRun } from './model'
 import { layoutText, type Measure, type TextLayout } from './text/layout';
 import { drawLayout } from './text/draw';
 import type { Rect, Vec } from './geom';
+import * as rt from './richtext';
 import { slideCellLook, styledRuns, type CellLine, type Side } from './deck/table-styles';
 
 /** Some text of the table and where its origin (the left end of the first baseline) is. */
@@ -615,30 +616,43 @@ export function canMerge(t: TableData, r: number, c: number, dir: 'right' | 'dow
   return k < t.rows.length && !isCovered(t, k, c) && spanOf(t, k, c) === span;
 }
 
+/**
+ * The text of two cells merged into one, with `sep` between them (the text of one alone when the other is empty), and
+ * its paragraphs' looks: after a space, the second cell's first paragraph goes on from the first's last.
+ */
+function joinedText(cell: TableCell, next: TableCell, sep: ' ' | '\n'): Pick<TableCell, 'runs' | 'paras'> {
+  const has = (x: TableCell) => x.runs.some((y) => y.text);
+  if (!has(next)) return { runs: cell.runs, paras: cell.paras };
+  if (!has(cell)) return { runs: next.runs, paras: next.paras };
+  // (the separator has the look of the text before it, not that text's link, comment or tracked change)
+  const runs = [...cell.runs, { ...rt.lookOnly(rt.styleOf(cell.runs[cell.runs.length - 1])), text: sep }, ...next.runs];
+  if (!cell.paras && !next.paras) return { runs };
+  const looks = (x: TableCell) => {
+    const n = x.runs.reduce((a, y) => a + (y.text.match(/\n/g)?.length ?? 0), 0) + 1;
+    return Array.from({ length: n }, (_, i) => x.paras?.[i] ?? {});
+  };
+  return { runs, paras: [...looks(cell), ...looks(next).slice(sep === ' ' ? 1 : 0)] };
+}
+
+/** A cell with other text in it. */
+function withText(x: TableCell, text: Pick<TableCell, 'runs' | 'paras'>): TableCell {
+  const out: TableCell = { ...x, runs: text.runs };
+  if (text.paras) out.paras = text.paras; else delete out.paras;
+  return out;
+}
+
 /** Join a cell with the one below it (documents): its text goes after the first's, as a new paragraph. */
 export function mergeDown(t: TableData, r: number, c: number): TableData {
   if (!canMerge(t, r, c, 'down')) return t;
   const down = rowSpanOf(t, r, c);
   const k = r + down;
   const cell = t.rows[r][c], next = t.rows[k][c];
-  const has = (x: TableCell) => x.runs.some((y) => y.text);
-  let runs = cell.runs, paras = cell.paras;
-  if (has(next)) {
-    if (!has(cell)) { runs = next.runs; paras = next.paras; }
-    else {
-      runs = [...cell.runs, { ...cell.runs[cell.runs.length - 1], obj: undefined, text: '\n' }, ...next.runs];
-      if (cell.paras || next.paras) {
-        const n1 = cell.runs.reduce((a, x) => a + (x.text.match(/\n/g)?.length ?? 0), 0) + 1;
-        const n2 = next.runs.reduce((a, x) => a + (x.text.match(/\n/g)?.length ?? 0), 0) + 1;
-        paras = [...Array.from({ length: n1 }, (_, i) => cell.paras?.[i] ?? {}), ...Array.from({ length: n2 }, (_, i) => next.paras?.[i] ?? {})];
-      }
-    }
-  }
+  const text = joinedText(cell, next, '\n');
   const joined = setRowSpan(t, r, c, down + rowSpanOf(t, k, c));
   return {
     ...joined,
     rows: joined.rows.map((row, rr) => row.map((x, cc) => {
-      if (rr === r && cc === c) { const out: TableCell = { ...x, runs }; if (paras) out.paras = paras; else delete out.paras; return out; }
+      if (rr === r && cc === c) return withText(x, text);
       return rr === k && cc === c ? { runs: [] } : x;
     })),
   };
@@ -731,8 +745,8 @@ export function mergeRight(t: TableData, r: number, c: number): TableData {
   if (!next) return t;
   const nextSpan = spanOf(t, r, c + span);
   const cell = t.rows[r][c];
-  const runs = next.runs.length && cell.runs.length ? [...cell.runs, { ...cell.runs[cell.runs.length - 1], obj: undefined, text: ' ' }, ...next.runs] : [...cell.runs, ...next.runs];
+  const text = joinedText(cell, next, ' ');
   const joined = setSpan(t, r, c, span + nextSpan);
-  return { ...joined, rows: joined.rows.map((row, rr) => row.map((x, cc) => (rr === r && cc === c ? { ...x, runs } : rr === r && cc === c + span ? { runs: [] } : x))) };
+  return { ...joined, rows: joined.rows.map((row, rr) => row.map((x, cc) => (rr === r && cc === c ? withText(x, text) : rr === r && cc === c + span ? { runs: [] } : x))) };
 }
 

@@ -243,12 +243,13 @@ export function toggleStyle(runs: TextRun[], start: number, end: number, key: To
   return applyStyle(runs, start, end, togglePatch(commonStyle(runs, start, end), key, base));
 }
 
-/** The character formatting Clear Formatting takes off (links, comments and tracked changes stay). */
-export const CLEARED: (keyof RunStyle)[] = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle'];
+/** What of a run is its look, not its words, figures, links, comments or tracked changes: what Clear Formatting takes off and Format Painter paints. */
+// duplicate-ok: KEYS above is every field of a run; which of them are look is said only here
+export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
 
 /** Clear Formatting: the text between two offsets back to plain text in the text's own font and size. */
 export function clearFormatting(runs: TextRun[], start: number, end: number): TextRun[] {
-  return applyStyle(runs, start, end, Object.fromEntries(CLEARED.map((k) => [k, undefined])));
+  return applyStyle(runs, start, end, Object.fromEntries(RUN_LOOK_KEYS.map((k) => [k, undefined])));
 }
 
 /** A style from ChemDraw's face bits. */

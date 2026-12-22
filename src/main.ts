@@ -13854,13 +13854,13 @@ function pickedFigureDoc(): Doc | null {
 
 /**
  * The picture picked in the document, as SVG to give away (a picture that isn't SVG goes inside
- * one; one cut to a shape or with its background removed as shown, documentPictureSvgToShare).
+ * one; one cropped, turned, cut to a shape or with its background removed as shown, documentPictureSvgToShare).
  */
 function pickedPictureSvg(): Promise<{ svg: string; missed: number } | null> {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  if (o?.kind !== 'picture' || o.crop || o.rot) return Promise.resolve(null);
+  if (o?.kind !== 'picture') return Promise.resolve(null);
   return documentPictureSvgToShare(o);
 }
 

@@ -585,7 +585,7 @@ export class TextEditing {
   /** Clear Formatting: the selection back to plain text (or what is typed next, with nothing selected). */
   clearFormatting(): void {
     if (this.collapsed) {
-      this.pending = Object.fromEntries(rt.CLEARED.map((k) => [k, undefined]));
+      this.pending = Object.fromEntries(rt.RUN_LOOK_KEYS.map((k) => [k, undefined]));
       this.onChange('selection');
       return;
     }
