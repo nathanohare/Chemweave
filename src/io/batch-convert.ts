@@ -236,7 +236,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (pictures with effects still loading would go into a picture plain)
   if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
-    case 'cdxml': return writeCdxml(d);
+    case 'cdxml': return writeCdxml(d, { notes });
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
     // (as Save As MOL writes it)
     case 'mol': {
