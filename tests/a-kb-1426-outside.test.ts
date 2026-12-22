@@ -70,7 +70,7 @@ describe('records that held another structure', () => {
     // NIOSH Pocket Guide, Methylcyclohexanol: CH3C6H10OH, 114.2, freezing point −58 °F
     expect(row('Methylcyclohexanol')).toMatchObject({ formula: 'C7H14O', mw: 114.19, mp: -50 });
     // each formula is the one its name says, its mass from the weights above
-    for (const [n, f] of [['Lithium bis(trimethylsilyl)amide', 'C6H18LiNSi2'], ['9-Borabicyclo[3.3.1]nonane', 'C8H15B'], ['Lithium triethylborohydride', 'C6H16BLi'], ['Sodium hypophosphite', 'H2NaO2P'], ['Xylidine', 'C8H11N'], ['Vernolate', 'C10H21NOS']]) {
+    for (const [n, f] of [['Lithium bis(trimethylsilyl)amide', 'C6H18LiNSi2'], ['9-Borabicyclo[3.3.1]nonane', 'C8H15B'], ['Lithium triethylborohydride', 'C6H16BLi'], ['Borane dimethyl sulfide complex', 'C2H9BS'], ['Sodium hypophosphite', 'H2NaO2P'], ['Xylidine', 'C8H11N'], ['Vernolate', 'C10H21NOS']]) {
       expect(row(n).formula, n).toBe(f);
       expect(Math.abs(Number(row(n).mw) - mass(f)), n).toBeLessThan(0.02);
     }

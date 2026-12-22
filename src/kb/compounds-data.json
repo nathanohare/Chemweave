@@ -108,7 +108,7 @@
 {"name":"Sodium cyanoborohydride","cid":5003444,"formula":"CH3BNNa","mw":62.84,"smiles":"[BH3-]C#N.[Na+]","vp":null,"bp":null,"mp":null,"density":null,"flash":null,"pka":null},
 {"name":"Sodium triacetoxyborohydride","cid":5049666,"formula":"C6H10BNaO6","mw":211.94,"smiles":"[BH-](OC(=O)C)(OC(=O)C)OC(=O)C.[Na+]","vp":null,"bp":null,"mp":null,"density":null,"flash":null,"pka":null},
 {"name":"Lithium borohydride","cid":4148881,"formula":"BH4Li","mw":21.8,"smiles":"[Li+].[BH4-]","vp":null,"bp":null,"mp":null,"density":{"text":"0.66 @25 °C","source":"DOE PAC"},"flash":null,"pka":null},
-{"name":"Borane dimethyl sulfide complex","cid":9833925,"formula":"C2H6BS","mw":72.95,"smiles":"[B].CSC","vp":null,"bp":null,"mp":null,"density":{"text":"0.789 @25 °C","source":"DOE PAC"},"flash":null,"pka":null},
+{"name":"Borane dimethyl sulfide complex","cid":9833925,"formula":"C2H9BS","mw":75.96,"smiles":"[BH3-][S+](C)C","vp":null,"bp":null,"mp":null,"density":{"text":"0.789 @25 °C","source":"DOE PAC"},"flash":null,"pka":null},
 {"name":"9-Borabicyclo[3.3.1]nonane","cid":6327450,"formula":"C8H15B","mw":122.02,"smiles":"B1C2CCCC1CCC2","vp":null,"bp":null,"mp":null,"density":null,"flash":null,"pka":null},
 {"name":"Lithium triethylborohydride","cid":23712863,"formula":"C6H16BLi","mw":105.94,"smiles":"CC[BH-](CC)CC.[Li+]","vp":null,"bp":null,"mp":null,"density":null,"flash":null,"pka":null},
 {"name":"Triethylsilane","cid":12052,"formula":"C6H16Si","mw":116.28,"smiles":"CC[SiH](CC)CC","vp":null,"bp":null,"mp":null,"density":null,"flash":null,"pka":null},

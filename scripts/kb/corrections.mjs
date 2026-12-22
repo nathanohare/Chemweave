@@ -20,6 +20,7 @@ export const CORRECTIONS = {
   // a hydrogen too few or too many: a radical, a cation, or a metal atom beside the acid
   57426343: { formula: 'C6H18LiNSi2', mw: 167.33, smiles: 'C[Si](C)(C)[N-][Si](C)(C)C.[Li+]' }, // Lithium bis(trimethylsilyl)amide
   6327450: { formula: 'C8H15B', mw: 122.02, smiles: 'B1C2CCCC1CCC2' }, // 9-Borabicyclo[3.3.1]nonane
+  9833925: { formula: 'C2H9BS', mw: 75.96, smiles: '[BH3-][S+](C)C' }, // Borane dimethyl sulfide complex
   23712863: { formula: 'C6H16BLi', mw: 105.94, smiles: 'CC[BH-](CC)CC.[Li+]' }, // Lithium triethylborohydride
   6327514: { formula: 'C16H35O3P', mw: 306.43, smiles: 'CCCCC(CC)CO[PH](=O)OCC(CC)CCCC' }, // Bis(2-ethylhexyl) hydrogen phosphite
   6327349: { formula: 'C8H19O3P', mw: 194.21, smiles: 'CCCCO[PH](=O)OCCCC' }, // Dibutyl hydrogen phosphite
