@@ -900,6 +900,11 @@ class RtfReader {
     if (m) this.xe.push(m);
   }
 
+  /** A character given by its number (\\u): as it is, but one below U+0080 or in Word's symbol range (U+F000 to U+F0FF), which the Symbol font puts its own sign in place of. */
+  private unicode(code: number): void {
+    this.chars(String.fromCharCode(code), code >= 0x80 && (code < 0xf000 || code > 0xf0ff));
+  }
+
   private endFont(): void {
     const name = this.name.replace(/;\s*$/, '').trim();
     if (name) this.fonts.set(this.fontNum, name);
@@ -1005,9 +1010,9 @@ class RtfReader {
     }
     if (d === 'leveltxt') { this.levelText += t; return; }
     if (d === 'bkmk' || d === 'bkmkend') { this.bkmkName += t; return; }
-    if (d === 'listtxt') { this.listText += this.unSymbol(t); return; }
-    if (d === 'xe') { this.entry.text += this.unSymbol(t); return; }
-    if (d === 'txe') { this.entry.see += this.unSymbol(t); return; }
+    if (d === 'listtxt') { this.listText += mapped ? t : this.unSymbol(t); return; }
+    if (d === 'xe') { this.entry.text += (mapped ? t : this.unSymbol(t)); return; }
+    if (d === 'txe') { this.entry.see += (mapped ? t : this.unSymbol(t)); return; }
     if (d === 'fonttbl' || d === 'stylesheet') { this.name += t; if (d === 'fonttbl' && t.includes(';') && this.stack[this.stack.length - 1]?.dest !== 'fonttbl') this.endFont(); return; }
     if (d === 'colortbl') {
       for (const ch of t) if (ch === ';') { this.colors.push(this.rgb ? `#${this.rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}` : undefined); this.rgb = null; }
@@ -1399,7 +1404,7 @@ class RtfReader {
     if (st.dest === 'bkmk' || st.dest === 'bkmkend') {
       // (a bookmark's name: a \\u in it is its character, and what stands in for it is skipped)
       if (w === 'uc') st.uc = n ?? 1;
-      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.chars(String.fromCharCode(code)); this.skipFallback(st.uc); }
+      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.unicode(code); this.skipFallback(st.uc); }
       else if (w === 'bin') this.skipBin(n);
       return;
     }
@@ -1423,7 +1428,7 @@ class RtfReader {
       else if (this.styleNum === 0 && w === 'fs' && n !== null && n > 0) this.normalSize = n / 2;
       else if (w === 'ql' || w === 'qc' || w === 'qr' || w === 'qj') this.curStyleAlign = ({ ql: 'left', qc: 'center', qr: 'right', qj: 'justify' } as const)[w];
       else if (w === 'uc') st.uc = n ?? 1;
-      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.chars(String.fromCharCode(code)); this.skipFallback(st.uc); }
+      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.unicode(code); this.skipFallback(st.uc); }
       else if (w === 'bin') this.skipBin(n);
       else if (SKIP.has(w)) st.dest = 'skip';
       else if (SYMBOLS[w] !== undefined) this.chars(SYMBOLS[w]);
@@ -1621,7 +1626,7 @@ class RtfReader {
       case 'uc': st.uc = n ?? 1; return;
       case 'u': {
         const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0;
-        this.chars(String.fromCharCode(code));
+        this.unicode(code);
         this.skipFallback(st.uc);
         return;
       }

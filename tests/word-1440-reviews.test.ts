@@ -10,6 +10,7 @@ import { readOdt, writeOdt } from '../src/io/odt';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
 import { ommlToTex } from '../src/document/math';
+import { blankRef } from '../src/document/references';
 import * as rt from '../src/richtext';
 
 const NSS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -133,6 +134,52 @@ describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 
     const xml = strFromU8(unzipSync(await writeDocx(doc, deps))['word/document.xml']);
     expect(xml).toContain('w:val="double"');
     expect(xml).not.toContain('undefined');
+  });
+  /** An embedded Word file `inner` after `before`. */
+  const embedWord = async (inner: DocText, before = '', times = 1): Promise<Awaited<ReturnType<typeof readDocx>>> => readDocx(new Uint8Array(zipSync({
+    ...unzipSync(wordFile(before + '<w:altChunk r:id="rIdA"/>'.repeat(times), {}, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.docx"/>`)), 'word/a.docx': await writeDocx(inner, deps) })));
+  it('a reference in an embedded Word file follows its figure\'s number in the document', async () => {
+    const d = newDocument();
+    const inner: DocText = { ...d, runs: [{ text: 'Figure ' }, { obj: 1, text: '\ufffc' }, { text: ' Sample B\nSee ' }, { obj: 2, text: '\ufffc' }, { text: '.' }], paras: [{ style: 'Caption' }, {}], objects: { 1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'ref', target: 1 } } };
+    const cap = '<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t xml:space="preserve">Figure </w:t></w:r><w:fldSimple w:instr=" SEQ Figure \\* ARABIC "><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> Sample A</w:t></w:r></w:p>';
+    const { doc } = await embedWord(inner, cap);
+    expect(shown(doc)).toBe('Figure 1 Sample A\nFigure 2 Sample B\nSee Figure 2.');
+    const back = (await readDocx(await writeDocx(doc, deps))).doc;
+    expect(shown(back)).toBe('Figure 1 Sample A\nFigure 2 Sample B\nSee Figure 2.');
+  });
+  it('an embedded Word file\'s bibliography comes as its entries', async () => {
+    const d = newDocument();
+    // (no source needed: a made-up reference)
+    const ref = (id: string, title: string) => ({ ...blankRef(), id, type: 'article', authors: ['Doe, J.'], title, journal: 'Example J.', year: '2020', volume: '1', pages: '2' });
+    const inner = { ...d, runs: [{ text: 'One' }, { obj: 1, text: '\ufffc' }, { text: ' two' }, { obj: 2, text: '\ufffc' }, { text: '\nReferences\n' }, { obj: 3, text: '\ufffc' }, { text: '\nEnd' }], paras: [{}, {}, {}, {}],
+      references: [ref('a', 'First'), ref('b', 'Second')], objects: { 1: { kind: 'cite', refs: ['a'] }, 2: { kind: 'cite', refs: ['b'] }, 3: { kind: 'bib' } } } as unknown as DocText;
+    const lines = shown((await embedWord(inner)).doc).split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines[2]).toMatch(/1.*Example J/);
+    expect(lines[3]).toMatch(/2.*Example J/);
+    expect(lines[4]).toBe('End');
+  });
+  it('a small part of blank lines embedded many times is refused quickly', async () => {
+    const start = performance.now();
+    const { doc, warnings } = await readDocx(wordFile('<w:p><w:r><w:t>Before</w:t></w:r></w:p>' + '<w:altChunk r:id="rIdA"/>'.repeat(1500), { 'word/a.txt': '\n'.repeat(20000) }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.txt"/>`));
+    expect(doc.paras.length).toBeLessThan(110_000);
+    expect(warnings.some((w) => /could not be read here/.test(w))).toBe(true);
+    // (a generous limit: 50 s before)
+    expect(performance.now() - start).toBeLessThan(15_000);
+  });
+  it('a plain text part that starts with the letters PK is text', async () => {
+    expect(rt.plainText((await embed('a.txt', 'PK values')).doc.runs)).toBe('PK values\nAfter');
+  });
+});
+
+describe('Unicode characters in a Symbol font run of a Rich Text file', () => {
+  it('stay as they are; a letter, and one in Word\'s symbol range, are the sign the font shows', () => {
+    // Adobe Symbol encoding (Symbol Set and Zapf Dingbats, Adobe 1997): 0x6D μ, 0xB8 ÷
+    const text = (s: string) => rt.plainText(readRtf(u8(`{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}{\\f1\\fcharset2 Symbol;}}\\f0 5 {\\f1 ${s}}M\\par}`)).doc.runs).trim();
+    expect(text('\\u181 ?')).toBe('5 µM');
+    expect(text('\\u247 ?')).toBe('5 ÷M');
+    expect(text('m')).toBe('5 μM');
+    expect(text(`\\u${0xf0b8 - 65536} ?`)).toBe('5 ÷M');
   });
 });
 

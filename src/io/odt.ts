@@ -247,6 +247,9 @@ function paraProps(el: Element | null): ParaProps {
   return out;
 }
 
+/** A frame anchored to the page, with the page it is on (text:anchor-page-number, ODF 1.3 Part 3, 19.873; the one it stands on when not given). */
+const pageShape = (el: Element): { el: Element; page: number } => ({ el, page: Math.min(100_000, Math.max(0, Math.trunc(Number(attr(el, 'text', 'anchor-page-number'))) || 0)) });
+
 /** A paragraph's or table's own page breaks (fo:break-before and fo:break-after, ODF 1.3 Part 3, 20.184 and 20.185). */
 function breaks(el: Element | null): Pick<ParaProps, 'pageBreak' | 'breakAfter'> {
   const before = attr(el, 'fo', 'break-before'), after = attr(el, 'fo', 'break-after');
@@ -405,7 +408,8 @@ class OdtReader {
     // (frames and shapes anchored to the page after the last paragraph: in a paragraph of their own)
     if (this.pageShapes.length) {
       const runs: TextRun[] = [];
-      for (const f of this.pageShapes.splice(0)) this.drawShapes(f, {}, runs, undefined, false, true);
+      if (this.pageShapes.some((f) => f.page > this.pageAt)) this.warnings.add('A picture or text box anchored to a page was put at the end of the text, because the file does not say where that page starts.');
+      for (const f of this.pageShapes.splice(0)) this.drawShapes(f.el, {}, runs, undefined, false, true);
       for (const r of runs) this.b.object(this.pending.get(r.obj!)!, rt.styleOf(r));
       this.pending.clear();
       if (runs.length) this.b.endPara({});
@@ -852,6 +856,7 @@ class OdtReader {
             const t = this.resolved(attr(el, 'table', 'style-name'), 'table');
             // (one whose page numbers start again begins its page by that: table)
             if ((titlePage?.restart ?? t.para.restart) === undefined && (titleBreak || t.para.pageBreak || (t.master && (this.b.paraCount || this.b.hasText)))) this.b.pendingBreak = true;
+            this.pageAt += (this.b.pendingBreak && (this.b.paraCount || this.b.hasText) ? 1 : 0) + el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
             titleBreak = false;
             this.table(el, title, notes, into, titlePage ?? undefined);
             if (t.para.breakAfter) this.b.pendingBreak = true;
@@ -880,7 +885,8 @@ class OdtReader {
         // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
         // text:deletion here, is left out, and said so, as .doc files' are)
         case 'tracked-changes': if (el.getElementsByTagNameNS(NS.text, 'deletion').length) this.warnings.add(TRACKED_DELETIONS_NOTE); break;
-        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
+        case 'soft-page-break': if (!into) this.pageAt++; break;
+        case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
         default: break;
       }
     }
@@ -1073,7 +1079,11 @@ class OdtReader {
     counter.step(ps);
     const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(into?.bare ? look.own : look.text) };
     const runs: TextRun[] = [];
-    if (!into) for (const f of this.pageShapes.splice(0)) this.drawShapes(f, base, runs, undefined, false, true);
+    if (!into) {
+      if ((ps.pageBreak || this.b.pendingBreak) && (this.b.paraCount || this.b.hasText)) this.pageAt++;
+      for (const f of this.shapesHere()) this.drawShapes(f, base, runs, undefined, false, true);
+      this.pageAt += el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
+    }
     // (a note or text box in it has paragraphs with bookmarks of their own)
     const outerMarks = this.marks, outerSet = this.markSet, outerEntries = this.entries;
     this.marks = [];
@@ -1121,7 +1131,7 @@ class OdtReader {
   private markSet = new Set<string>();
 
   /** Frames, shape groups and other shapes anchored to the page met outside a paragraph, waiting for the next one. */
-  private pageShapes: Element[] = [];
+  private pageShapes: { el: Element; page: number }[] = [];
 
   /**
    * A drawing's shape beside the paragraphs: one anchored to the page, which LibreOffice writes outside any paragraph
@@ -1130,7 +1140,7 @@ class OdtReader {
    * of a group too, and any other shape said to be left out.
    */
   private pageShape(el: Element, into?: Into): void {
-    if (!into) this.pageShapes.push(el);
+    if (!into) this.holdShape(el);
     else {
       // (a group can hold frames and drawn shapes: each kind left out is said)
       const todo = [el];
@@ -1141,6 +1151,24 @@ class OdtReader {
         else if (!DRAW_PARTS.has(c.localName)) this.warnings.add(ODT_SHAPES_NOTE);
       }
     }
+  }
+
+  /** The page the text read so far is on, as its page breaks and the places LibreOffice says its pages end (text:soft-page-break) tell it. */
+  private pageAt = 1;
+  /** The page of the next shape waiting (none: Infinity), so that a paragraph asks nothing of shapes on later pages. */
+  private nextShape = Infinity;
+  private holdShape(el: Element): void {
+    const f = pageShape(el);
+    this.pageShapes.push(f);
+    this.nextShape = Math.min(this.nextShape, f.page);
+  }
+  /** The frames and shapes whose page the text has come to. */
+  private shapesHere(): Element[] {
+    if (this.nextShape > this.pageAt) return [];
+    const here = this.pageShapes.filter((f) => f.page <= this.pageAt);
+    this.pageShapes = this.pageShapes.filter((f) => f.page > this.pageAt);
+    this.nextShape = this.pageShapes.reduce((n, f) => Math.min(n, f.page), Infinity);
+    return here.map((f) => f.el);
   }
 
   /** How many notes and text boxes the text being read is inside. */

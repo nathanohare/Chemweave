@@ -389,6 +389,15 @@ describe('Where ODT text boxes are anchored', () => {
     expect(box).toMatchObject({ float: { xFrom: 'page', yFrom: 'page' } });
   });
 
+  it('opens one anchored to a later page in the first paragraph of that page', () => {
+    const at = (n: number) => `<draw:frame text:anchor-type="page" text:anchor-page-number="${n}" svg:width="2in"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame>`;
+    const text = (body: string) => { const { doc, warnings } = readOdt(odtOf(body)); return [rt.plainText(doc.runs), warnings.length]; };
+    expect(text(`${at(2)}<text:p>One</text:p><text:p>Still<text:soft-page-break/> one</text:p><text:p>Two</text:p><text:p>Two</text:p>`)).toEqual(['One\nStill one\n\ufffcTwo\nTwo', 0]);
+    expect(text(`${at(3)}<text:p>One</text:p><text:soft-page-break/><text:p>Two</text:p><text:soft-page-break/><text:p>Three</text:p>`)).toEqual(['One\nTwo\n\ufffcThree', 0]);
+    // (a file that doesn't say where its pages end)
+    expect(text(`${at(2)}<text:p>One</text:p><text:p>Two</text:p>`)).toEqual(['One\nTwo\n\ufffc', 1]);
+  });
+
   it('opens one after the last paragraph in a paragraph of its own', () => {
     const { doc } = readOdt(odtOf('<text:p>Only</text:p><draw:frame text:anchor-type="page" svg:width="2in"><draw:text-box><text:p>Late</text:p></draw:text-box></draw:frame>'));
     expect(rt.plainText(doc.runs)).toBe('Only\n￼');

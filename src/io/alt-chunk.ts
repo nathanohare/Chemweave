@@ -7,7 +7,8 @@ import { fieldTexts } from '../document/document';
 import { builtInStyle } from '../document/table-styles';
 import type { ParaStyle, TextRun } from '../model';
 import { htmlToRich } from '../text/html';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
+import { bibliography, type BibEntry } from '../document/references';
 import { plainText } from '../richtext';
 import { readRtf } from './rtf';
 
@@ -32,7 +33,7 @@ function hasHtml(text: string): boolean {
 
 /** An embedded part's text by what it holds (its name and stated type are often wrong), or null for a format not read here. */
 export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void): ChunkText | null {
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return docx(bytes);
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return bibliographyAsText(docx(bytes));
   const head = byteText(bytes.subarray(0, 2048)).replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
   if (head.startsWith('{\\rtf')) {
     const got = readRtf(bytes);
@@ -102,7 +103,30 @@ function webArchiveHtml(text: string, depth: number): string | null {
   return decoded(Uint8Array.from(raw, (c) => c.charCodeAt(0)), /charset="?([\w-]{1,40})/i.exec(type)?.[1]);
 }
 
-/** The objects that come with embedded text; any other (a citation, a cross-reference, a contents list) comes as the text it shows. */
+/** Embedded text with its bibliography as the entries it shows, a paragraph for each: its references stay behind, so it can't be a live one. */
+function bibliographyAsText(t: DocText): ChunkText {
+  const isBib = (r: TextRun): boolean => r.obj !== undefined && t.objects[r.obj]?.kind === 'bib';
+  if (!t.runs.some(isBib)) return t;
+  const entries = bibliography(t);
+  const look = (e: BibEntry, r: TextRun): TextRun[] => {
+    const { obj: _, text: __, ...own } = r;
+    return [{ ...own, text: `${e.label} ` }, ...e.pieces.map(({ link: _l, ...p }) => ({ ...own, ...p }))];
+  };
+  const runs: TextRun[] = [], paras: ParaStyle[] = [];
+  splitParagraphs(t.runs).forEach((line, i) => {
+    const bib = line.find(isBib);
+    const rest = line.filter((r) => r !== bib);
+    // (most often alone in its paragraph)
+    for (const l of [...(bib && entries.length && !plainText(rest) ? [] : [rest]), ...(bib ? entries.map((e) => look(e, bib)) : [])]) {
+      if (paras.length) runs.push({ text: '\n' });
+      runs.push(...l);
+      paras.push({ ...t.paras[i] });
+    }
+  });
+  return { runs, paras, objects: t.objects };
+}
+
+/** The objects that come with embedded text; any other (a citation, a contents list) comes as the text it shows, and a cross-reference too when its caption doesn't come with it. */
 const KEPT = new Set<DocObject['kind']>(['drawing', 'picture', 'table', 'textbox', 'note', 'math', 'seq', 'form']);
 /** What refers to the embedded file's own parts (its comments, content controls, bookmarks, sections, character styles, groups of figures). */
 const OWN = new Set(['cmt', 'cc', 'cstyle', 'marks', 'section', 'c4w', 'si', 'group', 'z']);
@@ -115,6 +139,8 @@ export function chunkCopy(t: ChunkText, base: number): { runs: TextRun[]; paras:
   const shown = Object.keys(t.objects).length ? fieldTexts(t) : new Map<number, string>();
   const ids = new Map<number, number>();
   for (const [k, o] of Object.entries(t.objects)) if (KEPT.has(o.kind)) ids.set(Number(k), base + ids.size);
+  // (a reference to a caption stays one: the caption can get another number here)
+  for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'ref' && ids.has(o.target) && t.objects[o.target].kind === 'seq' && !shown.get(Number(k))?.startsWith('Error!')) ids.set(Number(k), base + ids.size);
   let cost = 0;
   // (a drawing's own contents are copied as they are)
   const copy = (v: unknown, raw: boolean): unknown => {
@@ -136,6 +162,6 @@ export function chunkCopy(t: ChunkText, base: number): { runs: TextRun[]; paras:
     return out;
   };
   const objects: Record<number, DocObject> = {};
-  for (const [k, o] of Object.entries(t.objects)) { const id = ids.get(Number(k)); if (id !== undefined) objects[id] = copy(o, false) as DocObject; }
+  for (const [k, o] of Object.entries(t.objects)) { const id = ids.get(Number(k)); if (id !== undefined) objects[id] = o.kind === 'ref' ? { kind: 'ref', target: ids.get(o.target)! } : copy(o, false) as DocObject; }
   return { runs: copy(t.runs, false) as TextRun[], paras: copy(t.paras, false) as ParaStyle[], objects, next: base + ids.size, cost };
 }
