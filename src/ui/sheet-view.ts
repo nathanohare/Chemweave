@@ -1249,8 +1249,12 @@ export class SheetView {
       return;
     }
     const path = new Path2D(shapePath(o.shape ?? 'rect', w, h));
+    // (a flipped shape's outline is mirrored about the center of its box, as a picture is; its text is not)
+    ctx.save();
+    if (o.flipH || o.flipV) { ctx.translate(o.flipH ? w : 0, o.flipV ? h : 0); ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1); }
     if (look.fill !== 'none') { ctx.fillStyle = look.fill; ctx.fill(path); }
     if (look.line !== 'none') { ctx.strokeStyle = look.line; ctx.lineWidth = lw; ctx.stroke(path); }
+    ctx.restore();
     if (o.text) {
       const size = ((o.size ?? 11) * 96) / 72 * z;
       const font = `${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${size.toFixed(2)}px ${o.font ? `"${o.font}", ` : ''}${CELL_FONT}`;

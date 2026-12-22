@@ -13,7 +13,7 @@ import { cellHoldsContent } from '../sheet/cell-holds';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  boundedChartFromRange, INSERT_CHART_CELLS, chartData, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
+  boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -553,7 +553,8 @@ export class SheetCharts {
     if (!this.ownData) out.push(row('Hidden rows', check(!!c.showHidden, (v) => this.patch((x) => clean({ ...x, showHidden: v || undefined }), 'Chart Hidden Rows'), 'Chart them too (off: a filtered table charts what shows)')));
 
     // treemaps and decomposition trees open up by clicks on the chart once it is selected
-    const opened = c.path?.length ? c.path.join(' › ') : '';
+    const textOf = c.path?.length ? labelTexts(this.dataOf(c)) : null;
+    const opened = textOf ? c.path!.map((v, level) => textOf(level, v)).join(' › ') : '';
     if (c.kind === 'treemap') {
       const drilled = row('Drilled into', note(opened || 'The whole', 'cp-value'), opened ? button('Drill Up', () => this.patch((x) => clean({ ...x, path: undefined }), 'Drill Up')) : null);
       addInfo(drilled.firstElementChild, 'Click a chart box to drill down, and click a breadcrumb step above to drill back up.');
@@ -579,6 +580,8 @@ export class SheetCharts {
           out.push(row('Numbers', text(a.numFmt ?? '', (v) => set({ numFmt: v || undefined }), 'General')));
           if (c.kind !== 'radar') out.push(row('Log scale', check(!!a.log, (v) => set({ log: v || undefined }))));
         }
+        // (the labels of a category axis: dates, percentages, TRUE as the cells show them unless a format is given here)
+        else if (c.kind !== 'histogram') out.push(row('Numbers', text(a.numFmt ?? '', (v) => set({ numFmt: v || undefined }), 'As the cells show')));
         out.push(row('Grid lines', check(p === 'y' ? a.grid !== false : !!a.grid, (v) => set({ grid: v }))));
         if (c.kind !== 'radar') out.push(row('Reverse', check(!!a.reverse, (v) => set({ reverse: v || undefined }))));
         // (the category axis of a chart whose categories have outer levels: Excel's Format Axis ▸ Multi-level Category Labels)
@@ -718,10 +721,13 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
  * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
  * the other axis (bars made columns, or columns bars).
  */
-export function withKind(c: Chart, k: ChartKind): Chart {
+export function withKind(was: Chart, k: ChartKind): Chart {
+  // (a bar chart's values run along its x axis: the values' and the categories' number formats change places with the axes)
+  const turned = (was.kind === 'bar') !== (k === 'bar') && was.x.numFmt !== was.y.numFmt;
+  const c: Chart = turned ? { ...was, x: clean({ ...was.x, numFmt: was.y.numFmt }), y: clean({ ...was.y, numFmt: was.x.numFmt }) } : was;
   if (!canStack(k)) return { ...withStacking(c, false, false), kind: k };
   const pct = !!c.stacked && !!c.percent;
-  if (!pct || (c.kind === 'bar') === (k === 'bar')) return { ...c, kind: k };
+  if (!pct || (was.kind === 'bar') === (k === 'bar')) return { ...c, kind: k };
   return withStacking({ ...withStacking(c, true, false), kind: k }, true, true);
 }
 

@@ -608,8 +608,9 @@ export class SheetAnalysis {
     if (chart === 'histogram') {
       if (!r.chart) return null;
       const rows = { r1: at.row + r.chart.r1, r2: at.row + r.chart.r2 };
-      const series: Chart['series'] = [{ name: 'Frequency', x: refText(sheet.name, { ...rows, c1: at.col, c2: at.col }), y: refText(sheet.name, { ...rows, c1: at.col + 1, c2: at.col + 1 }) }];
-      if (r.chart.cumulative) series.push({ name: 'Cumulative %', x: series[0].x, y: refText(sheet.name, { ...rows, c1: at.col + 2, c2: at.col + 2 }), as: 'line', secondary: true });
+      const column = (n: number) => refText(sheet.name, { ...rows, c1: at.col + r.chart!.c + n, c2: at.col + r.chart!.c + n });
+      const series: Chart['series'] = [{ name: 'Frequency', x: column(0), y: column(1) }];
+      if (r.chart.cumulative) series.push({ name: 'Cumulative %', x: series[0].x, y: column(2), as: 'line', secondary: true });
       return {
         id: newChartId(), kind: r.chart.cumulative ? 'combo' : 'column', title: 'Histogram', series, x: { title: 'Bin', grid: false }, y: { title: 'Frequency', grid: true },
         ...(r.chart.cumulative ? { y2: { numFmt: '0%', min: 0, max: 1 } } : {}), legend: r.chart.cumulative ? 'bottom' : 'none',

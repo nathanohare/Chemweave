@@ -143,6 +143,9 @@ export function scaleColour(x: number, stops: { at: number; color: string }[]): 
   return stops[stops.length - 1].color;
 }
 
+/** Is a rule's limit TRUE or FALSE (typed so in any case)? */
+export const isTrueFalse = (x: string): boolean => /^\s*(?:true|false)\s*$/i.test(x);
+
 /**
  * Does a value pass a comparison? Text compares as text, ignoring capitals. An empty cell counts
  * as 0, as Excel does in conditional formatting, so "not equal to 50" and "less than 20" mark it.
@@ -153,6 +156,8 @@ export function passesOp(value: Value, op: CfOp, a: number | string, b?: number 
   if (isError(value)) return false;
   const v: Value = value === null ? 0 : value;
   const cmp = (x: number | string) => {
+    // (TRUE or FALSE typed as a limit is that value, as in Excel, for a cell holding one)
+    if (typeof v === 'boolean' && typeof x === 'string' && isTrueFalse(x)) return compareValues(v, /^true$/i.test(x.trim()));
     if (typeof x === 'number' && typeof v === 'number') return sigFigs15(v) - sigFigs15(x);
     if (typeof x === 'number' || typeof v === 'number') return typeof v === 'number' ? -1 : 1; // numbers sort before text
     return compareValues(v, x);

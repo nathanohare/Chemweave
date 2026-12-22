@@ -397,6 +397,12 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
     else (out as Record<string, unknown>)[k] = v;
   }
   for (const k of Object.keys(out) as (keyof CellStyle)[]) if (out[k] === undefined) delete out[k];
+  // (struck through, lowered or raised, set or taken off here: what was kept of it from an Excel file goes)
+  if (out.excel && (('strike' in patch && out.excel.strike) || ('pos' in patch && out.excel.vertAlign))) {
+    const { strike, vertAlign, ...kept } = out.excel;
+    const rest: ExcelLook = { ...kept, ...(strike && !('strike' in patch) ? { strike } : {}), ...(vertAlign && !('pos' in patch) ? { vertAlign } : {}) };
+    if (Object.keys(rest).length) out.excel = rest; else delete out.excel;
+  }
   if (out.borders) {
     for (const k of Object.keys(out.borders) as Side[]) if (!out.borders[k]) delete out.borders[k];
     if (!Object.keys(out.borders).length) delete out.borders;

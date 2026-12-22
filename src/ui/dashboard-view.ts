@@ -6,8 +6,9 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, distinctValues, columnOf, slicerText, GALLERY_CARDS, sourceName, tileChartData,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, slicerButtons, columnOf, slicerText, GALLERY_CARDS, sourceName, tileChartData,
 } from '../sheet/dashboard';
+import type { RowMask } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
@@ -186,7 +187,7 @@ export class DashboardView {
 
   // ---------------------------------------------------------------- tiles
 
-  private fill(t: Tile, head: HTMLElement, body: HTMLElement, mask: Map<Sheet, Set<number>>, g: ReturnType<DashboardView['grid']>): void {
+  private fill(t: Tile, head: HTMLElement, body: HTMLElement, mask: RowMask, g: ReturnType<DashboardView['grid']>): void {
     const wb = this.host.wb!;
     switch (t.kind) {
       case 'chart': return this.chartTile(t, body, mask, g);
@@ -202,7 +203,7 @@ export class DashboardView {
     body.append(Object.assign(document.createElement('p'), { className: 'dash-missing', textContent: what }));
   }
 
-  private chartTile(t: ChartTile, body: HTMLElement, mask: Map<Sheet, Set<number>>, g: ReturnType<DashboardView['grid']>): void {
+  private chartTile(t: ChartTile, body: HTMLElement, mask: RowMask, g: ReturnType<DashboardView['grid']>): void {
     const wb = this.host.wb!;
     const z = this.host.zoom;
     const w = Math.max(60, t.w * g.colW + (t.w - 1) * g.gap - 2), h = Math.max(60, t.h * g.rowH + (t.h - 1) * g.gap - (t.title ? 26 * z : 2));
@@ -214,7 +215,7 @@ export class DashboardView {
     c.className = 'dash-pickable';
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr * z, 0, 0, dpr * z, 0, 0);
-    const dataOf = (rowsOut: Map<Sheet, Set<number>>) => tileChartData(wb, chart, t.group, rowsOut);
+    const dataOf = (rowsOut: RowMask) => tileChartData(wb, chart, t.group, rowsOut);
     // the tile's own pick isn't a filter on it: it is drawn lit over the rest of what it shows
     const shown = t.pick?.length ? dataOf(unionMasks(mask, chartPickMask(wb, this.dashboard!, undefined, t.id))) : undefined;
     this.drawn.set(c, { tile: t.id, hits: drawChart(ctx, chart, dataOf(mask), chart.w, chart.h, shown) });
@@ -253,7 +254,7 @@ export class DashboardView {
     const pick = part?.pick.length && !picksEqual(part.pick, t.pick) ? part.pick : undefined;
     if (pick || t.pick) this.update(t.id, { pick } as Partial<ChartTile>, pick ? 'Filter by Chart' : 'Clear Chart Filter');
   }
-  private kpiTile(t: KpiTile, head: HTMLElement, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
+  private kpiTile(t: KpiTile, head: HTMLElement, body: HTMLElement, mask: RowMask): void {
     const wb = this.host.wb!;
     const v = kpiValue(wb, t, mask);
     if (!t.title) head.textContent = t.formula ? t.formula : kpiName(t);
@@ -277,7 +278,7 @@ export class DashboardView {
     }
   }
 
-  private tableTile(t: TableTile, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
+  private tableTile(t: TableTile, body: HTMLElement, mask: RowMask): void {
     const wb = this.host.wb!;
     const res = resolveSource(wb, t.source);
     if (!res) { this.missing(body, `The table ${sourceName(t.source)} is no longer in this workbook.`); return; }
@@ -325,8 +326,8 @@ export class DashboardView {
 
   private slicerTile(t: SlicerTile, head: HTMLElement, body: HTMLElement, wb: Workbook): void {
     if (!t.title) head.textContent = t.column;
-    const values = distinctValues(wb, t.source, t.column);
-    if (!values.length) { this.missing(body, `No column ${t.column} in ${sourceName(t.source)}.`); return; }
+    const buttons = slicerButtons(wb, t.source, t.column);
+    if (!buttons.length) { this.missing(body, `No column ${t.column} in ${sourceName(t.source)}.`); return; }
     const sel = new Set(t.selected ?? []);
     if (sel.size) {
       const clear = document.createElement('button');
@@ -339,16 +340,17 @@ export class DashboardView {
     }
     const box = document.createElement('div');
     box.className = 'dash-slicer';
-    for (const v of values) {
+    for (const { text, values } of buttons) {
+      const on = values.some((v) => sel.has(v));
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = v;
-      b.setAttribute('aria-pressed', String(sel.has(v)));
+      b.textContent = text;
+      b.setAttribute('aria-pressed', String(on));
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         const next = new Set(sel);
-        if (e.ctrlKey || e.metaKey || e.shiftKey || sel.size) { if (next.has(v)) next.delete(v); else next.add(v); }
-        else next.add(v);
+        if (e.ctrlKey || e.metaKey || e.shiftKey || sel.size) { for (const v of values) if (on) next.delete(v); else next.add(v); }
+        else for (const v of values) next.add(v);
         this.update(t.id, { selected: next.size ? [...next] : undefined }, 'Slicer');
       });
       box.append(b);
@@ -356,7 +358,7 @@ export class DashboardView {
     body.append(box);
   }
 
-  private galleryTile(t: GalleryTile, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
+  private galleryTile(t: GalleryTile, body: HTMLElement, mask: RowMask): void {
     const wb = this.host.wb!;
     const res = resolveSource(wb, t.source);
     const sc = res ? columnOf(res, t.structure) : null;
