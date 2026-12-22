@@ -1437,7 +1437,7 @@ export class SheetView {
     const s = this.sheet!;
     const key = `${s.uid}|${this.wb!.edits}`;
     if (this.breakCache?.key === key) return this.breakCache;
-    const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language));
+    const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language), (r, c) => this.runningWidth(r, c));
     const { rows, cols, innerRows, innerCols } = breakLines(p);
     this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
     return this.breakCache;
@@ -2211,6 +2211,17 @@ export class SheetView {
   /** The cell's look with chemistry on where its text has a formula in it (see showsChem). */
   private chemLook(style: CellStyle | undefined, v: unknown, runs?: TextRun[]): CellStyle | undefined {
     return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem, runs) ? { ...style, chem: true } : style;
+  }
+
+  /** How wide a cell's text is on one line, with the space at its sides, in pixels at 100% (printing: how far it runs on). */
+  runningWidth(r: number, c: number): number {
+    const s = this.sheet!, v = s.values.get(keyOf(r, c)) ?? null;
+    const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined;
+    const style = this.chemLook(s.shownStyleAt(r, c), v, runs);
+    const text = s.shownText(r, c);
+    const looks = (runs && runs.map((x) => x.text).join('') === text) || style?.strike || style?.pos ? looksOf(text, runs && runs.map((x) => x.text).join('') === text ? runs : undefined) : undefined;
+    const w = looks ? this.richWidth(text, style, looks) : style?.chem ? this.piecesWidth(text, style) : this.textWidth(text, this.font(style));
+    return w / this.zoom + 6;
   }
 
   private piecesWidth(text: string, style: CellStyle | undefined): number {

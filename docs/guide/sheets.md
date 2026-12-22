@@ -184,6 +184,8 @@ Notes and comments move with their cells when you sort, insert or delete rows, a
 - **Input Message:** a title and message shown beside the cell while it is selected.
 - **Error Alert:** what happens when something else is typed. **Stop** asks you to type again, **Warning** asks whether to keep it, and **Information** says so and keeps it.
 
+**Applies to** lists the cells the rule goes on: the selected ones and, when they have a rule already, the rest of its cells. A formula is written for the first cell in that box and moves along for the others. **Clear All** takes the rules off the selected cells only, or off the cells typed in the box.
+
 A cell with a list shows a drop-down button beside it while selected; click it or press **Alt+Down** to pick. In any cell, **Pick From Drop-down List…** on the right-click menu (or Alt+Down) lists the entries already above and below it in its column. **Circle Invalid** rings the cells that break their rules in red (pasted values and formulas aren't checked as they go in, as in Excel). The rules are saved as Excel's own, so the drop-downs and alerts work in Excel too.
 
 ## Get Data and the Query Editor

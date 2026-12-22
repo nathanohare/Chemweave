@@ -63,6 +63,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
+import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
@@ -76,7 +77,7 @@ import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-form
 import { ACS_1996, type DocStyle } from '../style';
 import type { Tab } from '../workspace';
 import { paintCells, type RunLook } from '../format-painter';
-import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favorites';
+import { cellFavoriteLook, favoriteCellLook, favoriteFill, type FavoriteLook } from '../favorites';
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
 import { SheetLook, themeColourGrid } from './sheet-look-ui';
 import { SheetOutline } from './sheet-outline-ui';
@@ -1262,8 +1263,7 @@ export class SheetMode {
       if (o.kind === 'picture') return false;
       const next: SheetObject = { ...o };
       const sh = look.shape, run = look.text?.run;
-      // (a shape's fill with no color of its own is its outline's color, as the shape is drawn, and as cells take it: favoriteCellLook)
-      const fill = sh?.filled ? sh.fillColor ?? sh.color : undefined;
+      const fill = favoriteFill(sh);
       if (sh?.filled !== undefined) next.fill = fill ?? 'none';
       if (sh?.lineWidth !== undefined) { if (sh.lineWidth <= 0) next.line = 'none'; else { next.lineW = sh.lineWidth; if (sh.color) next.line = sh.color; } }
       else if (sh?.color) next.line = sh.color;
@@ -2571,7 +2571,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number }): { attrs: string; body: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -2632,7 +2632,10 @@ export class SheetMode {
       const family = st?.font ?? (s.wb.theme ? themeOf(s.wb.theme).minor : undefined);
       if (family) css.push(`font-family:${cssFamily(family)}`);
     }
-    return { attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${esc(css.join(';')).replace(/"/g, '&quot;')}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
+    const quoted = (list: string[]) => esc(list.join(';')).replace(/"/g, '&quot;');
+    // (printing: the text's own look, without the cell's fill, marks and borders, for the part of it over another cell)
+    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border)/.test(x))) } : {};
+    return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
   }
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
@@ -2642,7 +2645,7 @@ export class SheetMode {
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
-    const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
+    const sel = opts.selection ? chosenCells(s, growToMerges(s, v.sel.range), (r, c) => v.runningWidth(r, c)) : null;
     if (opts.selection && !sel) return null;
     return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
   }
@@ -2658,6 +2661,7 @@ export class SheetMode {
     const v = this.view;
     return {
       rowHeight: (r) => v.rowHeight(r),
+      textWidth: (r, c) => v.runningWidth(r, c),
       cellHtml: (sh, r, c) => {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => v.colWidth(m.c1 + i)).reduce((a, b) => a + b, 0) : v.colWidth(c);
@@ -2676,7 +2680,7 @@ export class SheetMode {
     const v = this.view, s = opts.sheet === undefined ? v.sheet : this.book?.sheets[opts.sheet];
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();
-    const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
+    const sel = opts.selection ? chosenCells(s, growToMerges(s, v.sel.range), (r, c) => v.runningWidth(r, c)) : null;
     const pick = () => objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
     const on = opts.selection && !sel ? [] : opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
     return cropSheetPictures(on, pixels, s, progress);

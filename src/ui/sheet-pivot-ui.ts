@@ -522,11 +522,14 @@ export class SheetPivots {
     w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
     w.actions('Update Source', () => {
+      // (as it is now: its layout may have changed, or it may have been cleared, while this window was open)
+      const pt = c.sheet.pivots.find((p) => p.id === c.pt.id);
+      if (!pt) return `${c.pt.name} is no longer on ${c.sheet.name}. Close this window.`;
       const text = src.value.trim();
       const at = sourceRange(this.wb, text, c.sheet);
       if (typeof at === 'string') return at;
       const source = readRef(this.wb, text, c.sheet) ? sourceText(at.sheet, at.range) : text;
-      const next = { ...c.pt, source };
+      const next = { ...pt, source };
       const recs = readSource(this.wb, next, c.sheet);
       if (typeof recs === 'string') return recs;
       // fields that went away leave the report
