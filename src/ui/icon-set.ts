@@ -257,6 +257,8 @@ export const ICON_SET: Record<string, IconDef> = {
   'export-picture': { hue: 'teal', d: '<rect class="p" x="2.75" y="3.75" width="15.5" height="13.5" rx="2"/><path d="M2.75 14l4.5-4.5 3.5 3.5 2-2 5.5 5.5"/><circle class="s" cx="17" cy="17" r="4.75"/><path class="k" d="M17 14.5v4.5M15 17.25l2 2 2-2"/>' },
   // a hexagon with a tick: the structures checked
   'check-structure': { hue: 'green', d: '<path class="p" d="M10 3.25l5.85 3.38v6.75L10 16.75l-5.85-3.37V6.63z"/><path class="a" d="M13.5 18.5l2.5 2.5 5-5.5"/>' },
+  // a double-headed arrow in square brackets
+  'resonance-structures': { hue: 'red', d: '<path d="M6 4.25H3.25v15.5H6M18 4.25h2.75v15.5H18"/><path class="a" d="M6.75 12h10.5M9 9.5L6.5 12 9 14.5M15 9.5l2.5 2.5-2.5 2.5"/>' },
   // a curved arrow with a tick
   'check-arrows': { hue: 'red', d: '<path class="a" d="M4 15.5C4 8.5 9 4.5 15.5 5.25"/><path class="a" d="M12.75 2.75l3 2.6-2.9 2.7"/><path d="M13.5 18.5l2.5 2.5 5-5.5"/>' },
   // a balance: two pans on a beam
@@ -334,6 +336,7 @@ export const ICON_SET: Record<string, IconDef> = {
   'space-after': { hue: 'gray', d: '<path d="M8.75 2.75h12.5M8.75 6.75h12.5M8.75 10.75h8"/><path class="a" d="M4.75 12.75v8.5M2.5 15l2.25-2.25L7 15M2.5 19l2.25 2.25L7 19"/><path class="a" d="M8.75 17.5h12.5" stroke-dasharray="2 2"/>' },
   'text-direction': { hue: 'blue', d: '<path d="M3.75 20.25V8.25M3.75 8.25l-1.5 2M3.75 8.25l1.5 2" class="a"/><path d="M9.5 19.5l4.5-13.5h1l4.5 13.5M11 15h7"/>' },
   'text-box-columns': { hue: 'blue', d: '<rect class="p" x="2.75" y="3.75" width="18.5" height="16.5" rx="2"/><path class="a" d="M6 7.75h4.5M6 11h4.5M6 14.25h4.5M13.5 7.75h4.5M13.5 11h4.5M13.5 14.25h3"/>' },
+  'align-text': { hue: 'blue', d: '<path class="p" d="M4 3.75h16M4 20.25h16"/><path d="M8 10.5h8M8 13.5h8"/><path class="a" d="M12 5.5v2.75M10.75 7.25l1.25 1.25 1.25-1.25M12 18.5v-2.75M10.75 16.75L12 15.5l1.25 1.25"/>' },
   autofit: { hue: 'blue', d: '<rect class="p" x="2.75" y="3.75" width="18.5" height="16.5" rx="2" stroke-dasharray="3 2"/><path d="M7 9.5h10M7 13h7"/><path class="a" d="M17.5 16.5l2.5 2.5M20 16.25v2.75h-2.75"/>' },
   'text-orientation': { hue: 'blue', d: '<path d="M3.5 14.5l4.25-10h1l4.25 10M5.25 10.75h5.5" transform="rotate(-40 8.25 9.5)"/><path class="a" d="M8.75 20.75l11.5-11.5M20.25 9.25h-4.25M20.25 9.25v4.25"/>' },
   // ---------------------------------------------------------------- group pictures for the dropdowns that hold several commands

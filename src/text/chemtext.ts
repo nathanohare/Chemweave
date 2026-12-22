@@ -2,6 +2,7 @@
 // glued to their units and hyphens in number ranges. Used to format chemistry as it is typed
 // and by the formatting check (blue underlines). Rewritten from SI Assistant's chemtext.py.
 
+import { trimEndWhere } from './space-runs';
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
@@ -389,7 +390,7 @@ export const WORD_ENDS = ' ,.;:!?)]}/–-\t\n ';
  */
 export function typingFormats(text: string, end: number, look: (i: number) => CharLook, leave: ReadonlySet<string> = new Set(), rules?: Partial<AutoChemRules>): FixEdit[] {
   const upto = text.slice(0, end);
-  const wordStart = /\S*$/.exec(upto)!.index;
+  const wordStart = trimEndWhere(upto, (c) => !/\s/.test(c)).length;
   const out: FixEdit[] = [];
   if (rules?.formula !== false) {
     const digits = formulaDigits(upto, end, leave);

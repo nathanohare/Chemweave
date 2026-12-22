@@ -333,7 +333,7 @@ export class SlideComparePane {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
     const links = this.linksNow(it, all);
-    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), links, theirs: theirs.slides.map((x) => x.id) });
+    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, theirRefs: theirs.references, ...(ids?.size ? { ids } : {}), links, theirs: theirs.slides.map((x) => x.id) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
       mine.pasteSlides(from(c.theirs), false, after);

@@ -88,7 +88,7 @@ import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
-import { minOf } from './min-max';
+import { minOf, pushAll } from './min-max';
 import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
 import { chiralShown } from '../chem/shown-configuration';
 import { plainMeasure } from '../chem/reaction';
@@ -362,7 +362,7 @@ export function unwrapAlt(list: Element[], depth = 0): Element[] {
   const out: Element[] = [];
   for (const k of list) {
     if (k.localName !== 'AlternateContent' || depth >= ALT_LEVELS) { out.push(k); continue; }
-    out.push(...unwrapAlt(kids(altBranch(k)), depth + 1));
+    pushAll(out, unwrapAlt(kids(altBranch(k)), depth + 1));
   }
   return out;
 }
@@ -2950,7 +2950,7 @@ class Reader {
     }
     if (whole && bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
       fx = whole;
-      img.src = dataUrl(bytes, mime);
+      img.src = pictureDataUrl(bytes, mime, undefined);
       img.px = imageSize(bytes, mime) ?? img.px;
       img.mime = mime;
     }

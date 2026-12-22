@@ -4,6 +4,7 @@
 // the rest) may name that file or folder by its old name: an attachment, a picture, a figure's
 // file, a picture placed in a section's text. Those names are changed here to the new ones, so the project still finds its files.
 
+import { trimEndChars } from '../text/space-runs';
 import type { SiFolder } from './folder';
 import { fieldDef } from './fields';
 import { imagePlaces } from './markup';
@@ -56,8 +57,8 @@ export function renamedMoves(notes: readonly string[], root: string): RenamedMov
  * the project is that folder, or the folder in it that holds the project.json.
  */
 export function workingRenamedRoot(working: string, root: string): string {
-  const top = working.replace(/\\/g, '/').replace(/\/+$/, '');
-  const at = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  const top = trimEndChars(working.replace(/\\/g, '/'), '/');
+  const at = trimEndChars(root.replace(/\\/g, '/'), '/');
   if (!at.startsWith(top + '/')) return '';
   return at.slice(top.length + 1).split('/').slice(1).join('/');
 }

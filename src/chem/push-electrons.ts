@@ -109,6 +109,14 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
   const dn = new Map<number, number>(), de = new Map<string, number>();
   // where each atom's electrons went, to tell a backwards arrow
   const gaveTo = new Map<number, number[]>();
+  // Which end of a bond to a hydrogen goes with its electrons, wherever along it the arrow starts: the hydrogen (a hydride, of BH4−
+  // or AlH4− or in a 1,2-shift; with a fishhook a hydrogen atom), or the other where a second arrow takes the hydrogen as a proton.
+  const ends = new Map(arrows.map((r) => [r, endAtoms(doc, arrowEnd(doc, m, r, 'head'))]));
+  const goes = (r: Arrow, k: number, src: number[]): number | null => {
+    const hs = src.filter((id) => { const a = doc.atoms.get(id)!; return a.z === 1 && (!a.label || /^[HDT]$/.test(a.label)); });
+    if (hs.length !== 1 || src.length !== 2) return null;
+    return k === 2 && arrows.some((o) => o !== r && ends.get(o)!.includes(hs[0])) ? src.find((id) => id !== hs[0])! : hs[0];
+  };
   for (const r of arrows) {
     const k = r.headStyle === 'full' ? 2 : 1;
     if (r.tailStyle !== 'none') { say('warning', 'A double-headed curved arrow doesn\'t show electron direction, so it was skipped.', { arrows: [r.id] }); continue; }
@@ -124,10 +132,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       if (from.kind !== 'atom' && src.includes(to.id)) dest = { atom: to.id };
       else if (from.kind === 'atom') dest = { bond: [from.id, to.id] };
       else {
-        // a bond's electrons reaching for another atom: the new bond is from the end nearer it
+        // a bond's electrons reaching for another atom: the new bond is from the end nearer it, or from its hydrogen
         const t = doc.atoms.get(to.id)!;
         const [x, y] = src.map((id) => doc.atoms.get(id)!);
-        dest = { bond: [dist(x, t) <= dist(y, t) ? x.id : y.id, to.id] };
+        dest = { bond: [goes(r, k, src) ?? (dist(x, t) <= dist(y, t) ? x.id : y.id), to.id] };
       }
     } else {
       const pq = pairOf(doc, to);
@@ -138,7 +146,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
           : 'This arrow moves electrons into a bond they aren\'t next to. Point it at the atom they go to, or start it on that bond\'s atom or an adjacent bond.', { arrows: [r.id], atoms: pq });
         continue;
       }
-      dest = { bond: pq };
+      // (the gap from the boron of a B–H bond to a carbon: the hydrogen goes there all the same)
+      const h = to.kind === 'gap' ? goes(r, k, src) : null, far = pq.find((id) => !src.includes(id));
+      dest = { bond: h !== null && far !== undefined ? [h, far] : pq };
     }
     steps.push({ arrow: r.id, k, from, to });
     if (from.kind === 'atom') bump(dn, from.id, -k); else bump(de, key(src[0], src[1]), -k);
@@ -310,7 +320,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     for (const id of atoms) {
       const a = doc.atoms.get(id)!;
       const copy = structuredClone(a);
-      delete copy.grp; delete copy.grpName; delete copy.xyz; delete copy.alt;
+      delete copy.grp; delete copy.grpName; delete copy.xyz; delete copy.alt; delete copy.hybrid;
       // (a charge whose sign isn't drawn again, as one hidden in the Layers panel, is shown in the label)
       if (copy.hideCharge && !symbols.get(id)?.some(showsCharge)) delete copy.hideCharge;
       if (copy.multi) copy.multi = copy.multi.filter((x) => atoms.has(x));
@@ -320,6 +330,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (!atoms.has(b.a1) || !atoms.has(b.a2)) continue;
       const copy = structuredClone(b);
       delete copy.z;
+      // (a resonance hybrid's product is drawn as the structure its bonds are of)
+      if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
     for (const [id, x] of reading.after) {

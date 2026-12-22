@@ -10,6 +10,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { editParas, fitParas, paraAfterDeleted, withMarksOf, paraCount } from '../text/paragraphs';
+import { pushAll } from '../io/min-max';
 
 export type RevKind = 'ins' | 'del';
 
@@ -83,6 +84,11 @@ export function proofedRuns(runs: TextRun[], skip?: ((r: TextRun) => boolean) | 
 /** A place [start, end) in the text `proofedRuns` made, as a place in the full text. */
 export function proofedPlace(at: number[] | null, start: number, end: number): [number, number] {
   return at ? [at[start], end > start ? at[end - 1] + 1 : at[start]] : [start, end];
+}
+
+/** The text between two places as it reads: without the text tracked as deleted (or ink's anchors, `isAnchor`). */
+export function readsAs(runs: TextRun[], start: number, end: number, isAnchor?: Parameters<typeof proofedRuns>[1]): string {
+  return rt.plainText(proofedRuns(rt.sliceRuns(runs, start, end), isAnchor).runs);
 }
 
 /**
@@ -320,7 +326,7 @@ function innerTexts(t: WithObjects): InnerText[] {
   for (const o of Object.values(t.objects)) {
     // (footnotes and endnotes are tracked like the text: editNote)
     if ((o.kind === 'textbox' || o.kind === 'note') && o.runs) out.push(o as InnerText);
-    else if (o.kind === 'table' && o.table) for (const row of o.table.rows) out.push(...row);
+    else if (o.kind === 'table' && o.table) for (const row of o.table.rows) pushAll(out, row);
   }
   return out;
 }

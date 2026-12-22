@@ -9,6 +9,7 @@ import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { type Skip, findIn, findToReplace, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
+import { fieldKeepsUndo, historyKeys, isTypingField, settleField } from '../editor/field-keys';
 import { byText, changeCells, flatText, type CellPlace, type OwnText, type TextPlace } from '../document/flat-text';
 import { addInfo } from './info-tip';
 
@@ -69,6 +70,14 @@ export class DocFind {
   private replacer: ((ranges: [number, number][], with_: string, also?: string) => Promise<number>) | null;
   /** The host's text shown is its stored text again (false: it said why not). */
   private ready: () => Promise<boolean>;
+  /** Something was replaced since the box opened: Undo puts it back from here too. */
+  private replaced = false;
+  /** A replacement was made: what the boxes hold was used, so Undo is the text's until something is typed in them. */
+  private didReplace(): void {
+    this.replaced = true;
+    settleField(this.findBox);
+    settleField(this.withBox);
+  }
   /** A host Replace is under way: another waits for it, never acting on text it has changed. */
   private busy = false;
 
@@ -147,6 +156,7 @@ export class DocFind {
     const sel = ed.text.slice(ed.start, ed.end);
     if (sel && sel.length <= 80 && !sel.includes('\n') && !sel.includes(OBJECT_CHAR)) this.findBox.value = sel;
     this.origin = this.spot(f)[0];
+    if (this.el.hidden) this.replaced = false;
     this.el.hidden = false;
     if (replace) this.showReplace(true);
     this.refresh();
@@ -298,6 +308,7 @@ export class DocFind {
       after = got.after;
       f.ed.update(got.t, 'Replace', after, after);
     }
+    if (f.t !== was) this.didReplace();
     this.host.changed?.();
     // the text changed (not in a protected document), so the places were found again; go to the next one from here
     this.refresh();
@@ -326,6 +337,7 @@ export class DocFind {
         const { hits, left } = this.toReplace(f.t.runs, f.ed.text, f.ed.isAnchor);
         if (!hits.length) { this.host.flash(`Nothing replaced. ${left}`, 6000); return; }
         const n = await this.replacer(hits, with_, left);
+        if (n) this.didReplace();
         await this.ready();
         this.refresh();
         // (the host says so itself, with this, when it left any of these)
@@ -336,6 +348,7 @@ export class DocFind {
       if (i < 0) { this.go(1); return; }
       const [a, b] = this.hits[i];
       const n = await this.replacer([[a, b]], with_);
+      if (n) this.didReplace();
       await this.ready();
       this.refresh();
       // the next place from after this one (the text before it is as it was)
@@ -381,6 +394,7 @@ export class DocFind {
     if (body.length) next = this.replacedIn(next, body, with_).t;
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
+    if (f.t !== was) this.didReplace();
     this.host.changed?.();
     this.refresh();
     // (turned away in a protected document, which says so)
@@ -394,7 +408,9 @@ export class DocFind {
   private key(e: KeyboardEvent): void {
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    // the document's own keys don't act while typing here
+    // the document's own keys don't act while typing here; Undo and Redo do after a Replace, until something else is typed in the box (main.ts runs them)
+    const history = this.replaced ? historyKeys.of(e) : null;
+    if (history && !(isTypingField(e.target) && fieldKeepsUndo(e.target, history === 'redo'))) return;
     e.stopPropagation();
     // (Enter and Escape while an input method puts a word together are the word's)
     if (e.isComposing || e.keyCode === 229) return;

@@ -3,7 +3,7 @@
 // Internal IDs never change, unlike the compound IDs printed in the SI ("3g"): folder names
 // and cross-references (mentions, citations) are built from them.
 
-import { trimEndWhere } from '../text/space-runs';
+import { trimChars, trimEndChars, trimEndWhere } from '../text/space-runs';
 
 /** A new internal ID such as "s-7f3a2c91": a letter for the kind, then eight hex digits. */
 export function newId(prefix: string): string {
@@ -16,7 +16,7 @@ export function newId(prefix: string): string {
 const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|(com|lpt)[1-9¹²³])$/i;
 
 export function isDeviceName(name: string): boolean {
-  return DEVICE.test(name.split('.', 1)[0].replace(/[ :]+$/, ''));
+  return DEVICE.test(trimEndChars(name.split('.', 1)[0], ' :'));
 }
 
 /** The names the project's own file names have always avoided (COM0 and LPT0 too, CLOCK$ not): kept,
@@ -25,7 +25,7 @@ const KEPT_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])$/i
 
 /** "aux.png" becomes "aux_.png", "con" becomes "con_"; any other name is left as it is. */
 export function avoidDeviceName(name: string): string {
-  const base = name.split('.', 1)[0].replace(/[ :]+$/, '');
+  const base = trimEndChars(name.split('.', 1)[0], ' :');
   if (!KEPT_DEVICE.test(base) && !isDeviceName(name)) return name;
   return base + '_' + name.slice(base.length);
 }
@@ -64,14 +64,14 @@ export function bumpedName(base: string, n: number): string {
 /** A short folder-safe name from a display name: "1-(4-Methoxyphenyl)ethan-1-ol" → "1-4-methoxyphenyl-ethan-1-ol". */
 export function slugify(name: string, maxLen = 40): string {
   // accents are dropped (é → e); any other character outside A–Z and 0–9 (β, –) separates
-  const text = name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
-  return avoidDeviceName(text.slice(0, maxLen).replace(/-+$/, '') || 'untitled');
+  const text = trimChars(name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9]+/g, '-'), '-').toLowerCase();
+  return avoidDeviceName(trimEndChars(text.slice(0, maxLen), '-') || 'untitled');
 }
 
 /** A file name the person typed, made legal on Windows, macOS and Linux and kept readable. */
 export function safeFilename(name: string): string {
   // eslint-disable-next-line no-control-regex
-  const cleaned = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/^[ .]+|[ .]+$/g, '');
+  const cleaned = trimChars(name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_'), ' .');
   return avoidDeviceName(cleaned || 'file');
 }
 
