@@ -1349,7 +1349,7 @@ export function sheetSays(said: string): '' | 'aside' | 'simulated' {
     .replace(/\bnot\s(?:measured|observed|found|experimental)\b/g, ' ');
   if (/\b(?:obsd?|observed|exp|exptl?|expt|experiment(?:al)?|found|measured|acquired|raw|vs|versus|(?:re)?calibrated|corrected|post[\s-]?calibration|after calibration)\b/.test(t)) return '';
   const calculated = /\b(?:theor(?:y|etical)?|theo|calc(?:d|ulated|ulation|ulations)?|predicted|expected|computed)\b/.test(t);
-  if (/\bsimulat(?:ed|ions?)\b/.test(t) || (calculated && PATTERN_WORD.test(t))) return 'simulated';
+  if (/\bsimulat(?:ed|ions?)\d{0,3}\b/.test(t) || (calculated && PATTERN_WORD.test(t))) return 'simulated';
   if (calculated || /\bsim\b/.test(t) || /\bisotop\w{0,6} (?:pattern|distribution|envelope)s?\b/.test(t)) return 'aside';
   return /\b(?:calibrations?|calibrants?|lock\s?-?\s?mass(?:es)?)\b/.test(t) && !/\b(?:peaks?|data|scans?|runs?|samples?|reports?|results?)\b/.test(t) ? 'aside' : '';
 }
@@ -1395,6 +1395,8 @@ export function readXlsx(content: Uint8Array): ReportData {
   // sheet of the sample's has one)
   const own = tables.filter((d) => headed.has(d) && !aside.has(d));
   if (own.length) tables.splice(0, tables.length, ...tables.filter((d) => headed.has(d)));
+  // (only a calibration or calculated sheet has one: numbers with no header are no better than its own)
+  else if (tables.some((d) => headed.has(d))) aside.clear();
   if (tables.length === 1) return tables[0];
   if (tables.length) {
     const merged = mergedText(tables, 'Excel file');

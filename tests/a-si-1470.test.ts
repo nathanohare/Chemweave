@@ -53,13 +53,14 @@ describe('an NMR yield told from the isolated one', () => {
   it('in the usual column headers, whatever the nucleus and wherever the (%)', () => {
     for (const h of ['Yield (%) by NMR', 'Yield (%, NMR)', 'Yield (19F NMR)', 'Yield (¹H NMR)', 'Yield (%) (NMR)', 'Yield (1H-NMR)', 'Yield (%) determined by ¹H NMR', 'Yield [%] (GC)', 'Yield of 3a (%) (NMR)', 'Yield in % (NMR)', 'Yield (31P{1H} NMR)', 'NMR yield (%)', 'GC-MS yield', 'Yield (GC, %)', 'Yield by NMR (%)',
       'Yields (%) by NMR', 'Yield (%)b by NMR', 'Yield [%]b (GC)', 'Yield (%) - NMR', 'Yield (%) – 1H NMR', 'Yield, % (GC)', 'Yield of product 3a (%) by NMR', 'Yield (%) of 3 by GC',
-      'Yield (%) by HPLC', 'Yield (%) by NMR, ee (%)', 'Yield (%) (HPLC) / ee (%)', 'Yield (NMR) (ee)', 'Yield (%) (1H NMR, CH2Br2)']) {
+      'Yield (%) by HPLC', 'Yield (%) by NMR, ee (%)', 'Yield (%) (HPLC) / ee (%)', 'Yield (NMR) (ee)', 'Yield (%) (1H NMR, CH2Br2)',
+      'Yield (%) by NMR (dr)', 'Yield (%) by NMR (rr)', 'Yield (%) by NMR (conv.)', 'Yield (%) by GC (ee)', 'Yield (NMR) (dr)', 'Yield of 3a/4a (%) (NMR)']) {
       expect(headerField(h), h).toBe('yield_nmr');
     }
     for (const h of ['Yield (%)', 'Isolated yield (%)', 'Yield (%) / ee (HPLC)', 'Yield (%), HPLC ee (%)', 'Yield (%) HPLC purity', 'Yield of 3a (%)']) expect(headerField(h), h).toBe('yield');
   });
   it('and not when the method is another value’s', () => {
-    for (const h of ['Yield (%), HPLC % ee', 'Yield (%), HPLC-determined ee', 'Yield (%) by HPLC (ee)', 'Yield (%), HPLC: ee (%)', 'Yield (%) (HPLC) ee', 'Yield (%), LC-MS purity', 'Yield (%) (HPLC-MS purity)', 'Yield (%), GC-MS conversion', 'Yield (%), GC/MS ratio', 'Yield (%), GC selectivity', 'Yield (%) HPLC tR (min)', 'Yield (%) after HPLC', 'Yield (%) (isolated by HPLC)', 'Isolated yield (%) by HPLC']) expect(headerField(h), h).toBe('yield');
+    for (const h of ['Yield (%), HPLC % ee', 'Yield (%), HPLC-determined ee', 'Yield (%) by HPLC (ee)', 'Yield (%), HPLC: ee (%)', 'Yield (%) (HPLC) ee', 'Yield (%), LC-MS purity', 'Yield (%) (HPLC-MS purity)', 'Yield (%), GC-MS conversion', 'Yield (%), GC/MS ratio', 'Yield (%), GC selectivity', 'Yield (%) HPLC tR (min)', 'Yield (%) after HPLC', 'Yield (%) (isolated by HPLC)', 'Yield (%) (NMR dr)', 'Yield (%), NMR ratio', 'Yield of 3a/ee (HPLC)', 'Isolated yield (%) by HPLC']) expect(headerField(h), h).toBe('yield');
     // (one yield, of a product purified by HPLC)
     expect(rowFields({ 'Isolated yield (%) by HPLC': '(40)' }).yield).toBe('40');
   });
@@ -100,6 +101,37 @@ describe('an NMR yield told from the isolated one', () => {
     expect(parseValues('3a was obtained in 85% yield, 94% ee by HPLC.').yield).toBe('85');
     expect(parseValues('3a was isolated in 85% yield by HPLC.').yield).toBe('85');
     expect(parseValues('3a, NMR yield: 85%').yield_nmr).toBe('85');
+  });
+  it('an "NMR yield of" a number, whole and with its sign', () => {
+    const of: [string, string][] = [['NMR yield of 85%', '85'], ['an NMR yield of 92%', '92'], ['GC yield of 100%', '100'], ['NMR yield of >95%', '>95'], ['NMR yield of 85.5%', '85.5'], ['NMR yield of 85 %', '85'], ['NMR yield of ~85%', '85'], ['NMR yield of ca. 85%', '85'],
+      ['NMR yield of 3a: 85%', '85'], ['NMR yield of 3a was 85%', '85'], ['NMR yield for 3a = 85%', '85'], ['1H NMR yield of 3a of 7%', '7'], ['HPLC yield: 64%', '64'], ['>95% yield by NMR', '>95']];
+    for (const [t, v] of of) for (const said of [t, `Ketone 3a formed under these conditions after two hours with ${t}.`]) {
+      const got = parseValues(said);
+      expect([got.yield, got.yield_nmr], said).toEqual([undefined, v]);
+    }
+  });
+  it('a yield by NMR or GC with another value after it, or something isolated before it', () => {
+    for (const t of ['3a was obtained in 85% yield, determined by 19F NMR, with >99% conversion.', '3a was obtained in 85% yield, determined by 1H NMR, with 5:1 dr.', '3a formed in 85% yield, as determined by NMR, along with 10% of the isomer.', '3a formed in 85% yield by GC with 99% conversion.', 'Isolated aldehyde 2a gave ketone 3a in 85% yield by 1H NMR.', 'The isolated alcohol was converted into 3a in 85% yield by NMR.']) {
+      const v = parseValues(t);
+      expect([v.yield, v.yield_nmr], t).toEqual([undefined, '85']);
+    }
+    // (a purity beside it is no isolated yield)
+    for (const t of ['3a, 85% yield by NMR, 98% purity', '3a, 85% yield (1H NMR), 98% HPLC purity']) expect([parseValues(t).yield, parseValues(t).yield_nmr], t).toEqual([undefined, '85']);
+    expect(parseValues('3a, 85%, dr 10:1').yield).toBe('85');
+    for (const t of ['3a was isolated as a white solid in 85% yield (HPLC).', '3a was isolated by filtration, which gave a solid in 85% yield (HPLC).', '3a was obtained in 85% yield, by NMR 95% purity.', '3a was obtained in 85% yield, determined by 1H NMR, with 95% purity.', '3a was obtained in 85% yield, determined by HPLC, with 94% ee.', '3a was obtained in 85% yield, determined by HPLC to be 94% ee.']) {
+      const v = parseValues(t);
+      expect([v.yield, v.yield_nmr], t).toEqual(['85', undefined]);
+    }
+  });
+  it('many of them in one long paragraph are read without counting its words each time', () => {
+    const split = vi.spyOn(String.prototype, 'split');
+    let whole = 0;
+    try {
+      const t = 'gave 85% (GC) and '.repeat(200);
+      parseValues(t);
+      whole = split.mock.contexts.filter((c) => String(c).length > 3000).length;
+    } finally { split.mockRestore(); }
+    expect(whole).toBeLessThan(5);
   });
   it('a method after the yield that measured something else, or purified it, leaves the yield as it is', () => {
     for (const t of ['3a was isolated in 85% yield, determined by HPLC to be 94% ee.', '3a was obtained in 85% yield, as determined by HPLC analysis, with 94% ee.', '3a was obtained in 85% yield, measured by HPLC ee of 94%.', '3a was obtained in 85% yield, by NMR analysis as a single diastereomer.', '3a was isolated in 85% yield (HPLC).', '3a was obtained in 85% yield, by GC the conversion was 99%.']) {
@@ -381,10 +413,11 @@ describe('an Excel report with a simulated pattern on another sheet', () => {
   });
   it('whatever the name or title is called, and with the observed peaks on a sheet with no header', () => {
     const list: (string | number)[][] = [[188.1074, 1000], [189.1108, 120], [190.1141, 9]];
-    for (const n of ['Simulated', 'Calculated_pattern', 'calc_3a', 'Sim', 'theo', 'Predicted', 'Isotope pattern', 'Sample 3a simulated', 'Simulated (not measured)']) for (const other of [observed, list]) {
+    for (const n of ['Simulated', 'Calculated_pattern', 'Simulated1', 'Sample 3a simulated', 'Simulated (not measured)']) for (const other of [observed, list]) {
       expect(found(workbook([[n, simulated], ['Data', other]])), n).toBe(188.1074);
     }
     for (const t of ['Isotope pattern (simulated)', 'Simulated: C12H14NO']) expect(found(workbook([['Sheet1', observed], ['Sheet2', [[t], ...simulated]]])), t).toBe(188.1074);
+    for (const n of ['calc_3a', 'Sim', 'theo', 'Predicted', 'Isotope pattern']) expect(found(workbook([[n, simulated], ['Data', observed]])), n).toBe(188.1074);
     // (a simulated m/z is never the found one beside a sheet of peaks, though none of those is near)
     expect(found(workbook([['Simulated', simulated], ['Data', [['m/z'], [205.1339]]]]))).toBeUndefined();
   });
@@ -393,6 +426,9 @@ describe('an Excel report with a simulated pattern on another sheet', () => {
     const near: (string | number)[][] = [['m/z', 'Intensity'], [188.1072, 1000]], far: (string | number)[][] = [['m/z', 'Intensity'], [188.1089, 900]];
     for (const n of ['Calibrated', 'Calibrated peaks', 'Recalibrated spectrum', 'Lock mass corrected', 'Post-calibration', 'Calc vs exp', 'Obs vs Calc', 'HRMS calc', 'Calcd 3a', 'Simultaneous ESI', 'Peaks vs theoretical', 'Theory peaks', 'Calibration', 'SIM']) expect(found(workbook([[n, near], ['Raw', far]])), n).toBe(188.1072);
     for (const t of ['Calibration report', 'Theoretical and observed peaks', 'Calculated 188.1070, found 188.1074']) expect(found(workbook([['Sheet1', [[t], ...near]], ['Sheet2', far]])), t).toBe(188.1072);
+    // (a sheet of numbers with no header is no better than it)
+    const list: (string | number)[][] = [[188.1086, 1000], [189.112, 120], [190.1141, 9]];
+    for (const n of ['HRMS calc', 'Calcd 3a', 'Calibration']) for (const b of [[[n, near], ['Sheet2', list]], [['Sheet2', list], [n, near]]] as [string, (string | number)[][]][][]) expect(found(workbook(b)), n).toBe(188.1072);
     // (values that were measured count as well as any other sheet's)
     for (const n of ['Calibrated peaks', 'Obs vs Calc', 'SIM scan', 'Simultaneous ESI']) expect(found(workbook([[n, near], ['Peaks', observed]])), n).toBe(188.1072);
   });
