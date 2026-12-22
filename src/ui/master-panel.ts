@@ -101,6 +101,7 @@ export class MasterPanel {
       b.textContent = '↺';
       b.title = `Use the master's ${label.toLowerCase()}`;
       b.setAttribute('aria-label', b.title);
+      b.addEventListener('mousedown', (e) => e.preventDefault());
       b.addEventListener('click', () => reset.run());
       r.append(b);
       this.fills.push(() => { b.hidden = !reset.own(); });
@@ -134,6 +135,8 @@ export class MasterPanel {
     b.textContent = text;
     b.title = label;
     b.setAttribute('aria-label', label);
+    // (the press doesn't end typing in the placeholder, which would draw this panel again under the pointer and lose the click)
+    b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', onClick);
     return b;
   }

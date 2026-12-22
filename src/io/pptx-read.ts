@@ -3334,8 +3334,8 @@ class Reader {
       // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
       // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
       // (so is one with a see-through outline of its fill's own color, made in PowerPoint: a filled box draws an outline here only in
-      // another color; not a text box, which stays one)
-      const seen = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
+      // another color, so in one saved here too it is PowerPoint's; not a text box, which stays one)
+      const seen = !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
       const seeLine = !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
       const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
@@ -3355,6 +3355,8 @@ class Reader {
     // unless it comes in as a plain box, which looks the same either way: a snipped box's corner isn't drawn)
     if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
+    const before = doc.idMark;
+    let boxed = false;
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
     // (a placeholder keeps no picture fill: said, as for a shape, also for one it has from its layout or master)
     if (ph && shownFill(spPr, from)?.localName === 'blipFill') this.warnings.add(PH_PIC_FILL_WARNING);
@@ -3386,6 +3388,7 @@ class Reader {
           sh.radius = roundRadius(spPr, box);
         }
         doc.addShape(sh);
+        boxed = true;
       }
       if (!hasText) return;
     }
@@ -3420,6 +3423,8 @@ class Reader {
       if (ph && (!tags[TAG.text] || kids(spPr).some((k) => FILL_KINDS.has(k.localName) || k.localName === 'ln'))) this.boxBehind(s, layout, sp, t, doc);
       const made = doc.addCaption(c);
       if (ph) this.animates(sp, { kind: 'caption', id: made.id });
+      // (a shape that came in as a box and its text: one group, so they move together)
+      if (boxed) groupNew(doc, before);
       const sid = (() => { try { return tags[TAG.text] ? (JSON.parse(tags[TAG.text]) as { sid?: unknown }).sid : undefined; } catch { return undefined; } })();
       if (typeof sid === 'number') this.saveId('c', sid, made.id);
     }
@@ -5121,7 +5126,9 @@ const ART_SHAPES = new Set(['sp', 'pic', 'cxnSp', 'grpSp', 'graphicFrame', 'Alte
 
 /** Whether a shape is a placeholder (its p:nvPr has a p:ph). */
 function isPlaceholder(el: Element): boolean {
-  const nv = kids(el).find((k) => /^nv/.test(k.localName)) ?? null;
+  // (one in an mc:AlternateContent: the shape it chooses)
+  const shape = el.localName === 'AlternateContent' ? kids(shapeBranch(el))[0] : el;
+  const nv = kids(shape).find((k) => /^nv/.test(k.localName)) ?? null;
   return !!kid(nv, 'nvPr', 'ph');
 }
 

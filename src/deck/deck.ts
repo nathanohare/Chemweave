@@ -1574,6 +1574,8 @@ interface MasterView {
   own: Map<Slide, Partial<Record<Placeholder, PlaceholderFmt>>>;
   /** The deck's settings (guides and grid) as the view opened. */
   settings: DeckSettings;
+  /** How the drawings on the slides take a drawing style picked in the view, once it closes (Drawing Style's choice there). */
+  how?: RestyleHow;
 }
 
 type HistoryEntry =
@@ -2586,9 +2588,9 @@ export class Deck {
    * A new master with its layouts (Close Master View): slides whose layout changed (its boxes,
    * its look, its title slide colors) or was deleted have their placeholders put in its places
    * and given its look where they had the old one; slides whose layout was deleted get Title and
-   * Content. A new drawing style redraws the structures on every slide. One undo step.
+   * Content. A new drawing style redraws the structures on every slide ('new-only': they keep their look). One undo step.
    */
-  applyMaster(next: Master, label = 'Edit Slide Master'): void {
+  applyMaster(next: Master, label = 'Edit Slide Master', how: RestyleHow = 'restyle'): void {
     const before = this.master;
     // built-in layouts left as they come are not kept as edits (however their fields were set in
     // order: one read back from Slide Master view's page is the same layout)
@@ -2605,7 +2607,7 @@ export class Deck {
     // layout items: unlocked deck-wide, every slide has its own copies (locked again, the copies go)
     const ownBefore = slides.map((s) => !!s.ownItems);
     const ownAfter = slides.map((_, i) => (after.itemsUnlocked ? ownBefore[i] || hasItems(after, laysAfter[i]) : before.itemsUnlocked ? false : ownBefore[i]));
-    const itemsBefore = restyle ? restyleItems({ ...before, drawing: after.drawing }, before.drawing, 'restyle') : before;
+    const itemsBefore = restyle ? restyleItems({ ...before, drawing: after.drawing }, before.drawing, how) : before;
     const refit = slides.map((_, i) => laysBefore[i] !== laysAfter[i] || look(before, laysBefore[i]) !== look(after, laysAfter[i]));
     const changed = slides.map((_, i) => i).filter((i) => restyle || refit[i] || ownBefore[i] !== ownAfter[i]);
     const use = (m: Master, lays: LayoutId[], own: boolean[]) => {
@@ -2618,7 +2620,7 @@ export class Deck {
       for (const i of changed) {
         const d = this.docOf(i);
         d.bulk(() => {
-          if (restyle) applyStyle(d, after.drawing, 'restyle');
+          if (restyle) applyStyle(d, after.drawing, how);
           if (refit[i] && laysBefore[i] === laysAfter[i]) this.followMaster(d, slides[i].layout, after, before);
           else if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
           if (ownAfter[i] && !ownBefore[i]) copyItems(d, after, laysAfter[i]);
@@ -2723,6 +2725,9 @@ export class Deck {
       this.master = m;
       this.restyleAll();
     };
+    // (the deck's own slides wait for the view to close: a style they were to be redrawn in stays so, whatever is picked after it)
+    const v = this.view, howBefore = v?.how, howAfter: RestyleHow = howBefore === 'restyle' ? 'restyle' : how;
+    const hold = (h: RestyleHow | undefined) => { if (v) v.how = h; };
     const all = this.slides.map((_, i) => i);
     this.contentEdit('Change Drawing Style', all, () => {
       for (const i of all) {
@@ -2730,7 +2735,8 @@ export class Deck {
         d.bulk(() => applyStyle(d, next, how));
       }
       use(after);
-    }, () => use(before), () => use(after));
+      hold(howAfter);
+    }, () => { use(before); hold(howBefore); }, () => { use(after); hold(howAfter); });
   }
 
   /** Start a new deck with this master (your template for new decks). Not undoable. */
@@ -3601,7 +3607,7 @@ export class Deck {
     this.master = v.real.master;
     if (was) this.attach();
     const from = this.undoList.length;
-    this.applyMaster(next, 'Slide Master');
+    this.applyMaster(next, 'Slide Master', v.how);
     // (guides and grid settings changed in the view stay: their steps went with the view's history, so they are part of this one)
     if (!sameData(v.settings, this.settings)) {
       const before = v.settings, after = copySettings(this.settings);
@@ -3646,7 +3652,7 @@ export class Deck {
    */
   asSaved<T>(fn: () => T): T {
     if (!this.view) return fn();
-    const next = this.master;
+    const next = this.master, how = this.view.how;
     return this.outOfView(() => {
       const keep = { edits: this.edits, onChange: this.onChange, onSwitch: this.onSwitch };
       // (outOfView puts the view's histories back: fresh ones here, so the view's redo steps are kept)
@@ -3655,7 +3661,7 @@ export class Deck {
       this.onChange = () => {};
       this.onSwitch = () => {};
       try {
-        this.applyMaster(next);
+        this.applyMaster(next, undefined, how);
         const step = this.undoList.pop();
         try {
           return fn();
