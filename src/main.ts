@@ -12798,6 +12798,8 @@ interface SiFileState {
   autoPack?: string;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /**
    * Recovered with no stamp of the file it saves to (the copy was set aside before one was taken):
    * the file may have changed since, so the first save asks, as for a file changed elsewhere.
@@ -13170,7 +13172,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
     // (a stamp that couldn't be read after the save: the next save asks, as at open)
     st.stampUnknown = !st.stamp;
@@ -13325,8 +13327,8 @@ async function toggleSiAutoSave(t: Tab): Promise<void> {
   }
   t.autoSave = on;
   const st = siFileStates.get(t.si) ?? siWebStates.get(t.si)!;
-  if (on) st.autoPaused = false;
-  flash(on ? `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
+  if (on && !st.untilSaved) st.autoPaused = false;
+  flash(on ? st.untilSaved ? `AutoSave on for ${t.name}: it starts once you save the project (Ctrl+S).` : `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
   renderTabs();
 }
 
@@ -13363,7 +13365,7 @@ async function recoverSiCopies(): Promise<void> {
     const p = await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
     // (as for every file reopened after a crash, src/keep/keeper.ts: AutoSave waits for a Save by hand)
     const st = p && siFileStates.get(p);
-    if (st) st.autoPaused = true;
+    if (st) st.autoPaused = st.untilSaved = true;
   }
 }
 
@@ -13402,6 +13404,8 @@ interface SiWebState {
   saving: Promise<boolean> | null;
   discarded: boolean;
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /** Its recovery copy in the browser's storage is under this name (si-recovery/<id>). */
   recoveryId: string;
   /** The change count the recovery copy has (to copy only what changed). */
@@ -13604,7 +13608,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
     if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
     st.counter.saved = changes;
@@ -17069,7 +17073,7 @@ const restartHooks: RestartHooks = {
   // (an SI project's AutoSave is held off by its own state)
   // (a project open from the browser's files as well as the desktop's)
   paused: (t) => keeper.isPaused(t) || !!(t.si && (siFileStates.get(t.si) ?? siWebStates.get(t.si))?.autoPaused),
-  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
+  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = st.untilSaved = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
   adopt: (t, file, data, token) => keeper.adopt(t, file, data, token),

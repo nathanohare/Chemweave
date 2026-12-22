@@ -22,5 +22,6 @@ Fixed: Files: AutoSave held off for a document or spreadsheet (after a failed sa
 Fixed: Document and Spreadsheet: Shift+F6 (Go to Selection) says that it works on a drawing, a slide or a design. It did nothing and said nothing.
 Fixed: Document: Save Format as Favorite with nothing to keep says what to select in a document. It spoke of arrows and structures.
 Fixed: Files: a file or SI project reopened after a crash is not AutoSaved until you save it yourself. After a Save As just before the crash, AutoSave could write the changes over the first file.
+Fixed: Files: AutoSave switched off and on for a file or SI project reopened after a crash still waits until you save it yourself, and says so.
 Fixed: Document and Spreadsheet: AutoSave is one switch for all the windows of a file. Switched off in a second window, it still saved the file.
 Under the hood: Files: after Save As or Work on a Copy, the recovery copy made before it no longer names the first file. With recovery copies switched off, the copy of a file reopened from one stays until the file is saved.

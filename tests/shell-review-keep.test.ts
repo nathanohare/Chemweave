@@ -194,6 +194,11 @@ describe('AutoSave', () => {
     // (and the copies the reopened tabs have now say so too, should it stop again)
     const lists = [...store.files].filter(([f]) => f.endsWith('session.json')).map(([, v]) => parseSession(new TextDecoder().decode(v.data))!);
     expect(lists.flatMap((s) => s.tabs).find((t) => t.name === 'off.cdxml')).toMatchObject({ autoSave: false });
+    // (switched off and on again it still waits, and says so)
+    await after.keeper.toggleAutoSave(by('as-option.cdxml'));
+    await after.keeper.toggleAutoSave(by('as-option.cdxml'));
+    expect([after.keeper.autoSaveWanted(by('as-option.cdxml')), after.keeper.isPaused(by('as-option.cdxml'))]).toEqual([true, true]);
+    expect(after.said.at(-1)).toContain('it starts once you save the file (Ctrl+S)');
     after.keeper.saved(by('as-option.cdxml'), text('x'), 'saved', by('as-option.cdxml').ref);
     expect(after.keeper.isPaused(by('as-option.cdxml'))).toBe(false);
   });

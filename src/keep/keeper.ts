@@ -102,6 +102,8 @@ export class Keeper {
   private conflicts = new Map<number, boolean>();
   /** Tabs AutoSave leaves alone until they are saved by hand (a failed AutoSave, or changes on disk to settle). */
   private paused = new Set<number>();
+  /** Those of them that only a save by hand lets go on (reopened from a recovery copy, say), not AutoSave switched off and on. */
+  private untilSaved = new Set<number>();
   /** Changed-on-disk notices shown, by tab: the disk's stamp they were about. */
   private told = new Map<number, string>();
   /** Files changed on disk that reloading by itself couldn't open or read, by tab: the disk's stamp then (tried and said once for each change). */
@@ -433,6 +435,7 @@ export class Keeper {
   pause(t: Tab): void {
     t = this.own(t);
     this.paused.add(t.id);
+    this.untilSaved.add(t.id);
     this.missingPaused.delete(t.id);
   }
 
@@ -479,8 +482,9 @@ export class Keeper {
       }
     }
     tab.autoSave = on;
-    this.paused.delete(tab.id);
-    this.host.flash(on ? `AutoSave on for ${tab.name}: it saves automatically ${this.prefs.autoSaveSeconds} seconds after the last change.` : `AutoSave off for ${tab.name}: press Ctrl+S to save.`, 5000);
+    const waits = this.untilSaved.has(tab.id);
+    if (!waits) this.paused.delete(tab.id);
+    this.host.flash(on ? waits ? `AutoSave on for ${tab.name}: it starts once you save the file (Ctrl+S).` : `AutoSave on for ${tab.name}: it saves automatically ${this.prefs.autoSaveSeconds} seconds after the last change.` : `AutoSave off for ${tab.name}: press Ctrl+S to save.`, 5000);
     this.host.refresh();
     if (this.recovery.count && !this.ended) void this.beat();
   }
@@ -618,7 +622,7 @@ export class Keeper {
     // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
     // until the file is seen back, or the tab is saved by hand)
     if (how === 'saved' || !this.isMissing(tab)) {
-      if (how === 'saved') { this.paused.delete(tab.id); closeNotice(`autosave-${tab.id}`); }
+      if (how === 'saved') { this.paused.delete(tab.id); this.untilSaved.delete(tab.id); closeNotice(`autosave-${tab.id}`); }
       // a changed-on-disk notice this save has settled (the file is now what the tab holds): AutoSave goes on
       else if (this.told.has(tab.id)) this.paused.delete(tab.id);
       this.told.delete(tab.id);
@@ -664,7 +668,7 @@ export class Keeper {
   /** A tab closed; `heir`: the window of the same document that takes over its file, with its recovery copy and what holds AutoSave off it. */
   dropped(tab: Tab, heir?: Tab): void {
     if (heir) {
-      for (const held of [this.paused, this.missingPaused]) if (held.has(tab.id)) held.add(heir.id);
+      for (const held of [this.paused, this.untilSaved, this.missingPaused]) if (held.has(tab.id)) held.add(heir.id);
       if (!this.ended) void this.recovery.move(tab.id, heir.id).catch(() => {});
     }
     this.copyNotNeeded(tab);
@@ -673,6 +677,7 @@ export class Keeper {
     this.holders.delete(tab.id);
     this.conflicts.delete(tab.id);
     this.paused.delete(tab.id);
+    this.untilSaved.delete(tab.id);
     this.missingPaused.delete(tab.id);
     this.told.delete(tab.id);
     this.notReloaded.delete(tab.id);
@@ -751,7 +756,7 @@ export class Keeper {
     this.paused.add(t.id);
     this.missingPaused.delete(t.id);
     const wasDirty = t.dirty;
-    const keepMine = () => { t.stamp = disk; t.stampUnknown = false; this.paused.delete(t.id); this.told.delete(t.id); };
+    const keepMine = () => { t.stamp = disk; t.stampUnknown = false; this.paused.delete(t.id); this.untilSaved.delete(t.id); this.told.delete(t.id); };
     // Reload on a notice given while the tab had no unsaved changes, clicked after some were made:
     // asked again, with the words for throwing them away
     const reload = () => {

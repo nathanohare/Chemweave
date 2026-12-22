@@ -119,7 +119,9 @@ function lineWithoutPasswords(line: string): string {
     const rest = line.slice(from, end), later = lastAt >= from;
     const place = hostText(rest, later ? /[/?#\\]/ : IN_TEXT);
     const at = place.lastIndexOf('@'), host = place.slice(at + 1);
-    if (/^file:\/{3}$/i.test(m[0]) || (at < 0 && isHost(host) && (!later || plainHost(host)))) continue;
+    // (a : with no port after it, "user.name:/...": the start of a password, as far as the @ further on goes)
+    const noPort = later && /^:[/?#\\]/.test(rest.slice(place.length));
+    if (/^file:\/{3}$/i.test(m[0]) || (at < 0 && isHost(host) && !noPort && (!later || plainHost(host)))) continue;
     out += line.slice(done, m.index) + m[0].slice(0, m[0].indexOf(':')) + '://';
     if (at >= 0 && from + at === lastAt && isHost(host)) done = lastAt + 1;
     // (what is a password may go on past a space: all up to the last @ of the line is left out, and what
