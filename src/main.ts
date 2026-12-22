@@ -1479,7 +1479,8 @@ window.addEventListener('drop', (e) => {
   // a drop zone on the page used the files already (the SI Project's report boxes, manuscript
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
-  void dropFiles([...(e.dataTransfer?.files ?? [])].map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), { x: e.clientX, y: e.clientY });
+  const files = [...(e.dataTransfer?.files ?? [])], at = { x: e.clientX, y: e.clientY };
+  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
@@ -1520,6 +1521,7 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
     try {
       // (files no zone took, or whose zone went meanwhile, are left to the window, which says itself what it couldn't open)
       if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })))) return;
+      await workOnSideDropped(at);
       await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
     } catch (err) { flash(`Could not open the dropped file: ${dropFailureReason(err)}.`); }
   })).catch((err) => console.error('file drops:', err));
@@ -1527,6 +1529,25 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
 
 /** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
 interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+
+/** In a split screen, files dropped on a side go to that side: it is worked on first, as after a click on it. */
+async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
+  const st = splitState();
+  // (while a structure for a figure or cell is drawn, the sides stay as they are)
+  if (!st || cellEdit || modalWindowOpen()) return;
+  const beside = !!pointIn(splitBody, at);
+  if (st.live) {
+    if (beside) setSplitSide(true);
+    else if (pointIn($(st.main.mode === 'sheet' ? '#sheet-pane' : '#doc-pane'), at)) setSplitSide(false);
+    return;
+  }
+  if (!beside) return;
+  ws.activate(st.other);
+  if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
+  else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+  // (its drawing takes up its place on the screen before the point dropped on is read in it)
+  await nextFrame();
+}
 
 async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   // (nothing behind a modal window takes a drop, as it takes no click)
@@ -9882,7 +9903,7 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   const { found: drawings, pages, leftOut } = found;
   const missed = leftOut.length ? ` A picture on page${leftOut.length > 1 ? 's' : ''} ${leftOut.join(', ')} could not be read and wasn’t searched.` : '';
   if (!drawings.length) { flash(`No drawings were found in this PDF.${missed} If its pages are scans, try Import Structures from Picture on a screenshot.`, 8000); return; }
-  flash(`Found ${drawings.length} drawings.${missed}`, missed ? 8000 : undefined);
+  flash(`Found ${drawings.length} ${drawings.length === 1 ? 'drawing' : 'drawings'}.${missed}`, missed ? 8000 : undefined);
   await importPdfDrawings({ ...importHost, place: placeReadIn(from, importHost.place) }, drawings, pages, {
     file: f.name,
     title: 'Import Structures from PDF',
@@ -11850,6 +11871,8 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
   // (through the sheet's own command, which copies a selected chart rather than the cells under it)
   cut: () => sheetMode.run('cut'),
@@ -13809,6 +13832,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
   'insert-shapes': () => {
     shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
@@ -15197,9 +15222,9 @@ const COMMANDS: Record<string, () => unknown> = {
     flash(names.length ? 'On the clipboard: ' + names.join(', ') : 'The clipboard is empty.', 15000);
   },
 };
+// Format ▸ Favorites on the right-click menu: the first twenty by number, in every kind of tab with formatting to keep
+for (let i = 0; i < 20; i++) for (const c of [COMMANDS, SHEET_COMMANDS, DOC_COMMANDS]) c[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPictureStyle(p.look);
-// the right-click menu's Format Favorites (the first twenty)
-for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
 COMMANDS['command-log'] = () => {
@@ -15574,7 +15599,7 @@ function focusWork(): void {
  * it (null when that part isn't showing).
  */
 const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
-  { inside: 'header', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
+  { inside: 'header, #quick-bar', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
   { inside: '#tabs', first: () => $('#tabs').querySelector<HTMLElement>('[aria-selected="true"]') ?? $('#tabs').querySelector<HTMLElement>('[role="tab"], button') },
   { inside: '.ribbon', first: () => [...document.querySelectorAll<HTMLElement>('.ribbon')].find(onScreenEl)?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], button:not([disabled])') ?? null },
   { inside: '#tools', first: () => onScreenEl($('#tools')) ? $('#tools').querySelector<HTMLElement>('button.tool.active') ?? $('#tools').querySelector<HTMLElement>('button.tool') : null },
@@ -15583,11 +15608,24 @@ const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
 ];
 function onScreenEl(el: Element): boolean { return el.getClientRects().length > 0; }
 
+/**
+ * Which of the window's parts holds this (-1: none). Parts are one inside another (the file tabs in
+ * the header or the ribbon's row, Quick Access in that row), so it is the innermost one.
+ */
+function regionOf(a: Element): number {
+  let at = -1, box: Element | null = null;
+  REGIONS.forEach((r, i) => {
+    const el = a.closest(r.inside);
+    if (el && (!box || (box !== el && box.contains(el)))) { at = i; box = el; }
+  });
+  return at;
+}
+
 /** Move the keys to the next (or previous) part of the window. */
 function cycleRegion(step: 1 | -1): void {
   showMenu(null);
   const a = document.activeElement as HTMLElement | null;
-  let at = a ? REGIONS.findIndex((r) => a.closest(r.inside)) : -1;
+  let at = a ? regionOf(a) : -1;
   if (at < 0) at = step > 0 ? -1 : REGIONS.length;
   for (let k = 1; k <= REGIONS.length; k++) {
     const r = REGIONS[(at + step * k + REGIONS.length * 2) % REGIONS.length];
@@ -17931,6 +17969,8 @@ function applySettings(s: Settings): void {
     replacements: s.replacements,
     dictionary: s.dictionary,
   });
+  // (one the settings being applied don't have is taken away, as Delete Abbreviation does)
+  for (const name of Object.keys(ownNicknames)) if (!Object.keys(s.nicknames).includes(name)) removeNickname(name);
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);

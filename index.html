@@ -191,8 +191,8 @@
     <button role="menuitem" data-cmd="copy-cdxml">Copy as CDXML Text</button>
     <button role="menuitem" data-cmd="copy-svg" title="Copy the selection as SVG, which stays sharp at any size in Word, PowerPoint, Inkscape and Illustrator. ChemDraw can't read SVG: use Copy for ChemDraw">Copy as SVG</button>
     <hr />
-    <button role="menuitem" data-cmd="copy-reaction-smiles" title="Copy the selected reaction step (or, with something else selected, the only step) as reaction SMILES (reactants&gt;reagents&gt;products), readable by ELNs and reaction databases">Copy Reaction as SMILES</button>
-    <button role="menuitem" data-cmd="copy-rxn" title="Copy the selected reaction step (or, with something else selected, the only step) as an MDL RXN file, with reagents as agents">Copy Reaction as RXN</button>
+    <button data-modes="drawing slides design" role="menuitem" data-cmd="copy-reaction-smiles" title="Copy the selected reaction step (or, with something else selected, the only step) as reaction SMILES (reactants&gt;reagents&gt;products), readable by ELNs and reaction databases">Copy Reaction as SMILES</button>
+    <button data-modes="drawing slides design" role="menuitem" data-cmd="copy-rxn" title="Copy the selected reaction step (or, with something else selected, the only step) as an MDL RXN file, with reagents as agents">Copy Reaction as RXN</button>
     </div>
     </div>
     <button role="menuitem" data-cmd="format-painter" title="Format Painter: copy the formatting of the selection to the next object you click or drag over. Double-click to apply repeatedly until Esc">Format Painter</button>
@@ -286,7 +286,7 @@
     <button role="menuitem" data-cmd="zoom-in">Zoom In</button>
     <button role="menuitem" data-cmd="zoom-out">Zoom Out</button>
     <button role="menuitem" data-cmd="zoom-fit">Fit to Window</button>
-    <button role="menuitem" data-cmd="zoom-selection" title="Center the selection in the window (zooming out to fit if needed)">Go to Selection</button>
+    <button data-modes="drawing slides design" role="menuitem" data-cmd="zoom-selection" title="Center the selection in the window (zooming out to fit if needed)">Go to Selection</button>
     <button role="menuitem" data-cmd="zoom-actual">Actual Size</button>
     </div>
     </div>
@@ -593,7 +593,7 @@
     <button data-modes="drawing slides design" role="menuitem" data-cmd="link-text" title="Link the selected text to the selected structure (or the nearest), so it moves with it">Link Text to Structure</button>
     <button data-modes="drawing slides design" role="menuitem" data-cmd="unlink-text" title="Leave the selected text where it is, no longer following its structure">Unlink Text</button>
     <hr />
-    <div class="submenu">
+    <div class="submenu" data-modes="drawing slides design sheet document">
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Favorites</button>
     <div class="menu sub" role="menu" hidden>
     <button role="menuitem" data-cmd="save-format-favorite" title="Save the selection's formatting (fill, line, effects, text) under a name to apply with one click in any mode">Save Format as Favorite…</button>

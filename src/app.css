@@ -4881,8 +4881,14 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 :root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #b4b8bf; --accent-soft: #a5aab3; --line: #969ba4; --muted: #363d4b; }
 /* (the ribbon keeps each mode's own accent and the Color by Type hues as they are, the maintainer's pick of
    2026-12-21: deepened with black from 2026-12-01 they read as muddy. Most icons have an
-   ink outline, which is 3:1 or more on the ribbon and its hover fill; the few drawn only in the accent (Symbol, Equation,
-   small Canvas icons, flyout check marks) are under 3:1 in some modes, accepted with that pick; a pressed button's words and drawing take the text color, below) */
+   ink outline, which is 3:1 or more on the ribbon and its hover fill; the few New icons drawn only in the accent (Symbol,
+   Equation) are under 3:1 in some modes, accepted with that pick; a pressed button's words and drawing take the text color, below) */
+/* the Classic icons are drawn wholly in one color, the accent, which is 2.4 to 2.8:1 there: they take the text color, and a grayed
+   command's the slate of its words. So do a flyout's check mark and the ring round a turned-on command's icon, in both icon sets */
+:root[data-gray][data-icon-set='classic'] .ribbon > .rb-panel :is(.rb-icon, .rb-icon svg, button.cr-minor) { color: var(--text); }
+:root[data-gray][data-icon-set='classic'] .ribbon > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle) :is(.rb-icon, .rb-icon svg) { color: #434956; }
+:root[data-gray] .ribbon .cr-fly-menu .cr-check { color: var(--text); }
+:root[data-gray] .ribbon .cr-fly-menu [aria-checked='true'] .rb-icon { box-shadow: 0 0 0 1px var(--text); }
 /* disabled or idle ribbon controls stay legible (#434956, 4.55:1 on #b4b8bf) in flat slate instead of washing out with opacity */
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) { opacity: 1; color: #434956; }
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) .ci-ic { --ic-ink: #434956; --ic-acc: #434956; --ic-paper: transparent; }
