@@ -27,6 +27,7 @@ import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, 
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
 import { newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
+import { everyForm } from '../chem/conformer-rank';
 import { fitProfile, extrema } from '../chem/torsion-profile';
 import { readCif } from '../chem/cif';
 import { CrystalError } from '../chem/crystal';
@@ -463,8 +464,10 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
   const { m, ex, drawn, fi, bi } = await modelOf(doc, ids, front, back);
   // (the two atoms' elements, so a sawhorse of a C–O bond draws its O as O)
   const centres = newmanCentres(doc, readMolfile(ex.molblock), ex.map, fi, bi);
-  const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, m.conformers.length - 1));
-  const view = newmanView(m as NewmanMol, m.conformers[conf].xyz, fi, bi, { drawn });
+  // (every form of each conformer, so gauche either way can be picked, as in the app's list)
+  const all = everyForm(m.conformers);
+  const conf = Math.round(optNum(p.conformer, 'conformer', 0, 0, all.length - 1));
+  const view = newmanView(m as NewmanMol, all[conf].xyz, fi, bi, { drawn });
   // (a dihedral asked for: the back atom turned from the conformer until the largest groups are that far apart)
   const turn = p.dihedral === undefined ? 0 : Math.round(norm180(num(p.dihedral, 'dihedral', -360, 360) - view.dihedral) * 100) / 100;
   const L = doc.style.bondLength;
@@ -474,7 +477,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     kind: choice(p.kind, 'kind', ['newman', 'sawhorse'], 'newman'),
     front: view.front, back: view.back, turn,
     conformer: conf,
-    ...(m.conformers[conf].energy !== null && m.conformers[conf].energy !== undefined ? { energy: m.conformers[conf].energy! - (m.conformers[0].energy ?? 0) } : {}),
+    ...(all[conf].energy !== null && all[conf].energy !== undefined ? { energy: all[conf].energy! - (all[0].energy ?? 0) } : {}),
     method: 'MMFF94s+',
     source: p.dihedral === undefined ? 'stable' : 'angle',
     // (drawn at the angle asked, its back groups not fanned apart; where a back group would sit on a
