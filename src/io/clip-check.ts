@@ -126,7 +126,7 @@ const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft:
   glowTransparency: 0 } satisfies Record<keyof HighlightStyle, Spec>;
 const enh = { type: oneOf('abs', 'and', 'or'), group: 0 } satisfies Record<keyof EnhancedStereo, Spec>;
 const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
-  role: oneOf('label', 'caption', 'descriptors'), show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true } satisfies Record<keyof Attachment, Spec>;
+  role: oneOf('label', 'caption', 'descriptors'), outer: true, show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true } satisfies Record<keyof Attachment, Spec>;
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
@@ -243,9 +243,11 @@ function runsSound(runs: unknown): boolean {
 /** A pin that holds nothing (null, or {}: an arrow whose ends were both let go is left with one): no pin. */
 const noPin = (p: unknown): boolean => p === undefined || p === null || (obj(p) && !Object.keys(p).length);
 
-/** A structure stored in an energy diagram has text for each repeat bracket's count, as a drawing's own has (a number there would stop the diagram drawing). */
+/** A structure stored in an energy diagram has its lists, and text for each repeat bracket's count, as a drawing's own has (without them the diagram could not be drawn again). */
 function soundRepeats(drawn: unknown): boolean {
-  return !obj(drawn) || !Array.isArray(drawn.shapes) || drawn.shapes.every((s) => !obj(s) || s.repeat === undefined || typeof s.repeat === 'string');
+  if (drawn === undefined || drawn === null) return true;
+  if (!obj(drawn) || ![drawn.atoms, drawn.bonds, drawn.captions, drawn.arrows, drawn.shapes].every((l) => Array.isArray(l) && l.every(obj))) return false;
+  return (drawn.shapes as Obj[]).every((s) => s.repeat === undefined || typeof s.repeat === 'string');
 }
 
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */

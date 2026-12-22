@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-// A ring drawn in perspective (a chair, or fused chairs) shows its configuration by its shape,
-// which other programs can't read: CDXML and CDX give them wedges for it, while Chemweave reads
-// the bonds back plain (coordinators #388, the maintainer's choice).
+// A ring drawn in perspective (a chair, or fused chairs) is saved as it is drawn, with no wedges
+// added, so it looks the same in every program (the maintainer's choice, coordinators #1629). The
+// files saved before that, whose chairs have wedges for other programs (coordinators #388), still
+// open with their bonds plain, and lose the wedges when saved again.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -10,6 +11,8 @@ import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { readCdxml, CHAIR_WEDGE_NOTE } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { wedgedChairCdxml } from './chair-wedge-files';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 
 let RDKit: any;
@@ -28,64 +31,50 @@ function template(id: string): Doc {
   return doc;
 }
 
-/**
- * The structure as another program reads the file: only its atoms' places, elements and bonds,
- * wedges and hashes from their Display words (nothing of Chemweave's own: no depths, no tags,
- * no chair read from its shape), as a molfile for RDKit.
- */
-function otherProgram(xml: string): string {
-  const d = new DOMParser().parseFromString(xml, 'text/xml');
-  const nodes = [...d.querySelectorAll('page > fragment > n')];
-  const index = new Map(nodes.map((n, i) => [n.getAttribute('id')!, i + 1]));
-  const bonds = [...d.querySelectorAll('page > fragment > b')].filter((b) => index.has(b.getAttribute('B')!) && index.has(b.getAttribute('E')!));
-  const f = (v: number, w: number) => v.toFixed(4).padStart(w);
-  const SYM: Record<number, string> = { 6: 'C', 7: 'N', 8: 'O' };
-  const lines = ['', '  test', '', `${String(nodes.length).padStart(3)}${String(bonds.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`];
-  for (const n of nodes) {
-    const [x, y] = n.getAttribute('p')!.split(' ').map(Number);
-    lines.push(`${f(x / 14.4, 10)}${f(-y / 14.4, 10)}${f(0, 10)} ${(SYM[Number(n.getAttribute('Element') ?? 6)] ?? 'C').padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
-  }
-  for (const b of bonds) {
-    const disp = b.getAttribute('Display') ?? '';
-    let [p, q] = [index.get(b.getAttribute('B')!)!, index.get(b.getAttribute('E')!)!];
-    if (disp.endsWith('End')) [p, q] = [q, p];
-    const st = disp.startsWith('WedgedHash') ? 6 : disp.startsWith('Wedge') ? 1 : 0;
-    lines.push(`${String(p).padStart(3)}${String(q).padStart(3)}${String(Number(b.getAttribute('Order') ?? 1)).padStart(3)}${String(st).padStart(3)}`);
-  }
-  lines.push('M  END');
-  const m = RDKit.get_mol(lines.join('\n'));
-  try { return m.get_smiles(); } finally { m.delete(); }
-}
+const WEDGES = /Display="(Wedge|WedgedHash|HollowWedge)/;
+const looks = (d: Doc) => [...d.bonds.values()].map((b) => b.display).sort().join();
+/** How far any atom of `a` is from the nearest one of its element in `b`. */
+const moved = (a: Doc, b: Doc) => Math.max(...[...a.atoms.values()].map((p) => Math.min(...[...b.atoms.values()].filter((q) => q.z === p.z).map((q) => Math.hypot(p.x - q.x, p.y - q.y)))));
 
-describe('a structure drawn as chairs, saved as CDXML (#388)', () => {
+describe('a structure drawn as chairs, saved as CDXML and CDX (#1629)', () => {
   for (const [id, smi] of [['trans-hydrindane', TRANS_HYDRINDANE], ['b-glc-chair', BETA_GLUCOSE]] as const) {
-    it(`gives another program wedges with the configuration its shape shows (${id})`, () => {
-      expect(otherProgram(writeCdxml(template(id)))).toBe(canonical(smi));
-    });
-    it(`opens again in Chemweave as drawn, with plain bonds (${id})`, () => {
+    it(`is saved as drawn, with no wedges, and opens again the same (${id})`, () => {
       const doc = template(id);
-      const back = readCdxml(writeCdxml(doc)).doc;
-      const looks = (d: Doc) => [...d.bonds.values()].map((b) => `${b.display}`).sort().join();
-      expect(looks(back)).toBe(looks(doc));
-      expect(smilesOf(back)).toBe(canonical(smi));
+      expect(looks(doc)).toMatch(/^solid(,solid)*$/);
+      const xml = writeCdxml(doc);
+      expect(xml).not.toMatch(/Display=/);
+      expect(cdxToCdxml(cdxmlToCdx(xml))).not.toMatch(WEDGES);
+      for (const back of [readCdxml(xml).doc, readCdxml(cdxToCdxml(cdxmlToCdx(xml))).doc]) {
+        expect(looks(back)).toBe(looks(doc));
+        // (the file has two decimals)
+        expect(moved(doc, back)).toBeLessThan(0.02);
+        expect(smilesOf(back)).toBe(canonical(smi));
+      }
+    });
+    it(`opens plain from a file an earlier version gave wedges, which go when it is saved again (${id})`, () => {
+      const old = wedgedChairCdxml(template(id));
+      expect(old).toMatch(WEDGES);
+      const { doc, stats } = readCdxml(old);
+      expect(stats.notes ?? []).not.toContain(CHAIR_WEDGE_NOTE);
+      expect(looks(doc)).toMatch(/^solid(,solid)*$/);
+      const saved = writeCdxml(doc);
+      expect(saved).not.toMatch(/Display=/);
+      expect(saved).not.toContain('Chem Illustrator bond look');
+      expect(smilesOf(readCdxml(saved).doc)).toBe(canonical(smi));
     });
   }
 
-  it('gives the wedges to a file saved before, opened and saved again, and changes them with its depths (review)', () => {
-    const doc = template('trans-hydrindane');
-    // the file as saved before chairs gave wedges: plain bonds, depths in our tag
-    const old = writeCdxml(doc).replace(/ Display="(Wedge|WedgedHash)(Begin|End)"/g, '').replace(/<objecttag[^>]*Name="Chem Illustrator bond look"[^>]*\/>/g, '');
-    expect(old).not.toMatch(/Display="Wedge/);
-    const opened = readCdxml(old).doc;
-    expect(otherProgram(writeCdxml(opened))).toBe(canonical(TRANS_HYDRINDANE));
-    // depths taken off after opening: no configuration shown, so no wedges left behind
-    const again = readCdxml(writeCdxml(opened)).doc;
-    again.bulk(() => { for (const a of again.atoms.values()) again.updateAtom(a.id, { depth: undefined }); });
-    expect(writeCdxml(again)).not.toMatch(/Display="(Wedge|WedgedHash)/);
+  it('keeps a wedge drawn by hand on a chair, and no other', () => {
+    const doc = template('b-glc-chair');
+    // (a ring carbon's bond to its OH, narrow at the ring)
+    const b = [...doc.bonds.values()].find((x) => { const [p, q] = [x.a1, x.a2].map((i) => doc.atoms.get(i)!); return p.z !== q.z && [p, q].some((a) => a.z === 8 && doc.degree(a.id) === 1) && [p, q].some((a) => a.z === 6 && doc.degree(a.id) === 3); })!;
+    const c = doc.atoms.get(b.a1)!.z === 6 ? b.a1 : b.a2;
+    doc.edit('Wedge', () => doc.updateBond(b.id, { display: 'wedge', a1: c, a2: b.a1 === c ? b.a2 : b.a1 }));
+    expect(writeCdxml(doc).match(/Display="[^"]*"/g)).toEqual(['Display="WedgeBegin"']);
   });
 
   it('draws plain, with a note, a wedge another program changed in the file against the shape its depths keep (review; the maintainer\'s choice, #321 on #1148)', () => {
-    const xml = writeCdxml(template('trans-hydrindane'));
+    const xml = wedgedChairCdxml(template('trans-hydrindane'));
     const m = xml.match(/Display="(Wedge|WedgedHash)(Begin|End)"/)!;
     const other = m[1] === 'Wedge' ? 'WedgedHash' : 'Wedge';
     const changed = xml.replace(m[0], `Display="${other}${m[2]}"`);

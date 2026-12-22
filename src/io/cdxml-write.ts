@@ -9,7 +9,7 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
+import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
@@ -33,7 +33,6 @@ import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../edi
 import { captionSpecies, loneIon } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
-import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
@@ -104,7 +103,7 @@ export interface WriteOptions {
 }
 
 const NEW_PROLOG = '<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n';
-/** The wedge words a chair's plain bond is written with for other programs (depthWedgeOn). */
+/** The wedge words earlier versions wrote on a chair's plain bond for other programs (shapeWedgeOff). */
 const WEDGE_WORDS = new Set<unknown>(['WedgeBegin', 'WedgeEnd', 'WedgedHashBegin', 'WedgedHashEnd']);
 const CAP = 0.716; // Arial cap height / font size
 
@@ -1070,6 +1069,9 @@ class CdxmlWriter {
     return done;
   }
 
+  /** A wedge an earlier version wrote for a chair's shape was taken off (shapeWedgeOff). */
+  private shapeWedgesOff = false;
+
   private writeBond(b: Bond): boolean {
     const target = this.fragOfAtom.get(b.a1)!;
     const e = this.source('b', b.id, ['b']);
@@ -1085,16 +1087,16 @@ class CdxmlWriter {
     let wrote = false;
     if (e.parentElement !== target) { target.appendChild(e); wrote = true; }
     if (this.doc.source?.loaded?.has(b) && !b.showStereo && !b.stereoLabel && this.untouched(this.doc.atoms.get(b.a1)!) && this.untouched(this.doc.atoms.get(b.a2)!)) {
-      // (a file saved before chairs gave wedges gets them now)
-      if (this.depthWedgeOn(e, b)) wrote = true;
+      // (a chair saved by a version that gave it wedges)
+      if (this.shapeWedgeOff(e, b)) wrote = true;
       if (wrote) this.changed = true;
       return wrote;
     }
     if (!sameExcept(b, o, [])) {
       this.patchBond(e, b, o);
-      this.depthWedgeOn(e, b);
+      this.shapeWedgeOff(e, b);
       wrote = true;
-    } else if (this.depthWedgeOn(e, b)) wrote = true;
+    } else if (this.shapeWedgeOff(e, b)) wrote = true;
     if (sameExcept(b, o, [])) {
       const p = this.doc.atoms.get(b.a1)!, q = this.doc.atoms.get(b.a2)!;
       if ((this.connectivityChanged(p) || this.connectivityChanged(q)) && e.hasAttribute('BondCircularOrdering')) {
@@ -2174,7 +2176,6 @@ class CdxmlWriter {
   private buildBond(b: Bond): Element {
     const e = this.el('b', { id: b.id });
     this.patchBond(e, b);
-    this.depthWedgeOn(e, b);
     return e;
   }
 
@@ -2217,53 +2218,21 @@ class CdxmlWriter {
     return changed;
   }
 
-  /** The wedges rings drawn in perspective give the file (drawnDepthWedges), found once for the whole drawing. */
-  private depthWedgeMap: Map<number, { display: BondDisplay; a1: number; a2: number }> | null = null;
-  private depthWedge(bondId: number): { display: BondDisplay; a1: number; a2: number } | undefined {
-    if (!this.depthWedgeMap) {
-      this.depthWedgeMap = new Map();
-      const doc = this.doc;
-      // (each structure with a ring and an atom of three or more bonds, with depths or not: a chair
-      // with no depths shows its configuration by its shape alone, #321 on #1148; most have no
-      // ring drawn in perspective and are passed over at once, drawnDepthWedges)
-      const seen = new Set<number>();
-      for (const a of doc.atoms.values()) {
-        if (seen.has(a.id) || a.multi || doc.degree(a.id) < 3) continue;
-        const f = doc.fragmentOf(a.id);
-        for (const id of f) seen.add(id);
-        if (f.size < 6) continue;
-        // (a structure the reading fails on is saved as drawn, not the save failing)
-        try { for (const [k, v] of drawnDepthWedges(doc, f)) this.depthWedgeMap.set(k, v); } catch { /* drawn as it is */ }
-      }
-    }
-    return this.depthWedgeMap.get(bondId);
-  }
-
   /**
-   * A plain bond of a ring drawn in perspective (a chair) that shows a configuration by its shape:
-   * other programs read configurations only from wedges, so the file gives them one, and our tag
-   * (with the word written) says it is drawn plain here; a wedge written so before, no longer
-   * wanted (the depths changed), is taken off (coordinators #388, the maintainer's choice). True
-   * when the element changed.
+   * A ring drawn in perspective (a chair) is saved as it is drawn: its plain bonds get no wedges, so
+   * it looks the same in every program (the maintainer's choice, which replaces the wedges written
+   * for other programs before; coordinators #1629). A wedge an earlier version wrote on such a bond,
+   * with our tag saying it is drawn plain here, is taken off when the file is saved again, also one
+   * another program changed since, as the bond is drawn plain here. True when the element changed.
    */
-  private depthWedgeOn(e: Element, b: Bond): boolean {
-    const dw = b.display === 'solid' && b.order === 1 ? this.depthWedge(b.id) : undefined;
-    const want = dw ? `${dw.display === 'wedge' ? 'Wedge' : 'WedgedHash'}${dw.a1 === b.a1 ? 'Begin' : 'End'}` : null;
+  private shapeWedgeOff(e: Element, b: Bond): boolean {
     const tag = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG);
-    let had: string | null = null;
-    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); if (v?.display === 'solid' && WEDGE_WORDS.has(v.as)) had = v.as; } catch { /* not ours */ }
-    if (want === null && had === null) return false;
-    if (want !== null && had === want && e.getAttribute('Display') === want) return false;
-    if (tag && (want !== null || had !== null)) e.removeChild(tag);
-    if (want !== null) {
-      e.setAttribute('Display', want);
-      e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify({ display: 'solid', as: want }), Visible: 'no' }));
-    } else if (b.display === 'solid' && had !== null) {
-      // (the word written, or its twin from the other end: patchBond turns a WedgeEnd round to a
-      // WedgeBegin when it writes the bond's ends afresh, #321 on #1148)
-      const d = e.getAttribute('Display'), twin = had.endsWith('Begin') ? had.replace(/Begin$/, 'End') : had.replace(/End$/, 'Begin');
-      if (d === had || d === twin) e.removeAttribute('Display');
-    }
+    let ours = false;
+    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); ours = v?.display === 'solid' && WEDGE_WORDS.has(v.as); } catch { /* not ours */ }
+    if (!tag || !ours) return false;
+    e.removeChild(tag);
+    if (b.display === 'solid') e.removeAttribute('Display');
+    this.shapeWedgesOff = true;
     return true;
   }
 
@@ -4170,7 +4139,9 @@ class CdxmlWriter {
    */
   private writeMore(): void {
     // (nothing drawn changed since the file was read: the tags in it are the ones it was read with)
-    if (this.unchangedSinceRead()) return;
+    // (but for a chair whose wedges came off, shapeWedgeOff: its depths, which another program may have
+    // dropped and the reader worked out from those wedges, now say which way round it is)
+    if (this.unchangedSinceRead() && !this.shapeWedgesOff) return;
     const doc = this.doc;
     const ided = this.idedFinder();
     const SHAPE_NAMES = TAGGED_SHAPE_ELEMENTS;

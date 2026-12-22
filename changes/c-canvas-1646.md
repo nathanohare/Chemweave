@@ -4,7 +4,7 @@ Fixed: Canvas: Clean Up Structure says so when it leaves some of the structures 
 Fixed: Canvas: the repeat brackets that move with a structure stop at a fixed page edge too, dragged or moved with the arrow keys.
 Changed: Canvas: Orient Like is quicker on a drawing with many repeat groups.
 Fixed: Canvas: on an energy diagram, two pathways whose structures differ only in a repeat count each keep their own when the diagram is drawn again.
-Fixed: Canvas: hiding or locking an energy diagram in the Layers panel also hides or locks the repeat brackets of the structures on it.
+Fixed: Design: hiding or locking an energy diagram in the Layers panel also hides or locks the repeat brackets of the structures on it.
 Fixed: Copy and paste: a damaged energy diagram on the clipboard, with a number where a repeat count's text should be, no longer stops the diagram from being drawn again.
 Fixed: Canvas: Flip Horizontal and Flip Vertical no longer say that stereocenters were inverted for a biphenyl drawn with a wedge on a ring edge, whose two sides are alike.
 Fixed: Canvas: an allene with acyl groups opened from a 3-D file no longer gets a made-up Ra or Sa on a single bond beside the allene.
