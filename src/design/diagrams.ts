@@ -2177,7 +2177,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
   const round2 = (v: number) => Math.round(v * 100) / 100;
   let structures: Set<number>[] | undefined;
   let shifted = false;
-  let move: ReturnType<typeof structureMover> | undefined;
+  let move: ReturnType<typeof structureMover> | undefined, bracketsOf: ReturnType<typeof repeatBracketsOf> | undefined;
   for (const frame of frames) {
     const prior = before.get('s' + frame.id) as Shape | null | undefined;
     if (!anyAtomChanged && !prior && !frame.diagram!.figs) continue;
@@ -2207,7 +2207,8 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     }
     const spaces: NonNullable<DiagramData['figs']> = {};
     // (with the repeat brackets that go with them, which stand out past the atoms)
-    const bracketsOf = repeatBracketsOf(doc), brackets = new Map([...held].map(([line, atoms]) => [line, bracketsOf(atoms)]));
+    bracketsOf ??= repeatBracketsOf(doc);
+    const brackets = new Map([...held].map(([line, atoms]) => [line, bracketsOf!(atoms)]));
     for (const [line, atoms] of held) {
       const b = selectionBox(doc, justAtoms(atoms, brackets.get(line)), m);
       if (b) spaces[String(line)] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };

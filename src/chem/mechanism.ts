@@ -756,8 +756,10 @@ function radicalStarts(doc: Doc, m: Measure, id: number): ArrowStart[] {
   const ion = radicalSigns(doc, a).find((s) => (s.symbol === 'RadicalCation' || s.symbol === 'RadicalAnion') && !s.hidden && !s.ole?.hidden);
   if (ion) {
     const p = { x: ion.x1, y: ion.y1 }, sign = norm(sub({ x: ion.x2, y: ion.y2 }, p));
-    const ways = dotWays(norm(sub(p, a))).filter((d) => angleBetween(d, sign) > 60 * DEG);
-    return ways.map((d) => ({ at: add(p, mul(d, pairGap(doc, 0))), out: d, cost: 0 }));
+    const ways = dotWays(dist(p, a) > 1e-6 ? norm(sub(p, a)) : mul(sign, -1)).filter((d) => angleBetween(d, sign) > 60 * DEG);
+    // (the dot is drawn two ninths as big as the symbol is long)
+    const gap = pairGap(doc, (4 * dist(p, { x: ion.x2, y: ion.y2 })) / 9);
+    return ways.map((d) => ({ at: add(p, mul(d, gap)), out: d, cost: 0 }));
   }
   return radicalDotSpots(doc, a, m.atomBoxes(a).map((b) => ({ x1: b.x1 - a.x, y1: b.y1 - a.y, x2: b.x2 - a.x, y2: b.y2 - a.y })), doc.style.labelSize * (a.s ?? 1)).map((p) => {
     return dotWays(norm(sub(p, a))).map((d) => ({ at: add(p, mul(d, pairGap(doc, 0))), out: d, cost: 0 }));

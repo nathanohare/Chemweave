@@ -57,7 +57,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     otherAxis = reversed();
     if (otherAxis) near = 1;
   }
-  const bracketed = bracketedCopy(doc, new Set(pairs.flatMap(([id]) => [...doc.fragmentOf(id)])));
+  const bracketed = bracketedCopy(doc, at.size < doc.atoms.size ? new Set(doc.fragments().filter((f) => [...f].some((id) => at.has(id))).flatMap((f) => [...f])) : new Set(at.keys()));
   for (const [id, [x, y, z]] of pairs) {
     const px = cx + (x - mx) * s, py = cy - (y - my) * s, depth = (z - mz) * s * near;
     // ChemDraw's xyz has the reader at −z
@@ -80,7 +80,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     const mark = up > 0 ? 'dot' : 'dash';
     if (Math.abs(up) > 1e-9 && a.hDot !== mark) doc.updateAtom(id, { hDot: mark });
   }
-  followBrackets(doc, bracketed);
+  followBrackets(doc, bracketed, { turned: true });
   layerByDepth(doc, at.keys());
   return { unshown, ...(otherAxis ? { otherAxis } : {}) };
 }

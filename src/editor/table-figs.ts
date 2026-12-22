@@ -123,7 +123,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
   const L = doc.style.bondLength;
   let frags: Set<number>[] | null = null;
   let moved = false;
-  let move: ReturnType<typeof structureMover> | undefined;
+  let move: ReturnType<typeof structureMover> | undefined, bracketsOf: ReturnType<typeof repeatBracketsOf> | undefined;
   for (const s of tables) {
     const was = before.get('s' + s.id) as Shape | null | undefined;
     if (!atomsChanged && !was && !s.table!.rows.some((r) => r.some((c) => c.fig))) continue;
@@ -165,7 +165,8 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       else held.set(k, f);
     }
     // the room each cell needs now (with the structure's repeat brackets, which stand out past its atoms)
-    const bracketsOf = held.size ? repeatBracketsOf(doc) : null, brackets = new Map([...held].map(([k, f]) => [k, bracketsOf!(f)]));
+    if (held.size) bracketsOf ??= repeatBracketsOf(doc);
+    const brackets = new Map([...held].map(([k, f]) => [k, bracketsOf!(f)]));
     let next: TableData = t;
     const rows = t.rows.map((row, r) => row.map((cell, c) => {
       const f = held.get(`${r},${c}`);

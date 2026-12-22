@@ -141,7 +141,7 @@ import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFra
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { relaidWithBrackets, type Relaid } from '../chem/bracket-refit';
+import { heldWith, relaidWithBrackets, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY } from './arrange';
@@ -4992,6 +4992,7 @@ export class Editor {
     const atoms = new Set<number>();
     for (const id of changed) if (!atoms.has(id)) for (const x of doc.fragmentOf(id)) atoms.add(x);
     const from = boxOf(doc, atoms, arrows.map((r) => r.id))!;
+    for (const id of repeatBracketsOf(doc)(heldWith(doc, atoms))) { const b = shapeBox(doc.shapes.get(id)!); from.x1 = Math.min(from.x1, b.x1); from.y1 = Math.min(from.y1, b.y1); from.x2 = Math.max(from.x2, b.x2); from.y2 = Math.max(from.y2, b.y2); }
     // (past the end of a label at its right, and clear of one at the product's left: OCOCH₃, HO)
     for (const id of atoms) for (const b of m.atomBoxes(doc.atoms.get(id)!)) from.x2 = Math.max(from.x2, b.x2 - 0.25 * doc.style.bondLength);
     const main = out.fragments().filter((f) => [...f].some((id) => changed.has(id))).sort((p, q) => q.size - p.size)[0] ?? new Set<number>();

@@ -90,7 +90,7 @@ describe('symbols stuck to atoms on a straight run', () => {
     const { doc, ids } = run(1500);
     const asked = vi.spyOn(doc, 'neighbors');
     makePin(doc, 'atom', [ids[0]], { x: 2, y: -8 });
-    expect(asked.mock.calls.length).toBeLessThan(100);
+    expect(asked.mock.calls.length).toBeLessThan(700);
   });
 
   it('stay on their side when the atom that framed them was cut off and moved over', () => {
@@ -104,9 +104,17 @@ describe('symbols stuck to atoms on a straight run', () => {
   });
 
   it('still go to the other side when the whole structure is mirrored', () => {
-    const { doc, off, y } = run(3);
-    doc.edit('flip', () => { doc.updateAtom(off, { y: -12 }); followPins(doc); });
-    expect(y()).toBeCloseTo(8, 6);
+    for (const n of [3, 14, 40]) {
+      const { doc, y } = run(n);
+      doc.edit('flip', () => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { y: -a.y }); });
+      expect(y(), String(n)).toBeCloseTo(8, 6);
+    }
+  });
+
+  it('go with their atom when the bond that framed them is cut in the same change', () => {
+    const { doc, ids, y } = run(3);
+    doc.edit('cut and move', () => { doc.removeBond(doc.bondBetween(ids[0], ids[1])!.id); doc.moveAtoms([ids[0]], 0, 50); });
+    expect(y()).toBeCloseTo(42, 6);
   });
 });
 
@@ -170,7 +178,7 @@ describe('a bond at an accented letter', () => {
       const ys = labelInk(layoutLabel(spec, [{ x: 0, y: 1 }], 10, (t, size) => arialWidth(t, size))).filter((i) => i !== null).flatMap((i) => [...i].filter((_v, k) => k % 2));
       return Math.min(...ys);
     };
-    expect(ink('\u00c9')).toBeLessThan(ink('E') - 1);
+    for (const c of ['\u00c9', '\u010c', '\u0158']) expect(ink(c), c).toBeLessThan(ink('E') - 1);
   });
 });
 
@@ -198,6 +206,49 @@ describe('repeat brackets', () => {
     expect(dist(out.atoms.get(chain[0])!, doc.atoms.get(chain[0])!)).toBeGreaterThan(L);
     expect(inside(out)).toEqual(was);
     expect(repeatGroups(out)[0].text).toBe('n');
+  });
+
+  /** A chain of 7 in brackets, `group` on its middle atom, and a nucleophile below it, reacted: the product. */
+  function substituted(nucleophile: number, tall: number, side: 1 | -1) {
+    const doc = new Doc();
+    let chain: number[] = [], lg = 0, nu = 0, na = 0;
+    doc.edit('d', () => {
+      chain = zigzag(doc, 7, 0, 0);
+      const mid = doc.atoms.get(chain[3])!;
+      lg = doc.addAtom(mid.x, mid.y - L, 17).id;
+      doc.addBond(chain[3], lg, 1);
+      bracket(doc, [...chain], tall + L / 2);
+      nu = doc.addAtom(mid.x + 10, mid.y + side * 4 * L, nucleophile, { charge: -1 }).id;
+      na = doc.addAtom(chain.length * L * 0.3, 6, 11, { charge: 1 }).id;
+    });
+    const push = (from: PushEnd, to: PushEnd) => { const p = pushArrow(doc, plainMeasure(doc), from, to)!; doc.edit('arrow', () => doc.addArrow({ ...LINE, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p) })); };
+    push({ kind: 'atom', id: nu }, { kind: 'atom', id: chain[3] });
+    push({ kind: 'bond', id: doc.bondBetween(chain[3], lg)!.id }, { kind: 'atom', id: lg });
+    const was = repeatGroups(doc)[0].inner;
+    return { was, out: productDrawing(doc, readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())))!, chain, lg, nu, na };
+  }
+
+  it('hold what took the place of a group on the repeat unit in the next intermediate, not what left', () => {
+    for (const z of [8, 53]) for (const tall of [8, 16]) for (const side of [1, -1] as const) {
+      const { was, out, chain, lg, nu, na } = substituted(z, tall, side), g = repeatGroups(out)[0], name = `${z} ${tall} ${side}`;
+      expect(was, name).toContain(lg);
+      expect(g?.inner.includes(nu), `${name}: in`).toBe(true);
+      expect(g.inner.includes(lg), `${name}: left`).toBe(false);
+      expect(chain.slice(1, 6).every((id) => g.inner.includes(id)), name).toBe(true);
+      expect(g.crossing, name).toHaveLength(2);
+      // (the counter-ion drawn in the brackets comes along)
+      expect(g.inner.includes(na), name).toBe(true);
+    }
+  });
+
+  it('of one structure fit though another, turned on end, has no place for its own', () => {
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('d', () => { a = zigzag(doc, 6, 0, 0); bracket(doc, a); b = zigzag(doc, 6, 0, 90); bracket(doc, b); });
+    // (the first seen from its end, the second stood on end)
+    const view = [...a.map((_id, i) => [i % 2 ? 0.7 : 0, 0, i * 1.25]), ...b.map((_id, i) => [8 + (i % 2 ? 0.7 : 0), i * 1.25, 0])] as [number, number, number][];
+    doc.edit('3-D Rotation', () => { placeView(doc, [...a, ...b], view); });
+    expect(inside(doc)).toContainEqual(b.slice(1, 5));
   });
 
   it('are drawn round each copy of a generic structure', () => {
@@ -235,6 +286,12 @@ describe('repeat brackets', () => {
     doc.edit('turn', () => { turn.apply(doc, about(80)); });
     expect(Math.abs(doc.atoms.get(chain[5])!.y - doc.atoms.get(chain[0])!.y)).toBeGreaterThan(3 * L);
     expect(inside(doc)).toEqual(was);
+    // (out of the page too, nearly edge-on and from behind; `final`: as when the pointer is let go)
+    for (const deg of [40, 75, 84, 100, 150]) for (const final of [false, true]) {
+      const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180);
+      doc.edit('turn', () => { turn.apply(doc, [c, 0, s, 0, 1, 0, -s, 0, c], final); });
+      expect(inside(doc), `${deg} ${final}`).toEqual(was);
+    }
     doc.edit('turn', () => { turn.apply(doc, about(0)); });
     spots(doc).forEach((p, i) => p.forEach((v, k) => expect(v).toBeCloseTo(places[i][k], 6)));
   });

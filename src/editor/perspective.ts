@@ -398,7 +398,7 @@ export class PerspectiveTurn {
         }
       }
     }
-    followBrackets(doc, this.bracketed);
+    followBrackets(doc, this.bracketed, { turned: true, quick: !final });
     layerByDepth(doc, this.atomIds);
     return unshown;
   }
