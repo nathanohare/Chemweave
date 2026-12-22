@@ -1979,9 +1979,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       // (an OH at one end of an η³ O–C(=O)–O chain is a hydrogencarbonate's: drawn plain, that O would be a
-      // carbonate's, which has no hydrogen on a metal. With OH at both ends it is a carbonate as files
-      // written here before had it, both ends with the hydrogen their one bond gives)
-      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown) && !(hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) !== hShown);
+      // carbonate's, which has no hydrogen on a metal (Doc.valenceSum). With OH at both ends it is a carbonate as
+      // files written here before had it, both ends with the hydrogen their one bond would give alone)
+      const writtenBefore = hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) === hShown ? 1 : 0;
+      const implicitOk = auto && (!hasImplicitH(atom.z) || [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
       if (implicitOk && atom.z === 6) atom.showCarbon = true;
       if (!implicitOk) {
