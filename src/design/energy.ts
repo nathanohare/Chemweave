@@ -1583,21 +1583,32 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     if (drawnBrackets.length) {
       const free = (s: Shape) => !bracketFor.has(s.id) && !leftover.has(s.id);
       const liveAtoms = matched.map(({ found, byAtoms }) => byAtoms ? [...byAtoms.keys()] : found.flatMap((g) => g.atoms));
+      // (each stored pair's brackets still at their places)
+      const atPlace = new Map<number, EnergyPoint>(), part: { q: EnergyPoint; i: number; took: Shape[] }[] = [];
       matched.forEach(({ q, d: off }, i) => {
         const c = q.drawn!;
         for (const { shapes, poly } of repeatPairsIn(c)) {
           const took: Shape[] = [];
           for (const o of c.shapes) {
             if (!shapes.includes(o.id)) continue;
-            const sh = drawnBrackets.find((s) => free(s) && !took.includes(s) && near(s.x1 - off.x, o.x1) && near(s.y1 - off.y, o.y1) && near(s.x2 - off.x, o.x2) && near(s.y2 - off.y, o.y2));
-            if (sh) took.push(sh);
+            const sh = drawnBrackets.find((s) => !atPlace.has(s.id) && near(s.x1 - off.x, o.x1) && near(s.y1 - off.y, o.y1) && near(s.x2 - off.x, o.x2) && near(s.y2 - off.y, o.y2));
+            if (sh) { took.push(sh); atPlace.set(sh.id, q); }
           }
           const whole = took.length === shapes.length && liveAtoms[i].some((x) => { const a = doc.atoms.get(x)!; return inPolygon({ x: a.x - off.x, y: a.y - off.y }, poly); });
-          for (const sh of took) if (whole) bracketFor.set(sh.id, q); else leftover.add(sh.id);
+          if (whole) for (const sh of took) bracketFor.set(sh.id, q); else if (took.length) part.push({ q, i, took });
         }
       });
+      const live = heldGroups(doc);
+      for (const { q, i, took } of part) {
+        // (one of the two moved or resized by hand: the pair they make now, round some of the structure, is still its own)
+        const own = new Set(liveAtoms[i]);
+        const now = live.find((g) => g.shapes.some((s) => took.some((t) => t.id === s)) && g.inner.some((x) => own.has(x))
+          && g.shapes.every((s) => (bracketFor.get(s) ?? atPlace.get(s) ?? q) === q));
+        for (const s of now?.shapes ?? []) bracketFor.set(s, q);
+        for (const sh of took) if (free(sh)) leftover.add(sh.id);
+      }
       // (a structure with all its atoms deleted is drawn again from the stored one, with its brackets: those it had go)
-      const round = new Set(heldGroups(doc).flatMap((g) => g.shapes));
+      const round = new Set(live.flatMap((g) => g.shapes));
       for (const { q, k } of drew) {
         if (matched.some((x) => x.q === q)) continue;
         const c = q.drawn!, ids = repeatBracketsIn(c), own = c.shapes.filter((o) => ids.has(o.id));
