@@ -14,6 +14,7 @@ import { relinkValues, slideOfLink } from '../links';
 import { notesCharLooks, notesLookKey, type NotesLook } from './notes-look';
 import { commentPlace, type CommentNote, type PinnedComment } from '../document/comments';
 import { keyAsSaved } from './canvas';
+import { outsideValence } from '../model';
 import { keptHash } from '../long-hash';
 import { SKIP_ATTRS } from '../io/native-print';
 import { parseNoDoctype } from '../io/xml';
@@ -147,9 +148,20 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
     // (what tells each atom apart with none singled out: for its look, structureLook)
     let told = new Map<number, string>();
     const solve = (marks: number[]): { key: string; left: number[] | null } => {
+      /** The hydrogen a ring-fusion mark on this atom shows: toward the viewer (1), away (-1), or none that makes a stereocenter (0). */
+      // (only on an atom with three bonds, as the rest of the program reads it: a mark left on an atom that has since had a
+      // fourth bond is no hydrogen, and would make a fifth neighbour; one of whose three is a hydrogen, ionic, dative or partial bond has
+      // two bonds of its own and two hydrogens, no hand, and a carbon with a double bond among them has none either. P=O and S=O centres do)
+      const hOf = (x: Atom): number => {
+        const ring = around.get(x.id) ?? [];
+        return ring.length === 3 && (x.z !== 6 || ring.every((b) => b.order === 1 && !outsideValence(b))) ? H_UP[x.hDot ?? ''] ?? 0 : 0;
+      };
       // each atom starts as what it is; each step adds what it is joined to, and how
       // (the charge whether or not the atom has a label: Fe and Fe²⁺, a CO₂ label and CO₂•⁻, are different)
-      let sig = new Map<number, string>(frag.map((x) => [x.id, `${x.label ?? x.z}${x.charge ? `(${x.charge})` : ''}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${marks.includes(x.id) ? `#${marks.indexOf(x.id)}` : ''}`]));
+      // a mark that makes no hand (on an atom with two bonds of its own, so two hydrogens): which atoms have one, not whether it is a
+      // dot or a dash, as one hydrogen is up and the other down either way. Not one left behind on an atom with four bonds, no hydrogen
+      const marked = (x: Atom): boolean => !!H_UP[x.hDot ?? ''] && !hOf(x) && (around.get(x.id) ?? []).length <= 3;
+      let sig = new Map<number, string>(frag.map((x) => [x.id, `${marked(x) ? '|H' : ''}${x.label ?? x.z}${x.charge ? `(${x.charge})` : ''}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${marks.includes(x.id) ? `#${marks.indexOf(x.id)}` : ''}`]));
       // (a wedge, a hollow wedge and a hash are plain bonds here: which way they point is in the hands worked out below, so the same molecule
       // flipped over with its wedges turned to hashes, or with its wedge put on another bond of the same centre, has the same make-up)
       const stereo = (b: Bond): boolean => UP[b.display] !== undefined;
@@ -193,9 +205,6 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
       // way). Each hand is folded into its atom and the atoms told apart again, so the centres' hands relative to each other count (a
       // diastereomer), and a centre whose neighbours were alike until then (round a ring) can get its own.
       // a wedged centre's neighbours, each as a direction (a wedge's far end out of the page, a hash's into it)
-      // (only on an atom with three bonds, as the rest of the program reads it: a mark left on an atom that has since had a
-      // fourth bond is no hydrogen, and would make a fifth neighbour)
-      const hOf = (x: Atom): number => ((around.get(x.id) ?? []).length === 3 ? H_UP[x.hDot ?? ''] ?? 0 : 0);
       const vectors = (x: Atom) => {
         const ring = around.get(x.id) ?? [];
         const up = (b: Bond) => (b.a1 === x.id ? UP[b.display] ?? 0 : 0);

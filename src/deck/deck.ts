@@ -1058,7 +1058,7 @@ export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
 export interface SlideSource {
-  size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean;
+  size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** Every reference of the version they come from, when `refs` is only these slides' (Compare). */ theirRefs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean;
   /**
    * Numbers set aside here (Deck.reserveSlideIds) for slides of the deck they come from that go in
    * along with them, one paste at a time (Compare's Accept All): a slide among them takes its number,
@@ -1421,7 +1421,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     for (const b of c.bonds) {
       const a1 = copies.get(b.a1), a2 = copies.get(b.a2);
       const y = a1 !== undefined && a2 !== undefined ? d.bondBetween(a1, a2) : undefined;
-      if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2
+      if (y && y.order === b.order && y.display === b.display && y.line2 === b.line2 && y.hybrid === b.hybrid
         && (y.a1 === a1 ? (y.beginAttach ?? 0) === (b.beginAttach ?? 0) && (y.endAttach ?? 0) === (b.endAttach ?? 0) : (y.beginAttach ?? 0) === (b.endAttach ?? 0) && (y.endAttach ?? 0) === (b.beginAttach ?? 0))
         && (y.a1 === a1 || (!isWedge(b.display) && b.display !== 'dative'))) {
         matchedBonds.add(y.id);
@@ -3854,7 +3854,7 @@ export class Deck {
     if (!from.refs?.length) return { ids: new Map() };
     const mine = this.settings.refs?.list ?? [];
     // (another version of this file: a reference it has corrected comes in corrected, as Compare lists it)
-    const { list, added, ids, updated } = mergeReferences(mine, from.refs, !!from.version);
+    const { list, added, ids, updated } = mergeReferences(mine, from.refs, !!from.version, from.theirRefs);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
     // and the citations in their text name the same references (a renamed or matched id)
     const moved = (id: string) => ids.get(id) ?? id;

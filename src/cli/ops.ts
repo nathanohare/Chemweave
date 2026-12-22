@@ -34,6 +34,8 @@ import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
+import { markupRuns } from '../render/chart-draw';
+import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -1088,11 +1090,26 @@ export async function describe(d: Drawing): Promise<{ name: string; counts: Reco
   return { name: d.name, counts, structures: await structures(d) };
 }
 
-/** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes and tables (a table's title, each cell and its notes). */
+/** "slide 2 is empty", for the slides of a PowerPoint file (their records, counting from 0) with no drawing. */
+export function emptyNote(file: string, empty: readonly number[] | undefined): string {
+  return empty?.length ? `${file}: ${empty.length === 1 ? `slide ${empty[0] + 1} is` : `slides ${empty.map((i) => i + 1).join(', ')} are`} empty.` : '';
+}
+
+/** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes, tables (a table's title, each cell and its notes), TLC plates and gels (lane names and the line under them) and charts (titles and series names). */
 export function captionTexts(doc: Doc): string[] {
   const texts = [...doc.captions.values()].map((c) => c.runs);
-  for (const { text, table } of doc.shapes.values()) {
+  const seen = { cells: 0, chars: 0 };
+  for (const { text, table, plate, chart } of doc.shapes.values()) {
     if (text) texts.push(text.runs);
+    // (lane names only where the plate shows them)
+    if (plate) for (const t of [...(plate.labels ? plate.lanes.map((l) => l.label) : []), plate.note]) texts.push([{ text: t ?? '' }]);
+    // (a damaged chart, with no axes or cells that aren't text, only loses its own text)
+    if (chart) try {
+      const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
+      for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title)]) texts.push([{ text: t }]);
+      // (the names alone: the data they are of is not text, and can be far more of it than the file has)
+      for (const name of boxSeriesNames(chart, seen)) texts.push([{ text: name }]);
+    } catch { /* what was read of it */ }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)
     texts.push(table.title ?? []);

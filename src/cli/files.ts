@@ -6,7 +6,7 @@ import { readFile, writeFile, mkdir, realpath, stat, rename, unlink, open } from
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { uniqueName } from '../io/batch-convert';
-import { readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
+import { emptyNote, readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
 import type { PngOptions } from './png';
 
 /** A file that is there already, not replaced because replacing wasn't asked for. */
@@ -173,10 +173,12 @@ async function realFolder(folder: string): Promise<string> {
  */
 export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions; inputs?: Inputs }): Promise<Converted> {
   const inputs = await inputsOf([input], o.inputs);
-  const { drawings, unread, notes } = await readDrawings(input, new Uint8Array(await readFile(input)));
+  const { drawings, unread, notes, empty } = await readDrawings(input, new Uint8Array(await readFile(input)));
   const out: Converted = { wrote: [], notes: [...(notes ?? [])], problems: [] };
   const left = unreadNote(input, unread);
   if (left) out.problems.push(left);
+  // (a slide with no drawing gives no file: said, so the files can be told from the slides)
+  if (empty?.length && drawings.length) out.notes.push(emptyNote(input, empty));
   if (!drawings.length) { if (!left) out.problems.push(`${input}: nothing to convert in it.`); return out; }
   const save = async (path: string, ds: Drawing[], one?: Drawing) => {
     try {

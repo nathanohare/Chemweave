@@ -604,7 +604,7 @@ export class SlideFrames {
    * What a click at a point on the canvas (CSS pixels) does: a shape's or zoom's action (the top
    * one there), and the box of what was clicked, in CSS pixels.
    */
-  shapeActionAt(px: number, py: number, done = 0, fired?: Map<string, { done: number; t: number }>): { link: string; zoom?: Shape['zoom']; rect: Rect } | null {
+  shapeActionAt(px: number, py: number, done = 0, fired?: Map<string, { done: number; t: number }>): { link: string; zoom?: Shape['zoom']; id: number; rect: Rect } | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     // (an oval's box has corners the oval isn't in: a click there is not on it)
@@ -617,10 +617,15 @@ export class SlideFrames {
     // (a link in text drawn in front of the shape is what a click there opens)
     const text = this.textLinkAt(px, py, done, fired);
     if (text && text.rank > (this.stackRank().get(`shape:${top.id}`) ?? 0)) return null;
-    // (the box it shows in: a turned shape's turned one, moved, grown or turned by its animations, which a zoom grows from)
-    const b = this.movedBox('shapes', top.id, shapeBox(top), done, fired);
-    const r = { x1: x + b.x1 * k, y1: y + b.y1 * k, x2: x + b.x2 * k, y2: y + b.y2 * k };
-    return { link: top.link!, ...(top.zoom ? { zoom: top.zoom } : {}), rect: r };
+    return { link: top.link!, ...(top.zoom ? { zoom: top.zoom } : {}), id: top.id, rect: this.boxShown(top, done, fired) };
+  }
+
+  /** The box a shape shows in, in CSS pixels: a turned shape's turned one, moved, grown or turned by its animations, which a zoom grows from and shrinks into. */
+  boxShown(s: Shape, done: number, fired?: Map<string, { done: number; t: number }>): Rect {
+    // (its own corners turned, then moved and turned: not the upright box around the turned shape)
+    const { x, y, k } = this.at, mv = this.motionIn((part) => part.sel.shapes.has(s.id), done, fired);
+    const b = mv ? boundsBy(mv, { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, shapeTurn(s)) : shapeBox(s);
+    return { x1: x + b.x1 * k, y1: y + b.y1 * k, x2: x + b.x2 * k, y2: y + b.y2 * k };
   }
 
   /**
@@ -678,7 +683,7 @@ export class SlideFrames {
   }
 
   /** What the animations played so far did to the first part `mine` takes that they moved, grown or turned: moved by `m`, grown by `k` and turned by `rot` about `c`. */
-  private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>, states = this.statesAt(done, fired)): { m: Vec; c: Vec; rot: number; k: number } | null {
+  private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>, states = this.statesAt(done, fired)): Placed | null {
     if (!states) return null;
     for (const L of this.layers) {
       if (!mine(L.part)) continue;
@@ -693,38 +698,18 @@ export class SlideFrames {
    * by `m` (its motion paths, and for a paragraph of a text box grown or turned as a whole, Emph.whole,
    * what that moves the paragraph's middle by). Null: where it was. The one place for draw() and every hit test.
    */
-  private placed(L: { part: Part; box: Rect }, e: Emph | undefined): { m: Vec; c: Vec; rot: number; k: number } | null {
-    if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1 && !e.whole)) return null;
-    const m = moved(e, this.page.size), c = { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 };
-    if (!e.whole) return { m, c, rot: e.rot, k: e.scale || 1 };
-    // (the whole box: all its paragraphs)
-    const id = Math.min(...L.part.sel.captions), g = e.whole.scale || 1;
-    // (worked out once for each text box: this is asked for every paragraph at every frame and pointer move)
-    let w = this.wholeMids.get(id);
-    if (!w) {
-      let b = L.box;
-      for (const o of this.layers) if (o.part.para !== undefined && o.part.sel.captions.has(id)) b = unionRect(b, o.box);
-      this.wholeMids.set(id, (w = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }));
-    }
-    const to = turnAbout({ x: w.x + (c.x - w.x) * g, y: w.y + (c.y - w.y) * g }, w, e.whole.rot);
-    return { m: { x: m.x + to.x - c.x, y: m.y + to.y - c.y }, c, rot: e.rot + e.whole.rot, k: (e.scale || 1) * g };
-  }
-
-  /** The middle of each text box played a paragraph at a time, once asked for. */
-  private readonly wholeMids = new Map<number, Vec>();
-
-  /** A box on the slide (points) as the animations played so far show the shape's part: the box around its corners moved, grown and turned as draw() does. */
-  private movedBox(kind: 'shapes' | 'captions', id: number, b: Rect, done: number, fired?: Map<string, { done: number; t: number }>): Rect {
-    const mv = this.motionIn((part) => part.sel[kind].has(id), done, fired);
-    if (!mv) return b;
-    const { m, c, rot, k } = mv;
-    const pts = [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }].map((q) => {
-      const t = turnAbout({ x: c.x + (q.x - c.x) * k, y: c.y + (q.y - c.y) * k }, c, rot);
-      return { x: t.x + m.x, y: t.y + m.y };
+  private placed(L: { part: Part; box: Rect }, e: Emph | undefined): Placed | null {
+    return placedBy(e, L.box, this.page.size, () => {
+      // (the whole box: all its paragraphs, worked out once for each text box: this is asked for every paragraph at every frame and pointer move)
+      const id = Math.min(...L.part.sel.captions);
+      let b = this.wholeBoxes.get(id);
+      if (!b) this.wholeBoxes.set(id, (b = this.layers.filter((o) => o.part.para !== undefined && o.part.sel.captions.has(id)).reduce((r, o) => unionRect(r, o.box), L.box)));
+      return b;
     });
-    const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
-    return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
   }
+
+  /** The box around each text box played a paragraph at a time, by its id, once asked for. */
+  private readonly wholeBoxes = new Map<number, Rect>();
 
   /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>`, with each atom's and arrow's, `atom:<id>` and `arrow:<id>` (worked out once for each version of the slide). */
   private stackRank(): Map<string, number> {
@@ -826,13 +811,17 @@ export class SlideFrames {
         if (!e?.color || (e.mix <= 0 && !e.was)) { ctx.drawImage(own, L.x, L.y); return; }
         // changing colour: the colour it had (or its own), the new one over it
         const tint = (colour: string) => (view ? this.turnedTint(L, colour) : this.tinted(L, colour));
-        const a0 = ctx.globalAlpha;
-        ctx.drawImage(e.was && e.mix < 1 ? tint(e.was) : own, L.x, L.y);
-        if (e.mix > 0) {
-          ctx.globalAlpha = a0 * Math.min(1, e.mix);
-          ctx.drawImage(tint(e.color), L.x, L.y);
-          ctx.globalAlpha = a0;
+        // (as see-through together as it is meant to be: the old color fades as the new one comes over it, and is gone at the end)
+        const a0 = ctx.globalAlpha, over = a0 * Math.min(1, e.mix);
+        if (e.mix < 1) {
+          ctx.globalAlpha = over < 1 ? (a0 - over) / (1 - over) : 1;
+          ctx.drawImage(e.was ? tint(e.was) : own, L.x, L.y);
         }
+        if (e.mix > 0) {
+          ctx.globalAlpha = over;
+          ctx.drawImage(tint(e.color), L.x, L.y);
+        }
+        ctx.globalAlpha = a0;
       };
       if (!run) { paint(); ctx.restore(); continue; }
       const a = run.anim, p = a.exit ? 1 - run.p : run.p;
@@ -968,10 +957,61 @@ export function flyOffset(b: Rect, side: Side, size: { w: number; h: number }): 
   }
 }
 
+/** Where emphasis has put something: grown `k` times and turned `rot` degrees about `c`, then moved by `m`. */
+interface Placed { m: Vec; c: Vec; rot: number; k: number }
+
+/** Where emphasis `e` has put what is in `box` on a slide of this size (null: where it was); `whole`: the box of the whole text box, for a paragraph of one. */
+function placedBy(e: Emph | undefined, box: Rect, size: { w: number; h: number }, whole: () => Rect): Placed | null {
+  if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1 && !e.whole)) return null;
+  const m = moved(e, size), c = middleOf(box);
+  if (!e.whole) return { m, c, rot: e.rot, k: e.scale || 1 };
+  const g = e.whole.scale || 1, w = middleOf(whole());
+  const to = turnAbout({ x: w.x + (c.x - w.x) * g, y: w.y + (c.y - w.y) * g }, w, e.whole.rot);
+  return { m: { x: m.x + to.x - c.x, y: m.y + to.y - c.y }, c, rot: e.rot + e.whole.rot, k: (e.scale || 1) * g };
+}
+
+const middleOf = (b: Rect): Vec => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+
+/** A point where a placement puts it. */
+const putBy = (at: Placed, q: Vec): Vec => {
+  const t = turnAbout({ x: at.c.x + (q.x - at.c.x) * at.k, y: at.c.y + (q.y - at.c.y) * at.k }, at.c, at.rot);
+  return { x: t.x + at.m.x, y: t.y + at.m.y };
+};
+
+/** The upright box around a box (turned `rot` degrees about its middle) where a placement puts it. */
+function boundsBy(at: Placed, b: Rect, rot = 0): Rect {
+  const pts = [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }].map((q) => putBy(at, rot ? turnAbout(q, middleOf(b), rot) : q));
+  const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+  return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
+}
+
 // ---------------------------------------------------------------- Morph
 
-/** A part painted on its own, cut to its box: where it is (points) and its pixels. */
-interface Piece { part: Part; key: string; kind: string; box: Rect; canvas: HTMLCanvasElement }
+/**
+ * A part painted on its own, cut to its box: where it is (points) and its pixels; turned `rot` degrees about the
+ * box's middle and see-through (`alpha`) as its animations left it. `look`: what makes its picture unlike the same
+ * thing's elsewhere (only some of its paragraphs in, its color changed), when they cross-fade. `drawn`: the turn and
+ * the see-through its picture already has in it (its own, set on the slide). `size`: how big it is before that turn.
+ */
+interface Piece { part: Part; key: string; role: string; look: string; kind: string; box: Rect; rot: number; alpha: number; drawn: { rot: number; alpha: number }; size: { w: number; h: number }; canvas: HTMLCanvasElement }
+
+/** The turn and see-through a part has on its slide, and its box before it is turned (null for one not turned, or more than one thing). */
+function ownLook(doc: Doc, part: Part): { rot: number; alpha: number; flat: Rect | null } {
+  const { atoms, bonds, arrows, captions, shapes } = part.sel;
+  const none = { rot: 0, alpha: 1, flat: null };
+  if (atoms.size || bonds.size || arrows.size || captions.size + shapes.size !== 1) return none;
+  for (const id of captions) {
+    const c = doc.captions.get(id);
+    return c?.rot ? { rot: c.rot, alpha: 1, flat: plainMeasure(doc).captionBox({ ...c, rot: undefined }) } : none;
+  }
+  for (const id of shapes) {
+    const s = doc.shapes.get(id);
+    if (!s) return none;
+    const rot = shapeTurn(s);
+    return { rot, alpha: 1 - Math.max(0, Math.min(1, s.transparency ?? 0)), flat: rot ? paintedBox({ ...s, rot: undefined }, doc.style.lineWidth) : null };
+  }
+  return none;
+}
 
 /** What a part is, to find the same thing on the next slide: its kind and what it holds. */
 export function morphKey(doc: Doc, part: Part): { kind: string; key: string; role: string } {
@@ -1029,16 +1069,17 @@ export function morphPairs(a: { kind: string; key: string; role: string; box: Re
 
 /**
  * What of a slide shows with `done` of its steps played (and its triggers' clicks as `fired` says), for a
- * morph from it or to it: its parts; the paragraphs in of a text box only some of which are; and the
- * atoms and bonds whose highlights aren't in.
+ * morph from it or to it: its parts; the paragraphs in of a text box only some of which are; the
+ * atoms and bonds whose highlights aren't in; and what emphasis and motion paths have done to its parts
+ * (`emph`), and to the paragraphs of a text box played a paragraph at a time (`paraEmph`).
  */
-export interface MorphLook { parts: Part[]; paras: Map<Part, number[]>; strip: Selection }
+export interface MorphLook { parts: Part[]; paras: Map<Part, number[]>; strip: Selection; emph: Map<Part, Emph>; paraEmph: Map<Part, Map<number, Emph>> }
 
-export function morphLook(doc: Doc, anims: Anim[], done: number, fired?: Map<string, { done: number; t: number }>): MorphLook {
+export function morphLook(doc: Doc, anims: Anim[], done: number, fired?: Map<string, { done: number; t: number }>, size?: { w: number; h: number }): MorphLook {
   // (as SlideFrames plays them: text by paragraph in a part for each of them)
   const { whole = slideParts(doc), parts, live } = playedParts(doc, anims);
-  const out: MorphLook = { parts: [], paras: new Map(), strip: { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() } };
-  const states = partStates(parts, live, done, -1, fired);
+  const out: MorphLook = { parts: [], paras: new Map(), strip: { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }, emph: new Map(), paraEmph: new Map() };
+  const states = partStates(parts, live, done, -1, fired, size);
   const shows = (p: Part) => states.get(p)?.visible ?? true;
   // (a text box split into its paragraphs has the same `sel` object in each of them)
   const bySel = new Map<Selection, Part[]>();
@@ -1050,7 +1091,17 @@ export function morphLook(doc: Doc, anims: Anim[], done: number, fired?: Map<str
       if (!shown.length) continue;
       if (shown.length < split.length) out.paras.set(p, shown);
       out.parts.push(p);
-    } else if (shows(p)) out.parts.push(p);
+      const done = split.flatMap((q) => { const e = states.get(q)?.emph; return e && shown.includes(q.para!) ? [[q.para!, e] as const] : []; });
+      if (!done.length) continue;
+      // (all of them alike, by effects on the whole box: the box as one)
+      const [, e] = done[0], { whole: all, ...rest } = e;
+      if (done.length === shown.length && e.scale === 1 && !e.rot && done.every(([, x]) => JSON.stringify(x) === JSON.stringify(e))) out.emph.set(p, { ...rest, scale: all?.scale ?? 1, rot: all?.rot ?? 0 });
+      else out.paraEmph.set(p, new Map(done));
+    } else if (shows(p)) {
+      out.parts.push(p);
+      const e = states.get(p)?.emph;
+      if (e) out.emph.set(p, e);
+    }
     else if (p.kind === 'highlight') {
       for (const id of p.sel.atoms) out.strip.atoms.add(id);
       for (const id of p.sel.bonds) out.strip.bonds.add(id);
@@ -1080,42 +1131,113 @@ export class MorphFrames {
     this.at = paintSlide(this.base1, w, h, dpr, page1, empty(doc1), fill);
     this.shown = shownRect(page1);
     const pieces = (page: SlidePage, doc: Doc, look: Part[] | MorphLook): Piece[] => {
-      const { parts, paras, strip } = Array.isArray(look) ? { parts: look, paras: undefined, strip: undefined } : look;
+      const { parts, paras, strip, emph, paraEmph } = Array.isArray(look) ? { parts: look, paras: undefined, strip: undefined, emph: undefined, paraEmph: undefined } : look;
       // (a sound's icon hidden during the show is in no picture of it)
       const unseen = new Set(withoutHiddenSounds(doc).hidden.map((x) => x.id));
       return parts.filter((p) => p.kind !== 'highlight' && !(p.kind === 'picture' && [...p.sel.shapes].every((id) => unseen.has(id)))).map((part) => {
-        const one = subDoc(doc, (kind, id) => inPart(part, kind, id), strip);
+        let one = subDoc(doc, (kind, id) => inPart(part, kind, id), strip);
         const at = slidePlace(w, h, page);
         let b0 = selectionBox(doc, part.sel, plainMeasure(doc)) ?? { x1: 0, y1: 0, x2: page.size.w, y2: page.size.h };
         for (const id of part.sel.shapes) { const s = doc.shapes.get(id); if (s) b0 = unionRect(b0, paintedBox(s, doc.style.lineWidth)); }
-        const pad = 8;
-        const box = { x1: b0.x1 - pad, y1: b0.y1 - pad, x2: b0.x2 + pad, y2: b0.y2 + pad };
-        const c = document.createElement('canvas');
-        const sx = Math.floor((at.x + box.x1 * at.k) * dpr), sy = Math.floor((at.y + box.y1 * at.k) * dpr);
-        const sw = Math.max(1, Math.ceil((box.x2 - box.x1) * at.k * dpr)), sh = Math.max(1, Math.ceil((box.y2 - box.y1) * at.k * dpr));
-        c.width = sw; c.height = sh;
-        // painted straight onto a canvas the size of its box, not on a whole screen to be cut from (every part would cost a screen)
-        const ctx = c.getContext('2d');
-        if (ctx) {
-          // (its whole box, off the slide too: a piece may morph onto the slide from off it; draw() cuts to the slide)
-          ctx.setTransform(at.k * dpr, 0, 0, at.k * dpr, at.x * dpr - sx, at.y * dpr - sy);
-          ctx.beginPath();
-          // (a text box with only some of its paragraphs in: their bands of it, with the room SlideFrames gives each)
-          const some = paras?.get(part), bands = some ? paraBands(doc, Math.min(...part.sel.captions)) : [];
-          if (some) for (const r of some.map((n) => bands[n]).filter(Boolean)) ctx.rect(r.x1 - 8, r.y1 - 2, r.x2 - r.x1 + 16, r.y2 - r.y1 + 4);
-          else ctx.rect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
-          ctx.clip();
-          drawDrawing(ctx, one);
+        const pad = 8, own = { x1: b0.x1 - pad, y1: b0.y1 - pad, x2: b0.x2 + pad, y2: b0.y2 + pad };
+        const e = emph?.get(part), some = paras?.get(part), each = paraEmph?.get(part);
+        // a structure turned in 3-D, as it was left: with room for it at any angle, as SlideFrames gives it
+        let box = own;
+        const view = part.kind === 'drawing' && e?.view && !isSameView(e.view) ? e.view : null;
+        const turner = view ? new Turner(one) : null;
+        if (view && turner && !turner.empty) {
+          const c = turner.centre, r = turner.reach + doc.style.bondLength;
+          one = turner.at(view);
+          box = unionRect(box, { x1: c.x - r, y1: c.y - r, x2: c.x + r, y2: c.y + r });
         }
-        const k = morphKey(doc, part), some = paras?.get(part);
-        // (a text box with only some of its paragraphs in is not the same picture as the whole of it: they cross-fade)
-        return { part, key: `${k.key}${some ? `\u0001${some.join(',')}` : ''}\u0000${k.role}`, kind: k.kind, box, canvas: c };
+        // the bands of a text box's paragraphs, with the room SlideFrames gives each
+        const bands = some || each ? paraBands(doc, Math.min(...part.sel.captions)).map((r) => ({ x1: r.x1 - 8, y1: r.y1 - 2, x2: r.x2 + 8, y2: r.y2 + 2 })) : [];
+        const whole = () => bands.reduce(unionRect);
+        // paragraphs moved, grown or colored one by one: each painted where it was left, on a canvas that holds them all
+        const parasAt = each && (some ?? bands.map((_, n) => n)).filter((n) => bands[n]).map((n) => ({ band: bands[n], e: each.get(n), at: placedBy(each.get(n), bands[n], page.size, whole) }));
+        if (parasAt?.length) box = parasAt.map((q) => (q.at ? boundsBy(q.at, q.band) : q.band)).reduce(unionRect);
+        /** Painted straight onto a canvas the size of box `b`, not on a whole screen to be cut from (every part would cost a screen). */
+        const paint = (b: Rect, draw: (ctx: CanvasRenderingContext2D) => void): { canvas: HTMLCanvasElement; x: number; y: number; q: number } => {
+          const canvas = document.createElement('canvas');
+          const x = Math.floor((at.x + b.x1 * at.k) * dpr), y = Math.floor((at.y + b.y1 * at.k) * dpr);
+          const W = Math.max(1, Math.ceil((b.x2 - b.x1) * at.k * dpr)), H = Math.max(1, Math.ceil((b.y2 - b.y1) * at.k * dpr));
+          // (one too big for a canvas, such as paragraphs flown far apart, is painted coarser)
+          const q = Math.min(1, Math.sqrt(MAX_LAYER_PIXELS / (W * H)));
+          canvas.width = Math.max(1, Math.floor(W * q));
+          canvas.height = Math.max(1, Math.floor(H * q));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            // (its whole box, off the slide too: a piece may morph onto the slide from off it; draw() cuts to the slide)
+            ctx.setTransform(at.k * dpr * q, 0, 0, at.k * dpr * q, (at.x * dpr - x) * q, (at.y * dpr - y) * q);
+            draw(ctx);
+          }
+          return { canvas, x, y, q };
+        };
+        /** All of it in box `b`, in the color its animations left it (`colour`), cut to `cut`. */
+        const picture = (b: Rect, colour: string | undefined, cut: Rect[]) => {
+          const redrawn = colour && (part.kind === 'shape' || part.kind === 'text') ? recoloured(doc, part, colour) : null;
+          const p = paint(b, (ctx) => {
+            ctx.beginPath();
+            for (const r of cut) ctx.rect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+            ctx.clip();
+            drawDrawing(ctx, redrawn ?? one);
+          });
+          if (!colour || redrawn) return p;
+          const canvas = document.createElement('canvas');
+          canvas.width = p.canvas.width;
+          canvas.height = p.canvas.height;
+          stamp(canvas, p.canvas, colour);
+          return { ...p, canvas };
+        };
+        const colourOf = (x: Emph | undefined) => (x?.color && x.mix > 0 ? x.color : undefined);
+        let canvas: HTMLCanvasElement;
+        if (parasAt?.length) {
+          // (the text box is painted once in each color it has now, and the paragraphs taken from it)
+          const inColour = new Map<string | undefined, ReturnType<typeof picture>>();
+          canvas = paint(box, (ctx) => {
+            for (const q of parasAt) {
+              const colour = colourOf(q.e);
+              let p = inColour.get(colour);
+              if (!p) inColour.set(colour, (p = picture(own, colour, bands)));
+              ctx.save();
+              if (q.at) {
+                ctx.translate(q.at.m.x + q.at.c.x, q.at.m.y + q.at.c.y);
+                ctx.rotate((q.at.rot * Math.PI) / 180);
+                ctx.scale(q.at.k, q.at.k);
+                ctx.translate(-q.at.c.x, -q.at.c.y);
+              }
+              ctx.beginPath();
+              ctx.rect(q.band.x1, q.band.y1, q.band.x2 - q.band.x1, q.band.y2 - q.band.y1);
+              ctx.clip();
+              ctx.globalAlpha = Math.max(0, Math.min(1, q.e?.alpha ?? 1));
+              const d = at.k * dpr;
+              ctx.drawImage(p.canvas, (p.x - at.x * dpr) / d, (p.y - at.y * dpr) / d, p.canvas.width / (d * p.q), p.canvas.height / (d * p.q));
+              ctx.restore();
+            }
+          }).canvas;
+        } else canvas = picture(box, colourOf(e), some ? some.map((n) => bands[n]).filter(Boolean) : [box]).canvas;
+        // where its animations left it: moved, grown and turned about its middle, as the show drew it
+        const put = placedBy(e, own, page.size, () => own);
+        // (its own turn and see-through are in its picture; a box round paragraphs moved one by one is as it is)
+        const { flat, ...has } = ownLook(doc, part), inside = parasAt?.length ? { rot: 0, alpha: has.alpha } : has;
+        const flatBox = flat && inside.rot ? { x1: flat.x1 - pad, y1: flat.y1 - pad, x2: flat.x2 + pad, y2: flat.y2 + pad } : box;
+        const size = { w: (flatBox.x2 - flatBox.x1) * (put?.k ?? 1), h: (flatBox.y2 - flatBox.y1) * (put?.k ?? 1) };
+        let rot = 0;
+        if (put) {
+          const c = putBy(put, middleOf(box)), hw = ((box.x2 - box.x1) / 2) * put.k, hh = ((box.y2 - box.y1) / 2) * put.k;
+          box = { x1: c.x - hw, y1: c.y - hh, x2: c.x + hw, y2: c.y + hh };
+          // (whole turns are where it started: the morph doesn't take them back)
+          rot = put.rot - 360 * Math.round(put.rot / 360);
+        }
+        const k = morphKey(doc, part);
+        // (what is not the same picture as the thing on the other slide cross-fades with it)
+        const look = JSON.stringify([some ?? null, colourOf(e) ?? null, view, each ? [...each] : null]);
+        return { part, key: k.key, role: k.role, look, kind: k.kind, box, rot, alpha: Math.max(0, Math.min(1, e?.alpha ?? 1)), drawn: inside, size, canvas };
       });
     };
     this.from = pieces(page0, doc0, shown);
     this.to = pieces(page1, doc1, coming ?? slideParts(doc1));
-    const info = (ps: Piece[]) => ps.map((p) => { const [key, role] = p.key.split('\u0000'); return { kind: p.kind, key, role, box: p.box }; });
-    this.pairs = morphPairs(info(this.from), info(this.to));
+    this.pairs = morphPairs(this.from, this.to);
   }
 
   /** One frame, `p` of the way from the first slide to the second. */
@@ -1131,20 +1253,49 @@ export class MorphFrames {
     ctx.beginPath();
     ctx.rect((x + sr.x1 * k) * d, (y + sr.y1 * k) * d, (sr.x2 - sr.x1) * k * d, (sr.y2 - sr.y1) * k * d);
     ctx.clip();
-    const put = (c: HTMLCanvasElement, r: Rect, alpha: number) => {
-      if (alpha <= 0) return;
-      ctx.globalAlpha = Math.min(1, alpha);
-      ctx.drawImage(c, (x + r.x1 * k) * d, (y + r.y1 * k) * d, Math.max(1e-3, (r.x2 - r.x1) * k * d), Math.max(1e-3, (r.y2 - r.y1) * k * d));
+    /** A piece with its middle at `c`, `size` big before it is turned, turned `rot` and see-through `alpha` in all: what its picture has of these already is left out. */
+    const put = (pc: Piece, c: Vec, size: Piece['size'], rot: number, alpha: number, share: number, whole = pc.alpha) => {
+      // (a fill set all the way see-through says nothing of the outline and text, which show: only what animations did counts)
+      const a = share * (hollow(pc) ? whole : Math.min(1, alpha / pc.drawn.alpha));
+      if (a <= 0) return;
+      ctx.globalAlpha = Math.min(1, a);
+      const X = (x + c.x * k) * d, Y = (y + c.y * k) * d;
+      const sx = size.w / pc.size.w, sy = size.h / pc.size.h;
+      const W = Math.max(1e-3, (pc.box.x2 - pc.box.x1) * k * d), H = Math.max(1e-3, (pc.box.y2 - pc.box.y1) * k * d);
+      const by = rot - pc.drawn.rot;
+      if (Math.abs(by) < 1e-9 && (!pc.drawn.rot || Math.abs(sx - sy) < 1e-9)) { ctx.drawImage(pc.canvas, X - (W * sx) / 2, Y - (H * sy) / 2, W * sx, H * sy); return; }
+      ctx.save();
+      ctx.translate(X, Y);
+      if (pc.drawn.rot && Math.abs(sx - sy) >= 1e-9) {
+        // (made wider or taller along its own sides, not the slide's)
+        ctx.rotate((rot * Math.PI) / 180);
+        ctx.scale(sx, sy);
+        ctx.rotate((-pc.drawn.rot * Math.PI) / 180);
+        ctx.drawImage(pc.canvas, -W / 2, -H / 2, W, H);
+      } else {
+        ctx.rotate((by * Math.PI) / 180);
+        ctx.drawImage(pc.canvas, (-W * sx) / 2, (-H * sy) / 2, W * sx, H * sy);
+      }
+      ctx.restore();
     };
+    const hollow = (pc: Piece) => pc.drawn.alpha < 1e-3;
+    const turnOf = (pc: Piece) => pc.drawn.rot + pc.rot, solid = (pc: Piece) => pc.drawn.alpha * pc.alpha;
+    const alone = (pc: Piece, share: number) => put(pc, middleOf(pc.box), pc.size, turnOf(pc), solid(pc), share);
+    const mix = (a: number, b: number) => a + (b - a) * e;
     const pairedA = new Set(this.pairs.map((q) => q[0])), pairedB = new Set(this.pairs.map((q) => q[1]));
-    this.from.forEach((pc, i) => { if (!pairedA.has(i)) put(pc.canvas, pc.box, 1 - e); });
+    this.from.forEach((pc, i) => { if (!pairedA.has(i)) alone(pc, 1 - e); });
     for (const [i, j] of this.pairs) {
-      const A = this.from[i], B = this.to[j];
-      const r = { x1: A.box.x1 + (B.box.x1 - A.box.x1) * e, y1: A.box.y1 + (B.box.y1 - A.box.y1) * e, x2: A.box.x2 + (B.box.x2 - A.box.x2) * e, y2: A.box.y2 + (B.box.y2 - A.box.y2) * e };
-      if (A.key === B.key) put(e < 0.5 ? A.canvas : B.canvas, r, 1);
-      else { put(A.canvas, r, 1 - e); put(B.canvas, r, e); }
+      const A = this.from[i], B = this.to[j], a = middleOf(A.box), b = middleOf(B.box);
+      const c = { x: mix(a.x, b.x), y: mix(a.y, b.y) }, size = { w: mix(A.size.w, B.size.w), h: mix(A.size.h, B.size.h) };
+      // (turned the shorter way round)
+      const by = turnOf(B) - turnOf(A), rot = turnOf(A) + (by - 360 * Math.round(by / 360)) * e, alpha = mix(solid(A), solid(B));
+      // (one see-through on its slide, the other by its animation: only the fill is on the slide, so they cross-fade)
+      if (A.key === B.key && A.role === B.role && A.look === B.look && A.drawn.alpha === B.drawn.alpha) put(e < 0.5 ? A : B, c, size, rot, alpha, 1, mix(A.alpha, B.alpha));
+      // (to or from one with no fill to see: each as its animations have it, or the outline would go as the fill does)
+      else if (hollow(A) || hollow(B)) { const seen = mix(A.alpha, B.alpha); put(A, c, size, rot, A.drawn.alpha * seen, 1 - e, seen); put(B, c, size, rot, B.drawn.alpha * seen, e, seen); }
+      else { put(A, c, size, rot, alpha, 1 - e); put(B, c, size, rot, alpha, e); }
     }
-    this.to.forEach((pc, j) => { if (!pairedB.has(j)) put(pc.canvas, pc.box, e); });
+    this.to.forEach((pc, j) => { if (!pairedB.has(j)) alone(pc, e); });
     ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -1342,7 +1493,7 @@ export class Player {
   }
 
   /** What a click at a point does: a shape's action or zoom (with its box), else a link in the text. */
-  actionAt(px: number, py: number): { link: string; zoom?: Shape['zoom']; rect?: Rect } | null {
+  actionAt(px: number, py: number): { link: string; zoom?: Shape['zoom']; id?: number; rect?: Rect } | null {
     if (this.moving || !this.onSlide(px, py)) return null;
     const p = this.toFrame(px, py);
     const sh = this.current.shapeActionAt(p.x, p.y, this.done, this.idleFired());
@@ -1362,9 +1513,11 @@ export class Player {
 
   /**
    * Zoom into slide i from a box on the canvas (CSS pixels), or (`out`) back out of the slide
-   * showing to slide i, shrinking into its box there.
+   * showing to slide i, shrinking into its box there: where the zoom (shape `id`) is on the slide as it
+   * comes back, at its keyframe and with its animations played, not where it was when clicked (a canvas
+   * looked around in, a zoom moved since).
    */
-  zoom(i: number, rect: Rect, out = false): void {
+  zoom(i: number, rect: Rect, out = false, id?: number): void {
     this.halt(true);
     const from = document.createElement('canvas');
     from.width = this.canvas.width;
@@ -1380,6 +1533,8 @@ export class Player {
     this.fired = new Map();
     this.done = out ? this.current.stepCount : 0;
     this.timeUp = false;
+    const back = out && id !== undefined ? this.deck.docOf(i).shapes.get(id) : undefined;
+    if (back) rect = this.current.boxShown(back, this.done);
     const d = this.dpr;
     this.moving = { kind: 'transition', from, t: { kind: 'fade', dur: 1 }, t0: performance.now(), zoom: { rect: { x1: rect.x1 * d, y1: rect.y1 * d, x2: rect.x2 * d, y2: rect.y2 * d }, out } };
     this.paint();
@@ -1709,8 +1864,8 @@ export class Player {
     // (the animations as the show played them: none without animation, when everything was showing)
     const doc0 = this.deck.docOf(was), doc1 = this.deck.docOf(this.i);
     try {
-      return new MorphFrames(this.deck.page(was), doc0, morphLook(doc0, this.animsOf(was), this.wasDone, this.wasFired), this.deck.page(this.i), doc1, this.w, this.h, this.dpr, this.fill,
-        morphLook(doc1, this.animsOf(this.i), this.done));
+      return new MorphFrames(this.deck.page(was), doc0, morphLook(doc0, this.animsOf(was), this.wasDone, this.wasFired, this.deck.size), this.deck.page(this.i), doc1, this.w, this.h, this.dpr, this.fill,
+        morphLook(doc1, this.animsOf(this.i), this.done, undefined, this.deck.size));
     } catch {
       return undefined;
     }
