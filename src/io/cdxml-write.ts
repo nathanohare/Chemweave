@@ -25,7 +25,6 @@ import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
 import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
-import { plainAnionEnds } from '../chem/hapto';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
@@ -1380,9 +1379,6 @@ class CdxmlWriter {
     return true;
   }
 
-  /** The drawing's plainAnionEnds, once asked for. */
-  private anionEnds?: ReturnType<typeof plainAnionEnds>;
-
   /** The label an atom shows: none for a stray carbon from ChemDraw (Atom.bare), which ChemDraw draws as nothing. */
   private shownSpec(a: Atom): ReturnType<typeof labelSpec> {
     const doc = this.doc;
@@ -1391,9 +1387,6 @@ class CdxmlWriter {
     // (laid out without a mass number: ChemDraw draws it itself, from the node's Isotope, beside
     // the text placed as before)
     if (spec) delete spec.isotope;
-    // (an end the molfile writer reads as an anion, an O of an η³ carbonate, has a hydrogen less than its
-    // one bond gives: written as it would be alone, OH, it would open as a hydrogencarbonate's)
-    if (spec?.hCount && a.label === null && (this.anionEnds ??= plainAnionEnds(doc)).has(a.id)) spec.hCount--;
     return spec;
   }
 
@@ -2483,7 +2476,9 @@ class CdxmlWriter {
     const xyz = (k: string) => (e.getAttribute(k) ?? '').trim().split(/\s+/).map(Number);
     const [c, ma, mi] = ['Center3D', 'MajorAxisEnd3D', 'MinorAxisEnd3D'].map(xyz);
     if ([c, ma, mi].some((p) => p.length < 2 || p.some((v) => !Number.isFinite(v)))) return false;
-    const angular = e.getAttribute('AngularSize');
+    // (half an ellipse an earlier version of this program saved gets the sign of its side: savedHalfWay)
+    const was = e.getAttribute('AngularSize'), now = isOwnFile(this.root) && Math.abs(Math.abs(Number(was)) - 180) <= 0.5 ? arrowEllipse(r)?.angularSize : undefined;
+    const angular = now !== undefined && now * Number(was) < 0 ? String(-Number(was)) : was;
     this.fillArrow(e, { ...r, sweep: 0, bez: undefined });
     const center = T(c);
     this.set(e, 'Center3D', pt3(center));

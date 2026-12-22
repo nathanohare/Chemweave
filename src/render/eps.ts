@@ -12,6 +12,7 @@ import { pieceLook, textPieces, standardFont, type PdfImage } from '../io/pdf';
 import { visualText } from '../text/bidi';
 import { lzw } from './tiff';
 import { cropFraction } from './crop';
+import { TURNED } from './image-header';
 
 const num = (v: number): string => {
   const r = Math.round(v * 1000) / 1000;
@@ -150,9 +151,11 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
           }
           data = lzw(data); filter = '/LZWDecode filter'; comps = 3;
         }
+        // (a photo turned by its Exif orientation, which PostScript doesn't look at)
+        const turned = img.kind === 'jpeg' ? TURNED[img.turn ?? 1] : undefined;
         const space = comps === 1 ? '/DeviceGray' : comps === 4 ? '/DeviceCMYK' : '/DeviceRGB';
         body.push(
-          `${num(it.x - c.l * iw)} ${num(it.y - c.t * ih)} translate ${num(iw)} ${num(ih)} scale ${space} setcolorspace`,
+          `${num(it.x - c.l * iw)} ${num(it.y - c.t * ih)} translate ${num(iw)} ${num(ih)} scale${turned ? ` [${turned.join(' ')}] concat` : ''} ${space} setcolorspace`,
           `<< /ImageType 1 /Width ${img.w} /Height ${img.h} /BitsPerComponent 8${decode || ` /Decode [${Array(comps).fill('0 1').join(' ')}]`} /ImageMatrix [${img.w} 0 0 ${img.h} 0 0]`,
           `/DataSource currentfile /ASCII85Decode filter ${filter} >> image`,
           ascii85(data),

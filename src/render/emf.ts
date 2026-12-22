@@ -504,10 +504,11 @@ function withoutDrawing(emf: Uint8Array): Uint8Array {
   const v = new DataView(emf.buffer, emf.byteOffset, emf.byteLength);
   const parts: Uint8Array[] = [];
   let removed = 0, from = 0;
-  for (let at = v.getUint32(4, true); at + 12 <= emf.length;) {
+  for (let at = v.getUint32(4, true); at + 8 <= emf.length;) {
     const type = v.getUint32(at, true), size = v.getUint32(at + 4, true);
-    if (size < 12 || at + size > emf.length) break;
-    if (type === EMR_COMMENT && v.getUint32(at + 8, true) >= DRAWING_MARK.length && DRAWING_MARK.every((b, i) => emf[at + 12 + i] === b)) {
+    // (a record with nothing but its type and size, 8 bytes, such as EMR_SAVEDC, is passed over)
+    if (size < 8 || at + size > emf.length) break;
+    if (type === EMR_COMMENT && size >= 12 + DRAWING_MARK.length && v.getUint32(at + 8, true) >= DRAWING_MARK.length && DRAWING_MARK.every((b, i) => emf[at + 12 + i] === b)) {
       parts.push(emf.subarray(from, at));
       from = at + size;
       removed++;

@@ -193,7 +193,7 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
   ta.addEventListener('click', close);
   ta.addEventListener('select', () => { if (!current()) close(); });
   ta.addEventListener('keydown', (e) => {
-    if (list.hidden || !items.length) return;
+    if (list.hidden || !items.length || e.isComposing || e.keyCode === 229) return;
     if (!current() || ['Home', 'End', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.key)) { close(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; show(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(items[at]); }

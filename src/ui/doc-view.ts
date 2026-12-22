@@ -385,20 +385,14 @@ export class DocView {
     return { x: this.ox + (pos.x + x) * this.zoom - this.scroller.scrollLeft, y: this.oy + (pos.y + y - top) * this.zoom - this.scroller.scrollTop };
   }
 
-  /** A point on screen (client coordinates) in the document: on the page nearest it. */
-  toDoc(clientX: number, clientY: number): { x: number; y: number } {
-    const r = this.scroller.getBoundingClientRect();
-    const vx = (clientX - r.left + this.scroller.scrollLeft - this.ox) / this.zoom;
-    const vy = (clientY - r.top + this.scroller.scrollTop - this.oy) / this.zoom;
-    const lay = this.layout;
-    if (lay && this.hiding) {
+  /** The page nearest a place in the scrolled area (points): with white space hidden, the one whose text shows there. */
+  private nearestPage(lay: DocLayout, vx: number, vy: number): PageBox {
+    if (this.hiding) {
       const y = this.bandTops(lay);
       let i = 0;
       while (i < lay.pages.length - 1 && y[i + 1] <= vy) i++;
-      const p = lay.pages[i];
-      return { x: vx, y: vy - (y[i] - p.setup.top) + p.top };
+      return lay.pages[i];
     }
-    if (!lay || this.endless || (!this.sideways && this.perRow === 1)) return { x: vx, y: vy };
     let best = lay.pages[0], dist = Infinity;
     for (const p of lay.pages) {
       const pos = this.place(p, lay);
@@ -406,6 +400,17 @@ export class DocView {
       const d = dx * dx + dy * dy;
       if (d < dist) { dist = d; best = p; }
     }
+    return best;
+  }
+
+  /** A point on screen (client coordinates) in the document: on the page nearest it. */
+  toDoc(clientX: number, clientY: number): { x: number; y: number } {
+    const r = this.scroller.getBoundingClientRect();
+    const vx = (clientX - r.left + this.scroller.scrollLeft - this.ox) / this.zoom;
+    const vy = (clientY - r.top + this.scroller.scrollTop - this.oy) / this.zoom;
+    const lay = this.layout;
+    if (!lay || (!this.hiding && !this.across)) return { x: vx, y: vy };
+    const best = this.nearestPage(lay, vx, vy);
     const pos = this.place(best, lay);
     return { x: vx - pos.x, y: vy - pos.y + best.top };
   }
@@ -474,9 +479,15 @@ export class DocView {
     z = Math.max(0.1, Math.min(6, z));
     const a = at ?? { x: this.scroller.clientWidth / 2, y: this.scroller.clientHeight / 2 };
     const before = { x: (a.x + this.scroller.scrollLeft - this.ox) / this.zoom, y: (a.y + this.scroller.scrollTop - this.oy) / this.zoom };
+    // pages side by side: the comments between them keep their width in pixels, so where a page is in
+    // points changes with the zoom, and the point is kept where it is on its page
+    const lay = this.across ? this.layout : null;
+    const page = lay && this.nearestPage(lay, before.x, before.y);
+    const was = lay && page ? this.place(page, lay).x : 0;
     this.zoom = z;
     this.onResize();
     this.sizeSpace();
+    if (lay && page) before.x += this.place(page, lay).x - was;
     this.scroller.scrollLeft = before.x * z + this.ox - a.x;
     this.scroller.scrollTop = before.y * z + this.oy - a.y;
     this.paint();
@@ -544,7 +555,8 @@ export class DocView {
     if (!lay) return;
     const p = lay.pages[Math.max(0, Math.min(lay.pages.length - 1, i))];
     const pos = this.place(p, lay);
-    this.scroller.scrollTop = pos.y * this.zoom;
+    // (white space hidden: to where the page's text starts, with none of the page before over it)
+    this.scroller.scrollTop = this.hiding ? (p.index ? this.oy + this.bandTops(lay)[p.index] * this.zoom : 0) : pos.y * this.zoom;
     if (this.sideways || this.perRow > 1) this.scroller.scrollLeft = pos.x * this.zoom + (this.sideways ? this.ox - this.padX : 0);
   }
 
@@ -561,13 +573,7 @@ export class DocView {
     const mx = (this.scroller.scrollLeft + this.scroller.clientWidth / 2 - this.ox) / k;
     const my = (this.scroller.scrollTop + this.scroller.clientHeight / 2 - this.oy) / k;
     if (this.endless) return this.pageAt(lay, my).index;
-    let best = 0, dist = Infinity;
-    for (const p of lay.pages) {
-      const pos = this.place(p, lay);
-      const dx = Math.max(pos.x - mx, 0, mx - pos.x - lay.pageW), dy = Math.max(pos.y - my, 0, my - pos.y - lay.pageH);
-      if (dx * dx + dy * dy < dist) { dist = dx * dx + dy * dy; best = p.index; }
-    }
-    return best;
+    return this.nearestPage(lay, mx, my).index;
   }
 
   /** The pages in view (pages side by side: those wholly or mostly in view). */
@@ -629,6 +635,8 @@ export class DocView {
       const x = ox + pos.x * k, y = oy + pos.y * k;
       return x < this.w && x + lay.pageW * k > 0 && y < this.h && y + lay.pageH * k > 0 && this.pageShown(p.index);
     });
+    // (the canvas keeps its settings between paints: text is drawn from its baseline)
+    ctx.textBaseline = 'alphabetic';
     ctx.fontKerning = 'none';
     const hiding = this.hiding;
     // hidden white space: only the page's text area shows
@@ -1022,6 +1030,7 @@ export class DocView {
       ctx.stroke();
       ctx.setLineDash([]);
       const linked = secs[p.section]?.linked;
+      ctx.save();
       ctx.font = `600 ${10.5 / k}px system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
       const tag = (text: string, x: number, y: number, below: boolean, right = false) => {
@@ -1036,6 +1045,7 @@ export class DocView {
       tag(hfTag(p, 'header', secs.length), left, yh, true);
       tag(hfTag(p, 'footer', secs.length), left, yf, false);
       if (linked) { tag('Same as Previous', right, yh, true, true); tag('Same as Previous', right, yf, false, true); }
+      ctx.restore();
       if (p.index === hf.page && hf.selection.length) {
         ctx.fillStyle = SELECTION;
         for (const r of hf.selection) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
@@ -1257,6 +1267,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
     if (b.label && rectsOn(lay, p, b.start, b.start + 1).length) {
       const f = rs[0];
       const size = 7 * Math.max(1, px * 1.3);
+      ctx.save();
       ctx.font = `600 ${size}px system-ui, sans-serif`;
       const w = ctx.measureText(b.label).width + 4, h = size + 2.5;
       ctx.fillStyle = b.color;
@@ -1264,6 +1275,7 @@ function drawMarksOn(ctx: CanvasRenderingContext2D, lay: DocLayout, p: PageBox, 
       ctx.fillStyle = '#fff';
       ctx.textBaseline = 'middle';
       ctx.fillText(b.label, f.x1 + 1, f.y1 - h / 2 + 0.3);
+      ctx.restore();
     }
   }
   for (const f of m.flagged ?? []) {

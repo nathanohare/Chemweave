@@ -57,7 +57,7 @@ describe('sheet names', () => {
       wb, sheet: s, sel: { range: { r1: 0, c1: 0, r2: 4, c2: 0 }, active: { r: 0, c: 0 } },
       commitEdit() {}, goSheet() {}, select() {}, refresh() {}, focus() {}, place: () => undefined,
     };
-    const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(s)), flash: vi.fn() });
+    const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(s)), editSheet: () => true, flash: vi.fn() });
     (ui as unknown as { openTool(t: string): void }).openTool('Descriptive Statistics');
     const d = document.querySelector('dialog.tool-window')!;
     const boxes = [...d.querySelectorAll('input')] as HTMLInputElement[];
