@@ -10,7 +10,7 @@
 
 import { FloatBox } from './float-box';
 import { popupHost } from './popup-host';
-import { SYMBOLS, isMetal } from '../chem/elements';
+import { SYMBOLS } from '../chem/elements';
 import { molProgramLine } from '../chem/molfile-header';
 import { needsV3000, v2000Molfile, v3000Molfile, type MAtom, type MBond } from '../chem/molfile';
 import type { Model3d } from '../chem/model3d-build';
@@ -939,10 +939,9 @@ export function molfile3d(m: Model3d, conf: number, name = ''): string {
     sym: SYMBOLS[a.z] ?? 'C', x: xyz[3 * i], y: -xyz[3 * i + 1], z: -xyz[3 * i + 2],
     charge: a.charge, iso: a.mass ?? 0, ...(a.radical ? { rad: a.radical } : {}),
   }));
-  // (a coordination bond, order 0 in the model, is type 9 and goes from the donor to the metal)
-  const metal = (i: number) => isMetal(m.atoms[i].z);
-  const bonds: MBond[] = m.bonds.map((b) => (b.order > 0 ? { a: b.a, b: b.b, order: b.order, stereo: 0 }
-    : metal(b.a) && !metal(b.b) ? { a: b.b, b: b.a, order: 9, stereo: 0 } : { a: b.a, b: b.b, order: 9, stereo: 0 }));
+  // (a coordination bond, order 0 in the model, is type 9 and goes from the donor, its first atom as drawn: the N of
+  // H3N→PtCl2, but the Pt of Pt→BF3)
+  const bonds: MBond[] = m.bonds.map((b) => ({ a: b.a, b: b.b, order: b.order > 0 ? b.order : 9, stereo: 0 }));
   const v3000 = atoms.length > 999 || bonds.length > 999 || needsV3000(atoms, bonds) !== null;
   return (v3000 ? v3000Molfile : v2000Molfile)([name.slice(0, 80), molProgramLine('3D'), ''], atoms, bonds);
 }

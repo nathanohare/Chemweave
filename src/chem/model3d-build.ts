@@ -96,7 +96,7 @@ export function withoutLoneIons(mol: Molecule): { core: Molecule; ions: number[]
   mol.ensureHelperArrays(Molecule.cHelperNeighbours);
   const ions: number[] = [];
   for (let i = 0; i < mol.getAllAtoms(); i++) {
-    if (mol.getAtomicNo(i) > 1 && mol.getAllConnAtoms(i) === 0 && mol.getImplicitHydrogens(i) === 0) ions.push(i);
+    if (mol.getAtomicNo(i) > 1 && mol.getAllConnAtomsPlusMetalBonds(i) === 0 && mol.getImplicitHydrogens(i) === 0) ions.push(i);
   }
   if (!ions.length || ions.length === mol.getAllAtoms()) return { core: mol, ions: [] };
   const core = mol.getCompactCopy();

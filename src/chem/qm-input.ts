@@ -184,7 +184,7 @@ const GAUSSIAN_SOLVENTS: Record<string, string> = {
   dmso: 'DiMethylSulfoxide', thf: 'TetraHydroFuran', dcm: 'Dichloromethane', ch2cl2: 'Dichloromethane', chcl3: 'Chloroform',
   ccl4: 'CarbonTetraChloride', cs2: 'CarbonDiSulfide', mecn: 'Acetonitrile', ch3cn: 'Acetonitrile', meno2: 'NitroMethane', phno2: 'NitroBenzene',
   h2o: 'Water', dioxane: '1,4-Dioxane', ethylacetate: 'EthylEthanoate', isopropanol: '2-Propanol',
-  hexane: 'n-Hexane', pentane: 'n-Pentane', octanol: 'n-Octanol',
+  ether: 'DiethylEther', et2o: 'DiethylEther', hexane: 'n-Hexane', pentane: 'n-Pentane', octanol: 'n-Octanol',
 };
 
 /** The solvent as Gaussian spells it: a short name of ORCA's is written out, any other name is as typed. */

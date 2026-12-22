@@ -79,10 +79,10 @@ const ammoniaBorane = (): Doc => {
   return doc;
 };
 
-/** A platinum atom with a nitrogen's lone pair on it (order 0), the metal first in the bond. */
+/** A platinum atom with a nitrogen's lone pair on it (order 0), the donor first in the bond. */
 const PtN = (): Model3d => ({
   atoms: [{ z: 78, charge: 0 }, { z: 7, charge: 0 }],
-  bonds: [{ a: 0, b: 1, order: 0, aromatic: false }],
+  bonds: [{ a: 1, b: 0, order: 0, aromatic: false }],
   conformers: [{ xyz: [0, 0, 0, 1.4, 1.2, 0.7], energy: null }],
 });
 
@@ -144,6 +144,22 @@ describe('1544: a coordination bond in the 3-D molfile', () => {
     expect(mol).toMatch(/^M {2}V30 1 9 2 1$/m);
     // (y and z turned back to a right-handed frame)
     expect(mol).toMatch(/^M {2}V30 2 N 1\.4000 -1\.2000 -0\.7000 0$/m);
+  });
+  it('goes the way it is drawn where the metal is the donor, Pt→BF3', () => {
+    // (a metal's lone pair on boron, a Z-type ligand: Green, J. Organomet. Chem. 1995, 500, 127)
+    for (const [bond, says] of [[[1, 2, 9], '1 2'], [[2, 1, 9], '2 1']] as const) {
+      const drawn = flat(['Pt', 'B', 'F', 'F', 'F'], [[...bond], [2, 3, 1], [2, 4, 1], [2, 5, 1]]);
+      for (const m of [buildModel(drawn, 1, 1)!, searchModel(drawn, { starts: 2, window: 10, rmsd: 0.5 })!]) expect(molfile3d(m, 0)).toMatch(new RegExp(`^M {2}V30 \\d+ 9 ${says}$`, 'm'));
+    }
+  });
+  it('a metal held by coordination bonds alone keeps them: Ni(CO)4', () => {
+    // (tetracarbonylnickel, four :C≡O: → Ni: Miessler, Inorganic Chemistry, ch. 13; drawn with CO's formal charges)
+    const drawn = flat(['Ni', 'C', 'O', 'C', 'O', 'C', 'O', 'C', 'O'], [1, 3, 5, 7].flatMap((k) => [[k + 1, 1, 9], [k + 1, k + 2, 3]]),
+      ['M  CHG  8   2  -1   3   1   4  -1   5   1   6  -1   7   1   8  -1   9   1']);
+    for (const m of [buildModel(drawn, 1, 1)!, searchModel(drawn, { starts: 2, window: 10, rmsd: 0.5 })!]) {
+      expect(m.bonds.filter((b) => b.order === 0).map((b) => [b.a, b.b])).toEqual([[1, 0], [3, 0], [5, 0], [7, 0]]);
+      expect(molfile3d(m, 0).match(/^M {2}V30 \d+ 9 \d 1$/gm)).toHaveLength(4);
+    }
   });
   it('a complex built from its drawing keeps the bond for another program', () => {
     // (H3N→PtCl2←NH3; RDKit writes a coordination bond as an arrow in SMILES)
@@ -279,6 +295,7 @@ describe('1544: solvent names in Gaussian input', () => {
     expect(solventOf('dmso')).toBe('DiMethylSulfoxide');
     expect(solventOf('thf')).toBe('TetraHydroFuran');
     expect(solventOf('dcm')).toBe('Dichloromethane');
+    expect(solventOf('ether')).toBe('DiethylEther');
   });
   it('names Gaussian has, or that aren\'t known here, are written as typed, and ORCA keeps its own', () => {
     for (const s of ['water', 'methanol', 'acetonitrile', 'dichloromethane', 'chloroform', 'toluene', '2-MethylPyridine', 'constructor']) expect(solventOf(s)).toBe(s);
