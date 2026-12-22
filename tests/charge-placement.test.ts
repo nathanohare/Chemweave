@@ -13,7 +13,8 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { distToSegment, exitParam, fromAngle, inPolygon, passParam, DEG } from '../src/geom';
 import { arialWidth } from '../src/text-metrics';
-import { carbonCharge } from '../src/render/renderer';
+import { carbonCharge, Renderer, withMeasure } from '../src/render/renderer';
+import { sceneOf } from '../src/morph/scene';
 
 const measure = (t: string, s: number) => arialWidth(t, s);
 const bond = (deg: number, extra: Partial<LabelBond> = {}): LabelBond => ({ ...fromAngle(deg * DEG), len: 14.4, spread: 0.3, ...extra });
@@ -114,19 +115,21 @@ describe('Settings ▸ Structure Drawing ▸ Move charges out of the way of bond
 describe('Settings ▸ Structure Drawing ▸ Place charges outside rings', () => {
   beforeEach(() => { chargePrefs.outside = true; });
 
-  /** A ring of n with an N⁺ on it that has a methyl, the N at this angle from the ring's middle, and where its sign goes. */
-  const ringCharge = (deg: number, n = 6) => {
+  /** A ring of n with an N⁺ on it that has methyls (turned `leans` from straight out), the N at this angle from the ring's middle, and where its sign goes. */
+  const ringCharge = (deg: number, n = 6, leans = [0], double = true) => {
     const doc = new Doc(), R = 14.4 / (2 * Math.sin(Math.PI / n));
     const ids = doc.edit('build', () => {
       const at = Array.from({ length: n }, (_, i) => fromAngle((deg + (i * 360) / n) * DEG, R));
       const ring = at.map((p, i) => doc.addAtom(p.x, p.y, i ? 6 : 7, i ? {} : { charge: 1 }).id);
-      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % n], i % 2 || i === n - 1 ? 1 : 2));
-      const m = fromAngle(deg * DEG, R + 14.4);
-      doc.addBond(ring[0], doc.addAtom(m.x, m.y).id, 1);
+      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % n], !double || i % 2 || i === n - 1 ? 1 : 2));
+      for (const lean of leans) {
+        const m = fromAngle((deg + lean) * DEG, 14.4);
+        doc.addBond(ring[0], doc.addAtom(at[0].x + m.x, at[0].y + m.y).id, 1);
+      }
       return ring;
     });
     const a = doc.atoms.get(ids[0])!, bonds = labelBonds(doc, a);
-    const lay = layoutLabel(labelSpec(7, null, 1, 0, 4, 3)!, bonds, 10, measure), run = lay.runs[lay.charge!], m = middle(run);
+    const lay = layoutLabel(labelSpec(7, null, 1, 0, 4, bonds.length)!, bonds, 10, measure), run = lay.runs[lay.charge!], m = middle(run);
     return { run, from: m, at: { x: a.x + m.x, y: a.y + m.y }, poly: ids.map((id) => doc.atoms.get(id)!), angles: bonds.map((b) => Math.atan2(b.y, b.x) / DEG) };
   };
 
@@ -144,11 +147,45 @@ describe('Settings ▸ Structure Drawing ▸ Place charges outside rings', () =>
     }
   });
 
+  it('stays outside the ring when both settings are on and a bond off the ring pushes it away', () => {
+    chargePrefs.clear = true;
+    for (const n of [4, 5, 6, 7]) for (const leans of [[-80], [0], [40], [80], [-55, 55], [-90, 0]]) for (let d = 0; d < 360; d += 3) {
+      const { run, at, poly, angles } = ringCharge(d, n, leans, false);
+      expect(inPolygon(at, poly), `ring of ${n} at ${d}, methyls turned ${leans}`).toBe(false);
+      for (const a of angles) expect(hits(run, a), `ring of ${n} at ${d}`).toBe(false);
+    }
+  });
+
   it('leaves the charge of an atom that is on no ring where it is', () => {
     const run = chargeRun([bond(-30)]);
     chargePrefs.outside = false;
     const off = chargeRun([bond(-30)]);
     expect([run.dx, run.dy]).toEqual([off.dx, off.dy]);
+  });
+});
+
+describe('charges on atoms next to each other', () => {
+  it('keeps the + and the − of a nitro group apart, whichever is drawn first and whichever way it is turned', () => {
+    for (const prefs of [{ clear: true, outside: false }, { clear: true, outside: true }]) for (const oFirst of [false, true]) for (let d = 0; d < 360; d += 5) {
+      Object.assign(chargePrefs, prefs);
+      const doc = new Doc();
+      const pair = doc.edit('nitro', () => {
+        const at = (deg: number) => fromAngle(deg * DEG, 14.4), m = at(d);
+        const early = oFirst ? doc.addAtom(m.x, m.y, 8, { charge: -1 }) : null;
+        const n = doc.addAtom(0, 0, 7, { charge: 1 });
+        const o = early ?? doc.addAtom(m.x, m.y, 8, { charge: -1 });
+        const o2 = at(d + 120), c = at(d + 240);
+        doc.addBond(n.id, o.id, 1); doc.addBond(n.id, doc.addAtom(o2.x, o2.y, 8).id, 2); doc.addBond(n.id, doc.addAtom(c.x, c.y).id, 1);
+        return [n.id, o.id];
+      });
+      const [plus, minus] = pair.map((id) => {
+        const a = doc.atoms.get(id)!;
+        const lay = layoutLabel(labelSpec(a.z, null, a.charge, 0, doc.valenceSum(id), doc.degree(id))!, labelBonds(doc, a), 10, measure), r = lay.runs[lay.charge!];
+        return chargeInk(r.text, a.x + r.dx, a.y + r.dy, r.size, measure);
+      });
+      const gap = Math.min(...plus.flatMap((p) => minus.map((q) => Math.hypot(Math.max(p.x1 - q.x2, q.x1 - p.x2, 0), Math.max(p.y1 - q.y2, q.y1 - p.y2, 0)))));
+      expect(gap, `${d}${oFirst ? ', O first' : ''}`).toBeGreaterThan(1);
+    }
   });
 });
 
@@ -178,6 +215,33 @@ describe('the charge of a carbon drawn without a label', () => {
       expect(nearest(at, angles), String(d)).toBeGreaterThan(0.35 * size);
     }
   });
+
+  it('keeps the whole of a 2+ off its bonds', () => {
+    for (let d = 0; d < 120; d += 5) {
+      const doc = new Doc(), angles = [d, d + 120, d + 240];
+      const a = doc.edit('build', () => {
+        const a = doc.addAtom(0, 0, 6, { charge: 2 });
+        for (const g of angles) { const p = fromAngle(g * DEG, 14.4); doc.addBond(a.id, doc.addAtom(p.x, p.y).id); }
+        return a;
+      });
+      const { at, size, text } = carbonCharge(doc, a), w = arialWidth(text, size);
+      const box = { x1: at.x - w / 2, x2: at.x + w / 2, y1: at.y - 0.3 * size, y2: at.y + 0.3 * size };
+      for (const g of angles) expect(passParam({ x: 0, y: 0 }, fromAngle(g * DEG, 14.4), box), String(d)).toBe(0);
+    }
+  });
+
+  it('is in the same place in the animation', () => withMeasure(measure, () => {
+    const doc = new Doc();
+    const a = doc.edit('build', () => {
+      const a = doc.addAtom(0, 0, 6, { charge: 1 });
+      for (const g of [-45, 75, 195]) { const p = fromAngle(g * DEG, 14.4); doc.addBond(a.id, doc.addAtom(p.x, p.y).id); }
+      return a;
+    });
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const node = [...sceneOf(doc, doc.atoms.keys(), new Renderer(noCanvas, noCanvas)).nodes.values()].find((n) => n.charge)!, { at, size, text } = carbonCharge(doc, a);
+    expect(node.charge!.glyph.dx).toBeCloseTo(at.x - arialWidth(text, size) / 2, 6);
+    expect(node.charge!.glyph.dy).toBeCloseTo(at.y + 0.35 * size, 6);
+  }));
 
   it('is outside the ring with that setting on', () => {
     chargePrefs.outside = true;

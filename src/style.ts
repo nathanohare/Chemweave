@@ -149,7 +149,7 @@ export function bondEndHalf(ds: DocStyle, b: { a2: number; display?: string } & 
   const w = bondWidths(ds, b), line = w.lineWidth / 2;
   switch (b.display) {
     case 'bold': case 'hash': return Math.max(line, w.boldWidth / 2);
-    case 'wedge': case 'hashWedge': case 'hollowWedge': return atom === b.a2 ? Math.max(line, 0.75 * w.boldWidth) : line;
+    case 'wedge': case 'hashWedge': case 'hollowWedge': case 'wavyWedge': return atom === b.a2 ? Math.max(line, 0.75 * w.boldWidth) : line;
     default: return line;
   }
 }

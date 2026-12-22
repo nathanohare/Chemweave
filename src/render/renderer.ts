@@ -200,17 +200,25 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   const spot = (u: Vec, r = 0.8) => ({ x: a.x + u.x * size * r, y: a.y + u.y * size * r });
   const bonds = cancel || chargePrefs.clear || chargePrefs.outside ? labelBonds(doc, a) : [];
   const rings = chargePrefs.outside ? bonds.flatMap((b) => b.rings ?? []) : [];
-  const clear = (p: Vec) => {
+  // (a number with its sign, 2+, is a box; a sign alone is small and round)
+  const w = text.length > 1 ? arialWidth(text, size) / 2 : 0, h = 0.36 * size;
+  const clear = (p: Vec, rings: Vec[][]) => {
     const m = { x: p.x - a.x, y: p.y - a.y };
-    return !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => !b.len || distToSegment(m, { x: 0, y: 0 }, { x: b.x * b.len, y: b.y * b.len }) > 0.35 * size + (b.spread ?? 0));
+    return !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => {
+      if (!b.len) return true;
+      const q = { x: b.x * b.len, y: b.y * b.len }, g = (b.spread ?? 0) + 0.04 * size;
+      if (w) return passParam({ x: 0, y: 0 }, q, { x1: m.x - w - g, y1: m.y - h - g, x2: m.x + w + g, y2: m.y + h + g }) <= 0;
+      return distToSegment(m, { x: 0, y: 0 }, q) > 0.35 * size + (b.spread ?? 0);
+    });
   };
   let at = spot(away);
-  if (bonds.length && !clear(at)) {
+  if (bonds.length && !clear(at, rings)) {
     // the nearest way round that is clear, a little further out where the bonds are close together
     const from = Math.atan2(away.y, away.x);
-    search: for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
+    // (with rings on every side, off the bonds is all there is)
+    search: for (const out of rings.length ? [rings, []] : [[]]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
       const t = from + (side * Math.PI) / 36, p = spot({ x: Math.cos(t), y: Math.sin(t) }, r);
-      if (clear(p)) { at = p; break search; }
+      if (clear(p, out)) { at = p; break search; }
     }
   }
   return { text, size, at };
@@ -1091,7 +1099,7 @@ export class Renderer {
    * with Arial's published widths, as when saving, so a label sits in the file where it was seen.
    */
   private stereoPlacer(doc: Doc): StereoPlacer {
-    const key = `${doc.version}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}`;
+    const key = `${doc.version}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${chargePrefs.clear}|${chargePrefs.outside}`;
     if (!this.placer || this.placerDoc !== doc || this.placerKey !== key) {
       this.placer = new StereoPlacer(doc, arialWidth, { preview: this.previewStereo });
       this.placerDoc = doc;
@@ -1460,10 +1468,10 @@ export class Renderer {
   }
 
   /** One line of a multiple bond, from a to c, pulled back out of the charges by its two atoms. */
-  private clearCharges(doc: Doc, p: Atom, q: Atom, a: Vec, c: Vec): [Vec, Vec] {
+  private clearCharges(doc: Doc, p: Atom, q: Atom, a: Vec, c: Vec, extra = 0): [Vec, Vec] {
     const cp = this.atomInfo(doc, p).charge, cq = this.atomInfo(doc, q).charge;
     if (!cp && !cq) return [a, c];
-    const t1 = chargeCut(a, c, cp), t2 = chargeCut(c, a, cq);
+    const t1 = chargeCut(a, c, cp, extra), t2 = chargeCut(c, a, cq, extra);
     if (t1 + t2 >= 0.95) return [a, c];
     const d = sub(c, a);
     return [add(a, mul(d, t1)), sub(c, mul(d, t2))];
@@ -1647,7 +1655,7 @@ export class Renderer {
       if (from < 1) piece(from, 1);
     };
     // a line of a double or triple bond set off to one side can still run under a charge
-    const offLine = (path: Path2D, a: Vec, c: Vec, capA = true, capC = true) => { const [u, v] = this.clearCharges(doc, p, q, a, c); line(path, u, v, capA, capC); };
+    const offLine = (path: Path2D, a: Vec, c: Vec, capA = true, capC = true, extra = 0) => { const [u, v] = this.clearCharges(doc, p, q, a, c, extra); line(path, u, v, capA, capC); };
     // the mitres at this bond's joined ends that fall to it to fill
     // (a tiny bend through the atom, whose stroked mitre join fills the notch outside the turn)
     const bend = (at: Vec, [u1, u2]: [Vec, Vec]) => {
@@ -1854,8 +1862,9 @@ export class Renderer {
     const main = b.display === 'bold' ? bold : b.display === 'dash' ? dashed : thin;
     // the second line, or a hashed second line (ChemDraw's Display2 Hash): short strokes across it
     const secondLine = (a: Vec, c: Vec, capA = true, capC = true) => {
-      if (two !== 'hash') { offLine(second, a, c, capA, capC); return; }
-      const [u, v] = this.clearCharges(doc, p, q, a, c);
+      const extra = two === 'bold' || two === 'hash' ? Math.max(0, (st.boldWidth - st.lineWidth) / 2) : 0;
+      if (two !== 'hash') { offLine(second, a, c, capA, capC, extra); return; }
+      const [u, v] = this.clearCharges(doc, p, q, a, c, extra);
       const run = len(sub(v, u)), w = st.boldWidth / 2;
       if (run < 1e-6) return;
       const n = Math.min(MAX_HASHES, Math.max(2, Math.floor(run / st.hashSpacing) + 1));

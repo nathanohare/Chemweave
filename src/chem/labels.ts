@@ -1,7 +1,8 @@
 // Atom labels: reading label text ("OMe", "CO2Et", "NHBoc"), choosing which way it runs
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
-import { inPolygon, passParam, type Rect, type Vec } from '../geom';
+import { inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
+import { arialWidth } from '../text-metrics';
 import { ringsThroughBond } from './aromatic';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
@@ -729,6 +730,10 @@ export interface LabelBond {
   x: number; y: number; len?: number; spread?: number; far?: boolean;
   /** The rings the bond is in, as their atoms' places from the atom (looked up only for a charge kept outside rings). */
   rings?: Vec[][];
+  /** How much further to each side than a plain line the bond is drawn at this atom (a wedge's wide end). */
+  wide?: number;
+  /** Where the sign of a charged atom at the far end is, from this atom: a charge moved by the settings keeps off it. */
+  sign?: Rect[];
 }
 
 /**
@@ -739,8 +744,20 @@ export interface LabelBond {
  */
 export const chargePrefs: { clear: boolean; outside: boolean } = { clear: false, outside: false };
 
+/** Where the sign of an atom's charge is, from the atom, before it gives way to a neighbor's; null when its label shows none. */
+function signOf(doc: Doc, n: Atom): Rect[] | null {
+  if (n.hideCharge || n.attach || n.multi) return null;
+  const measure: Measure = (t, z) => arialWidth(t, z);
+  const spec = labelSpec(n.z, n.label, n.charge, n.isotope, doc.valenceSum(n.id), doc.degree(n.id), true, !!n.showCarbon);
+  if (!spec) return null;
+  Object.assign(spec, labelLook(n));
+  const lay = layoutLabel(spec, labelBonds(doc, n, false), doc.style.labelSize * (n.s ?? 1), measure, n.just);
+  const r = lay.charge === undefined ? null : lay.runs[lay.charge];
+  return r && chargeInk(r.text, r.dx, r.dy, r.size, measure);
+}
+
 /** The bonds round an atom, for laying out its label. */
-export function labelBonds(doc: Doc, a: Atom): LabelBond[] {
+export function labelBonds(doc: Doc, a: Atom, signs = true): LabelBond[] {
   const out: LabelBond[] = [];
   const k = a.s ?? 1;
   const gap = doubleBondGap(doc.style) * k;
@@ -752,8 +769,14 @@ export function labelBonds(doc: Doc, a: Atom): LabelBond[] {
     if (l < 1e-9) { out.push({ x: 0, y: 0, len: 0 }); continue; }
     // a double bond's second line can sit either side, so count it both ways
     const far = !!n.label || n.z !== 6 || !!n.showCarbon || !!n.isotope;
-    out.push({ x: (n.x - a.x) / l, y: (n.y - a.y) / l, len: l, spread: bondEndHalf(doc.style, b, a.id) + (b.order >= 1.5 ? gap : 0), far });
-    if (chargePrefs.outside && a.charge && !a.hideCharge) {
+    const half = bondEndHalf(doc.style, b, a.id), wide = Math.max(0, half - (doc.style.lineWidth * k) / 2);
+    out.push({ x: (n.x - a.x) / l, y: (n.y - a.y) / l, len: l, spread: half + (b.order >= 1.5 ? gap : 0), far, ...(wide > 0 ? { wide } : {}) });
+    // (of two charged atoms the later one gives way, so they don't both move)
+    if (signs && (chargePrefs.clear || chargePrefs.outside) && a.charge && n.charge && n.id < a.id) {
+      const sign = signOf(doc, n);
+      if (sign) out[out.length - 1].sign = sign.map((r) => ({ x1: r.x1 + n.x - a.x, y1: r.y1 + n.y - a.y, x2: r.x2 + n.x - a.x, y2: r.y2 + n.y - a.y }));
+    }
+    if (chargePrefs.outside && a.charge && !a.hideCharge && doc.degree(a.id) > 1 && doc.degree(n.id) > 1) {
       // (rings of up to 8 atoms, as far as a change to one redraws the label)
       const rings = ringsThroughBond(doc, bid);
       if (rings.length) out[out.length - 1].rings = rings.map((ring) => ring.map((id) => { const o = doc.atoms.get(id)!; return { x: o.x - a.x, y: o.y - a.y }; }));
@@ -1066,34 +1089,45 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   // whether any line of a bond comes within `room` of it
   const cut = 0.12 * size, farCut = 0.7 * size;
   const grow = (r: Rect, m: number): Rect => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m });
+  // (a neighbor's sign closer than this reads as one with it)
+  const signs = bonds.flatMap((b) => b.sign ?? []).map((r) => grow(r, 0.15 * size));
+  const atSign = (p: { x: number; dy: number }) => signs.length > 0 && chargeInk(text, p.x, p.dy, s, measure).some((r) => signs.some((o) => rectsOverlap(r, o)));
   const cost = (p: { x: number; dy: number }, room = CHARGE_ROOM * size, of = bonds) => {
     const ink = chargeInk(text, p.x, p.dy, s, measure);
-    let worst = 0, touches = false;
+    let worst = 0, widest = 0, touches = false;
     for (const b of of) {
       const l = b.len ?? 0;
       if (l <= 0) continue;
       const q = { x: b.x * l, y: b.y * l }, sp = b.spread ?? 0;
       if (ink.every((r) => passParam({ x: 0, y: 0 }, q, grow(r, room + sp)) <= 0)) continue;
       touches = true;
-      for (const r of ink) worst = Math.max(worst, passParam({ x: 0, y: 0 }, q, grow(r, cut)) + (b.far ? farCut / l : 0));
+      const end = b.far ? farCut / l : 0;
+      for (const r of ink) {
+        worst = Math.max(worst, passParam({ x: 0, y: 0 }, q, grow(r, cut)) + end);
+        if (b.wide) widest = Math.max(widest, passParam({ x: 0, y: 0 }, q, grow(r, cut + b.wide)) + end);
+      }
     }
-    return { worst, touches };
+    return { worst, widest, touches };
   };
   const first = cost(home);
+  /** The clear place nearest the usual one, out of the way of the neighbors' signs where there is one. */
+  const around = (out: Vec[][]) => chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches || atSign(p), out)
+    ?? (signs.length ? chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches, out) : null);
   const rings = bonds.flatMap((b) => b.rings ?? []);
   if (rings.length) {
     const middle = { x: home.x + w / 2, y: home.dy - 0.35 * s };
     // (on a bond of the ring is halfway in)
     if (rings.some((r) => inPolygon(middle, r)) || cost(home, cut, bonds.filter((b) => b.rings)).touches) {
-      const out = chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches, rings);
+      const out = around(rings);
       if (out) return out;
     }
   }
-  if (chargePrefs.clear && first.touches) {
-    const clear = chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches);
+  if (first.touches ? chargePrefs.clear : atSign(home)) {
+    const clear = around(rings) ?? (rings.length ? around([]) : null);
     if (clear) return clear;
   }
-  if (first.worst <= 0.8) return home;
+  // (a wedge's wide end needs more room: past 0.92 there is no bond left to cut back, and it would cover the sign)
+  if (first.worst <= 0.8 && first.widest <= 0.92) return home;
   const raised = home.dy, lowered = baseline + size * 0.22;
   const spots = [
     dir !== 'up' && { x: -w / 2, dy: top - 0.05 * size },
@@ -1102,11 +1136,12 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
     dir !== 'down' && { x: -w / 2, dy: bottom + CAP * s + 0.05 * size },
     { x: left - w, dy: lowered },
   ].filter((p): p is { x: number; dy: number } => !!p);
-  let best = home, bestCut = first.worst;
+  let best = home, bestCut = Math.max(first.worst, first.widest);
   for (const p of spots) {
     const c = cost(p);
     if (!c.touches) return p;
-    if (c.worst < bestCut) { best = p; bestCut = c.worst; }
+    const most = Math.max(c.worst, c.widest);
+    if (most < bestCut) { best = p; bestCut = most; }
   }
   return best;
 }
