@@ -9460,7 +9460,7 @@ export class Editor {
     const id = this.captionEd ? this.captionEdId : [...this.sel.captions][0];
     const c = id !== null && id !== undefined ? this.doc.captions.get(id) : undefined;
     if (!c) return null;
-    return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, ...(c.colGap !== undefined ? { gap: c.colGap } : {}), fit: c.fit ?? 'grow', ph: !!c.ph };
+    return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, ...(c.cols && c.cols > 1 ? { gap: c.colGap ?? 0 } : c.colGap !== undefined ? { gap: c.colGap } : {}), fit: c.fit ?? 'grow', ph: !!c.ph };
   }
 
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */

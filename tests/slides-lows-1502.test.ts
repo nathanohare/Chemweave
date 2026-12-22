@@ -345,5 +345,15 @@ describe('Compare', () => {
     e.load(back.slides.map((s) => e.makeSlide(s.layout, s.contents, s.notes, s, back.master)), back.size, back.master);
     expect(compareDecks(viewsOf(d), viewsOf(e)).flatMap((c) => c.details)).toEqual([]);
   });
+
+  it('a picture linked to a slide is the same one when that slide is, however each version numbers them', () => {
+    const slides = (ids: number[], to: number): SlideView[] => ids.map((id, k) => {
+      const v = view((d) => { d.addCaption({ x: 50, y: 50, ph: 'title', runs: [{ text: `Slide ${'ABC'[k]}` }] }); if (!k) d.addShape({ kind: 'picture', x1: 10, y1: 100, x2: 90, y2: 160, src: 'data:image/png;base64,AAAA', px: { w: 4, h: 3 }, link: `#slide=${to}` }); });
+      return { ...v, id };
+    });
+    expect(compareDecks(slides([1, 2, 3], 3), slides([2, 3, 4], 4))).toEqual([]);
+    // (and another slide is another link, also when its number happens to be the same)
+    expect(compareDecks(slides([1, 2, 3], 3), slides([2, 3, 4], 3)).flatMap((c) => c.details)).toEqual(['Picture changed']);
+  });
 });
 

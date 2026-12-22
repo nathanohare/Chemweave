@@ -11,6 +11,7 @@ import type { Background } from './background';
 import type { SlideHF } from './deck';
 import type { CanvasData } from './canvas';
 import { notesCharLooks, type NotesLook } from './notes-look';
+import { relinkValues, slideOfLink } from '../links';
 import type { PinnedComment } from '../document/comments';
 
 /**
@@ -23,6 +24,8 @@ const SQUARE_PLANAR = new Set([28, 45, 46, 77, 78, 79]);
 /** A slide as compared: its layout, what is on it, and its speaker notes. */
 export interface SlideView {
   layout: string; contents: Contents; notes: string;
+  /** The number links to it name it by in its deck (not given: links are compared as they are). */
+  id?: number;
   /** Its transition, animations, whether it is hidden in the slide show, its own background and whether it hides the background graphics (not given: not compared). */
   show?: { transition?: Transition; anims?: Anim[]; hidden?: boolean; background?: Background; hideGraphics?: boolean; hf?: SlideHF };
   /**
@@ -462,7 +465,8 @@ function shapeKey(s: Shape): string {
   if (s.chart) return `chart:${stable(s.chart.chart)}:${stable(s.chart.cells)}`;
   if (s.math) return `math:${s.math.tex}`;
   if (s.kind === 'picture') return `picture:${s.src?.length}:${s.src?.slice(-64)}`;
-  if (s.kind === 'table') return `table:${stable(s.table)}`;
+  // (with its line color: a style's lines are drawn in it)
+  if (s.kind === 'table') return `table:${stable(s.table)}${hue(s.color) ? `:${hue(s.color)}` : ''}`;
   // (nor by the numbers each deck gives its own things: its group, its bracket's other half, its place in the order, what a frame is round)
   const { id: _i, x1: _a, y1: _b, x2: _c, y2: _d, z: _z, grp: _g, grpPath: _p, grpName: _n, bracketPair: _bp, piece: _pc, stack: _s, name: _m, ole: _o, ppt: _pp, ...look } = s;
   return `shape:${stable({ ...look, ...(s.frame ? { frame: { padX: s.frame.padX, padY: s.frame.padY, fit: s.frame.fit } } : {}), ...(s.newman?.link ? { newman: { ...s.newman, link: true } } : {}), ...(s.smart?.marked ? { smart: { ...s.smart, marked: undefined } } : {}), ...(s.orb ? { orb: { ...s.orb, id: undefined } } : {}) })}`;
@@ -654,8 +658,14 @@ const ownLook = (l: unknown): unknown => (l && typeof l === 'object' && Object.k
 export function compareDecks(mine: SlideView[], theirs: SlideView[]): SlideChange[] {
   const { pairs, onlyMine, onlyTheirs } = matchSlides(mine, theirs);
   const out: (SlideChange & { order: number })[] = [];
+  // (a link to a slide is the same one when the two slides are: each version numbers its slides itself)
+  const idHere = new Map(pairs.map(([i, j]) => [theirs[j].id, mine[i].id]));
+  const relink = (link: string) => {
+    const to = slideOfLink(link), here = to === null ? undefined : idHere.get(to);
+    return to === null || !theirs.some((s) => s.id !== undefined) ? link : here !== undefined ? `#slide=${here}` : `${link} there`;
+  };
   for (const [i, j] of pairs) {
-    const details = slideDifferences(mine[i], theirs[j]);
+    const details = slideDifferences(mine[i], { ...theirs[j], contents: relinkValues(theirs[j].contents, relink) as Contents });
     if (details.length) out.push({ kind: 'changed', mine: i, theirs: j, title: slideTitle(theirs[j].contents) || slideTitle(mine[i].contents), details, order: i });
   }
   for (const i of onlyMine) out.push({ kind: 'deleted', mine: i, title: slideTitle(mine[i].contents), details: ['Slide deleted in the other version'], order: i });
