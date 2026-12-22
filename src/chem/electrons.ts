@@ -196,7 +196,7 @@ const MAX_LABEL_LIGANDS = 24;
  * metal and its ligands, or null when the label isn't one metal followed by ligands. (A charge typed at
  * its end, PdCl3−, is the metal's charge, not a ligand: countElectrons.)
  */
-function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
+function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[]; /** The anions beside the complex: BF4. */ counter: { name: string; minus: number }[] } | null {
   label = label.trim();
   if (/[+\-−]$/.test(label)) {
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
@@ -205,6 +205,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     // (an ion in brackets of its own, [PtCl4]2−; not [Pd]+, a metal whose ligands aren't said)
     label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   }
+  // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
+  const salt = saltLabel(label), counter = salt?.counter ?? [];
+  if (salt) label = salt.ion;
   if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
@@ -256,7 +259,12 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
     rest = rest.slice(used);
   }
-  return { z, ligands, orders };
+  // (a BF4 or PF6 written after the ligands, Cu(MeCN)4BF4, is a counterion too)
+  const inner = ligands.map((l) => !COUNTER_ANIONS.has(l));
+  return {
+    z, ligands: ligands.filter((_l, k) => inner[k]), orders: orders.filter((_o, k) => inner[k]),
+    counter: [...counter, ...ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: 1 }))],
+  };
 }
 
 /**
@@ -277,11 +285,35 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
   HSO4: 1, SO4H: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
 });
 
-/** The longest of SPELLED_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
+/**
+ * Anions that stay outside a complex's coordination sphere unless drawn bonded to it, as in
+ * tetrakis(acetonitrile)copper(I) hexafluorophosphate, [Cu(MeCN)4]PF6 (Inorg. Synth. 1990, 28, 68):
+ * one written in a metal's label is its counterion, with a charge of 1− each, not a ligand.
+ */
+const COUNTER_ANIONS = new Set(['BF4', 'PF6', 'SbF6', 'AsF6', 'BPh4', 'BArF', 'BArF4']);
+
+/** Other anions written after a complex ion in its square brackets, [Co(NH3)6]Cl3 or [Cu(MeCN)4]OTf, and their charges: in the label's text these are ligands. */
+const SALT_ANIONS = new Map<string, number>([...[...COUNTER_ANIONS].map((x) => [x, 1] as const),
+  ...['F', 'Cl', 'Br', 'I', 'OTf', 'TfO', 'NTf2', 'Tf2N', 'ClO4', 'NO3', 'OAc', 'OMs', 'OTs', 'CF3SO3', 'BPh4', 'OH', 'CN', 'SCN', 'N3', 'I3'].map((x) => [x, 1] as const), ['SO4', 2], ['CO3', 2], ['S2O8', 2], ['PO4', 3]]);
+
+/** A complex ion in square brackets with its counterions after it, in brackets of their own or not ([Cu(MeCN)4]BF4, [Pd(MeCN)4][BF4]2, [Co(NH3)6]Cl3); null for any other label ([RhCl(COD)]2, [Pd]Cl). */
+function saltLabel(label: string): { ion: string; counter: { name: string; minus: number }[] } | null {
+  const m = /^\[([^[\]]{3,80})\](?:\(([A-Za-z0-9]+)\)(\d?)|\[([A-Za-z0-9]+)\](\d?)|([A-Za-z0-9]+))$/.exec(label);
+  // (a metal alone in the brackets, [Pd]Cl, is one with ligands left out: what follows is on it)
+  if (!m || !/[(A-Z]/.test(m[1].slice(1))) return null;
+  let name = m[2] ?? m[4] ?? m[6], n = Number(m[3] || m[5] || 1);
+  // (Cl3 of [Co(NH3)6]Cl3: three chlorides; NO3 or ClO4 is one)
+  const counted = m[6] && !SALT_ANIONS.has(name) ? /^(F|Cl|Br|I)([2-9])$/.exec(name) : null;
+  if (counted) [name, n] = [counted[1], Number(counted[2])];
+  const minus = SALT_ANIONS.get(name);
+  return minus && n ? { ion: m[1], counter: Array.from({ length: n }, () => ({ name, minus })) } : null;
+}
+
+/** The longest of SPELLED_ANIONS and COUNTER_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
 function spelledAnionAt(text: string): string | null {
   for (let len = Math.min(text.length, 7); len >= 3; len--) {
     const head = text.slice(0, len);
-    if (SPELLED_ANIONS[head] !== undefined && !/^[a-z0-9]/.test(text.slice(len))) return head;
+    if ((SPELLED_ANIONS[head] !== undefined || COUNTER_ANIONS.has(head)) && !/^[a-z0-9]/.test(text.slice(len))) return head;
   }
   return null;
 }
@@ -704,6 +736,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${unclearCharge(a) ? ' or its charge' : ''}.`);
       }
       metalZ.set(m, z);
+      // (the complex has the charge opposite to its counterions', unless one is given beside the label)
+      if (parts?.counter.length) {
+        const q = parts.counter.reduce((t, c) => t + c.minus, 0);
+        if (!chargeAt(m)) { metalCharge.set(m, q); count(drawn, m, q); }
+        notes.get(m)!.push(`${[...new Set(parts.counter.map((c) => c.name))].join(' and ')} is counted as a counterion, not as a ligand.`);
+      }
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
