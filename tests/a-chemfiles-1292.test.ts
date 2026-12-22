@@ -79,7 +79,7 @@ describe('an η³ chain whose middle carbon has a double bond of its own', () =>
 describe('an η³ chain C–C(=O)–C or O–C(=O)–O that is not a dianion', () => {
   it('keeps its hydrogens where its ends have double bonds of their own', () => {
     // 1,4-Benzoquinone C6H4O2 and penta-1,4-dien-3-one C5H6O are whole molecules: on ClPd nothing is lost.
-    // (formulas counted from the names, IUPAC Blue Book 2013, P-64.4 and P-64.2.2)
+    // (formulas counted from the names, IUPAC Blue Book 2013, P-64.2.2.2.3 and P-64.2.2.1)
     for (const quinone of [true, false]) {
       const d = chain([[6], [6], [6]], [1, 1], 8);
       const [l, , r] = [...d.atoms.values()].find((a) => a.multi?.length)!.multi!;
