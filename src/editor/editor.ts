@@ -1961,7 +1961,9 @@ export class Editor {
     const grip = e.button === 0 && !rotating && !tilt && !painting ? this.handleAt(p) : null;
     const reshapes = this.curvedTool() && grip?.kind === 'arrow' && grip.which === 'mid';
     const branching = e.shiftKey && this.tool.kind === 'arrow' && !reshapes;
-    const handle = branching ? null : grip;
+    let handle = branching ? null : grip;
+    // (the width and height handles follow the pointer from where they were pressed, not by their middles)
+    if (handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) handle = { ...handle, off: sub(p, handle.off ? sub(handle.at, handle.off) : handle.at) };
     const hit = handle || rotating || tilt ? null : this.hitTest(p);
     this.drag = {
       start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,

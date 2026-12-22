@@ -6,3 +6,4 @@ Fixed: Canvas: dragging the height handle of a nearly flat curved arrow sideways
 Fixed: Canvas: a half head on the tail of a curved arrow keeps its side when the bend is dragged across and back.
 Fixed: Canvas: Shift with a curved arrow tool on the selected arrow's middle dot bends it in 15° steps instead of starting another arrow.
 Fixed: Canvas: pressing Ctrl after deleting a curved arrow whose handle was under the pointer no longer causes an error.
+Fixed: Canvas: the width and height handles of a curved arrow follow the pointer from where you press them, so pressing one a little off its middle no longer makes the arrow jump.

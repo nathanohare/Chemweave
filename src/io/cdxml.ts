@@ -33,7 +33,7 @@ import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
 import { type Vec, DEG, boundArcDegrees } from '../geom';
-import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
+import { arrowEllipse, chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
 import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
@@ -1230,13 +1230,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // the circle through the tail
     // (less than a whole turn, as a circle's arc above: what is kept and written back too)
     const angular = boundArcDegrees(Number(ang ?? 0));
-    const ell = ellipseArcBez(a, tail, head, angular);
+    const way = ownFile ? savedHalfWay(a, tail, head, angular) : undefined, ell = ellipseArcBez(a, tail, head, angular, way);
     if (ell) {
       arrow.sweep = 0;
       arrow.bez = ell.map((p) => chordLocal(arrow.tail, arrow.head, p));
       // the ellipse itself, so the arrow can go back to ChemDraw as its arc arrow
       const P = (n: string) => { const v = pts(a.getAttribute(n)); return chordLocal(arrow.tail, arrow.head, { x: v[0], y: v[1] }); };
       arrow.ellipse = { center: P('Center3D'), major: P('MajorAxisEnd3D'), minor: P('MinorAxisEnd3D'), angular };
+      // (its angle with the sign of the side it is on, so it is written with it)
+      if (way) arrow.ellipse.angular = arrowEllipse(arrow)?.angularSize ?? angular;
     }
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
@@ -3277,8 +3279,25 @@ export function cycleOf(doc: Doc, bonds: number[]): number[] | null {
  * arc arrow along an ellipse, from its tail through AngularSize degrees on the side that ends at its
  * head; null for a circular arc (axes within 3%) or one without its axes.
  */
-export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number): { x: number; y: number }[] | null {
+export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number, way?: 1 | -1): { x: number; y: number }[] | null {
   const c = pts(el.getAttribute('Center3D')), ma = pts(el.getAttribute('MajorAxisEnd3D')), mi = pts(el.getAttribute('MinorAxisEnd3D'));
   if (c.length < 2 || ma.length < 2 || mi.length < 2) return null;
-  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize);
+  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize, way);
+}
+
+/**
+ * The way round (ellipseArcPoints) of an arrow this program saved as half an ellipse, or within half a degree of it, whose
+ * ends don't say: earlier versions wrote its angle without its sign, but its BoundingBox (its curve's points and the same margin all
+ * round) is on the side it was drawn. Undefined for another arc, or a box that doesn't tell.
+ */
+function savedHalfWay(el: Element, tail: number[], head: number[], angularSize: number): 1 | -1 | undefined {
+  const saved = pts(el.getAttribute('BoundingBox'));
+  if (saved.length < 4 || saved.some((v) => !Number.isFinite(v)) || Math.abs(Math.abs(angularSize) - 180) > 0.5) return undefined;
+  const off = ([1, -1] as const).map((way) => {
+    const arc = ellipseArcBez(el, tail, head, angularSize, way);
+    if (!arc) return NaN;
+    const xs = [tail[0], head[0], ...arc.map((p) => p.x)], ys = [tail[1], head[1], ...arc.map((p) => p.y)];
+    return Math.hypot(Math.min(...xs) + Math.max(...xs) - saved[0] - saved[2], Math.min(...ys) + Math.max(...ys) - saved[1] - saved[3]) / 2;
+  });
+  return Math.abs(off[0] - off[1]) > 0.05 ? (off[0] < off[1] ? 1 : -1) : undefined;
 }

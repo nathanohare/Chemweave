@@ -5,7 +5,7 @@
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
-import { angleOfRatio, arcRatio, arcSpan, arrowEllipse, arrowHandles, arrowMid, dragArrowHandle, ellipseArrow, spanArrow } from '../src/objects';
+import { angleOfRatio, arcRatio, arcSpan, arrowEllipse, arrowHandles, arrowMid, dragArrowHandle, ellipseArcPoints, ellipseArrow, spanArrow } from '../src/objects';
 import { mirrorBend } from '../src/chem/pins';
 import { modifierHints, type HintState } from '../src/editor/cursor-aids';
 import { readCdxml } from '../src/io/cdxml';
@@ -174,6 +174,35 @@ describe('curved arrow handles', () => {
       const one = `<arrow id="5" ArrowheadHead="Full" ArrowheadType="Solid" Head3D="25 60 0" Tail3D="95 60 0" Center3D="60 60 0" MajorAxisEnd3D="95 60 0" MinorAxisEnd3D="60 85.4 0" AngularSize="${deg}"/>`;
       const r = [...readCdxml(`<?xml version="1.0"?><CDXML><page id="1">${one}</page></CDXML>`).doc.arrows.values()][0];
       expect(Math.sign(arrowMid(r).y - r.tail.y)).toBe(side);
+    }
+  });
+
+  // An earlier version saved half an ellipse's AngularSize without its sign (its writer: AngularSize = |angle|), with a
+  // BoundingBox round the arc it drew. (no source needed: the arrow opens where it was drawn)
+  it.each([180, 179.96, 180.1])('an arrow saved as half an ellipse by an earlier version (%s°) opens on the side it was drawn, and keeps it', (deg) => {
+    for (let turn = 0; turn < 360; turn += 15) for (const way of [1, -1] as const) for (const h of [4, 12, 25.4]) {
+      const u = { x: 35 * Math.cos(turn * DEG), y: 35 * Math.sin(turn * DEG) }, v = { x: (-u.y / 35) * h, y: (u.x / 35) * h }, c = { x: 200, y: 200 }, t = way * deg * DEG;
+      const tail = { x: c.x + u.x, y: c.y + u.y }, head = { x: c.x + u.x * Math.cos(t) + v.x * Math.sin(t), y: c.y + u.y * Math.cos(t) + v.y * Math.sin(t) };
+      const pts = [tail, ...ellipseArcPoints(c, u, v, tail, head, deg, way)!, head], xs = pts.map((q) => q.x), ys = pts.map((q) => q.y), f = (n: number) => n.toFixed(2);
+      const at3 = (q: Vec) => `${f(q.x)} ${f(q.y)} 0`, box = [Math.min(...xs) - 1.5, Math.min(...ys) - 1.5, Math.max(...xs) + 1.5, Math.max(...ys) + 1.5].map(f).join(' ');
+      const old = `<?xml version="1.0"?><CDXML CreationProgram="Chemweave"><page id="1"><arrow id="5" BoundingBox="${box}" ArrowheadHead="Full" ArrowheadType="Solid" Head3D="${at3(head)}" Tail3D="${at3(tail)}" Center3D="${at3(c)}" MajorAxisEnd3D="${at3({ x: c.x + u.x, y: c.y + u.y })}" MinorAxisEnd3D="${at3({ x: c.x + v.x, y: c.y + v.y })}" AngularSize="${deg}"/></page></CDXML>`;
+      const top = { x: c.x + way * v.x, y: c.y + way * v.y }, off = (r: Arrow, by: Vec) => Math.hypot(arrowMid(r).x - top.x - by.x, arrowMid(r).y - top.y - by.y);
+      const one = readCdxml(old), r = [...one.doc.arrows.values()][0];
+      expect([turn, way, h, off(r, { x: 0, y: 0 }) < 0.5]).toEqual([turn, way, h, true]);
+      // moved, saved and opened again
+      one.doc.edit('move', () => one.doc.updateArrow(r.id, { tail: { x: r.tail.x + 5, y: r.tail.y + 3 }, head: { x: r.head.x + 5, y: r.head.y + 3 } }));
+      const again = [...readCdxml(writeCdxml(one.doc, { name: 'x', source: one.source } as never)).doc.arrows.values()][0];
+      expect([turn, way, h, off(again, { x: 5, y: 3 }) < 0.5]).toEqual([turn, way, h, true]);
+    }
+  });
+
+  it('a width or height handle pressed off its middle doesn\'t jump', () => {
+    for (const which of ['ea', 'eb']) {
+      const { fire, place, now } = picked({ kind: 'select' }, { id: undefined, ...wide(arc(10), 1.5), tail: { x: 100, y: 100 }, head: { x: 160, y: 100 } }), was = now(), h = at(was, which), q = { x: h.x + 1, y: h.y + 1 };
+      fire('pointermove', place(q)); fire('pointerdown', place(q)); fire('pointermove', place({ x: q.x + 4, y: q.y })); fire('pointermove', place(q)); fire('pointerup', place(q));
+      const high = (r: Arrow) => { const s = arcSpan(r)!; return Math.hypot(s.top.x, s.top.y); };
+      expect(Math.abs(high(now()) / high(was) - 1)).toBeLessThan(0.1);
+      expect(Math.abs(arcRatio(arcSpan(now())!) / arcRatio(arcSpan(was)!) - 1)).toBeLessThan(0.1);
     }
   });
 
