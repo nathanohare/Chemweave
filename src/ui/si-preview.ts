@@ -28,7 +28,7 @@ import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
 import { PT_PER_CM, borderDragRange, borderInsideSpan } from '../si/table-format';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans } from '../si/preview-edit';
+import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, takeOut, type TakenOut } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
@@ -364,6 +364,7 @@ export class SiPreview {
     // (a structure picked stays picked while it is still there)
     if (this.pickedStructure && !this.structures.some((x) => x.key === this.pickedStructure)) this.unpickStructure();
     this.written.clear();
+    this.tookOut.clear();
     this.hovered = null;
     v.file = this.file;
     v.resize();
@@ -695,9 +696,18 @@ export class SiPreview {
     if (k.kind === 'across') { this.api.flash('Change one field at a time: the selection runs into the next one.'); return false; }
     this.allowed = k;
     this.pendingEdit = { start, end, typed };
+    if (k.kind === 'field' && !isCustomSrc(k.src)) {
+      const had = this.tookOut.get(k.src);
+      if (typed) this.pendingTook = null;
+      else if (had === null) this.pendingTook = null;
+      else { const { at } = printedOf(before, this.spans, k.src); this.pendingTook = takeOut(had, at(start), at(end)); }
+    }
     return true;
   }
 
+  /** What was deleted from each field since it was last written, when only that was done to it (null: more was). */
+  private tookOut = new Map<string, TakenOut | null>();
+  private pendingTook: TakenOut | null = null;
   private pendingEdit: { start: number; end: number; typed: string } | null = null;
   /** The name of the next write of custom text's step of Undo (Insert Equation), when it isn't typing. */
   private writeLabel: string | null = null;
@@ -722,6 +732,7 @@ export class SiPreview {
       } else if (this.allowed.kind === 'field') {
         src = this.allowed.src;
         this.shift(start, end, delta, src);
+        if (!isCustomSrc(src)) this.tookOut.set(src, this.pendingTook);
       } else return;
       this.dirty.add(src);
       this.editGen++;
@@ -767,9 +778,11 @@ export class SiPreview {
     const owner = this.owner;
     const srcs = [...this.dirty];
     this.dirty.clear();
+    const took = this.tookOut;
+    this.tookOut = new Map();
     this.busy = true;
     let wrote = true;
-    try { wrote = await this.writeEach(text, spans, srcs, owner, doc); } finally { this.busy = false; }
+    try { wrote = await this.writeEach(text, spans, srcs, owner, doc, took); } finally { this.busy = false; }
     this.writtenGen = Math.max(this.writtenGen, gen);
     if (this.bumpPending && !this.dirty.size && !this.fresh.size) { this.bumpPending = false; this.writtenGen = this.editGen; }
     // (nothing to write, as a letter typed and taken out again: no compile follows, and the text
@@ -814,7 +827,7 @@ export class SiPreview {
   private failed = false;
 
   /** Whether anything was written (or a write failed). */
-  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText): Promise<boolean> {
+  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText, took: ReadonlyMap<string, TakenOut | null>): Promise<boolean> {
     const customs: { id: string; text: string; math?: string[] }[] = [];
     let failed = false;
     let wrote = false;
@@ -833,11 +846,11 @@ export class SiPreview {
           this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
           continue;
         }
-        before = { printed: printedOf(this.base.text, this.base.spans, src).printed, raw: raw ?? '' };
+        before = { printed: printedOf(this.base.text, this.base.spans, src).marked, raw: raw ?? '' };
       }
-      const now = printedOf(text, spans, src).printed;
+      const now = printedOf(text, spans, src).marked;
       // (each change on its own: two edits far apart in the field leave what is between them as stored)
-      const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src));
+      const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src), took.get(src));
       if (next === null) {
         this.api.flash(`That edit affects auto-generated text, so it was not saved to ${this.api.labelOf(src)}. Edit it on the SI page instead.`, 8000);
         failed = true;
@@ -1976,7 +1989,7 @@ export class SiPreview {
     }
     // (the fields' stored text has changed: typing next starts from it, and a compile started before
     // isn't shown; the printed text is as it was, as formatting doesn't change the words)
-    for (const x of fields) this.written.set(x.src, { printed: printedNow.get(x.src)!, raw: x.text });
+    for (const x of fields) this.written.set(x.src, { printed: x.src.startsWith('b:') ? printedNow.get(x.src)! : printedOfSrc(x.src).marked, raw: x.text });
     if (fields.length) this.bumpWritten(gen0);
     // (the compile that follows the write shows it)
     return true;
