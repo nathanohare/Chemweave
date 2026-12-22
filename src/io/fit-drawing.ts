@@ -1,7 +1,7 @@
 // Resizing a drawing read from elsewhere (the clipboard, a ChemDraw object in a PowerPoint file)
 // for the document it goes into.
 
-import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
+import { scaleInBox, type Bond, type Doc, type ParaStyle, type Pin, type TableData, type TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
@@ -115,7 +115,7 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
     for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k) });
     for (const c of [...src.captions.values()]) {
       src.updateCaption(c.id, {
-        ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH),
+        ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH), ...(c.inBox ? { inBox: scaleInBox(c.inBox, k) } : {}),
         paras: c.paras?.map(para),
       });
     }

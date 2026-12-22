@@ -16,7 +16,7 @@ import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
 import type { EnergyData } from '../design/energy';
-import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
+import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -113,9 +113,10 @@ export const isBuiltinLayout = (id: string): id is BuiltinLayout => LAYOUTS.some
  * A placeholder's box on a layout, as fractions of the slide (so it suits any slide size). From a
  * PowerPoint layout, also its kind there when it is a text placeholder rather than a content one
  * (`pptType` 'body': a caption) and its text styles as the layout had them (`lst`: its lstStyle's
- * levels as XML), so its text, and its prompt while empty, look as they did in PowerPoint.
+ * levels as XML), so its text, and its prompt while empty, look as they did in PowerPoint, and
+ * the box's margins and which way its text is lined up in it (`text`).
  */
-export interface PlaceholderBox { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; pptType?: 'body'; lst?: string }
+export interface PlaceholderBox { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; pptType?: 'body'; lst?: string; text?: BoxText }
 
 /**
  * How a kind of placeholder's text looks (Slide Master view): its font, size, color, bold and
@@ -148,6 +149,8 @@ export interface LayoutDef {
   pics?: PicturePlaceholder[];
   /** Its own text look for each kind of placeholder, over the master's (Slide Master view). */
   fmt?: Partial<Record<Placeholder, PlaceholderFmt>>;
+  /** From a PowerPoint layout: `fmt` as its text styles gave it (see PlaceholderBox.lst), which are saved again while it is unchanged. */
+  fmtRead?: Partial<Record<Placeholder, PlaceholderFmt>>;
   /**
    * What is drawn on the layout itself (Slide Master view): pictures, shapes, text and structures
    * on every slide with it, behind the slide's own things and not picked or moved there.
@@ -752,7 +755,7 @@ export function dateText(m: Pick<Master, 'dateFixed' | 'dateFormat'>, now = new 
 }
 
 /** A box on a slide that a layout fills with a placeholder. */
-export interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify'] }
+export interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; /** Its margins and up-and-down alignment, from a PowerPoint file. */ text?: BoxText; /** Long text is made smaller to fit it. */ shrink?: boolean }
 
 /**
  * Where each built-in layout puts its title and text, as fractions of the slide so they suit both
@@ -779,8 +782,8 @@ export function builtinLayout(id: BuiltinLayout): LayoutDef {
 }
 
 export const copyLayout = (l: LayoutDef): LayoutDef => ({
-  ...l, boxes: l.boxes.map((b) => ({ ...b })),
-  ...(l.fmt ? { fmt: structuredClone(l.fmt) } : {}), ...(l.items ? { items: structuredClone(l.items) } : {}), ...(l.refsBox ? { refsBox: { ...l.refsBox } } : {}),
+  ...l, boxes: l.boxes.map((b) => ({ ...b, ...(b.text ? { text: { ...b.text } } : {}) })),
+  ...(l.fmt ? { fmt: structuredClone(l.fmt) } : {}), ...(l.fmtRead ? { fmtRead: structuredClone(l.fmtRead) } : {}), ...(l.items ? { items: structuredClone(l.items) } : {}), ...(l.refsBox ? { refsBox: { ...l.refsBox } } : {}),
 });
 
 /** A layout's References placeholder in slide points, or null when it has none. */
@@ -843,8 +846,15 @@ export function contentArea(layout: LayoutId, size: SlideSize, m?: Master): Rect
 
 /** Where a layout's placeholders go on a slide of this size, in points (the master's own layouts when given). */
 export function layoutFrames(layout: LayoutId, size: SlideSize, m?: Master): Frame[] {
-  return layoutDef(m, layout).boxes.map((b) => ({ ph: b.ph, x: b.x * size.w, y: b.y * size.h, w: b.w * size.w, h: b.h * size.h, justify: b.justify }));
+  return layoutDef(m, layout).boxes.map((b) => ({ ...boxFrame(b, size), ...(b.ph === 'title' && m && titleOnBand(m) ? { shrink: true } : {}) }));
 }
+
+/** A layout's or the master's box in slide points. */
+export const boxFrame = (b: PlaceholderBox, size: SlideSize): Frame =>
+  ({ ph: b.ph, x: b.x * size.w, y: b.y * size.h, w: b.w * size.w, h: b.h * size.h, justify: b.justify, ...(b.text ? { text: b.text } : {}) });
+
+/** Does the design template put titles on a band of color (in a title color that can't be read off it)? Long titles are then made smaller to stay on it. */
+export const titleOnBand = (m: Pick<Master, 'decor'>): boolean => m.decor === 'title-band';
 
 /** Text a placeholder starts with, in its layout's look: a body's is a bulleted list (unless the look says otherwise). */
 function emptyParas(ph: Placeholder, f?: PlaceholderFmt): ParaStyle[] | undefined {
@@ -858,14 +868,23 @@ function startFields(m: Master, layout: LayoutId, ph: Placeholder): Pick<Caption
   return { paras: emptyParas(ph, f), lineSpacing: f.lineSpacing && f.lineSpacing !== 1 ? f.lineSpacing : undefined };
 }
 
-/** Caption fields that put a placeholder in a frame (its first baseline sits one ascent below the top). */
-export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pick<Caption, 'x' | 'y' | 'wrap' | 'boxH' | 'justify' | 'ph'> {
+/**
+ * Caption fields that put a placeholder in a frame (its first baseline sits one ascent below the
+ * top, or, in a box of a PowerPoint file's, where PowerPoint puts an empty one's: text given with
+ * these fields to Doc.updateCaption is put in its place in the box).
+ */
+export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pick<Caption, 'x' | 'y' | 'wrap' | 'boxH' | 'justify' | 'ph' | 'inBox' | 'fit'> {
   const size = styles[f.ph].size ?? 18;
-  return { ph: f.ph, x: f.x, y: f.y + ASCENT * size, wrap: f.w, boxH: f.h, justify: f.justify };
+  const at = { ph: f.ph, boxH: f.h, justify: f.justify, fit: f.shrink ? 'shrink' as const : undefined };
+  if (!f.text) return { ...at, x: f.x, y: f.y + ASCENT * size, wrap: f.w, inBox: undefined };
+  const { l, r } = f.text, wrap = Math.max(1, f.w - l - r);
+  const dy = inBoxDy({ x: 0, y: 0, runs: [], justify: f.justify, wrap, boxH: f.h }, f.text, styles[f.ph], 18);
+  return { ...at, x: f.x + l, y: f.y + dy, wrap, inBox: { ...f.text, dy } };
 }
 
 /** The box of a placeholder (its top-left corner and size), from its caption. */
 export function placeholderRect(c: Caption, base: TextBase | undefined): Rect {
+  if (c.inBox) return { x1: c.x - c.inBox.l, y1: c.y - c.inBox.dy, x2: c.x + (c.wrap ?? 0) + c.inBox.r, y2: c.y - c.inBox.dy + (c.boxH ?? 0) };
   const size = base?.size ?? 18;
   const top = c.y - ASCENT * size;
   return { x1: c.x, y1: top, x2: c.x + (c.wrap ?? 0), y2: top + (c.boxH ?? 0) };
@@ -997,7 +1016,9 @@ export interface SlideSource {
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
   d.style = { ...m.drawing };
   d.background = backgroundColour(slideBackground(m, layout, own));
+  const was = d.textStyles;
   d.textStyles = textStyles(m, layout);
+  if (was && !sameData(was, d.textStyles)) d.settleText();
   d.allDirty = true;
   d.version++;
 }
@@ -1340,6 +1361,13 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
       if (unchanged) for (const a of frag) d.removeAtom(a);
     }
   }
+}
+
+/** Is a placeholder where a layout's box puts it (within a point, as its place is read from a file)? */
+function inFrame(c: Caption, f: Frame, base: TextBase): boolean {
+  if (c.rot) return false;
+  const r = placeholderRect(c, base), near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  return near(r.x1, f.x) && near(r.y1, f.y) && near(r.x2, f.x + f.w) && near(r.y2, f.y + f.h);
 }
 
 const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '' }) === JSON.stringify({ ...b, name: '' });
@@ -2219,6 +2247,57 @@ export class Deck {
   }
 
   /**
+   * A slide's placeholders after its master or layout changed: those standing where their layout
+   * had them go where it has them now, the rest (moved or resized on the slide) stay where they
+   * are; bullets and spacing that were the old look's take the new one's. A layout with other
+   * placeholders than it had is filled afresh.
+   */
+  private followMaster(d: Doc, layout: LayoutId, master: Master, was: Master): void {
+    const from = layoutFrames(layout, this.size, was), to = layoutFrames(layout, this.size, master);
+    if (from.length !== to.length || from.some((f, i) => f.ph !== to[i].ph)) { this.fitPlaceholders(d, layout, master, { master: was, layout }); return; }
+    const old = textStyles(was, layout), now = textStyles(master, layout);
+    const used = new Set<number>();
+    for (const c of [...d.captions.values()]) {
+      if (!c.ph) continue;
+      const k = from.findIndex((f, i) => !used.has(i) && f.ph === c.ph && inFrame(c, f, old[c.ph!]));
+      const patch: Partial<Caption> = refitParas(c, phFmt(was, layout, c.ph), phFmt(master, layout, c.ph));
+      if (k >= 0) {
+        used.add(k);
+        const f = to[k];
+        // (text lined up otherwise on the slide stays so)
+        Object.assign(patch, frameFields({ ...f, justify: c.justify === from[k].justify ? f.justify : c.justify }, now));
+        // (a box that hasn't moved: the text exactly where it was)
+        if (sameData({ ...f, justify: '' }, { ...from[k], justify: '' }) && old[c.ph].size === now[c.ph].size) { delete patch.x; delete patch.y; delete patch.wrap; delete patch.boxH; delete patch.inBox; }
+      } else if (!c.inBox) patch.y = c.y + ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18));
+      const next = Object.fromEntries(Object.entries(patch).filter(([key, v]) => !sameData(c[key as keyof Caption], v)));
+      if (Object.keys(next).length) d.updateCaption(c.id, next);
+    }
+    if (titleOnBand(was) !== titleOnBand(master)) this.titlesOnBand(d, layout, master);
+  }
+
+  /**
+   * A slide's title after a design template with a band behind titles came or went: on the band
+   * (moved there when it stood anywhere else, as its color can't be read off the band) and made
+   * smaller when it is too long for it; back at its own size without one.
+   */
+  private titlesOnBand(d: Doc, layout: LayoutId, m: Master): void {
+    const on = titleOnBand(m);
+    const f = layoutFrames(layout, this.size, m).find((x) => x.ph === 'title');
+    const band = decorShapes(this.size, m, layout)[0];
+    const styles = textStyles(m, layout);
+    let first = true;
+    for (const c of [...d.captions.values()]) {
+      if (c.ph !== 'title') continue;
+      if (!on) { if (c.fit) d.updateCaption(c.id, { fit: undefined }); continue; }
+      if (!f || !first || band?.kind !== 'rect') continue;
+      first = false;
+      const r = placeholderRect(c, styles.title);
+      const there = !c.rot && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
+      d.updateCaption(c.id, there ? { fit: 'shrink' } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
+    }
+  }
+
+  /**
    * The slide master's layouts changed (renamed, placeholders moved, added or deleted): slides
    * with a changed layout have their placeholders moved to its places, and slides whose layout
    * was deleted get Title and Content. One undo step.
@@ -2244,7 +2323,7 @@ export class Deck {
     const slides = this.slides.slice();
     const laysBefore = slides.map((s) => s.layout);
     const laysAfter = slides.map((s) => (hasLayout(after, s.layout) ? s.layout : 'title-content'));
-    const look = (m: Master, l: LayoutId) => JSON.stringify([layoutDef(m, l).boxes, titleLook(m, l), (['title', 'subtitle', 'body'] as const).map((ph) => phFmt(m, l, ph))]);
+    const look = (m: Master, l: LayoutId) => JSON.stringify([layoutDef(m, l).boxes, titleLook(m, l), titleOnBand(m), (['title', 'subtitle', 'body'] as const).map((ph) => phFmt(m, l, ph))]);
     const restyle = !sameStyle(before.drawing, after.drawing);
     // layout items: unlocked deck-wide, every slide has its own copies (locked again, the copies go)
     const ownBefore = slides.map((s) => !!s.ownItems);
@@ -2262,7 +2341,8 @@ export class Deck {
         const d = this.docOf(i);
         d.bulk(() => {
           if (restyle) applyStyle(d, after.drawing, 'restyle');
-          if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
+          if (refit[i] && laysBefore[i] === laysAfter[i]) this.followMaster(d, slides[i].layout, after, before);
+          else if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
           if (ownAfter[i] && !ownBefore[i]) copyItems(d, after, laysAfter[i]);
           else if (ownBefore[i] && !ownAfter[i]) dropItems(d, before, laysBefore[i]);
         });
@@ -2298,6 +2378,16 @@ export class Deck {
       const put = (x: Master) => { this.master = x; this.syncView(); this.onSwitch(); };
       put(m);
       this.record('Change Slide Master', () => put(before), () => put(m));
+      return;
+    }
+    if (titleOnBand(before) !== titleOnBand(m) && sameStyle(before.drawing, m.drawing)) {
+      // a template with a band behind its titles came or went: the titles go with it, in the same step
+      const put = (x: Master) => { this.master = x; this.restyleAll(); };
+      const on = this.slides.map((_, i) => i).filter((i) => !this.slides[i].canvas);
+      this.contentEdit('Change Slide Master', on, () => {
+        put(m);
+        for (const i of on) { const d = this.docOf(i); d.bulk(() => this.titlesOnBand(d, this.slides[i].layout, m)); }
+      }, () => put(before), () => put(m));
       return;
     }
     const apply = (x: Master) => {
@@ -2348,8 +2438,10 @@ export class Deck {
 
   /** Start a new deck with this master (your template for new decks). Not undoable. */
   useMaster(m: Master): void {
+    const band = titleOnBand(this.master) !== titleOnBand(m);
     this.master = m;
     this.restyleAll();
+    if (band) this.slides.forEach((s, i) => { if (!s.canvas) this.titlesOnBand(this.docOf(i), s.layout, m); });
   }
 
   /**
@@ -2367,7 +2459,7 @@ export class Deck {
           const t = p.text[i] ?? '';
           const start = startFields(this.master, p.layout, f.ph);
           const paras = t && start.paras ? t.split('\n').map(() => ({ ...start.paras![0] })) : start.paras;
-          d.addCaption({ ...frameFields(f, styles), runs: t ? [{ text: t }] : [], ...start, paras });
+          d.addCaption(putInBox({ ...frameFields(f, styles), runs: t ? [{ text: t }] : [], ...start, paras }, styles[f.ph], this.master.drawing.captionSize));
         });
       });
       return { id: this.nextSlideId++, layout: p.layout, doc: d, notes: p.notes ?? '' };
@@ -3225,7 +3317,8 @@ export class Deck {
     const names = new Set(deckLayouts(this.master).map((l) => l.name));
     let name = 'Custom Layout';
     for (let n = 2; names.has(name); n++) name = `Custom Layout ${n}`;
-    this.addPage({ id, name, boxes: builtinLayout('title-content').boxes }, 'Insert Layout');
+    // (its title and text where the master's are)
+    this.addPage({ id, name, boxes: masterBoxes(this.master).map(({ lst: _lst, ...b }) => b) }, 'Insert Layout');
   }
 
   /** A copy of the layout being edited, after it (Duplicate Layout). */
@@ -3300,18 +3393,18 @@ export class Deck {
           const ph = c.ph!;
           const patch: Partial<Caption> = {};
           // its box stays put when its text's size changes (a box's top is a line's ascent above its first baseline)
-          const dy = ASCENT * ((newBase[ph].size ?? 18) - (oldBase[ph]?.size ?? 18));
+          const dy = c.inBox ? 0 : ASCENT * ((newBase[ph].size ?? 18) - (oldBase[ph]?.size ?? 18));
           if (Math.abs(dy) > 1e-9) patch.y = c.y + dy;
           // where the master's box was, it follows it
           if (boxMoved && ph !== 'subtitle') {
             const r = placeholderRect(c, oldBase[ph]);
             const ob = oldBoxes.find((b) => b.ph === ph), nb = newBoxes.find((b) => b.ph === ph);
             const at = (b: PlaceholderBox) => ({ x1: b.x * this.size.w, y1: b.y * this.size.h, x2: (b.x + b.w) * this.size.w, y2: (b.y + b.h) * this.size.h });
+            const nf = nb && boxFrame(nb, this.size);
             if (ob && nb) {
               const o = at(ob);
               if (Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                const n = at(nb);
-                Object.assign(patch, frameFields({ ph, x: n.x1, y: n.y1, w: n.x2 - n.x1, h: n.y2 - n.y1, justify: c.justify }, newBase));
+                Object.assign(patch, frameFields({ ...nf!, justify: c.justify }, newBase));
                 delete patch.justify;
               }
             }
@@ -3337,7 +3430,9 @@ export class Deck {
           for (const k of FMT_PARA) if (meta.fmt?.[ph]?.[k] === undefined && oldM[k] !== newM[k]) (from as Record<string, unknown>)[k] = newM[k];
         }
       });
+      const restyled = !sameData(d.textStyles, newBase);
       d.textStyles = newBase;
+      if (restyled) d.settleText();
       layouts.push(readLayoutPage(d, meta, m, w, this.size));
     });
     m.layouts = layouts;

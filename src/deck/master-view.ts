@@ -7,11 +7,11 @@
 //
 // These are the pure parts: building a page's drawing and reading a master or layout back from it.
 
-import { Doc, applyBase, type Caption, type Contents, type Placeholder, type TextBase, type TextRun } from '../model';
+import { Doc, applyBase, putInBox, type Caption, type Contents, type Placeholder, type TextBase, type TextRun } from '../model';
 import { ASCENT } from '../text/layout';
 import {
   type Master, type LayoutDef, type LayoutId, type PlaceholderBox, type PlaceholderFmt, type SlideSize,
-  FMT_PARA, builtinLayout, frameFields, masterFmt, paraOf, placeholderRect, textStyles,
+  FMT_PARA, boxFrame, builtinLayout, frameFields, masterFmt, paraOf, placeholderRect, textStyles,
 } from './deck';
 
 /** The master's page in the view (its layout id there). */
@@ -36,16 +36,16 @@ export function withLayout(m: Master, def: LayoutDef): Master {
 
 /** A placeholder on a page: its box, its prompt in the look `f`, with `own` set on its text. */
 function pageCaption(box: PlaceholderBox, size: SlideSize, base: Record<Placeholder, TextBase>, f: PlaceholderFmt, own: PlaceholderFmt): Omit<Caption, 'id'> {
-  const frame = { ph: box.ph, x: box.x * size.w, y: box.y * size.h, w: box.w * size.w, h: box.h * size.h, justify: box.justify };
+  const frame = boxFrame(box, size);
   const lines = PAGE_PROMPTS[box.ph];
   const run: TextRun = { text: lines.join('\n') };
   for (const k of ['font', 'size', 'color', 'bold', 'italic'] as const) if (own[k] !== undefined) (run as unknown as Record<string, unknown>)[k] = own[k];
   const p = paraOf(f);
-  return {
+  return putInBox({
     ...frameFields(frame, base), runs: [run],
     paras: lines.map((_, k) => ({ ...p, ...(k ? { level: k } : {}) })),
     ...(f.lineSpacing && f.lineSpacing !== 1 ? { lineSpacing: f.lineSpacing } : {}),
-  };
+  }, base[box.ph], base[box.ph].size ?? 18);
 }
 
 /** A new page drawing with these items, its ids clear of theirs. */
@@ -135,9 +135,15 @@ export function pagePlaceholders(d: Doc): Caption[] {
 /** A placeholder's box as fractions of the slide. */
 export function boxOf(c: Caption, base: TextBase | undefined, size: SlideSize): PlaceholderBox {
   const r = placeholderRect(c, base);
-  const t = (v: number) => Math.round(v * 10000) / 10000;
-  return { ph: c.ph!, x: t(r.x1 / size.w), y: t(r.y1 / size.h), w: t((r.x2 - r.x1) / size.w), h: t((r.y2 - r.y1) / size.h), justify: c.justify };
+  // (as fine as a file's EMU, so a box from a PowerPoint file that isn't touched stays where it was)
+  const t = (v: number) => Math.round(v * 1e7) / 1e7;
+  const text = c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
+  return { ph: c.ph!, x: t(r.x1 / size.w), y: t(r.y1 / size.h), w: t((r.x2 - r.x1) / size.w), h: t((r.y2 - r.y1) / size.h), justify: c.justify, ...(text ? { text } : {}) };
 }
+
+/** A box as its page has it, or as it was (`was`) when it wasn't moved (less than a thousandth of a point), so nothing is seen to change. */
+const unmoved = (b: PlaceholderBox, was: PlaceholderBox | undefined): PlaceholderBox =>
+  (was && ['x', 'y', 'w', 'h'].every((k) => Math.abs(b[k as 'x'] - was[k as 'x']) < 1e-6) ? { ...b, x: was.x, y: was.y, w: was.w, h: was.h } : b);
 
 /** Everything on a page but its placeholders (none when there is nothing). */
 export function pageItems(d: Doc): Contents | undefined {
@@ -146,7 +152,7 @@ export function pageItems(d: Doc): Contents | undefined {
   return c.atoms.length || c.bonds.length || c.captions.length || c.arrows.length || c.shapes.length ? c : undefined;
 }
 
-const sameBox = (a: PlaceholderBox, b: PlaceholderBox) => a.ph === b.ph && a.justify === b.justify && ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k as 'x'] - b[k as 'x']) < 1e-3);
+const sameBox = (a: PlaceholderBox, b: PlaceholderBox) => a.ph === b.ph && !a.text === !b.text && a.justify === b.justify && ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k as 'x'] - b[k as 'x']) < 1e-3);
 
 /**
  * The master as its page has it: its fonts, sizes, colors and the rest of its title's and text's
@@ -178,7 +184,11 @@ export function readMasterPage(d: Doc, m: Master, base: Record<Placeholder, Text
     if (Object.keys(f).length) phFmt[ph] = f; else delete phFmt[ph];
   }
   if (Object.keys(phFmt).length) out.phFmt = phFmt; else delete out.phFmt;
-  const boxes = caps.filter((c) => c.ph === 'title' || c.ph === 'body').map((c) => boxOf(c, base[c.ph!], size));
+  const had = masterBoxes(m);
+  const boxes = caps.filter((c) => c.ph === 'title' || c.ph === 'body').map((c) => {
+    const was = had.find((b) => b.ph === c.ph);
+    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.lst ? { lst: was.lst } : {}) };
+  });
   const usual = builtinLayout('title-content').boxes;
   // (both boxes: one deleted from the page keeps its place)
   if (boxes.length !== 2 || boxes[0].ph !== 'title') { /* as they were */ } else if (boxes.every((b, i) => sameBox(b, usual[i]))) delete out.phBoxes; else out.phBoxes = boxes;
@@ -200,7 +210,7 @@ export function readLayoutPage(d: Doc, meta: LayoutDef, m: Master, wrote: Partia
   const boxes = caps.map((c) => {
     const k = seen[c.ph!] = (seen[c.ph!] ?? 0) + 1;
     const was = meta.boxes.filter((b) => b.ph === c.ph)[k - 1];
-    return { ...boxOf(c, base[c.ph!], size), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}) };
+    return { ...unmoved(boxOf(c, base[c.ph!], size), was), ...(was?.pptType ? { pptType: was.pptType } : {}), ...(was?.lst ? { lst: was.lst } : {}) };
   });
   const fmt: NonNullable<LayoutDef['fmt']> = {};
   for (const ph of ['title', 'subtitle', 'body'] as const) {
@@ -209,8 +219,8 @@ export function readLayoutPage(d: Doc, meta: LayoutDef, m: Master, wrote: Partia
     const look = captionLook(c);
     const master = masterFmt(mm, ph, meta.id);
     const f: PlaceholderFmt = {};
-    for (const k of ['font', 'size', 'color'] as const) if (look.text[k] !== undefined && look.text[k] !== master[k]) (f as Record<string, unknown>)[k] = look.text[k];
-    for (const k of ['bold', 'italic'] as const) if (look.text[k] !== undefined && !!look.text[k] !== !!master[k]) f[k] = !!look.text[k];
+    for (const k of ['font', 'size', 'color'] as const) if (look.text[k] !== undefined && (look.text[k] !== master[k] || look.text[k] === meta.fmt?.[ph]?.[k])) (f as Record<string, unknown>)[k] = look.text[k];
+    for (const k of ['bold', 'italic'] as const) if (look.text[k] !== undefined && (!!look.text[k] !== !!master[k] || look.text[k] === meta.fmt?.[ph]?.[k])) f[k] = !!look.text[k];
     for (const k of FMT_PARA) {
       const v = look.para[k];
       const keep = wrote[ph] && v === wrote[ph]![k];

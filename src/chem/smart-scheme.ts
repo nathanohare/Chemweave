@@ -9,7 +9,7 @@
 // again and the scheme is laid out again, the conditions going with their arrows. A species moved
 // by hand keeps its new place, and the arrows to and from it follow it.
 
-import type { Arrow, Caption, Doc, Entity, Frame, StepRoles, TextRun } from '../model';
+import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
 import { arcCenter, cross, dot, sub, type Rect, type Vec } from '../geom';
 import { scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
@@ -1678,6 +1678,7 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
       ...(c.wrap !== undefined ? { wrap: c.wrap * k } : {}),
       ...(c.lineHeight !== undefined ? { lineHeight: c.lineHeight * k } : {}),
       ...(c.boxH !== undefined ? { boxH: c.boxH * k } : {}),
+      ...(c.inBox ? { inBox: scaleInBox(c.inBox, k) } : {}),
       ...(c.paras ? { paras: c.paras.map((p) => ({ ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent) })) } : {}),
     });
   }

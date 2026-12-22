@@ -8,7 +8,7 @@
 // the first one the whole canvas, every one which canvas and keyframe it is and a print of what it
 // held, so slides changed in PowerPoint since can be told apart (Reader: collapseCanvases).
 
-import { Doc, type Contents, type TableData, type TextRun } from '../model';
+import { Doc, putInBox, scaleInBox, type Contents, type TableData, type TextRun } from '../model';
 import { plainText } from '../richtext';
 import { charOfNumber } from '../text/char-number';
 import type { Selection } from '../editor/editor';
@@ -173,7 +173,7 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
     d.updateCaption(c.id, {
       ...at(c.x, c.y),
       ...(scaled ? {
-        ...(c.wrap !== undefined ? { wrap: c.wrap * k } : {}), ...(c.boxH !== undefined ? { boxH: c.boxH * k } : {}), ...(c.width !== undefined ? { width: c.width * k } : {}),
+        ...(c.wrap !== undefined ? { wrap: c.wrap * k } : {}), ...(c.boxH !== undefined ? { boxH: c.boxH * k } : {}), ...(c.inBox ? { inBox: scaleInBox(c.inBox, k) } : {}), ...(c.width !== undefined ? { width: c.width * k } : {}),
         // text as big as the window shows it (text without a size of its own follows the style's)
         runs: c.runs.map((r) => (r.size !== undefined ? { ...r, size: r.size * k } : base !== undefined ? { ...r, size: base * k } : r)),
       } : {}),
@@ -299,7 +299,7 @@ function keyframeSlide(src: Doc, view: Rect, title: string | undefined, master: 
   const styles = textStyles(master, 'title-only');
   doc.textStyles = styles;
   const f = layoutFrames('title-only', size, master).find((x) => x.ph === 'title');
-  if (f) doc.bulk(() => doc.addCaption({ ...frameFields(f, styles), runs: [{ text: title }] }));
+  if (f) doc.bulk(() => doc.addCaption(putInBox({ ...frameFields(f, styles), runs: [{ text: title }] }, styles.title, styles.title.size ?? 18)));
   return { layout: 'title-only', doc };
 }
 

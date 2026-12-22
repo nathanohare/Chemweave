@@ -166,6 +166,7 @@ export interface DrawingCheck {
 /** Roughly where a caption's text is: its placeholder's box, or its lines at about half an em a character. */
 export function roughCaptionBox(c: Caption, size: number): Box {
   if (c.wrap && c.boxH) {
+    if (c.inBox) return { x1: c.x - c.inBox.l, y1: c.y - c.inBox.dy, x2: c.x + c.wrap + c.inBox.r, y2: c.y - c.inBox.dy + c.boxH };
     const top = c.y - 0.9 * size;
     return { x1: c.x, y1: top, x2: c.x + c.wrap, y2: top + c.boxH };
   }
