@@ -2554,7 +2554,7 @@ export class SheetMode {
     if (num && !st?.align) css.push('text-align:right');
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
-      if (st?.wrap) css.push('white-space:pre-wrap'); else css.push('white-space:pre;overflow:hidden');
+      if (st?.wrap) css.push('white-space:pre-wrap;overflow-wrap:break-word'); else css.push('white-space:pre;overflow:hidden');
       if (st?.size) css.push(`font-size:${Number(st.size)}pt`);
       if (st?.font) css.push(`font-family:${cssFamily(st.font)}, Calibri, Carlito, Arial, sans-serif`);
     } else {

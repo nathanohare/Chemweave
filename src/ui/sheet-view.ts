@@ -53,7 +53,6 @@ export const CELL_SIZE = 11;
 
 /** The most cells one copy takes, and one paste repeated over a larger selection fills (the sheet's and the Chart Pane's). */
 export const MAX_BLOCK_CELLS = 2e6;
-const PAD = STRUCTURE_PAD;
 
 export interface Cursor { r: number; c: number }
 
@@ -221,6 +220,8 @@ export function tintPieces(outer: TintBox, hole: TintBox): TintBox[] {
 type Floating = { at: Chart['at']; w: number; h: number };
 
 const HANDLE = 7;
+/** The room beside a cell's text, in pixels at 100%: more with an indent. */
+const textPad = (style: CellStyle | undefined, align: string | undefined): number => 3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0));
 /** Letters and signs that reach under the baseline (in a lowered part of a cell's text). */
 const DESCENDS = /[gjpqyQ,;()[\]{}|_/@]/;
 
@@ -516,7 +517,7 @@ export class SheetView {
     } else if (style?.wrap && c.input) {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
-      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * PAD;
+      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align);
       const lines = this.wrapLines(s.shownText(row, col), this.font(style, 1), w).length;
       h = lines * this.lineHeight(style) + 6;
     } else if (style?.rotate && c.input) {
@@ -1581,14 +1582,29 @@ export class SheetView {
     return m.measureText(text).width;
   }
 
-  /** Text broken into lines that fit a width. */
+  /** How many of a word's letters fit a width: at least one (looking no further than the line is long). */
+  private lettersFit(word: string, font: string, width: number): number {
+    let fits = 0, over = 1;
+    while (over <= word.length && this.textWidth(word.slice(0, over), font) <= width) { fits = over; over = Math.min(over * 2, Math.max(over + 1, word.length)); }
+    if (fits >= word.length) return word.length;
+    while (over - fits > 1) { const k = (fits + over) >> 1; if (this.textWidth(word.slice(0, k), font) <= width) fits = k; else over = k; }
+    fits = Math.max(1, fits);
+    // (never between the two halves of one character)
+    if (/[\uD800-\uDBFF]/.test(word[fits - 1])) fits += fits > 1 ? -1 : 1;
+    return fits;
+  }
+
+  /** Text broken into lines that fit a width: between words, and inside a word longer than a line, as in Excel. */
   private wrapLines(text: string, font: string, width: number): string[] {
     const out: string[] = [];
     for (const para of text.split('\n')) {
       let line = '';
       for (const word of (para.match(/\S*\s|\S+$/g) ?? [para])) {
-        if (line && this.textWidth(line + word, font) > width) { out.push(line.trimEnd()); line = word; }
-        else line += word;
+        if (line && this.textWidth(line + word, font) <= width) { line += word; continue; }
+        if (line) out.push(line.trimEnd());
+        line = word;
+        // (the space after a word may hang past the edge)
+        for (let n = this.lettersFit(line, font, width); n < line.trimEnd().length; n = this.lettersFit(line, font, width)) { out.push(line.slice(0, n)); line = line.slice(n); }
       }
       out.push(line.trimEnd());
     }
@@ -2123,7 +2139,7 @@ export class SheetView {
     ctx.font = font;
     ctx.fillStyle = shown.color ?? style?.color ?? (isError(v) ? '#b4232a' : '#000000');
     // an indent moves the text in from the side it is aligned to (about three characters a level)
-    const pad = (3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0))) * this.zoom;
+    const pad = textPad(style, align) * this.zoom;
     const lineH = this.lineHeight(style) * this.zoom;
     const valign = style?.valign ?? 'bottom';
     let last = c;
@@ -3875,7 +3891,7 @@ export class SheetView {
       const r = rowOf(k);
       const c = s.cells.get(k)!;
       const style = s.styleAt(r, index);
-      if (c.structure) w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * PAD);
+      if (c.structure) w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * STRUCTURE_PAD);
       const value = s.values.get(k) ?? null;
       const look = this.chemLook(style, value, typeof value === 'string' ? runsOf(c) : undefined);
       if (c.structure) continue;
