@@ -138,15 +138,16 @@ describe('an SI structure takes only its own counterions', () => {
     expect(await heavy(d)).toBe(3);
   });
 
-  it('takes the anion, not a cation of the same charge, for a cation', async () => {
-    // tetramethylammonium tetrafluoroborate, C4H12BF4N, ten heavy atoms (CRC Handbook, 97th ed.)
+  it('keeps the anion and a cation typed beside a cation, as drawn', async () => {
+    // (tests/decisions/1609-ions-as-drawn.test.ts) tetramethylammonium tetrafluoroborate, C4H12BF4N, ten heavy atoms
+    // (CRC Handbook, 97th ed.), and the Na+
     const d = new Doc();
     d.edit('salt', () => {
       d.addAtom(0, 0, 7, { charge: 1, label: 'NMe4' });
       d.addCaption({ x: 30, y: 0, runs: textRuns('Na+'), justify: 'left' });
       d.addCaption({ x: 40, y: 20, runs: textRuns('BF4−'), justify: 'left' });
     });
-    expect(await heavy(d)).toBe(10);
+    expect(await heavy(d)).toBe(11);
   });
 });
 
@@ -172,10 +173,11 @@ describe('a web SI project file keeps the hidden files it was opened with', () =
 });
 
 describe('the ion typed beside the charged end of a large structure', () => {
-  it('is taken over a nearer one by the middle of the drawing', async () => {
+  it('is kept with one typed further along the drawing, as drawn', async () => {
     const m = await formats();
     // 1-butylpyridinium-style chain end: a charged N at one end of a long carbon chain; bromide typed by the
-    // N, a stray tetrafluoroborate note by the chain's far end (one anion only balances it)
+    // N, a tetrafluoroborate by the chain's far end (one anion balances it: the charge left is said, not put right;
+    // tests/decisions/1609-ions-as-drawn.test.ts)
     const d = new Doc();
     d.edit('chain', () => {
       const n = d.addAtom(0, 0, 7, { charge: 1, label: 'NMe3' });
@@ -186,7 +188,7 @@ describe('the ion typed beside the charged end of a large structure', () => {
     });
     const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
     expect(mol).toMatch(/\bBr\b/);
-    expect(mol).not.toMatch(/\bB\b/);
+    expect(mol).toMatch(/\bB\b/);
   });
 });
 
@@ -215,10 +217,10 @@ describe('a charge written in a label counts for the counterion', () => {
   });
 });
 
-describe('the counterions taken balance the charge exactly', () => {
-  it('takes sulfate, not a nearer chloride alone, for a dication', async () => {
+describe('the counterions typed are saved as drawn (tests/decisions/1609-ions-as-drawn.test.ts)', () => {
+  it('keeps sulfate and a chloride typed beside a dication', async () => {
     const m = await formats();
-    // magnesium sulfate, MgSO4: 6 heavy atoms (CRC Handbook, 97th ed.); a stray Cl− note nearer the Mg2+
+    // magnesium sulfate, MgSO4: 6 heavy atoms (CRC Handbook, 97th ed.), and a Cl− nearer the Mg2+
     const d = new Doc();
     d.edit('salt', () => {
       d.addAtom(0, 0, 12, { charge: 2 });
@@ -227,11 +229,11 @@ describe('the counterions taken balance the charge exactly', () => {
     });
     const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
     const rd = RDKit.get_mol((m.engineMolfileOf as (mol: string, style: typeof ACS_1996) => string)(mol, ACS_1996));
-    try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(6); } finally { rd.delete(); }
+    try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(7); } finally { rd.delete(); }
   });
 });
 
-describe('the counterions balance the charge the kept molfile writes', () => {
+describe('the counterions typed beside the charge the kept molfile writes', () => {
   const kept = async (d: Doc): Promise<{ heavy: number; charge: number }> => {
     const m = await formats();
     const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
@@ -243,8 +245,9 @@ describe('the counterions balance the charge the kept molfile writes', () => {
     } finally { rd.delete(); }
   };
 
-  it('takes two chlorides nearer than a sulfate for a dication', async () => {
-    // magnesium chloride, MgCl2: 3 heavy atoms, neutral (CRC Handbook, 97th ed.)
+  it('keeps two chlorides and a sulfate typed beside a dication, as drawn', async () => {
+    // magnesium chloride, MgCl2: 3 heavy atoms, neutral (CRC Handbook, 97th ed.), and SO4 2−: 5 more and −2
+    // (tests/decisions/1609-ions-as-drawn.test.ts)
     const d = new Doc();
     d.edit('salt', () => {
       d.addAtom(0, 0, 12, { charge: 2 });
@@ -252,7 +255,7 @@ describe('the counterions balance the charge the kept molfile writes', () => {
       d.addCaption({ x: -L, y: 0, runs: textRuns('Cl−'), justify: 'left' });
       d.addCaption({ x: L * 4, y: 0, runs: textRuns('SO₄²⁻'), justify: 'left' });
     });
-    expect(await kept(d)).toEqual({ heavy: 3, charge: 0 });
+    expect(await kept(d)).toEqual({ heavy: 8, charge: -2 });
   });
 
   it('takes many ions when more than a dozen are typed', async () => {

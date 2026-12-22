@@ -27,7 +27,8 @@ import { Renderer } from '../src/render/renderer';
 import { plainMeasure } from '../src/chem/reaction';
 import { withFrameContents } from '../src/editor/arrange';
 import { flipChangedMolecule, flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from '../src/chem/flip-mirror';
-import { groupedIons, placeSpecies } from '../src/chem/species';
+import { captionSpecies, groupedIons, placeSpecies } from '../src/chem/species';
+import { unbalancedIons } from '../src/chem/counterion';
 import { mdlctOf } from '../src/io/clipboard';
 
 window.requestAnimationFrame = () => 0;
@@ -81,21 +82,19 @@ const frameOnly = (doc: Doc) => {
 };
 
 describe('typed ions counted with a whole drawing', () => {
-  it('a structure with an implausibly large charge does not have its typed ion written hundreds of times', () => {
-    // (a damaged file can give an atom any charge; the typed Cl⁻ beside it is not written once for each)
+  it('a typed ion beside a structure of a larger charge is written once, as drawn (the maintainer, 2026-12-22)', () => {
+    // (a damaged file can give an atom any charge)
     const doc = new Doc();
     doc.bulk(() => { const a = doc.addAtom(200, 200, 12); doc.updateAtom(a.id, { charge: 500 }); });
     cap(doc, 'Cl-', 230, 200);
-    expect(() => drawingSpecies(doc)).not.toThrow();
-    expect(drawingSpecies(doc).length).toBeLessThanOrEqual(24);
-    // (Mg²⁺ with one Cl⁻ typed is still MgCl₂)
+    expect(drawingSpecies(doc)).toHaveLength(1);
     const mg = drawn('[Mg+2]');
     const c = center(mg);
     cap(mg, 'Cl-', c.x + 60, c.y);
-    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl', 'Cl']);
+    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl']);
   });
 
-  it('a charged unit in a numbered repeat group is balanced as written out: CH3–[NH2⁺–CH2]3–CH3 with Cl⁻ typed once is written with three Cl⁻', async () => {
+  it('a charged unit in a numbered repeat group is counted as written out: CH3–[NH2⁺–CH2]3–CH3 is balanced by three Cl⁻ typed', async () => {
     const doc = new Doc();
     doc.style = { ...ACS_1996 };
     doc.edit('d', () => {
@@ -106,10 +105,12 @@ describe('typed ions counted with a whole drawing', () => {
       doc.addShape(l);
       doc.addShape({ ...r, repeat: '3' });
     });
-    cap(doc, 'Cl-', 380, 96);
+    for (const y of [80, 96, 112]) cap(doc, 'Cl-', 380, y);
     const text = writeMolFile(doc).text;
     // (the file holds the three ammonium units and three chlorides: a neutral salt)
     expect(netCharge(text)).toBe(0);
+    const pm = plainMeasure(doc);
+    expect([...unbalancedIons(doc, (id) => pm.captionBox(doc.captions.get(id)!), (id) => captionSpecies(doc, doc.captions.get(id)!, pm)?.charge ?? null)]).toEqual([]);
     expect((await molSmiles(text))!.split('.').filter((p) => p === '[Cl-]')).toHaveLength(3);
   });
 
@@ -297,21 +298,18 @@ describe('Flip, Preserve Stereochemistry on a Haworth ring keeps a group atom\'s
 });
 
 describe('a typed ion grouped with a structure, recheck follow-up', () => {
-  it('Mg²⁺ drawn and grouped with one Cl⁻ typed is MgCl₂: the grouped ion written twice, as a loose one is', async () => {
-    // (magnesium chloride, PubChem CID 5360315, [Mg+2].[Cl-].[Cl-]; a salt is neutral, IUPAC Gold Book)
+  it('Mg²⁺ drawn and grouped with one Cl⁻ typed is written with one Cl⁻, as drawn', async () => {
     const mg = drawn('[Mg+2]');
     const c = center(mg);
     const cl = cap(mg, 'Cl-', c.x + 60, c.y);
     mg.bulk(() => { for (const a of mg.atoms.values()) mg.updateAtom(a.id, { grp: 7 }); mg.updateCaption(cl.id, { grp: 7 }); });
-    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl', 'Cl']);
+    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl']);
     const smi = (await molSmiles(writeMolFile(mg).text))!;
-    const want = RDKit.get_mol('[Mg+2].[Cl-].[Cl-]');
+    const want = RDKit.get_mol('[Mg+2].[Cl-]');
     try { expect(smi).toBe(want.get_smiles()); } finally { want.delete(); }
-    expect(netCharge(writeMolFile(mg).text)).toBe(0);
+    expect(netCharge(writeMolFile(mg).text)).toBe(1);
   });
-  it('NaCl grouped beside Mg²⁺ with one Br⁻ typed loose is NaCl and MgBr₂: the loose ion written twice, the grouped one once', async () => {
-    // (sodium chloride, PubChem CID 5234, [Na+].[Cl-]; magnesium bromide, PubChem CID 522691,
-    // [Mg+2].[Br-].[Br-]; each salt is neutral, IUPAC Gold Book)
+  it('NaCl grouped beside Mg²⁺ with one Br⁻ typed loose: each ion once, as drawn', async () => {
     const doc = drawn('[Na+]');
     const na = [...doc.atoms.keys()];
     const c = center(doc);
@@ -319,14 +317,12 @@ describe('a typed ion grouped with a structure, recheck follow-up', () => {
     doc.bulk(() => { for (const id of na) doc.updateAtom(id, { grp: 7 }); doc.updateCaption(cl.id, { grp: 7 }); });
     drawn('[Mg+2]', c.x + 400, c.y, doc);
     cap(doc, 'Br-', c.x + 460, c.y);
-    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Br', 'Cl']);
+    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Cl']);
     const smi = (await molSmiles(writeMolFile(doc).text))!;
-    // (the two salts' SMILES as PubChem gives them, CID 5234 and CID 522691, side by side)
-    const want = RDKit.get_mol('[Na+].[Cl-].[Mg+2].[Br-].[Br-]');
+    const want = RDKit.get_mol('[Na+].[Cl-].[Mg+2].[Br-]'); // (no source needed: the four ions as drawn above)
     try { expect(smi).toBe(want.get_smiles()); } finally { want.delete(); }
   });
-  it('Mg²⁺ grouped with one Cl⁻ beside Na⁺ with one Br⁻ typed loose is MgCl₂ and NaBr: the grouped ion written twice, the loose one once', async () => {
-    // (magnesium chloride, PubChem CID 5360315; sodium bromide, PubChem CID 253881, [Na+].[Br-])
+  it('Mg²⁺ grouped with one Cl⁻ beside Na⁺ with one Br⁻ typed loose: each ion once, as drawn', async () => {
     const doc = drawn('[Mg+2]');
     const mg = [...doc.atoms.keys()];
     const c = center(doc);
@@ -334,8 +330,8 @@ describe('a typed ion grouped with a structure, recheck follow-up', () => {
     doc.bulk(() => { for (const id of mg) doc.updateAtom(id, { grp: 7 }); doc.updateCaption(cl.id, { grp: 7 }); });
     drawn('[Na+]', c.x + 400, c.y, doc);
     cap(doc, 'Br-', c.x + 460, c.y);
-    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Cl', 'Cl']);
-    expect(netCharge(writeMolFile(doc).text)).toBe(0);
+    expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Cl']);
+    expect(netCharge(writeMolFile(doc).text)).toBe(1);
   });
 });
 
