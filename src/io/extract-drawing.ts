@@ -7,15 +7,26 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
+import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { repeatBracketsOf } from '../chem/move-structure';
 
-/** The selected things (everything when `sel` is null) as a drawing of their own. */
-export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
+/** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
+export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
+  const out = extractDrawing(doc, sel, without);
+  if (sel) out.bulk(() => showLostCharges(out, [...out.atoms.keys()]));
+  return out;
+}
+
+/** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */
+export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const ids = copiedIds(doc, sel);
+  if (without) for (const k of ['captions', 'arrows', 'shapes'] as const) for (const id of without[k]) ids[k].delete(id);
   const out = new Doc();
   out.style = { ...doc.style };
   out.background = doc.background;
+  // (a slide's text styles: shape text with no size of its own is in the body text's size there, in the copy's picture too)
+  out.textStyles = doc.textStyles;
   const { atoms, bonds } = ids;
   let maxId = 0;
   const seen = (id: number) => { if (id > maxId) maxId = id; };
@@ -155,7 +166,10 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // so do the repeat brackets of groups copied whole, locked ones too: without them the copy is another
   // compound (CH3-[CH2]4-CH3 would be propane)
   if (sel) for (const id of repeatBracketsOf(doc)(atoms)) shapes.add(id);
-  return { atoms, bonds, captions: new Set(sel ? sel.captions : doc.captions.keys()), arrows: new Set(sel ? sel.arrows : doc.arrows.keys()), shapes, ...(leftOut?.size ? { leftOut } : {}) };
+  const captions = new Set<number>(sel ? sel.captions : doc.captions.keys());
+  // and the brackets, charge and δ• of a resonance hybrid
+  if (sel) { const own = hybridPartsOf(doc, atoms); for (const id of own.captions) captions.add(id); for (const id of own.shapes) shapes.add(id); }
+  return { atoms, bonds, captions, arrows: new Set(sel ? sel.arrows : doc.arrows.keys()), shapes, ...(leftOut?.size ? { leftOut } : {}) };
 }
 
 /**

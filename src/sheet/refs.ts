@@ -1,5 +1,6 @@
 // Cell addresses as Excel writes them: columns A, B … Z, AA …, rows from 1, "$" for a part that
 // stays put when a formula is copied. Inside the program rows and columns count from 0.
+import { trimChars } from '../text/space-runs';
 
 /** Excel's limits: 16,384 columns (A to XFD) and 1,048,576 rows. */
 export const MAX_COLS = 16384;
@@ -117,7 +118,7 @@ export function sheetNameProblem(name: string, others: readonly string[] = []): 
 
 /** A sheet name Excel takes, made from any text (see sheetNameProblem): "Name (2)" when `others` has it already. */
 export function fixSheetName(name: string, others: readonly string[] = []): string {
-  const cut = (t: string, room = 31) => t.slice(0, room).replace(/^'+|'+$/g, '');
+  const cut = (t: string, room = 31) => trimChars(t.slice(0, room), "'");
   let b = cut(name.replace(/[\\/?*[\]:]/g, '_')) || 'Sheet1';
   if (b.toLowerCase() === 'history') b += '_';
   if (!sheetNameProblem(b, others)) return b;

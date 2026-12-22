@@ -1,6 +1,7 @@
 // Where an SI project's files are: a folder on this computer (the desktop app), or, for the
 // tests, a folder kept in memory. Paths inside it are relative and use "/".
 
+import { trimEndChars } from '../text/space-runs';
 import { decodeUnmarked } from '../text/code-page';
 
 export interface SiFolder {
@@ -254,10 +255,10 @@ export class DiskFolder implements SiFolder {
   }
   private abs(rel: string): string {
     const r = norm(rel);
-    return r ? this.where.replace(/[\\/]+$/, '') + this.sep + r.split('/').join(this.sep) : this.where;
+    return r ? trimEndChars(this.where, '\\/') + this.sep + r.split('/').join(this.sep) : this.where;
   }
   private relOf(abs: string): string {
-    const base = this.where.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+    const base = trimEndChars(this.where, '\\/').replace(/\\/g, '/');
     const a = abs.replace(/\\/g, '/');
     return a.startsWith(base + '/') ? a.slice(base.length + 1) : a;
   }

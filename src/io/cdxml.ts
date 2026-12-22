@@ -11,6 +11,7 @@ import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
 import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
+import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
@@ -33,7 +34,7 @@ import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
 import { type Vec, DEG, boundArcDegrees } from '../geom';
-import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
+import { arrowEllipse, chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
 import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
@@ -513,6 +514,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   /** Every bond read, by its id in the file, and the bonds the file says each one crosses. */
   const allBondIds = new Map<string, number>();
   const fileCrossings: [number, string[]][] = [];
+  /** What lies in a structure's fragment besides its atoms, bonds and ring fills: drawn as it would be beside it, or said to be left out. */
+  const readLoose = (e: Element) => {
+    switch (e.nodeName) {
+      case 'graphic': readGraphic(e); break; // circled charges and lone pairs sit with their structure
+      case 'curve': readCurve(e); break; // (a metal complex's perspective ring ellipse, a wave)
+      case 't': readCaption(e); break;
+      case 'arrow': readArrow(e); break;
+      case 'embeddedobject': case 'table': case 'group': case 'fragment': case 'spectrum': case 'tlcplate': case 'gepplate': case 'plasmidmap': skip(e.nodeName); break;
+      default: break;
+    }
+  };
   const readFragment = (frag: Element) => {
     // text ChemDraw turned into a lone label on saving (Interpret Chemically): a text box again, as
     // it was written; ChemDraw's guess at what an unknown name is made of (DMAP as D, M, A, P) is not kept
@@ -541,7 +553,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     }
     if (asText.size && kids(frag).every((k) => k.nodeName !== 'n' || asText.has(k))) {
       // the text's own marks stay: a counter-ion's circled charge (BF4⊖, TfO⊖) sits in its fragment
-      for (const g of kids(frag)) if (g.nodeName === 'graphic') readGraphic(g);
+      for (const g of kids(frag)) readLoose(g);
       return;
     }
     const nodeIds = new Map<string, number>();
@@ -599,6 +611,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const c = color(n);
       if (c) extra.color = c;
       if (chargeShown.has(n.getAttribute('id') ?? '')) extra.hideCharge = true;
+      if (hybridsOnPage.allowed) Object.assign(extra, readHybridAtom(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value'), z, charge));
       const ls = n.getAttribute('LabelSize');
       const mw = Number(n.getAttribute('MarginWidth') ?? frag.getAttribute('MarginWidth'));
       if (mw > 0 && Math.abs(mw - st.marginWidth) > 1e-3) extra.marginWidth = mw;
@@ -768,9 +781,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // ChemDraw lists near misses among a fragment's crossing bonds too, so every bond keeps its layer there
     const layered = kids(frag).some((k) => k.nodeName === 'b' && k.hasAttribute('CrossingBonds'));
     for (const b of kids(frag)) {
-      if (b.nodeName === 'graphic') readGraphic(b); // circled charges and lone pairs sit with their structure
-      if (b.nodeName === 'curve') readCurve(b); // (a metal complex's perspective ring ellipse, a wave)
-      if (b.nodeName !== 'b') continue;
+      if (b.nodeName !== 'b') { readLoose(b); continue; }
       let a1 = nodeIds.get(b.getAttribute('B') ?? '');
       let a2 = nodeIds.get(b.getAttribute('E') ?? '');
       if (a1 === undefined || a2 === undefined || a1 === a2) continue;
@@ -819,6 +830,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (d2 === 'Dash' && (ord === '2' || (ord === '1.5' && look.line2 === 'dash'))) { order = 2; line2 = 'dash'; }
       else if (order === 2 && (d2 === 'Bold' || d2 === 'Hash')) line2 = d2 === 'Bold' ? 'bold' : 'hash';
       else if (order === 2 && !d2 && (look.line2 === 'bold' || look.line2 === 'hash')) line2 = look.line2;
+      else if (order === 3 && ord === '3' && !d2 && look.line2 === 'dash') line2 = 'dash';
       let dpos: Bond['dpos'] = 'auto';
       const dp = b.getAttribute('DoublePosition');
       // (ChemDraw's Right is on the left of B to E as drawn, y running down, whichever way the bond runs: measured from its pictures)
@@ -877,7 +889,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
       if (display === 'wavy' && kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SHAPE_WAVY_TAG)) extra.shapeWavy = true;
-      const bond = doc.addBond(a1, a2, order, display, extra);
+      const hybrid = hybridsOnPage.allowed && readHybridBond(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value'), order);
+      if (hybrid) { order = hybrid.order; extra.hybrid = hybrid.hybrid; delete extra.line2; delete extra.plain; }
+      const bond = doc.addBond(a1, a2, order, hybrid && hybrid.either ? 'wavy' : display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -1231,13 +1245,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // the circle through the tail
     // (less than a whole turn, as a circle's arc above: what is kept and written back too)
     const angular = boundArcDegrees(Number(ang ?? 0));
-    const ell = ellipseArcBez(a, tail, head, angular);
+    const way = ownFile ? savedHalfWay(a, tail, head, angular) : undefined, ell = ellipseArcBez(a, tail, head, angular, way);
     if (ell) {
       arrow.sweep = 0;
       arrow.bez = ell.map((p) => chordLocal(arrow.tail, arrow.head, p));
       // the ellipse itself, so the arrow can go back to ChemDraw as its arc arrow
       const P = (n: string) => { const v = pts(a.getAttribute(n)); return chordLocal(arrow.tail, arrow.head, { x: v[0], y: v[1] }); };
       arrow.ellipse = { center: P('Center3D'), major: P('MajorAxisEnd3D'), minor: P('MinorAxisEnd3D'), angular };
+      // (its angle with the sign of the side it is on, so it is written with it)
+      if (way) arrow.ellipse.angular = arrowEllipse(arrow)?.angularSize ?? angular;
     }
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
@@ -1342,6 +1358,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // (what a ChemDraw curve has no attribute for: the head's notch, a bold line's width and a dashed one's spacing)
     const more = look as { headCenter?: unknown; boldWidth?: unknown; hashSpacing?: unknown };
     if (typeof more.headCenter === 'number' && more.headCenter >= 0 && more.headCenter <= 1 && arrow.headType === 'solid') arrow.headCenter = more.headCenter;
+    // the notch the curve itself gives, as an arrow does: ChemDraw's own curve's, or one changed there since this
+    // program wrote it (ChemDraw's own 7/8 beside a tag that gives none says nothing changed; and a tag whose notch
+    // was not written on the curve too, as files saved before it was have it, is the one to go by)
+    const cs = num(c, 'ArrowheadCenterSize', 0), hs = num(c, 'HeadSize', 1000);
+    const beside = arrow.headCenter === undefined || (seen as { center?: unknown } | undefined)?.center === true;
+    if (cs > 0 && hs > 0 && arrow.headType === 'solid' && beside) {
+      const told = arrow.headCenter ?? (own ? 0.875 : undefined);
+      if (told === undefined || (Math.abs(cs - hs * told) > 1 && !(arrow.headCenter === undefined && own && cs === 875))) { if (cs === Math.round(hs * 0.75)) delete arrow.headCenter; else arrow.headCenter = Math.min(1, cs / hs); }
+    }
     if (arrow.line === 'bold' && lookOk('headLength', more.boldWidth)) arrow.boldWidth = more.boldWidth as number;
     if (arrow.line === 'dashed' && lookOk('headLength', more.hashSpacing)) arrow.hashSpacing = Math.max(0.1, more.hashSpacing as number);
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
@@ -1714,7 +1739,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const at = (w: { at: number }) => curves[w.at] as Element | undefined;
     const outline = !line ? undefined : at(line) && !fills(at(line)!) ? at(line) : curves.find((c) => !fills(c)) ?? (whole ? at(line) : undefined);
     const along = outline && curves.find((c) => c !== outline && fills(c) && alike(c, outline));
-    const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along;
+    const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along
+      // (the outline deleted there: the fill, still where it was)
+      ?? (!outline && at(fill) && fills(at(fill)!) ? at(fill) : undefined);
     const cleared = !!fill && !filling && (whole || !curves[fill.at] || !fills(curves[fill.at]));
     if (cleared && !line) return false;
     const drop = (...keys: (keyof Shape)[]) => { for (const k of keys) delete (s as Record<string, unknown>)[k]; };
@@ -1727,6 +1754,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     }
     if (cleared) { s.filled = false; drop('fillColor', ...FILL); }
     else if (fill && filling && hexOf(filling) !== fill.hex) { s.fillColor = hexOf(filling); drop(...FILL); }
+    // (the outline deleted there, its fill left: no outline)
+    if (line && !outline && filling) { s.lineWidth = 0; drop('dashed', 'dotted', 'hashSpacing', 'bold'); }
     if (line && outline) {
       const now = type(outline);
       if ((now & 2) !== (line.bits & 2)) { drop('dotted', 'hashSpacing'); if (now & 2) s.dashed = true; else drop('dashed'); }
@@ -2679,7 +2708,7 @@ export const INSIDE_TAG = 'Chem Illustrator inside';
 export const STEP_TAG = 'Chem Illustrator step';
 /** This program's tags on a reaction step, which files keep on the step's arrow (see lowerOwnTags). */
 const STEP_TAGS = [INSIDE_TAG, STEP_TAG];
-/** The gradient and pattern settings kept in a fill tag, checked. */
+/** The gradient, pattern and see-through settings kept in a fill tag, checked. */
 export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   const out: Partial<Shape> = {};
   const hex = (c: unknown) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : undefined);
@@ -2691,6 +2720,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   if (hex(v.patternColor)) out.patternColor = hex(v.patternColor);
   if (typeof v.patternSize === 'number' && v.patternSize >= 0.1 && v.patternSize < 100) out.patternSize = v.patternSize;
   if (v.patternClear === true) out.patternClear = true;
+  if (typeof v.transparency === 'number' && v.transparency > 0 && v.transparency <= 1) out.transparency = v.transparency;
   if (typeof v.patternTransparency === 'number' && v.patternTransparency > 0 && v.patternTransparency <= 1) out.patternTransparency = v.patternTransparency;
   return out;
 }
@@ -2791,6 +2821,8 @@ export const MORPH_TAG = 'Chem Illustrator animation';
 export const TURN_MORPH_TAG = 'Chem Illustrator turn animation';
 /** An atom that is part of its structure's focal point (Atom.focal), value "yes". */
 export const FOCAL_TAG = 'Chem Illustrator focal point';
+/** On an atom or bond of a drawn resonance hybrid: its charge, or its order, in the best resonance structure (chem/hybrid.ts). */
+export const HYBRID_TAG = 'Chem Illustrator hybrid';
 /** A metal's electron count as set by hand (Atom.ecount, as JSON). */
 export const ECOUNT_TAG = 'Chem Illustrator electron count';
 
@@ -2861,7 +2893,7 @@ function ringFromTag(n: Element, nodeIds: Map<string, number>): number[] | null 
  * A bond's look from our tag: what ChemDraw 25 has no way to keep (it ignores Order hydrogen and
  * ionic, Display WavyWedge and Display2 Bold and Hash, in CDXML and CDX, and draws a plain bond).
  * Written beside the nearest ChemDraw has (Display Dash for hydrogen and ionic, Wavy for the wavy
- * wedge, Display2 Dash for a dashed second line, a plain double bond for the others), and used
+ * wedge, Display2 Dash for a dashed second line, a plain double or triple bond for the others), and used
  * only while those words stand.
  */
 function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | 'ionic' | 'wavyWedge' | 'solid'; as?: string; line2?: 'dash' | 'bold' | 'hash'; partial?: boolean } {
@@ -3280,8 +3312,25 @@ export function cycleOf(doc: Doc, bonds: number[]): number[] | null {
  * arc arrow along an ellipse, from its tail through AngularSize degrees on the side that ends at its
  * head; null for a circular arc (axes within 3%) or one without its axes.
  */
-export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number): { x: number; y: number }[] | null {
+export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number, way?: 1 | -1): { x: number; y: number }[] | null {
   const c = pts(el.getAttribute('Center3D')), ma = pts(el.getAttribute('MajorAxisEnd3D')), mi = pts(el.getAttribute('MinorAxisEnd3D'));
   if (c.length < 2 || ma.length < 2 || mi.length < 2) return null;
-  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize);
+  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize, way);
+}
+
+/**
+ * The way round (ellipseArcPoints) of an arrow this program saved as half an ellipse, or within half a degree of it, whose
+ * ends don't say: earlier versions wrote its angle without its sign, but its BoundingBox (its curve's points and the same margin all
+ * round) is on the side it was drawn. Undefined for another arc, or a box that doesn't tell.
+ */
+function savedHalfWay(el: Element, tail: number[], head: number[], angularSize: number): 1 | -1 | undefined {
+  const saved = pts(el.getAttribute('BoundingBox'));
+  if (saved.length < 4 || saved.some((v) => !Number.isFinite(v)) || Math.abs(Math.abs(angularSize) - 180) > 0.5) return undefined;
+  const off = ([1, -1] as const).map((way) => {
+    const arc = ellipseArcBez(el, tail, head, angularSize, way);
+    if (!arc) return NaN;
+    const xs = [tail[0], head[0], ...arc.map((p) => p.x)], ys = [tail[1], head[1], ...arc.map((p) => p.y)];
+    return Math.hypot(minOf(xs) + maxOf(xs) - saved[0] - saved[2], minOf(ys) + maxOf(ys) - saved[1] - saved[3]) / 2;
+  });
+  return Math.abs(off[0] - off[1]) > 0.05 ? (off[0] < off[1] ? 1 : -1) : undefined;
 }

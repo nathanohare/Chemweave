@@ -4,6 +4,7 @@
 // (Cut and Paste) or some of its own rows go, the formula can't be changed as a cell's own
 // is: only the cells whose reading of it is touched change, and the rest keep reading what they did.
 
+import { pushAll } from '../io/min-max';
 import { adjustRef, formulaRefs, mapRefs, qualifyRefs, shiftFormula, type RefToken, type SheetChange } from './formula';
 import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, type CellRef, type Range } from './refs';
 import { newCondFormatId, type CondFormat } from './conditional';
@@ -156,7 +157,7 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
       }
       stay.push(moved);
     }
-    rules.push(...stay.map((x, i) => (i ? kind.fresh(x) : x)));
+    pushAll(rules, stay.map((x, i) => (i ? kind.fresh(x) : x)));
   }
   return { rules, gone };
 }

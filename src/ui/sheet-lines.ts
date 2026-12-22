@@ -4,6 +4,7 @@
 // where it lies below or right of the data.
 
 import { MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
+import type { Sheet } from '../sheet/workbook';
 
 /** The most rows or columns one command sets a size on, hides or shows. */
 export const MAX_LINES = 10000;
@@ -51,4 +52,21 @@ export function usedPart(r: Range, lastRow: number, lastCol: number): Range {
     r2: r.r2 >= MAX_ROWS - 1 ? Math.min(r.r2, Math.max(lastRow, r.r1)) : r.r2,
     c2: r.c2 >= MAX_COLS - 1 ? Math.min(r.c2, Math.max(lastCol, r.c1)) : r.c2,
   };
+}
+
+/**
+ * Give whole columns or rows ([first, last] of each block) a size, as in Excel: 0 hides them, and they
+ * have the size they had when they are shown; any other size shows hidden ones, but not rows a filter leaves out.
+ */
+export function sizeLines(s: Sheet, kind: 'col' | 'row', lines: [number, number][], px: number): void {
+  const shut = Math.round(px) === 0, out = kind === 'row' && !shut ? s.filteredOut() : null;
+  for (const [from, to] of lines) for (let i = from; i <= to; i++) {
+    if (kind === 'col') {
+      if (!shut) s.setColWidth(i, px);
+      if (s.hiddenCols.has(i) !== shut) s.setColHidden(i, shut);
+    } else {
+      if (!shut) s.setRowHeight(i, px);
+      if (s.hiddenRows.has(i) !== shut && !out?.(i)) s.setRowHidden(i, shut);
+    }
+  }
 }

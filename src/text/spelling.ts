@@ -12,6 +12,7 @@
 // element symbols and groups (MeCN, EtOAc, nBuLi, NaOtBu).
 
 import { UNITS } from './chemtext';
+import { trimChars } from './space-runs';
 
 const MAX_ABBREVIATION = 6;
 const MAX_SUGGESTIONS = 6;
@@ -58,7 +59,7 @@ const capitalInside = (w: string) => /[A-Z]/.test(w.slice(1));
 /** Phosphine ligands named "…Phos" (XantPhos, Xantphos, SEGPHOS, CyJohnPhos, tBuXPhos, RuPhos). */
 const PHOS_NAMES = new Set('xant nixant josi seg du dave brett john rock tang wal mandy tania trixie dal bippy dpe am chira x s q a c e g v'.split(' '));
 export function isPhosLigand(word: string): boolean {
-  const w = word.replace(/^['’]+|['’]+$/g, '');
+  const w = trimChars(word, "'’");
   if (w.length < 5 || w.slice(-4).toLowerCase() !== 'phos') return false;
   const head = w.slice(0, -4);
   if (PHOS_NAMES.has(head.toLowerCase()) || madeOfUnits(head)) return true;
@@ -114,7 +115,7 @@ const TRAIL = ')]}"\'”’».,;:!?…*';
 const LATIN = /^[A-Za-zÀ-ɏ'’-]+$/;
 
 function worthChecking(word: string): boolean {
-  const core = word.replace(/^['’]+|['’]+$/g, '');
+  const core = trimChars(word, "'’");
   if (core.length < 2) return false;
   if (core === core.toUpperCase()) return core.length > MAX_ABBREVIATION; // THF, DMSO, HRMS
   if (!capitalInside(core)) return true;
@@ -178,7 +179,7 @@ export interface WordLists { english: string; chemistry: string; lab: string }
 const lines = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
 
 /** The form a word is looked up in (and stored in the person's lists): without apostrophes at its ends, a curly apostrophe made straight, in lower case. */
-const lookupKey = (word: string): string => word.replace(/^['’]+|['’]+$/g, '').replace(/’/g, "'").toLowerCase();
+const lookupKey = (word: string): string => trimChars(word, "'’").replace(/’/g, "'").toLowerCase();
 
 export class Speller {
   /** English words, by how common they are (0 is the most common). */
@@ -231,7 +232,7 @@ export class Speller {
   accepts(word: string): boolean {
     if (this.known(word) || isPhosLigand(word)) return true;
     if (!capitalInside(word)) return false;
-    const core = word.replace(/^['’]+|['’]+$/g, '');
+    const core = trimChars(word, "'’");
     let parts: string[] = core.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? [];
     if (parts.length < 2 || parts.join('') !== core) return false;
     if (LOCANTS.includes(parts[0])) parts = parts.slice(1);
