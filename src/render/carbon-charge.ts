@@ -2,7 +2,8 @@
 
 import type { Atom, Doc } from '../model';
 import type { Vec } from '../geom';
-import { distToSegment, inPolygon, len, norm, sub } from '../geom';
+import { distToSegment, inPolygon, len, norm, passParam, sub } from '../geom';
+import { arialWidth } from '../text-metrics';
 import { chargePrefs, labelBonds } from '../chem/labels';
 
 /**
@@ -21,17 +22,25 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   const spot = (u: Vec, r = 0.8) => ({ x: a.x + u.x * size * r, y: a.y + u.y * size * r });
   const bonds = cancel || chargePrefs.clear || chargePrefs.outside ? labelBonds(doc, a) : [];
   const rings = chargePrefs.outside ? bonds.flatMap((b) => b.rings ?? []) : [];
-  const clear = (p: Vec) => {
+  // (a number with its sign, 2+, is a box; a sign alone is small and round)
+  const w = text.length > 1 ? arialWidth(text, size) / 2 : 0, h = 0.36 * size;
+  const clear = (p: Vec, rings: Vec[][]) => {
     const m = { x: p.x - a.x, y: p.y - a.y };
-    return !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => !b.len || distToSegment(m, { x: 0, y: 0 }, { x: b.x * b.len, y: b.y * b.len }) > 0.35 * size + (b.spread ?? 0));
+    return !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => {
+      if (!b.len) return true;
+      const q = { x: b.x * b.len, y: b.y * b.len }, g = (b.spread ?? 0) + 0.04 * size;
+      if (w) return passParam({ x: 0, y: 0 }, q, { x1: m.x - w - g, y1: m.y - h - g, x2: m.x + w + g, y2: m.y + h + g }) <= 0;
+      return distToSegment(m, { x: 0, y: 0 }, q) > 0.35 * size + (b.spread ?? 0);
+    });
   };
   let at = spot(away);
-  if (bonds.length && !clear(at)) {
+  if (bonds.length && !clear(at, rings)) {
     // the nearest way round that is clear, a little further out where the bonds are close together
     const from = Math.atan2(away.y, away.x);
-    search: for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
+    // (with rings on every side, off the bonds is all there is)
+    search: for (const out of rings.length ? [rings, []] : [[]]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
       const t = from + (side * Math.PI) / 36, p = spot({ x: Math.cos(t), y: Math.sin(t) }, r);
-      if (clear(p)) { at = p; break search; }
+      if (clear(p, out)) { at = p; break search; }
     }
   }
   return { text, size, at };

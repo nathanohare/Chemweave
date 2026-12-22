@@ -154,8 +154,8 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
   }));
 
   it('O⁻ and N⁺: nor does the wide end of a wedge, a hashed wedge or a bold bond, even with a narrow margin', () => withMeasure(measure, () => {
-    for (const marginWidth of [1.6, 0.1]) for (const [z, charge] of [[8, -1], [7, 1]]) for (const display of ['wedge', 'hashWedge', 'hollowWedge', 'bold', 'hash'] as const) for (let d = 0; d < 360; d += 2) {
-      const doc = new Doc(), v = at(d), u = at(d, 1);
+    for (const [marginWidth, long] of [[1.6, L], [0.1, L], [1.6, 12]]) for (const [z, charge] of [[8, -1], [7, 1]]) for (const display of ['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'bold', 'hash'] as const) for (let d = 0; d < 360; d += 2) {
+      const doc = new Doc(), v = at(d, long), u = at(d, 1);
       const [c, x] = doc.edit('Draw', () => {
         doc.style = { ...doc.style, marginWidth };
         const c = doc.addAtom(0, 0), x = doc.addAtom(v.x, v.y, z, { charge });
@@ -167,7 +167,7 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
       for (const ink of chargeInk(run.text, x.x + run.dx, x.y + run.dy, run.size, measure)) for (const k of [-1, 0, 1]) {
         // (each side of the end, and its middle; a wedge narrows to nothing at the carbon)
         const w = k * half, t = display === 'bold' || display === 'hash' ? w : 0;
-        expect(passParam({ x: s.x - u.y * t, y: s.y + u.x * t }, { x: e.x - u.y * w, y: e.y + u.x * w }, ink), `${display} ${z} at ${d}`).toBe(0);
+        expect(passParam({ x: s.x - u.y * t, y: s.y + u.x * t }, { x: e.x - u.y * w, y: e.y + u.x * w }, ink), `${display} ${z} ${long} long at ${d}`).toBe(0);
       }
     }
   }));

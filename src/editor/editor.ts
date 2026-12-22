@@ -4619,7 +4619,10 @@ export class Editor {
     const pad = this.tol(2);
     // (not a hidden or locked figure's atom, an energy diagram's or a Newman projection's, which isn't moved: figureHeld)
     const held = figureHeld(doc);
-    for (const a of doc.atomsNear(p, doc.style.bondLength)) {
+    // (a resized structure's signs sit further out: as far as its largest atoms' would)
+    let big = 1;
+    for (const a of doc.atoms.values()) if (a.charge && (a.s ?? 1) > big) big = a.s!;
+    for (const a of doc.atomsNear(p, doc.style.bondLength * big)) {
       if (this.structuresLocked || held.locked.atoms.has(a.id)) continue;
       const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge && !oleHidden(a) ? this.r.chargeBox(doc, a) : null;
       if (b && p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return a.id;
