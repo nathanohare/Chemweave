@@ -54,7 +54,7 @@ import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote,
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
-import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
+import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
 import { citationNumbers, citationTexts, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
@@ -218,6 +218,8 @@ const WARN = {
   embeddedHtml: 'Pictures in a web page embedded in this file were left out, and its tables were read as lines of text.',
   embeddedLost: 'Content embedded in this file from another format could not be read here, so it was left out.',
   rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
+  turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
+  turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
 };
 
 type Pos = 'base' | 'sub' | 'sup';
@@ -381,7 +383,7 @@ interface WStyle { id: string; type: string; name: string; basedOn?: string; nex
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** The number's own bold and italic (w:lvl/w:rPr). */ r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
-interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
@@ -530,7 +532,7 @@ class DocxReader {
   /** The open bookmarks (by id) that no caption number has come into yet: the next one is theirs. */
   private markWait = new Set<string>();
   private endSeq: number | null = null;
-  private refs: { id: number; mark: string; text: string; above?: boolean; page?: boolean }[] = [];
+  private refs: { id: number; mark: string; text: string; above?: boolean; page?: boolean; /** Its instruction, when it shows a paragraph's number (\\n, \\r or \\w). */ number?: string }[] = [];
   /** The section the next paragraph starts (after a section break). */
   private breakNext: SectionBreak | null = null;
   /** The file's section properties in order (the last is the body's own, for the last section). */
@@ -539,6 +541,8 @@ class DocxReader {
   private lastHf: HeaderFooter = defaultHeaderFooter();
   /** The last linked section with only a first page header and footer of its own, as it looks (none since the last section with its own header and footer). */
   private lastFirst?: HeaderFooter;
+  /** The part each type of header and footer ("header first") was last read from: a section with none of a type takes the one before's (17.10.5). */
+  private hfFrom = new Map<string, { path: string; part: ReturnType<DocxReader['hfPart']>; body?: HfBody }>();
   /** The first section's header and footer (the document's own). */
   private firstHf: HeaderFooter | null = null;
   /** The bibliography bookmark open, and the one met in the paragraph being read. */
@@ -1642,6 +1646,7 @@ class DocxReader {
       if (ref >= 0) {
         const { obj: _o, ...style } = x;
         const text = this.refs[ref].text;
+        if (this.refs[ref].number) this.warn('fields');
         this.refs.splice(ref, 1);
         delete this.objects[x.obj!];
         return { ...style, text };
@@ -3372,6 +3377,7 @@ class DocxReader {
       const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, f.props);
       if (id === null) return;
       f.ref = { id, mark: ref[2], text: '', ...(ref[1] ? { page: true } : /\\p\b/i.test(ins) && !/\\[nrw]\b/i.test(ins) ? { above: true } : {}) };
+      if (!ref[1] && /\\[nrw](?![a-z])/i.test(ins) && !f.inner && this.plainResult(f, simple)) f.ref.number = f.instr;
       this.refs.push(f.ref);
       f.swallow = true;
       return;
@@ -3626,6 +3632,13 @@ class DocxReader {
       else if (marked && ref.text.trim() && [markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim())) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
+    // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
+    for (const ref of this.refs) {
+      if (!ref.number || !ref.text) continue;
+      plain.delete(ref.id);
+      this.objects[ref.id] = { kind: 'field', code: 'word', instr: ref.number, text: ref.text, target: ref.mark };
+    }
+    if ([...plain.values()].some((s) => s.trim())) this.warn('fields');
     if (!plain.size) return;
     const shown = (r: TextRun): TextRun => {
       const { obj: _o, ...style } = r;
@@ -3684,11 +3697,11 @@ class DocxReader {
   private colourOf(c: Element | undefined): string | null {
     if (!c) return null;
     const ok = (v: string | null | undefined) => (v && /^[0-9a-f]{6}$/i.test(v) ? v : null);
-    if (c.localName === 'srgbClr') { const v = ok(c.getAttribute('val')); return v ? `#${v.toLowerCase()}` : null; }
     let hex: string | null = null;
+    if (c.localName === 'srgbClr') hex = ok(c.getAttribute('val'));
     // (a system color without the color it last was: the window's is white, the rest black; a preset color by its name,
     // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
-    if (c.localName === 'sysClr') hex = c.hasAttribute('lastClr') ? ok(c.getAttribute('lastClr')) : c.getAttribute('val') === 'window' ? 'ffffff' : '000000';
+    else if (c.localName === 'sysClr') hex = c.hasAttribute('lastClr') ? ok(c.getAttribute('lastClr')) : c.getAttribute('val') === 'window' ? 'ffffff' : '000000';
     else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();
@@ -3709,7 +3722,7 @@ class DocxReader {
     const name = this.model?.floats?.[Number(pr?.getAttribute('id'))]?.was ?? ownName(pr, box) ?? pr?.getAttribute('name') ?? '';
     // alt text: a structure's own, not the description by SMILES written when it has none
     const descr = kid(box, 'docPr')?.getAttribute('descr')?.trim() ?? '';
-    const alt = descr && !/^Chemical structure( \(SMILES\): | or scheme$)/.test(descr) ? { alt: descr } : {};
+    const alt = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
     // in the line: its own name and hidden mark (a floating figure keeps them on its float)
     const pane = box.localName === 'inline' ? this.paneOf(pr, box) : {};
     const wordPr = Object.keys(pane).length ? { wordPr: pane } : {};
@@ -4223,6 +4236,9 @@ class DocxReader {
     const shown = vmlSize(shape?.getAttribute('style') ?? '');
     // (turned and flipped as Word shows it, the same on every path below)
     const turn = vmlTurn(shape?.getAttribute('style') ?? '');
+    // (its alt text; not the description by SMILES written for a structure that has none of its own)
+    const descr = shape?.getAttribute('alt')?.trim() ?? '';
+    const alt = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
     let embed: Embedded | null = null;
     if (object) {
       const ole = Array.from(object.getElementsByTagNameNS('*', 'OLEObject'))[0];
@@ -4230,7 +4246,7 @@ class DocxReader {
       // one of our structures saved as a ChemDraw object, not changed in ChemDraw since: our drawing
       if (isChemDraw(prog) && ole && this.ourChemdraw(ole, shape, shown, r, ctx, turn)) return;
       // a ChemDraw object is kept with Word's picture of it unless asked to redraw it here (or it has no picture)
-      if (isChemDraw(prog) && (this.deps.convertChemDraw || !img) && this.chemdraw(ole, shown, r, ctx, turn)) return;
+      if (isChemDraw(prog) && (this.deps.convertChemDraw || !img) && this.chemdraw(ole, shown, r, ctx, turn, alt)) return;
       // anything else is kept whole with its picture, and goes back into the Word file as it came
       embed = ole && img ? this.embedded(ole, prog) : null;
       if (ole && !embed) this.warn('ole');
@@ -4242,7 +4258,7 @@ class DocxReader {
       return;
     }
     if (drawn.some((k) => k.localName !== 'shape') || el.getElementsByTagNameNS(VML_NS, 'imagedata').length > 1) this.warn('shapes');
-    this.picture(this.relTarget(rAttr(img, 'id')), shown, r, ctx, null, null, { ...(embed ? { embed } : {}), ...turn });
+    this.picture(this.relTarget(rAttr(img, 'id')), shown, r, ctx, null, null, { ...(embed ? { embed } : {}), ...turn, ...alt });
   }
 
   /** An embedded (not linked) object's part, kept as it is. */
@@ -4276,11 +4292,11 @@ class DocxReader {
     const contents = structuredClone(m.contents);
     // alt text: a structure's own, not the description by SMILES written when it has none
     const descr = shape?.getAttribute('alt')?.trim() ?? '';
-    const alt = descr && !/^Chemical structure( \(SMILES\): | or scheme$)/.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
+    const alt = descr && !MADE_ALT.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
-  private chemdraw(ole: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx, turn: Turn = {}): boolean {
+  private chemdraw(ole: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx, turn: Turn = {}, keep: { alt?: string } = {}): boolean {
     if (!this.deps.chemdraw) return false;
     const path = this.relTarget(rAttr(ole, 'id'));
     const bin = path ? this.pkg.bytes(path) : null;
@@ -4294,7 +4310,7 @@ class DocxReader {
     } catch {
       contents = null;
     }
-    const placed = this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
+    const placed = this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn, keep);
     // (in a table cell the drawing is left out, which is said: nothing of it to tell of)
     if (placed && !ctx.cell) this.oleNotes.join(notes);
     return placed;
@@ -4382,6 +4398,7 @@ class DocxReader {
       for (const tc of this.cellsOf(tr)) {
         const tcPr = kid(tc, 'tcPr');
         const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
+        if (textDirection(this.a(kid(tcPr, 'textDirection')))) this.warn('turnedLost');
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         const shd = this.shadeFill(kid(tcPr, 'shd'));
@@ -4707,6 +4724,8 @@ class DocxReader {
           if (va === 'center' || va === 'bottom') cell.valign = va;
           const mar = readMargins(kid(tcPr, 'tcMar'), this.a.bind(this));
           if (vm !== 'continue' && Object.keys(mar).length) cell.pad = mar;
+          const dir = textDirection(this.a(kid(tcPr, 'textDirection')));
+          if (dir) { cell.textDir = dir; if (dir !== 'lrTbV' && cell.runs.length) this.warn('turnedCells'); }
           at += span;
           row.push({ cell, span, borders: kid(tcPr, 'tcBorders'), vm, ...(tableFill && vm !== 'continue' && (tableFill !== 'ffffff' || styleShades || outerShaded) ? { tfill: tableFill } : {}) });
         }
@@ -5031,7 +5050,17 @@ class DocxReader {
     if (from !== null && from.trim() && Number.isFinite(start) && start >= 0) hf.start = Math.round(start);
     const titlePg = kid(sect, 'titlePg') !== null && this.on(kid(sect, 'titlePg'));
     const refEl = (kind: 'header' | 'footer', type: string) => kids(sect, `${kind}Reference`).find((e) => (this.a(e, 'type') ?? 'default') === type);
-    const refOf = (kind: 'header' | 'footer', type: string) => this.relTarget(rAttr(refEl(kind, type), 'id'));
+    /** The part of a type for this section: its own, or the section before's when it has none of that type (17.10.5 headerReference); null for neither. */
+    const partOf = (kind: 'header' | 'footer', type: string) => {
+      const key = `${kind} ${type}`;
+      if (refEl(kind, type)) {
+        const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
+        if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
+        else this.hfFrom.delete(key);
+      }
+      return this.hfFrom.get(key) ?? null;
+    };
+    const bodyOf = (from: { path: string; body?: HfBody }) => (from.body ??= this.hfBody(from.path));
     const own = (kind: 'header' | 'footer') => !!refEl(kind, 'default');
     // (linked only with no reference of any type: a first-page or even-page one of its own is read, the rest taken from before)
     const anyOwn = (kind: 'header' | 'footer') => kids(sect, `${kind}Reference`).length > 0;
@@ -5048,29 +5077,15 @@ class DocxReader {
     const unnumbered: ['firstHeader' | 'firstFooter', HfBody][] = [];
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
-      let part: { page: { zone: number; prefix: string } | null };
+      let part: { page: { zone: number; prefix: string } | null; rich: boolean };
       if (prev && !own(kind)) {
         hf[kind] = prev[kind];
         if (prev.numbers.startsWith(kind)) { hf.numbers = prev.numbers; hf.prefix = prev.prefix; }
-        part = { page: prev.numbers.startsWith(kind) ? { zone: ['left', 'center', 'right'].indexOf(prev.numbers.split('-')[1]), prefix: prev.prefix ?? '' } : null };
+        part = { page: prev.numbers.startsWith(kind) ? { zone: ['left', 'center', 'right'].indexOf(prev.numbers.split('-')[1]), prefix: prev.prefix ?? '' } : null, rich: !!prev.bodies?.[kind] };
         if (prev.bodies?.[kind]) bodies[kind] = prev.bodies[kind];
-        // the first and even pages' from before, unless this section has its own
-        if (!refEl(kind, 'first')) {
-          // (the last ones written: a section between, linked but for its first page, may have its own)
-          const from = this.lastFirst ?? prev;
-          if (from.bodies?.[`first${Kind}`]) bodies[`first${Kind}`] = from.bodies[`first${Kind}`];
-          if (from.first) first[kind] = from.first[kind];
-          firstUsed ||= !!from.firstPage;
-        }
-        if (!refEl(kind, 'even')) {
-          if (prev.bodies?.[`even${Kind}`]) bodies[`even${Kind}`] = prev.bodies[`even${Kind}`];
-          if (prev.even) even[kind] = prev.even[kind];
-          evenUsed ||= !!prev.oddEven;
-        }
-        if (!refEl(kind, 'first') && !refEl(kind, 'even')) continue;
       } else {
-        const path = refOf(kind, 'default');
-        const got = this.hfPart(path);
+        const from = partOf(kind, 'default');
+        const got = from?.part ?? this.hfPart(null);
         part = got;
         hf[kind] = got.zones;
         if (got.page) {
@@ -5078,17 +5093,17 @@ class DocxReader {
           hf.prefix = got.page.prefix;
         }
         // a logo, a table or formatted text: kept as Word's paragraphs
-        if (got.rich) bodies[kind] = this.hfBody(path!);
+        if (from && got.rich) bodies[kind] = bodyOf(from);
       }
       // a first page header and footer: Word keeps them without Different First Page too (a later section linked to this one may show them)
-      const fp = refOf(kind, 'first');
-      if (fp || (titlePg && own(kind))) {
-        const f = this.hfPart(fp);
+      const fp = partOf(kind, 'first');
+      if (fp || (titlePg && (prev || own(kind)))) {
+        const f = fp?.part ?? this.hfPart(null);
         if (f.page) numberedFirst = true;
         // (a formatted one the same as the other pages' but for its number: known below whether they have one)
-        const alike = titlePg && fp && bodies[kind] && !f.page ? this.hfBody(fp) : null;
+        const alike = titlePg && fp && bodies[kind] && !f.page ? bodyOf(fp) : null;
         if (alike && onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
-        else if (f.rich) { bodies[`first${Kind}`] = this.hfBody(fp!); firstUsed = true; }
+        else if (fp && f.rich) { bodies[`first${Kind}`] = bodyOf(fp); firstUsed = true; }
         // (the other pages' text without its number, as written here for a first page only without
         // its number: that, not a first page of its own)
         else if (f.zones.some((z) => z)) { first[kind] = f.zones; if (!titlePg || f.page || bodies[kind] || f.zones.join('\u0000') !== (hf[kind] ?? []).join('\u0000')) firstUsed = true; else sameText = true; }
@@ -5097,15 +5112,15 @@ class DocxReader {
         else if (titlePg && (hf[kind].some((z) => z) || !!bodies[kind])) firstUsed = true;
       }
       if (oddEven) {
-        const ep = refOf(kind, 'even');
+        const ep = partOf(kind, 'even');
         if (ep) {
-          const e = this.hfPart(ep);
+          const e = ep.part;
           // the same as odd pages' (a section without Different Odd & Even Pages, in a document
           // where another section has it): nothing of its own (coordinators #224)
-          const same = !e.rich && !('rich' in part && part.rich) && e.zones.join('\u0000') === (hf[kind] ?? []).join('\u0000') && e.page?.zone === part.page?.zone && e.page?.prefix === part.page?.prefix;
+          const same = !e.rich && !part.rich && e.zones.join('\u0000') === (hf[kind] ?? []).join('\u0000') && e.page?.zone === part.page?.zone && e.page?.prefix === part.page?.prefix;
           // plain text, with the page number (if any) on the other side from odd pages', as here
           const mirrored = (!e.page && !part.page) || (!!e.page && !!part.page && e.page.zone === 2 - part.page.zone && e.page.prefix === part.page.prefix);
-          const keep = () => { if (e.rich || !mirrored) bodies[`even${Kind}`] = this.hfBody(ep); else even[kind] = e.zones; };
+          const keep = () => { if (e.rich || !mirrored) bodies[`even${Kind}`] = bodyOf(ep); else even[kind] = e.zones; };
           // (kept for later all the same: if the other of header and footer has even pages of its own, these
           // are shown on even pages too, not left blank there)
           if (same) { sameEven.push(keep); continue; }
@@ -5129,10 +5144,13 @@ class DocxReader {
 
   /** Word's Different Odd & Even Pages (settings.xml's w:evenAndOddHeaders, for the whole document). */
   private evenAndOdd(): boolean {
+    if (this.oddEvenOn !== undefined) return this.oddEvenOn;
     const path = this.pkg.relOfType(this.main, DOCX_REL.settings);
     const el = path ? this.pkg.xml(path)?.getElementsByTagNameNS('*', 'evenAndOddHeaders')[0] : null;
-    return !!el && this.on(el);
+    return (this.oddEvenOn = !!el && this.on(el));
   }
+  /** What evenAndOdd found (settings.xml is read once for it, however many sections there are). */
+  private oddEvenOn: boolean | undefined;
 
   /** A header or footer read as paragraphs, with its pictures, tables and fields (its pictures from its own part). */
   private hfBody(path: string): HfBody {
@@ -5206,6 +5224,16 @@ class DocxReader {
           if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || ownEffects(own)) { rich = true; break; }
         }
       }
+      // where each tab goes: the three places are a center and a right stop (its style's count too); with any
+      // others, such as a right one alone, a tab goes elsewhere, and the header is kept as Word's paragraphs
+      const stops = (finalTabs(props) ?? []).map((t) => t.kind);
+      const threePlaces = stops[0] === 'center' && stops[1] === 'right';
+      let tabNo = 0;
+      const tabbed = () => {
+        if (!threePlaces) rich = true;
+        const to = stops[tabNo++];
+        zone = Math.max(zone, to === 'right' ? 2 : to === 'center' ? 1 : Math.min(2, zone + 1));
+      };
       const texts: [string, string, string] = ['', '', ''];
       const fields: { instr: string; result: boolean; hidden?: boolean }[] = [];
       // (a hidden run's text isn't the three places' text: the header is kept as Word's paragraphs, where it stays hidden)
@@ -5239,11 +5267,11 @@ class DocxReader {
             case 'br': case 'cr': add(' '); rich = true; break;
             case 'sym': rich = true; break;
             // (a hidden tab moves nothing, and a hidden page number puts none in, as Word shows them)
-            case 'tab': if (!hiddenRun) zone = Math.min(2, zone + 1); break;
+            case 'tab': if (!hiddenRun) tabbed(); break;
             case 'ptab': { if (hiddenRun) break; const al = c.getAttributeNS(this.W, 'alignment') ?? c.getAttribute('w:alignment'); zone = al === 'center' ? 1 : al === 'right' ? 2 : 0; break; }
             case 'fldSimple': {
               const instr = this.a(c, 'instr') ?? '';
-              if (/^\s*PAGE\b/i.test(instr)) { if (!hiddenRun) pageHere(); }
+              if (/^\s*PAGE\b/i.test(instr)) { if (!hiddenRun) pageHere(); if (hfField(instr)) rich = true; }
               else {
                 // (written the short way, as other programs do: the same as below)
                 if (hfField(instr)) rich = true;
@@ -5649,6 +5677,9 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
   return turnOf(deg + (h !== v ? -own : own), !!inner.flipH !== h, !!inner.flipV !== v);
 }
 
+/** The alt text written for a structure with none of its own (structureAltText). */
+const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
+
 /** A picture's line and shadow (Word's Picture Format) as a frame and one of our two shadows. */
 export function readLook(spPr: Element | null, colour?: (ln: Element) => string | null): FigureLook | null {
   if (!spPr) return null;
@@ -5733,7 +5764,8 @@ function keepUsedMarks(t: DocText): void {
  */
 function hfField(instr: string): boolean {
   const s = instr.trim();
-  return !!s && !/^PAGE\b/i.test(s);
+  // (a page number with a switch of its own, PAGE \* roman, too: a plain header's has the document's format)
+  return !!s && (!/^PAGE\b/i.test(s) || !!parseFieldInstr(instr)?.instr);
 }
 
 /** Whether a run's text has effects a header's three places can't show: capitals, a line through it, spacing, a raised position, an outline, a glow, a border, a scale. */

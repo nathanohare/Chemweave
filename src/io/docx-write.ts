@@ -59,6 +59,7 @@ import { NOTE_SCALE, PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf
 import { connectorSpPr, flipAttrs, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
 import { geoDef } from '../design/geo';
 import { shapeOrder } from '../objects';
+import { applyColorMods } from './dml-color';
 import { addChart, keptCopy, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
@@ -67,7 +68,7 @@ import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, 
 import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
-  BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
+  BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
 import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
@@ -2366,6 +2367,8 @@ class DocxWriter {
         tcPr.push(bordersXml('tcBorders', lines));
         if (cell.fill) tcPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${hex6(cell.fill)}"/>`);
         if (cell.pad) tcPr.push(marginsXml('tcMar', cell.pad));
+        // (a turned cell's text, as Word had it: between its margins and its place up and down, 17.4.65 tcPr)
+        if (cell.textDir && textDirection(cell.textDir)) tcPr.push(`<w:textDirection w:val="${cell.textDir}"/>`);
         if (cell.valign) tcPr.push(`<w:vAlign w:val="${cell.valign}"/>`);
         if (under) { cells.push(`<w:tc><w:tcPr>${tcPr.join('')}</w:tcPr><w:p/></w:tc>`); continue; }
         // the cell's paragraphs, set as the text is, lined up as the cell is; a table in the cell as Word's table in it
@@ -3108,7 +3111,9 @@ export function gradFirst(xml: string): string | undefined {
   const gs = /<a:gs\b[^>]*>([\s\S]*?)<\/a:gs>/.exec(xml)?.[1] ?? '';
   const c = /^\s*<a:srgbClr val="([0-9A-Fa-f]{6})"\s*(\/>|>([\s\S]*?)<\/a:srgbClr>)/.exec(gs);
   if (!c || /<a:alpha(Mod|Off)?\b/.test(c[3] ?? '')) return undefined;
-  return `#${c[1].toLowerCase()}`;
+  // (with its lighter and darker changes: 20.1.2.3)
+  const mods = [...(c[3] ?? '').matchAll(/<a:(\w+)(?:\s+val="([^"]*)")?\s*\/>/g)].map((m) => ({ localName: m[1], getAttribute: () => m[2] ?? null }));
+  return applyColorMods(c[1], mods).toLowerCase();
 }
 
 /** A paragraph's borders (w:pBdr, Word's spacing from the text) and shading (w:shd). */
