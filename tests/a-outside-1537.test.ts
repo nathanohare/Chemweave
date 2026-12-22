@@ -7,7 +7,7 @@ import { Workbook } from '../src/sheet/workbook';
 import { hammettSigma } from '../src/sheet/fn-chem';
 import { readSdf, sdfText } from '../src/io/sheet-files';
 import { valuesFileLeavesOut, valuesFileLoses } from '../src/workspace';
-import { ACS } from '../src/style';
+import { ACS_1996 } from '../src/style';
 
 describe('INDIRECT and OFFSET that use only the place of a cell', () => {
   for (const n of [5, 40]) it(`a chain of ${n} counted from its own first cell is right, typed and after an edit`, () => {
@@ -43,7 +43,7 @@ describe('text an SD file has no place for', () => {
     book.edit('Insert', () => s.insertRows(0, 1));
     expect(valuesFileLeavesOut(book, 'sdf')).toBe('');
     book.edit('Type', () => s.setInput(0, 1, 'Batch 34'));
-    expect(sdfText(s, ACS)).not.toContain('Batch 34');
+    expect(sdfText(s, ACS_1996)).not.toContain('Batch 34');
     expect(valuesFileLeavesOut(book, 'sdf')).toBe('the text above or below the table');
     expect(valuesFileLoses(s, 'sdf')).toBe(true);
     expect(valuesFileLoses(s, 'sd')).toBe(true);
@@ -55,7 +55,7 @@ describe('text an SD file has no place for', () => {
     book.edit('Type', () => s.setInput(2, 1 - Math.min(col, 1) || 1, '90'));
     expect(valuesFileLoses(s, 'sdf')).toBe(false);
     book.edit('Type', () => s.setInput(s.lastRow + 3, col, 'Measured twice'));
-    expect(sdfText(s, ACS)).not.toContain('Measured twice');
+    expect(sdfText(s, ACS_1996)).not.toContain('Measured twice');
     expect(valuesFileLoses(s, 'sdf')).toBe(true);
   });
 });
