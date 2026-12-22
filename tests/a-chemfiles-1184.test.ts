@@ -427,6 +427,8 @@ describe('a chair in a Chem4Word structure (Word)', () => {
   const named = (cml: string) => cml.replace('<cml:molecule id="m1">', NAMED);
   const contentsOf = (d: Doc) => ({ atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [], arrows: [], shapes: [] });
   const chairOf = (smi: string) => { const d = drawn(smi); shaped(d, 'chair'); return d; };
+  /** The CML as earlier versions saved it, each wedge a chair's shape shows a wedge Chem4Word draws (coordinators #1629). */
+  const earlier = (cml: string) => cml.replace(/ c4w:shapeWedge="([WH])"\/>/g, '><cml:bondStereo>$1</cml:bondStereo></cml:bond>');
   /** The configuration the engine reads for contents. */
   const read = (c: ReturnType<typeof readCml>) => { const d = new Doc(); d.restoreContents(c!); return canonical(toMolfile(d, d.atoms.keys()).molblock); };
 
@@ -454,6 +456,10 @@ describe('a chair in a Chem4Word structure (Word)', () => {
       const cml = writeCml(d.contents(), 'g');
       const back = readCml(cml)!;
       expect(read(back)).toBe(smi);
+      // (and from a file an earlier version saved)
+      expect(earlier(cml)).toMatch(/bondStereo>[WH]</);
+      expect(read(readCml(earlier(cml)))).toBe(smi);
+      expect(writeCml(d.contents(), 'g', named(earlier(cml)))).toContain('kept name');
       // (and saved again, from the drawing or as opened from the file, it keeps its name)
       expect(writeCml(d.contents(), 'g', named(cml))).toContain('kept name');
       expect(writeCml(back, 'g', named(cml))).toContain('kept name');
@@ -474,16 +480,19 @@ describe('a chair in a Chem4Word structure (Word)', () => {
           // (turned on the page and moved, and from a file saved with no wedges, too)
           const turned = { ...a, atoms: a.atoms.map((x) => ({ ...x, x: 50 + x.x * 0.8 - x.y * 0.6, y: x.x * 0.6 + x.y * 0.8 })) };
           expect(writeCml(turned, 'g', old)).toContain('kept name');
-          const bare = old.replace(/ c4w:display="solid"><cml:bondStereo>[WH]<\/cml:bondStereo><\/cml:bond>/g, '/>');
-          expect(bare).not.toContain('bondStereo');
+          const bare = old.replace(/ c4w:display="solid" c4w:shapeWedge="[WH]"/g, '');
+          expect(bare).not.toBe(old);
+          expect(bare).not.toMatch(/bondStereo|shapeWedge/);
           expect(writeCml(readCml(bare)!, 'g', bare)).toContain('kept name');
           expect(writeCml(b, 'g', old)).not.toContain('kept name');
+          expect(writeCml(a, 'g', earlier(old))).toContain('kept name');
+          expect(writeCml(b, 'g', earlier(old))).not.toContain('kept name');
         }
       }
     }
   });
 
-  it('is written with the wedges its shape shows, and reads back with plain bonds', () => {
+  it('is written with plain bonds, as drawn, and reads back the same', () => {
     const smi = 'C[C@@H]1CCCC[C@H]1C';
     for (const keepDepth of [true, false]) {
       const doc = drawn(smi);
@@ -491,7 +500,10 @@ describe('a chair in a Chem4Word structure (Word)', () => {
       if (!keepDepth) for (const a of doc.atoms.values()) delete a.depth;
       const c = { atoms: [...doc.atoms.values()], bonds: [...doc.bonds.values()], captions: [], arrows: [], shapes: [] };
       // (Chem4Word's x2 and y2 are its page's, y down, as this program's: writeCml)
-      const cml = new DOMParser().parseFromString(writeCml(c, 'guid-1'), 'text/xml');
+      const text = writeCml(c, 'guid-1');
+      expect(text).not.toContain('bondStereo');
+      // (the wedges its shape shows, noted for this program, give its configuration)
+      const cml = new DOMParser().parseFromString(earlier(text), 'text/xml');
       const atoms = [...cml.getElementsByTagName('cml:atom')].map((a, i) => ({ id: i + 1, key: a.getAttribute('id')!, z: 6, x: +a.getAttribute('x2')!, y: +a.getAttribute('y2')! }));
       const key = new Map(atoms.map((a) => [a.key, a.id]));
       const bonds = [...cml.getElementsByTagName('cml:bond')].map((b) => {
@@ -501,9 +513,13 @@ describe('a chair in a Chem4Word structure (Word)', () => {
       });
       expect(bonds.filter((b) => b.stereo).length).toBeGreaterThan(0);
       expect(outsideSmiles(atoms, bonds)).toBe(canonical(smi));
-      // (opened here again: the chair's bonds plain, as drawn)
-      const back = readCml(writeCml(c, 'guid-1'))!;
-      expect(back.bonds.every((b) => b.display === 'solid')).toBe(true);
+      // (opened here again, from this file or an earlier version's: the chair's bonds plain, as drawn)
+      for (const saved of [text, earlier(text)]) {
+        const back = readCml(saved)!;
+        expect(back.bonds.every((b) => b.display === 'solid')).toBe(true);
+        expect(read(back)).toBe(canonical(smi));
+        expect(writeCml(back, 'guid-1')).not.toContain('bondStereo');
+      }
     }
   });
 
@@ -518,14 +534,15 @@ describe('a chair in a Chem4Word structure (Word)', () => {
     expect(writeCml(readCml(old)!, 'g', old)).toContain('trans-1,2-dimethylcyclohexane');
   });
 
-  it('is written with its wedges when drawn at another bond length', () => {
+  it('is written plain, its configuration noted, when drawn at another bond length', () => {
     const smi = 'C[C@@H]1CCCC[C@H]1C';
     const doc = drawn(smi);
     shaped(doc, 'chair');
     for (const a of doc.atoms.values()) delete a.depth;
     // (the drawing three times as large, as a Word drawing's contents carry no style)
     const c = { atoms: [...doc.atoms.values()].map((a) => ({ ...a, x: a.x * 3, y: a.y * 3 })), bonds: [...doc.bonds.values()], captions: [], arrows: [], shapes: [] };
-    const cml = new DOMParser().parseFromString(writeCml(c, 'g'), 'text/xml');
-    expect(cml.getElementsByTagName('cml:bondStereo').length).toBeGreaterThan(0);
+    const cml = writeCml(c, 'g');
+    expect(cml).not.toContain('bondStereo');
+    expect(cml).toMatch(/c4w:shapeWedge="[WH]"/);
   });
 });

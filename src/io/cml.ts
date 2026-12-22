@@ -222,9 +222,12 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     let display: Bond['display'] = stereo === 'W' ? 'wedge' : stereo === 'H' ? 'hashWedge' : stereo === 'S' ? 'wavy' : stereo === 'Thick' ? 'bold' : order === PARTIAL ? 'dash' : 'solid';
     // our own look for it, while its stereo mark is still the one written beside it
     const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
-    if (own && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo) display = own as Bond['display'];
-    // (a chair's plain bond written as the wedge its shape shows, writeCml: plain again here, where
+    // (a chair's plain bond with the wedge its shape shows noted beside it, writeCml: plain here, where
     // the shape still shows it, shapeWedgesRead)
+    const noted = shapeMark(b);
+    if (own === 'solid' && !stereo && noted && order === 1) wedges.set(next, { display: noted === 'W' ? 'wedge' : 'hashWedge', a1 });
+    else if (own && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo) display = own as Bond['display'];
+    // (the same as an earlier version wrote it, as a wedge Chem4Word draws)
     else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) { wedges.set(next, { display: display as 'wedge' | 'hashWedge', a1 }); display = 'solid'; }
     ids.set(b, next);
     bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto' });
@@ -665,6 +668,12 @@ function holdsStated(stated: [string, string][], counts: Map<string, number>): b
   return true;
 }
 
+/** The wedge (W or H) noted beside a plain bond for the configuration its ring's shape shows (writeCml), or none. */
+function shapeMark(b: Element): '' | 'W' | 'H' {
+  const v = b.getAttributeNS(C4W_NS, 'shapeWedge') ?? b.getAttribute('c4w:shapeWedge');
+  return v === 'W' || v === 'H' ? v : '';
+}
+
 /** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels, and where it is), by the molecule's chemistry. */
 function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
   const out = new Map<string, KeptMolecule[]>();
@@ -706,14 +715,14 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
       // (the order as this program reads it and writes it again: a hydrogen bond is partial01, partial12 is A)
-      const mark = stereoMark(all(b, 'bondStereo')[0], orderValue(cmlOrder(b)));
+      const mark = stereoMark(all(b, 'bondStereo')[0], orderValue(cmlOrder(b))) || shapeMark(b);
       // (a look of Chem4Word's own that isn't a wedge's or a plain line's: a dative, hydrogen, ionic or dashed bond, which the valence doesn't count as a bond)
       const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
       const looks = !own || own === 'solid' || own in STEREO_OUT;
       // (a dashed partial bond's dashes are its order's, as writeCml's sigBonds has them: no look of its own)
       const order = orderValue(cmlOrder(b));
       const kind = own && (SIG_KINDS as readonly string[]).includes(own) && !(own === 'dash' && order === PARTIAL) ? own : '';
-      // (a chair's plain bond written as the wedge its shape shows is plain, its centre's configuration
+      // (a chair's plain bond with the wedge its shape shows noted, or written as that wedge by an earlier version, is plain, its centre's configuration
       // told by `hand`, as writeCml's signature has it; `drawn`: read here as that wedge, its shape not showing it)
       const chair = notes.wedges.has(notes.ids.get(b) ?? -1);
       const drawn = chair && drawnAs.get(notes.ids.get(b)!) !== 'solid' ? mark : '';
@@ -834,13 +843,13 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     });
     const bondXml = bonds.map((b, i) => {
       const order = orderOut(b.order);
-      // (a plain bond of a chair or boat that a wedge there shows the shape's configuration by, for
-      // Chem4Word, which reads a configuration only from wedges: written as that wedge, its look
-      // still plain here, c4w:display="solid"; coordinators #1151)
+      // (a plain bond of a chair or boat is written plain, so Chem4Word draws it as it is drawn here
+      // (the maintainer's choice, coordinators #1629). CML has no depths, so the wedge that shows the
+      // shape's configuration is only noted beside it, for this program to read back: shapeMark)
       const w = shapeWedgeOf(b);
-      const stereo = STEREO_OUT[w ? w.display : b.display];
+      const stereo = STEREO_OUT[b.display];
       // a look the stereo mark (or, for a partial bond, its order) doesn't say
-      const own = w || b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
+      const own = w ? ` c4w:display="solid" c4w:shapeWedge="${STEREO_OUT[w.display]}"` : b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       const [p, q] = w ? [w.a1, w.a2] : [b.a1, b.a2];
       return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;

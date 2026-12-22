@@ -29,6 +29,7 @@ import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { cdxmlDrawing } from '../src/io/clipboard';
 import { drawnDepthWedges } from '../src/chem/ring-views';
 import { toMolfile } from '../src/chem/molfile';
+import { wedgedChairCdxml } from './chair-wedge-files';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 
 const BETA_GLUCOSE = 'C([C@@H]1[C@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O';
@@ -154,7 +155,11 @@ describe('a chain of sugars drawn as chairs', () => {
     const doc = sugarChain(TURNS);
     expect(stereoBonds(doc)).toBe(0);
     const xml = writeCdxml(doc);
-    expect(xml).toMatch(/Display="Wedge/);
+    expect(xml).not.toMatch(/Display="(Wedge|WedgedHash)/);
+    const old = wedgedChairCdxml(doc);
+    expect(old).toMatch(/Display="Wedge/);
+    expect(stereoBonds(readCdxml(old).doc)).toBe(0);
+    expect(looks(readCdxml(old).doc)).toBe(looks(doc));
     const back = readCdxml(xml).doc;
     expect(stereoBonds(back)).toBe(0);
     expect(looks(back)).toBe(looks(doc));

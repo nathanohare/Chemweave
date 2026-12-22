@@ -1463,8 +1463,9 @@ export function keepShapeWedges(doc: Doc, want: ReadonlyMap<number, { display: B
 
 /**
  * Wedges, at the atoms' drawn places, that show the configuration a chair, boat or other ring
- * drawn in perspective shows by its shape (its atoms' depths): what a file for another program
- * carries, as other programs read a configuration only from wedges and hashes (coordinators #388).
+ * drawn in perspective shows by its shape (its atoms' depths). They tell whether a file read here
+ * still shows the configuration it was saved with: CDXML saved before coordinators #1629 has them as
+ * wedges, and a Chem4Word structure has them noted (cml.ts, shapeMark).
  * Empty for structures with no ring drawn in perspective.
  */
 export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {

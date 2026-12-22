@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
 // Fixes for the verified outside-review findings on chair stereo in CDXML and mirrored PowerPoint
-// structures (coordinators #321 on #1148, from #388 and #393).
+// structures (coordinators #321 on #1148, from #388 and #393). The app no longer gives a chair
+// wedges in a file (coordinators #1629): the files read here are made as earlier versions saved them.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
@@ -10,6 +11,7 @@ import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { readCdxml, CHAIR_WEDGE_NOTE } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { wedgedChairCdxml } from './chair-wedge-files';
 import { MORE_TAG } from '../src/io/cdxml-more';
 import { possibleStereocentres } from '../src/chem/stereo';
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
@@ -61,19 +63,20 @@ function otherProgram(xml: string): string {
 }
 
 describe('chair stereo in CDXML (#321 on #1148)', () => {
-  it('gives wedges for a chair drawn with no depths (its shape alone shows its configuration)', () => {
+  it('reads a chair drawn with no depths by its shape, from a file with wedges and from one saved now', () => {
     const doc = noDepths(template('b-glc-chair'));
-    // (Chemweave reads it from the shape: the file says the same to another program)
     expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
-    const xml = writeCdxml(doc);
-    expect(otherProgram(xml)).toBe(canonical(BETA_GLUCOSE));
-    const back = readCdxml(xml).doc;
-    expect([...back.bonds.values()].every((b) => b.display === 'solid')).toBe(true);
-    expect(smilesOf(back)).toBe(canonical(BETA_GLUCOSE));
+    const old = wedgedChairCdxml(doc);
+    expect(otherProgram(old)).toBe(canonical(BETA_GLUCOSE));
+    for (const xml of [old, writeCdxml(doc)]) {
+      const back = readCdxml(xml).doc;
+      expect([...back.bonds.values()].every((b) => b.display === 'solid')).toBe(true);
+      expect(smilesOf(back)).toBe(canonical(BETA_GLUCOSE));
+    }
   });
 
   it('leaves no wedge behind when a bond it wedged was changed and the depths taken off', () => {
-    const opened = readCdxml(writeCdxml(template('trans-hydrindane'))).doc;
+    const opened = readCdxml(wedgedChairCdxml(template('trans-hydrindane'))).doc;
     opened.bulk(() => {
       for (const b of opened.bonds.values()) opened.updateBond(b.id, { color: '#ff0000' });
       for (const a of opened.atoms.values()) opened.updateAtom(a.id, { depth: undefined, xyz: undefined });
@@ -82,7 +85,7 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
   });
 
   it('keeps the file\'s wedges where the drawing read no longer shows the configuration (its depths dropped elsewhere)', () => {
-    const xml = writeCdxml(template('trans-hydrindane'));
+    const xml = wedgedChairCdxml(template('trans-hydrindane'));
     // (each of our settings tags on a structure taken out, as a program that drops what it doesn't know would)
     const dropped = xml.split('<objecttag').map((part, i) => (i && part.includes(`Name="${MORE_TAG}"`) ? part.slice(part.indexOf('/>') + 2) : (i ? '<objecttag' : '') + part)).join('');
     expect(dropped).not.toBe(xml);
@@ -99,12 +102,12 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
       const c = Math.cos(turn), s = Math.sin(turn);
       doc.bulk(() => { for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * c - (a.y - cy) * s, y: cy + (a.x - cx) * s + (a.y - cy) * c }); } });
       expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
-      const xml = writeCdxml(doc);
+      const xml = wedgedChairCdxml(doc);
       expect(otherProgram(xml)).toBe(canonical(BETA_GLUCOSE));
       const dropped = xml.split('<objecttag').map((part, i) => (i && part.includes(`Name="${MORE_TAG}"`) ? part.slice(part.indexOf('/>') + 2) : (i ? '<objecttag' : '') + part)).join('');
       const back = readCdxml(dropped).doc;
       expect(smilesOf(back)).toBe(canonical(BETA_GLUCOSE));
-      expect(otherProgram(writeCdxml(back))).toBe(canonical(BETA_GLUCOSE));
+      expect(otherProgram(wedgedChairCdxml(back))).toBe(canonical(BETA_GLUCOSE));
     }
   });
 
@@ -183,7 +186,7 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
       const c = Math.cos(turn), s = Math.sin(turn);
       doc.bulk(() => { for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * c - (a.y - cy) * s, y: cy + (a.x - cx) * s + (a.y - cy) * c }); } });
       // (every objecttag taken out, as a program that keeps none would save it)
-      const bare = writeCdxml(doc).split('<objecttag').map((part, i) => (i ? part.slice(part.indexOf('/>') + 2) : part)).join('');
+      const bare = wedgedChairCdxml(doc, false).split('<objecttag').map((part, i) => (i ? part.slice(part.indexOf('/>') + 2) : part)).join('');
       expect(bare).not.toContain('objecttag');
       expect(otherProgram(bare)).toBe(canonical(BETA_GLUCOSE));
       const back = readCdxml(bare).doc;
@@ -191,19 +194,22 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
     }
   });
 
-  it('gives wedges for the ring fusion of puckered rings with no six-membered ring', () => {
+  it('finds the configuration of the ring fusion of puckered rings with no six-membered ring', () => {
     // cis ring fusions as the templates are named: cis-bicyclo[3.3.0]octane and
     // cis-perhydroazulene, written on the pattern of cis-hydrindane, PubChem CID 643587 (both
     // fusion atoms with the same mark)
     for (const [id, smi] of [['bicyclo330', 'C1C[C@H]2CCC[C@H]2C1'], ['perhydroazulene', 'C1CC[C@H]2CCC[C@H]2CC1']]) {
       const doc = template(id);
       expect(smilesOf(doc)).toBe(canonical(smi));
-      expect(otherProgram(writeCdxml(doc))).toBe(canonical(smi));
+      expect(otherProgram(wedgedChairCdxml(doc))).toBe(canonical(smi));
+      // (saved as drawn, and read again with the same configuration)
+      expect(writeCdxml(doc)).not.toMatch(/Display="(Wedge|WedgedHash)/);
+      expect(smilesOf(readCdxml(writeCdxml(doc)).doc)).toBe(canonical(smi));
     }
   });
 
   it('draws plain and notes a chair wedge changed in another program that disagrees with the chair kept with its depths', () => {
-    const xml = writeCdxml(template('b-glc-chair'));
+    const xml = wedgedChairCdxml(template('b-glc-chair'));
     // (one wedge word turned to its hash, as another program would save a changed wedge; its tag kept)
     const k = xml.search(/Display="Wedge(Begin|End)"/);
     expect(k).toBeGreaterThan(-1);
@@ -214,7 +220,7 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
     // (the conflicting wedge drawn plain: the drawing, the file saved again and the engine agree)
     expect([...back.doc.bonds.values()].every((b) => b.display === 'solid')).toBe(true);
     expect(smilesOf(back.doc)).toBe(canonical(BETA_GLUCOSE));
-    expect(otherProgram(writeCdxml(back.doc))).toBe(canonical(BETA_GLUCOSE));
+    expect(smilesOf(readCdxml(writeCdxml(back.doc)).doc)).toBe(canonical(BETA_GLUCOSE));
   });
 
   it('reads a turned chair marked with hollow wedges and none of our tags as its wedges show it', () => {
@@ -223,17 +229,18 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
     const cx = ids.reduce((t, id) => t + doc.atoms.get(id)!.x, 0) / ids.length, cy = ids.reduce((t, id) => t + doc.atoms.get(id)!.y, 0) / ids.length;
     const c = Math.cos(2.6), sn = Math.sin(2.6);
     doc.bulk(() => { for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * c - (a.y - cy) * sn, y: cy + (a.x - cx) * sn + (a.y - cy) * c }); } });
-    const bare = writeCdxml(doc).split('<objecttag').map((part, i) => (i ? part.slice(part.indexOf('/>') + 2) : part)).join('').replace(/Display="Wedge(Begin|End)"/g, 'Display="HollowWedge$1"');
+    const bare = wedgedChairCdxml(doc, false).split('<objecttag').map((part, i) => (i ? part.slice(part.indexOf('/>') + 2) : part)).join('').replace(/Display="Wedge(Begin|End)"/g, 'Display="HollowWedge$1"');
     expect(bare).toContain('HollowWedge');
     expect(smilesOf(readCdxml(bare).doc)).toBe(canonical(BETA_GLUCOSE));
   });
 
-  it('gives wedges for a chair structure scaled very small', () => {
+  it('finds the configuration of a chair structure scaled very small', () => {
     const doc = template('trans-hydrindane');
     const k = 0.1;
     doc.bulk(() => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { x: 200 + (a.x - 200) * k, y: 200 + (a.y - 200) * k, ...(a.depth !== undefined ? { depth: a.depth * k } : {}), s: (a.s ?? 1) * k }); });
     expect(smilesOf(doc)).toBe(canonical(TRANS_HYDRINDANE));
-    expect(otherProgram(writeCdxml(doc))).toBe(canonical(TRANS_HYDRINDANE));
+    expect(otherProgram(wedgedChairCdxml(doc))).toBe(canonical(TRANS_HYDRINDANE));
+    expect(smilesOf(readCdxml(writeCdxml(doc)).doc)).toBe(canonical(TRANS_HYDRINDANE));
   });
 
   it('finds the centres of an atom with a fractional charge from a damaged file without failing', () => {

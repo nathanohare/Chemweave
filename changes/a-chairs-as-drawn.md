@@ -1,0 +1,2 @@
+Changed: Files: a ring drawn as a chair, a boat or another shape in perspective is now saved to CDXML and CDX, and copied to ChemDraw, exactly as it is drawn, with no wedges or hashes added, so it is drawn the same in every program. Wedges you draw yourself are kept, and Chemweave still reads the ring's stereochemistry from its shape. Files saved before open as they did, and lose the added wedges when saved again.
+Changed: Document: a chair in a Chem4Word structure is saved as it is drawn too, so Chem4Word no longer draws wedges on it.
