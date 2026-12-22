@@ -4,7 +4,6 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { Molecule, Resources } from 'openchemlib';
 import { circleRing } from '../src/chem/aromatic';
 import { buildModel, searchModel, type Model3d } from '../src/chem/model3d-build';
-import { withDoubleBonds } from '../src/chem/model3d-rings';
 import { toMolfile } from '../src/chem/molfile';
 import { buildPose } from '../src/chem/pose3d';
 import { moleculeAt } from '../src/chem/torsion-scan';
@@ -78,27 +77,55 @@ describe('a 3-D model of circled rings and Ph labels', () => {
     expect(hand(built(chiral(true))!)).toBe(hand(built(chiral(false))!));
   });
   it('is the same in a conformer search, a torsion scan and the drawn pose', () => {
-    const mol = labelled(6, ['Ph']);
+    const mol = labelled(6, ['Ph']); // toluene, C7H8 (PubChem CID 1140)
     const m = searchModel(mol, { starts: 4, rmsd: 0.5, window: 10 })!;
     expect(count(m, 1)).toBe(8);
     expect(moleculeAt(mol, m.conformers[0].xyz)?.getAllAtoms()).toBe(15);
     const cues = { xy: C6.map((_, i): [number, number] => [28.8 * Math.cos(i * Math.PI / 3), 28.8 * Math.sin(i * Math.PI / 3)]), wedges: [], near: [[0, 1]] as [number, number][], far: [] };
     expect(buildPose(ringMolfile(C6), cues, 28.8)).toEqual(buildPose(ringMolfile(C6, undefined, false), cues, 28.8));
   });
-  it('finds the double bonds of large fused rings', () => {
-    // (coronene and hexa-peri-hexabenzocoronene; no source needed: the formula is compared with the one before the bonds were changed)
-    for (const smiles of ['c1cc2ccc3ccc4ccc5ccc6ccc1c1c2c3c4c5c61', 'c1cc2c3cccc4c3c3c5c2c(c1)c1cccc2c1c5c1c5c2cccc5c2cccc5c2c1c3c1c4cccc51']) {
-      const mol = Molecule.fromSmiles(smiles);
-      const h = mol.getMolecularFormula().formula;
-      mol.ensureHelperArrays(Molecule.cHelperRings);
-      for (let b = 0; b < mol.getAllBonds(); b++) if (mol.isAromaticBond(b)) mol.setBondType(b, Molecule.cBondTypeDelocalized);
-      expect(mol.getMolecularFormula().formula).not.toBe(h);
-      expect(withDoubleBonds(mol).getMolecularFormula().formula).toBe(h);
+  it('is right on a metal', () => {
+    // a ring with ZnCl, or Cr bonded to each carbon, and nothing more: C4H4N as in pyrrole less its H (PubChem CID 8027, C4H5N),
+    // and C6H6 as in benzene (CID 241), whose hydrogens stay in (benzene)chromium complexes (Fischer and Hafner, Z. Naturforsch. B 1955, 10, 665)
+    const zinc = built(ringMolfile([7, 6, 6, 6, 6], (d, ids) => { const zn = d.addAtom(60, 0, 30).id; d.addBond(ids[0], zn); d.addBond(zn, d.addAtom(88, 0, 17).id); }));
+    expect(count(zinc, 1)).toBe(4);
+    const chromium = built(ringMolfile(C6, (d, ids) => { const cr = d.addAtom(3, 2, 24).id; for (const a of ids) d.addBond(a, cr); }));
+    expect(count(chromium, 1)).toBe(6);
+  });
+  it('is right for rings with Si, As, B and an N whose hydrogen the file leaves out', async () => {
+    const { withDoubleBonds } = await import('../src/chem/model3d-rings');
+    const hydrogens = (els: number[]) => {
+      const m = new Molecule(16, 16);
+      els.forEach((z) => m.addAtom(z));
+      els.forEach((_, i) => m.setBondType(m.addBond(i, (i + 1) % els.length), Molecule.cBondTypeDelocalized));
+      withDoubleBonds(m);
+      return els.reduce((n, _, i) => n + m.getImplicitHydrogens(i), 0);
+    };
+    // PubChem: pyrrole C4H5N (CID 8027), imidazole C3H4N2 (CID 795), pyrazine C4H4N2 (CID 9261), borazine B3H6N3 (CID 138768);
+    // silabenzene C5H6Si (Maier, Angew. Chem. Int. Ed. 1980, 19, 52), arsabenzene C5H5As (Ashe, J. Am. Chem. Soc. 1971, 93, 3293)
+    expect([[7, 6, 6, 6, 6], [7, 6, 7, 6, 6], [7, 6, 6, 7, 6, 6], [5, 7, 5, 7, 5, 7], [14, 6, 6, 6, 6, 6], [33, 6, 6, 6, 6, 6]].map(hydrogens)).toEqual([5, 4, 4, 6, 6, 5]);
+  });
+  it('finds the double bonds of a large cage, however its atoms are numbered', async () => {
+    const { withDoubleBonds } = await import('../src/chem/model3d-rings');
+    // buckminsterfullerene, all carbon (Kroto et al., Nature 1985, 318, 162): its 60 atoms as rings of 5, 15, 20, 15 and 5
+    const bonds: [number, number][] = [];
+    const cycle = (from: number, n: number) => { for (let i = 0; i < n; i++) bonds.push([from + i, from + (i + 1) % n]); };
+    cycle(0, 5); cycle(5, 15); cycle(20, 20); cycle(40, 15); cycle(55, 5);
+    for (let i = 0; i < 5; i++) {
+      bonds.push([i, 5 + 3 * i], [5 + 3 * i + 1, 20 + 4 * i], [5 + 3 * i + 2, 20 + 4 * i + 3]);
+      bonds.push([20 + 4 * i + 1, 40 + 3 * i], [20 + 4 * i + 2, 40 + 3 * i + 1], [40 + 3 * i + 2, 55 + i]);
+    }
+    for (let turn = 1; turn < 60; turn += 6) {
+      if (turn % 5 === 0) continue;
+      const m = new Molecule(64, 96);
+      for (let i = 0; i < 60; i++) m.addAtom(6);
+      for (const [a, b] of bonds) m.setBondType(m.addBond(a * turn % 60, b * turn % 60), Molecule.cBondTypeDelocalized);
+      expect(withDoubleBonds(m).getMolecularFormula().formula).toBe('C60');
     }
   });
   it('is refused where the ring has no pattern of double bonds', () => {
-    // (a radical cation drawn on one atom: C–H with + and an unpaired electron leaves five carbons to pair)
-    const lone = ringMolfile(C6).replace(/^( +1 +2) +4/m, '$1  1').replace(/^( +6 +1) +4/m, '$1  1');
-    expect(() => built(lone)).toThrow(/double bonds/);
+    // (a six-membered ring with one CH2 in it: five carbons to pair)
+    const odd = ringMolfile(C6).replace(/^( +1 +2) +4/m, '$1  1').replace(/^( +6 +1) +4/m, '$1  1');
+    expect(() => built(odd)).toThrow(/double bonds/);
   });
 });
