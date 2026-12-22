@@ -240,6 +240,15 @@ export interface CtabExtra {
   repeats?: MRepeat[];
 }
 
+/**
+ * Whether a label is a nitrogen (or phosphorus) joined to a metal, NLi or NMgBr. In a ring drawn with a circle, whether
+ * that bond is its own (N-lithiopyrrole) or its lone pair given (a pyridine's N) depends on its double bonds.
+ */
+function metalOnNitrogen(label: string): boolean {
+  const g = labelGraph(label, 2), first = g?.atoms[0];
+  return !!first && (first.z === 7 || first.z === 15) && g.bonds.some((b) => (b.a === 0 || b.b === 0) && isMetal(g.atoms[b.a === 0 ? b.b : b.a].z));
+}
+
 /** Why a connection table can't be written as V2000 (null when it can): V2000 has no coordination or hydrogen bonds and no enhanced stereo. */
 export function needsV3000(atoms: MAtom[], bonds: MBond[]): string | null {
   const why: string[] = [];
@@ -954,7 +963,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // (the bonds of an η⁵ ring already written out above are left out of the ring systems, so a
   // benzo ring fused to an indenyl is taken on its own, not with the five-ring as one system of
   // nine carbons that has no Kekulé structure)
-  if (bonds15.length) for (const bid of aromaticAsSingle(doc, bonds15, kekule)) kekule.set(bid, 1);
+  // (nor a ring drawn with its circle that no double bonds fit, a neutral five-membered ring of CH: written single it
+  // would have hydrogens the drawing hasn't got, cyclopentane; its bonds stay aromatic, which the engine says it can't read)
+  if (bonds15.length) for (const bid of aromaticAsSingle(doc, bonds15, kekule, (system) => [...system].some((k) => doc.bonds.get(k)!.circle))) kekule.set(bid, 1);
   // A charged atom in a ring of 1½ bonds (tropylium's C⁺, cyclopentadienide's C⁻) takes its
   // hydrogen from the double bonds it hasn't got, which aromatic bonds alone don't tell the
   // engine (it gives C⁺ with two aromatic bonds no H, and can't kekulize the ring): the ring is
@@ -965,7 +976,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // Write alternating bonds where a label or the ring rules specify which atom carries H.
     // Carbon labels can also use valence that would otherwise go to a ring double bond.
     const needsKekule = a.label
-      ? !a.group && (a.z === 6 || labelHydrogens(a.label, 7) === 1 || labelHydrogens(a.label, 15) === 1)
+      ? !a.group && (a.z === 6 || labelHydrogens(a.label, 7) === 1 || labelHydrogens(a.label, 15) === 1 || metalOnNitrogen(a.label))
       : a.charge || ((a.z === 7 || a.z === 15) && doc.hasRingNH(id))
         // (an atom of a ring fused to an η⁵ ring written out above: the drawing's own NH test sees
         // the shared bond as 1½, so a fused pyrrole's N is written out here from the bonds as written)

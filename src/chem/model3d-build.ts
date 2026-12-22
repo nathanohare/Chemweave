@@ -103,6 +103,32 @@ function alternating(mol: Molecule): boolean {
   return true;
 }
 
+/**
+ * The shapes OpenChemLib builds of a molecule, one after another (null when there are no more), or null when it takes
+ * the molecule for one it can't build. A ring whose two sides are alike gets only half its turns there, and where
+ * those clash none at all: phenyl acetate has no shape, m-tolyl acetate has (OpenChemLib 9.25.1). It is then asked
+ * again with every atom told apart by a mass, which each shape is given back without.
+ */
+export function shapesOf(core: Molecule, seed: number, options?: { strategy: number; maxTorsionSets: number }): (() => Molecule | null) | null {
+  const start = (m: Molecule): ConformerGenerator | null => {
+    const g = new ConformerGenerator(seed);
+    return (options ? g.initializeConformers(m, options) : g.initializeConformers(m)) ? g : null;
+  };
+  const heavy = core.getAllAtoms(), told = core.getCompactCopy();
+  const gen = start(core);
+  if (!gen) return null;
+  const first = gen.getNextConformerAsMolecule();
+  if (first) { let given = false; return () => (given ? gen.getNextConformerAsMolecule() : ((given = true), first)); }
+  for (let i = 0; i < heavy; i++) if (told.getAtomicNo(i) > 1) told.setAtomMass(i, 2 * told.getAtomicNo(i) + (i % 12));
+  const again = start(told);
+  if (!again) return () => null;
+  return () => {
+    const c = again.getNextConformerAsMolecule();
+    if (c) for (let i = 0; i < heavy; i++) c.setAtomMass(i, core.getAtomMass(i));
+    return c;
+  };
+}
+
 /** A molecule's atoms and bonds (the drawn atoms first, in molfile order) and its conformers, lowest energy first. */
 export interface Model3d {
   /**
@@ -278,12 +304,12 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
-  const gen = new ConformerGenerator(seed);
-  if (!gen.initializeConformers(core, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) })) return null;
+  const next = shapesOf(core, seed, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) });
+  if (!next) return null;
   const found: Conformer[] = [];
   let shape: Molecule | null = null, tried = 0;
   for (; tried < opts.starts; tried++) {
-    const g = gen.getNextConformerAsMolecule();
+    const g = next();
     if (!g) break;
     let energy: number | null = null;
     try {
@@ -435,12 +461,12 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
-  const gen = new ConformerGenerator(seed);
-  if (!gen.initializeConformers(core)) return null;
+  const next = shapesOf(core, seed);
+  if (!next) return null;
   const conformers: Conformer[] = [];
   let shape: Molecule | null = null;
   for (let k = 0; k < count; k++) {
-    const g = gen.getNextConformerAsMolecule();
+    const g = next();
     if (!g) break;
     let energy: number | null = null;
     try {
