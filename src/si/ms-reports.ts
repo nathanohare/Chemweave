@@ -1597,7 +1597,7 @@ export function differsMessage(value: Record<string, unknown>, match: Match | nu
   if (!Number.isFinite(found) || found <= 0 || !String(value.found ?? '').trim()) return '';
   const ppm = ((found - match.mz) / match.mz) * 1e6;
   if (Math.abs(ppm) <= tolerance) return '';
-  return `The found m/z you typed (${found.toFixed(4)}) is ${ppm >= 0 ? '+' : '-'}${Math.abs(ppm).toFixed(1)} ppm from the report's value (${match.mz.toFixed(4)} in ${match.file}). Check which is right.`;
+  return `The found m/z you typed (${found.toFixed(4)}) is ${Number.isFinite(ppm) ? `${ppm >= 0 ? '+' : '-'}${Math.abs(ppm).toFixed(1)} ppm` : 'very far'} from the report's value (${match.mz.toFixed(4)} in ${match.file}). Check which is right.`;
 }
 
 /** The largest peaks of a data file near the expected m/z (from `below` under to `above` over it; all without one): [m/z, % of the largest], by m/z. */
