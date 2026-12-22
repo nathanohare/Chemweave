@@ -15,6 +15,7 @@ import { fitParas, laidParas, listMarkers, paraCount } from './paragraphs';
 import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
 import { wordLook, type WordLook } from './word-look';
+import { anyWithin } from '../sorted';
 import { charCount, charsBefore, charStarts } from './clusters';
 
 export const FONT_STACK = "Arial, 'Liberation Sans', Helvetica, sans-serif";
@@ -807,7 +808,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         if (b <= a) continue;
         const t = s.text.slice(a - s0, b - s0);
         // (text with right-to-left letters, or a bracket given a direction: a piece for each stretch of one direction)
-        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t) || bracketWithin(brackets.at, a, b))) {
+        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t) || anyWithin(brackets.at, a, b))) {
           for (const [ca, cb, rtl, paired] of dirChunks(t, (k) => brackets.dirs.get(a + k))) {
             const w = segWidth(s, a - s0 + ca, a - s0 + cb);
             const g: Glyphs = { text: t.slice(ca, cb), start: paraStart + a + ca, x, w, dy: s.dy, size: s.size, family: s.family, style: s.style, color: s.color, underline: s.underline };
@@ -963,13 +964,6 @@ function shownHasRtl(pSegs: readonly Seg[], paraStart: number, start: number, en
     if (b > a && hasRtl(s.text.slice(a - s0, b - s0))) return true;
   }
   return false;
-}
-
-/** Whether a sorted list of offsets has one from `a` up to (not with) `b`: found by halving, not by going through the list for each piece. */
-function bracketWithin(at: readonly number[], a: number, b: number): boolean {
-  let lo = 0, hi = at.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (at[m] < a) lo = m + 1; else hi = m; }
-  return lo < at.length && at[lo] < b;
 }
 
 /**

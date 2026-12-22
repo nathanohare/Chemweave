@@ -44,6 +44,7 @@ import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, notesLookKey, type NotesLook } from '../deck/notes-look';
 import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptParts } from './kept-parts';
+import { showsStereo } from '../chem/off-screen-stereo';
 import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -1537,8 +1538,9 @@ class Writer {
     // and so does every structure when structures are saved as ChemDraw objects
     const prog = obj?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
-    // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
-    const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
+    // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706; nor one with
+    // R/S or E/Z labels, which the file's picture may have been made without)
+    const kept = moving.length || prog || showsStereo(part.atoms.values(), part.bonds.values()) ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
     // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
     // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)

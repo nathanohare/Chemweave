@@ -2332,8 +2332,11 @@ export class StylePanel {
 }
 
 /** Text with subscript and superscript characters (PPh₃, d⁸) shown with real sub and sup elements. */
-function scripted(text: string): DocumentFragment {
+export function scripted(text: string): DocumentFragment {
   const f = document.createDocumentFragment();
+  // (a charge's sign typed on the line after its raised number, O²−, is raised with it; not a minus
+  // or dash between two things, d⁸−d⁸, 10²−10³ or x²- y²)
+  text = text.replace(/([⁰¹²³⁴-⁹])([+−-])(?![\p{L}\p{N}(\[]| \d| \p{L}[⁰¹²³⁴-⁹](?![+−⁺⁻-]))/gu, (_, d: string, s: string) => d + (s === '+' ? '⁺' : '⁻'));
   for (const m of text.matchAll(/([₀-₉]+)|([⁰¹²³⁴-⁹⁺⁻]+)|([^₀-₉⁰¹²³⁴-⁹⁺⁻]+)/g)) {
     if (m[3]) { f.append(m[3]); continue; }
     const el = document.createElement(m[1] ? 'sub' : 'sup');

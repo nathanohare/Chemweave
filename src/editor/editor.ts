@@ -4862,7 +4862,13 @@ export class Editor {
       if (!old) { this.sel = emptySel(); this.sel.shapes.add(frame); if (!opts.at) this.moveClear(opts.page); }
     };
     const label = old ? 'Edit Newman Projection' : 'Newman Projection';
-    if (opts.amend) doc.amend(label, run, typeof opts.amend === 'object' ? opts.amend : undefined); else doc.edit(label, run);
+    // (one worked out again for its structure, `amend`, joins the step that changed it: with that step the
+    // last and an edit after it undone, that edit can still be redone, as beside an attached descriptor's
+    // new text; not one that changed the projection itself, whose parts are drawn anew here)
+    const f = old?.frame, mark = old?.newman?.mark;
+    const parts = old ? [`s${old.id}`, ...[...(f?.shapes ?? []), ...(mark?.shapes ?? [])].map((x) => `s${x}`), ...[...(f?.arrows ?? []), ...(mark?.arrows ?? [])].map((x) => `r${x}`), ...(f?.captions ?? []).map((x) => `c${x}`), ...(f?.atoms ?? []).flatMap((x) => [`a${x}`, ...(doc.adj.get(x) ?? []).map((b) => `b${b}`)])] : [];
+    const joins = !!old && !!opts.amend && doc.topStep === opts.amend && !doc.redoHolds(parts);
+    if (opts.amend) doc.amend(label, run, typeof opts.amend === 'object' ? opts.amend : undefined, joins); else doc.edit(label, run);
     if (frame !== null && !opts.amend) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
     return frame;
@@ -9440,7 +9446,12 @@ export class Editor {
    * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
+    const was = this.doc.atoms.get(id);
     this.labelByRule(id, text, asElement);
+    const now = this.doc.atoms.get(id);
+    // (a mass number is the element's own: a deuterium typed over with NH2 or HN is a plain N, not ²N, and
+    // a ¹³C a plain N, not ¹³N. Not one kept on a hydrogen by an older version, the 119 of an H3Sn)
+    if (was?.isotope && now?.isotope && was.z !== now.z && !(was.z === 1 && was.isotope > 3)) this.doc.updateAtom(id, { isotope: 0 });
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
   }
@@ -9496,8 +9507,12 @@ export class Editor {
       }
     }
     const head = toks[0];
+    // (an element with its hydrogens typed first, H3Sn, D3Sn or the H3Sn of H3SnCH2, is that element, as
+    // SnH3 is, so the atom keeps its mass number: a hydrogen's would not be the tin's)
+    const heavy = /^[HDT]$/.test(head.text) ? toks.find((k) => k.kind !== 'el' || !/^[HDT]$/.test(k.text)) : undefined;
+    const lead = heavy?.kind === 'el' && elementNumber(heavy.text) !== undefined && heavy.count === 1 ? heavy : head;
     // (a group-like symbol alone is a group on a carbon, as a Newman projection writes it)
-    const hz = head && head.kind === 'el' && !asGroup ? elementNumber(head.text) ?? 6 : 6;
+    const hz = lead && lead.kind === 'el' && !asGroup ? elementNumber(lead.text) ?? 6 : 6;
     doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
   }
 
