@@ -87,11 +87,11 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       for (let j = 0; j < plan.kinds.length; j++) {
         const i = back ? from - 1 - j : from + j;
         if (i < 0 || i >= plan.kinds.length || plan.kinds[i] !== 'turn') break;
-        // (only two structures an equivalency sign joins can be one redrawn: in A + A = A′ the first
-        // A is a second equivalent, split off only because a sign is on its side)
+        // (only two structures an equivalency sign joins can be one redrawn; one beside them, the first
+        // A of A + A = A′, is a second equivalent, in both groups)
         const nmap = plan.signs?.[i] ? sameMolecule(doc, plan, i, r, nums) : null;
         if (nmap) turns.push({ i, back, nmap });
-        else own.push(...plan.groups[back ? i : i + 1]);
+        else for (const id of plan.groups[back ? i : i + 1]) if (!own.includes(id)) own.push(id);
       }
       return own;
     };

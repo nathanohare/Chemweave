@@ -397,21 +397,26 @@ export function svgSize(t: string): { w: number; h: number } | null {
 /**
  * A picture's pixels read through the browser, at most 16 million of them (for a PDF, an EPS or an EMF);
  * null when it can't be read. `reduced`: it has more, so these are made from them. `part`: only what
- * a crop (fractions cut off each side) leaves, so a small part of a large photo keeps its own pixels.
+ * a crop (fractions cut off each side) leaves, so a small part of a large photo keeps its own pixels
+ * (`part` in what comes back).
  */
-export async function imagePixels(src: string, part?: { l: number; t: number; r: number; b: number }): Promise<{ w: number; h: number; rgba: Uint8ClampedArray; reduced?: boolean } | null> {
+export async function imagePixels(src: string, part?: { l: number; t: number; r: number; b: number }): Promise<{ w: number; h: number; rgba: Uint8ClampedArray; reduced?: boolean; part?: boolean } | null> {
   const { mime } = fromDataUrl(src);
   if (mime === 'image/x-wmf' || mime === 'image/tiff') return null;
   let img: HTMLImageElement;
   try {
-    img = await loadImage(src);
+    // (a part is read after the whole picture was: from the image loaded then, not decoded again for each crop)
+    const kept = part ? cache.get(src) : undefined;
+    img = kept?.ready && !kept.failed ? kept.img : await loadImage(src);
   } catch {
     return null;
   }
   let w = img.naturalWidth || 300, h = img.naturalHeight || 150;
   // a drawing in SVG (or a Windows metafile, shown as SVG) has no pixels of its own: make plenty so it prints sharply
-  if (mime === 'image/svg+xml' || mime === 'image/x-emf') { const k = 3000 / Math.max(w, h); w *= k; h *= k; }
-  const from = part ? croppedPixels(w, h, part) : null;
+  const vector = mime === 'image/svg+xml' || mime === 'image/x-emf';
+  if (vector) { const k = 3000 / Math.max(w, h); w *= k; h *= k; }
+  // (a part only of a picture with pixels of its own, which the part is measured in: a vector one is read whole)
+  const from = part && !vector ? croppedPixels(w, h, part) : null;
   if (from) ({ w, h } = from);
   const k = Math.min(1, Math.sqrt(16e6 / (w * h)));
   w = Math.max(1, Math.round(w * k));
@@ -423,7 +428,7 @@ export async function imagePixels(src: string, part?: { l: number; t: number; r:
   if (from) g.drawImage(img, from.x, from.y, from.w, from.h, 0, 0, w, h); else g.drawImage(img, 0, 0, w, h);
   const rgba = g.getImageData(0, 0, w, h).data;
   c.width = c.height = 0;   // (its memory freed now)
-  return { w, h, rgba, ...(k < 1 ? { reduced: true } : {}) };
+  return { w, h, rgba, ...(k < 1 ? { reduced: true } : {}), ...(from ? { part: true } : {}) };
 }
 
 /** The cosine and sine of a turn in degrees, exact at right angles (so a quarter turn's picture is not a pixel too big). */

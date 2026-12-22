@@ -61,7 +61,7 @@ const PROMPTS = { title: 'Click to add title', subtitle: 'Click to add subtitle'
 const HOLDER_HINT: { runs: TextRun[] } = { runs: [{ text: 'Draw the structure here, or select the box and paste', color: '#8a909b' }] };
 
 /** Something that can record a picture instead of drawing it (the vector recorder). */
-interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number }
+interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number; items: unknown[]; cutRound(from: number): boolean }
 
 export interface View {
   /** Screen pixels per point. */
@@ -2230,22 +2230,24 @@ export class Renderer {
       }
       // a chart or an equation drawn from its data at the size it has now, not its saved picture
       // stretched (that one is only made again when it is edited in its dialog: coordinators #874)
-      // (rounded corners can't clip shapes in a vector picture: such a chart keeps its picture, cut round)
-      const live = (s.chart || s.math) && !r;
-      if (live && look?.shadow) {
+      const sink = ctx as unknown as PictureSink;
+      const own = !!(s.chart || s.math), from = sink.items.length;
+      if (own && look?.shadow) {
         // as on screen: a white box over the shadow, so it doesn't show through
         ctx.fillStyle = '#ffffff';
         outline();
         ctx.fill();
       }
-      if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
-      else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
-      else {
+      if (s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
+      else if (s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
+      // (rounded corners cut its shapes and lines; one with text or a picture past them, which can't be cut, goes in as its picture, cut round)
+      let live = own;
+      if (own && r) { outline(); live = sink.cutRound(from); }
+      if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
-        const sink = ctx as unknown as PictureSink;
-        const fresh = s.chart && !s.fx && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
-        const src = fresh ? fresh.src : s.chart && !s.fx ? undefined : fxSrcToShare(s);
-        if (!src && s.src && !(s.chart && !s.fx)) sink.missed = (sink.missed ?? 0) + 1;
+        const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
+        const src = fresh ? fresh.src : fxSrcToShare(s);
+        if (!src && s.src) sink.missed = (sink.missed ?? 0) + 1;
         sink.picture({ ...s, ...fresh, src }, r);
       }
       edge();

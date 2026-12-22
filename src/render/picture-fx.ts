@@ -94,6 +94,13 @@ export function shownFx(fx: PictureFx | undefined): PictureFx | undefined {
 /** True when the picture is shown changed. */
 export const hasFx = (fx: PictureFx | undefined): fx is PictureFx => !!shownFx(fx);
 
+/**
+ * Whether a picture is shown with its settings worked in. A chart never is, nor an equation: both are
+ * drawn whole from what they hold, on screen, on a page and in every file, whatever settings (or crop)
+ * are on them. The one test for it, so a chart is not cropped or changed in one place and not another.
+ */
+export const showsFx = (o: { fx?: PictureFx; chart?: unknown; math?: unknown }): boolean => !o.chart && !o.math && hasFx(o.fx);
+
 /** The settings PowerPoint and Word keep worked into the picture itself (they can't redo them on the fly). */
 export function bakedPart(fx: PictureFx | undefined): PictureFx | undefined {
   return tidyFx(fx && { sharpen: fx.sharpen, bg: fx.bg });
@@ -383,7 +390,7 @@ const plainBoxes = new Map<string, boolean>();
 export function pictureShapesWith(now: string | undefined): { prst: string; name: string }[] {
   const def = now && !PICTURE_SHAPES.some((p) => p.prst === now) ? shapeDef(now) : null;
   // (named as Office names them: "Flowchart: Process", "Action Button: Home")
-  const kind = def?.group === 'Flowchart' ? 'Flowchart: ' : def?.group === 'Action buttons' ? 'Action button: ' : '';
+  const kind = def?.group === 'Flowchart' ? 'Flowchart: ' : def?.group === 'Action buttons' ? 'Action Button: ' : '';
   return def ? [...PICTURE_SHAPES, { prst: now!, name: kind + def.name }] : PICTURE_SHAPES;
 }
 
@@ -401,7 +408,11 @@ export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, 
 // ---------------------------------------------------------------- shown pictures
 
 /** What a picture's showing depends on. */
-export interface FxPicture { src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }
+export interface FxPicture {
+  src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number };
+  /** The size it is shown at, in points (a Document's picture: `scale` percent of that), or the corners of its box on a drawing. */
+  w?: number; h?: number; scale?: number; x1?: number; y1?: number; x2?: number; y2?: number;
+}
 
 interface Made { canvas: HTMLCanvasElement; url?: string; /** The paint it was last used in (see `paintTurn`). */ used: number }
 /**
@@ -434,8 +445,11 @@ const MAX_SIDE = 4096;
  */
 export const EXPORT_FX_SIDE = 8192;
 export const EXPORT_FX_PIXELS = 40_000_000;
-/** The most pixels a side a vector picture is worked at: what imagePixels (images.ts) gives one for a PDF. */
+/** The pixels a side a vector picture is worked at when nothing says how large it is shown: what imagePixels (images.ts) gives one for a PDF. */
 const VECTOR_SIDE = 3000;
+/** A vector picture is worked at this many dots per inch of the size it is shown at in a file, up to VECTOR_SIDE (twice what an EMF's pictures are kept to). */
+const VECTOR_DPI = 600;
+const isVector = (p: FxPicture) => /^data:image\/(svg|x-emf)/.test(p.src ?? '');
 /** How a photo changed by its settings is saved: as a JPEG again, at this quality, when it was one. */
 const JPEG_QUALITY = 0.92;
 
@@ -460,14 +474,32 @@ export function fxSideFor(w: number, h: number, scale: number, crop?: { l: numbe
   return Math.max((Math.abs(w) * scale) / fw, (Math.abs(h) * scale) / fh);
 }
 
+/** The longer side of the pixel size a picture was saved with (0 when it has none). */
+const savedSide = (p: FxPicture) => { const n = Math.max(p.px?.w ?? 0, p.px?.h ?? 0); return Number.isFinite(n) ? n : 0; };
+
+/**
+ * The most pixels a side a picture is worked at for a file, of the `side` there may be: all of them for
+ * a photo (its own pixels are the most it gets), and for a vector one those the size it is shown at needs
+ * at VECTOR_DPI, so a small icon isn't worked (and saved) as nine million pixels.
+ */
+function fileSide(p: FxPicture, side: number): number {
+  if (!isVector(p)) return side;
+  const k = p.scale !== undefined && p.scale > 0 ? p.scale / 100 : 1;
+  const w = p.x1 !== undefined && p.x2 !== undefined ? Math.abs(p.x2 - p.x1) : (p.w ?? 0) * k;
+  const h = p.y1 !== undefined && p.y2 !== undefined ? Math.abs(p.y2 - p.y1) : (p.h ?? 0) * k;
+  const need = w > 0 && h > 0 ? Math.min(VECTOR_SIDE, Math.ceil(fxSideFor(w, h, VECTOR_DPI / 72, p.crop))) : VECTOR_SIDE;
+  return Math.min(side, Math.max(need, savedSide(p)));
+}
+
 /** The size a picture is worked on at, in pixels. */
 function workSize(img: HTMLImageElement | HTMLCanvasElement | ImageBitmap, p: FxPicture, side: number, maxPixels = Infinity): { w: number; h: number } {
   let iw = (img as HTMLImageElement).naturalWidth || img.width || p.px?.w || 1;
   let ih = (img as HTMLImageElement).naturalHeight || img.height || p.px?.h || 1;
   // a vector picture (SVG, or a Windows metafile shown as one) has no pixels of its own: it is drawn at as
-  // many as are asked for, up to what an export gives such a picture (imagePixels), so it stays sharp
-  if (/^data:image\/(svg|x-emf)/.test(p.src ?? '')) {
-    const k = Math.min(side, VECTOR_SIDE) / Math.max(iw, ih);
+  // many as are asked for, up to what an export gives such a picture (imagePixels), or the pixels it was
+  // saved with where those are more, so it stays sharp
+  if (isVector(p)) {
+    const k = Math.min(side, Math.max(VECTOR_SIDE, savedSide(p))) / Math.max(iw, ih);
     iw *= k; ih *= k;
   }
   const k = Math.min(1, side / Math.max(iw, ih), Math.sqrt(maxPixels / Math.max(1, iw * ih)));
@@ -551,7 +583,7 @@ function version(mine: Map<string, Made>, key: string, now: number, make: () => 
   return m;
 }
 
-function find(p: FxPicture, fx: PictureFx, side: number): Made | null {
+function find(p: FxPicture, fx: PictureFx, side: number, maxPixels = Infinity): Made | null {
   if (typeof document === 'undefined' || !p.src) return null;
   const now = paintTurn();
   const img = imageFor(p.src);
@@ -560,7 +592,7 @@ function find(p: FxPicture, fx: PictureFx, side: number): Made | null {
   // used now, hit or miss: this picture is the last to be forgotten
   if (mine) made.delete(p.src);
   made.set(p.src, (mine ??= new Map()));
-  const size = workSize(img, p, side);
+  const size = workSize(img, p, side, maxPixels);
   const key = keyOf(p, fx, size);
   if (mine.has(key)) return version(mine, key, now, () => mine.get(key)!.canvas);
   let m: Made;
@@ -569,11 +601,11 @@ function find(p: FxPicture, fx: PictureFx, side: number): Made | null {
     if (baked) {
       // Remove Background and sharpening, worked out once and kept, with the quick settings
       // (brightness, contrast, colours, see-through, the shape) worked on a copy of it each time
-      const b = version(mine, `baked|${keyOf(p, baked, size)}`, now, () => makeFxCanvas(img, p, baked, 'baked', side));
+      const b = version(mine, `baked|${keyOf(p, baked, size)}`, now, () => makeFxCanvas(img, p, baked, 'baked', side, maxPixels));
       // (with nothing else set, the kept one is the picture as shown)
       const more = Object.keys(fx).some((k) => k !== 'sharpen' && k !== 'bg');
       m = more ? version(mine, key, now, () => workOn(b.canvas, b.canvas.width, b.canvas.height, p, fx, 'live')) : b;
-    } else m = version(mine, key, now, () => makeFxCanvas(img, p, fx, undefined, side));
+    } else m = version(mine, key, now, () => makeFxCanvas(img, p, fx, undefined, side, maxPixels));
   } catch {
     if (!mine.size) made.delete(p.src);
     return null;
@@ -613,11 +645,15 @@ export function fxPicturesReady(pics: Iterable<FxPicture | undefined>, ms?: numb
 export function fxSrc(p: FxPicture): string | undefined {
   const fx = shownFx(p.fx);
   if (!fx || !p.src) return p.src;
-  // for pictures in files and copies: at full size
-  const m = find(p, fx, MAX_SIDE);
-  if (!m) return p.src;
-  m.url ??= m.canvas.toDataURL(fxMime(p, fx), JPEG_QUALITY);
-  return m.url;
+  // for pictures in files and copies: at full size, or the screen's largest when a canvas that big can't be made or saved
+  for (const [side, pixels] of [[EXPORT_FX_SIDE, EXPORT_FX_PIXELS], [MAX_SIDE, Infinity]]) {
+    const m = find(p, fx, fileSide(p, side), pixels);
+    if (!m) continue;
+    try { m.url ??= m.canvas.toDataURL(fxMime(p, fx), JPEG_QUALITY); } catch { continue; }
+    if (m.url.startsWith('data:image/')) return m.url;
+    m.url = undefined;
+  }
+  return p.src;
 }
 
 /**
@@ -643,7 +679,7 @@ export async function fxPng(p: FxPicture, only?: 'baked' | 'live', opts: { large
   if (!fx || !p.src || typeof document === 'undefined') return null;
   const img = await loadImage(p.src);
   const save = async (large: boolean): Promise<Uint8Array | null> => {
-    const c = large ? makeFxCanvas(img, p, fx, only, EXPORT_FX_SIDE, EXPORT_FX_PIXELS) : makeFxCanvas(img, p, fx, only);
+    const c = large ? makeFxCanvas(img, p, fx, only, fileSide(p, EXPORT_FX_SIDE), EXPORT_FX_PIXELS) : makeFxCanvas(img, p, fx, only, fileSide(p, MAX_SIDE));
     const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, opts.large ? fxMime(p, fx) : 'image/png', JPEG_QUALITY));
     return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   };

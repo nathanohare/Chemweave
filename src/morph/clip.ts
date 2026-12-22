@@ -165,8 +165,24 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const centre = (it: Item): Vec => ({ x: (it.box.x1 + it.box.x2) / 2, y: (it.box.y1 + it.box.y2) / 2 });
   const wanted = (it: Item) => !opts.atoms || it.atoms.some((a) => opts.atoms!.has(a));
 
-  /** One side of an arrow: one structure, or several in a row joined by equivalency signs (each its own). */
-  const side = (refs: string[], dir: Vec): Item[][] => {
+  /**
+   * One side of an arrow as the groups it is shown in: all its structures together, or, where an
+   * equivalency sign joins some (A + B = B′ → P), all of them with the first drawing of each, then
+   * with each redrawn one in place of its drawing before the sign (A + B, then A + B′). `made`: the
+   * products, whose redrawing starts at once; a starting material's ends at the arrow.
+   */
+  const turned = (its: Item[], made: boolean, dir: Vec): Item[][] => {
+    const along = (it: Item) => { const c = centre(it); return c.x * dir.x + c.y * dir.y; };
+    const chains: Item[][] = [];
+    for (const it of [...its].sort((a, b) => along(a) - along(b))) {
+      const c = chains.find((k) => linked(k[k.length - 1], it));
+      if (c) c.push(it); else chains.push([it]);
+    }
+    const n = chains.reduce((m, c) => Math.max(m, c.length), 1);
+    if (n < 2) return [its];
+    return Array.from({ length: n }, (_, f) => chains.map((c) => c[made ? Math.min(f, c.length - 1) : Math.max(0, f - (n - c.length))]));
+  };
+  const side = (refs: string[], dir: Vec, made: boolean): Item[][] => {
     const seen = new Set<string>();
     const its: Item[] = [];
     for (const ref of refs) {
@@ -175,9 +191,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       seen.add(it.ref);
       its.push(it);
     }
-    if (!its.length) return [];
-    if (!its.some((a) => its.some((b) => a !== b && linked(a, b)))) return [its];
-    return [...its].sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * dir.x + (p.y - q.y) * dir.y; }).map((it) => [it]);
+    return its.length ? turned(its, made, dir) : [];
   };
   // (the reaction steps as the scheme reader finds them, read once)
   const read = reactionSteps(doc, items);
@@ -185,7 +199,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     .map(({ arrow, roles }) => {
       const L = Math.hypot(arrow.head.x - arrow.tail.x, arrow.head.y - arrow.tail.y) || 1;
       const dir = { x: (arrow.head.x - arrow.tail.x) / L, y: (arrow.head.y - arrow.tail.y) / L };
-      return { arrow: arrow.id, r: side(roles.reactants, dir), p: side(roles.products, dir) };
+      return { arrow: arrow.id, r: side(roles.reactants, dir, false), p: side(roles.products, dir, true) };
     })
     .filter((s) => s.r.length && s.p.length);
 
@@ -220,25 +234,28 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       }
     }
     if (g.length > 1) g.sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * f.u.x + (p.y - q.y) * f.u.y; });
-    // (one taken in this way across an equivalency sign is a redrawing, each its own, as `side` makes them)
-    if (g.some((a) => g.some((b) => a !== b && linked(a, b)))) s.r = g.map((it) => [it]);
+    // (one taken in this way across an equivalency sign is a redrawing, as `side` has them)
+    s.r = turned(g, false, f.u);
   }
-  // (a product drawn again past an equivalency sign, P = P′, that the scheme reader left out: a sign
-  // joins it to the product, so it follows it as `side` makes them)
+  // A product redrawn (P = P′) that the scheme reader leaves out, as it leaves out anything past the
+  // first product with no + sign: a structure joined to a product by an equivalency sign that no arrow
+  // claims, or that only starts the next step (A → P = P′ → Q).
+  const starts = new Set(read.flatMap(({ roles }) => roles.reactants));
+  for (const { roles } of read) for (const ref of [...roles.products, ...roles.above, ...roles.below]) starts.delete(ref);
   for (const s of steps) {
     const r = doc.arrows.get(s.arrow);
-    if (!r || s.p.some((g) => g.length !== 1)) continue;
-    const g = s.p.flat();
-    // (g grows as it is walked, so P = P′ = P″ is followed to its end)
-    for (const x of g) for (const it of drawn) {
-      if (claimed.has(it.ref) || g.includes(it) || !wanted(it) || !linked(x, it)) continue;
-      g.push(it);
-      claimed.add(it.ref);
+    if (!r) continue;
+    const g = [...new Set(s.p.flat())], n = g.length, f = arrowFrame(r), u = f.u;
+    // (past the arrow's head, where products are: one drawn before it is no product of this arrow)
+    const past = (it: Item) => { const p = inFrame(f, it.box); return (p.t1 + p.t2) / 2 > f.length; };
+    for (let i = 0; i < g.length; i++) {
+      for (const it of drawn) {
+        if ((claimed.has(it.ref) && !starts.has(it.ref)) || s.r.flat().includes(it) || g.includes(it) || !wanted(it) || !linked(g[i], it) || !past(it)) continue;
+        g.push(it);
+        claimed.add(it.ref);
+      }
     }
-    if (g.length === s.p.length) continue;
-    const f = arrowFrame(r);
-    g.sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * f.u.x + (p.y - q.y) * f.u.y; });
-    s.p = g.map((it) => [it]);
+    if (g.length > n) s.p = turned(g, true, u);
   }
 
   const groups: Item[][] = [];
@@ -254,7 +271,12 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
-    const signs = kinds.map((k, i) => k === 'turn' && groups[i].length === 1 && groups[i + 1]?.length === 1 && linked(groups[i][0], groups[i + 1][0]));
+    const signs = kinds.map((k, i) => {
+      if (k !== 'turn') return false;
+      // (what stands beside a redrawn structure, the same on both sides of the step, is no part of the turn)
+      const from = groups[i].filter((it) => !groups[i + 1].includes(it)), to = groups[i + 1].filter((it) => !groups[i].includes(it));
+      return from.length > 0 && from.length === to.length && from.every((a) => to.some((b) => linked(a, b)));
+    });
     if (signs.some(Boolean)) out.signs = signs;
     // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
     const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
@@ -470,7 +492,7 @@ export interface SolidFrom { Bdrawn: MScene; SA: MScene | null; SB: MScene | nul
  */
 export function solidTurn(A: MScene, from: SolidFrom, cfg: StepConfig): { B: MScene; map: Mapping; opt: FrameOptions; turn: TurnNote } {
   const { Bdrawn, SA, SB } = from;
-  const given = cfg.pairs?.length ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
+  const given = cfg.pairs?.length || [...A.nodes.keys()].some((k) => Bdrawn.nodes.has(k)) ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
   const { setup, B } = setupTurn(A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
   const map: Mapping = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
   const G = setup.guide;
@@ -505,12 +527,19 @@ export function keepsMorph(plan: Plan, i: number): boolean {
   return plan.arrows[i] !== null || (plan.kinds[i] === 'turn' && !!plan.groups[i + 1]?.length);
 }
 
+/** The atoms turn step i's pairing is kept on: its second group's, without a structure that only stands beside the redrawn one (the same in both groups). */
+export function turnedAtoms(plan: Plan, i: number): number[] {
+  const before = new Set(plan.groups[i]);
+  const own = (plan.groups[i + 1] ?? []).filter((id) => !before.has(id));
+  return own.length ? own : plan.groups[i + 1] ?? [];
+}
+
 /** Step i's pairing as kept in the drawing (on its arrow, or on a turn step's second structure). */
 export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefined {
   const arrow = plan.arrows[i];
   if (arrow !== null) return doc.arrows.get(arrow)?.morph;
   if (plan.kinds[i] !== 'turn') return undefined;
-  for (const id of plan.groups[i + 1] ?? []) { const m = doc.atoms.get(id)?.turnMorph; if (m) return m; }
+  for (const id of turnedAtoms(plan, i)) { const m = doc.atoms.get(id)?.turnMorph; if (m) return m; }
   return undefined;
 }
 

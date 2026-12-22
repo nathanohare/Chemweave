@@ -68,6 +68,8 @@ describe('Crop to Shape', () => {
     expect(pictureShapesWith('flowChartProcess').at(-1)).toEqual({ prst: 'flowChartProcess', name: 'Flowchart: Process' });
     expect(pictureShapesWith(PICTURE_SHAPES[0].prst)).toBe(PICTURE_SHAPES);
     expect(pictureShapesWith('noSuchShape')).toBe(PICTURE_SHAPES);
+    // (as Office names it: not "Action Button: Blank Action Button")
+    expect(pictureShapesWith('actionButtonBlank').at(-1)!.name).toBe('Action Button: Blank');
   });
 });
 
@@ -84,6 +86,11 @@ describe('Picture Format changes worked in for a file', () => {
     img = { w: 40, h: 20 };
     await fxPng({ src: 'data:image/svg+xml;base64,PHN2Zy8+', fx: { bright: 0.2 }, px: { w: 80, h: 40 } });
     expect(saved[0]).toMatchObject({ w: 3000, h: 1500 });
+    // (shown an inch wide, 600 dots to the inch are plenty; saved larger than 3000, it keeps that)
+    await fxPng({ src: 'data:image/svg+xml;base64,PHN2Zy8+', fx: { bright: 0.2 }, w: 72, h: 36 });
+    expect(saved[1]).toMatchObject({ w: 600, h: 300 });
+    await fxPng({ src: 'data:image/svg+xml;base64,PHN2Zy8+', fx: { bright: 0.2 }, px: { w: 4000, h: 2000 } });
+    expect(saved[2]).toMatchObject({ w: 4000, h: 2000 });
   });
 });
 
@@ -107,9 +114,18 @@ describe('a cropped picture in an SVG file', () => {
     expect(part!.reduced).toBeUndefined();
     const { cropPicturesForSvg } = await import('../src/render/svg');
     drawn = [];
-    await cropPicturesForSvg([pic(PNG, { l: 0.99, t: 0.99, r: 0, b: 0 })], (s) => imagePixels(s));
+    await cropPicturesForSvg([pic(PNG, { l: 0.99, t: 0.99, r: 0, b: 0 })], imagePixels);
     // (from the photo's own pixels at its lower right corner, one to one)
     expect(drawn.at(-1)).toEqual([7920, 3960, 80, 40, 0, 0, 80, 40]);
+    // (an SVG picture has no pixels of its own to take a part of: read whole)
+    expect((await imagePixels('data:image/svg+xml;base64,PHN2Zy8+', cut))!.part).toBeUndefined();
+  });
+  it('has that part read by the reader given, once for the same crop on many pages', async () => {
+    const { cropPagesForSvg } = await import('../src/render/svg');
+    const crop = { l: 0.99, t: 0.99, r: 0, b: 0 }, asked: unknown[] = [];
+    const read = async (_s: string, part?: unknown) => { asked.push(part); return { w: 8, h: 4, rgba: new Uint8ClampedArray(8 * 4 * 4).fill(255), ...(part ? { part: true } : { reduced: true }) }; };
+    expect(await cropPagesForSvg([1, 2, 3].map(() => ({ items: [pic(PNG, crop)] })), read)).toBe(0);
+    expect(asked).toEqual([undefined, crop]);
   });
 });
 
@@ -130,6 +146,23 @@ describe('a cropped picture of a chart', () => {
     // (the chart is drawn whole into its box, as an unturned one is: its crop isn't cut out of that)
     expect((image as { crop?: unknown }).crop).toBeUndefined();
   }, 30_000);
+  it('is drawn whole whatever Picture Format settings are on it, as the page draws it', async () => {
+    const { newChartBox } = await import('../src/sheet/chart-box');
+    const { showsFx } = await import('../src/render/picture-fx');
+    const { recordPicture, dropUnreadFx } = await import('../src/render/picture');
+    const { Doc } = await import('../src/model');
+    const chart = newChartBox('column', 300, 200), crop = { l: 0.5, t: 0, r: 0, b: 0 }, fx = { shape: 'ellipse' };
+    expect(showsFx({ fx })).toBe(true);
+    expect(showsFx({ fx, chart })).toBe(false);
+    // (corners so round that its text can't be cut: the one place a drawing's chart is still a picture)
+    const d = new Doc();
+    d.edit('Insert', () => { d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 300, y2: 200, src: PNG, px: { w: 1, h: 1 }, look: { round: 0.5 }, chart, crop, fx: { bright: 0.2 } } as never); });
+    const [image] = recordPicture(d)!.items.filter((i) => i.kind === 'image');
+    expect(image).toBeDefined();
+    expect((image as { crop?: unknown }).crop).toBeUndefined();
+    d.edit('Shape', () => { for (const s of d.shapes.values()) d.updateShape(s.id, { fx }); });
+    expect(dropUnreadFx(d)).toBe(0);
+  }, 30_000);
 });
 
 describe('a document picture saved to RTF', () => {
@@ -144,6 +177,18 @@ describe('a document picture saved to RTF', () => {
     const out = await saveRtf({ src: JPG, fx: { bright: 0.2 } }, { effectsPicture: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xab, 0xcd]) });
     expect(out).toContain('\\jpegblip');
     expect(out).not.toContain('\\pngblip');
+  });
+  it('is a chart drawn whole, with no crop or settings worked in', async () => {
+    const { newChartBox } = await import('../src/sheet/chart-box');
+    const { writeOdt } = await import('../src/io/odt');
+    const { newDocument, objectRun, paraFromStyle, runStyleOf } = await import('../src/document/document');
+    const over = { src: PNG, w: 300, h: 200, crop: { l: 0.5, t: 0, r: 0, b: 0 }, fx: { shape: 'ellipse' }, chart: newChartBox('column', 300, 200) };
+    const effectsPicture = vi.fn(async () => null), cropPicture = vi.fn(async () => null);
+    expect(await saveRtf(over, { effectsPicture, cropPicture })).toContain('\\pict');
+    const d = newDocument();
+    await writeOdt({ ...d, runs: [objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'picture', px: { w: 1, h: 1 }, ...over } } } as never, { effectsPicture, cropPicture });
+    expect(effectsPicture).not.toHaveBeenCalled();
+    expect(cropPicture).not.toHaveBeenCalled();
   });
   it('has its crop passed along with its shape, so the shape is cut to the part shown', async () => {
     const asked: { crop?: unknown; fx?: unknown }[] = [];
@@ -161,15 +206,17 @@ describe('a document picture saved to RTF', () => {
 });
 
 describe('Animate Reaction when no picture of the first frame can be made', () => {
+  let made = 0;
   const run = async (what: 'video' | 'putOnSlide') => {
+    made = 0;
     HTMLCanvasElement.prototype.toBlob = function (cb: BlobCallback) { cb(null); } as never;
-    vi.doMock('../src/morph/mp4', () => ({ mp4Codec: async () => 'avc1', encodeMp4: async () => new Uint8Array([1, 2]) }));
+    vi.doMock('../src/morph/mp4', () => ({ mp4Codec: async () => 'avc1', encodeMp4: async () => { made++; return new Uint8Array([1, 2]); } }));
     const { AnimateDialog } = await import('../src/ui/animate-dialog');
     const said: string[] = [], put = vi.fn();
     const fake = {
       clip: { box: { x1: 0, x2: 100 }, size: () => ({ w: 100, h: 50 }), rate: 30, length: 2, draw: () => undefined },
       timing: { width: 100 }, pause: () => undefined, say: (t: string) => said.push(t), close: () => undefined, hooks: { putOnSlide: put, flash: () => undefined },
-      video: () => (AnimateDialog.prototype as unknown as { video(): Promise<unknown> }).video.call(fake),
+      video: (needStill?: boolean) => (AnimateDialog.prototype as unknown as { video(needStill?: boolean): Promise<unknown> }).video.call(fake, needStill),
     };
     const got = await (AnimateDialog.prototype as unknown as Record<string, () => Promise<unknown>>)[what].call(fake);
     vi.doUnmock('../src/morph/mp4');
@@ -181,6 +228,8 @@ describe('Animate Reaction when no picture of the first frame can be made', () =
   it('says so for Insert on Slide, and puts nothing there', async () => {
     const { said, put } = await run('putOnSlide');
     expect(put).not.toHaveBeenCalled();
-    expect(said.at(-1)).toContain('a picture of its first frame could not be made');
+    expect(said.at(-1)).toContain('no picture of its first frame could be made');
+    // (found out before the whole video is made, not after)
+    expect(made).toBe(0);
   });
 });

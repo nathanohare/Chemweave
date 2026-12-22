@@ -265,6 +265,21 @@ export class VectorContext {
     this.st.clip = { x1, y1, x2: Math.max(x1, Math.min(c.x2, box.x2)), y2: Math.max(y1, Math.min(c.y2, box.y2)) };
   }
 
+  /**
+   * Cuts what was drawn from item `from` on down to the current path, a rounded rectangle (a chart
+   * with rounded corners), its shapes and lines cut themselves, as clip() has no round corners. False,
+   * with those items taken back out, when a letter or picture among them reaches past it, which can't
+   * be cut (or when it is drawn mirrored).
+   */
+  cutRound(from: number): boolean {
+    const m = this.st.m;
+    const edge = flatten(this.moved(this.path.segs))[0]?.pts;
+    const cut = edge && !(m && m[0] * m[3] - m[1] * m[2] < 0) ? cutToRound(this.items.slice(from), edge) : null;
+    this.items.length = from;
+    if (cut) for (const it of cut) this.items.push(it);
+    return !!cut;
+  }
+
   /** An item drawn now, cut off by the clip rectangle there is. */
   private put(it: Item): void {
     const a = this.st.alpha;
@@ -375,6 +390,69 @@ export class VectorContext {
     const rot = m ? Math.atan2(mirrored ? -m[1] : m[1], mirrored ? -m[0] : m[0]) / (Math.PI / 180) : 0;
     this.put({ kind: 'image', src: s.src, x: mid.x - w / 2, y: mid.y - h / 2, w, h, crop: s.crop, px: s.px, ...(radius > 0 ? { radius: radius * k.both } : {}), ...(Math.abs(rot) > 1e-9 ? { rot } : {}), ...(mirrored ? { flipH: true } : {}) });
   }
+}
+
+/**
+ * Items cut to what is inside `edge`, a convex outline (its last point may repeat the first): fills
+ * cut as areas, lines where they cross it. Null when a letter or a picture reaches outside it.
+ */
+export function cutToRound(items: Item[], edge: { x: number; y: number }[]): Item[] | null {
+  type P = { x: number; y: number };
+  // each side of the outline, with how far inside it a point is (positive inside, whichever way round the outline goes)
+  let area = 0;
+  for (let i = 0; i < edge.length; i++) { const p = edge[i], q = edge[(i + 1) % edge.length]; area += p.x * q.y - q.x * p.y; }
+  const turn = Math.sign(area);
+  if (!turn) return null;
+  const sides: ((p: P) => number)[] = [];
+  edge.forEach((p, i) => {
+    const q = edge[(i + 1) % edge.length], l = Math.hypot(q.x - p.x, q.y - p.y);
+    if (l > 1e-9) sides.push((v) => (turn * ((q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x))) / l);
+  });
+  const mid = (p: P, q: P, a: number, b: number): P => { const t = a / (a - b); return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }; };
+  const inside = (ps: P[]) => ps.every((p) => sides.every((far) => far(p) >= -1e-6));
+  const out: Item[] = [];
+  for (const it of items) {
+    if (it.kind !== 'path') {
+      const b = itemBounds([it]);
+      if (b && !inside([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }])) return null;
+      out.push(it);
+      continue;
+    }
+    // (nothing to cut: kept as it is, curves and all; a curve lies within its control points)
+    if (inside(it.segs.flatMap((s): P[] => (s.k === 'Z' ? [] : s.k === 'C' ? [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }, s] : [s])))) { out.push(it); continue; }
+    const segs: Seg[] = [];
+    for (const { pts } of flatten(it.segs)) {
+      if (it.stroke) {
+        let last: P | null = null;
+        for (let i = 1; i < pts.length; i++) {
+          let p = pts[i - 1], q = pts[i], gone = false;
+          for (const far of sides) {
+            const a = far(p), b = far(q);
+            if (a < 0 && b < 0) { gone = true; break; }
+            if (a < 0) p = mid(p, q, a, b); else if (b < 0) q = mid(p, q, a, b);
+          }
+          if (gone) { last = null; continue; }
+          if (!last || Math.hypot(last.x - p.x, last.y - p.y) > 1e-6) segs.push({ k: 'M', x: p.x, y: p.y });
+          segs.push({ k: 'L', x: q.x, y: q.y });
+          last = q;
+        }
+      } else {
+        let poly: P[] = pts;
+        for (const far of sides) {
+          const next: P[] = [];
+          poly.forEach((q, i) => {
+            const p = poly[(i || poly.length) - 1], a = far(p), b = far(q);
+            if ((a < 0) !== (b < 0)) next.push(mid(p, q, a, b));
+            if (b >= 0) next.push(q);
+          });
+          poly = next;
+        }
+        if (poly.length > 2) segs.push(...poly.map((p, i): Seg => ({ k: i ? 'L' : 'M', x: p.x, y: p.y })), { k: 'Z' });
+      }
+    }
+    if (segs.length) out.push({ ...it, segs });
+  }
+  return out;
 }
 
 /** The rectangle a path traces (one shape of straight lines along the axes), or null when it traces anything else. */

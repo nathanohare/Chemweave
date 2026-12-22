@@ -3,6 +3,7 @@
 // PDF, EMF, SVG and picture export, and the chemistry and reaction steps saved with a drawing:
 // each test fails without its fix.
 import { beforeAll, describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { toMolfile, drawnOutMolfile } from '../src/chem/molfile';
@@ -10,7 +11,7 @@ import { formulaFromJson } from '../src/chem/formula';
 import { structuresSmiles, withSharedStereo } from '../src/chem/copy-smiles';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { itemBox } from '../src/preflight';
+import { itemBox, JOURNALS, preflight } from '../src/preflight';
 import type { Item } from '../src/render/vector';
 import { VectorContext } from '../src/render/vector';
 import { drawChart } from '../src/render/chart-draw';
@@ -57,6 +58,13 @@ describe('the formula of a metal hydride drawn with its ligands as labels', () =
   it('keeps both hydrides of RuH2 bonded to four PPh3 labels', () => {
     expect(formulaOf(complex(44, 'RuH2', ['PPh3', 'PPh3', 'PPh3', 'PPh3']))).toBe('C72H62P4Ru');
   });
+  // a hydride of a metal that has a highest number of bonds here, and those of beryllium, which the engine
+  // can't read with more bonds than two: C18H15P (PubChem CID 11776) with ZnHCl, C18H16ClPZn; and still read
+  it('keeps the hydride of ZnH beside a PPh3 label, and still reads BeH2 beside one', () => {
+    expect(formulaOf(complex(30, 'ZnH', ['PPh3', 'Cl']))).toBe('C18H16ClPZn');
+    expect(formulaOf(complex(4, 'BeH2', ['PPh3']))).toMatch(/^C18H\d+BeP$/);
+  });
+
   // PtCl2(PPh3)2 has no hydride: C36H30Cl2P2Pt (two C18H15P, PubChem CID 11776)
   it('adds none to a bare metal', () => {
     expect(formulaOf(complex(78, undefined, ['PPh3', 'Cl', 'PPh3', 'Cl']))).toBe('C36H30Cl2P2Pt');
@@ -75,7 +83,7 @@ describe('the formula of a metal hydride drawn with its ligands as labels', () =
 });
 
 describe('structures sharing an and group, sent as SMILES', () => {
-  /** Two 2-chlorobutanes apart, their stereocentres in the and groups given. */
+  /** Two 2-chlorobutanes apart, their stereocenters in the and groups given. */
   const two = (g1: number, g2: number) => {
     const doc = new Doc();
     const parts: Set<number>[] = [];
@@ -103,10 +111,22 @@ describe('structures sharing an and group, sent as SMILES', () => {
     expect(got).toMatchObject({ count: 2 });
     expect(got.smiles).toHaveLength(2);
   });
-  it('are sent one by one when they can\'t be written together', async () => {
+  it('are sent one by one when they can\'t be written together, with a note that they share the group', async () => {
     const got = await send(two(1, 1), (f) => f.size > 5);
     expect(got.count).toBe(2);
     expect(got.smiles).toHaveLength(2);
+    for (const s of got.smiles) expect(got.note).toContain(s);
+    expect(got.note).toContain('share an and/or stereo group');
+    // (nothing to say of ones sent together, or with a group each)
+    expect((await send(two(1, 1))).note).toBe('');
+    expect((await send(two(1, 2))).note).toBe('');
+  });
+  it('have that note sent along by the Assistant and Live Link', () => {
+    // (main.ts is too large to run in a test: checked as written)
+    const main = readFileSync('src/main.ts', 'utf8');
+    expect(main.match(/await structuresSmiles\(/g)).toHaveLength(3);
+    expect(main.match(/\[\.\.\.got\.smiles, \.\.\.\(got\.note \? \[got\.note\] : \[\]\)\]/g)).toHaveLength(2);
+    expect(main).toContain('selectedNote: got.note');
   });
   it('joins structures linked through a third', () => {
     const doc = new Doc();
@@ -227,6 +247,19 @@ describe('where a cropped or clipped item is drawn, for the journal check', () =
   it('is only the part its clip leaves', () => {
     expect(itemBox({ ...line, clip: { x1: 0, y1: -10, x2: 100, y2: 10 } } as Item)).toEqual({ x1: 0, y1: -1, x2: 100, y2: 1 });
     expect(itemBox({ ...line, clip: { x1: 0, y1: 20, x2: 100, y2: 40 } } as Item)).toBeNull();
+  });
+});
+
+describe('the journal check of a figure with text cut away', () => {
+  it('doesn\'t judge text its clip leaves nothing of', () => {
+    const text = (size: number, clip?: object) => ({ kind: 'text', text: 'abc', x: 10, y: 50, size, family: 'Arial', bold: false, italic: false, angle: 0, color: '#000000', widths: [5, 5, 5], ...(clip ? { clip } : {}) }) as never as Item;
+    const j = JOURNALS.find((x) => x.textMin !== undefined)!;
+    const small = (items: Item[]) => preflight(items, { x1: 0, y1: 0, x2: 100, y2: 100 }, j, j.sizes[0].id).issues.filter((i) => i.rule === 'text-min' && i.level === 'error');
+    expect(small([text(9), text(1)])).toHaveLength(1);
+    expect(small([text(9), text(1, { x1: 40, y1: 0, x2: 90, y2: 90 })])).toHaveLength(0);
+    // (one only touching the clip's edge, x from 10 to 25, shows nothing either)
+    expect(small([text(9), text(1, { x1: 25, y1: 0, x2: 90, y2: 90 })])).toHaveLength(0);
+    expect(small([text(9), text(1, { x1: 0, y1: 0, x2: 90, y2: 90 })])).toHaveLength(1);
   });
 });
 

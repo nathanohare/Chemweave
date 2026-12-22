@@ -2245,6 +2245,8 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     }
     if (el.nodeName === 'group') for (const k of kids(el)) refsOf(k, out);
   };
+  /** The roles of steps that name more than one arrow, for the arrows after the first (below). */
+  const shared: { arrows: Arrow[]; roles: StepRoles }[] = [];
   for (const st of all) {
     if (st.nodeName !== 'step') continue;
     const arrows: string[] = [];
@@ -2287,8 +2289,11 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
         }
       }
     } catch { /* not ours to read */ }
-    own.forEach((r, i) => { r.step = i ? structuredClone(roles) : roles; });
+    own[0].step = roles;
+    if (own.length > 1) shared.push({ arrows: own.slice(1), roles });
   }
+  // (not an arrow with a step of its own, later in the file)
+  for (const { arrows, roles } of shared) for (const r of arrows) if (!r.step) r.step = structuredClone(roles);
   // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom): the atoms of each
   // pair get one number, kept along a chain of steps in whatever order the steps come. A chain with
   // a map number of ours takes it, the reactant side's where its atoms have different ones (the

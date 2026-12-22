@@ -267,7 +267,8 @@ export function itemBox(it: Item): Rect | null {
   const b = wholeBox(it), c = it.clip;
   if (!b || !c) return b;
   const r = { x1: Math.max(b.x1, c.x1), y1: Math.max(b.y1, c.y1), x2: Math.min(b.x2, c.x2), y2: Math.min(b.y2, c.y2) };
-  return r.x1 <= r.x2 && r.y1 <= r.y2 ? r : null;
+  // (one that only touches the clip's edge shows nothing, unless it has no width or height of its own)
+  return (r.x1 < r.x2 || (r.x1 === r.x2 && b.x1 === b.x2)) && (r.y1 < r.y2 || (r.y1 === r.y2 && b.y1 === b.y2)) ? r : null;
 }
 
 /** An item's box as if nothing were cut off it. */
@@ -334,7 +335,9 @@ export const FIX_HEADROOM = 1.02;
  * Check a figure (what it draws, and the box it fills) against a journal's rules for one of its
  * sizes. `box` is the figure's extent in its own points.
  */
-export function preflight(items: Item[], box: Rect, journal: JournalRules, sizeId: string, how: PrintSize = 'drawn'): PreflightResult {
+export function preflight(all: Item[], box: Rect, journal: JournalRules, sizeId: string, how: PrintSize = 'drawn'): PreflightResult {
+  // (what its clip cuts away whole isn't printed: its text, lines, fonts and pictures aren't judged)
+  const items = all.filter((it) => !it.clip || itemBox(it));
   const size = journal.sizes.find((s) => s.id === sizeId) ?? journal.sizes[0];
   const w = Math.max(0, box.x2 - box.x1), h = Math.max(0, box.y2 - box.y1);
   const maxH = size.h ?? journal.maxH ?? Infinity;

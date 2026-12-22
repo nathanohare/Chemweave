@@ -14,7 +14,7 @@ import { countChanges, decideEverywhere } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
 import { cropKeeps } from '../render/crop';
-import { chartPictureNow } from '../render/chart-box-paint';
+import { chartPictureAs } from '../render/chart-box-paint';
 import { turnOf } from '../document/arrange';
 import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
@@ -24,7 +24,6 @@ import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, style
 import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { hasFx } from '../render/picture-fx';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
@@ -1559,10 +1558,11 @@ class OdtWriter {
       let got: { mime: string; bytes: Uint8Array };
       // (a chart's picture drawn from its data now, not the one kept with it, which is old once the chart was changed another way)
       // (drawn at the size it is placed at, so its text is the size it is shown)
-      const shown = await shownSrc(o.chart ? { ...o, src: chartPictureNow(o.chart, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.src) } : o, this.deps);
+      // (and drawn whole into its box, as on the page: a crop or settings left on it are not worked into the new picture)
+      const now = o.chart ? { ...o, ...chartPictureAs(o.chart, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.src) } : o;
+      const shown = await shownSrc(now, this.deps);
       if (shown === null) return '';
-      // (a chart is drawn whole into its box, as on the page: a crop left on it is not cut out of the new picture)
-      const crop = o.chart && !hasFx(o.fx) ? undefined : o.crop;
+      const crop = now.crop;
       try { got = fromDataUrl(shown.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       // (BMP has other names too: image/x-ms-bmp, image/x-bmp)
       const mime = got.mime === 'image/x-ms-bmp' || got.mime === 'image/x-bmp' ? 'image/bmp' : got.mime;

@@ -5,7 +5,7 @@
 import type { Doc } from '../model';
 
 /**
- * Structures gathered so that ones with atoms in the same and or or stereo group (&1 on two
+ * Structures gathered so that ones with atoms in the same and/or stereo group (&1 on two
  * separate structures) are together: each set is written as one SMILES, whose &1 covers both.
  * Written one by one, each would have an &1 of its own, two mixtures rather than one.
  */
@@ -29,9 +29,10 @@ export function withSharedStereo(doc: Doc, structures: readonly Set<number>[]): 
  * they hold. `exportOf` gives a structure's molfile (null for one that can't be written) and is
  * asked before anything is waited for, while `doc` still holds the drawing; `toSmiles` reads it.
  * Where a set can't be written whole, its structures are written one by one, so one bad structure
- * doesn't leave out the others.
+ * doesn't leave out the others; `note` then says which of the SMILES share a group ('' otherwise),
+ * to go along with them: read alone, each would be a mixture of its own.
  */
-export async function structuresSmiles(doc: Doc, structures: readonly Set<number>[], exportOf: (atoms: Set<number>) => string | null, toSmiles: (molblock: string) => Promise<string | null>): Promise<{ smiles: string[]; count: number }> {
+export async function structuresSmiles(doc: Doc, structures: readonly Set<number>[], exportOf: (atoms: Set<number>) => string | null, toSmiles: (molblock: string) => Promise<string | null>): Promise<{ smiles: string[]; count: number; note: string }> {
   const sets = withSharedStereo(doc, structures).map((set) => ({
     whole: set.length > 1 ? exportOf(new Set(set.flatMap((s) => [...s]))) : null,
     each: set.map(exportOf),
@@ -39,11 +40,12 @@ export async function structuresSmiles(doc: Doc, structures: readonly Set<number
   const read = async (molblock: string | null): Promise<string | null> => (molblock ? toSmiles(molblock).catch(() => null) : null);
   const got = await Promise.all(sets.map(async ({ whole, each }) => {
     const all = await read(whole);
-    if (all) return { smiles: [all], count: each.length };
+    if (all) return { smiles: [all], count: each.length, split: false };
     const alone = (await Promise.all(each.map(read))).filter((s): s is string => !!s);
-    return { smiles: alone, count: alone.length };
+    return { smiles: alone, count: alone.length, split: each.length > 1 && alone.length > 1 };
   }));
-  return { smiles: got.flatMap((g) => g.smiles), count: got.reduce((n, g) => n + g.count, 0) };
+  const note = got.filter((g) => g.split).map((g) => `Note: ${g.smiles.join(' and ')} share an and/or stereo group in the drawing. They could not be written as one SMILES, so read their &1 or o1 as the same group, not as separate mixtures.`).join('\n');
+  return { smiles: got.flatMap((g) => g.smiles), count: got.reduce((n, g) => n + g.count, 0), note };
 }
 
 export interface CopySmilesSteps {

@@ -62,7 +62,7 @@ import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
-import type { EmfPixels } from '../render/emf';
+import type { ReadPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
 import type { IssuePlace } from '../accessibility';
@@ -2596,7 +2596,7 @@ export class SheetMode {
    * them), with their cropped pictures cut down to the part shown (sheet-print.ts cropSheetPictures),
    * and the sheet they are of: printedSheet prints them only with that sheet.
    */
-  async printedObjects(opts: { sheet?: number; selection: boolean; ignoreArea: boolean }, pixels: (src: string) => Promise<EmfPixels | null>, progress?: (done: number, total: number) => void): Promise<CutObjects> {
+  async printedObjects(opts: { sheet?: number; selection: boolean; ignoreArea: boolean }, pixels: ReadPixels, progress?: (done: number, total: number) => void): Promise<CutObjects> {
     const v = this.view, s = opts.sheet === undefined ? v.sheet : this.book?.sheets[opts.sheet];
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();

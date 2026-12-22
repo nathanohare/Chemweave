@@ -1,9 +1,9 @@
 // SVG pictures of a drawing, from the same recorded shapes and text as the EMF pictures.
 
 import { Item, Seg, ImageItem, parseColor } from './vector';
-import { EmfBox, placed, type EmfPixels } from './emf';
+import { EmfBox, keepLastPart, ownPixels, placed, type EmfPixels, type ReadPixels } from './emf';
 import { rgbaToPng } from './emf-read';
-import { imagePixels, showableSrc } from './images';
+import { showableSrc } from './images';
 import { cssString } from './css-string';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
@@ -84,28 +84,22 @@ function jpegOf(px: EmfPixels): string | null {
  * A cropped picture whose pixels can't be read, or that is too big to cut, is left out (`missed`), rather
  * than written whole.
  */
-export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told before each cropped picture is cut. */ each?: () => void): Promise<{ items: Item[]; missed: number }> {
+export async function cropPicturesForSvg(items: Item[], pixels: ReadPixels, /** Told before each cropped picture is cut. */ each?: () => void): Promise<{ items: Item[]; missed: number }> {
   let missed = 0;
   const out: Item[] = [];
   for (const it of items) {
     const c = it.kind === 'image' ? it.crop : undefined;
     if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
     each?.();
-    let px = await pixels(it.src).catch(() => null);
-    // (a photo too large to read whole at its own size: the part shown is read again on its own, so a small
-    // crop of it keeps the photo's resolution)
-    let crop: ImageItem['crop'] = c;
-    if (px?.reduced && c.l >= 0 && c.t >= 0 && c.r >= 0 && c.b >= 0) {
-      const part = await imagePixels(it.src, c).catch(() => null);
-      if (part) { px = part; crop = undefined; }
-    }
+    const px = await pixels(it.src).catch(() => null);
+    const own = px && await ownPixels(it, px, pixels);
     // (one too big to cut or to write as a PNG, past what the browser can hold, is left out too, never
     // the whole printout or file lost for it)
     let src: string | null = null;
     try {
       // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
       // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
-      const got = px ? placed({ ...it, crop, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
+      const got = own ? placed({ ...own.it, rot: 0, flipH: false, flipV: false, radius: 0 }, own.px, Infinity) : null;
       // (a photo stays a JPEG: as a PNG its cut would be many times the size)
       if (got) src = /^data:image\/jpe?g[;,]/i.test(it.src) ? jpegOf(got.pixels) : null;
       if (got && !src) {
@@ -130,12 +124,15 @@ export async function cropPicturesForSvg(items: Item[], pixels: (src: string) =>
  * Each picture is read once, however many pages it is on, and let go after its last cropped copy: a
  * deck of different large photos never holds all their pixels at once.
  */
-export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told how many of the cropped pictures are done, before each one is cut and at the end. */ progress?: (done: number, total: number) => void): Promise<number> {
+export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: ReadPixels, /** Told how many of the cropped pictures are done, before each one is cut and at the end. */ progress?: (done: number, total: number) => void): Promise<number> {
   const cropped = (it: Item) => it.kind === 'image' && !!it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0);
   const uses = new Map<string, number>();
   for (const p of pages) for (const it of p.items) if (it.kind === 'image' && cropped(it)) uses.set(it.src, (uses.get(it.src) ?? 0) + 1);
   const read = new Map<string, Promise<EmfPixels | null>>();
-  const pixelsOnce = (src: string) => {
+  // (and the part last read of one too large to read whole: a photo cropped alike on every slide is read once)
+  const partOnce = keepLastPart(pixels);
+  const pixelsOnce: ReadPixels = (src, part) => {
+    if (part) return partOnce(src, part);
     let got = read.get(src);
     if (!got) got = pixels(src);
     const left = (uses.get(src) ?? 1) - 1;

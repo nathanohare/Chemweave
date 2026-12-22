@@ -93,6 +93,19 @@ pub fn ole_object_folder() -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+/// Remove a folder `ole_object_folder` made, with the object's file in it, once the document's tab
+/// is closed. Nothing else can be removed: only a real folder directly inside the objects' folder.
+#[tauri::command]
+pub fn ole_object_folder_remove(dir: String) -> Result<(), String> {
+    let dir = std::path::Path::new(&dir);
+    let ours = dir.parent() == Some(objects_parent().as_path())
+        && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !ours || !std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err("Not a folder of an embedded object".into());
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
+
 /// The folder the objects' folders are made in. On Linux and other Unix systems the temporary
 /// folder is shared by every user, so it is named for this user ("Chemweave objects 1000"): one
 /// made by another user, first or on purpose, never stops this one's objects from opening.
@@ -159,6 +172,24 @@ mod private_dir_tests {
         let parent = std::path::Path::new(&d).parent().unwrap();
         assert_eq!(std::fs::metadata(parent).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir(&d);
+    }
+
+    #[test]
+    fn an_object_folder_is_removed_and_nothing_else_is() {
+        let d = super::ole_object_folder().unwrap();
+        let p = std::path::Path::new(&d);
+        std::fs::write(p.join("notes.txt"), "x").unwrap();
+        super::ole_object_folder_remove(d.clone()).unwrap();
+        assert!(!p.exists());
+        // not the folder they are all in, one outside it, or a way back out of it
+        let parent = p.parent().unwrap();
+        let other = std::env::temp_dir().join(format!("abc{:x}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        for bad in [parent.to_path_buf(), other.clone(), parent.join(".."), parent.join("abc").join("..")] {
+            assert!(super::ole_object_folder_remove(bad.to_string_lossy().into_owned()).is_err());
+        }
+        assert!(other.exists() && parent.exists());
+        let _ = std::fs::remove_dir(&other);
     }
 
     #[test]

@@ -2043,6 +2043,9 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
   }
 }
 
+/** The metals the chemistry engine (RDKit) has a highest valence for, past which it can't read a structure: beryllium, cesium and lead. */
+const ENGINE_MOST: Readonly<Record<number, number>> = { 4: 2, 55: 1, 82: 4 };
+
 /**
  * The same hydrides in the engine's molfile (PtH or RuH2 with drawn PPh3 labels): the engine counts
  * each coordination bond toward the valence of the metal it goes to, so the valence written for the
@@ -2054,7 +2057,7 @@ function hydridesPastDonors(atoms: MAtom[], bonds: MBond[]): void {
   for (const b of bonds) {
     for (const k of [b.a, b.b]) {
       const z = atoms[k].val === undefined ? undefined : elementNumber(atoms[k].sym);
-      if (z === undefined || z === 1 || hasImplicitH(z) || maxValence(z) !== undefined) continue;
+      if (z === undefined || z === 1 || hasImplicitH(z)) continue;
       const n = at.get(k) ?? { used: 0, given: 0 };
       if (b.order === 9) { if (b.b === k) n.given++; } else if (b.order !== 10) n.used += b.order === 4 ? 1.5 : b.order;
       at.set(k, n);
@@ -2062,8 +2065,9 @@ function hydridesPastDonors(atoms: MAtom[], bonds: MBond[]): void {
   }
   for (const [k, { used, given }] of at) {
     const val = atoms[k].val!;
-    // (14 is the highest valence a V2000 molfile can write: BIOVIA CTfile Formats, vvv)
-    if (given && Math.round(val - used) > 0 && val + given <= 14) atoms[k] = { ...atoms[k], val: val + given };
+    // (14 is the highest valence a V2000 molfile can write: BIOVIA CTfile Formats, vvv; the engine refuses a
+    // structure with more than its own highest on a few metals, which then is read without the hydrogen, as before)
+    if (given && Math.round(val - used) > 0 && val + given <= (ENGINE_MOST[elementNumber(atoms[k].sym)!] ?? 14)) atoms[k] = { ...atoms[k], val: val + given };
   }
 }
 
@@ -2089,7 +2093,7 @@ function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel:
     const z = elementNumber(t.sym);
     // (a transition metal: a main-group one, Sn or Al, has a highest valence the hydrogens and the
     // coordination bond together would pass in a reader that counts it)
-    if (t.val === undefined || z === undefined || z === 1 || hasImplicitH(z) || maxValence(z) !== undefined) continue;
+    if (t.val === undefined || z === undefined || z === 1 || hasImplicitH(z)) continue;
     const mine = byAtom.get(i) ?? [];
     if (!mine.some((b) => b.order === 9 && b.b === i)) continue;
     const used = mine.reduce((s, b) => s + (b.order === 9 || b.order === 10 ? 0 : b.order === 4 ? 1.5 : b.order), 0);

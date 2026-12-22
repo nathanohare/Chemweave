@@ -25,7 +25,7 @@ import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction, cropKeeps } from '../render/crop';
-import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
+import { chartPictureAs } from '../render/chart-box-paint';
 import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
@@ -2478,12 +2478,10 @@ class RtfWriter {
       // (a chart's picture drawn from its data now: the one kept with it is old once the chart was changed another way)
       // (drawn at the size it is placed at, so its text is the size it is shown; its pixel size is its own)
       const pw = o.w * pictureScale(o.scale), ph = o.h * pictureScale(o.scale);
-      const fresh = o.chart ? chartPictureNow(o.chart, pw, ph, o.src) : null;
-      const got = await shownSrc(fresh !== null ? { ...o, src: fresh } : o, this.deps);
-      let px = got?.worked ? undefined : o.px;
-      if (fresh !== null && fresh !== o.src) { px = pngDataUrlPixels(fresh) ?? undefined; }
-      // (a chart is drawn whole into its box, as on the page: a crop left on it is not cut out of the new picture)
-      return got === null ? '' : await this.picture(got.src, pw, ph, px, o.chart && !hasFx(o.fx) ? undefined : o.crop, turnOf(o));
+      // (and drawn whole into its box, as on the page: a crop or settings left on it are not worked into the new picture)
+      const shown = o.chart ? { ...o, ...chartPictureAs(o.chart, pw, ph, o.src) } : o;
+      const got = await shownSrc(shown, this.deps);
+      return got === null ? '' : await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);

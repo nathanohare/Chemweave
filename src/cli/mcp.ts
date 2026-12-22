@@ -218,7 +218,7 @@ const TOOLS: Tool[] = [
       const { drawings } = await readDrawings(`${name.replace(/\.[^.]*$/, '') || 'drawing'}.cdxml`, new TextEncoder().encode(got.cdxml));
       const d = drawings[0];
       if (!d) throw new Error(`"${name}" couldn't be read.`);
-      const text = JSON.stringify({ tab: name, kind: got.kind, front: got.front, selected: got.selected ?? [], ...(await describe(d)), text: captionTexts(d.doc) }, null, 1);
+      const text = JSON.stringify({ tab: name, kind: got.kind, front: got.front, selected: got.selected ?? [], ...(typeof got.selectedNote === 'string' ? { selectedNote: got.selectedNote } : {}), ...(await describe(d)), text: captionTexts(d.doc) }, null, 1);
       const picture = args.picture === false ? [] : await view(d);
       return picture.length ? [{ type: 'text', text }, ...picture] : text;
     },

@@ -3132,7 +3132,7 @@ class CdxmlWriter {
         // (a step that names more than one arrow stays theirs together while their roles are the
         // same; an arrow given roles of its own takes a step of its own, and the others keep theirs)
         const mates = this.stepMates(old, e, byId, arrowEls());
-        if (mates.every((a) => deepEqual(worked(a), roles))) { this.fillStep(old, roles, mates.length ? null : e); continue; }
+        if (mates.every((a) => deepEqual(worked(a), roles))) { if (mates.length) this.fixStepArrow(old, e); this.fillStep(old, roles, mates.length ? null : e); continue; }
         this.leaveStep(old, e, stepOf, byId, arrowEls());
       }
       steps.push({ arrow: e, roles });
@@ -3307,7 +3307,9 @@ class CdxmlWriter {
     const ids = (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
     const here = new Set([arrow.getAttribute('id'), ...this.legacyOf(arrow).filter((g) => g.parentNode).map((g) => g.getAttribute('id'))]);
     if (ids.some((x) => here.has(x))) return;
-    this.set(st, 'ReactionStepArrows', this.arrowRef(arrow));
+    // (only in place of the arrow's own older copy, when the step names one: its other arrows stay)
+    const old = new Set(this.legacyOf(arrow).map((g) => g.getAttribute('id')));
+    this.set(st, 'ReactionStepArrows', ids.some((x) => old.has(x)) ? [...new Set(ids.map((x) => (old.has(x) ? this.arrowRef(arrow) : x)))].join(' ') : this.arrowRef(arrow));
     this.changed = true;
   }
 

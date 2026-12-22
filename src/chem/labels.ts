@@ -87,8 +87,7 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
-  // (OC, a CO written the other way round, by its C)
-  const g = graph ?? labelHeadGraph(others && label === 'OC' ? 'CO' : label, others);
+  const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
   const low = lowestValence(head.z, head.charge);
@@ -112,6 +111,8 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
  * electron (coordinators #795, from #1233). `others`: the label's bonds to atoms that aren't metals.
  */
 export function labelHeadGraph(label: string, others = 0): MiniGraph | null {
+  // (an acyl's CO written the other way round, OC: joined by its C all the same)
+  if (others && label === 'OC') return labelHeadGraph('CO', others);
   const g = labelGraph(label, 0);
   if (!g) return g;
   const joined = labelGraph(label, others + 1);

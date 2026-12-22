@@ -7,7 +7,7 @@ import { VectorContext, VecPath, Item, itemBounds } from './vector';
 import { itemsToEmf, itemsToEmfWithPictures, EmfBox } from './emf';
 import { imagePixels } from './images';
 import { cropPicturesForSvg, itemsToSvg } from './svg';
-import { fxCanvas, hidesPart } from './picture-fx';
+import { fxCanvas, hidesPart, showsFx } from './picture-fx';
 
 export interface Picture {
   items: Item[];
@@ -74,7 +74,7 @@ export function holdsCroppedPicture(doc: Doc): boolean {
  */
 export function unreadFxPictures(doc: Doc): number[] {
   // (a hidden one isn't drawn, so it isn't one left out: as the renderer's sortedShapes)
-  return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && !s.hidden && !s.ole?.hidden && hidesPart(s.fx) && !fxCanvas(s)).map((s) => s.id);
+  return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && !s.hidden && !s.ole?.hidden && showsFx(s) && hidesPart(s.fx) && !fxCanvas(s)).map((s) => s.id);
 }
 
 /**
