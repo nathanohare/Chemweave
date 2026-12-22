@@ -5,7 +5,8 @@
 // A structure's place is kept on its atoms (all the same); a shape's in `stack` and in `z`, so
 // shape lists sorted by `z` keep the same order.
 
-import type { Doc } from '../model';
+import type { Doc, Shape } from '../model';
+import { INK_STACK, isInk } from '../design/ink';
 import { shapeOrder } from '../objects';
 import type { Selection } from './arrange';
 
@@ -19,6 +20,8 @@ export interface StackItem {
 
 export type StackMove = 'front' | 'back' | 'forward' | 'backward';
 
+/** Where structures, arrows and text without a place of their own are: over the highlighter's ink and under the pen's (design/ink.ts). */
+const FREE = 5e5;
 const BAND: Record<StackKind, number> = { shape: 0, structure: 1, arrow: 2, caption: 3 };
 
 /** Whether anything in the drawing has a place of its own in the stack. */
@@ -72,14 +75,13 @@ function stackUnits(doc: Doc): StackUnit[] {
     if (owned.has(s.id)) return;
     keyed.push({ unit: unit({ kind: 'shape', ids: [s.id] }), key: s.stack ?? -1e9 + i, band: BAND.shape, tie: i });
   });
-  const free = 1e9;
   frags.forEach((ids, i) => {
     let st: number | undefined;
     for (const id of ids) { const v = doc.atoms.get(id)?.stack; if (v !== undefined && (st === undefined || v > st)) st = v; }
-    keyed.push({ unit: unit({ kind: 'structure', ids }, i), key: st ?? free, band: BAND.structure, tie: Math.min(...ids) });
+    keyed.push({ unit: unit({ kind: 'structure', ids }, i), key: st ?? FREE, band: BAND.structure, tie: Math.min(...ids) });
   });
-  for (const r of doc.arrows.values()) keyed.push({ unit: unit({ kind: 'arrow', ids: [r.id] }), key: r.stack ?? free, band: BAND.arrow, tie: r.id });
-  for (const c of doc.captions.values()) keyed.push({ unit: unit({ kind: 'caption', ids: [c.id] }), key: c.stack ?? free, band: BAND.caption, tie: c.id });
+  for (const r of doc.arrows.values()) keyed.push({ unit: unit({ kind: 'arrow', ids: [r.id] }), key: r.stack ?? FREE, band: BAND.arrow, tie: r.id });
+  for (const c of doc.captions.values()) keyed.push({ unit: unit({ kind: 'caption', ids: [c.id] }), key: c.stack ?? FREE, band: BAND.caption, tie: c.id });
   keyed.sort((a, b) => a.key - b.key || a.band - b.band || a.tie - b.tie);
   return keyed.map((k) => k.unit);
 }
@@ -97,24 +99,41 @@ function picked(it: StackItem, sel: Selection): boolean {
   }
 }
 
-/** The new order after moving the picked objects, or null when none are picked. */
-export function restackOrder(items: StackItem[], isPicked: (it: StackItem) => boolean, how: StackMove): StackItem[] | null {
+/**
+ * The new order after moving the picked objects, or null when none are picked. `groupOf` gives the
+ * outermost group an object is in: a step goes past the whole of it, as past one object.
+ */
+export function restackOrder(items: StackItem[], isPicked: (it: StackItem) => boolean, how: StackMove, groupOf: (it: StackItem) => number | undefined = () => undefined): StackItem[] | null {
   const mine = items.filter(isPicked);
   if (!mine.length) return null;
   const rest = items.filter((it) => !isPicked(it));
   if (how === 'front') return [...rest, ...mine];
   if (how === 'back') return [...mine, ...rest];
-  // one step: past the next object (not picked) in that direction
-  const next = [...items];
+  // one step: past the next object (not picked) in that direction. The members of a group that are
+  // next to each other count as one object, but not in a group something picked is in, where the
+  // step is among its members.
+  const inside = new Set(mine.map(groupOf));
+  const next: StackItem[][] = [];
+  items.forEach((it, i) => {
+    const g = groupOf(it);
+    if (i && g !== undefined && !inside.has(g) && groupOf(items[i - 1]) === g) next[next.length - 1].push(it);
+    else next.push([it]);
+  });
   const step = how === 'forward' ? 1 : -1;
   const idx = how === 'forward' ? [...next.keys()].reverse() : [...next.keys()];
   for (const i of idx) {
-    if (!isPicked(next[i])) continue;
+    if (!isPicked(next[i][0])) continue;
     const j = i + step;
-    if (j < 0 || j >= next.length || isPicked(next[j])) continue;
+    if (j < 0 || j >= next.length || isPicked(next[j][0])) continue;
     [next[i], next[j]] = [next[j], next[i]];
   }
-  return next;
+  return next.flat();
+}
+
+/** The outermost group an object is in (a structure's is on its atoms). */
+function groupOf(doc: Doc, it: StackItem): number | undefined {
+  const id = it.ids[0];
+  return (it.kind === 'shape' ? doc.shapes.get(id) : it.kind === 'arrow' ? doc.arrows.get(id) : it.kind === 'caption' ? doc.captions.get(id) : doc.atoms.get(id))?.grp;
 }
 
 /**
@@ -124,7 +143,7 @@ export function restackOrder(items: StackItem[], isPicked: (it: StackItem) => bo
 export function restack(doc: Doc, sel: Selection, how: StackMove): boolean {
   const units = stackUnits(doc);
   const byItem = new Map(units.map((u) => [u.item, u]));
-  const next = restackOrder(units.map((u) => u.item), (it) => picked(it, sel), how);
+  const next = restackOrder(units.map((u) => u.item), (it) => picked(it, sel), how, (it) => groupOf(doc, it));
   if (!next) return false;
   place(doc, flatten(next.map((it) => byItem.get(it)!)));
   return true;
@@ -163,4 +182,23 @@ export function stackAsRead(doc: Doc, rank: (it: StackItem) => number, overlap: 
   if (!differs) return false;
   place(doc, flatten(sorted.map((k) => k.u)));
   return true;
+}
+
+/**
+ * Add a line of ink drawn by hand (design/ink.ts, inkShape), at its place in the order. In a drawing
+ * whose objects were given places (Format > Order), highlighter ink goes just under the backmost
+ * structure, arrow or text, but over any picture or filled shape it is drawn on, which would hide it.
+ * Call inside an edit.
+ */
+export function addInk(doc: Doc, ink: Omit<Shape, 'id'>): Shape {
+  if (ink.stack !== INK_STACK.highlighter) return doc.addShape(ink);
+  let low = Infinity;
+  for (const m of [doc.atoms, doc.arrows, doc.captions] as Map<number, { stack?: number }>[]) for (const x of m.values()) if (x.stack !== undefined && x.stack < low) low = x.stack;
+  if (low === Infinity) return doc.addShape(ink);
+  let stack = low - 0.5;
+  for (const s of doc.shapes.values()) {
+    if (s.stack === undefined || s.stack <= stack || s.hidden || s.ring || isInk(s) || !(s.kind === 'picture' || s.picture || s.filled)) continue;
+    if (Math.max(s.x1, s.x2) > ink.x1 && Math.min(s.x1, s.x2) < ink.x2 && Math.max(s.y1, s.y2) > ink.y1 && Math.min(s.y1, s.y2) < ink.y2) stack = s.stack + 0.5;
+  }
+  return doc.addShape({ ...ink, stack, z: stack });
 }

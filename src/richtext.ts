@@ -98,6 +98,15 @@ export function deleteRange(runs: TextRun[], start: number, end: number): TextRu
   return replaceRange(runs, start, end, []);
 }
 
+/** What changed from one text to another: `start` to `end` of the old one, with `tail` characters the same after it in both. */
+export function changedRange(was: string, now: string): { start: number; end: number; tail: number } {
+  const max = Math.min(was.length, now.length);
+  let start = 0, tail = 0;
+  while (start < max && was[start] === now[start]) start++;
+  while (tail < max - start && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  return { start, end: was.length - tail, tail };
+}
+
 /**
  * The runs with their text changed to `text` (typed in a plain box, such as the Outline View):
  * the characters that stayed keep their look (the italic n of n-BuLi), and new ones take the look
@@ -107,13 +116,39 @@ export function retextRuns(runs: TextRun[], text: string, fallback: RunStyle = {
   const was = plainText(runs);
   if (was === text) return runs;
   if (!text) return [];
-  let p = 0;
-  const max = Math.min(was.length, text.length);
-  while (p < max && was[p] === text[p]) p++;
-  let q = 0;
-  while (q < max - p && was[was.length - 1 - q] === text[text.length - 1 - q]) q++;
+  const { start: p, tail: q } = changedRange(was, text);
   const like = charStyle(runs, p - 1) ?? charStyle(runs, was.length - q) ?? (runs[0] ? styleOf(runs[0]) : fallback);
-  return replaceRange(runs, p, was.length - q, [{ ...like, text: text.slice(p, text.length - q) }].filter((r) => r.text));
+  // (not part of a citation before it, whose text is put back as its number, nor of a field, a
+  // tracked change or a link or comment that ends there: as typed on the slide)
+  // (read as a caret at the first changed character, whose link or comment, if any, the new text stays in)
+  const plain = typedLook(runs, p, p, like);
+  const end = was.length - q;
+  if (text.length === p + q) return replaceRange(runs, p, end, []);
+  const [from, to] = typedRange(runs, p, end);
+  // (a citation or field changed by hand is ordinary text as a whole, as it reads now)
+  const typed = p === end ? text.slice(p, text.length - q) : text.slice(from, text.length - (was.length - to));
+  return replaceRange(runs, from, to, [{ ...plain, text: typed }]);
+}
+
+/**
+ * Where text typed over start..end goes. A citation or a slide's field (a date, a slide number) is
+ * one thing, its text filled in by the program: text typed inside one goes after it, and typing over
+ * part of one replaces it all, as in Office. Otherwise it would be cut in two, each half then filled
+ * in with the whole number.
+ */
+export function typedRange(runs: TextRun[], start: number, end: number): [number, number] {
+  const length = plainText(runs).length;
+  const unit = (i: number) => {
+    const s = i >= 0 && i < length ? charStyle(runs, i) : null;
+    return s?.cite !== undefined ? `cite ${s.cite}` : s?.field !== undefined ? `field ${s.field}` : null;
+  };
+  /** Is the place before character i inside a citation or field, not at an end of one? */
+  const inside = (i: number) => { const u = unit(i); return u !== null && u === unit(i - 1); };
+  let from = start, to = end;
+  while (inside(to)) to++;
+  if (start === end) return [to, to];
+  while (inside(from)) from--;
+  return [from, to];
 }
 
 /** Style of the character at an offset, or null past the end. */
@@ -136,16 +171,22 @@ export function typingStyle(runs: TextRun[], start: number, end: number, fallbac
   if (end > start) s = charStyle(runs, start) ?? fallback;
   else if (start > 0 && text[start - 1] !== '\n') s = charStyle(runs, start - 1) ?? fallback;
   else s = charStyle(runs, start) ?? (start > 0 ? charStyle(runs, start - 1) : null) ?? fallback;
+  return typedLook(runs, start, end, s);
+}
+
+/** The style `s` of the character next to a caret (or the first one selected) as text typed there takes it: its look, not what that character is part of. */
+function typedLook(runs: TextRun[], start: number, end: number, s: RunStyle): RunStyle {
+  const length = plainText(runs).length;
   // typing next to a figure or field types text, not another of them, and typing next to a
   // tracked change isn't part of that change (tracking marks it as its own)
   // typing just after a comment's words isn't part of it (inside them it is, as in Word)
   if (s.cmt !== undefined && end === start) {
-    const after = start < text.length ? charStyle(runs, start)?.cmt : undefined;
+    const after = start < length ? charStyle(runs, start)?.cmt : undefined;
     const keep = s.cmt.split(',').filter((id) => after?.split(',').includes(id));
     s = { ...s, cmt: keep.length ? keep.join(',') : undefined };
   }
   // typing just after a link isn't part of it (inside it, it is), as in Word
-  if (s.link !== undefined && end === start && (start >= text.length || charStyle(runs, start)?.link !== s.link)) {
+  if (s.link !== undefined && end === start && (start >= length || charStyle(runs, start)?.link !== s.link)) {
     const { link: _l, ...rest } = s;
     // (in Word's link style: out of it, and its look)
     s = rest.cstyle && LINK_STYLES.has(rest.cstyle) ? { ...rest, cstyle: undefined, color: undefined, underline: undefined }
@@ -156,8 +197,8 @@ export function typingStyle(runs: TextRun[], start: number, end: number, fallbac
     const { cite: _c, sup: _s, ...rest } = s;
     s = rest;
   }
-  if (s.obj === undefined && s.rev === undefined && s.fmt === undefined) return cleanStyle(s);
-  const { obj: _, rev: _r, fmt: _f, ...rest } = s;
+  if (s.obj === undefined && s.rev === undefined && s.fmt === undefined && s.field === undefined) return cleanStyle(s);
+  const { obj: _, rev: _r, fmt: _f, field: _d, ...rest } = s;
   return cleanStyle(rest);
 }
 
@@ -173,9 +214,24 @@ export function commonStyle(runs: TextRun[], start: number, end: number): RunSty
   return o as RunStyle;
 }
 
+/**
+ * A stretch widened to hold whole any slide citation or field it is partly on: each piece of one
+ * would be filled in again as all of it, so its number would show twice.
+ */
+function wholeFields(runs: readonly TextRun[], start: number, end: number): [number, number] {
+  let at = 0, [a, b] = [start, end];
+  for (const r of runs) {
+    const to = at + r.text.length;
+    if ((r.cite !== undefined || r.field !== undefined) && at < end && to > start) { a = Math.min(a, at); b = Math.max(b, to); }
+    at = to;
+  }
+  return [a, b];
+}
+
 /** Change the style of the text between two offsets. A value of undefined or false removes it. */
 export function applyStyle(runs: TextRun[], start: number, end: number, patch: Partial<RunStyle>): TextRun[] {
   if (end <= start) return normalizeRuns(runs.map((r) => ({ ...r })));
+  [start, end] = wholeFields(runs, start, end);
   const n = plainText(runs).length;
   const mid = sliceRuns(runs, start, end).map((r) => ({ ...cleanStyle({ ...styleOf(r), ...patch }), text: r.text }));
   return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, n)]);
@@ -186,7 +242,8 @@ export function applyStyle(runs: TextRun[], start: number, end: number, patch: P
  * runs are cut at every stretch's ends once, so many stretches cost one pass, not one each.
  */
 export function applyStyles(runs: TextRun[], edits: readonly { start: number; end: number; patch: Partial<RunStyle> }[]): TextRun[] {
-  const todo = edits.filter((e) => e.end > e.start);
+  const fields = runs.some((r) => r.cite !== undefined || r.field !== undefined);
+  const todo = edits.filter((e) => e.end > e.start).map((e) => { if (!fields) return e; const [start, end] = wholeFields(runs, e.start, e.end); return { ...e, start, end }; });
   if (!todo.length) return runs;
   const cuts = [...new Set(todo.flatMap((e) => [e.start, e.end]))].sort((x, y) => x - y);
   const segs: TextRun[] = [];
@@ -227,12 +284,48 @@ export function toggleStyle(runs: TextRun[], start: number, end: number, key: To
   return applyStyle(runs, start, end, togglePatch(commonStyle(runs, start, end), key, base));
 }
 
-/** The character formatting Clear Formatting takes off (links, comments and tracked changes stay). */
-export const CLEARED: (keyof RunStyle)[] = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle'];
+/** What of a run is its look, not its words, figures, links, comments or tracked changes: what Format Painter paints, and Clear Formatting takes off with the looks kept from Word and PowerPoint. */
+// duplicate-ok: KEYS above is every field of a run; which of them are look is said only here
+export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
+
+/**
+ * The character formatting Clear Formatting takes off (links, comments and tracked changes stay):
+ * the Font box's text effects too, and the Word and PowerPoint looks kept with the text.
+ */
+export const CLEARED: (keyof RunStyle)[] = [...RUN_LOOK_KEYS, 'wfx', 'wrx', 'pfx'];
 
 /** Clear Formatting: the text between two offsets back to plain text in the text's own font and size. */
 export function clearFormatting(runs: TextRun[], start: number, end: number): TextRun[] {
-  return applyStyle(runs, start, end, Object.fromEntries(CLEARED.map((k) => [k, undefined])));
+  if (end <= start) return normalizeRuns(runs.map((r) => ({ ...r })));
+  const mid = sliceRuns(runs, start, end).map((r) => ({ ...r, ...clearPatch(r) }));
+  return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, plainText(runs).length)]);
+}
+
+/** The change Clear Formatting makes to text of this style. */
+export function clearPatch(s: RunStyle): Partial<RunStyle> {
+  return { ...Object.fromEntries(CLEARED.map((k) => [k, undefined])), ...keptNotLook(s) };
+}
+
+/**
+ * What of a run's properties kept from Word (wrx, by place: io/docx-read.ts KEPT_RPR) and PowerPoint
+ * (pfx, io/pptx-keep.ts RunKept) is not its look: its other language, no proofing, its direction
+ * (right to left, complex script) and what hides it (on the web, or as a style separator). Clear Formatting keeps these.
+ */
+export function keptNotLook(s: RunStyle): Partial<RunStyle> {
+  const read = (json: string | undefined): Record<string, unknown> => {
+    if (!json) return {};
+    try { return (JSON.parse(json) ?? {}) as Record<string, unknown>; } catch { return {}; }
+  };
+  const out: Partial<RunStyle> = {};
+  const p = read(s.pfx), w = read(s.wrx);
+  const pptx = Object.fromEntries((['a', 'end'] as const).filter((k) => typeof p[k] === 'string').map((k) => [k, p[k]]));
+  if (Object.keys(pptx).length) out.pfx = JSON.stringify(pptx);
+  // (its place g also holds the emphasis mark, a look, and h two lines set in one)
+  const g = typeof w.g === 'string' ? (w.g.match(/<w:(?:rtl|cs)\b[^>]*>/g) ?? []).join('') : '';
+  const h = typeof w.h === 'string' ? (w.h.match(/<w:specVanish\b[^>]*>/g) ?? []).join('') : '';
+  const word = { ...(typeof w.c === 'string' ? { c: w.c } : {}), ...(g ? { g } : {}), ...(h ? { h } : {}) };
+  if (Object.keys(word).length) out.wrx = JSON.stringify(word);
+  return out;
 }
 
 /** A style from ChemDraw's face bits. */
@@ -353,11 +446,16 @@ export function formulaPartsIn(runs: readonly TextRun[] | undefined, r: TextRun)
 const SYMBOL_UPPER = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
 const SYMBOL_LOWER = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
 const SYMBOL_HIGH: Record<number, string> = {
-  0xa1: 'ϒ', 0xa2: '′', 0xa3: '≤', 0xa4: '⁄', 0xa5: '∞', 0xa6: 'ƒ', 0xa7: '♣', 0xa8: '♦', 0xa9: '♥', 0xaa: '♠',
+  0xa0: '€', 0xa1: 'ϒ', 0xa2: '′', 0xa3: '≤', 0xa4: '⁄', 0xa5: '∞', 0xa6: 'ƒ', 0xa7: '♣', 0xa8: '♦', 0xa9: '♥', 0xaa: '♠',
   0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓', 0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×',
-  0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xc0: 'ℵ', 0xc4: '⊗',
-  0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd5: '∏', 0xd6: '√',
-  0xd7: '⋅', 0xd8: '¬', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓', 0xe0: '◊', 0xe5: '∑', 0xf2: '∫',
+  0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xbf: '↵', 0xc0: 'ℵ', 0xc1: 'ℑ', 0xc2: 'ℜ', 0xc3: '℘', 0xc4: '⊗',
+  0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xc9: '⊃', 0xca: '⊇', 0xcb: '⊄', 0xcc: '⊂', 0xcd: '⊆', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd2: '®', 0xd3: '©', 0xd4: '™', 0xd5: '∏', 0xd6: '√',
+  0xd7: '⋅', 0xd8: '¬', 0xd9: '∧', 0xda: '∨', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓', 0xe0: '◊', 0xe1: '⟨', 0xe5: '∑', 0xf1: '⟩', 0xf2: '∫',
+  // (the pieces tall brackets and integral signs are put together from, and the lines that lengthen an arrow)
+  0xbd: '⏐', 0xbe: '⎯', 0xe6: '⎛', 0xe7: '⎜', 0xe8: '⎝', 0xe9: '⎡', 0xea: '⎢', 0xeb: '⎣', 0xec: '⎧', 0xed: '⎨', 0xee: '⎩', 0xef: '⎪',
+  0xf3: '⌠', 0xf4: '⎮', 0xf5: '⌡', 0xf6: '⎞', 0xf7: '⎟', 0xf8: '⎠', 0xf9: '⎤', 0xfa: '⎥', 0xfb: '⎦', 0xfc: '⎫', 0xfd: '⎬', 0xfe: '⎭',
+  // (the same three signs again, without serifs)
+  0xe2: '®', 0xe3: '©', 0xe4: '™',
   0x22: '∀', 0x24: '∃', 0x27: '∋', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0x5c: '∴', 0x5e: '⊥', 0x7e: '∼',
 };
 const FROM_SYMBOL = new Map<string, string>();

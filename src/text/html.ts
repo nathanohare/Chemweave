@@ -7,11 +7,32 @@ import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
-import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
+import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
 import { trimEndSpaces } from './space-runs';
 
 /** The attribute that carries our own copy of the text. */
 const OWN_ATTR = 'data-chem-illustrator-text';
+/** On text copied from a document: what in it the copy can't hold for another place to paste ("1 structure, 2 equations"). */
+const LEFT_OUT_ATTR = 'data-cw-left-out';
+
+/** What a copy of text from a document leaves out, of each kind. */
+export interface LeftOutCounts { structure: number; equation: number; picture: number }
+
+/** Copied HTML with a mark of what was in the text and couldn't be copied with it (as it is when nothing was). */
+export function markLeftOut(html: string, n: LeftOutCounts): string {
+  const said = (['structure', 'equation', 'picture'] as const).filter((k) => n[k]).map((k) => `${n[k]} ${k}${n[k] > 1 ? 's' : ''}`);
+  return said.length ? `<div ${LEFT_OUT_ATTR}="${said.join(', ')}">${html}</div>` : html;
+}
+
+/** A line saying what the copied text held that is not pasted with it, or '' (read from its HTML: markLeftOut). */
+export function leftOutNote(html: string | null | undefined): string {
+  // (only what markLeftOut writes: a page's own words never show in the message)
+  const m = /data-cw-left-out="(\d{1,6} (?:structure|equation|picture)s?(?:, \d{1,6} (?:structure|equation|picture)s?){0,2})"/.exec(html ?? '');
+  if (!m) return '';
+  const parts = m[1].split(', '), one = parts.length === 1 && parts[0].startsWith('1 ');
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+  return `Not pasted: ${list} in the copied text. In the document, click ${one ? 'it' : 'each'}, copy it on its own, and paste it here.`;
+}
 
 export interface ClipText {
   runs: TextRun[];
@@ -115,13 +136,28 @@ function olType(marker: string | null, n: number | undefined): string {
   return hit ? ` type="${hit[1]}"` : '';
 }
 
+interface ParasHtmlOpts { justify?: Justify; defaultSize?: number | null; font?: string | null; objectHtml?: (r: TextRun) => string | null }
+
+/** Whether pasted HTML holds the text as copied here, which htmlToRich reads in place of the rest (without its tables). */
+export const hasOwnText = (html: string): boolean => html.includes(`${OWN_ATTR}=`);
+
 /** HTML for a styled text, for Word and other programs (and for pasting back here exactly). */
 export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[] } = {}): string {
-  const defaultSize = opts.defaultSize ?? 10;
+  const html = parasHtml(text, opts);
+  // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
+  const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
+  // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
+  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))) }));
+  return `<div ${OWN_ATTR}="${own}">${html}</div>`;
+}
+
+/** A text's paragraphs and lists as HTML, without our own copy round them (a table cell's text too). */
+export function parasHtml(text: ClipText, opts: ParasHtmlOpts = {}): string {
+  const defaultSize = opts.defaultSize === null ? null : opts.defaultSize ?? 10;
   const n = paraCount(rt.plainText(text.runs));
   const paras = fitParas(text.paras, n);
   const infos = listInfo(paras);
-  const look: RunHtmlOpts = { defaultSize, font: opts.font ?? 'Arial' };
+  const look: RunHtmlOpts = { defaultSize, font: opts.font === null ? null : opts.font ?? 'Arial' };
   const lineHtml = (runs: TextRun[]): string => runsHtml(runs, look) || '&nbsp;';
   // an object in the text that goes as a block of its own (a document's table): the paragraph is
   // split round it
@@ -190,11 +226,7 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
     html += `<li${value}>${objectBlocks(runs, style) ?? `<p style="${style}">${paraHtml(runs)}</p>`}`;
   });
   closeTo(0);
-  // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
-  const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
-  // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
-  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, n) }));
-  return `<div ${OWN_ATTR}="${own}">${html}</div>`;
+  return html;
 }
 
 /** Plain text for programs that take nothing else: list items start with their bullet or number. */
@@ -218,10 +250,10 @@ export function richToPlain(text: ClipText): string {
 interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or text styled white-space:pre): spaces and line breaks stay. */ pre?: boolean }
 
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR', 'BLOCKQUOTE', 'PRE', 'TABLE', 'UL', 'OL', 'DL', 'DT', 'DD', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
-const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT']);
+const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
 
 /** CSS colour → #rrggbb (or null for black and anything unreadable). */
-function cssColor(v: string): string | null {
+export function cssColor(v: string): string | null {
   v = v.trim().toLowerCase();
   let m = /^#([0-9a-f]{3})$/.exec(v);
   if (m) v = '#' + [...m[1]].map((c) => c + c).join('');
@@ -242,7 +274,7 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
-function styleDecl(el: Element, prop: string): string | null {
+export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   for (const part of s.split(';')) {
@@ -322,15 +354,22 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   let skipping = false;
   // a table's next cell in its row: its text starts after a tab (not a new paragraph)
   let cellTab = false;
+  // how many paragraphs there were when the table row being read began: more, and its own has begun
+  let rowFrom = 0;
   const listStack: ('bullet' | 'number')[] = [];
   // a list item whose text hasn't started (<li><p>…</p></li>): the paragraph that starts it is the item
   let pendingItem: ParaStyle | null = null;
   // the list items being read, innermost last: a block after an item's first paragraph carries that item on
   const openItems: ParaStyle[] = [];
   // the number of a Word list's last item at each level (Word's HTML: paragraphs with the number in front)
-  const wordNums: (number | undefined)[] = [];
+  const wordNums: ({ n: number; of: (SchemeLevel | undefined)[] } | undefined)[] = [];
+  // how each Word list numbers the levels met in it (by its mso-list ids), and the list each item is in
+  const wordLists = new Map<string, (SchemeLevel | undefined)[]>();
+  const wordListOf = new Map<ParaStyle, (SchemeLevel | undefined)[]>();
   // the Start At each <ol>'s last item had (undefined: none)
   const itemAt = new WeakMap<Element, number | undefined>();
+  // the number the next item of an <ol reversed> has
+  const countdown = new WeakMap<Element, number>();
   // how deep the walk is in the page's tags (past the limit a tag's text is read as plain text)
   let depth = 0;
   // a line break has just been made, and no text has come since: the source's own line break
@@ -436,8 +475,11 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         const start = value === null && ol?.tagName === 'OL' ? listNumber(ol.getAttribute('start')) : null;
         let first = false;
         if (ol?.tagName === 'OL') { let c = ol.firstElementChild; while (c && c.tagName !== 'LI') c = c.nextElementSibling; first = c === el; }
-        const n = value ?? (first ? start : null);
-        const at = n !== null && (value !== null || n !== 1) ? n : undefined;
+        // (a list numbered down, <ol reversed>: from its start, or from how many items it has, to 1; not below 0, which a list here can't show)
+        const down = ol?.tagName === 'OL' && ol.hasAttribute('reversed') ? Math.max(0, value ?? (countdown.has(ol) ? countdown.get(ol)! - 1 : start ?? [...ol.children].filter((x) => x.tagName === 'LI').length)) : null;
+        if (down !== null) countdown.set(ol!, down);
+        const n = down ?? value ?? (first ? start : null);
+        const at = n !== null && (value !== null || down !== null || n !== 1) ? n : undefined;
         if (at !== undefined) p.startAt = at;
         // (a list that comes right after another numbered list is a list of its own, as a browser shows it: it begins again, at its own number)
         // (the last item at this level or above: a nested bullet at the end of the list above doesn't hide it)
@@ -447,29 +489,35 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         const nested = !ol?.previousElementSibling && ol?.parentElement?.tagName === 'LI';
         if (first && last?.list === 'number' && !nested) p.restart = true;
         // (an item with its own number begins again at the number the item before had: <li value=3> twice is 3, 3; one that only goes on, 3 then 4, needs no restart)
-        else if (at !== undefined && value !== null && ol && itemAt.get(ol) === at) p.restart = true;
+        else if (at !== undefined && (value !== null || down !== null) && ol && itemAt.get(ol) === at) p.restart = true;
         if (ol) itemAt.set(ol, at);
       }
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
-      p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,6}[.)]/.test(marker) ? 'number' : 'bullet';
+      p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,15}[.)]/.test(marker) ? 'number' : 'bullet';
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
-      // (a number other than the one after the item before, "3." first: the list starts or starts again there)
-      const num = p.list === 'number' ? /^\(?(\d{1,5})[.)]/.exec(marker ?? '') : null;
-      if (num) {
-        const n = Number(num[1]);
-        const before = wordNums[Math.max(0, level)];
-        if (n !== (before ?? 0) + 1) {
-          p.startAt = n;
+      const at = Math.max(0, level);
+      const before = wordNums[at];
+      const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
+      const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
+      if (got) {
+        // (its look, A. or c) say, is its list's at that level; a list is one until a level of it is numbered another way)
+        let of = wordLists.get(key);
+        if (!of || (of[at] && got.look && !sameLook(of[at]!, got.look))) wordLists.set(key, of = []);
+        if (got.look) of[at] = got.look;
+        wordListOf.set(p, of);
+        // (a number other than the one after the item before, "3." first: the list starts or starts again there)
+        if (got.n !== (before ? before.n + 1 : 1) || (before && before.of !== of)) {
+          p.startAt = got.n;
           // (the same number again, "3." after "3.": the list begins again there)
           if (before !== undefined) p.restart = true;
         }
-        wordNums[Math.max(0, level)] = n;
-        wordNums.length = Math.max(0, level) + 1;
-      } else wordNums.length = Math.max(0, level);
+        wordNums[at] = { n: got.n, of };
+        wordNums.length = at + 1;
+      } else wordNums.length = at;
     } else if (tag === 'LI') p.list = 'bullet';
     return p;
   };
@@ -552,9 +600,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       if (tabs) { addText('\t'.repeat(Math.max(1, Math.min(Number(tabs[1]), 50))), c); continue; }
       const cc = styleOf(el, c);
       if ((tag === 'TD' || tag === 'TH') && el.previousElementSibling) {
-        // an empty cell before this one still takes its tab
+        // an empty cell before this one still takes its tab, and the first one the row's own line
         if (cellTab) { ensurePara(); runs.push({ text: '\t' }); }
-        cellTab = started;
+        else if (!started || paras.length === rowFrom) ensurePara();
+        cellTab = true;
         breakWanted = false;
         walk(el, cc);
         continue;
@@ -585,12 +634,13 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         }
         if (tag === 'LI') pendingItem = p.list ? p : null;
         if (tag === 'LI' && p.list) openItems.push(p);
-        if (tag === 'TR') cellTab = false;
+        const outerRow = rowFrom;
+        if (tag === 'TR') { cellTab = false; rowFrom = started ? paras.length : 0; }
         // (a paragraph that starts a table's cell carries on the row's line)
         breakWanted = started && !cellTab;
         nextStyle = p;
         const before = runs.length;
-        try { walk(el, cc); } finally { if (tag === 'LI' && p.list) openItems.pop(); }
+        try { walk(el, cc); } finally { if (tag === 'LI' && p.list) openItems.pop(); if (tag === 'TR') rowFrom = outerRow; }
         if (tag === 'LI') pendingItem = null;
         // an empty paragraph (Word writes a blank line as a paragraph holding a space) stays
         if (runs.length === before && (tag === 'P' || /^H[1-6]$/.test(tag)) && (el.textContent !== '' || el.querySelector('br'))) {
@@ -605,8 +655,16 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     }
   };
   walk(dom.body ?? dom.documentElement, {});
+  // (once every level of a list is met: its items get the scheme that numbers them so)
+  let scheme: string | undefined;
+  for (const p of paras) {
+    const of = wordListOf.get(p);
+    if (of) scheme = wordScheme(of);
+    if (scheme && p.list === 'number' && (of || p.cont)) p.scheme = scheme;
+  }
   const clean = trimParagraphEnds(runs);
-  if (!rt.plainText(clean).replace(/\n/g, '')) return null;
+  // (nothing but the line breaks and tabs between empty cells)
+  if (!/[^\n\t]/.test(rt.plainText(clean))) return null;
   return { runs: clean, paras: fitParas(paras, paraCount(rt.plainText(clean))) };
 }
 
@@ -615,6 +673,49 @@ const cleanList = (p: ParaStyle): ParaStyle => {
   for (const k of Object.keys(o) as (keyof ParaStyle)[]) if (o[k] === undefined) delete o[k];
   return o;
 };
+
+const sameLook = (a: SchemeLevel, b: SchemeLevel): boolean => a.fmt === b.fmt && a.text === b.text;
+
+/**
+ * The number in front of a Word list item (3., c), (iv)) and how its level (0 to 8) is numbered; null when it is none. A letter that is a roman number too
+ * (i, v, c) is what the list has at that level; else i, ii and iii are Roman (few lists start at their ninth letter), at any level; else it is what the
+ * usual 1. a. i. has at that level; else a letter, but for those of two letters or more. `look` is null for a number with more after it (1.1.), which is counted by its first number only.
+ */
+function wordNumber(marker: string, level: number, was: SchemeLevel | undefined): { n: number; look: SchemeLevel | null } | null {
+  const m = /^(\(?)(\d{1,5}|[a-z]{1,15}|[A-Z]{1,15})([.)])(.*)$/s.exec(marker);
+  if (!m) return null;
+  const [, open, s, close, rest] = m;
+  const look = (fmt: NumFormat): SchemeLevel | null => (rest.trim() || (open && close !== ')') ? null : { fmt, text: `${open}%${level + 1}${close}` });
+  if (/^\d/.test(s)) return { n: Number(s), look: look('decimal') };
+  const low = s.toLowerCase(), upper = s !== low;
+  const kinds: { n: number; fmt: NumFormat }[] = [];
+  // (a, b … z, then aa, bb … as Word goes on)
+  if ([...low].every((c) => c === low[0])) kinds.push({ n: 26 * (low.length - 1) + low.charCodeAt(0) - 96, fmt: upper ? 'upperLetter' : 'lowerLetter' });
+  const r = romanValue(low);
+  if (r) kinds.push({ n: r, fmt: upper ? 'upperRoman' : 'lowerRoman' });
+  if (!kinds.length) return null;
+  const usual = LIST_SCHEMES[0].levels[level].fmt;
+  const pick = kinds.find((k) => k.fmt === was?.fmt) ?? (/^i+$/.test(low) && r ? kinds[kinds.length - 1] : undefined) ?? kinds.find((k) => k.fmt === usual) ?? (low === 'i' || low.length > 1 ? kinds[kinds.length - 1] : kinds[0]);
+  return { n: pick.n, look: look(pick.fmt) };
+}
+
+/** A roman number in small letters, as numbered lists write them; 0 for anything else. */
+function romanValue(s: string): number {
+  const of: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const v = of[s[i]];
+    if (!v) return 0;
+    n += v < (of[s[i + 1]] ?? 0) ? -v : v;
+  }
+  return n > 0 && formatNumber(n, 'lowerRoman') === s ? n : 0;
+}
+
+/** The numbering scheme of a Word list with these levels: the usual 1. a. i. (undefined), one of the library's, or its own. */
+function wordScheme(levels: (SchemeLevel | undefined)[]): string | undefined {
+  const fits = LIST_SCHEMES.find((s) => levels.every((l, i) => !l || sameLook(l, s.levels[i])));
+  return (fits ? fits.id : ownSchemeId(LIST_SCHEMES[0].levels.map((l, i) => levels[i] ?? l))) || undefined;
+}
 
 /** The bullet or number Word writes in front of a list item (null if it has none). */
 /** A list's number as HTML reads one (an optional sign and digits; anything else is no number), within what Word can keep. */

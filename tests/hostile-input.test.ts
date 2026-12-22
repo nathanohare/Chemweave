@@ -84,6 +84,8 @@ const mzmlOf = (n: number) => {
 
 interface Reader { entry: string; fn: string; sample: string; name?: string; nest?: (n: number) => string; depth?: number; grow?: (n: number) => string; growTo?: number; bigBytes?: number; args?: unknown[] }
 export const READERS: Reader[] = [
+  // (one value of a compound's record, from PubChem's sources)
+  { entry: 'src/chem/source-values.ts', fn: 'readVaporPressure', sample: 'Vapor pressure = 3.2 kPa (24 mm Hg) at 25 °C; 10-7 mm Hg @ 20 °C' },
   { entry: 'src/io/chem-formats.ts', fn: 'readMolfile', sample: MOL, grow: molOf, growTo: 999 },
   { entry: 'src/io/chem-formats.ts', fn: 'readSdfMols', sample: SDF },
   { entry: 'src/io/chem-formats.ts', fn: 'readRxnFile', sample: RXN },
@@ -97,6 +99,9 @@ export const READERS: Reader[] = [
   { entry: 'src/io/sheet-files.ts', fn: 'readSdRecords', sample: SDF },
   { entry: 'src/io/sheet-files.ts', fn: 'readSdf', sample: SDF, args: ['Sheet1'] },
   { entry: 'src/io/sheet-files.ts', fn: 'parseSdf', sample: SDF },
+  // (the tags a resonance hybrid's bonds and atoms are kept in)
+  { entry: 'src/chem/hybrid.ts', fn: 'readHybridBond', sample: '{"order":2,"drawn":1.5}', args: [1.5] },
+  { entry: 'src/chem/hybrid.ts', fn: 'readHybridAtom', sample: '{"charge":-1,"radical":"doublet","file":-1,"z":8}', args: [8, -1] },
   { entry: 'src/chem/cif.ts', fn: 'readCif', sample: CIF, grow: cifOf },
   { entry: 'src/io/cdxml.ts', fn: 'readCdxml', sample: CDXML, nest: (n) => '<CDXML>' + '<group>'.repeat(n) + '</group>'.repeat(n) + '</CDXML>', depth: XML_DEPTH, grow: cdxmlOf },
   { entry: 'src/si/ms-reports.ts', fn: 'readMzml', sample: MZML, nest: (n) => '<mzML>' + '<run>'.repeat(n) + '</run>'.repeat(n) + '</mzML>', depth: XML_DEPTH, grow: mzmlOf, growTo: 5_000 },
@@ -142,7 +147,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary',
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
-  'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer'],
+  'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer', 'src/ai/ink-read.ts#readInkAnswer'],
   'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml', 'src/io/xml.ts#parseNoDoctype'],
   'one piece of an SI paragraph, already cut from the file': [
     'src/si/si-import.ts#parseHrms', 'src/si/si-import.ts#parseIr', 'src/si/si-import.ts#parseRf', 'src/si/si-import.ts#parseYield', 'src/si/si-import.ts#parseMp',
@@ -156,7 +161,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/io/xlsx-relocate.ts#readGridName', 'src/io/xlsx-print.ts#readBlock', 'src/page-grid.ts#readPageTag', 'src/deck/canvas.ts#readCanvasTag',
     'src/text/chemdraw-text.ts#parseTextTag', 'src/io/cdxml-table.ts#parseTableTag', 'src/document/live-cites.ts#readCiteField', 'src/document/live-cites.ts#readMendeleyTag',
     'src/document/revisions.ts#parseRev', 'src/document/revisions.ts#parseFmt', 'src/document/fields.ts#parseFieldInstr', 'src/document/index-toa.ts#parseXe',
-    'src/document/index-toa.ts#parseTa', 'src/document/index-toa.ts#parseIndex', 'src/document/index-toa.ts#parseToa', 'src/render/vector.ts#parseFont',
+    'src/document/index-toa.ts#parseTa', 'src/document/index-toa.ts#parseIndex', 'src/document/index-toa.ts#parseToa', 'src/document/toc.ts#parseToc', 'src/render/vector.ts#parseFont',
     'src/render/vector.ts#readColor', 'src/render/vector.ts#parseColor', 'src/io/docx-table-styles.ts#readTableStyle', 'src/si/flag-threads.ts#parseAnchor',
     'src/recognise/to-drawing.ts#parseSymbol',
   ],
@@ -170,13 +175,12 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/library/library.ts#parseTags', 'src/kb/tables.ts#parseUserTable', 'src/document/math.ts#parseMath', 'src/deck/outline.ts#parseOutline',
     'src/print-job.ts#parsePageRange', 'src/cli/engine.ts#parseName', 'src/cli/ops.ts#readStructureText', 'src/io/pdf-fallback.ts#parseRanges',
   ],
+  "one shape already parsed from an Office file (its string is the shape's name; damaged ones are in tests/page-ink.test.ts)": ['src/io/ink-xml.ts#readInkXml'],
   "fills a 3-D model the app built, from xtb's output for it (a line count that doesn't match is refused)": ['src/chem/xtb.ts#readXyz'],
 };
 
 /** What the harness found the day it began (problems there before); it only shrinks. */
 const KNOWN_PROBLEMS: Record<string, string[]> = {
-  // 400,000 digits in a row: still searching after 5 s
-  parsePeakLists: ['long run of digits: still running'],
   // the formula parser recurses once per bracket: 4,000 deep fills a 1 MB stack
   parseFormula: ['nested 4,000 deep: crashed (RangeError)'],
 };

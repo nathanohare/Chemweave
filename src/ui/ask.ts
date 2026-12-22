@@ -1,7 +1,7 @@
 // Small windows that ask for a value or two (Rotate…, Scale…). The desktop app can't rely on
 // the browser's own prompt boxes, so these are drawn by the page.
 
-import { bindNumericStep, keepInRange } from './num-range';
+import { bindNumericStep, keepInRange, setAutoNumber } from './num-range';
 import { previewSlot, showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 export interface Field {
@@ -12,7 +12,7 @@ export interface Field {
   value: string;
   /** Text after the box, such as a unit. */
   unit?: string;
-  /** A checkbox gives 'true' or 'false'. A heading is a subheading over the fields after it (no box; its help goes in an "i" beside it). */
+  /** A checkbox gives 'true' or 'false', or 'mixed' (shown with a dash) when that was its value and it wasn't clicked. A heading is a subheading over the fields after it (no box; its help goes in an "i" beside it). */
   type?: 'number' | 'text' | 'textarea' | 'checkbox' | 'color' | 'password' | 'heading';
   /** Grey example text shown in an empty box. */
   placeholder?: string;
@@ -25,6 +25,10 @@ export interface Field {
   max?: number;
   /** Increment for a number box's spinner and Up/Down arrows (Shift: ×5). */
   step?: number;
+  /** Fields that follow each other with the same group share one row under that name, each with its own small label (Left, Center, Right). */
+  group?: string;
+  /** What a blank number box stands for when its placeholder is a word ("Automatic"): its first step goes from here. */
+  auto?: number;
   /** Visually indent a dependent sub-option under the setting above it. */
   indent?: boolean;
   /** Optional rich HTML example badge shown beside the control (e.g. `PdCl2 → <b>PdCl<sub>2</sub></b>`). */
@@ -70,6 +74,10 @@ export interface AskActions {
   help?: string;
   buttons: { text: string; run: (say: (text: string) => void) => void }[];
 }
+
+/** What a box holds, as the caller gets it. */
+const valueOf = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string =>
+  !(el instanceof HTMLInputElement && el.type === 'checkbox') ? el.value : el.indeterminate ? 'mixed' : String(el.checked);
 
 /** Show the fields; resolves with what was entered, or null if the window was cancelled. */
 export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; className?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement } = {}): Promise<Record<string, string> | null> {
@@ -140,7 +148,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         }
         if (f.enterSubmits) {
           ta.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !ta.value.trimEnd().includes('\n')) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !ta.value.trim().includes('\n')) {
               e.preventDefault();
               ta.form?.requestSubmit();
             }
@@ -153,6 +161,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         const inp = document.createElement('input');
         inp.type = 'checkbox';
         inp.checked = f.value === 'true';
+        inp.indeterminate = f.value === 'mixed';
         input = inp;
         row.classList.add('ask-check');
       } else if (f.options) {
@@ -169,6 +178,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         }
         inp.value = f.value;
         if (f.placeholder) inp.placeholder = f.placeholder;
+        if (f.auto !== undefined) setAutoNumber(inp, f.auto);
         if (f.suggestions) {
           const dl = document.createElement('datalist');
           dl.id = `ask-list-${f.name}-${Math.random().toString(36).slice(2, 8)}`;
@@ -247,7 +257,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         } else row.append(slot);
         if (f.type === 'checkbox') row.classList.add('ask-has-inline');
         const el = input;
-        inlines.push(() => slot.replaceChildren(f.inline!(el instanceof HTMLInputElement && el.type === 'checkbox' ? String(el.checked) : el.value)));
+        inlines.push(() => slot.replaceChildren(f.inline!(valueOf(el))));
       }
       if (f.exampleHtml) {
         const ex = document.createElement('span');
@@ -258,7 +268,22 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         row.append(ex);
       }
       if (f.help) addInfo(name, f.help);
-      form.append(row);
+      if (f.group) {
+        // (said whole for a screen reader: "Header: Left")
+        input.setAttribute('aria-label', `${f.group}: ${f.label}`);
+        let set = form.lastElementChild as HTMLElement | null;
+        if (!set || set.dataset.group !== f.group) {
+          set = document.createElement('div');
+          set.className = 'ask-group';
+          set.dataset.group = f.group;
+          const title = document.createElement('span');
+          title.className = 'ask-name';
+          title.textContent = f.group;
+          set.append(title, Object.assign(document.createElement('div'), { className: 'ask-group-boxes' }));
+          form.append(set);
+        }
+        set.lastElementChild!.append(row);
+      } else form.append(row);
     }
     if (opts.actions) {
       const row = document.createElement('div');
@@ -308,7 +333,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     };
     const values = () => {
       const out: Record<string, string> = {};
-      for (const [k, el] of inputs) out[k] = el instanceof HTMLInputElement && el.type === 'checkbox' ? String(el.checked) : el.value;
+      for (const [k, el] of inputs) out[k] = valueOf(el);
       return out;
     };
     form.addEventListener('submit', (e) => {
@@ -348,6 +373,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
           }
           inputs.get(f.name)?.closest('.ask-row')?.classList.toggle('ask-off', off);
         }
+        // (a group's name goes with its fields: dimmed when they are all off)
+        for (const g of form.querySelectorAll('.ask-group')) g.classList.toggle('ask-off', !g.querySelector('.ask-row:not(.ask-off)'));
       };
       gate();
       form.addEventListener('input', gate);
@@ -404,6 +431,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       form.addEventListener('focusin', (e) => { focused = fieldOf(e.target); moved(); });
       form.addEventListener('focusout', (e) => { if (!fieldOf(e.relatedTarget)) { focused = undefined; moved(); } });
     }
+    // (a page of the Settings window takes no focus: src/ui/dialog-host.ts)
+    if (d.classList.contains('embedded')) return;
     const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
     first?.focus();
     first?.select();
@@ -417,7 +446,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
  * have it), and more about it behind an "i" beside the title; resolves with the choice picked.
  * Escape, or closing the window, picks `dismiss`.
  */
-export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean }[], dismiss: T, info?: string): Promise<T> {
+export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean; /** Not pressed by the second click of a double-click that began on what was there before the window. */ careful?: boolean }[], dismiss: T, info?: string): Promise<T> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask';
@@ -442,13 +471,18 @@ export function askChoice<T extends string>(title: string, message: string, choi
     };
     let primary: HTMLButtonElement | null = null;
     let focused: HTMLButtonElement | null = null;
+    const shown = performance.now();
     for (const c of choices) {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = c.label;
       if (c.primary) { b.className = 'primary'; primary = b; }
       if (c.focus) focused = b;
-      b.addEventListener('click', () => done(c.value));
+      b.addEventListener('click', (e) => {
+        // (a key press has detail 0; some browsers count the clicks afresh on a new element, so the time counts too)
+        if (c.careful && (e.detail > 1 || (e.detail > 0 && performance.now() - shown < 500))) return;
+        done(c.value);
+      });
       buttons.append(b);
     }
     form.append(h, p, buttons);

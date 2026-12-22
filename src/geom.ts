@@ -152,3 +152,57 @@ export function arcCenter(tail: Vec, head: Vec, sweep: number): { center: Vec; r
   const center = add(mid, mul(n, (sweep > 0 ? 1 : -1) * (Math.abs(sweep) > Math.PI ? -h : h)));
   return { center, radius };
 }
+
+/** Do two straight pieces, a to b and c to d, cross? */
+export function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
+  const cr = (o: Vec, p: Vec, q: Vec) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+  return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
+}
+
+/** Is a point inside a polygon? */
+// duplicate-ok: moved here from chem/untangle.ts; insideOutline (design/geo.ts) takes several outlines at once, holes included
+export function inPolygon(p: Vec, poly: Vec[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** The outline of a piece of label or a sign: a convex polygon, as x, y, x, y… */
+export type Ink = readonly number[];
+
+/** A box as such an outline. */
+export const boxInk = (r: Rect): Ink => [r.x1, r.y1, r.x2, r.y1, r.x2, r.y2, r.x1, r.y2];
+
+/**
+ * How far along s→e (0 to 1) a bond from s starts so that it clears the ink by `margin`: none of the ink
+ * is within `margin` past its end, in a band `half` wide on either side of it (as wide as the margin,
+ * unless said otherwise). 0 when there is no ink in its way.
+ */
+export function inkCut(s: Vec, e: Vec, inks: readonly Ink[], margin: number, half = margin): number {
+  half = Math.max(half, 0);
+  const l = Math.hypot(e.x - s.x, e.y - s.y);
+  if (!inks.length || !(l > 1e-9)) return 0;
+  const ux = (e.x - s.x) / l, uy = (e.y - s.y) / l;
+  let cut = 0;
+  for (const ink of inks) {
+    let lo = Infinity, hi = -Infinity;
+    const take = (a: number) => { if (a < lo) lo = a; if (a > hi) hi = a; };
+    const n = ink.length;
+    let px = ink[n - 2] - s.x, py = ink[n - 1] - s.y;
+    let pa = px * ux + py * uy, pc = py * ux - px * uy;
+    for (let i = 0; i < n; i += 2) {
+      px = ink[i] - s.x; py = ink[i + 1] - s.y;
+      const a = px * ux + py * uy, c = py * ux - px * uy;
+      if (Math.abs(c) <= half) take(a);
+      // where this side crosses the edges of the band
+      if ((pc < half) !== (c < half)) take(pa + ((a - pa) * (half - pc)) / (c - pc));
+      if ((pc < -half) !== (c < -half)) take(pa + ((a - pa) * (-half - pc)) / (c - pc));
+      pa = a; pc = c;
+    }
+    if (hi > 0 && lo < l) cut = Math.max(cut, hi + margin);
+  }
+  return Math.min(1, cut / l);
+}

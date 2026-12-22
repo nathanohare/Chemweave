@@ -7,7 +7,7 @@ import { addInfo, setInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { Range, rangeName, colName } from '../sheet/refs';
+import { Range, cellName, rangesOverlap, rangeMinus as subtract } from '../sheet/refs';
 import { CellError, readTyped } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
 import { valueInput } from '../sheet/workbook';
@@ -15,7 +15,8 @@ import {
   Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, listSourceCells, describeValidation, typedListItems,
   limitNumber, twoLimits,
 } from '../sheet/validation';
-import { subtract, parseRanges, rangesText } from './sheet-format-ui';
+import { parseRanges, rangesText } from './sheet-format-ui';
+import { ruleOutside, VALIDATION } from '../sheet/rule-moves';
 
 export interface ValidationUiHost {
   readonly view: SheetView;
@@ -86,18 +87,31 @@ export class SheetValidation {
     }
     const now = s.shownText(r, c);
     // (from a block of cells, the cell's own value; from a typed list, the item's text read as typing)
-    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s), r, c) : new Map<string, { sheet: Sheet; row: number; col: number }>();
-    const m = popupMenu(at.x, at.y, items.map((t) => [t, () => {
-      const src = cells.get(t);
-      const input = src ? valueInput(src.sheet.value(src.row, src.col)) : asInput(t);
-      this.host.edit('Pick From Drop-down List', (sh) => sh.setTyped(r, c, input));
+    const cells = fromRule ? listSourceCells(rule!, s, wb.validationHost(s), r, c) : [];
+    const m = popupMenu(at.x, at.y, items.map((t, i) => [t, () => {
+      // (two cells can show the same: 121.93 and 121.94 as 121.9)
+      const src = cells[i]?.text === t ? cells[i] : cells.find((x) => x.text === t);
+      const value = src?.sheet.value(src.row, src.col);
+      const input = src ? valueInput(value!) : asInput(t);
+      // a date or a percentage is a number shown by its cell's format, which comes with it when this cell has none
+      const plain = (f: string | undefined) => !f || f === '@' || /^general$/i.test(f);
+      const format = src && typeof value === 'number' ? src.sheet.styleAt(src.row, src.col)?.numFmt : undefined;
+      this.host.edit('Pick From Drop-down List', (sh) => {
+        const own = sh.styleAt(r, c)?.numFmt;
+        sh.setTyped(r, c, input);
+        // (a format an earlier pick from this list brought isn't the cell's own: 12 after 5% is not 1200%)
+        const brought = plain(own) || cells.some((x) => x.sheet.styleAt(x.row, x.col)?.numFmt === own);
+        const next = plain(format) ? undefined : format;
+        if (typeof value === 'number' && own !== '@' && brought && next !== (plain(own) ? undefined : own)) sh.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: next });
+      });
       this.host.view.focus();
-    }] as [string, () => void]));
+    }] as [string, () => void]), { asTyped: true });
     m.classList.add('sh-drop');
     m.style.minWidth = `${Math.max(80, (this.host.view.screenRect(r, c)?.width ?? 80))}px`;
     // the cell's own value starts picked
-    const cur = [...m.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === now);
-    if (cur) { cur.classList.add('picked'); cur.focus(); cur.scrollIntoView({ block: 'nearest' }); }
+    const own = [...m.querySelectorAll<HTMLButtonElement>('button')], v = s.value(r, c);
+    const cur = own.find((b, i) => b.textContent === now && !!cells[i] && cells[i].sheet.value(cells[i].row, cells[i].col) === v) ?? own.find((b) => b.textContent === now);
+    if (cur) { cur.classList.add('picked'); cur.focus(); cur.scrollIntoView?.({ block: 'nearest' }); }
   }
 
   /** The different text entries in a cell's column, in the block of filled cells around it (as Excel's Pick From Drop-down List). */
@@ -177,10 +191,10 @@ export class SheetValidation {
     const s = this.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
-    const R = v.sel.range;
-    const target: Range = R;
+    // every block selected (Ctrl+click), not only the last
+    const areas = v.areas();
     const rule = s.validationAt(v.sel.active.r, v.sel.active.c);
-    const others = s.validations.filter((x) => x !== rule && x.ranges.some((rr) => rr.r1 <= target.r2 && target.r1 <= rr.r2 && rr.c1 <= target.c2 && target.c1 <= rr.c2));
+    const others = s.validations.filter((x) => x !== rule && x.ranges.some((rr) => areas.some((a) => rangesOverlap(rr, a))));
 
     const d = el('dialog', 'ask dv-dialog');
     const form = el('form');
@@ -222,13 +236,17 @@ export class SheetValidation {
     const drop = check('In-cell drop-down', !rule?.noDropDown);
     const rows = { op: row('Data', op), v1: row('Minimum', v1), v2: row('Maximum', v2) };
     const where = el('input');
-    where.value = rule ? rangesText(rule.ranges) : rangeName(target);
+    // the rule's own cells first (its formulas are written for the first of them), then the selected cells it isn't on
+    const start = rangesText(areas.reduce((have, a) => [...have, ...have.reduce((left, rr) => left.flatMap((x) => subtract(x, rr)), [a])], rule?.ranges ?? []));
+    where.value = start;
     const allow = row('Allow', kind);
     // the help follows the kind of rule, in an "i" beside Allow
     const allowInfo = addInfo(allow.firstElementChild, ' ');
     settings.append(allow, rows.op, rows.v1, rows.v2, blank.row, drop.row, row('Applies to', where));
     const sync = () => {
       const k = kind.value as ValidationKind;
+      // the cell a formula is written for: the first of "Applies to", which may not be the one selected
+      const first = (parseRanges(where.value) ?? areas)[0], home = cellName(first.r1, first.c1);
       const comparing = k !== 'any' && k !== 'list' && k !== 'custom';
       const two = comparing && twoLimits({ op: op.value as ValidationOp });
       rows.op.hidden = !comparing;
@@ -240,16 +258,17 @@ export class SheetValidation {
       const o = op.value as ValidationOp;
       (rows.v1.firstChild as HTMLElement).textContent = k === 'list' ? 'Source' : k === 'custom' ? 'Formula' : two ? `Minimum${unit}` : o === 'greaterThan' || o === 'greaterThanOrEqual' ? `Minimum${unit}` : o === 'lessThan' || o === 'lessThanOrEqual' ? `Maximum${unit}` : `Value${unit}`;
       (rows.v2.firstChild as HTMLElement).textContent = `Maximum${unit}`;
-      v1.placeholder = k === 'list' ? 'Pd(OAc)2, PdCl2, Pd(PPh3)4  or  =$H$2:$H$20' : k === 'custom' ? `=ISNUMBER(${colName(target.c1)}${target.r1 + 1})` : k === 'date' ? '2026-01-31 or =TODAY()' : k === 'time' ? '08:00' : '0 or =B1';
+      v1.placeholder = k === 'list' ? 'Pd(OAc)2, PdCl2, Pd(PPh3)4  or  =$H$2:$H$20' : k === 'custom' ? `=ISNUMBER(${home})` : k === 'date' ? '2026-01-31 or =TODAY()' : k === 'time' ? '08:00' : '0 or =B1';
       v2.placeholder = k === 'date' ? '2026-12-31' : k === 'time' ? '18:00' : '100';
       if (allowInfo) {
         setInfo(allowInfo, k === 'list' ? 'Items separated by commas (an item with a comma in it goes in double quotes: "Run 1, repeat"), or a reference to cells holding them (=$H$2:$H$20, or =Reagents!$A$2:$A$40). A list Excel can\'t hold typed (with such an item, or over 255 characters) is saved for Excel on a hidden sheet.'
-          : k === 'custom' ? `A formula for the first cell (${colName(target.c1)}${target.r1 + 1}) that is TRUE for values to allow; it moves to each other cell as a copied formula does.`
-            : k === 'any' ? 'Anything can be typed. An input message can still be shown.' : 'A limit can be a number or a formula (=B1, =TODAY()).');
+          : k === 'custom' ? `A formula for the first cell of Applies to (${home}) that is TRUE for values to allow; it moves to each other cell as a copied formula does.`
+            : k === 'any' ? 'Anything can be typed. An input message can still be shown.' : `A limit can be a number or a formula (=B1, =TODAY()). A formula is written for the first cell of Applies to (${home}) and moves to each other cell as a copied formula does.`);
       }
     };
     kind.addEventListener('change', sync);
     op.addEventListener('change', sync);
+    where.addEventListener('input', sync);
 
     // Input Message
     const input = page('Input Message');
@@ -286,7 +305,7 @@ export class SheetValidation {
     const buttons = el('p', 'ask-buttons');
     const clearAll = el('button', 'dv-clear', 'Clear All');
     clearAll.type = 'button';
-    clearAll.title = 'Remove validation rules from the selected cells';
+    clearAll.title = 'Remove validation rules from the selected cells (or from the cells in Applies to, when it was changed)';
     const cancel = el('button', undefined, 'Cancel');
     cancel.type = 'button';
     const ok = el('button', 'primary', 'Apply');
@@ -306,7 +325,8 @@ export class SheetValidation {
     cancel.addEventListener('click', finish);
     d.addEventListener('close', () => d.remove());
     clearAll.addEventListener('click', () => {
-      const ranges = parseRanges(where.value) ?? [target];
+      // the selected cells, not all the others the rule is on, unless other cells were typed in Applies to
+      const ranges = (where.value.trim() !== start && parseRanges(where.value)) || areas;
       this.apply(ranges, null, 'Clear Data Validation');
       finish();
     });
@@ -367,8 +387,7 @@ export class SheetValidation {
     this.host.edit(label, (s) => {
       const list = s.validations
         .filter((x) => replaces === undefined || x.id !== replaces)
-        .map((x) => ({ ...x, ranges: ranges.reduce((acc, cut) => acc.flatMap((rr) => subtract(rr, cut)), x.ranges) }))
-        .filter((x) => x.ranges.length);
+        .flatMap((x) => ranges.reduce<Validation | null>((left, cut) => left && ruleOutside(VALIDATION, left, cut), x) ?? []);
       if (rule) list.push(newValidation(ranges, rule));
       s.setValidations(list);
     });

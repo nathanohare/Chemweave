@@ -313,12 +313,14 @@ describe('a right-click on the title bar (batch #818)', () => {
 
 describe('F752: a failed picture is not reported as a refused copy', () => {
   it('says the picture could not be made', async () => {
-    const copyPicture = vi.fn(async () => {});
+    // (the clipboard is asked at once, while the click counts, with the picture still being made; it gets no picture here)
+    let given: Promise<unknown> | null = null;
+    const copyPicture = vi.fn(async (png: Promise<Uint8Array>) => { given = png; await png; });
     const { win, host } = windowSetup({ copyPicture });
     // no canvas in jsdom: the picture fails to render
     win.el.querySelector<HTMLButtonElement>('.nmr-spec-copy')!.click();
     await tick(20);
-    expect(copyPicture).not.toHaveBeenCalled();
+    await expect(given).rejects.toThrow();
     expect(host.flash).toHaveBeenCalledWith('Couldn\'t create the picture.');
   });
 

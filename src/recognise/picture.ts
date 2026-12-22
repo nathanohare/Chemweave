@@ -190,6 +190,37 @@ export function cleanPhoto(p: Pixels): Pixels {
   return { width: p.width, height: p.height, data: out };
 }
 
+/**
+ * A picture on light gray or tinted paper with the paper made white: its colors are taken over
+ * the paper's own, the commonest light color in it. One already on white, one with no plain paper
+ * (a photo) and one drawn in lines lighter than its paper are left as they are.
+ */
+export function whitePaper(p: Pixels): Pixels {
+  const n = p.width * p.height, d = p.data;
+  const over = (i: number, c: number) => { const a = d[i * 4 + 3] / 255; return d[i * 4 + c] * a + 255 * (1 - a); };
+  const gray = new Uint8Array(n), many = new Uint32Array(256);
+  for (let i = 0; i < n; i++) { gray[i] = Math.round(0.299 * over(i, 0) + 0.587 * over(i, 1) + 0.114 * over(i, 2)); many[gray[i]]++; }
+  let paper = 255;
+  for (let v = 254; v >= 0; v--) if (many[v] > many[paper]) paper = v;
+  if (paper > 253 || paper < 150) return p;
+  const NEAR = 3;
+  const rgb = [0, 0, 0];
+  let on = 0, darker = 0, lighter = 0;
+  for (let i = 0; i < n; i++) {
+    if (gray[i] < paper - NEAR) { if (gray[i] < paper * 0.8) darker++; continue; }
+    if (gray[i] > paper + NEAR) { lighter++; continue; }
+    on++;
+    for (let c = 0; c < 3; c++) rgb[c] += over(i, c);
+  }
+  if (on < n * 0.25 || (lighter > darker && darker < n * 0.002)) return p;
+  const out = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) out[i * 4 + c] = (over(i, c) * 255 * on) / Math.max(1, rgb[c]);
+    out[i * 4 + 3] = 255;
+  }
+  return { width: p.width, height: p.height, data: out };
+}
+
 /** A picture no bigger than `most` pixels on its longer side (photos from phones are huge). */
 export function shrinkTo(p: Pixels, most: number): Pixels {
   const k = most / Math.max(p.width, p.height);

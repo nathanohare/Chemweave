@@ -4,6 +4,7 @@
 
 import type { Caption, Doc, ParaStyle, TextRun } from '../model';
 import { normalizeRuns, plainText, retextRuns, styleOf } from '../richtext';
+import { carriedPara } from '../text/paragraphs';
 
 export interface OutlineLine { text: string; level: number }
 export interface SlideOutline {
@@ -29,10 +30,16 @@ export function slideOutline(doc: Doc): SlideOutline {
 /** Body lines as the outline's text: one a line, a tab in for each level. */
 export const outlineText = (lines: OutlineLine[]): string => lines.map((l) => '\t'.repeat(l.level) + l.text).join('\n');
 
-/** The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels). */
-export function parseOutline(text: string): OutlineLine[] {
+/**
+ * The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels).
+ * `had`: the lines it was made from; one still as it was shown is that line, so spaces its text starts with stay text.
+ */
+export function parseOutline(text: string, had: OutlineLine[] = []): OutlineLine[] {
   if (!text) return [];
-  return text.split('\n').map((line) => {
+  const shown = had.map((l) => outlineText([l])), known = new Map(had.map((l, i) => [shown[i], l]));
+  return text.split('\n').map((line, i) => {
+    const same = shown[i] === line ? had[i] : known.get(line);
+    if (same) return { ...same };
     const m = /^((?:\t| {4})*)/.exec(line)![1];
     const level = Math.min(8, (m.match(/\t/g)?.length ?? 0) + (m.match(/ {4}/g)?.length ?? 0));
     return { text: line.slice(m.length), level };
@@ -43,28 +50,32 @@ export function parseOutline(text: string): OutlineLine[] {
 export interface OutlineLook { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean }
 const LOOK_KEYS = ['bold', 'italic', 'underline', 'strike', 'sub', 'sup'] as const;
 
-/** Each character's look in some runs. */
-function charLooks(runs: TextRun[]): OutlineLook[] {
+/**
+ * Each character's look in some runs. A citation's number is not said to be raised (unless
+ * `raised`): that is the citation style's, not a look of its own, and text typed beside it in the
+ * outline's box takes the look of the character it is typed after.
+ */
+function charLooks(runs: TextRun[], raised = false): OutlineLook[] {
   const out: OutlineLook[] = [];
   for (const r of runs) {
     const l: OutlineLook = {};
-    for (const k of LOOK_KEYS) if (r[k]) l[k] = true;
+    for (const k of LOOK_KEYS) if (r[k] && (k !== 'sup' || !r.cite || raised)) l[k] = true;
     for (let i = 0; i < r.text.length; i++) out.push(l);
   }
   return out;
 }
 
-/** The look of each character of a slide's title, and of each body line (as slideOutline gives them). */
-export function outlineLooks(doc: Doc): { title: OutlineLook[] | null; body: OutlineLook[][] | null } {
+/** The look of each character of a slide's title, and of each body line (as slideOutline gives them); `raised`: a citation's raised number too. */
+export function outlineLooks(doc: Doc, raised = false): { title: OutlineLook[] | null; body: OutlineLook[][] | null } {
   const t = titleOf(doc), b = bodyOf(doc);
   let body: OutlineLook[][] | null = null;
   if (b) {
-    const all = charLooks(b.runs);
+    const all = charLooks(b.runs, raised);
     let at = 0;
     body = plain(b).split('\n').map((line) => { const l = all.slice(at, at + line.length); at += line.length + 1; return l; });
     if (body.length === 1 && !body[0].length) body = [];
   }
-  return { title: t ? charLooks(t.runs) : null, body };
+  return { title: t ? charLooks(t.runs, raised) : null, body };
 }
 
 /** Runs with these looks on their characters (the rest of each character's look as it is). */
@@ -76,7 +87,7 @@ function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun
     for (let i = 0; i < r.text.length; i++, at++) {
       const l = looks[at];
       const c: TextRun = { ...r, text: text[at] };
-      if (l) for (const k of LOOK_KEYS) { if (l[k]) c[k] = true; else delete c[k]; }
+      if (l) for (const k of LOOK_KEYS) { if (k === 'sup' && r.cite) continue; if (l[k]) c[k] = true; else delete c[k]; }
       // (a character is lowered or raised, never both)
       if (c.sub && c.sup) delete c.sup;
       if ((c.sub || c.sup) && c.formula) delete c.formula;
@@ -124,6 +135,27 @@ function withBreaks(raw: string, edited: string, kept?: TitleKept): string {
 const sameRuns = (a: TextRun[], b: TextRun[]) => JSON.stringify(normalizeRuns(a)) === JSON.stringify(normalizeRuns(b));
 
 /**
+ * The paragraphs of a body whose lines changed from `was` to `now`: the lines the same at its start
+ * and end keep their own formatting, those changed between them take it one by one, and each line
+ * added has that of the line before it, as Enter gives it (the first, that of the line it went in
+ * front of). A body with no lines yet starts from its empty line's formatting.
+ */
+function linesParas(paras: ParaStyle[] | undefined, was: string[], now: OutlineLine[]): ParaStyle[] {
+  const m = was.length, n = now.length, max = Math.min(m, n);
+  let p = 0, q = 0;
+  while (p < max && was[p] === now[p].text) p++;
+  while (q < max - p && was[m - 1 - q] === now[n - 1 - q].text) q++;
+  const out: ParaStyle[] = [];
+  now.forEach((l, i) => {
+    const old = i >= n - q ? i - n + m : i < m - q ? i : -1;
+    const from: ParaStyle = old >= 0 ? { ...(paras?.[old] ?? {}) } : carriedPara(out[i - 1] ?? paras?.[0] ?? {});
+    if (l.level) from.level = l.level; else delete from.level;
+    out.push(from);
+  });
+  return out;
+}
+
+/**
  * Write a title and body lines into a slide's placeholders (inside an edit of `doc`). Only what
  * changed is written, so a placeholder's own formatting stays when its text did not change.
  * `looks` (from Outline View) gives each character's bold, italic, underline and position, by
@@ -147,14 +179,10 @@ export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[]
     let runs = !retexted ? b.runs : text ? (b.runs.length ? retextRuns(b.runs, text, style) : [{ ...style, text }]) : [];
     if (looks?.body) runs = withLooks(runs, looks.body.flatMap((l, i) => [...l, ...(i < looks.body!.length - 1 ? [undefined] : [])]));
     if (retexted) {
-      // each line keeps its old paragraph's look (a bullet, for body text), at its new level
-      const paras: ParaStyle[] = body.map((l, i) => {
-        const old = b.paras?.[i] ?? b.paras?.[b.paras.length - 1] ?? (b.ph === 'body' ? { list: 'bullet' as const } : {});
-        const p: ParaStyle = { ...old };
-        if (l.level) p.level = l.level; else delete p.level;
-        return p;
-      });
-      doc.updateCaption(b.id, { runs, paras: paras.length ? paras : b.ph === 'body' ? [{ list: 'bullet' }] : undefined });
+      // each line keeps its own paragraph's look (a bullet, or none), at its new level; a body left
+      // with no text keeps its first line's for what is typed next
+      const paras = linesParas(b.paras, (was.body ?? []).map((l) => l.text), body.length ? body : [{ text: '', level: 0 }]);
+      doc.updateCaption(b.id, { runs, paras: paras.some((p) => Object.keys(p).length) ? paras : undefined });
       changed = true;
     } else if (!sameRuns(runs, b.runs)) { doc.updateCaption(b.id, { runs }); changed = true; }
   }

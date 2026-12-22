@@ -8,18 +8,20 @@
 // placed as a figure, a table's picture or an Attachment section's file with pages that could not
 // be drawn when it was last compiled. Warnings never block anything.
 
+import { trimEndChars } from '../text/space-runs';
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
-import { safeFilename } from './ids';
-import { parseMarkup, mentionsIn, citationsIn } from './markup';
+import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
-import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
+import { computeLabels, textObjects, type SiLabels } from './labels';
+import { ownValue, tableFile } from './tables';
 import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
 import { xrayTableRows } from './xray';
 import { surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
+import { pushAll } from '../io/min-max';
 
 export interface ProjectWarning {
   /** 'label', 'mention', 'citation', 'object', 'pdf_pages', 'gp_name', 'reference' or 'xray' (dashboard.ts CHECK_LABELS). */
@@ -67,7 +69,7 @@ async function tableTexts(p: SiProject, owner: string, folder: string, body: str
   const out: TextPlace[] = [];
   for (const para of parseMarkup(body)) {
     if (!para.table) continue;
-    const t = await readJson(p, tablePath(folder, para.table));
+    const t = await readJson(p, await tableFile(p.folder, folder, para.table));
     if (!isObj(t)) continue;
     const cells = tableBody(t);
     if (cells) out.push({ kind: 'table', owner, where: `${where} ▸ table`, text: cells });
@@ -94,9 +96,9 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
   return out;
 }
 
-/** The captions of the figures a text places, one a line ("" when none); not of one whose picture is gone, left out of the document. */
+/** The captions of the figures a text places, one a line ("" when none); also of one whose picture is gone, as its caption still prints. */
 function figureCaptions(t: string, figs: Json): string {
-  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f) && !!text(dict(figs[f]).file)));
+  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
   return [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim()).join('\n');
 }
 
@@ -108,7 +110,7 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     if (!t) continue;
     out.push({ kind: 'front', owner: key, where, text: t });
     if (key === 'general') {
-      out.push(...(await tableTexts(p, 'general', 'front', t, where)));
+      pushAll(out, await tableTexts(p, 'general', 'front', t, where));
       // (its figures' captions, as a Custom section's below: a reference cited only there is cited)
       const caps = figureCaptions(t, await p.ownerFigures('general'));
       if (caps) out.push({ kind: 'front', owner: 'general', where: `${where} ▸ figure caption`, text: caps });
@@ -118,7 +120,7 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     if (s.type === 'text') {
       const t = await p.readSectionText(s);
       out.push({ kind: 'section', owner: s.id, where: s.name, text: t });
-      out.push(...(await tableTexts(p, s.id, s.folder, t, s.name)));
+      pushAll(out, await tableTexts(p, s.id, s.folder, t, s.name));
       // (the figures' captions, kept by the figures: object-captions.ts)
       const caps = figureCaptions(t, isObj(s.data.figures) ? s.data.figures : {});
       if (caps) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps });
@@ -130,7 +132,7 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
       out.push({ kind: 'gp', owner: id, where: `${s.name} ▸ ${name}`, text: await p.readGpText(s, id) });
       out.push({ kind: 'gp_sentence', owner: id, where: `${s.name} ▸ ${name} (compound sentence)`, text: text(gp.sentence) });
     }
-    for (const k of s.items) if (k.kind === 'scheme') out.push(...schemeTexts(k, `${s.name} ▸ ${text(k.data.name) || 'Scheme'}`));
+    for (const k of s.items) if (k.kind === 'scheme') pushAll(out, schemeTexts(k, `${s.name} ▸ ${text(k.data.name) || 'Scheme'}`));
   }
   // (X-ray structures anchored under a compound, printed right after it: compile-doc.ts)
   for (const s of [...p.anchored.values()].flat()) { const x = await xrayCaptions(p, s); if (x) out.push(x); }
@@ -160,7 +162,10 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
   return found ? ['section', found.section.id] : ['', ''];
 }
 
-/** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there. */
+/** What is quoted from a text, cut to about 60 characters. */
+const short = (s: string): string => (s.length > 60 ? `${[...s.slice(0, 118)].slice(0, 59).join('').trimEnd()}…` : s);
+
+/** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   const owners: { key: string; name: string; folder: string; section: SiSection | null }[] = [
@@ -171,14 +176,19 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     const body = o.section ? await p.readSectionText(o.section) : await p.readFrontText('general');
     const place: [string, string] = o.key === 'general' ? ['front', 'general'] : ['section', o.key];
     let figures: Json | null = null;
+    // (a line meant to place one, whose marker isn't read where it stands: said, as it prints as typed)
+    for (const m of misplacedObjects(body)) {
+      const marker = `!${m.kind}{${short(m.id)}}`;
+      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place));
+    }
     for (const obj of textObjects(body)) {
       if (obj.kind === 'figure') {
         figures ??= await p.ownerFigures(o.section ?? 'general');
-        const file = text(dict(figures[obj.id]).file);
+        const file = text(dict(ownValue(figures, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
-          out.push(pw('object', `${o.name}: a figure's picture is missing, so the figure is omitted from the SI. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
+          out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
         }
-      } else if (obj.kind === 'table' && !(await p.folder.exists(join(o.folder, 'tables', `${safeFilename(obj.id)}.json`)))) {
+      } else if (obj.kind === 'table' && !(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
         out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place));
       }
     }
@@ -209,9 +219,9 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
       let figures: Json | null = null;
       for (const obj of textObjects(body)) {
         if (obj.kind === 'image') placed.get('figure')!.add(obj.id);
-        else if (obj.kind === 'figure') placed.get('figure')!.add(text(dict((figures ??= await p.ownerFigures(section ?? 'general'))[obj.id]).file));
+        else if (obj.kind === 'figure') placed.get('figure')!.add(text(dict(ownValue((figures ??= await p.ownerFigures(section ?? 'general')), obj.id)).file));
         else {
-          const t = dict(await readJson(p, tablePath(folder, obj.id)));
+          const t = dict(await readJson(p, await tableFile(p.folder, folder, obj.id)));
           for (const row of Array.isArray(t.rows) ? t.rows : []) for (const cell of Array.isArray(row) ? row : []) placed.get('table')!.add(text(dict(cell).image));
         }
       }
@@ -304,7 +314,7 @@ async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
   for (const s of [...p.sections.filter((x) => x.type === 'xray'), ...[...p.anchored.values()].flat()]) {
     const { error, note } = await xrayCheck(p, s);
     // (one full stop after the error, whether or not its own message ended with one)
-    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error.trim().replace(/\.+$/, '')}. It is omitted from the SI until it can be drawn.`, ['section', s.id]));
+    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${trimEndChars(error.trim(), '.')}. It is omitted from the SI until it can be drawn.`, ['section', s.id]));
     // (drawn, but without the molecules its symmetry would add)
     else if (note) out.push(pw('xray', `X-ray structure “${s.name}”: ${note}`, ['section', s.id]));
   }
@@ -358,10 +368,10 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
     for (const id of gone) out.push(pw('mention', `${t.where}: ` + goneText(p, id), target));
     for (let i = 0; i < missing.length; i++) out.push(pw('citation', `${t.where}: cites a reference that is no longer in the References list; it will be omitted from the SI.`, target));
   }
-  out.push(...(await missingObjects(p)));
-  out.push(...(await undrawnPdfs(p)));
-  out.push(...duplicateGpNames(p));
-  out.push(...(await xrayProblems(p)));
+  pushAll(out, await missingObjects(p));
+  pushAll(out, await undrawnPdfs(p));
+  pushAll(out, duplicateGpNames(p));
+  pushAll(out, await xrayProblems(p));
   for (const r of p.references) {
     for (const problem of referenceProblems(r)) out.push(pw('reference', `Reference “${shortLabel(r)}”: ${problem}. Edit it on the References page.`, ['references', 'references']));
   }

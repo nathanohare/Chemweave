@@ -2,6 +2,7 @@
 // Analysis panel, with numbered markers on the drawing that match the table's atom numbers.
 // The shifts come from the lookup in src/chem/nmr (public/nmr/nmr-hose.dat), loaded on first use.
 
+import { trimEndChars } from '../text/space-runs';
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners, type JGraph } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
@@ -17,10 +18,11 @@ import { ch2Splits, type Ch2SplitTrees } from '../chem/nmr/proton3d';
 import { withPopulations } from '../chem/conformer-rank';
 import type { Model3d } from '../chem/model3d-build';
 import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
-import { knownPeaks } from '../chem/nmr/known-peaks';
+import { importedForCheck, knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
-import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
+import { autoRange, pngBlob, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
+import type { LibraryForms } from '../library/structures';
 import { fixedText, plainFixed } from './minus-text';
 import { upgradeInfoIcons } from './info-tip';
 
@@ -317,7 +319,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
   if (nuc === '19F' || nuc === '31P') return xListHtml(rows, nuc);
   const c = nuc === '13C';
   const all = rows.map((r, k) => ({ r, k, h: c ? r.c13 : r.h1 })).filter((x) => x.h && (c || x.r.hCount));
-  const left = c ? [] : [...new Set(all.filter((x) => x.r.exch).map((x) => `${rows[x.k].label.replace(/\d+$/, '')}`))];
+  const left = c ? [] : [...new Set(all.filter((x) => x.r.exch).map((x) => `${trimEndChars(rows[x.k].label, '0123456789')}`))];
   const list = all.filter((x) => c || !x.r.exch).sort((a, b) => b.h!.value - a.h!.value);
   if (!list.length) return `<p class="muted small">No ${c ? 'carbons' : 'hydrogens'} to predict.${left.length ? ` ${left.join(', ')} shifts are not predicted.` : ''}</p>`;
   const tip = left.length ? ` <span class="info-icon" tabindex="0" role="img" aria-label="About ${left.join(', ')}" title="${esc(`${left.join(', ')} shifts are not predicted: they move with concentration, water and temperature, and the peak is often broad or not seen.`)}">i</span>` : '';
@@ -362,22 +364,33 @@ export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = nmrSpectrum
   const h = merged.map((x) => `<span data-row="${x.k.join(',')}">${fixedText(x.v, 2)} (${x.m ? `${esc(x.m).replace(/J = /, '<i>J</i> = ')}, ` : ''}${x.n}H)</span>`).join(', ');
   const c = cs.map(([k, r]) => `<span data-row="${k}">${fixedText(r.c13!.value, 1)}</span>`).join(', ');
   const x = xShifts(rows).map(([n, l]) => `<p class="nmr-report"><sup>${n.slice(0, 2)}</sup>${n.slice(2)} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => `<span data-row="${e.k}">${fixedText(e.v, 1)}</span>`).join(', ')}.</p>`).join('');
-  return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${NUC_MHZ('13C', mhz)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
+  // (a nucleus with no signals is left out, as in siText)
+  return `${h ? `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h}.</p>` : ''}${c ? `<p class="nmr-report"><sup>13</sup>C NMR (${NUC_MHZ('13C', mhz)} MHz, ${sol}) δ ${c}.</p>` : ''}${x}`;
 }
 
 const X_NUC_SUP: Record<XNucleus, string> = { '19F': '¹⁹F', '31P': '³¹P' };
 
-/** The predicted spectra as an SI writes them (ACS style), highest shift first, at the spectrometer frequency chosen, as the Peak Report (copied, and kept in the library). */
+/** The predicted spectra as an SI writes them (ACS style), highest shift first, at the spectrometer frequency chosen, as the Peak Report (copied, and kept in the library). A nucleus with no signals is left out; empty when none has any. */
 export function siText(rows: NmrRow[], solvent: string, mhz = nmrSpectrumMhz()): string {
   const sol = solventLabel(solvent);
   const merged = mergedH(rows);
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
   const c = NUC_MHZ('13C', mhz);
-  const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => plainFixed(e.v, 1)).join(', ')}`).join('');
-  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}${x}.`;
+  const parts = [
+    ...(merged.length ? [`¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}`] : []),
+    ...(cs.length ? [`¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}`] : []),
+    ...xShifts(rows).map(([n, l]) => `${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => plainFixed(e.v, 1)).join(', ')}`),
+  ];
+  return parts.length ? `${parts.join('; ')}.` : '';
 }
 
-interface Item { molblock: string; map: number[]; notes?: string[] }
+/** `map`: the drawing's atom of each molfile atom (below 0: none); `drawing`: which drawing they are in, as another tab's atoms have the same numbers (Doc.contentsKey); `library`: the structure as the Compound Library keeps and finds it. */
+interface Item { molblock: string; map: number[]; notes?: string[]; drawing?: object; library?: LibraryForms }
+
+/** The drawing's atoms in a structure. */
+const atomsOf = (item: Item): Set<number> => new Set(item.map.filter((id) => id >= 0));
+
+const formsOf = (x: Item): LibraryForms => x.library ?? { molfile: x.molblock, engine: x.molblock, notes: [] };
 
 /** Check Data for one structure: the pasted text, and the result per nucleus. */
 /**
@@ -457,15 +470,15 @@ export interface NmrHost {
   importedTables?(): Promise<string | null>;
   redraw(): void;
   copy(text: string): Promise<void>;
-  flash(text: string): void;
+  flash(text: string, ms?: number): void;
   /** Copies a PNG picture; optional. */
-  copyPicture?(png: Uint8Array): Promise<void>;
+  copyPicture?(png: Promise<Uint8Array>): Promise<void>;
   /** Puts a PNG picture on the drawing; optional. */
   placePicture?(png: Uint8Array): void;
   /** Keeps peak reports with the structure in the Compound Library; optional. */
-  saveSpectra?(molblock: string, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[], notes?: string[]): Promise<void>;
-  /** The measured peak reports kept with the structure in the Compound Library, newest first; optional. */
-  savedReports?(molblock: string): Promise<string[]>;
+  saveSpectra?(mol: LibraryForms, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[]): Promise<void>;
+  /** The measured peak reports kept with the structure in the Compound Library, newest first (rejects, saying why, when the library couldn't be read); optional. */
+  savedReports?(mol: LibraryForms): Promise<string[]>;
   /** Opens Settings ▸ NMR Prediction (the Spectrum window's gear); optional. */
   openSettings?(): void;
   /** Shows the Analysis panel (Check Data… in the Spectrum window); optional. */
@@ -489,7 +502,10 @@ export class NmrPanel {
   private win: SpectrumWindow | null = null;
   /** Check Data by structure (molfile), kept while the program runs. */
   private checks = new Map<string, CheckState>();
+  /** The place in `items` of the structure the Spectrum window shows; -1 when it is not among them. */
   private winItem = 0;
+  /** That structure, to find it again when the list changes: its drawing, its molfile, and its atoms when the window was opened and as last found. */
+  private winOf: { drawing: object | undefined; molblock: string; ids: Set<number> } | null = null;
   /** The latest fill of each structure (an older one still running is dropped when it ends). */
   private fillTok = new Map<number, number>();
   /** Network shifts by structure and solvent: the Analysis panel is rebuilt on every selection
@@ -562,6 +578,34 @@ export class NmrPanel {
     return this.net;
   }
 
+  /** Predicts again for each section whose prediction is on screen: the open ones, and the Spectrum window's, its section open or not. */
+  private fillShown(panel: HTMLElement): void {
+    for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr:not(.nmr-off)')) if (el.open || this.inWindow(Number(el.dataset.item))) void this.fill(Number(el.dataset.item), el, this.seq);
+  }
+
+  /** Finds the Spectrum window's structure in a new list: the one with most of the atoms it had when the window was opened, on a tie
+   *  the same molfile, then the same place. (Not by atoms it gained since: another compound's, joined to it for a while, would then pass
+   *  for it.) With none it shows no spectrum and says why, never another compound's; selected again, or brought back by Undo, the
+   *  structure is shown again. */
+  private followWindow(items: (Item | null)[]): void {
+    const w = this.winOf;
+    let at = -1, best = 0;
+    if (w) items.forEach((item, k) => {
+      if (!item || item.drawing !== w.drawing) return;
+      const common = [...atomsOf(item)].filter((id) => w.ids.has(id)).length;
+      // (a structure with no atom of the drawing is known by its molfile alone)
+      if (!common && (w.ids.size || item.molblock !== w.molblock)) return;
+      const score = 4 * common + (item.molblock === w.molblock ? 2 : 0) + (k === this.winItem ? 1 : 0);
+      if (score > best) { best = score; at = k; }
+    });
+    this.winItem = at;
+    if (at < 0) { this.stopCheckWait(); this.win!.refresh(); return; }
+    w!.molblock = items[at]!.molblock;
+  }
+
+  /** Whether structure i is the one the Spectrum window, now open, shows. */
+  private inWindow(i: number): boolean { return !!this.win?.visible && this.winItem === i; }
+
   /** Adds an NMR section to each structure's block in the panel (after the panel is rebuilt). */
   attach(panel: HTMLElement, items: (Item | null)[]): void {
     this.items = items;
@@ -572,6 +616,8 @@ export class NmrPanel {
     this.hot = [];
     this.hovered = { i: -1, row: null, from: 'list' };
     const seq = ++this.seq;
+    // (the window goes on with its own structure, wherever it now is in the list; an empty list is a new one on its way)
+    if (this.win?.visible && items.length) this.followWindow(items);
     const frags = [...panel.querySelectorAll<HTMLElement>(':scope > .frag')];
     if (this.host.unavailable) {
       const note = this.host.unavailable;
@@ -613,7 +659,7 @@ export class NmrPanel {
       d.querySelector('select')!.addEventListener('change', (e) => {
         this.solvent = (e.target as HTMLSelectElement).value;
         for (const s of panel.querySelectorAll<HTMLSelectElement>('.nmr-solvent')) s.value = this.solvent;
-        for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open) void this.fill(Number(el.dataset.item), el, this.seq);
+        this.fillShown(panel);
       });
       for (const b of d.querySelectorAll<HTMLButtonElement>('.nmr-nuc button')) b.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
@@ -632,7 +678,10 @@ export class NmrPanel {
       d.querySelector('.nmr-copy')!.addEventListener('click', () => {
         const s = this.shown.get(i);
         if (!s) return;
-        this.host.copy(siText(s.rows, this.solvent)).then(() => this.host.flash('Copied the predicted NMR lines.'), () => this.host.flash('Copying was refused by the system.'));
+        // (the solvent the rows are for: one just chosen may still be being predicted)
+        const text = siText(s.rows, s.solvent);
+        if (!text) { this.host.flash('No predicted signals to copy.'); return; }
+        this.host.copy(text).then(() => this.host.flash('Copied the predicted NMR lines.'), () => this.host.flash('Copying was refused by the system.'));
       });
       d.querySelector('.nmr-save')?.addEventListener('click', () => void this.save(i));
       d.querySelector('.nmr-mode')!.addEventListener('change', (e) => {
@@ -661,7 +710,7 @@ export class NmrPanel {
       nb.addEventListener('pointermove', (e) => {
         const strip = (e.target as HTMLElement).closest<HTMLElement>('.nmr-strip');
         if (!strip || (e.target as HTMLElement).closest('.nmr-popout')) return;
-        const data = this.dataFor(i, 400, this.quality, this.specNuc(i));
+        const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
         if (!data) return;
         const r = autoRange(data), b = strip.getBoundingClientRect();
         const ppm = r.hi - ((e.clientX - b.left) / b.width) * (r.hi - r.lo);
@@ -686,7 +735,9 @@ export class NmrPanel {
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
-      if (d.open) void this.fill(i, d, seq);
+      // (a structure shown in the Spectrum window is predicted again even with its section closed, as every edit makes the
+      // sections again, closed by default: the window goes on showing it; with the window closed nothing is worked out)
+      if (d.open || this.inWindow(i)) void this.fill(i, d, seq);
     });
     if (this.marks) this.host.redraw();
   }
@@ -741,11 +792,14 @@ export class NmrPanel {
       this.render(i, d);
       // a measured list checked before was compared with the last prediction (another solvent, say): check it again against this one
       const ck = this.checkState(i, false);
-      if (ck?.results.size && !ck.editing && (ck.solvent !== this.solvent || ck.mol !== item.molblock)) void this.runCheck(i, d, true);
+      if (ck?.results.size && !ck.editing && (ck.solvent !== solvent || ck.mol !== item.molblock)) void this.runCheck(i, d, true);
       if (this.win?.visible && this.winItem === i) this.win.refresh();
       if (this.marks) this.host.redraw();
     } catch (e) {
-      if (!stale()) body.innerHTML = `<p class="warn small">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+      if (stale()) return;
+      body.innerHTML = `<p class="warn small">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+      // (the window lets go of a spectrum made for another solvent)
+      if (this.win?.visible && this.winItem === i) this.win.refresh();
     }
   }
 
@@ -760,7 +814,7 @@ export class NmrPanel {
     if (!s.rows.length) { body.innerHTML = '<p class="muted small">No carbons or hydrogens to predict.</p>'; return; }
     body.innerHTML = `<div class="nmr-strip" data-item="${i}"><button type="button" class="nmr-popout" title="Open the spectrum in a window (zoom, labels, field, Copy as Picture)" aria-label="Open the spectrum in a window">⤢</button></div>`
       + this.checkHtml(i)
-      + (this.report ? nmrReportHtml(s.rows, this.solvent) : nmrListHtml(s.rows, this.nucOf(i)));
+      + (this.report ? nmrReportHtml(s.rows, s.solvent) : nmrListHtml(s.rows, this.nucOf(i)));
     upgradeInfoIcons(body);
     // 19F and 31P buttons only for structures with F or P; the button shown pressed is the list shown
     const shownNuc = this.nucOf(i);
@@ -818,19 +872,22 @@ export class NmrPanel {
     if (!item || !this.host.saveSpectra) return;
     if (!s) { this.host.flash('Open the NMR section to predict the spectrum first.'); return; }
     const q = this.quality;
-    const entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[] = [
-      { kind: 'predicted', text: siText(s.rows, this.solvent), solvent: this.solvent, quality: q[0].toUpperCase() + q.slice(1) },
-    ];
+    // (the solvent the rows are for, as Copy as SI Text)
+    const text = siText(s.rows, s.solvent);
+    const entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[] = text
+      ? [{ kind: 'predicted', text, solvent: s.solvent, quality: q[0].toUpperCase() + q.slice(1) }] : [];
     const st = this.checkState(i, false);
     if (st?.text.trim()) entries.push({ kind: 'measured', text: st.text.trim(), solvent: parsePeakLists(st.text).find((l) => l.solvent)?.solvent ?? '' });
-    await this.host.saveSpectra(item.molblock, entries, item.notes);
+    if (!entries.length) { this.host.flash('No predicted signals to save.'); return; }
+    await this.host.saveSpectra(formsOf(item), entries);
   }
 
   /** Fills the paste box with the newest measured report saved with this compound. */
   private async fromLibrary(i: number, d: HTMLElement): Promise<void> {
     const item = this.items[i];
     if (!item || !this.host.savedReports) return;
-    const [text] = await this.host.savedReports(item.molblock);
+    let text: string | undefined;
+    try { [text] = await this.host.savedReports(formsOf(item)); } catch (e) { this.host.flash(e instanceof Error ? e.message : String(e), 9000); return; }
     if (!text) { this.host.flash('No measured peak report is saved with this compound. Paste one, then use Save to Library.'); return; }
     const st = this.checkState(i, true)!;
     st.text = text;
@@ -844,7 +901,7 @@ export class NmrPanel {
   private readNote(st: CheckState): string { return peakReadNote(st.text); }
 
   /** Reads the pasted lists and compares each with the prediction. */
-  /** @param again the list was checked before and the prediction changed (the solvent): the same view stays, no word about an empty list */
+  /** @param again the list was checked before and the prediction changed (the solvent, or a CH2's two protons told apart): the same view stays, no word about an empty list */
   private async runCheck(i: number, d: HTMLElement, again = false): Promise<void> {
     const st = this.checkState(i, true)!, s = this.shown.get(i);
     const ta = d.querySelector<HTMLTextAreaElement>('.ck-box textarea');
@@ -853,19 +910,23 @@ export class NmrPanel {
     const lists = parsePeakLists(st.text);
     if (!lists.length) { if (!again) this.host.flash('No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
     const made = new Map<CheckNucleus, CheckEntry>();
+    const imported = await importedForCheck(this.host.importedTables?.bind(this.host));
     for (const list of lists) {
       if (made.has(list.nuc)) continue;
+      const basis = s.rows;
       const { rowIdx, rows } = checkRows(s, list.nuc);
-      const solvent = list.solvent ?? this.solvent;
-      const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
+      const solvent = list.solvent ?? s.solvent;
+      const known = await knownPeaks(solvent, list.nuc, imported.json);
       const res = checkData(list, rows, known);
-      const note = solventNote(list.solvent, this.solvent);
-      made.set(list.nuc, { list, res, pred: rows, rowIdx, basis: s.rows, note });
+      if (imported.note) res.findings.push({ severity: 'info', text: imported.note });
+      const note = solventNote(list.solvent, s.solvent);
+      made.set(list.nuc, { list, res, pred: rows, rowIdx, basis, note });
     }
     // (a newer prediction of this structure came meanwhile: its own check follows)
-    if (again && this.shown.get(i) !== s) return;
+    // (or the paste box was opened: it stays open, with what is typed in it)
+    if (again && (this.shown.get(i) !== s || st.editing)) return;
     st.results = made;
-    st.solvent = this.solvent;
+    st.solvent = s.solvent;
     st.mol = s.molblock;
     st.editing = false;
     if (!again && !this.report && !st.results.has(this.nucOf(i) as CheckNucleus)) { this.nuc = st.results.keys().next().value!; this.restyle(d.closest<HTMLElement>('.frag')?.parentElement ?? document.body); }
@@ -960,8 +1021,9 @@ export class NmrPanel {
         const d = document.querySelector<HTMLElement>(`details.nmr[data-item="${i}"]`);
         if (d && (this.quality === 'accurate' || Object.keys(s.netGap).length)) {
           this.render(i, d);
-          // Check Data matched the old rows: match again
-          if (this.checkState(i, false)?.results.size && d instanceof HTMLDetailsElement) void this.runCheck(i, d);
+          // Check Data matched the old rows: match again (not while its list is being changed in the paste box)
+          const ck = this.checkState(i, false);
+          if (ck?.results.size && !ck.editing && d instanceof HTMLDetailsElement) void this.runCheck(i, d, true);
         }
         if (this.win?.visible && this.winItem === i) this.win.refresh();
         if (this.marks) this.host.redraw();
@@ -980,10 +1042,12 @@ export class NmrPanel {
     if (this.win?.visible && this.winItem === i) this.win.refresh();
   }
 
-  /** Draws the panel's small spectrum (panel width, 400 MHz). */
+  /** Draws the panel's small spectrum (panel width, at the spectrum window's frequency). */
   private drawStrip(i: number, d: HTMLElement, hotRow: number | null): void {
+    // (a closed section shows none, and has no width to draw it to: opening it fills it again)
+    if (d instanceof HTMLDetailsElement && !d.open) return;
     const box = d.querySelector<HTMLElement>('.nmr-strip');
-    const data = this.dataFor(i, 400, this.quality, this.specNuc(i));
+    const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
     if (!box || !data) return;
     const w = Math.max(160, Math.round(box.clientWidth || d.clientWidth || 260)), r = autoRange(data);
     box.querySelector('svg')?.remove();
@@ -1036,6 +1100,8 @@ export class NmrPanel {
     // one wait at a time: a second click starts again, and closing the window or another structure stops it
     if (!tries) { this.stopCheckWait(); this.host.showPanel?.(); }
     this.checkWait = 0;
+    // (the window's structure is no longer selected: no section of it is on its way)
+    if (i < 0) { this.host.flash('Select a structure to check its NMR data.'); return; }
     if (i !== this.winItem || !this.win?.visible || this.items[i]?.molblock !== molblock) return;
     const d = document.querySelector<HTMLDetailsElement>(`details.nmr[data-item="${i}"]`);
     if (!d || !d.getClientRects().length) {
@@ -1061,7 +1127,7 @@ export class NmrPanel {
   settingsChanged(panel: HTMLElement | null): void {
     if (panel) {
       for (const sel of panel.querySelectorAll<HTMLSelectElement>('.nmr-solvent')) sel.value = this.solvent;
-      for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open) void this.fill(Number(el.dataset.item), el, this.seq);
+      this.fillShown(panel);
     }
     this.win?.refresh();
   }
@@ -1095,11 +1161,14 @@ export class NmrPanel {
   private popOut(i: number, near: DOMRect | null): void {
     if (this.win && this.winItem !== i) { this.win.forget(); this.stopCheckWait(); }
     this.winItem = i;
+    const item = this.items[i];
+    this.winOf = item ? { drawing: item.drawing, molblock: item.molblock, ids: atomsOf(item) } : null;
     this.win ??= new SpectrumWindow({
+      emptyNote: () => (this.winItem < 0 ? 'The structure shown here is no longer selected, or was deleted. Select it again, or open another structure\'s spectrum from its NMR section.' : null),
       // a prediction made for another solvent is not shown (the solvent changed with no section to predict again)
       data: (sf, q) => (this.shown.get(this.winItem)?.solvent === this.solvent ? this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)) : null),
       hover: (row) => this.hoverRow(this.winItem, row, 'window'),
-      copyPicture: (png) => (this.host.copyPicture ? this.host.copyPicture(png) : navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })])),
+      copyPicture: (png) => (this.host.copyPicture ? this.host.copyPicture(png) : navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(png) })])),
       putOnCanvas: (png) => { if (this.host.placePicture) this.host.placePicture(png); else this.host.flash('Pictures can\'t be placed on this page.'); },
       flash: (t) => this.host.flash(t),
       closed: () => this.stopCheckWait(),
@@ -1127,15 +1196,23 @@ export class NmrPanel {
   get mode(): DrawMode { try { const m = localStorage.getItem('ci-nmr-draw'); return m === 'numbers' || m === 'confidence' ? m : 'shifts'; } catch { return 'shifts'; } }
   set mode(v: DrawMode) { try { localStorage.setItem('ci-nmr-draw', v); } catch { /* not remembered */ } }
 
+  /** Whether structure i's own NMR section is open (the one flag kept says only how the last one was left). */
+  private sectionOpen(i: number): boolean {
+    return document.querySelector<HTMLDetailsElement>(`details.nmr[data-item="${i}"]`)?.open ?? this.open;
+  }
+
   /** The predicted shifts, atom numbers or confidence dots on the drawing (overlay, drawing coordinates). */
   drawMarks(ctx: CanvasRenderingContext2D, scale: number, atom: (id: number) => { x: number; y: number } | undefined, neighbours: (id: number) => { id: number; x: number; y: number }[], accent: string): void {
-    if (!this.open) return;
+    // (only for the structures whose own section is open)
+    const open = [...this.shown].filter(([i]) => this.sectionOpen(i)).map(([, s]) => s);
+    if (!open.length) return;
     if (!this.marks) {
       // hovering a row or a peak still finds its atoms on the drawing
-      if (!this.hot.length) return;
+      const hot = this.hot.filter((id) => open.some((s) => s.ids.includes(id)));
+      if (!hot.length) return;
       ctx.save();
       ctx.strokeStyle = accent; ctx.lineWidth = 2 / scale;
-      for (const id of this.hot) { const p = atom(id); if (p) { ctx.beginPath(); ctx.arc(p.x, p.y, 8 / scale, 0, Math.PI * 2); ctx.stroke(); } }
+      for (const id of hot) { const p = atom(id); if (p) { ctx.beginPath(); ctx.arc(p.x, p.y, 8 / scale, 0, Math.PI * 2); ctx.stroke(); } }
       ctx.restore();
       return;
     }
@@ -1145,7 +1222,7 @@ export class NmrPanel {
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const s of this.shown.values()) {
+    for (const s of open) {
       // the structure's middle: of equally wide gaps, a label takes the one facing away from it
       const pts = s.ids.map((id) => (id !== null ? atom(id) : undefined)).filter((q): q is { x: number; y: number } => !!q);
       const cx = pts.reduce((t, q) => t + q.x, 0) / (pts.length || 1), cy = pts.reduce((t, q) => t + q.y, 0) / (pts.length || 1);

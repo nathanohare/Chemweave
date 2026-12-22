@@ -3,7 +3,7 @@
 // Headings, Total, Input, Output, the Accent styles and the number styles) and the workbook's
 // theme (its colours and fonts, Excel's Themes, Colours and Fonts menus).
 
-import { dismissPopupMenu } from './popup-menu';
+import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { textAnglePic } from './select-gallery';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
@@ -27,22 +27,13 @@ export function galleryMenu(x: number, y: number, cls: string, fill: (m: HTMLDiv
   const m = document.createElement('div');
   m.className = `menu popup-menu ${cls}`;
   m.setAttribute('role', 'menu');
-  const off = () => {
-    document.removeEventListener('pointerdown', close, true);
-    document.removeEventListener('keydown', close, true);
-  };
-  const shut = () => { m.remove(); off(); };
-  const close = (e: Event) => {
-    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-    if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
-    shut();
-  };
-  fill(m, shut);
+  let off = () => {};
+  fill(m, () => { m.remove(); off(); });
   document.body.append(m);
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-  setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+  off = closeOutside(m);
   return m;
 }
 
@@ -94,6 +85,23 @@ function themedBorders(have: CellStyle['borders'], was: CellStyle['borders'], no
   return SIDES.some((side) => out[side]) ? out : undefined;
 }
 
+/**
+ * A style that still has the old theme's look for its cell style, given the new theme's; null when
+ * it has no such look. Only what the theme sets is changed (colours, the Title font, the border
+ * colours): Bold, Italic, Underline and Size that someone changed by hand stay, and so do a font and
+ * borders of their own.
+ */
+function rethemed(st: CellStyle | undefined, old: WorkbookTheme, next: WorkbookTheme): CellStyle | null {
+  const def = st?.cellStyle ? cellStyleNamed(st.cellStyle) : undefined;
+  if (!st || !def || def.group === 'Number Format') return null;
+  const was = def.look(old), now = def.look(next);
+  if ((was.fill ?? undefined) !== (st.fill ?? undefined) || (was.color ?? undefined) !== (st.color ?? undefined)) return null;
+  const out: CellStyle = { ...st, fill: now.fill, color: now.color, borders: themedBorders(st.borders, was.borders, now.borders) };
+  if ((st.font ?? undefined) === (was.font ?? undefined)) out.font = now.font;
+  for (const k of ['fill', 'color', 'font', 'borders'] as const) if (out[k] === undefined) delete out[k];
+  return out;
+}
+
 export class SheetLook {
   constructor(private host: LookHost) {}
 
@@ -115,7 +123,8 @@ export class SheetLook {
         // whole rows and columns: their own formatting, and that of the formatted blocks they cross,
         // each from its own
         const lines = (R.r1 === 0 && R.r2 >= MAX_ROWS - 1) || (R.c1 === 0 && R.c2 >= MAX_COLS - 1);
-        if (lines) { s.patchLineStyles(R, patch); s.patchEmpty(R, patch); }
+        // (the kept blocks first: patchLineStyles may keep new ones, already changed)
+        if (lines) { s.patchEmpty(R, patch); s.patchLineStyles(R, patch); }
         if (!keys.length) { if (!lines) s.patchStyle(R, first); continue; }
         keys.forEach((k, i) => {
           const r = rowOf(k), c = colOf(k);
@@ -283,25 +292,15 @@ export class SheetLook {
     if (sameTheme(old, next) && (old?.name ?? 'Office') === (next?.name ?? 'Office')) return;
     this.host.edit(label, () => {
       wb.setTheme(next);
+      const restyled = (st: CellStyle | undefined) => rethemed(st, themeOf(old), themeOf(next));
       for (const s of wb.sheets) {
+        // cell styles on whole columns and rows, and on large blocks of empty cells, too
+        for (const [c, st] of [...s.colStyles]) { const now = restyled(st); if (now) s.setColStyle(c, now); }
+        for (const [r, st] of [...s.rowStyles]) { const now = restyled(st); if (now) s.setRowStyle(r, now); }
+        if (s.rangeStyles.some((x) => restyled(x.style))) s.setRangeStyles(s.rangeStyles.map((x) => ({ ...x, style: restyled(x.style) ?? x.style })));
         for (const [k, cell] of s.cells) {
-          const name = cell.style?.cellStyle;
-          if (!name) continue;
-          const def = cellStyleNamed(name);
-          if (!def || def.group === 'Number Format') continue;
-          const was = def.look(themeOf(old)), now = def.look(themeOf(next));
-          const st = cell.style!;
-          if ((was.fill ?? undefined) !== (st.fill ?? undefined) || (was.color ?? undefined) !== (st.color ?? undefined)) continue;
-          // only what the theme sets is changed (colours, the Title font, the border colours); Bold,
-          // Italic, Underline and Size that someone changed by hand stay, and so do a font and borders
-          // of their own
-          const r = rowOf(k), c = colOf(k), R = { r1: r, c1: c, r2: r, c2: c };
-          const patch: Partial<CellStyle> = { fill: now.fill, color: now.color };
-          if ((st.font ?? undefined) === (was.font ?? undefined)) patch.font = now.font;
-          const borders = themedBorders(st.borders, was.borders, now.borders);
-          s.patchStyle(R, patch);
-          s.patchStyle(R, { borders: undefined });
-          if (borders) s.patchStyle(R, { borders });
+          const now = restyled(cell.style);
+          if (now) s.setCell(rowOf(k), colOf(k), { ...cell, style: now });
         }
       }
     });

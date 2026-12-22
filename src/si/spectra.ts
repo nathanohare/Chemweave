@@ -16,6 +16,7 @@ import { plainDigits } from '../chem/nmr/peak-details';
 import { fieldDef } from './fields';
 import { markFloat } from './pyjson';
 import { trimEndNewlines } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 export const PER_PAGE = [1, 2, 4] as const;
 export const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
@@ -119,7 +120,7 @@ export function clean(values: unknown, positions = false, spectrum = false): Par
   const v = values as Json;
   const out: Record<string, unknown> = {};
   const keys = Object.keys(DEFAULTS).filter((k) => !((spectrum || positions) && SECTION_ONLY.has(k)));
-  if (positions) keys.push(...POSITION_KEYS);
+  if (positions) pushAll(keys, POSITION_KEYS);
   for (const k of keys) {
     if (!(k in v)) continue;
     const got = cleanValue(k, v[k]);
@@ -333,7 +334,7 @@ export const PROTIATED_NUCLEI: ReadonlySet<string> = new Set(['2H']);
 /** The leading isotope of a nucleus field ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), of the
  *  report's own NMR label ("2H NMR", "²H{¹H} NMR"); null when neither gives one. */
 function reportIsotope(nucleus: string, text: string): string | null {
-  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![a-z])/.exec(plainDigits(nucleus)) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^}]{0,20}\})?[\s-]{0,3}NMR/.exec(plainDigits(text));
+  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![a-z])/.exec(plainDigits(nucleus)) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^}]{0,20}\})?[\s\-‐‑–—−]{0,3}NMR/.exec(plainDigits(text));
   return own ? own[1] : null;
 }
 /** The leading isotope of a nucleus field ("13C" for "13C{1H}" and "¹³C"), or '' when it has none. */
@@ -383,11 +384,13 @@ function readMixture(head: { name: string; written: string }): string {
 export function nmrConditions(c: SiCompound, nucleus: string): [string, string] {
   // (not from reports of an NMR field taken off the page: they aren't printed)
   const reports = (fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).filter((r): r is Json => !!r && typeof r === 'object');
+  // (its paragraphs joined by line breaks, so a solvent on the line after the frequency is read; a name broken over two is
+  // written on one line in the caption)
   // (each report's text read from its markup only when its nucleus may be the one asked for, and once for both passes)
   const texts = new Map<Json, string>();
   const textOf = (r: Json) => {
     let t = texts.get(r);
-    if (t === undefined) { t = parseMarkup(String(r.text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' '); texts.set(r, t); }
+    if (t === undefined) { t = parseMarkup(String(r.text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join('\n'); texts.set(r, t); }
     return t;
   };
   const want = reportIsotope(nucleus, '');
@@ -413,7 +416,7 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
         : head ? { written: head.plain && !protiated ? readMixture(head) : head.written } : namedSolvent(text);
       // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
       if (!freq && !solvent) continue;
-      return [freq ? `${freq} MHz` : '', solvent ? subscripted(solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))) : ''];
+      return [freq ? `${freq} MHz` : '', solvent ? subscripted(solvent.written.replace(/\n/g, ' ').replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))) : ''];
     }
   }
   return ['', ''];

@@ -23,7 +23,7 @@ export interface KeyViewsOptions {
   real?: () => Promise<{ doc: Doc } | { note: string }>;
 }
 
-export interface KeyViewsResult { views: View3[]; dur: number; real: boolean }
+export interface KeyViewsResult { views: View3[]; /** Which of the views given each one is (null: added here). */ from: (number | null)[]; dur: number; real: boolean }
 
 /** Draw `turner`'s structure turned to `view`, fitted to the canvas (the same size at every angle). */
 function paint(canvas: HTMLCanvasElement, turner: Turner, view: View3, L: number): void {
@@ -69,8 +69,11 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     let turner = new Turner(o.base);
     let view: View3 = o.views.length ? o.views[o.views.length - 1] : SAME_VIEW;
     const views = o.views.map((v) => [...v]);
+    const from: (number | null)[] = o.views.map((_, i) => i);
     let picked: number | null = null;
     let real = false;
+    /** The real shape is ticked and still being built. */
+    let building = false;
     let playing = 0;
     $<HTMLInputElement>('input[name=dur]').value = String(o.dur);
 
@@ -92,10 +95,10 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
         const n = Object.assign(document.createElement('span'), { className: 'kv-n', textContent: String(i + 1) });
         const del = Object.assign(document.createElement('button'), { type: 'button', className: 'kv-del', textContent: '×', title: 'Remove this view' });
         del.setAttribute('aria-label', `Take out key view ${i + 1}`);
-        del.addEventListener('click', () => { views.splice(i, 1); picked = null; drawStrip(); });
+        del.addEventListener('click', () => { views.splice(i, 1); from.splice(i, 1); picked = null; drawStrip(); });
         const left = Object.assign(document.createElement('button'), { type: 'button', className: 'kv-move', textContent: '◀', title: 'Play this view earlier', disabled: i === 0 });
         left.setAttribute('aria-label', `Move key view ${i + 1} earlier`);
-        left.addEventListener('click', () => { [views[i - 1], views[i]] = [views[i], views[i - 1]]; picked = i - 1; drawStrip(); });
+        left.addEventListener('click', () => { [views[i - 1], views[i]] = [views[i], views[i - 1]]; [from[i - 1], from[i]] = [from[i], from[i - 1]]; picked = i - 1; drawStrip(); });
         item.append(thumb, n, left, del);
         strip.append(item);
         requestAnimationFrame(() => paint(thumb, turner, v, L));
@@ -142,6 +145,7 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
 
     form.querySelector('[data-act=add]')!.addEventListener('click', () => {
       views.push(roundView(view));
+      from.push(null);
       picked = views.length - 1;
       drawStrip();
     });
@@ -161,13 +165,13 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       view = SAME_VIEW;
       show();
       const run = ++playing;
-      let from = SAME_VIEW;
+      let last = SAME_VIEW;
       // (the views as they were when Play was pressed: one added or removed meanwhile doesn't change the run)
       for (const v of [...views]) {
         await new Promise((r) => setTimeout(r, 350));
         if (run !== playing) return;
-        await glide(from, v, secs, run);
-        from = v;
+        await glide(last, v, secs, run);
+        last = v;
       }
     });
 
@@ -183,8 +187,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
         box.disabled = true;
         note.hidden = false;
         note.textContent = 'Building its 3-D shape…';
-        const got = await o.real!();
-        box.disabled = false;
+        building = true;
+        const got = await o.real!().finally(() => { building = false; box.disabled = false; });
         if ('note' in got) { box.checked = false; note.textContent = got.note; return; }
         note.hidden = true;
         real = true;
@@ -203,7 +207,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       d.close();
-      finish({ views, dur: typedDur(), real });
+      // (a shape still being built here is built for the slide by whoever asked)
+      finish({ views, from, dur: typedDur(), real: real || building });
     });
     d.showModal();
     requestAnimationFrame(() => { show(); drawStrip(); canvas.focus(); });

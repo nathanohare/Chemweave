@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
+import { DATA_FRAME_KINDS, type Shape, takesAction } from '../src/model';
 import { namedWithStereoGroups } from '../src/chem/namer';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -231,8 +232,11 @@ describe('F312: Action Settings is offered for the shapes it works on', () => {
   it('the can-run check leaves out every data frame, as actionSettings does', () => {
     const at = main.indexOf("case 'action-settings': {");
     const c = main.slice(at, main.indexOf('}\n', main.indexOf('return ok', at)));
-    expect(c).toContain("s.kind === 'geo' && !isDataFrame(s)");
-    expect(c).not.toContain('!s.diagram && !s.energy');
+    expect(c).toContain('takesAction(s)');
+    expect(body('actionSettings', 'async function actionSettings(')).toContain('takesAction(s)');
+    const s = { id: 1, kind: 'geo' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    expect(takesAction(s)).toBe(true);
+    for (const k of DATA_FRAME_KINDS) expect(takesAction({ ...s, [k]: {} } as unknown as Shape), k).toBe(false);
   });
 });
 
@@ -436,7 +440,8 @@ describe('F338: Check Structure steps through the problems the Warnings box list
     expect(body('updateWarnings')).toContain('const list = drawingProblems();');
     const p = body('drawingProblems');
     expect(p).toContain('labelWarnings');
-    expect(p).toContain('captionChemWarning(');
+    expect(p).toContain('captionWarning(');
+    expect(body('captionWarning')).toContain('captionChemWarning(');
     expect(body('checkStructure')).toContain("w.kind === 'bond' ? editor.sel.bonds : editor.sel.captions");
   });
   it('a text box\'s problem is gone to when it is the only one', () => {

@@ -5,6 +5,7 @@
 
 import type { Pattern, Shape } from '../model';
 import type { Vec } from '../geom';
+import { FADE, SHADE, tint } from '../colours';
 import { flatten, moveSteps, shapeOutline } from '../design/geo';
 
 export const PATTERNS: [Pattern, string][] = [
@@ -163,6 +164,14 @@ export function shadowPieces(pts: Vec[], dx: number, dy: number): Vec[][] {
 export function patternInk(s: Pick<Shape, 'patternColor' | 'color' | 'kind'>): string {
   return s.patternColor ?? (s.kind === 'ring' ? RING_PATTERN_COLOUR : s.color ?? '#000000');
 }
+
+/** Whether a shape is drawn with an outline: a filled box or oval only when its fill has a color of its own. */
+export const hasOutline = (s: Shape): boolean => s.kind === 'line'
+  || (s.kind === 'geo' && s.lineWidth !== 0)
+  || ((s.kind === 'rect' || s.kind === 'oval') && !s.picture && (!s.filled || (!!s.fillColor && s.fillColor.toLowerCase() !== (s.color ?? '#000000').toLowerCase())));
+
+/** How see-through a shape's outline is, 0 (solid) to 1 (clear). */
+export const lineClear = (s: Pick<Shape, 'lineTransparency'>): number => Math.max(0, Math.min(1, s.lineTransparency ?? 0));
 
 /** How see-through a shape's pattern is, 0 (solid) to 1 (clear). */
 export const patternClear = (s: Pick<Shape, 'patternTransparency'>) => Math.max(0, Math.min(1, s.patternTransparency ?? 0));
@@ -327,6 +336,60 @@ export function gradientBands(polys: Vec[][], angle: number, from: string, to: s
   return out;
 }
 
+/**
+ * How a shape's fill goes from one colour to another: evenly along `angle`, or out from the middle
+ * (`radial`; `shaded`: the light of the Shaded look). Null for a fill of one colour, or none.
+ */
+export function fillShade(s: Shape): { shaded: boolean; from: string; to: string; radial: boolean; angle: number } | null {
+  if (!s.filled || (s.fill !== 'shaded' && s.fill !== 'gradient')) return null;
+  const c = fillInk(s), shaded = s.fill === 'shaded';
+  return {
+    shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
+    radial: shaded ? s.kind === 'oval' : !!s.gradRadial, angle: shaded ? 45 : s.gradAngle ?? 90,
+  };
+}
+
+/** The colour of a shape's fill that is all one colour (a faded one's light tint). */
+export const flatInk = (s: Shape): string => (s.fill === 'faded' ? tint(fillInk(s), FADE) : fillInk(s));
+
+/**
+ * Part of a shape's fill that shades from one colour to another (`region`: outlines, holes running the other
+ * way round) as pieces of one colour each, side by side, so they can be see-through; `solid` ones reach a
+ * hair's breadth over each other, which leaves no pale line between them. The colours run across the whole shape (`polys`), whichever part of it this is.
+ */
+export function shadedPieces(region: Vec[][], polys: Vec[][], shade: { from: string; to: string; radial: boolean; angle: number }, solid = false, steps = 32): { region: Vec[][]; color: string }[] {
+  if (!polys.length) return [];
+  const out: { region: Vec[][]; color: string }[] = [];
+  const lap = solid ? 0.002 : 0;
+  const add = (r: Vec[][], i: number) => { const kept = r.filter((p) => p.length > 2); if (kept.length) out.push({ region: kept, color: mix(shade.from, shade.to, i / (steps - 1)) }); };
+  if (shade.radial) {
+    // (each ring: what is in its outer ellipse, and what is in its inner one the other way round, which leaves that empty)
+    const ellipse = middleEllipse(polys);
+    for (let i = 0; i < steps; i++) {
+      const hole = i ? region.map((p) => clipConvex(p, ellipse(i / steps - lap)).reverse()) : [];
+      add([...region.map((p) => clipConvex(p, ellipse((i + 1) / steps))), ...hole], i);
+    }
+    return out;
+  }
+  const a = (shade.angle * Math.PI) / 180, d = { x: Math.cos(a), y: Math.sin(a) };
+  let lo = Infinity, hi = -Infinity;
+  for (const p of polys) for (const v of p) { const k = v.x * d.x + v.y * d.y; lo = Math.min(lo, k); hi = Math.max(hi, k); }
+  const span = hi - lo;
+  if (!(span > 0)) return [{ region, color: shade.from }];
+  for (let i = 0; i < steps; i++) {
+    const k1 = lo + (span * i) / steps, k2 = lo + (span * (i + 1)) / steps + (i < steps - 1 ? span * lap : 0);
+    add(region.map((p) => clipHalf(clipHalf(p, d, k1), { x: -d.x, y: -d.y }, -k2)), i);
+  }
+  return out;
+}
+
+/** The ellipses a gradient out from the middle of a shape runs along: `f` of the way out to the one round its box's corners. */
+function middleEllipse(polys: Vec[][]): (f: number) => Vec[] {
+  const b = bounds(polys);
+  const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2, rx = ((b.x2 - b.x1) / 2) * Math.SQRT2, ry = ((b.y2 - b.y1) / 2) * Math.SQRT2;
+  return (f) => Array.from({ length: 48 }, (_, j) => ({ x: cx + rx * f * Math.cos((2 * Math.PI * j) / 48), y: cy + ry * f * Math.sin((2 * Math.PI * j) / 48) }));
+}
+
 /** Cut a polygon to the inside of a convex polygon (each edge in turn). */
 function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
   // which way round the convex polygon goes decides which side of each edge is inside
@@ -348,10 +411,8 @@ function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
  */
 export function radialBands(polys: Vec[][], from: string, to: string, steps = 32, rings = false): { poly: Vec[]; color: string; hole?: Vec[] }[] {
   if (!polys.length) return [];
-  const b = bounds(polys);
-  const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2, rx = ((b.x2 - b.x1) / 2) * Math.SQRT2, ry = ((b.y2 - b.y1) / 2) * Math.SQRT2;
   const out: { poly: Vec[]; color: string; hole?: Vec[] }[] = [];
-  const ellipse = (f: number) => Array.from({ length: 48 }, (_, j) => ({ x: cx + rx * f * Math.cos((2 * Math.PI * j) / 48), y: cy + ry * f * Math.sin((2 * Math.PI * j) / 48) }));
+  const ellipse = middleEllipse(polys);
   const area = signedArea;
   for (let i = steps - 1; i >= 0; i--) {
     const ell = ellipse((i + 1) / steps), inner = rings && i > 0 ? ellipse(i / steps) : null;

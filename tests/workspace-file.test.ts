@@ -23,7 +23,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { Doc } from '../src/model';
-import { bookFromText } from '../src/io/sheet-files';
+import { bookFromText, readSdf } from '../src/io/sheet-files';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import type { Workbook } from '../src/sheet/workbook';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { workspaceText, parseWorkspace, relativeTo, resolveIn, folderOf, freeName, safeFileName } from '../src/io/workspace-file';
@@ -140,6 +142,56 @@ it('counts formatting added by hand on a sheet other than the one showing', asyn
   book.active = 1;
   expect(await ws.save(tab)).toBe(false);
   expect(asked).toEqual([{ name: 'Data.csv', kind: 'csv', lost: 'the other sheet and formatting' }]);
+});
+
+it('names notes, merged cells and the other things a CSV cannot keep before saving', async () => {
+  disk.clear();
+  const { ws, asked } = sheetWorkspace('cancel');
+  const tab = await openedSheet(ws, 'Data.csv', 'Value\n1\n');
+  const book = tab.book!, s = book.sheet;
+  book.edit('More', () => {
+    s.setNote(0, 0, { kind: 'note', text: 'Example', author: 'Researcher', date: '2000-01-01' });
+    s.setMerges([{ r1: 3, c1: 0, r2: 3, c2: 1 }]);
+    book.setNames([{ name: 'Example', formula: '=Data!$A$1' }]);
+  });
+  expect(await ws.save(tab)).toBe(false);
+  expect(asked).toEqual([{ name: 'Data.csv', kind: 'csv', lost: 'notes and comments, merged cells and defined names' }]);
+});
+
+describe('a CSV or SD tab restored from its recovery copy', () => {
+  /** The copy of a tab, written as the workbook recovery keeps, opened again under the file's own name. */
+  const restored = async (name: string, change: (book: Workbook) => void) => {
+    disk.clear();
+    const { ws, asked } = sheetWorkspace('cancel');
+    const start = name.endsWith('.sdf') ? readSdf(SD, 'Data').book : bookFromText('Value\n1\n', 'Data');
+    start.edit('Change', () => change(start));
+    const copy = await writeXlsx(start, { box: () => ({ w: 60, h: 40 }), picture: async () => null });
+    (ws as unknown as { hooks: WorkspaceHooks }).hooks.sheets.read = async (bytes: Uint8Array) => ({ book: (await readXlsx(bytes)).book, warnings: [] });
+    const tab = (await ws.openAs(copy, 'copy.xlsx', { name, ref: { kind: 'path', path: `/data/${name}` }, dirty: true, stamp: null }))!;
+    const saved = await ws.save(tab);
+    return { saved, asked };
+  };
+  // (an SD file of one record: methanol's connectivity, PubChem CID 887, with synthetic coordinates)
+  const SD = ['Example', '  test', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
+    '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    1.2990    0.7500    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+    '  1  2  1  0', 'M  END', '> <Amount>', '1', '', '$$$$', ''].join('\n');
+
+  it('still asks about the formatting added before the copy was kept', async () => {
+    for (const name of ['Data.csv', 'Data.sdf']) {
+      const { saved, asked } = await restored(name, (b) => b.sheet.patchStyle({ r1: 1, c1: 1, r2: 1, c2: 1 }, { bold: true }));
+      expect(saved).toBe(false);
+      expect(asked.map((a) => a.lost)).toEqual(['formatting']);
+    }
+  });
+
+  it('asks nothing when none was added', async () => {
+    for (const name of ['Data.csv', 'Data.sdf']) {
+      const { saved, asked } = await restored(name, (b) => b.sheet.setInput(2, 1, '5'));
+      expect(asked).toEqual([]);
+      expect(saved).toBe(true);
+    }
+  });
 });
 
 function drawingBytes(): Uint8Array {

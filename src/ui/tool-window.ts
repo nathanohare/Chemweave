@@ -4,6 +4,7 @@
 // with absolute references ($A$1:$B$9), and the sheet's name when the cells are on another sheet.
 
 import { dragPress } from './drag-press';
+import { keepAboveFoot, placeAboveFoot } from './float-box';
 import { windowOpened } from './window-open';
 import { addInfo } from './info-tip';
 import type { Range } from '../sheet/refs';
@@ -27,6 +28,9 @@ export const ONE_CELL = 'Select a cell, or type $A$1';
 
 /** The window open now (one at a time, as Excel's tools are). */
 let current: ToolWindow | null = null;
+
+/** The least of the window kept showing above the status bar. */
+const LEAST_H = 120;
 
 export class ToolWindow {
   readonly d: HTMLDialogElement;
@@ -66,6 +70,15 @@ export class ToolWindow {
     this.guard = () => (shown() === book && (!home || book?.sheets.includes(home)) ? null : 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.');
   }
 
+  /** A button's action, run only while what the window was opened for is in front (otherwise the window says so). */
+  guarded(fn: () => void): () => void {
+    return () => {
+      const away = this.guard?.() ?? null;
+      this.error(away);
+      if (!away) fn();
+    };
+  }
+
   constructor(title: string, cls = '') {
     current?.close();
     current = this;
@@ -91,7 +104,7 @@ export class ToolWindow {
       if (!dragPress(e)) return;
       const r = this.d.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
-      const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; this.d.style.top = `${Math.max(0, m.clientY - dy)}px`; this.d.style.right = 'auto'; };
+      const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; placeAboveFoot(this.d, m.clientY - dy, LEAST_H); this.d.style.right = 'auto'; };
       // (a pointer the system takes away, a touch gesture for one, ends the drag too)
       const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
       addEventListener('pointermove', move);
@@ -213,7 +226,7 @@ export class ToolWindow {
     for (const [t, f] of extra) {
       const b = el('button', undefined, t);
       b.type = 'button';
-      b.addEventListener('click', f);
+      b.addEventListener('click', this.guarded(f));
       this.buttons.append(b);
     }
     const c = el('button', undefined, cancel);
@@ -222,12 +235,17 @@ export class ToolWindow {
     const o = el('button', 'primary', ok);
     o.type = 'submit';
     this.buttons.append(c, o);
+    let busy = false;
     this.form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      // (pressed again while the first press still waits, for the answer to a question say)
+      if (busy) return;
       this.error(null);
       const blocked = this.guard?.();
       if (blocked) { this.error(blocked); return; }
-      const problem = await onOk();
+      busy = true;
+      let problem: string | false | null | void;
+      try { problem = await onOk(); } finally { busy = false; }
       if (typeof problem === 'string') this.error(problem);
       else if (problem !== false) this.close();
     });
@@ -245,6 +263,7 @@ export class ToolWindow {
   show(): void {
     document.body.append(this.d);
     this.d.show();
+    keepAboveFoot(this.d, LEAST_H);
     windowOpened(this.d);
     const first = this.form.querySelector<HTMLInputElement>('input:not([type=checkbox]):not([type=radio]), select');
     first?.focus();

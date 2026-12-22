@@ -50,7 +50,7 @@ export interface TableDef {
 const SHADES = ['000000', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47'];
 const SHADE_NAMES = ['Black', 'Blue', 'Orange', 'Gray', 'Gold', 'Light blue', 'Green'];
 
-type Family = 'light' | 'lightHeader' | 'lightGrid' | 'medium' | 'mediumBands' | 'mediumGrid' | 'mediumPlain' | 'dark';
+type Family = 'light' | 'lightHeader' | 'lightGrid' | 'medium' | 'mediumBands' | 'mediumGrid' | 'mediumPlain' | 'dark' | 'darkHeader';
 const FAMILIES: { family: Family; prefix: 'Light' | 'Medium' | 'Dark'; first: number; label: string }[] = [
   { family: 'light', prefix: 'Light', first: 1, label: 'Light' },
   { family: 'lightHeader', prefix: 'Light', first: 8, label: 'Light, colored header' },
@@ -62,11 +62,23 @@ const FAMILIES: { family: Family; prefix: 'Light' | 'Medium' | 'Dark'; first: nu
   { family: 'dark', prefix: 'Dark', first: 1, label: 'Dark' },
 ];
 
-export interface TableStyleInfo { name: string; family: Family; shade: number; label: string; group: string }
+/** The shades of Dark 8 to 11: of the bands, and of the header. */
+const TWO_ACCENTS: [number, number][] = [[0, 0], [1, 2], [3, 4], [5, 6]];
+
+export interface TableStyleInfo {
+  name: string; family: Family; shade: number; label: string; group: string;
+  /** The header row's own shade, for the looks made in two (Dark 8 to 11). */
+  header?: number;
+}
 
 /** Every built-in look, in the order the gallery shows them. */
 export const TABLE_STYLES: TableStyleInfo[] = FAMILIES.flatMap((f) =>
-  SHADES.map((_, shade) => ({ name: `TableStyle${f.prefix}${f.first + shade}`, family: f.family, shade, label: `${f.label}, ${SHADE_NAMES[shade].toLowerCase()}`, group: f.prefix })));
+  SHADES.map((_, shade): TableStyleInfo => ({ name: `TableStyle${f.prefix}${f.first + shade}`, family: f.family, shade, label: `${f.label}, ${SHADE_NAMES[shade].toLowerCase()}`, group: f.prefix })))
+  // Dark 8 to 11: gray bands under a black header, then the bands of one accent (1, 3 and 5) under a header of the next
+  .concat(TWO_ACCENTS.map(([shade, header], i): TableStyleInfo => ({
+    name: `TableStyleDark${8 + i}`, family: 'darkHeader', shade, header, group: 'Dark',
+    label: `Dark, ${shade ? SHADE_NAMES[shade].toLowerCase() : 'gray'} with ${header === 2 ? 'an' : 'a'} ${SHADE_NAMES[header].toLowerCase()} header`,
+  })));
 
 export const DEFAULT_TABLE_STYLE = 'TableStyleMedium2';
 
@@ -118,6 +130,9 @@ function palette(info: TableStyleInfo): Palette {
     case 'dark':
       // (the body has the darker band's color as its own, so with banded rows off its white text is still on a dark fill)
       return { header: { fill: '#000000', color: '#ffffff' }, band: none ? '#404040' : c(base, -0.5), band2: none ? '#737373' : c(base, -0.25), body: { color: '#ffffff', fill: none ? '#404040' : c(base, -0.5) }, gridLine: undefined, strong: '#ffffff' };
+    case 'darkHeader':
+      // (pale bands under a strong header, as Excel has them: 80% and 60% lighter; the grays 15% and 35% darker than white)
+      return { header: { fill: c(SHADES[info.header ?? 0]), color: '#ffffff' }, band: none ? '#a6a6a6' : c(base, 0.6), body: { fill: none ? '#d9d9d9' : c(base, 0.8), color: '#000000' }, strong: '#000000' };
   }
 }
 

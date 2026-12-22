@@ -13,6 +13,7 @@
 //
 // PubChem asks for no more than 5 requests a second; this makes about 2 a second.
 
+import { corrected } from './corrections.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -77,7 +78,7 @@ async function main() {
     const p = props?.PropertyTable?.Properties?.[0] ?? {};
     const view = await get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON`, `view-${cid}.json`);
     const rec = view?.Record ?? {};
-    out.push(compoundRecordFrom({ name: c.name, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: p.SMILES, view: rec }));
+    out.push(corrected(compoundRecordFrom({ name: c.name, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: p.SMILES, view: rec })));
     process.stdout.write(`\r${n + 1}/${list.length} ${c.name.padEnd(50)}`);
   }
   process.stdout.write('\n');
@@ -126,10 +127,14 @@ async function extra() {
     // one record PubChem won't serve is skipped (and tried again next run), not the whole build
     const view = await get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON`, `view-${cid}.json`).catch((e) => { console.warn(`\n! ${e.message}`); return null; });
     if (!view?.Record) continue;
-    const r = compoundRecordFrom({ name: p.Title, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: canon(p.SMILES), view: view.Record });
+    const raw = compoundRecordFrom({ name: p.Title, cid, formula: p.MolecularFormula, mw: p.MolecularWeight, smiles: p.SMILES, view: view.Record });
+    const r = corrected(raw);
+    // (exact structure search takes the big table's structures as canonical: a corrected one too)
+    if (r.smiles) r.smiles = canon(r.smiles);
     // the big table never shows pKa
     delete r.pka;
-    if (hasConstants(r)) out.push(r);
+    // (one whose only constants were another compound's keeps its row, with its mass)
+    if (hasConstants(raw)) out.push(r);
     if (n % 25 === 0) process.stdout.write(`\r${n}/${cids.length} kept ${out.length}   `);
   }
   process.stdout.write('\n');

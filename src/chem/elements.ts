@@ -294,11 +294,25 @@ export function isMetalLabel(label: string): boolean {
 
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
- * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers.
+ * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers;
+ * also with the P or N group in brackets of its own ([NiPr2], (PtBu3), [PtBu3+]), as the label
+ * reader reads them (tokenize), unless a metal is written after it: (PtBu3)2Pd is palladium's
+ * label, its ligands first.
  */
 export function startsAsGroup(label: string): boolean {
-  return /^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(label.trim());
+  const t = label.trim();
+  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t)) return true;
+  const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
+  // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
+  return !!own && !(t.slice(1 + own[0].length).replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? [])
+    .some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
 }
+
+/**
+ * NiPr2, NiBu2 or PtBu3 alone in its brackets, from after the opening one, with a charge or none:
+ * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal.
+ */
+export const BRACKETED_GROUP = /^(?:N(?:iPr|iBu)2?|Pt-?Bu\d?)[+\-−]*[)\]]/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a
@@ -355,18 +369,73 @@ export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52])
  * Which atom of a group takes a negative charge given to the whole group (a label's charge, kept
  * apart from its text: CO2 −, SO3 −). The head atom, unless its bonds already fill its valence:
  * then the group's first uncharged O, S or N that carries a hydrogen, which the charge replaces
- * (CO2 − is the carboxylate's O⁻, not C⁻; SO3 − the sulfonate's). `used` is each atom's bond
- * total, the head's including its bonds outside the group; `hasH` says whether an atom carries a
- * hydrogen (by default an implicit one). Shared by the molfile writer and Expand Label (review
+ * (CO2 − is the carboxylate's O⁻, not C⁻; SO3 − the sulfonate's), an acid's before an alcohol's or a
+ * phenol's: the CO2 of CH(OH)CO2 (acidSite; `bonds` are the group's own). `used` is each atom's bond
+ * total, the head's including its bonds outside the group, without the hydrogens the label writes on it
+ * (`hCount`), which count for the head: the CH2 of CH2CO2 is full. `hasH` says whether an atom carries a
+ * hydrogen (by default a written or an implicit one). -1 when the atoms carry the charge already. Shared by the molfile writer and Expand Label (review
  * F398), so a label reads and expands the same way.
  */
-export function negativeChargeSite(atoms: readonly { z: number; charge?: number }[], used: readonly number[], head: number, q: number,
-  hasH: (i: number) => boolean = (i) => implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > 0): number {
+export function negativeChargeSite(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[], head: number, q: number,
+  hasH: ((i: number) => boolean) | undefined, bonds: readonly GroupBond[]): number {
+  hasH ??= (i) => (atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0)) > 0;
   if (q >= 0 || atoms.length < 2) return head;
-  const u = Math.ceil(used[head] - 1e-6);
+  // (a phosphate's two, already on its oxygens: atomLabelGraph. Not two nitro groups', whose charges cancel)
+  const signed = (sign: number): number => atoms.filter((x) => Math.sign(x.charge ?? 0) === sign).length;
+  if (q === -2 && signed(-1) - signed(1) === 2) return -1;
+  const ate = q === -1 ? ateAtom(atoms, used) : -1;
+  if (ate >= 0) return ate;
+  const u = Math.ceil(used[head] - 1e-6) + (atoms[head].hCount ?? 0);
   const most = maxValence(atoms[head].z, q);
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
-  if (implicitHydrogens(atoms[head].z, u, 0) > 0 || most === undefined || u <= most) return head;
-  const k = atoms.findIndex((x, i) => i !== head && (x.z === 8 || x.z === 16 || x.z === 7) && !x.charge && hasH(i));
+  // (nor S or Se with an oxo and an OH, a sulfinic acid's: its O takes the charge)
+  // (nor one with two single bonds, a disulfide's: the last S of CH3–S2 −, the acid O of SCH2CO2 −)
+  const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || (u === 2 && q === -1));
+  if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
+  // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
+  const open = (z: readonly number[]) => acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && z.includes(x.z) && !x.charge && hasH(i) ? [i] : [])));
+  const acid = open([8, 16, 34]), k = acid >= 0 || u === 2 ? acid : open([7]);
   return k >= 0 ? k : head;
+}
+
+/** A bond of a group's atoms, by their place in its list. */
+interface GroupBond { a: number; b: number; order: number }
+
+/**
+ * Which of these atoms of a group, each with a hydrogen, is the most acidic, the first of the most
+ * acidic kind, or -1 for none: an acid's (on a C, S, P, As, Se, N or B with a double bond to O, S or Se,
+ * or on a halogen's or metal's oxo: CO2H, SO3H, PO3H2, CS2H), then a thiol's or selenol's, a phenol's
+ * (on an sp² carbon) and an alcohol's (pKa in water about 5 or less, 10, 10 and 16).
+ */
+function acidSite(atoms: readonly { z: number; charge?: number }[], bonds: readonly GroupBond[], from: readonly number[]): number {
+  if (from.length < 2) return from[0] ?? -1;
+  const at = atoms.map((): { to: number; order: number }[] => []);
+  for (const { a, b, order } of bonds) { at[a]?.push({ to: b, order }); at[b]?.push({ to: a, order }); }
+  const chalcogen = (i: number) => [8, 16, 34].includes(atoms[i].z);
+  const rank = (i: number): number => {
+    let r = atoms[i].z === 8 ? 3 : 1;
+    for (const { to } of at[i]) {
+      // (an oxo drawn S⁺–O⁻ is one too)
+      if (at[to].some((x) => x.to !== i && chalcogen(x.to) && (x.order === 2 || (atoms[x.to].charge ?? 0) < 0 && (atoms[to].charge ?? 0) > 0))) return 0;
+      if (atoms[to].z === 6 && at[to].some((x) => x.order === 1.5 || x.order === 2)) r = Math.min(r, 2);
+    }
+    return r;
+  };
+  const ranks = from.map(rank);
+  return from[ranks.indexOf(Math.min(...ranks))];
+}
+
+/**
+ * The boron or aluminum of a group that has four bonds with no charge (BF3 or CH2BH3 on a carbon), so
+ * takes the group's −, or -1. `used` is each atom's bond total without its written hydrogens (`hCount`).
+ */
+export function ateAtom(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[]): number {
+  return atoms.findIndex((x, i) => (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) + (x.hCount ?? 0) === 4);
+}
+
+/** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */
+export function groupNumber(z: number): number | null {
+  const p = tablePosition(z);
+  if (!p || p.row > 7) return null;
+  return p.col;
 }

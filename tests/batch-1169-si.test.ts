@@ -310,7 +310,9 @@ describe('an HRMS item with no adduct', () => {
   it('reads a dash between words after EI as no sign, a sign after EIMS or in brackets as one, and EI in small letters', () => {
     for (const ion of ['EI - 70 eV', 'EI – TOF', 'EI-70 eV', 'EI-TOF', 'EI+', 'ei', 'gc-ei', 'hreims']) expect(defaultAdduct(ion), ion).toBe('[M]+•');
     for (const ion of ['EI−', 'EI-', 'EI-, 70 eV', 'HREIMS-', 'EIMS−', 'EI(-)', 'EI (−)', 'ei-']) expect(defaultAdduct(ion), ion).toBe('[M]−•');
-    for (const ion of ['esi', 'hresims', 'ESI-', 'HRESIMS (−)']) expect(defaultAdduct(ion), ion).toBe('[M+H]+');
+    for (const ion of ['esi', 'hresims']) expect(defaultAdduct(ion), ion).toBe('[M+H]+');
+    // (negative electrospray: [M−H]−, the maintainer's decision, tests/decisions/1188-negative-esi-is-deprotonated.test.ts)
+    for (const ion of ['ESI-', 'HRESIMS (−)']) expect(defaultAdduct(ion), ion).toBe('[M−H]−');
   });
 
   it('Import SI keeps EI from the head when the brackets hold only the voltage', () => {

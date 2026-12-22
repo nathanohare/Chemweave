@@ -3,10 +3,14 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
-import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
+import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { withLabelCharge } from './label-own-marks';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
+import { hapticReading } from './molfile';
+import { metalEnds } from './later-joins';
 
 import { ligandByAbbr } from './ligands';
 
@@ -26,7 +30,8 @@ export const GROUP_NAMES: Record<string, string> = {
   PMB: '4-methoxybenzyl', MPM: '4-methoxybenzyl', MOM: 'methoxymethyl', MEM: '(2-methoxyethoxy)methyl',
   SEM: '[2-(trimethylsilyl)ethoxy]methyl', THP: 'tetrahydropyran-2-yl', Tr: 'trityl (triphenylmethyl)', Trt: 'trityl (triphenylmethyl)',
   MDP: '3,4-methylenedioxyphenyl', '3,4-MDP': '3,4-methylenedioxyphenyl', '(3,4)-MDP': '3,4-methylenedioxyphenyl',
-  Cy: 'cyclohexyl', cHx: 'cyclohexyl', Mes: 'mesityl (2,4,6-trimethylphenyl)', Tol: '4-methylphenyl (p-tolyl)', 'p-Tol': '4-methylphenyl (p-tolyl)',
+  Cy: 'cyclohexyl', cHx: 'cyclohexyl', Mes: 'mesityl (2,4,6-trimethylphenyl)', Tol: '4-methylphenyl (p-tolyl)', 'p-Tol': '4-methylphenyl (p-tolyl)', pTol: '4-methylphenyl (p-tolyl)',
+  'o-Tol': '2-methylphenyl (o-tolyl)', oTol: '2-methylphenyl (o-tolyl)', 'm-Tol': '3-methylphenyl (m-tolyl)', mTol: '3-methylphenyl (m-tolyl)',
   Np: 'naphthalen-1-yl', CN: 'cyano', NO2: 'nitro', CF3: 'trifluoromethyl', CCl3: 'trichloromethyl', N3: 'azido',
   CO2H: 'carboxy', COOH: 'carboxy', CO2Me: 'methoxycarbonyl', CO2Et: 'ethoxycarbonyl', CO2tBu: 'tert-butoxycarbonyl',
   CO2Bn: 'benzyloxycarbonyl', CHO: 'formyl', COMe: 'acetyl', OAc: 'acetoxy', OTf: 'triflate (trifluoromethanesulfonyloxy)',
@@ -36,6 +41,9 @@ export const GROUP_NAMES: Record<string, string> = {
   OTIPS: 'triisopropylsilyloxy', OTES: 'triethylsilyloxy', OTMS: 'trimethylsilyloxy', OTBDPS: 'tert-butyldiphenylsilyloxy',
   OBn: 'benzyloxy', OPMB: '4-methoxybenzyloxy', OMOM: 'methoxymethoxy', OBz: 'benzoyloxy', OPiv: 'pivaloyloxy',
   OTs: 'tosyloxy', OMs: 'mesyloxy', SPh: 'phenylsulfanyl', SMe: 'methylsulfanyl', NMe2: 'dimethylamino', NHAc: 'acetamido',
+  allyl: 'allyl (prop-2-en-1-yl)', C3H5: 'allyl (prop-2-en-1-yl)', methallyl: '2-methylallyl (2-methylprop-2-en-1-yl)',
+  C2H3: 'vinyl (ethenyl)', C10H7: 'naphthalen-1-yl', C5H5: 'cyclopentadienyl', 'N2+': 'diazonio (a diazonium cation)',
+  'B(pin)': 'pinacolatoboryl', Bcat: 'catecholatoboryl', 'B(cat)': 'catecholatoboryl',
 };
 
 export interface LabelTip {
@@ -60,21 +68,33 @@ export interface LabelTip {
  * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
  * propyl group), the tip shows the group, not the name's entry.
  */
-export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[]): LabelTip | null {
+export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[], charge = 0): LabelTip | null {
   const text = label.trim();
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
   const sum = ext.length ? ext.reduce((s, o) => s + o, 0) : 1;
   const own = !!group && !nameStandsForGroup({ label: text, group });
-  const g = own ? atomLabelGraph({ label: text, group }, 0) : labelGraph(text, Math.round(sum));
+  // (N2 or O2 between two atoms, a bond on each: labelTipJoins gives one of them its second atom)
+  const pair = !own && ext.length === 2 && joins?.length === 2 && joins[0] + joins[1] === 1 && ext[0] === ext[1] ? bridgeOrder(text, ext[0]) : 0;
+  // (a charge beside the label, N2 or SO2 from the charge tool, is read with it and shown on its atom, as in a saved file)
+  const plain = charge ? atomLabelGraph({ label: text, charge }, Math.round(sum), ext.length) : labelGraph(text, Math.round(sum), ext.length);
+  // (superoxide, a disulfide ion and the like on a dative bond, as the molfile writer has them)
+  const taken = !own && ext.every((o) => o === 0) ? 0 : sum;
+  if (!own && unreadIon(text, taken, charge)) return null;
+  const ion = !own && taken === 0 ? chargedDiatomic(text, 0, charge) : undefined;
+  const read = ion ?? (plain && withLabelCharge(plain, text, charge, sum));
+  const g = own ? atomLabelGraph({ label: text, group }, 0) : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
-  const formula = groupFormula(givenPairs(g, text, { ext: Math.round(sum) }) ?? g, sum);
+  const given = givenPairs(g, text, { ext: Math.round(sum) });
+  const formula = groupFormula(given ?? g, ion ? 0 : sum);
+  if (ion && !ext.length) return { smiles: graphSmilesOf(g), formula, name: undefined };
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
-  // hydrogens as the formula; review of PR #1083)
-  const shown = givenPairs(g, text, { ext: Math.round(sum), files: true }) ?? g;
+  // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
+  // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
+  const shown = given ? drawnComplex(g, text, Math.round(sum)) ?? given : g;
   // the bonds to the structure, as * atoms on the label's first atom, or on the atom a bond meets
   // (`joins`, labelTipJoins: the Cl of CH2Cl a metal's line is drawn to)
   const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
@@ -125,7 +145,13 @@ export function starAtoms(smiles: string): number[] {
 export function labelTipJoins(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
+  // (N2 or O2 between two atoms: a bond on each of its atoms)
+  const bridge = diatomicBridge(doc, a);
+  if (bridge) return bonds.map((b) => (b.id === bridge.second ? 1 : 0));
+  const ends = metalEnds(doc, a.id);
   return bonds.map((b) => {
+    const end = ends.get(b.id);
+    if (end) return end.k;
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
     if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return 0;
     return labelJoinAt(a.label, all, at, joinValence(b), true).k ?? 0;
@@ -149,10 +175,16 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // (and a metal's line to a later atom joined as that atom's own bond, the O of CH2CH(Me)O with a Cl
   // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
   const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
-  const ext = bonds.map((b) => ((donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
-  if (ext.length) return ext;
+  const ends = metalEnds(doc, a.id);
+  const ext = bonds.map((b) => (ends.has(b.id) ? (ends.get(b.id)!.gives ? 0 : b.order) : (donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
+  // (an η-bonded ligand's own bonds, a Cp's or an allyl's, share its double bonds however they are
+  // drawn: each counts as a 1½ bond, so CMe is the same group in a ring drawn with single bonds)
+  const haptic = a.label ? hapticReading(doc, a.id) : null;
+  if (ext.length) return haptic ? ext.map((o, i) => (haptic.kekule.has(bonds[i].id) ? 1.5 : o)) : ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
+  // (an ion such as S2 2−, or one with no structure, Cl2 −, is no group with a bond to give: read with none)
+  if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   return [1];

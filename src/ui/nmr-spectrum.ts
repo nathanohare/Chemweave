@@ -9,6 +9,7 @@ import { clampRange, clampYZoom, CLICK_PX, dragZoom, fullHeight, panRange, ppmAt
 import { GEAR } from './ribbon-live';
 import { fixedText, minusText } from './minus-text';
 import { dragPress } from './drag-press';
+import { onFootChange, placeAboveFoot, windowFoot } from './float-box';
 import { upgradeInfoIcons } from './info-tip';
 import { svgDataUrl } from '../io/xml';
 
@@ -379,11 +380,17 @@ export async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+/** A PNG still being made, as the clipboard takes it. */
+export const pngBlob = (png: Promise<Uint8Array>): Promise<Blob> => png.then((p) => new Blob([p as Uint8Array<ArrayBuffer>], { type: 'image/png' }));
+
 export interface SpectrumWindowHost {
   /** The data for the current structure at this field and quality (null when nothing is shown). */
   data(sf: number, quality: NmrQuality): SpectrumData | null;
+  /** What to say when there is no data, in place of "Select a structure…" (null: that); optional. */
+  emptyNote?(): string | null;
   hover(row: number | null): void;
-  copyPicture(png: Uint8Array): Promise<void>;
+  /** Copies the picture, given as it is still being made: Safari and the macOS app take a clipboard write only while the click counts. */
+  copyPicture(png: Promise<Uint8Array>): Promise<void>;
   putOnCanvas(png: Uint8Array): void;
   flash(text: string): void;
   closed(): void;
@@ -425,6 +432,9 @@ export function spectrumKey(d: SpectrumData): string {
 }
 
 const PLOT_HELP = 'Drag across the spectrum to zoom to a range; double-click (or double-tap) for the full spectrum. Wheel, pinch, Up and Down arrows or dragging the left edge: peak height. Shift+drag, dragging the ppm scale or Left and Right arrows: pan.';
+
+/** The least height it is given (its min-height in app.css). */
+const LEAST_H = 180;
 
 /** The popped-out Spectrum window: drag by its title, resize from the corner, drag a range to zoom,
  *  wheel for peak height, double-click to show everything. */
@@ -475,6 +485,7 @@ export class SpectrumWindow {
     document.body.appendChild(el);
     const plot = this.plot = el.querySelector<HTMLElement>('.nmr-spec-plot')!;
     this.svgBox = el.querySelector<HTMLElement>('.nmr-spec-svg')!;
+    onFootChange(() => { if (this.visible) this.keepAboveBar(); });
     // drag by the title bar
     const hd = el.querySelector<HTMLElement>('.nmr-spec-hd')!;
     hd.addEventListener('pointerdown', (e) => {
@@ -484,7 +495,7 @@ export class SpectrumWindow {
       hd.setPointerCapture(e.pointerId);
       const move = (ev: PointerEvent) => {
         el.style.left = `${Math.max(0, Math.min(window.innerWidth - 80, ev.clientX - dx))}px`;
-        el.style.top = `${Math.max(0, Math.min(window.innerHeight - 30, ev.clientY - dy))}px`;
+        placeAboveFoot(el, ev.clientY - dy, LEAST_H);
       };
       const up = () => { hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up); };
       hd.addEventListener('pointermove', move);
@@ -497,7 +508,7 @@ export class SpectrumWindow {
     el.querySelector('.nmr-spec-check')?.addEventListener('click', () => host.checkData?.());
     el.querySelector('.nmr-spec-gear')?.addEventListener('click', () => host.openSettings?.());
     el.querySelector('.nmr-spec-close')!.addEventListener('click', () => this.close());
-    el.querySelector('.nmr-spec-copy')!.addEventListener('click', () => void this.picture().then((p) => this.host.copyPicture(p).then(() => this.host.flash('Copied the spectrum as a picture.'), () => this.host.flash('Copying was refused by the system.')), () => this.host.flash('Couldn\'t create the picture.')));
+    el.querySelector('.nmr-spec-copy')!.addEventListener('click', () => void this.copyPicture());
     el.querySelector('.nmr-spec-put')!.addEventListener('click', () => void this.picture().then((p) => this.host.putOnCanvas(p), () => this.host.flash('Couldn\'t create the picture.')));
 
     // the wheel (and a trackpad's two-finger scroll and pinch) changes the peak height; sideways moves along
@@ -541,9 +552,13 @@ export class SpectrumWindow {
       if (e.key === 'Escape') {
         // Esc while dragging out a range drops the range; otherwise it closes the window
         if (this.gesture) { e.preventDefault(); e.stopPropagation(); this.gesture = null; this.draw(); return; }
+        e.preventDefault();
+        e.stopPropagation();
         this.close();
         return;
       }
+      // (nothing in the window is deleted: the key doesn't go on to the drawing, sheet or text behind it)
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.stopPropagation(); return; }
       // (Ctrl/Cmd with − + 0 zooms the page, Alt+arrows go back and forward: never the spectrum's)
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if ((e.target as HTMLElement).closest('select, input')) return;
@@ -673,11 +688,15 @@ export class SpectrumWindow {
       const w = Math.min(900, window.innerWidth - 40);
       this.el.style.width = `${w}px`;
       this.el.style.left = `${Math.max(10, (near ? near.left : window.innerWidth) - w - 16)}px`;
-      this.el.style.top = `${Math.max(60, window.innerHeight - 380)}px`;
+      this.el.style.top = `${Math.max(60, windowFoot() - 380)}px`;
     }
     this.el.hidden = false;
+    this.keepAboveBar();
     this.refresh();
   }
+
+  /** Not over the status bar, where it is now. */
+  private keepAboveBar(): void { placeAboveFoot(this.el, parseFloat(this.el.style.top) || 0, LEAST_H); }
 
   close(): void { this.gesture = null; this.el.hidden = true; this.host.hover(null); this.host.closed(); }
   get visible(): boolean { return !this.el.hidden; }
@@ -687,6 +706,8 @@ export class SpectrumWindow {
     if (this.el.hidden) return;
     const qs = this.el.querySelector<HTMLSelectElement>('.nmr-spec-quality');
     if (qs) qs.value = this.quality;
+    const ms = this.el.querySelector<HTMLSelectElement>('.nmr-spec-mhz');
+    if (ms) ms.value = String(this.sf);
     const ss = this.el.querySelector<HTMLSelectElement>('.nmr-spec-solvent');
     if (ss && this.host.solvent) ss.value = this.host.solvent.get();
     this.d = this.host.data(this.sf, this.quality);
@@ -757,12 +778,21 @@ export class SpectrumWindow {
   private drawNow(): void {
     if (this.el.hidden) return;
     const box = this.svgBox, plot = this.plot;
-    if (!this.d) { box.innerHTML = '<p class="muted small">Select a structure to see its predicted spectrum.</p>'; return; }
+    if (!this.d) { box.innerHTML = `<p class="muted small">${esc(this.host.emptyNote?.() ?? 'Select a structure to see its predicted spectrum.')}</p>`; return; }
     const w = Math.max(200, plot.clientWidth), h = Math.max(120, plot.clientHeight);
     const g = this.gesture, vo = this.viewOpts();
     const band = g?.kind === 'select' && Math.abs(g.x - g.x0) >= CLICK_PX ? { hi: ppmAt(Math.min(g.x0, g.x), w, vo), lo: ppmAt(Math.max(g.x0, g.x), w, vo) } : null;
     box.innerHTML = spectrumSvg(this.d, { w, h, ...vo, labels: true, hotRow: this.hotRow, overlay: true, peakLabels: peakLabels(), compare: compareMode(), measScale: 2 ** this.measK, cursor: this.cursor, band, emptyNote: this.view.range ? 'No peaks in this range. Double-click to show everything.' : undefined });
     plot.classList.toggle('zoomed', !!this.view.range);
+  }
+
+  private async copyPicture(): Promise<void> {
+    const png = this.picture();
+    // (which of the two failed: the picture, or the clipboard)
+    const made = png.then(() => true, () => false);
+    let copied = true;
+    try { await this.host.copyPicture(png); } catch { copied = false; }
+    this.host.flash(!(await made) ? 'Couldn\'t create the picture.' : copied ? 'Copied the spectrum as a picture.' : 'Copying was refused by the system.');
   }
 
   private picture(): Promise<Uint8Array> {

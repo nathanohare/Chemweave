@@ -223,7 +223,7 @@ pub fn ai_key_set(app: tauri::AppHandle, provider: String, key: String, base: St
 
 /// Whether a key is saved that would be sent: `base` is the address now chosen (for "Other", a key
 /// saved for another address is not sent, so it isn't reported as saved).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ai_key_has(app: tauri::AppHandle, provider: String, base: Option<String>) -> bool {
     read_keys(&app).get(&provider).is_some_and(|s| key_usable(&provider, s, base.as_deref()))
 }

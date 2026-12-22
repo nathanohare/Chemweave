@@ -7,6 +7,7 @@ import type { OrbitalLook } from '../chem/orbitals';
 import {
   D_GEOMETRIES,
   DSPLIT_PRESETS,
+  sampleOf,
   deltaMarkup,
   dGeometry,
   dReadout,
@@ -30,6 +31,7 @@ import {
   mixingFor,
   moCounts,
   moMolecule,
+  moleculeHeight,
   moPeriod,
   moSides,
   parseMarkup,
@@ -188,10 +190,9 @@ function dsplitLevelsModified(spec: MoSpec): boolean {
 function matchingDSplitPreset(spec: MoSpec): string {
   const ds = spec.dsplit;
   if (!ds) return '';
-  const hit = DSPLIT_PRESETS.find(
-    (p) => p.geometry === ds.geometry && p.ion === ds.ion && p.d === ds.d && p.spin === ds.spin && spec.titles[1] === p.title,
-  );
-  return hit?.id ?? '';
+  // (by the mark that the title is the sample's, or, on a diagram saved before there was one, by all its choices)
+  const hit = sampleOf(spec);
+  return hit && hit.geometry === ds.geometry && hit.ion === ds.ion && hit.d === ds.d && hit.spin === ds.spin ? hit.id : '';
 }
 
 function openModal(d: HTMLDialogElement): void {
@@ -530,7 +531,7 @@ function applyMoPresetArg(base: MoSpec, arg: string): { spec: MoSpec; atomsMode:
   const molId = clean.startsWith('mol:') ? clean.slice(4) : clean;
   if (moMolecule(molId)) return { spec: setMolecule(base, molId), atomsMode: false };
   const diatomic = MO_DIATOMIC_PRESETS.find((p) => p.id.toLowerCase() === clean.toLowerCase() || `${p.left},${p.right}` === clean);
-  if (diatomic) return { spec: setSides(base, { left: diatomic.left, right: diatomic.right }), atomsMode: false };
+  if (diatomic) return { spec: setSides(base, { left: diatomic.left, right: diatomic.right, fresh: true }), atomsMode: false };
   if (clean.includes(',')) {
     const [left, right] = clean.split(',').map((s) => s.trim());
     if (MO_ATOMS.some((a) => a.id === left) && MO_ATOMS.some((a) => a.id === right)) {
@@ -704,6 +705,20 @@ export function askMo(
       }
     };
 
+    // A ready-made molecule has more levels than most two-atom diagrams: one lower than its names need grows to
+    // that, as in the Side Panel; the height it had comes back with another choice, unless it was typed since.
+    let grown: { from: number; to: number } | null = null;
+    const fitHeight = () => {
+      const { w, h } = sizeBox.getPt(), need = moleculeHeight(L);
+      if (moMolecule(spec.molecule)) {
+        if (h < need) { grown = { from: h, to: need }; sizeBox.setPt(w, need); }
+      } else {
+        if (grown && h === grown.to) sizeBox.setPt(w, grown.from);
+        grown = null;
+      }
+    };
+    if (!editing) fitHeight();
+
     syncAll();
 
     presetSel.addEventListener('change', () => {
@@ -723,8 +738,9 @@ export function askMo(
         preferAtoms = false;
         const [left, right] = v.split(',');
         if (spec.molecule) spec = setMolecule(spec, 'two');
-        spec = setSides(spec, { left, right });
+        spec = setSides(spec, { left, right, fresh: true });
       }
+      fitHeight();
       syncAll();
       redraw();
     });
@@ -793,7 +809,8 @@ export function askMo(
       if (!editing && out.mo) {
         lastMoLook = {
           w: out.w,
-          h: out.h,
+          // (the height a molecule grew to is not the next diagram's)
+          h: grown && out.h === grown.to ? grown.from : out.h,
           axis: out.mo.axis,
           labelBack: out.mo.labelBack,
           pictures: out.mo.pictures,

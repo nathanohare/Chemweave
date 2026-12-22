@@ -9,10 +9,12 @@
 // fetch from other sites). In a browser a file is read again from the copy picked this session,
 // or asked for again; web pages can be read only where the site allows it.
 
+import { trimChars, trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { answeredWithError, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
+import { placeAboveFoot } from './float-box';
 import { ToolWindow } from './tool-window';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
@@ -26,7 +28,7 @@ import {
   TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
   rawTable, firstSteps, runSteps, stepName, splitCount, sourceText,
 } from '../sheet/query';
-import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, wouldTrimAdded, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
+import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, wouldReplaceProperty, wouldTrimAdded, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
 import { baseName, windowsPath } from '../io/path-name';
 import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
@@ -277,6 +279,8 @@ export async function runQuery(q: Query, wb: Workbook): Promise<QTable> {
 
 const TYPE_BADGE: Record<ColType, string> = { any: 'ABC 123', text: 'ABC', number: '1.2', whole: '123', percent: '%', date: 'Date', datetime: 'Date/Time', logical: 'T/F' };
 
+/** 1 row, 2 rows. */
+const rowCount = (n: number): string => `${n} row${n === 1 ? '' : 's'}`;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -347,7 +351,7 @@ export class SheetQueries {
     const url = ans?.url.trim();
     if (!url || url === 'https://') return;
     if (!isUrl(url)) { this.host.flash('Give an address starting with http:// or https://.', 5000); return; }
-    this.host.flash(`Reading ${url}…`, 30000);
+    this.host.flash(`Reading ${webHost(url) || 'the page'}…`, 30000);
     let bytes: Uint8Array;
     try {
       bytes = await fetchWebSource(url);
@@ -357,7 +361,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = url.replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+    const name = trimEndChars(url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1'), '/').replace(/^.*\//, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
@@ -372,7 +376,7 @@ export class SheetQueries {
     }
     const tables = htmlTables(text);
     if (!tables.length) { this.host.flash('The page has no tables to read.', 6000); return; }
-    const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${t.table.rows.length} rows)`, table: () => t.table })));
+    const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${rowCount(t.table.rows.length)})`, table: () => t.table })));
     if (pick === null) return;
     const i = Number(pick);
     this.start({ kind: 'web', url, table: i }, { bytes }, tables[i].name.startsWith('Table ') ? name : tables[i].name, wb);
@@ -461,6 +465,8 @@ export class SheetQueries {
     let stagedFile: { name: string; bytes: Uint8Array } | null = fresh && 'file' in q.source && q.source.file && got?.bytes && !isUrl(q.source.file)
       ? { name: baseName(q.source.file), bytes: got.bytes } : null;
     let raw: QTable | null = null;
+    /** Whether the data read has its headings already (a table's, a page's), or its first row may hold them. */
+    let headed = false;
     let problem: string | null = null;
     /** The step shown: the result after it (the last, unless one is picked). */
     let at = q.steps.length - 1;
@@ -499,12 +505,27 @@ export class SheetQueries {
     const reparse = () => {
       if (!fetched) return;
       try {
-        raw = sourceTable(q.source, fetched).table;
+        ({ table: raw, headed } = sourceTable(q.source, fetched));
         problem = null;
       } catch (e) {
         raw = null;
         problem = (e as Error).message;
       }
+    };
+
+    // The first steps (headers, types) made for the data as last read: while they are still those
+    // alone, they are made again when another part of the file is read, as its headers and types
+    // are other ones.
+    let first: string | null = null;
+    const untouched = (): boolean => {
+      if (raw) first = JSON.stringify(firstSteps(raw, headed));
+      return first !== null && JSON.stringify(q.steps) === first;
+    };
+    /** The source read again after its settings changed, and its first steps with it if they were `auto`. */
+    const reparseWith = (auto: boolean) => {
+      reparse();
+      if (auto && raw) { q.steps = firstSteps(raw, headed); at = q.steps.length - 1; }
+      render();
     };
 
     const addStep = (s: QueryStep) => {
@@ -586,11 +607,20 @@ export class SheetQueries {
       srcLine.textContent = sourceText(q.source);
       settings.replaceChildren();
       const src = q.source;
-      const select = (label: string, options: [string, string][], value: string, on: (v: string) => void) => {
+      const select = (label: string, options: [string, string][], value: string, on: (v: string) => void, gone = value) => {
         const s = el('select');
         for (const [v, l] of options) s.add(new Option(l, v, false, v === value));
+        // what the query reads isn't in this file: said, and not mistaken for the first of what is
+        // (choosing one already shown as chosen would change nothing)
+        let missing: HTMLOptionElement | null = null;
+        if (!options.some(([v]) => v === value)) {
+          missing = new Option(problem ? `${gone} (not found)` : gone, value);
+          s.add(missing, 0);
+          missing.selected = true;
+          missing.disabled = !!problem;
+        }
         s.setAttribute('aria-label', label);
-        s.addEventListener('change', () => on(s.value));
+        s.addEventListener('change', () => { missing?.remove(); on(s.value); });
         const lab = el('label');
         lab.append(el('span', undefined, label), s);
         settings.append(lab);
@@ -598,15 +628,7 @@ export class SheetQueries {
       if (src.kind === 'text') {
         const opts = DELIMITERS.slice();
         if (!opts.some(([v]) => v === src.delimiter)) opts.push([src.delimiter, `"${src.delimiter}"`]);
-        // (the first steps made for the file as first read, while they are still those alone, are
-        // made again for the file read the new way: its headers and types are other ones now)
-        const reread = (source: QuerySource) => {
-          const auto = !!raw && JSON.stringify(q.steps) === JSON.stringify(firstSteps(raw, false));
-          q.source = source;
-          reparse();
-          if (auto && raw) { q.steps = firstSteps(raw, false); at = q.steps.length - 1; }
-          render();
-        };
+        const reread = (source: QuerySource) => { const auto = untouched(); q.source = source; reparseWith(auto); };
         // (Excel's File Origin shows the code page it takes the file to be in until one is chosen)
         // (each from the source as it is now, not as it was when these lists were drawn: reread does
         // not draw them again, so the other list's choice since then is kept)
@@ -616,23 +638,33 @@ export class SheetQueries {
       } else if (src.kind === 'json' && fetched) {
         let paths: string[] = [];
         try { paths = jsonPaths(JSON.parse(decodeText(fetched.bytes))); } catch { /* shown as the problem */ }
-        if (paths.length > 1) select('Records', paths.map((p) => [p, p || '(top level)']), src.path ?? '', (v) => { q.source = { ...src, path: v }; reparse(); render(); });
+        const path = src.path ?? '';
+        if (paths.length > 1 || (problem && paths.length)) select('Records', paths.map((p) => [p, p || '(top level)']), path, (v) => { const auto = untouched(); q.source = { ...src, path: v }; reparseWith(auto); }, path || '(top level)');
       } else if (src.kind === 'web' && fetched) {
         const tables = htmlTables(decodeText(fetched.bytes));
-        if (tables.length > 1) select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { q.source = { ...src, table: Number(v) }; reparse(); render(); });
+        if (tables.length > 1 || (tables.length && !tables[src.table])) select('Table', tables.map((x, i) => [String(i), `${x.name} (${rowCount(x.table.rows.length)})`]), String(src.table), (v) => { const auto = untouched(); q.source = { ...src, table: Number(v) }; reparseWith(auto); }, `Table ${src.table + 1}`);
       } else if (src.kind === 'workbook' && fetched?.book) {
-        const was = fetched;
-        select('Item', (everyItem.get(was.book!) ?? bookItems(was.book!)).map((x) => [x.item, x.label]), src.item, (v) => {
+        const items = everyItem.get(fetched.book) ?? bookItems(fetched.book);
+        // (found whatever its capitals, as it is read)
+        const item = items.find((x) => x.item.toLowerCase() === src.item.toLowerCase())?.item ?? src.item;
+        select('Item', items.map((x) => [x.item, x.label]), item, (v) => {
+          const auto = untouched();
           q.source = { ...src, item: v };
           // (read again for the item now chosen: the book read holds only the sheets the last one needed)
-          if (!wb.chem) { reparse(); render(); return; }
+          // (the file as read by now, not as it was when this list was drawn: an item chosen since put its own reading there)
+          const was = fetched;
+          if (!wb.chem || !was) { reparseWith(auto); return; }
+          // the item before goes at once, so its rows can't be loaded under this one's name
+          raw = null;
+          problem = 'The item is still being read. Try again in a moment.';
+          render();
+          const mine = () => fetched === was && q.source.kind === 'workbook' && q.source.item === v;
           void readBook(was.bytes, src.file, wb, v).then((book) => {
-            if (fetched !== was || q.source.kind !== 'workbook' || q.source.item !== v) return;
+            if (!mine()) return;
             fetched = { bytes: was.bytes, book };
-            reparse();
-            render();
-          }, (e: Error) => { problem = e.message; render(); });
-        });
+            reparseWith(auto && untouched());
+          }, (e: Error) => { if (mine()) { problem = e.message; render(); } });
+        }, src.item.replace(/^table:/, 'Table ').replace(/^sheet:/, 'Sheet '));
       }
       if (src.kind !== 'web' && !(src.kind === 'json' && src.url) && !(src.kind === 'text' && isUrl(src.file))) {
         const b = el('button', undefined, 'Change Source…');
@@ -651,10 +683,11 @@ export class SheetQueries {
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
           // (the settings as they are now, not as they were when this button was drawn)
+          // (steps nobody changed are made again for the new file: its columns may have other names)
+          const auto = untouched();
           q.source = { ...q.source, file } as QuerySource;
-          reparse();
+          reparseWith(auto);
           renderSettings();
-          render();
         });
         settings.append(b);
       }
@@ -728,14 +761,15 @@ export class SheetQueries {
     };
     w.actions('Close & Load', () => finish('default'), [['Close & Load To…', async () => { const p = await finish('ask'); if (typeof p === 'string') w.error(p); else if (p !== false) w.close(); }]]);
 
-    renderSettings();
     reparse();
+    renderSettings();
     render();
     w.show();
     name.blur();
     if (!fetched) {
       // an existing query: read its source again to show it
-      void fetchSource(q.source, this.wb, q.id).then((g) => { fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { problem = e.message; render(); });
+      // (a file chosen with Change Source meanwhile is the one to show: what comes of the old one, or why it can't be read, is let go)
+      void fetchSource(q.source, this.wb, q.id).then((g) => { if (fetched) return; fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { if (fetched) return; problem = e.message; render(); });
     }
   }
 
@@ -816,21 +850,35 @@ export class SheetQueries {
       const p = sizeProblem(resultRange({ row: 0, col: 0 }, t, 0, false));
       if (p) return p;
     } else if (target.kind === 'here') {
-      const own = place && place.sheet === target.sheet ? place.table : null;
-      const R = resultRange(target.at, t, own ? addedColumns(target.sheet, own, t, old ?? q).length : 0, !!own?.totals);
-      const p = loadProblem(target.sheet, R, own);
-      if (p) return p;
-      const cover = wouldCover(target.sheet, R, own);
-      const trim = wouldTrimAdded(target.sheet, own, t, old ?? q);
-      if (cover || trim) {
+      // (looked at again after each question: a refresh, or rows put in, may have resized or moved the table
+      // while it was open, and what was agreed to must still be what is written)
+      // bounded: every turn past the first waits for the person's answer to a question about a table that changed
+      for (let agreed = ''; ;) {
+        const loaded = wb.queries.find((x) => x.id === q.id) ?? old ?? q;
+        if (place) {
+          place = queryTable(wb, loaded);
+          if (place) target = { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } };
+        }
+        const { sheet, at } = target;
+        if (!wb.sheets.includes(sheet)) return `${q.name} was not loaded: the sheet it was going on was deleted.`;
+        const own = place?.table ?? null;
+        const R = resultRange(at, t, own ? addedColumns(sheet, own, t, loaded).length : 0, !!own?.totals);
+        const p = loadProblem(sheet, R, own);
+        if (p) return p;
+        const cover = wouldCover(sheet, R, own) || wouldReplaceProperty(sheet, at, t, own, loaded);
+        const trim = wouldTrimAdded(sheet, own, t, loaded);
+        const asks = JSON.stringify([cover, trim, R, own?.range]);
+        if ((!cover && !trim) || asks === agreed) break;
         const note = cover && trim
           ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}) and remove rows from columns added to this table by hand. Replace it?`
           : cover
             ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace it?`
-            : 'The shorter results would remove data in columns added to this table by hand. Continue?';
-        const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Continue', note });
+            : 'The shorter results would remove data in columns added to this table by hand. Remove it?';
+        const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Remove', note });
         if (!ok) return false;
         if (this.wb !== wb) return moved;
+        v.commitEdit();
+        agreed = asks;
       }
     }
     const connectionOnly = target.kind === 'none';
@@ -852,7 +900,8 @@ export class SheetQueries {
           own = place && place.sheet === sheet ? place : null;
         }
         // the columns it loaded before the edit tell the ones added by hand, which stay
-        const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: old?.loaded ?? next.loaded, formats: old?.formats ?? next.formats });
+        const was = fresh ? undefined : wb.queries.find((x) => x.id === q.id) ?? old;
+        const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: was?.loaded ?? next.loaded, formats: was?.formats ?? next.formats });
         if (!own) fitWidths(sheet, at, t);
         errors = got.errors;
         next = { ...next, table: got.table.name, loaded: got.cols, formats: got.formats };
@@ -866,14 +915,14 @@ export class SheetQueries {
     }
     v.refresh();
     // a connection only writes nothing to the workbook, so no rows were loaded
-    this.host.flash(connectionOnly ? `${q.name} is a connection only.` : `${q.name}: ${t.rows.length} row${t.rows.length === 1 ? '' : 's'} loaded${errors ? `, ${errors} error${errors > 1 ? 's' : ''} (left blank)` : ''}.`, errors ? 8000 : 3000);
+    this.host.flash(connectionOnly ? `${q.name} is a connection only.` : `${q.name}: ${rowCount(t.rows.length)} loaded${errors ? `, ${errors} error${errors > 1 ? 's' : ''} (left blank)` : ''}.`, errors ? 8000 : 3000);
     if (this.paneWin && ToolWindow.open === this.paneWin) this.queriesPane();
     return null;
   }
 
   /** A sheet name for a query's results: its name, made allowed and not yet used. */
   private sheetName(name: string): string {
-    const b = name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Query';
+    const b = trimChars(name.replace(/[\\/?*[\]:]/g, ' '), "'").trim().slice(0, 31) || 'Query';
     if (!this.wb.sheetNamed(b)) return b;
     for (let n = 2; ; n++) {
       const t = `${b.slice(0, 31 - String(n).length - 3)} (${n})`;
@@ -906,21 +955,24 @@ export class SheetQueries {
    * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
    * which may not be the one showing now.
    */
-  private refreshPlan(wb: Workbook, q: Query, t: QTable, token: symbol): { problem: string } | { label: string; cover: boolean; trim: boolean; write: () => string | null } | null {
+  private refreshPlan(wb: Workbook, q: Query, t: QTable, token: symbol): { problem: string } | { label: string; cover: boolean; trim: boolean; asks: string; write: () => string | null } | null {
     const cur = wb.queries.find((x) => x.id === q.id);
     if (!cur) return null;
     // (results read for steps since changed, or overtaken by a later refresh, would put back what that one wrote)
     if (!this.stillCurrent(wb, q, token)) return { problem: `${q.name} was not refreshed: it was changed or refreshed again while its source was read.` };
     const place = queryTable(wb, cur);
     if (!place) {
-      return { label: 'Refresh', cover: false, trim: false, write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
+      return { label: 'Refresh', cover: false, trim: false, asks: '', write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
     }
     const at = { row: place.table.range.r1, col: place.table.range.c1 };
     const R = resultRange(at, t, addedColumns(place.sheet, place.table, t, cur).length, !!place.table.totals);
     const p = loadProblem(place.sheet, R, place.table);
     if (p) return { problem: `${q.name}: ${p}` };
+    const cover = wouldCover(place.sheet, R, place.table) || wouldReplaceProperty(place.sheet, at, t, place.table, cur);
+    const trim = wouldTrimAdded(place.sheet, place.table, t, cur);
     return {
-      label: `Refresh ${q.name}`, cover: wouldCover(place.sheet, R, place.table), trim: wouldTrimAdded(place.sheet, place.table, t, cur),
+      // (`asks`: what a question about it is about, so one whose answer comes after the table changed is asked again)
+      label: `Refresh ${q.name}`, cover, trim, asks: JSON.stringify([cover, trim, R, place.table.range]),
       write: () => {
         const got = writeResult(place.sheet, at, t, place.table, cur);
         wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString(), loaded: got.cols, formats: got.formats } : x)));
@@ -950,25 +1002,33 @@ export class SheetQueries {
     // cover or remove is judged with it
     const v = this.host.view;
     v.commitEdit();
-    const plan = this.refreshPlan(wb, q, t, token);
+    let plan = this.refreshPlan(wb, q, t, token);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
-    if (plan.cover || plan.trim) {
+    while (plan.cover || plan.trim) {
       if (quiet) {
         return plan.cover
           ? `${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`
           : `${q.name}: the shorter results would remove data in columns added by hand. Refresh it individually to continue.`;
       }
       const note = plan.cover && plan.trim
-        ? `${q.name} would overwrite existing cell data and remove rows from columns added by hand. Refresh anyway?`
+        ? `${q.name} would overwrite existing cell data and remove rows from columns added by hand. Replace it?`
         : plan.cover
           ? `${q.name} has grown and would overwrite existing cell data. Replace it?`
-          : `${q.name} returned fewer rows and would remove data in columns added by hand. Refresh anyway?`;
-      const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Refresh', note });
+          : `${q.name} returned fewer rows and would remove data in columns added by hand. Remove it?`;
+      const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Remove', note });
       if (!ok) return `${q.name} was not refreshed.`;
       // (the question may have been open while the person went to another workbook, or refreshed or changed the query)
       if (this.wb !== wb) return moved;
       if (!this.stillCurrent(wb, q, token)) return `${q.name} was not refreshed: it was changed or refreshed again while this question was open.`;
+      // worked out again: the table may have been resized or moved meanwhile (asked again when it was)
+      v.commitEdit();
+      const now = this.refreshPlan(wb, q, t, token);
+      if (!now) return null;
+      if ('problem' in now) return now.problem;
+      const same = now.asks === plan.asks;
+      plan = now;
+      if (same) break;
     }
     let said: string | null = null;
     wb.edit(plan.label, () => { said = plan.write(); }, v.place());
@@ -1017,6 +1077,33 @@ export class SheetQueries {
     return { problems, write };
   }
 
+  /** What the Queries & Connections window was drawn from: its queries, and where each is loaded. */
+  private paneOf: { queries: Query[]; places: string } | null = null;
+
+  private placesNow(): string {
+    return this.wb.queries.map((q) => { const p = queryTable(this.wb, q); return p ? `${p.sheet.name}!${p.table.name} ${p.table.range.r1}:${p.table.range.r2}` : ''; }).join('|');
+  }
+
+  /** Undo or Redo changed the workbook: the window shows the queries as they are now, where it was, and the keys stay where they were. */
+  workbookChanged(): void {
+    const w = this.paneWin;
+    if (!w || ToolWindow.open !== w || w.guard?.()) return;
+    if (this.paneOf?.queries === this.wb.queries && this.paneOf.places === this.placesNow()) return;
+    const at = document.activeElement, { left, top, right } = w.d.style;
+    const down = w.body.scrollTop, listDown = w.body.querySelector('.qp-list')?.scrollTop ?? 0;
+    this.queriesPane();
+    const now = this.paneWin!;
+    if (left || top) {
+      // (moved by hand: there again, and no taller than shows from there)
+      Object.assign(now.d.style, { left, right });
+      placeAboveFoot(now.d, parseFloat(top) || 0, 120);
+    }
+    now.body.scrollTop = down;
+    const list = now.body.querySelector('.qp-list');
+    if (list) list.scrollTop = listDown;
+    if (at instanceof HTMLElement && at.isConnected) at.focus({ preventScroll: true });
+  }
+
   /** The Queries & Connections window, drawn again when it is open. */
   refreshPane(): void {
     if (this.paneWin && ToolWindow.open === this.paneWin) this.queriesPane();
@@ -1032,6 +1119,7 @@ export class SheetQueries {
     w.onClose = () => { if (this.paneWin === w) this.paneWin = null; };
     const list = el('div', 'qp-list');
     const qs = this.wb.queries;
+    this.paneOf = { queries: qs, places: this.placesNow() };
     if (!qs.length) {
       list.append(el('p', 'muted', 'No queries yet.'));
       addInfo(w.d.querySelector('h2'), 'Data ▸ Get Data creates a query from a CSV, JSON, web page or workbook.');
@@ -1041,12 +1129,12 @@ export class SheetQueries {
       const place = queryTable(this.wb, q);
       item.append(el('strong', undefined, q.name));
       item.append(el('div', 'muted', sourceText(q.source)));
-      item.append(el('div', 'muted', `${q.steps.length} step${q.steps.length === 1 ? '' : 's'}; ${place ? `loaded to ${place.table.name} on ${place.sheet.name} (${place.table.range.r2 - place.table.range.r1} rows)` : 'Connection only'}${q.refreshed ? `; refreshed ${new Date(q.refreshed).toLocaleString()}` : ''}`));
+      item.append(el('div', 'muted', `${q.steps.length} step${q.steps.length === 1 ? '' : 's'}; ${place ? `loaded to ${place.table.name} on ${place.sheet.name} (${rowCount(place.table.range.r2 - place.table.range.r1 - (place.table.totals ? 1 : 0))})` : 'Connection only'}${q.refreshed ? `; refreshed ${new Date(q.refreshed).toLocaleString()}` : ''}`));
       const row = el('div', 'cp-buttons');
       const btn = (label: string, fn: () => void, title = '') => { const b = el('button', undefined, label); b.type = 'button'; if (title) b.title = title; b.addEventListener('click', () => { const away = w.guard?.(); if (away) this.host.flash(away, 6000); else fn(); }); row.append(b); };
       btn('Edit', () => this.editor(q, null, false), 'Open the Query Editor on it');
       btn('Refresh', () => void this.refresh(q).then((p) => { this.host.flash(p ?? `Refreshed ${q.name}.`, p ? 8000 : 2500); if (ToolWindow.open === w) this.queriesPane(); }), 'Read the source again and run the steps');
-      if (place) btn('Go to', () => { const i = this.wb.sheets.indexOf(place.sheet); this.host.view.goSheet(i); this.host.view.select(place.table.range); }, 'Select its table');
+      if (place) btn('Go To', () => { const i = this.wb.sheets.indexOf(place.sheet); this.host.view.goSheet(i); this.host.view.select(place.table.range); }, 'Select its table');
       btn('Delete', async () => {
         // (query numbers repeat from file to file: the one in the workbook showing after the question may not be this one)
         const wb = this.wb;
@@ -1060,7 +1148,7 @@ export class SheetQueries {
       list.append(item);
     }
     w.body.append(list);
-    w.button('Get Data ▾', () => { const b = w.d.querySelector<HTMLElement>('.ask-buttons button')!.getBoundingClientRect(); this.getDataMenu(b.left, b.bottom + 2); });
+    w.button('Get Data ▾', w.guarded(() => { const b = w.d.querySelector<HTMLElement>('.ask-buttons button')!.getBoundingClientRect(); this.getDataMenu(b.left, b.bottom + 2); }));
     w.button('Close', () => w.close(), 'primary');
     w.show();
   }

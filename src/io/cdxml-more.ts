@@ -11,6 +11,7 @@
 // is used only while the file still shows that: a file changed in ChemDraw keeps ChemDraw's.
 
 import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLabel, TextRun } from '../model';
+import { takesAction } from '../model';
 import { chemDrawSafeText } from '../richtext';
 
 /** The tag's name. */
@@ -66,9 +67,10 @@ export function labelSeen(t: Element): string {
  * `packed` that its depth goes in its structure's tag instead (fragMore).
  * Marks and raised digits set on the atom are kept only where they differ from `look` (not set,
  * the reader works them out from the runs as for any file). `just` is a label direction set by
- * hand that the file has no way to say, being the way the label runs by itself.
+ * hand that the file has no way to say, being the way the label runs by itself. `elementOut` is the
+ * atom's element, given when the reader would take it for another.
  */
-export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false, just?: 'left' | 'right'): Record<string, unknown> | null {
+export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false, just?: 'left' | 'right', elementOut?: number): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && a.depth !== undefined && num(a.depth)) v.depth = a.depth;
   if (seen !== null) {
@@ -77,6 +79,8 @@ export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: 
     if (a.ringH && a.label) { l.ringH = a.ringH; l.label = a.label; }
     if (a.labelMarks !== undefined && a.labelMarks !== look.marks) l.marks = a.labelMarks;
     if (a.supDigits !== undefined && a.supDigits !== look.supDigits) l.supDigits = a.supDigits;
+    // the drawn atom's element, which a group's node doesn't give, where its mass number or radical needs it
+    if (elementOut !== undefined) l.z = elementOut;
     // a direction set by hand that the file can't say (it is the way the label runs by itself)
     if (just) l.just = just;
     if (Object.keys(l).length) v.label = { ...l, seen };
@@ -91,6 +95,7 @@ export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | n
   const l = v.label as Record<string, unknown> | undefined;
   if (l && typeof l === 'object' && seen !== null && l.seen === seen) {
     if (typeof l.marks === 'string') a.labelMarks = l.marks;
+    if (num(l.z) && Number.isInteger(l.z) && l.z > 0 && l.z <= 118) a.z = l.z;
     if (typeof l.supDigits === 'boolean') a.supDigits = l.supDigits;
     // (not when ChemDraw was told which way it runs: LabelDisplay wins)
     if ((l.just === 'left' || l.just === 'right') && !a.fixedDir) a.just = l.just;
@@ -310,7 +315,7 @@ export function captionMoreIn(c: Caption, v: Record<string, unknown>, at: string
  * edited or replaced there never gets them on the wrong letters (maintainer, F8a item 8).
  */
 /** A text's print as kept in the tag: a short hash of it and its length. */
-function textPrint(t: string): string {
+export function textPrint(t: string): string {
   return `${hash(t)}:${t.length}`;
 }
 
@@ -392,19 +397,21 @@ export function withMarks(runs: readonly TextRun[], marks: unknown[]): TextRun[]
   return out;
 }
 
-/** An arrow's settings: bent by hand, the step a catalytic cycle's reagent arrow feeds (by its arrow's id in the file), and its name (Slides). */
+/** An arrow's settings: bent by hand, the step a catalytic cycle's reagent arrow feeds (by its arrow's id in the file), and its name and hidden (Selection Pane). */
 export function arrowMore(r: Arrow, ref: RefOut): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (r.bent) v.bent = true;
   const feeds = r.reagentFor !== undefined ? ref('r', r.reagentFor) : null;
   if (feeds !== null) v.reagentFor = feeds;
   if (typeof r.name === 'string' && r.name) v.name = r.name;
+  if (r.hidden) v.hidden = true;
   return Object.keys(v).length ? v : null;
 }
 
 export function arrowMoreIn(r: Arrow, v: Record<string, unknown>, ref: RefIn): void {
   if (v.bent === true) r.bent = true;
   if (typeof v.name === 'string' && v.name) r.name = v.name;
+  if (v.hidden === true) r.hidden = true;
   if (v.reagentFor !== undefined) {
     const to = ref(String(v.reagentFor));
     if (to?.kind === 'r') r.reagentFor = to.id;
@@ -412,9 +419,9 @@ export function arrowMoreIn(r: Arrow, v: Record<string, unknown>, ref: RefIn): v
 }
 
 /** A frame's members by their ids in the file (ones not in it are left out). */
-function frameOut(f: Frame, ref: RefOut): Record<string, string[]> {
+function frameOut(f: Frame, ref: RefOut) {
   const ids = (kind: RefKind, list: number[]) => list.map((id) => ref(kind, id)).filter((x): x is string => x !== null);
-  return { atoms: ids('a', f.atoms), captions: ids('c', f.captions), arrows: ids('r', f.arrows), shapes: ids('s', f.shapes) };
+  return { atoms: ids('a', f.atoms), ...(f.speciesAtoms ? { speciesAtoms: f.speciesAtoms.map((list) => list.map((id) => ref('a', id) ?? '')) } : {}), captions: ids('c', f.captions), arrows: ids('r', f.arrows), shapes: ids('s', f.shapes) };
 }
 
 /** A shape's settings: its name and hidden (Selection Pane, Layers), a placeholder's label, a frame's made labels and members, and a pin. */
@@ -422,6 +429,10 @@ export function shapeMore(s: Shape, ref: RefOut): Record<string, unknown> | null
   const v: Record<string, unknown> = {};
   if (s.name !== undefined) v.name = s.name;
   if (s.hidden) v.hidden = true;
+  // (a see-through outline: ChemDraw draws it solid)
+  if (s.lineTransparency) v.lineTransparency = s.lineTransparency;
+  // (what a click on a plain box or oval does in the slide show: a design shape's is in its own tag)
+  if (s.link && s.kind !== 'geo' && takesAction(s)) v.link = s.link;
   if (s.holder) v.holder = s.holder;
   if (s.madeLabels?.length) v.madeLabels = s.madeLabels;
   if (s.frame) {
@@ -436,6 +447,7 @@ export function shapeMore(s: Shape, ref: RefOut): Record<string, unknown> | null
 export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): void {
   if (typeof v.name === 'string') s.name = v.name;
   if (v.hidden === true) s.hidden = true;
+  if (typeof v.lineTransparency === 'number' && v.lineTransparency > 0 && v.lineTransparency <= 1) s.lineTransparency = v.lineTransparency;
   const h = v.holder as { runs?: unknown } | undefined;
   if (h && typeof h === 'object') s.holder = runsOk(h.runs) ? { runs: h.runs } : {};
   if (Array.isArray(v.madeLabels)) {
@@ -446,7 +458,11 @@ export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): v
   if (s.frame && fm && typeof fm === 'object') {
     const ids = (kind: RefKind, list: unknown) => (Array.isArray(list) ? list : []).map((x) => ref(String(x))).filter((r): r is { kind: RefKind; id: number } => r?.kind === kind).map((r) => r.id);
     s.frame = { ...s.frame, atoms: ids('a', fm.atoms), captions: ids('c', fm.captions), arrows: ids('r', fm.arrows), shapes: ids('s', fm.shapes) };
+    // (an atom no longer there keeps its place in the list, as 0)
+    if (Array.isArray(fm.speciesAtoms)) s.frame.speciesAtoms = fm.speciesAtoms.map((list) => (Array.isArray(list) ? list : []).map((x) => { const r = x ? ref(String(x)) : null; return r?.kind === 'a' ? r.id : 0; }));
   }
   const pin = pinIn(v.pin, ref);
   if (pin) s.pin = pin;
+  // (once its frame is known: a diagram's frame takes none)
+  if (typeof v.link === 'string' && v.link && s.kind !== 'geo' && takesAction(s)) s.link = v.link;
 }

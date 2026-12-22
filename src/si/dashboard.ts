@@ -12,8 +12,10 @@
 // differ from the standard ones).
 
 import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlagKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
-import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
+import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, percentText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
+import { pushAll } from '../io/min-max';
+import { ppmText } from './checks';
 
 export type CellState = 'filled' | 'empty' | 'missing' | 'not_used';
 export type Status = CellState | 'flagged' | 'warning';
@@ -39,7 +41,7 @@ const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.
 /** Plain names of the checks (checks.ts), in the order they are listed. */
 export const CHECK_LABELS: Record<string, string> = {
   id: 'Compound IDs', structure: 'Generic atoms in structures', hrms: 'HRMS', c13: '¹³C signal count',
-  h1: '¹H integration', impurity: 'Solvent or impurity peaks', coupling: 'Large J values',
+  h1: '¹H integration', impurity: 'Solvent or impurity peaks', coupling: 'Large J values', nmr_heading: 'NMR report headings', rotation: 'Rotation wavelengths',
   yield: 'Yield vs mass', spectra: 'Spectra vs NMR reports', frequency: 'NMR frequencies',
   heteroatom: 'Missing heteroatom NMR', gp: 'General procedures', mention: 'Deleted mentions',
   citation: 'Missing references', reference: 'References that can’t be printed as typed', label: 'Duplicate labels',
@@ -101,7 +103,7 @@ export function availableColumns(scope: Scope): string[] {
   for (const e of scope.defaultFields) if (!keys.includes(e.key)) keys.push(e.key);
   const used = new Set(scope.compounds.flatMap((c) => fieldsOf(c).map((e) => e.key)));
   for (const d of [...CORE_FIELDS, ...LIBRARY_FIELDS]) if (used.has(d.key) && !keys.includes(d.key)) keys.push(d.key);
-  keys.push(...[...used].filter((k) => !keys.includes(k)).sort());
+  pushAll(keys, [...used].filter((k) => !keys.includes(k)).sort());
   return keys.filter((k) => !FIXED_KEYS.includes(k) && !HIDDEN_KEYS.includes(k));
 }
 
@@ -287,7 +289,7 @@ export function fieldSummary(p: SiProject, c: SiCompound, def: FieldDef, f: Dash
       const found = partText(v.found).trim();
       if (!found) return '';
       const ppm = f.hrmsPpm(c);
-      return ppm === null ? found : `${found} (Δ ${ppm >= 0 ? '+' : '−'}${Math.abs(ppm).toFixed(1)} ppm)`;
+      return ppm === null ? found : `${found} (${Number.isFinite(ppm) ? 'Δ ' : ''}${ppmText(ppm)})`;
     }
     const need = requiredParts(def);
     const pieces: string[] = [];
@@ -298,7 +300,7 @@ export function fieldSummary(p: SiProject, c: SiCompound, def: FieldDef, f: Dash
       before = false;
       if (!t || (part.default && t === part.default && !need.includes(part.key))) continue;
       before = true;
-      pieces.push(t + (part.suffix === '%' || part.suffix === '°C' ? part.suffix : part.suffix ? ` ${part.suffix}` : ''));
+      pieces.push(part.suffix === '%' ? percentText(t) : t + (part.suffix === '°C' ? part.suffix : part.suffix ? ` ${part.suffix}` : ''));
     }
     return pieces.join(' · ').replace(/\s+/g, ' ');
   }
@@ -419,7 +421,7 @@ export function missingFields(s: SiSection, row: Row): string[] {
     const cell = row.cells.get(key);
     if (!cell || cell.state === 'not_used') continue;
     const subs = SPLIT_FIELDS.includes(key) ? [...row.cells].filter(([k, c]) => k.startsWith(key + ':') && c.state === 'missing').map(([k]) => k) : [];
-    if (subs.length) out.push(...subs.map((k) => fieldLabel(scope, k)));
+    if (subs.length) pushAll(out, subs.map((k) => fieldLabel(scope, k)));
     else if (cell.state === 'missing') out.push(fieldLabel(scope, key));
   }
   return out;

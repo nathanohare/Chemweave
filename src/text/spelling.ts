@@ -12,6 +12,7 @@
 // element symbols and groups (MeCN, EtOAc, nBuLi, NaOtBu).
 
 import { UNITS } from './chemtext';
+import { trimChars } from './space-runs';
 
 const MAX_ABBREVIATION = 6;
 const MAX_SUGGESTIONS = 6;
@@ -58,7 +59,7 @@ const capitalInside = (w: string) => /[A-Z]/.test(w.slice(1));
 /** Phosphine ligands named "…Phos" (XantPhos, Xantphos, SEGPHOS, CyJohnPhos, tBuXPhos, RuPhos). */
 const PHOS_NAMES = new Set('xant nixant josi seg du dave brett john rock tang wal mandy tania trixie dal bippy dpe am chira x s q a c e g v'.split(' '));
 export function isPhosLigand(word: string): boolean {
-  const w = word.replace(/^['’]+|['’]+$/g, '');
+  const w = trimChars(word, "'’");
   if (w.length < 5 || w.slice(-4).toLowerCase() !== 'phos') return false;
   const head = w.slice(0, -4);
   if (PHOS_NAMES.has(head.toLowerCase()) || madeOfUnits(head)) return true;
@@ -114,7 +115,7 @@ const TRAIL = ')]}"\'”’».,;:!?…*';
 const LATIN = /^[A-Za-zÀ-ɏ'’-]+$/;
 
 function worthChecking(word: string): boolean {
-  const core = word.replace(/^['’]+|['’]+$/g, '');
+  const core = trimChars(word, "'’");
   if (core.length < 2) return false;
   if (core === core.toUpperCase()) return core.length > MAX_ABBREVIATION; // THF, DMSO, HRMS
   if (!capitalInside(core)) return true;
@@ -178,7 +179,7 @@ export interface WordLists { english: string; chemistry: string; lab: string }
 const lines = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
 
 /** The form a word is looked up in (and stored in the person's lists): without apostrophes at its ends, a curly apostrophe made straight, in lower case. */
-const lookupKey = (word: string): string => word.replace(/^['’]+|['’]+$/g, '').replace(/’/g, "'").toLowerCase();
+const lookupKey = (word: string): string => trimChars(word, "'’").replace(/’/g, "'").toLowerCase();
 
 export class Speller {
   /** English words, by how common they are (0 is the most common). */
@@ -231,7 +232,7 @@ export class Speller {
   accepts(word: string): boolean {
     if (this.known(word) || isPhosLigand(word)) return true;
     if (!capitalInside(word)) return false;
-    const core = word.replace(/^['’]+|['’]+$/g, '');
+    const core = trimChars(word, "'’");
     let parts: string[] = core.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? [];
     if (parts.length < 2 || parts.join('') !== core) return false;
     if (LOCANTS.includes(parts[0])) parts = parts.slice(1);
@@ -245,9 +246,23 @@ export class Speller {
     return words >= 1;
   }
 
-  /** [start, end] of every misspelled word in a text. */
-  misspelled(text: string): [number, number][] {
-    return checkSpans(text).filter(([s, e]) => !this.accepts(text.slice(s, e)));
+  /**
+   * [start, end] of every misspelled word in a text. `raised` says which characters are superscripts:
+   * a word with one against it (an author's mark, Smithᵃ) is right when the word without it is, and
+   * wrong only in the part that is.
+   */
+  misspelled(text: string, raised?: (i: number) => boolean): [number, number][] {
+    return checkSpans(text).filter(([s, e]) => !this.accepts(text.slice(s, e))).flatMap(([s, e]): [number, number][] => {
+      const parts: [number, number][] = [];
+      for (let i = s, from = s; raised && i < e; i++) {
+        if (i + 1 < e && raised(i + 1) === raised(i)) continue;
+        // (a mark of a letter or two is no word)
+        if (!raised(i) || i + 1 - from > 2) parts.push([from, i + 1]);
+        from = i + 1;
+      }
+      if (parts.length === 1 && parts[0][0] === s && parts[0][1] === e) return parts;
+      return raised ? parts.filter(([a, b]) => worthChecking(text.slice(a, b)) && !this.accepts(text.slice(a, b))) : [[s, e]];
+    });
   }
 
   /** Up to n likely corrections, in the word's capitals: own lists first, then common English words, then chemistry words. */

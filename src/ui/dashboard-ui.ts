@@ -4,21 +4,26 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
+import { cardWidth, shownSize, textSize, tileGap } from '../sheet/tile-sizes';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
 import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
+import { chartData, labelTexts } from '../sheet/chart';
+import { combinesRows, slicerWords } from '../sheet/dashboard';
 import type { Workbook } from '../sheet/workbook';
 import { qualifyRefs } from '../sheet/formula';
 import {
   Dashboard, Tile, TileKind, Source, Aggregate, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
   AGGREGATE_NAMES, TILE_NAMES, resolveSource, sourceKey, sourceName, columnOf, newTileId, freeSpot, chartOfColumns,
-  levelChartOfSource, GALLERY_CARDS, hasFilters, withoutFilters, describePick, labelsName, tileChartData, tileMask, type Resolved,
+  levelChartOfSource, GALLERY_CARDS, TABLE_ROWS, tableRowLimit, hasFilters, withoutFilters, describePick, labelsName, tileChartData, tileMask, type Resolved,
 } from '../sheet/dashboard';
 
 export interface DashUiHost {
   readonly view: SheetView;
   readonly charts: SheetCharts;
   flash(msg: string, ms?: number): void;
+  /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
+  openPanel?(): void;
 }
 
 type MenuItem = [string, () => void, boolean?] | null;
@@ -127,7 +132,7 @@ export class DashboardUi {
         { name: 'bold', label: 'Bold', value: 'true', type: 'checkbox' },
       ], { ok: 'Add' });
       if (!got || !got.text.trim()) return;
-      this.add({ id: newTileId(), kind: 'text', ...this.place('text'), text: got.text, size: num(got.size) ?? 20, bold: got.bold === 'true' });
+      this.add({ id: newTileId(), kind: 'text', ...this.place('text'), text: got.text, size: textSize(num(got.size) ?? 20), bold: got.bold === 'true' });
       return;
     }
     if (kind === 'chart') {
@@ -225,7 +230,7 @@ export class DashboardUi {
           ...checks('l:', res.names.filter((n) => n !== structCol), (n) => n === res.names.find((m) => m !== structCol) || n === numeric[0]),
         ], { ok: 'Add', note: 'Check what to write under each structure (an ID, a yield…).' });
         if (!got) return;
-        this.add({ ...base, kind: 'gallery', source: src, structure: got.col, labels: picked(got, 'l:'), size: num(got.size) ?? 140, title: sourceName(src) });
+        this.add({ ...base, kind: 'gallery', source: src, structure: got.col, labels: picked(got, 'l:'), size: cardWidth(num(got.size) ?? 140), title: sourceName(src) });
         return;
       }
     }
@@ -267,7 +272,7 @@ export class DashboardUi {
     const add: MenuItem[] = (Object.keys(TILE_NAMES) as TileKind[]).map((k) => [`Add ${TILE_NAMES[k]}…`, () => void this.addTile(k)] as MenuItem);
     if (!t) { popupMenu(x, y, [...add, null, ['Clear All Filters', () => this.clearFilters()], ['Dashboard Settings', () => this.focusPanel()]]); return; }
     const items: MenuItem[] = [];
-    if (t.kind === 'chart') items.push(['Clear Chart Filter', () => this.clearPick(t), !!t.pick?.length], ...this.chartItems(t), null);
+    if (t.kind === 'chart') items.push(['Clear Chart Filter', () => this.clearPick(t), !!t.pick?.length], ...this.chartItems(t, x, y), null);
     if (t.kind === 'slicer') items.push(['Clear This Slicer', () => this.update(t.id, { selected: undefined } as Partial<SlicerTile>, 'Clear Slicer'), !!t.selected?.length], null);
     items.push(
       ['Settings…', () => this.focusPanel()],
@@ -285,9 +290,9 @@ export class DashboardUi {
     popupMenu(x, y, items);
   }
 
-  private chartItems(t: ChartTile): MenuItem[] {
+  private chartItems(t: ChartTile, x: number, y: number): MenuItem[] {
     this.bindChart(t.id);
-    return this.host.charts.menuItems().filter((m) => !m || !/^(Bring|Send|Delete Chart|All Settings)/.test(m[0]));
+    return this.host.charts.menuItems(x, y).filter((m) => !m || !/^(Bring|Send|Delete Chart|All Settings)/.test(m[0]));
   }
 
   /** Let the chart tools (Chart tab, chart panel) change a chart tile. */
@@ -302,12 +307,12 @@ export class DashboardUi {
         const after = chart.path ?? [];
         const follow = chart.kind === 'decomp' && (after.length !== before.length || after.some((v, i) => v !== before[i]));
         const pick = after.length ? after.map((value, level) => ({ level, value })) : undefined;
-        // a chart changed to scatter shows every row, so it combines none: its grouping goes, and
+        // a chart changed to one that shows every row (a scatter chart, a histogram, a treemap) combines none: its grouping goes, and
         // the axis title the grouping gave with it (one typed by hand stays)
         const t = this.dash?.tiles.find((x): x is ChartTile => x.id === id && x.kind === 'chart');
         const was = t ? valueAxis(t.chart.kind) : 'y';
         const auto = !!t?.group && chart[was].title === groupTitle(t.group, seriesNames(this.wb, t.chart));
-        if (t?.group && isXY(chart.kind)) {
+        if (t?.group && !combinesRows(chart.kind)) {
           this.update(id, { chart: auto ? { ...chart, [was]: { ...chart[was], title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
           return;
         }
@@ -328,7 +333,9 @@ export class DashboardUi {
   /** What a chart tile picked, in words, its levels named by the header cells over their categories. */
   private pickWords(t: ChartTile): string {
     const names = t.chart.series.map((s) => labelsName(this.wb, s.x));
-    return describePick(t, names);
+    // (each value as the chart draws it: a date, not its number)
+    const text = labelTexts(chartData(this.wb, this.wb.sheet, { ...t.chart, showHidden: true }));
+    return describePick({ ...t, pick: t.pick?.map(({ level, value }) => ({ level, value: text(level, value) })) }, names);
   }
 
   private clearPick(t: ChartTile): void {
@@ -336,6 +343,7 @@ export class DashboardUi {
   }
 
   focusPanel(): void {
+    this.host.openPanel?.();
     document.querySelector<HTMLElement>('#cell-body input, #cell-body select, #cell-body textarea')?.focus();
   }
 
@@ -356,7 +364,7 @@ export class DashboardUi {
         this.set({ ...d, cols: n, tiles: d.tiles.map((x) => ({ ...x, w: Math.min(x.w, n), x: Math.min(x.x, Math.max(0, n - x.w)) })) }, 'Dashboard Columns');
       })));
       out.push(row('Row height', numberBox(d.rowH, (v) => v && this.set({ ...d, rowH: Math.max(20, v) }, 'Dashboard Row Height'), '', 'px')));
-      out.push(row('Gap', numberBox(d.gap, (v) => v !== undefined && this.set({ ...d, gap: Math.max(0, v) }, 'Dashboard Gap'), '', 'px')));
+      out.push(row('Gap', numberBox(tileGap(d.gap), (v) => v !== undefined && this.set({ ...d, gap: tileGap(v) }, 'Dashboard Gap'), '', 'px')));
       out.push(row('Background', colour(d.background ?? '#f3f4f6', (v) => this.set({ ...d, background: v }, 'Dashboard Background')), d.background ? button('Default', () => this.set({ ...d, background: undefined }, 'Dashboard Background')) : null));
       out.push(head('Add a tile'));
       const btns = document.createElement('div');
@@ -366,7 +374,7 @@ export class DashboardUi {
       if (hasFilters(d)) {
         out.push(head('Filters on'));
         for (const x of d.tiles) {
-          const words = x.kind === 'slicer' && x.selected?.length ? `${x.column}: ${x.selected.join(', ')}` : x.kind === 'chart' && x.pick?.length ? this.pickWords(x) : '';
+          const words = x.kind === 'slicer' && x.selected?.length ? `${x.column}: ${slicerWords(this.wb, x).join(', ')}` : x.kind === 'chart' && x.pick?.length ? this.pickWords(x) : '';
           if (words) out.push(note(words, 'cp-value'));
         }
         out.push(rowOf(button('Clear All Filters', () => this.clearFilters())));
@@ -396,7 +404,7 @@ export class DashboardUi {
         this.bindChart(t.id);
         // the tile sets the chart's size, background and border, so those rows go
         const tileSets = new Set(['Size', 'Background', 'Border']);
-        if (!hasLevels(t.chart.kind) && !isXY(t.chart.kind)) {
+        if (combinesRows(t.chart.kind)) {
           const same = row('Same labels', select([['', 'One bar or point per row'], ...(['average', 'sum', 'count', 'median', 'min', 'max'] as Aggregate[]).map((a): [string, string] => [a, `${AGGREGATE_NAMES[a]} of each`])], t.group ?? '', (v) => {
             // (the vertical axis title the rows' combining gave follows it; one typed by hand stays)
             const group = (v as Aggregate) || undefined;
@@ -408,6 +416,20 @@ export class DashboardUi {
             this.update(t.id, { group, chart } as Partial<ChartTile>, 'Combine Rows');
           }));
           if (t.group === 'average' || t.group === 'median') addInfo(same.firstElementChild, 'Turn on error bars to show the standard deviation of each label.');
+          out.push(same);
+        } else if (t.group && isXY(t.chart.kind)) {
+          // a scatter chart tile saved by an earlier version can still hold the rows' combining, and the axis title it
+          // gave ("Average Yield"): a scatter chart shows every row, so this row only clears them (one typed by hand stays)
+          // (a file can name a combining this version doesn't know, which can be cleared too)
+          const was = t.group;
+          const same = row('Same labels', select([['', 'One point per row'], [was, `${Object.hasOwn(AGGREGATE_NAMES, was) ? `${AGGREGATE_NAMES[was]} of each` : 'Rows combined'} (earlier version)`]], was, (v) => {
+            if (v) return;
+            const a = valueAxis(t.chart.kind);
+            const auto = t.chart[a].title === groupTitle(was, seriesNames(this.wb, t.chart));
+            const chart = auto ? { ...t.chart, [a]: { ...t.chart[a], title: undefined } } : t.chart;
+            this.update(t.id, { group: undefined, chart } as Partial<ChartTile>, 'Combine Rows');
+          }));
+          addInfo(same.firstElementChild, 'A scatter chart shows every row. Choose One point per row to clear this setting, kept from an earlier version, and the axis title it gave.');
           out.push(same);
         }
         if (t.pick?.length) out.push(note(`Filtering by ${this.pickWords(t)}`, 'cp-value'), rowOf(button('Clear Chart Filter', () => this.clearPick(t))));
@@ -439,7 +461,7 @@ export class DashboardUi {
           out.push(row('', box));
         }
         out.push(row('Sort by', select([['', '(sheet order)'], ...names], t.sortBy ?? '', (v) => this.update(t.id, { sortBy: v || undefined } as Partial<TableTile>)), check(!!t.descending, (v) => this.update(t.id, { descending: v || undefined } as Partial<TableTile>), 'Largest first')));
-        out.push(row('Most rows', numberBox(t.maxRows, (v) => this.update(t.id, { maxRows: v } as Partial<TableTile>), '200')));
+        out.push(row('Most rows', numberBox(tableRowLimit(t), (v) => this.update(t.id, { maxRows: v === undefined ? undefined : Math.max(1, Math.round(v)) } as Partial<TableTile>), String(TABLE_ROWS))));
         break;
       }
       case 'slicer': {
@@ -454,7 +476,7 @@ export class DashboardUi {
       case 'gallery': {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s } as Partial<GalleryTile>)));
         out.push(row('Structures in', select(names, t.structure, (v) => this.update(t.id, { structure: v } as Partial<GalleryTile>))));
-        out.push(row('Card width', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<GalleryTile>), '120', 'px')));
+        out.push(row('Card width', numberBox(shownSize(t.size, cardWidth), (v) => this.update(t.id, { size: v === undefined ? undefined : cardWidth(v) } as Partial<GalleryTile>), '120', 'px')));
         out.push(row('Most cards', numberBox(t.maxCards, (v) => this.update(t.id, { maxCards: v === undefined ? undefined : Math.max(1, Math.round(v)) } as Partial<GalleryTile>), String(GALLERY_CARDS))));
         const labels = new Set(t.labels ?? []);
         out.push(withInfo(head('Card Labels'), 'Choose the columns shown under each structure.'));
@@ -469,7 +491,7 @@ export class DashboardUi {
         ta.addEventListener('keydown', (e) => e.stopPropagation());
         ta.addEventListener('change', () => this.update(t.id, { text: ta.value } as Partial<TextTile>, 'Tile Text'));
         out.push(ta);
-        out.push(row('Size', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<TextTile>), '16', 'px'), check(!!t.bold, (v) => this.update(t.id, { bold: v || undefined } as Partial<TextTile>), 'Bold')));
+        out.push(row('Size', numberBox(shownSize(t.size, textSize), (v) => this.update(t.id, { size: v === undefined ? undefined : textSize(v) } as Partial<TextTile>), '16', 'px'), check(!!t.bold, (v) => this.update(t.id, { bold: v || undefined } as Partial<TextTile>), 'Bold')));
         out.push(row('Align', select([['left', 'Left'], ['center', 'Center'], ['right', 'Right']], t.align ?? 'left', (v) => this.update(t.id, { align: v as TextTile['align'] } as Partial<TextTile>))));
         out.push(row('Color', colour(t.color ?? '#1f2937', (v) => this.update(t.id, { color: v } as Partial<TextTile>))));
         break;

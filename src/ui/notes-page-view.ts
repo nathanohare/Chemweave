@@ -8,6 +8,7 @@ import { defaultNotesHF, DATE_FORMATS } from '../deck/deck';
 import { HANDOUT_COUNTS, defaultHandout, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
 import { paintSlide } from '../deck/slide-view';
 import { paintFewAtATime, repaintWhenPictures } from '../render/images';
+import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
 import { notesCharLooks, notesLookOf } from '../deck/notes-look';
 import { spliceLooks } from '../sheet/rich-text';
 import { ask } from './ask';
@@ -35,6 +36,8 @@ export class NotesPageView {
     if (!on) { this.flush(); this.round++; this.unwatch?.(); this.unwatch = undefined; }
     this.shown = on;
     this.el.hidden = !on;
+    // (the floating Drawing Tools would cover the pages with nothing to draw on; see app.css)
+    document.body.classList.toggle('notes-view', on);
     if (on) this.rebuild();
     else this.el.replaceChildren();
   }
@@ -49,6 +52,8 @@ export class NotesPageView {
   rebuild(): void {
     const d = this.hooks.deck();
     if (!this.shown || !d) return;
+    // (a note going from its box onto its slide: the pages stay, or the box or picture being clicked would go from under the pointer)
+    if (this.saving) { this.sync(); return; }
     const focused = this.el.querySelector<HTMLTextAreaElement>('textarea:focus');
     if (focused) return; // (typing: the page being typed in stays as it is)
     const scroll = this.el.scrollTop;
@@ -62,7 +67,7 @@ export class NotesPageView {
     const at = (el: HTMLElement, b: Box) => Object.assign(el.style, { left: `${b.x * k}px`, top: `${b.y * k}px`, width: `${b.w * k}px`, height: `${b.h * k}px` });
     // the slides' pictures are painted a few at a time after the pages are up (every one at once would hold the view back)
     const round = ++this.round;
-    const todo: (() => void)[] = [];
+    const todo: LabelledPaint[] = [];
     d.slides.forEach((s, i) => {
       const page = document.createElement('div');
       page.className = 'np-page';
@@ -84,7 +89,7 @@ export class NotesPageView {
       canvas.className = 'np-slide';
       canvas.title = `Slide ${i + 1}: click to edit it`;
       at(canvas, L.slide);
-      todo.push(() => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i)));
+      todo.push(labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i))));
       canvas.addEventListener('click', () => this.hooks.open(i));
       const ta = document.createElement('textarea');
       ta.className = 'np-notes';
@@ -98,9 +103,27 @@ export class NotesPageView {
       // (only what was typed in the box is written: a note Undo changed meanwhile is not written back)
       const box = { slide: s, seen: s.notes };
       this.boxes.set(ta, box);
+      // (each character's look, followed at every keystroke with the caret, which says which of two alike characters
+      // changed: deleting the first a of "aa" keeps the second's look; compared only when the box is left, the two
+      // texts can't tell them apart. `from` and `look` are the note and formatting the looks started from: ones Undo changed start again)
+      const run = { from: s.notes, look: s.notesLook, text: s.notes, looks: notesCharLooks(s.notes, s.notesLook) };
+      const current = () => run.from === s.notes && run.look === s.notesLook;
+      const restart = () => { run.from = run.text = s.notes; run.look = s.notesLook; run.looks = notesCharLooks(s.notes, s.notesLook); };
+      ta.addEventListener('input', () => {
+        if (!current()) restart();
+        if (ta.value === run.text) return;
+        const caret = ta.selectionStart === ta.selectionEnd ? ta.selectionEnd : undefined;
+        run.looks = spliceLooks(run.text, ta.value, run.looks, null, caret);
+        run.text = ta.value;
+      });
       const typed = () => {
         const k = d.slides.indexOf(s);
-        if (ta.value !== box.seen && ta.value !== s.notes && k >= 0) d.setNotes(ta.value, k, notesLookOf(ta.value, spliceLooks(s.notes, ta.value, notesCharLooks(s.notes, s.notesLook))));
+        if (ta.value !== box.seen && ta.value !== s.notes && k >= 0) {
+          const looks = current() && run.text === ta.value ? run.looks : spliceLooks(s.notes, ta.value, notesCharLooks(s.notes, s.notesLook));
+          this.saving = true;
+          try { d.setNotes(ta.value, k, notesLookOf(ta.value, looks)); } finally { this.saving = false; }
+          restart();
+        }
         box.seen = ta.value;
       };
       ta.addEventListener('change', typed);
@@ -116,7 +139,8 @@ export class NotesPageView {
     const live = () => round === this.round;
     // (the last pages' watch is let go first: it would otherwise wait on, holding their pictures, until a picture loads)
     this.unwatch?.();
-    this.unwatch = repaintWhenPictures(live, () => paintFewAtATime(todo, live));
+    const pictures = repaintWhenPictures(live, () => paintFewAtATime(todo, live)), labels = repaintWhenLabels(live, () => todo);
+    this.unwatch = () => { pictures(); labels(); };
     paintFewAtATime(todo, live);
   }
 
@@ -138,6 +162,9 @@ export class NotesPageView {
 
   /** Each notes box's slide, and the note it last showed or wrote. */
   private boxes = new WeakMap<HTMLTextAreaElement, { slide: Deck['slides'][number]; seen: string }>();
+
+  /** A note typed here is going onto its slide. */
+  private saving = false;
 
   /** Which building of the pages is current (the pictures of an older one stop being painted when a newer begins). */
   private round = 0;

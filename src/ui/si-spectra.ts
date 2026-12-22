@@ -18,7 +18,9 @@ import {
   spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, type Crop, type InkMap, type SpectrumLayout,
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
-import { structurePicture } from '../si/compile-doc';
+import { leaveWords, structureFit, structurePicture } from '../si/compile-doc';
+import { spectrumRuns } from '../si/format';
+import { nucleusLabel } from '../si/fields';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
 import { dragPress } from './drag-press';
@@ -36,7 +38,7 @@ export interface SiSpectraHost {
   /** A structure as SVG markup, in the project's style. */
   pictureOf(mol: string): string | null;
   /** The pages of a PDF as pictures (null when it can't be read). */
-  pdfPages(bytes: Uint8Array): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
+  pdfPages(bytes: Uint8Array, most?: number): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
   /** The part of a picture that isn't blank margin (auto-crop). */
   contentBox(src: string): Promise<Crop | null>;
   /** Where a picture has ink (a structure box placed on blank space). */
@@ -65,6 +67,14 @@ type Pages = { src: string; w: number; h: number; failed?: boolean }[];
  */
 const pagesRead = new WeakMap<SiProject, Map<string, { key: string; pages: Pages }>>();
 const PAGES_KEPT = 40;
+/** Keep a file's pages (the most lately used last; the longest unused go). */
+function keepPages(p: SiProject, path: string, pages: { key: string; pages: Pages }): void {
+  let kept = pagesRead.get(p);
+  if (!kept) pagesRead.set(p, (kept = new Map()));
+  kept.delete(path);
+  kept.set(path, pages);
+  while (kept.size > PAGES_KEPT) kept.delete(kept.keys().next().value!);
+}
 
 /** A quick fingerprint of a file's bytes (FNV-1a) with its length. */
 function bytesKey(b: Uint8Array): string {
@@ -84,28 +94,28 @@ const same = (a: unknown, b: unknown): boolean => (typeof a === 'number' && type
 
 /** The settings that can be a spectrum's own, with how they are shown. */
 type Kind = 'tick' | 'choice' | 'num' | 'color';
-const SETTINGS: { key: keyof SpectrumLayout; label: string; kind: Kind; group: string; options?: [string, string][]; k?: number; min?: number; max?: number; step?: number; unit?: string; tip: string; when?: keyof SpectrumLayout }[] = [
+const SETTINGS: { key: keyof SpectrumLayout; label: string; kind: Kind; group: string; options?: [string, string][]; k?: number; min?: number; max?: number; step?: number; unit?: string; tip: string; when?: keyof SpectrumLayout; /** Its name on its × ("Reset Frame Width"), where the label alone doesn’t say which setting it is. */ reset?: string }[] = [
   { key: 'per_page', label: 'Per page', kind: 'choice', group: 'Page', options: [['1', '1'], ['2', '2'], ['4', '4']], tip: 'Spectra on its page (a spectrum that needs another number starts a new page).' },
   { key: 'orientation', label: 'Orientation', kind: 'choice', group: 'Page', options: [['portrait', 'Portrait'], ['landscape', 'Landscape']], tip: 'Its page portrait or landscape.' },
   { key: 'header_line', label: 'Header line', kind: 'tick', group: 'Page', tip: 'The line above the spectrum.' },
   { key: 'auto_crop', label: 'Auto-crop', kind: 'tick', group: 'Page', tip: 'Trim the white margins around the spectrum and scale it to fit.' },
   { key: 'spectrum_frame', label: 'Frame', kind: 'tick', group: 'Page', tip: 'Draw a frame around the spectrum.' },
-  { key: 'spectrum_frame_width', label: 'Width', kind: 'num', group: 'Page', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The frame’s line width in points.', when: 'spectrum_frame' },
-  { key: 'spectrum_frame_color', label: 'Color', kind: 'color', group: 'Page', tip: 'The frame’s color.', when: 'spectrum_frame' },
-  { key: 'struct_box', label: 'Show', kind: 'tick', group: 'Structure and ID', tip: 'The compound’s structure and ID on a box over the spectrum.' },
+  { key: 'spectrum_frame_width', label: 'Width', reset: 'Frame Width', kind: 'num', group: 'Page', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The frame’s line width in points.', when: 'spectrum_frame' },
+  { key: 'spectrum_frame_color', label: 'Color', reset: 'Frame Color', kind: 'color', group: 'Page', tip: 'The frame’s color.', when: 'spectrum_frame' },
+  { key: 'struct_box', label: 'Show', reset: 'Structure and ID', kind: 'tick', group: 'Structure and ID', tip: 'The compound’s structure and ID on a box over the spectrum.' },
   { key: 'struct_place', label: 'Place', kind: 'choice', group: 'Structure and ID', options: [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], tip: 'On the spectrum: in the selected corner. On blank space: over an empty region as close to that corner as possible (above the spectrum if none fits). Above or beside: outside the spectrum, scaling the spectrum to make room. Manual: placed by dragging on this page; choose another option to reset.' },
   { key: 'corner', label: 'Corner', kind: 'choice', group: 'Structure and ID', options: [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], tip: 'The corner for the box unless dragged to a custom position.' },
-  { key: 'struct_scale', label: 'Structure', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: '100 % is the structure’s own size, no larger than 1.5 × 1.1 in; the box’s corners resize it too.' },
+  { key: 'struct_scale', label: 'Structure', reset: 'Structure Size', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: '100 % is the structure’s own size, no larger than 1.5 × 1.1 in; the box’s corners resize it too.' },
   { key: 'auto_shrink', label: 'Shrink to fit', kind: 'tick', group: 'Structure and ID', tip: 'On blank space only: when the structure doesn’t fit any blank space at its size, make it smaller step by step, down to the size beside.' },
-  { key: 'auto_min_scale', label: 'Down to', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: 'On blank space only: the smallest the structure is made to fit.' },
+  { key: 'auto_min_scale', label: 'Down to', reset: 'Smallest Size', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: 'On blank space only: the smallest the structure is made to fit.' },
   { key: 'id_size', label: 'ID size', kind: 'num', group: 'Structure and ID', k: 1, min: 0, max: 24, unit: 'pt', tip: 'The ID’s size in points; 0 is the text size.' },
   { key: 'id_bold', label: 'Bold ID', kind: 'tick', group: 'Structure and ID', tip: 'The ID in bold.' },
   { key: 'caption', label: 'Caption', kind: 'tick', group: 'Structure and ID', tip: 'A caption under the structure, such as “¹H NMR (CDCl₃, 500 MHz)”.' },
   { key: 'caption_size', label: 'Caption size', kind: 'num', group: 'Structure and ID', k: 1, min: 5, max: 18, step: 0.5, unit: 'pt', tip: 'The caption’s size in points.', when: 'caption' },
-  { key: 'struct_bg', label: 'Background', kind: 'color', group: 'Structure and ID', tip: 'The box’s background, so the structure reads over the spectrum.' },
+  { key: 'struct_bg', label: 'Background', reset: 'Box Background', kind: 'color', group: 'Structure and ID', tip: 'The box’s background, so the structure reads over the spectrum.' },
   { key: 'struct_frame', label: 'Box frame', kind: 'tick', group: 'Structure and ID', tip: 'Draw a frame around the box.' },
-  { key: 'struct_frame_width', label: 'Width', kind: 'num', group: 'Structure and ID', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The box frame’s line width in points.', when: 'struct_frame' },
-  { key: 'struct_frame_color', label: 'Color', kind: 'color', group: 'Structure and ID', tip: 'The box frame’s color.', when: 'struct_frame' },
+  { key: 'struct_frame_width', label: 'Width', reset: 'Box Frame Width', kind: 'num', group: 'Structure and ID', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The box frame’s line width in points.', when: 'struct_frame' },
+  { key: 'struct_frame_color', label: 'Color', reset: 'Box Frame Color', kind: 'color', group: 'Structure and ID', tip: 'The box frame’s color.', when: 'struct_frame' },
 ];
 
 export class SiSpectraPage {
@@ -138,9 +148,23 @@ export class SiSpectraPage {
     this.el.append(h, body);
     this.list.append(el('p', 'muted si-note', 'Reading the spectra…'));
     void this.load();
+    void leaveWords(this.p).then((w) => { this.words = w; if (w.size) this.renderStage(); }, () => {});
   }
 
   private get p(): SiProject { return this.host.project; }
+  /** The project's own words, printed as written (its dictionary), once read. */
+  private words: ReadonlySet<string> = new Set();
+  /** A header line or caption with its superscripts, subscripts and italics, as Compile prints it. */
+  private printed(parts: string[], made: boolean): Node[] {
+    return spectrumRuns(parts, made, this.p.settings.format_text !== false, { words: this.words }).map((r) => {
+      const t = document.createTextNode(r.text);
+      const tag = r.valign === 'super' ? 'sup' : r.valign === 'sub' ? 'sub' : r.italic ? 'i' : null;
+      if (!tag) return t;
+      const x = el(tag);
+      x.append(t);
+      return x;
+    });
+  }
   private get defaults(): SpectrumLayout { return sectionDefaults(this.host.section, this.p.settings); }
   get current(): Entry | null { return this.entries[this.index] ?? null; }
   private get several(): boolean { return (this.current?.pages ?? 1) > 1; }
@@ -184,8 +208,7 @@ export class SiSpectraPage {
         kept.delete(path);
         // (pages that could not be drawn are tried again next time, not kept)
         if (pages && !pages.some((pg) => pg.failed)) {
-          kept.set(path, { key: bkey, pages });
-          while (kept.size > PAGES_KEPT) kept.delete(kept.keys().next().value!);
+          keepPages(this.p, path, { key: bkey, pages });
         }
       }
       if (!pages?.length) { out.push({ key, item, file, page: 1, pages: 1, src: null, aspect: 1.3, crop: null, problem: pages === null ? 'This file is missing or can’t be read as a picture or PDF.' : 'This PDF has no pages.' }); continue; }
@@ -200,15 +223,28 @@ export class SiSpectraPage {
     const contents = mol ? this.host.contentsOf(mol) : null;
     const svg = mol ? this.host.pictureOf(mol) : null;
     this.structure = svg ? { svg, own: contents ? this.host.sizeOf(contents) : null } : null;
-    // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's is not shown here yet)
+    // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's first page)
     const st = valuesOf(c).structure;
     const file = svg || !st || typeof st !== 'object' ? '' : String((st as Json).image_override ?? '');
-    if (file && !/\.pdf$/i.test(file)) {
-      const bytes = await this.p.folder.readBytes(`${c.folder}/${file}`).catch(() => null);
-      const pic = bytes ? structurePicture(file, bytes) : null;
+    if (file) {
+      const path = `${c.folder}/${file}`;
+      const bytes = await this.p.folder.readBytes(path).catch(() => null);
+      const pdf = bytes && /\.pdf$/i.test(file) ? await this.structurePage(path, bytes) : null;
+      const pic = pdf ? (pdf.failed ? null : { src: pdf.src, ...structureFit(pdf) }) : bytes ? structurePicture(file, bytes) : null;
       if (pic) this.structure = { src: pic.src, own: { w: pic.w, h: pic.h } };
     }
     this.render();
+  }
+
+  /** The first page of a structure kept as a PDF, drawn once for its bytes (pagesRead). */
+  private async structurePage(path: string, bytes: Uint8Array): Promise<Pages[number] | null> {
+    const key = bytesKey(bytes);
+    path += '#1';   // (its first page only: never taken for the whole file's pages, should a spectrum name it too)
+    const hit = pagesRead.get(this.p)?.get(path);
+    if (hit?.key === key) return hit.pages[0];
+    const page = (await this.host.pdfPages(bytes, 1).catch(() => null))?.[0] ?? null;
+    if (page && !page.failed) keepPages(this.p, path, { key, pages: [page] });
+    return page;
   }
 
   // ------------------------------------------------------------------ the spectrum's settings
@@ -363,12 +399,13 @@ export class SiSpectraPage {
   }
 
   private renderList(): void {
+    const keys = this.list.contains(document.activeElement);
     this.list.replaceChildren();
     if (!this.entries.length) { this.list.append(el('p', 'muted si-note', 'No spectra yet: add them in the compound’s Spectra field.')); return; }
     this.entries.forEach((e, i) => {
       const b = el('button', 'si-spectra-item');
       b.type = 'button';
-      const type = String(e.item.type || e.file);
+      const type = e.item.type ? nucleusLabel(String(e.item.type)) : e.file;
       b.append(el('span', 'si-spectra-type', type), el('span', 'si-spectra-file', e.pages > 1 ? `${e.file} · page ${e.page}` : e.file));
       const has = Object.keys(this.pageOwn(e)).length + Object.keys(this.fileOwn(e)).length > 0;
       if (has) { const m = el('span', 'si-spectra-own', '•'); m.title = 'Has settings of its own'; b.append(m); }
@@ -377,6 +414,8 @@ export class SiSpectraPage {
       b.addEventListener('click', () => { this.index = i; this.remember(); this.render(); });
       this.list.append(b);
     });
+    // (the keys stay in the list, on the spectrum chosen)
+    if (keys) this.list.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
   }
 
   /**
@@ -442,7 +481,8 @@ export class SiSpectraPage {
     paper.style.width = `${g.slot.w * k}px`;
     paper.style.height = `${g.slot.h * k}px`;
     if (eff.header_line) {
-      const head = el('div', 'si-spectra-head', headerParts(this.host.compound, e.item, g.id, e.page).join(''));
+      const head = el('div', 'si-spectra-head');
+      head.append(...this.printed(headerParts(this.host.compound, e.item, g.id, e.page), !String(e.item.title ?? '').trim()));
       head.style.fontSize = `${HEADER_PT * k}px`;
       paper.append(head);
     }
@@ -489,7 +529,7 @@ export class SiSpectraPage {
     idEl.style.fontSize = `${g.idSize * k}px`;
     idEl.style.fontWeight = eff.id_bold ? '700' : '400';
     label.append(idEl);
-    if (g.caption) { const cap = el('div', '', g.caption); cap.style.fontSize = `${eff.caption_size * k}px`; label.append(cap); }
+    if (g.caption) { const cap = el('div'); cap.append(...this.printed([g.caption], !String(this.current?.item.struct_caption ?? '').trim())); cap.style.fontSize = `${eff.caption_size * k}px`; label.append(cap); }
     box.append(pic, label);
     for (const corner of ['nw', 'ne', 'sw', 'se']) { const hd = el('span', `si-spectra-handle ${corner}`); hd.dataset.corner = corner; box.append(hd); }
     if (this.p.readOnly) return box;
@@ -562,7 +602,61 @@ export class SiSpectraPage {
     else await this.set('struct_scale', scale);
   }
 
+  /** Saves of the settings' boxes typed in and not left yet (commit). */
+  private flushers: (() => void)[] = [];
+  /** Goes up each time the settings are drawn: a box of an earlier drawing saves nothing more. */
+  private drawn = 0;
+  private drawnFor = '';
+
+  /** Save what is being typed in the settings (Save, Undo, closing, another page chosen): the saves join the project's queue. */
+  commit(): void { for (const f of [...this.flushers]) f(); }
+
+  /** A box saved when it is left, and by commit(). */
+  private typed(box: HTMLInputElement, save: () => void): void {
+    const drawn = this.drawn;
+    // (its default value: what is saved, or on its way to be)
+    const flush = (left = false): void => {
+      if (drawn !== this.drawn) return;
+      // (a number not finished: "1e", or cleared to type another. It is saved when it is left, and what can't be read is put back then)
+      if (box.type === 'number' && !box.value) {
+        if (!left) return;
+        if (box.validity?.badInput) { box.value = box.defaultValue; return; }
+      }
+      if (box.value === box.defaultValue) return;
+      box.defaultValue = box.value;
+      save();
+    };
+    box.addEventListener('change', () => flush(true));
+    // (one drawn again while it was typed in has its text put back, which the browser reports no change for;
+    // another window chosen leaves the box the keys' own, so it isn't left yet)
+    box.addEventListener('blur', () => { if (document.activeElement !== box) flush(true); });
+    this.flushers.push(() => flush());
+  }
+
+  /** The settings, drawn again; the keys stay in the control they were in, with what was typed in it and not saved yet. */
   private renderSettings(): void {
+    const e = this.current;
+    const at = document.activeElement;
+    const on = at instanceof HTMLElement && this.settings.contains(at) ? at : null;
+    const key = on?.dataset.key ?? '';
+    const typing = on instanceof HTMLInputElement && (on.type === 'text' || on.type === 'number') ? { was: on.defaultValue, now: on.value, from: on.type === 'text' ? on.selectionStart : null, to: on.type === 'text' ? on.selectionEnd : null } : null;
+    const shown = e ? `${e.key}/${e.file}/${e.page}/${this.scope}` : '';
+    const stay = shown === this.drawnFor;
+    this.drawnFor = shown;
+    this.drawn++;
+    this.flushers = [];
+    this.drawSettings();
+    if (!on || !stay) return;
+    const control = (k: string): HTMLElement | undefined => [...this.settings.querySelectorAll<HTMLElement>('[data-key]')].find((x) => x.dataset.key === k);
+    const back = control(key) ?? control(key.replace(/^reset:/, ''));
+    back?.focus({ preventScroll: true });
+    if (!typing || !(back instanceof HTMLInputElement)) return;
+    // (text saved while it is typed: the space at its end, which isn't saved, stays in the box)
+    if (typing.now !== typing.was || (back.type === 'text' && typing.now.trim() === back.value)) back.value = typing.now;
+    if (typing.from !== null) back.setSelectionRange(typing.from, typing.to);
+  }
+
+  private drawSettings(): void {
     const e = this.current;
     this.settings.replaceChildren();
     if (!e) return;
@@ -611,8 +705,13 @@ export class SiSpectraPage {
         box.min = String(s.min);
         box.max = String(s.max);
         if (s.step) box.step = String(s.step);
-        box.value = String(Math.round(Number(v) * s.k! * 100) / 100);
-        box.addEventListener('change', () => { const n = Number(box.value); if (Number.isFinite(n)) void this.set(s.key, clean({ [s.key]: n / s.k! })[s.key] ?? DEFAULTS[s.key]); });
+        box.defaultValue = String(Math.round(Number(v) * s.k! * 100) / 100);
+        this.typed(box, () => {
+          // (emptied: it follows the section again)
+          if (!box.value.trim()) { void this.reset(s.key); return; }
+          const n = Number(box.value);
+          if (Number.isFinite(n)) void this.set(s.key, clean({ [s.key]: n / s.k! })[s.key] ?? DEFAULTS[s.key]);
+        });
         input = box;
         cell.append(name, box, el('span', 'si-plabel', s.unit ?? ''));
       } else {
@@ -624,11 +723,13 @@ export class SiSpectraPage {
         cell.append(name, box);
       }
       input.disabled = ro;
+      input.dataset.key = s.key;
       if (isOwn && !ro) {
         const x = el('button', 'si-spectra-reset', '×');
         x.type = 'button';
-        x.title = manual ? 'Place: reset the box to its automatic position' : `${s.label}: inherit from the Spectra section`;
-        x.setAttribute('aria-label', manual ? 'Reset the place' : `${s.label}: inherit`);
+        x.dataset.key = `reset:${s.key}`;
+        x.title = manual ? 'Put the box back in its automatic position' : 'Use the Spectra section’s setting';
+        x.setAttribute('aria-label', `Reset ${s.reset ?? s.label.replace(/[ -](?!to )[a-z]/g, (w) => w.toUpperCase())}`);
         x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.undrag() : this.reset(s.key)); });
         cell.append(x);
       }
@@ -641,10 +742,11 @@ export class SiSpectraPage {
       const cell = el('label', 'si-part si-spectra-text');
       cell.title = tip;
       const box = el('input');
-      box.value = String(e.item[key] ?? '');
+      box.defaultValue = String(e.item[key] ?? '');
       box.placeholder = auto;
       box.disabled = ro;
-      box.addEventListener('change', () => void (async () => {
+      box.dataset.key = `text:${key}`;
+      this.typed(box, () => void (async () => {
         const v = box.value.trim();
         if (v) e.item[key] = v; else delete e.item[key];
         await this.host.act(() => this.p.saveCompound(this.host.compound));

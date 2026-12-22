@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { launch } from '../bench/browser.mjs';
 import { a11yProblems, compareA11y } from './a11y-check.mjs';
+import { inkReviewProblems } from './ink-review-check.mjs';
 import { desktopStub, essentialProblems, SWEEP, sweepEssentials, TOUCH } from './essentials-check.mjs';
 import { motionProblems } from './motion-check.mjs';
 
@@ -238,6 +239,33 @@ try {
   if (!typing.open) fail('clicking with the Text tool opened no text to type in');
   else if (typing.bar !== true) fail('the bar above the text shows while the Canvas Home tab has the same buttons');
   if (typing.buttons < 18) fail(`the Canvas Home tab's Font and Paragraph groups have ${typing.buttons} buttons, not all of the typing bar's`);
+
+  step('a ribbon made a line taller by an object\'s own tabs is back to its height once they go');
+  {
+    // (Shape Format and Picture Format both showing need a second line at 1140 px, whichever way the tabs come and go)
+    await page.setViewportSize({ width: 1140, height: 720 });
+    const line = await page.evaluate(async () => {
+      const ws = window.__app.ws, was = ws.active;
+      const frames = async () => { for (let i = 0; i < 6; i++) await new Promise((ok) => requestAnimationFrame(ok)); };
+      ws.activate(ws.tabs.find((t) => t.mode === 'slides'));
+      await frames();
+      const height = () => document.querySelector('#ribbon').offsetHeight;
+      const own = [...document.querySelectorAll('#ribbon [data-sl-tab="format"], #ribbon [data-sl-tab="picture"]')];
+      const before = height();
+      for (const t of own) t.hidden = false;
+      await frames();
+      const during = height();
+      for (const t of own) t.hidden = true;
+      await frames();
+      const after = height();
+      ws.activate(was);
+      await frames();
+      return { before, during, after };
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    if (line.during <= line.before) fail('both tabs of an object fit on one line at 1140 px: this step checks nothing, narrow its window');
+    if (line.after !== line.before) fail(`the Presentation ribbon is ${line.after} px tall once an object's own tabs are gone, not ${line.before} px as before them`);
+  }
 
   step("the web app's one row: File, the ribbon's tabs, Quick Access, the open files and Search, in every kind of tab, in Focus View and at 800 px wide");
   const ROW = ['.rb-file', '.rb-tablist', '#quick-bar', '#tabs', '#btn-search'];
@@ -511,6 +539,9 @@ try {
   await showTab('design');
   const page2 = await page.locator('#overlay').boundingBox();
   await rightClick('Design page right-click', page2.x + page2.width / 2, page2.y + page2.height / 2);
+
+  step('Convert Ink with AI: a result changed in the drawing tools and put back, alone and in split screen (scripts/ink-review-check.mjs)');
+  for (const p of await inkReviewProblems(browser, URL)) fail(p);
 
   step('accessibility: axe and the keyboard alone, in Light and Dark Gray (scripts/a11y-check.mjs)');
   // (in a fresh page, as `node scripts/a11y-check.mjs` runs it, so the lines match scripts/a11y-known.mjs)

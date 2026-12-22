@@ -2,13 +2,14 @@
 // the user imported into the Knowledge Base (their own copy of a published impurity table). Check
 // Data names extra peaks from these.
 
-import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
+import { cellShiftRanges, isKbTable, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutReference } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
-import { columnNames, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
+import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
+import { trimChars } from '../../text/space-runs';
 
 /** Residual 1H and 13C peaks and the water (HDO/H2O) peak of the common deuterated solvents, ppm
  *  ("NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in
@@ -214,11 +215,12 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   const heads = reportHeaders(text);
   const early = heads.find((h) => !h.late);
   // (a report of 2H, run in a protiated solvent: its CHCl3 is no CDCl3)
-  const label = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)[\s-]{0,3}(?:\{[^}]{0,20}\})?[\s-]{0,3}NMR/.exec(plainDigits(text));
+  const label = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)[\s-]{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐‑–—−]{0,3}NMR/.exec(plainDigits(text));
   const protiated = !!label && label[1] === '2H';
   const fromEarly = early ? headerSolventOf(early.before, early.after, true, protiated) : null;
   if (fromEarly) return fromEarly;
-  let pre = text.slice(0, preambleEnd(text));
+  // (a literature comparison's bracket in the preamble names no solvent of this sample: "1H NMR; cf. lit. (300 MHz, acetone); δ")
+  let pre = withoutLiteratureBrackets(text.slice(0, preambleEnd(text)));
   // (the header was read above and names no solvent: what is inside it is not read again, "(400 MHz, (acetone))")
   if (early && early.index < pre.length) pre = pre.slice(0, early.index) + ',' + pre.slice(early.index + early.length);
   let start = 0;
@@ -251,8 +253,54 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   // (not a reference's, "acetone, locked on CDCl3", "acetone (external reference CDCl3)")
   const named = early ? preferredSolvent(headerParts(`${early.before},${early.after}`).map((x) => withoutReference(x)).join(' ')) : null;
   if (named) return { solvent: named.name, written: named.written, plain: !looksDeuterated(named.written), note: null };
+  // (else, in a 1H or 13C report, a deuterated solvent named as the standard itself, "(400 MHz, CDCl3 as internal
+  // standard)": the sample is in it, as nothing else is named)
+  const own = !label || label[1] === '1H' || label[1] === '13C';
+  const asStandard = own ? solventAsStandard(early ? `${early.before},${early.after}` : '') ?? solventAsStandard(pre.slice(start)) : null;
+  if (asStandard) return asStandard;
   const late = heads.find((h) => h.late);
-  return late ? headerSolventOf(late.before, late.after, true, protiated) : null;
+  if (!late) return null;
+  return headerSolventOf(late.before, late.after, true, protiated) ?? (own ? solventAsStandard(`${late.before},${late.after}`) : null);
+}
+/** What makes the compound before it the internal standard or reference, "CDCl3 as internal standard", "residual CD3OD as an
+ *  internal reference"; not "as external reference", kept outside the sample. */
+const AS_STANDARD = /\sas\s{1,3}(?:an?\s{1,3}|the\s{1,3})?(?:(?:internal|int\.?)\s{1,3}(?:standard|std|reference|ref)|standard|reference)(?![A-Za-z])/i;
+/** A solvent with no deuterium written in the header beside the standard, "H2O, CD3OD as internal standard", or a sample with
+ *  none, "neat": the sample is not in the standard. */
+const PROTIATED_BESIDE = /(?:^|[^A-Za-z\d])(?:neat|H2O|water|CH3OH|CHCl3|CH2Cl2|CH3CN|MeCN|(?:CH3)2SO|CCl4|CS2|CFCl3|SO2|H2SO4|TFA|CF3CO2H|CF3COOH|trifluoroacetic\s{1,3}acid|AcOH|CH3CO2H|CH3COOH|acetic\s{1,3}acid|formic\s{1,3}acid|dioxane|ethanol|EtOH|iPrOH|isopropanol|DMF|DMA|NMP|hexanes?|pentane|heptane|cyclohexane|Et2O|ether|EtOAc|ethyl\s{1,3}acetate|HFIP|TFE|DCE|(?:acetone|THF|toluene|benzene|MeOH|methanol|DCM|chloroform|pyridine)(?!-?d\d|-?\[))(?![A-Za-z\d])/i;
+/** The protiated form of the standard's own solvent, which is no other solvent: "residual CHCl3 in CDCl3". */
+const RESIDUAL_FORM = /(?:residual\s{1,3}(?:CHCl3|CH2Cl2|CHDCl2|CH3OH|CH3CN|H2O|water)|(?:CHCl3|CH3OH|CH2Cl2|CH3CN|H2O)(?=\s{1,3}in\s))/gi;
+/** A bracket that gives only how much of the standard there is, "C6D6 (0.05%) as internal standard": the sample is not in it. */
+const AMOUNT_ONLY = /^\s{0,3}(?:ca\.?\s{0,3}|~\s{0,3})?[\d.,]{1,10}\s{0,3}(?:(?:wt|vol|mol)?\s{0,3}%|m?M|mmol|[mµu]?L|mg|equiv|drops?)(?:\s{0,3}(?:v\/v|w\/w|w\/v))?\s{0,3}$/;
+/** What stands between the standard's name and "as": "used", "residual peak"; read at the end of the text. */
+const BEFORE_AS = /\s(?:used|employed|serving|acting|taken|chosen|set|solvent|residual|peaks?|signals?|resonances?)$/i;
+/** The solvent of a sample whose header names one only with its internal standard (AS_STANDARD), or null: the one named after
+ *  the standard, "C6D6 as internal standard in CDCl3", else the deuterated solvent that is the standard itself, "CDCl3 as
+ *  internal standard", "CDCl3 (0.03% TMS) as internal standard", when no other solvent is named. */
+function solventAsStandard(header: string): HeaderSolvent | null {
+  const m = AS_STANDARD.exec(header);
+  if (!m) return null;
+  const after = preferredSolvent(withoutReference(headerParts(header.slice(m.index + m[0].length, m.index + m[0].length + 200))[0]));
+  if (after) return { solvent: after.name, written: after.written, plain: !looksDeuterated(after.written), note: null };
+  // (only the end of what stands before is read, so a long header costs one short pass)
+  let upTo = header.slice(Math.max(0, m.index - 200), m.index).trimEnd();
+  // bounded: at most eight words and brackets are taken off
+  for (let n = 0; n < 8; n++) {
+    const word = BEFORE_AS.exec(upTo);
+    if (word) { upTo = upTo.slice(0, word.index).trimEnd(); continue; }
+    // (a bracket after the name, "(7.26 ppm)", "(0.03% TMS)"; a formula's own, "(CD3)2SO", never ends it)
+    const bracket = /\s{0,3}\(([^()]{0,60})\)$/.exec(upTo);
+    if (!bracket) break;
+    if (AMOUNT_ONLY.test(bracket[1]) || findSolvent(bracket[1])) return null;
+    upTo = upTo.slice(0, bracket.index).trimEnd();
+  }
+  if (!endsInDeuterated(upTo) || PROTIATED_BESIDE.test(header.replace(RESIDUAL_FORM, ' '))) return null;
+  // (the last solvent named before "as", "10% D2O/CD3OD as internal standard")
+  const last = upTo.slice(-60);
+  let found: ReturnType<typeof findSolvent> = null;
+  // bounded: each turn starts after the solvent found before, in at most 60 characters
+  for (let from = 0; from < last.length;) { const f = findSolvent(last.slice(from)); if (!f) break; found = f; from += Math.max(f.end, 1); }
+  return found ? { solvent: found.name, written: found.written, plain: false, note: null } : null;
 }
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */
@@ -351,6 +399,25 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
 }
 
 /**
+ * The Knowledge Base's imported tables as Check Data uses them: their JSON, and a note when some or
+ * all of them can't be read, so a peak they would name is not taken for one nothing explains.
+ */
+export async function importedForCheck(read: (() => Promise<string | null>) | undefined): Promise<{ json: string | null; note: string }> {
+  const note = (what: string, where = 'them') => `${what} could not be read, so a peak in ${where} is not named here.`;
+  let json: string | null = null;
+  try {
+    json = (await read?.()) ?? null;
+    if (!json?.trim()) return { json: null, note: '' };
+    const list = JSON.parse(json) as unknown;
+    if (!Array.isArray(list)) throw new Error('not a list of tables');
+    const good = list.filter(isKbTable), bad = list.length - good.length;
+    return bad ? { json: JSON.stringify(good), note: list.length === 1 ? note('The table you imported into the Knowledge Base', 'it') : note(`${bad} of the ${list.length} tables you imported into the Knowledge Base`) } : { json, note: '' };
+  } catch {
+    return { json: null, note: note('The tables you imported into the Knowledge Base') };
+  }
+}
+
+/**
  * A table's column of solvents, which its rows are for: one whose header is only solvent or
  * medium ("Solvent", "NMR Solvent", "Solvent name", "Medium", not "Solvent class" or
  * "Solvent-free"; `headed` when it is after the first column, so it filters rows also beside
@@ -371,10 +438,9 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
  *  ("Chemical shift, 1H (ppm)"). */
 function columnName(c: KbColumn): string {
   if (typeof c.label !== 'string') return '';
-  let l = c.label.normalize('NFKC')
+  let l = trimChars(c.label.normalize('NFKC')
     .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
-    .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ')
-    .replace(/^[\s:,;\-–/]+|[\s:,;\-–/]+$/g, '').trim();
+    .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' '), ' :,;-–/').trim();
   const outer = /^\((.*)\)$/.exec(l);
   if (outer && !/[()]/.test(outer[1])) l = outer[1].trim();
   return /[\p{L}\p{N}]/u.test(l) ? l : '';

@@ -3,9 +3,10 @@
 // the page grid's boundaries and fixed edges, Reading Mode's colours, and small ones beside a
 // single choice (bond ends, charges). Each is drawn again as the settings change.
 
+import { inkNearest, labelLetters } from '../chem/label-ink';
 import { newTextLook } from '../chem/arrow-text';
-import { labelPieces, styleLabel, type AlkylLook } from '../chem/labels';
-import { Doc } from '../model';
+import { chargePrefs, labelPieces, styleLabel, type AlkylLook } from '../chem/labels';
+import { Doc, type Atom } from '../model';
 import { lookCaption } from '../editor/tied-look';
 import { placeAttached } from '../editor/attached';
 import type { Vec } from '../geom';
@@ -19,7 +20,8 @@ import { canvasWithLoupe, type Span } from './gap-loupe';
 import type { Measure } from '../editor/arrange';
 import { applyCharge } from '../editor/editor';
 import { drawCursorAids, hintLines, type CursorAidPrefs } from '../editor/cursor-aids';
-import { arrowGaps, pushArrow, SMALL_HEAD, symbolSpot } from '../chem/mechanism';
+import { arrowGaps, arrowRules, pairBox, pushArrow, SMALL_HEAD } from '../chem/mechanism';
+import { chargeSpot } from '../chem/charge-signs';
 import { writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import { plainMeasure } from '../chem/reaction';
 
@@ -114,7 +116,7 @@ function laidOut(doc: Doc, scheme: Partial<SchemePrefs>): void {
   try {
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;
-    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, captionBox: (c) => r.captionBox(c) };
+    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, atomInk: (a) => labelLetters(r.atomInfo(doc, a), a), captionBox: (c) => r.captionBox(c) };
     withSchemePrefs(scheme, () => {
       const plan = planCleanUp(doc, m);
       if (plan) applySchemePlan(doc, m, plan);
@@ -293,17 +295,10 @@ export function structureSpan(doc: Doc, key: string): Span | null {
       if (!nAtom || !b) return null;
       const other = atom(b.a1 === nAtom.id ? b.a2 : b.a1);
       const [, e] = r.bondEnds(doc, other, nAtom);
-      const boxes = r.atomInfo(doc, nAtom).boxes;
-      if (!boxes.length) return null;
-      // the side of the label's box the bond stops at, and the letter that far inside it
-      let best = { dist: Infinity, n: { x: 0, y: 0 } };
-      for (const bx of boxes) {
-        for (const [dist, nn] of [[Math.abs(e.x - bx.x1), { x: -1, y: 0 }], [Math.abs(e.x - bx.x2), { x: 1, y: 0 }], [Math.abs(e.y - bx.y1), { x: 0, y: -1 }], [Math.abs(e.y - bx.y2), { x: 0, y: 1 }]] as const) {
-          if (dist < best.dist) best = { dist, n: nn };
-        }
-      }
-      const mw = st.marginWidth, inward = { x: -best.n.x, y: -best.n.y };
-      return { from: e, to: at(e, inward, mw), label: pt(mw), side: { x: best.n.y, y: -best.n.x } };
+      if (!r.atomInfo(doc, nAtom).ink.length) return null;
+      // on along the bond, to the edge of the letter
+      const mw = st.marginWidth, d = dirOf(other, nAtom);
+      return { from: e, to: at(e, d, mw), label: pt(mw), side: { x: -d.y, y: d.x } };
     }
   }
 }
@@ -474,11 +469,11 @@ export function alkylSwatch(look: AlkylLook): HTMLElement {
 }
 
 /** How the drawing's labels are measured, as the canvas measures them (or roughly, where text can't be measured here). */
-function measureOf(doc: Doc): Measure {
+export function measureOf(doc: Doc): Measure {
   try {
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;
-    return { atomBoxes: (a) => r.atomInfo(doc, a).boxes, captionBox: (c) => r.captionBox(c) };
+    return { atomBoxes: (a) => r.atomInfo(doc, a).boxes, atomInk: (a) => labelLetters(r.atomInfo(doc, a), a), captionBox: (c) => r.captionBox(c) };
   } catch { return plainMeasure(doc); }
 }
 
@@ -495,9 +490,36 @@ export function chargeSwatch(circled: boolean, style?: DocStyle): HTMLElement {
   if (style) doc.style = { ...style };
   doc.bulk(() => {
     const n = doc.addAtom(0, 0, 7);
-    applyCharge(doc, n.id, 1, circled, (a, size) => symbolSpot(doc, measureOf(doc), a.id, [], size).at);
+    applyCharge(doc, n.id, 1, circled, (a, size) => chargeSpot(doc, measureOf(doc), a.id, size));
   });
   return thumb(doc, SWATCH_W, SWATCH_H, SWATCH_SCALE);
+}
+
+/** A drawing with its label charges placed as these settings place them. */
+function chargesThumb(build: (doc: Doc, L: number) => void, prefs: Partial<typeof chargePrefs>, style: DocStyle | undefined, h = SWATCH_H): HTMLElement {
+  const doc = new Doc();
+  if (style) doc.style = { ...style };
+  doc.bulk(() => build(doc, doc.style.bondLength));
+  const was = { ...chargePrefs };
+  Object.assign(chargePrefs, { clear: false, outside: false }, prefs);
+  try { return thumb(doc, SWATCH_W, h, SWATCH_SCALE); } finally { Object.assign(chargePrefs, was); }
+}
+
+/** An alkoxide whose bond runs up past the O⁻'s charge: cut short there, or the charge moved out of its way. */
+export function chargeClearSwatch(clear: boolean, style?: DocStyle): HTMLElement {
+  return chargesThumb((doc, L) => {
+    const o = doc.addAtom(0, 0, 8, { charge: -1 }), a = doc.addAtom(L * 0.866, -L / 2), b = doc.addAtom(L * 1.732, 0);
+    doc.addBond(o.id, a.id, 1);
+    doc.addBond(a.id, b.id, 1);
+  }, { clear }, style);
+}
+
+/** A pyrylium with its O at the bottom, its + inside the ring or outside it (half as tall again as the others, so the sign can be read). */
+export function chargeOutsideSwatch(outside: boolean, style?: DocStyle): HTMLElement {
+  return chargesThumb((doc, L) => {
+    const ring = Array.from({ length: 6 }, (_, i) => { const t = Math.PI / 2 + (i * Math.PI) / 3; return doc.addAtom(L * Math.cos(t), L * Math.sin(t), i ? 6 : 8, i ? {} : { charge: 1 }).id; });
+    ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+  }, { outside }, style, 1.5 * SWATCH_H);
 }
 
 /** A counterion typed as text, with the charge it gets when typed (BF₄ → BF₄⁻), or as typed, at SWATCH_SCALE. */
@@ -595,14 +617,14 @@ export function cursorAidSwatch(look: CursorAidPrefs['look']): HTMLElement {
  * oxygen) with its curved arrows drawn with the gaps given, in points, or the usual ones for null
  * (Settings ▸ Drawing).
  */
-export function mechanismPreview(gaps: { start: number | null; end: number | null }, style?: DocStyle, w = 232, /** The gap box in use ('startGap' or 'endGap'): shown in a magnifier. */ focus?: string): HTMLElement {
+export function mechanismPreview(gaps: { start: number | null; end: number | null; fromMinus?: boolean }, style?: DocStyle, w = 232, /** The gap box in use ('startGap' or 'endGap'): shown in a magnifier. */ focus?: string): HTMLElement {
   const box = document.createElement('div');
   const doc = mechanismDoc(gaps, style);
   box.append(canvasWithLoupe(doc, w, Math.round(w * 0.5), 6, 3, focus === 'startGap' || focus === 'endGap' ? mechanismSpan(doc, focus, focus === 'startGap' ? gaps.start : gaps.end) : null));
   return box;
 }
 
-/** The gap a mechanism arrow's tail ('startGap') or head ('endGap') leaves in mechanismDoc's drawing: from the label's edge to the arrow's end. */
+/** The gap a mechanism arrow's tail ('startGap') or head ('endGap') leaves in mechanismDoc's drawing: from the edge of the label's letters to the arrow's end. */
 function mechanismSpan(doc: Doc, which: 'startGap' | 'endGap', value: number | null): Span | null {
   const atoms = [...doc.atoms.values()];
   const arrows = [...doc.arrows.values()];
@@ -610,20 +632,21 @@ function mechanismSpan(doc: Doc, which: 'startGap' | 'endGap', value: number | n
   const r = arrows[which === 'startGap' ? 0 : 1];
   if (!a || !r) return null;
   const end = which === 'startGap' ? r.tail : r.head;
-  const edge = nearestOnBoxes(measureOf(doc).atomBoxes(a), end) ?? a;
+  // (a tail is off the lone pair's dots where one is drawn)
+  const pair = which === 'startGap' ? [...doc.shapes.values()][0] : undefined;
+  const dots = pair && [{ x: pair.x1, y: pair.y1 }, { x: pair.x2, y: pair.y2 }];
+  const mid = dots && { x: (dots[0].x + dots[1].x) / 2, y: (dots[0].y + dots[1].y) / 2 };
+  const off = mid && Math.hypot(end.x - mid.x, end.y - mid.y);
+  const reach = dots && Math.hypot(dots[1].x - dots[0].x, dots[1].y - dots[0].y) / 2;
+  const edge = mid && off && reach !== undefined ? { x: mid.x + (end.x - mid.x) * reach / off, y: mid.y + (end.y - mid.y) * reach / off } : nearestOnLetters(measureOf(doc), a, end);
   const measured = Math.hypot(end.x - edge.x, end.y - edge.y);
   return { from: edge, to: end, label: `${(value ?? measured).toFixed(1)} pt` };
 }
 
-/** The point of these boxes nearest p. */
-function nearestOnBoxes(boxes: { x1: number; y1: number; x2: number; y2: number }[], p: { x: number; y: number }): { x: number; y: number } | null {
-  let best: { x: number; y: number } | null = null, bd = Infinity;
-  for (const b of boxes) {
-    const q = { x: Math.max(b.x1, Math.min(p.x, b.x2)), y: Math.max(b.y1, Math.min(p.y, b.y2)) };
-    const d = Math.hypot(q.x - p.x, q.y - p.y);
-    if (d < bd) { bd = d; best = q; }
-  }
-  return best;
+/** The point of an atom's label's letters nearest p (the atom itself where it has none). */
+function nearestOnLetters(m: Measure, a: Atom, p: { x: number; y: number }): { x: number; y: number } {
+  const inks = m.atomInk?.(a) ?? [];
+  return inks.length ? inks.map((ink) => inkNearest(p, ink)).reduce((x, y) => (Math.hypot(y.x - p.x, y.y - p.y) < Math.hypot(x.x - p.x, x.y - p.y) ? y : x)) : a;
 }
 
 /** The scheme distances a settings box sets, as they come out in a laid-out sample scheme. */
@@ -724,12 +747,14 @@ export function schemeSpan(doc: Doc, key: string, scheme: Partial<SchemePrefs>):
 }
 
 /** The drawing mechanismPreview shows: hydroxide, acetone and the two curved arrows, drawn with these gaps. */
-export function mechanismDoc(gaps: { start: number | null; end: number | null }, style?: DocStyle): Doc {
+export function mechanismDoc(gaps: { start: number | null; end: number | null; fromMinus?: boolean }, style?: DocStyle): Doc {
   const doc = new Doc();
   if (style) doc.style = { ...style };
   const L = doc.style.bondLength;
   const was = { ...arrowGaps };
-  Object.assign(arrowGaps, gaps);
+  const minus = arrowRules.fromMinus;
+  Object.assign(arrowGaps, { start: gaps.start, end: gaps.end });
+  arrowRules.fromMinus = !!gaps.fromMinus;
   try {
     doc.bulk(() => {
       const c = doc.addAtom(0, 0), o = doc.addAtom(0, -L, 8);
@@ -740,16 +765,17 @@ export function mechanismDoc(gaps: { start: number | null; end: number | null },
       const m = measureOf(doc);
       const lw = doc.style.arrowWidth ?? doc.style.lineWidth;
       for (const [from, to] of [[{ kind: 'atom', id: oh.id }, { kind: 'atom', id: c.id }], [{ kind: 'bond', id: co.id }, { kind: 'atom', id: o.id }]] as const) {
-        const push = pushArrow(doc, m, from, to);
+        const push = pushArrow(doc, m, from, to, { addPair: true, fishhook: false });
         if (!push) continue;
+        if (push.pair) doc.addShape({ kind: 'symbol', symbol: 'LonePair', ...pairBox(push.pair.at, push.pair.dir) });
         doc.addArrow({
           tail: push.tail, head: push.head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false,
-          sweep: push.bez ? 0 : push.sweep, ...(push.bez ? { bez: push.bez } : {}),
+          sweep: push.bez ? 0 : push.sweep, ...(push.bez ? { bez: push.bez, ...(push.ellipse ? { ellipse: push.ellipse } : {}) } : {}),
           headLength: push.small ? lw * SMALL_HEAD.length : doc.style.arrowHeadLength ?? lw * 10, headWidth: push.small ? lw * SMALL_HEAD.width : doc.style.arrowHeadWidth ?? lw * 2.5,
           ...(doc.style.arrowWidth !== undefined ? { lineWidth: doc.style.arrowWidth } : {}),
         });
       }
     });
-  } finally { Object.assign(arrowGaps, was); }
+  } finally { Object.assign(arrowGaps, was); arrowRules.fromMinus = minus; }
   return doc;
 }

@@ -234,7 +234,7 @@ export const TABLE_I = `43|H|hydrogen|0.00|0.00|0.03|0.00||[*][H]
 139|NHCONH2|ureido|-0.03|-0.24|0.09|-0.33|156|[*]NC(N)=O
 140|N(Me)NO2|methyl(nitro)amino|0.49|0.61|0.43|0.18|112|[*]N(C)[N+](=O)[O-]
 141|NHCSNH2|thioureido|0.22|0.16|0.26|-0.10|158|[*]NC(N)=S
-145|SOMe|methoxysulfanyl|0.21|0.17|0.24|-0.07|74|[*]SOC
+145|S-OMe|methoxysulfanyl|0.21|0.17|0.24|-0.07|74|[*]SOC
 146|OS(=O)CH3|methanesulfinyloxy|0.44|0.45|0.43|0.02|74|[*]OS(C)=O
 147|S(O)OMe|methoxysulfinyl|0.50|0.54|0.47|0.07|74|[*]S(=O)OC
 149|SSO2Me|(methylsulfonyl)sulfanyl|0.43|0.54|0.38|0.16|74|[*]SS(C)(=O)=O
@@ -260,7 +260,7 @@ export const TABLE_I = `43|H|hydrogen|0.00|0.00|0.03|0.00||[*][H]
 178|CH=NSO2CF3|(trifluoromethylsulfonylimino)methyl|0.76|1.00|0.63|0.37|63|[*]C=NS(=O)(=O)C(F)(F)F
 179|OCF2CHF2|1,1,2,2-tetrafluoroethoxy|0.34|0.25|0.38|-0.13|178|[*]OC(F)(F)C(F)F
 180|SCF2CHF2|1,1,2,2-tetrafluoroethylthio|0.38|0.47|0.35|0.12|178|[*]SC(F)(F)C(F)F
-181|tetrazolyl disulfide (drawn)|5-(1H-tetrazol-5-yldisulfanyl)tetrazol-1-yl|0.63|0.64|0.60|0.04|165|[*]n1nnnc1SSc1nnn[nH]1
+181|tetrazolyl disulfide|5-(1H-tetrazol-5-yldisulfanyl)tetrazol-1-yl|0.63|0.64|0.60|0.04|165|[*]n1nnnc1SSc1nnn[nH]1
 182|SC≡CH|ethynylthio|0.26|0.19|0.30|-0.11|74|[*]SC#C
 183|SCH=CHCl|(2-chlorovinyl)thio|0.31|0.24|0.34|-0.10|105|[*]SC=CCl
 184|SeCH=CHCl|(2-chlorovinyl)selanyl|0.28|0.26|0.30|-0.04|105|[*][Se]C=CCl

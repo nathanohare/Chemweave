@@ -4,12 +4,13 @@
 
 import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, unreadNote, type OutFormat, type Written } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, emptyNote, unreadNote, type OutFormat, type Written } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
-import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
+import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, notForTerminal, runFigureCommand } from './figure-tools';
+import { plainLine, plainText } from './plain-text';
 import { CLI_PART_NESTING, MAX_PART_NESTING, setPartNesting } from '../io/xml';
 
 /** --dpi and --background for PNG pictures. */
@@ -76,7 +77,7 @@ async function exists(path: string): Promise<boolean> {
   try { await access(path); return true; } catch { return false; }
 }
 
-const log = (s: string) => process.stderr.write(s + '\n');
+const log = (s: string) => process.stderr.write(plainText(s) + '\n');
 
 /** Write the output of a command that makes one file (draw): to standard output for "-". */
 async function put(path: string, w: Written, force: boolean): Promise<void> {
@@ -140,6 +141,8 @@ async function draw(inputs: string[], o: Opts): Promise<number> {
   if (!o.output) throw new UsageError('Give the file to write with -o.');
   const format = formatFrom(o.to, o.output);
   pngOnly(format, o);
+  const why = o.output === '-' ? notForTerminal(format) : null;
+  if (why) throw new UsageError(why);
   const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
   for (const w of d.warnings) log(`Name reader: ${w}`);
   const w = await writeDrawing(d, format, o.png);
@@ -157,11 +160,12 @@ async function info(inputs: string[], o: Opts): Promise<number> {
       // (--smiles and --name say it is not a file, even when a file has that name)
       const typed = o.smiles || o.name;
       if (!typed && await exists(x)) {
-        const { drawings, unread, notes } = await readDrawings(x, new Uint8Array(await readFile(x)));
+        const { drawings, unread, notes, empty } = await readDrawings(x, new Uint8Array(await readFile(x)));
         const left = unreadNote(x, unread);
         if (left) { log(left); problems++; }
         // (what a Word or PowerPoint reader noted about the file's own text is shown, not a failure)
         for (const n of notes ?? []) log(`Note: ${n}`);
+        if (empty?.length) log(`Note: ${emptyNote(x, empty)}`);
         for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
       } else if (!typed && IN_EXTENSIONS.includes(ext)) {
         // (text ending in a file extension Chemweave reads was meant as a file)
@@ -178,30 +182,45 @@ async function info(inputs: string[], o: Opts): Promise<number> {
   }
   if (o.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return problems ? 1 : 0; }
   for (const r of results) {
-    process.stdout.write(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}\n`);
+    process.stdout.write(`${plainLine(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}`)}\n`);
     if (!r.structures.length) process.stdout.write('  No structures.\n');
     r.structures.forEach((s, i) => {
       // (numbered as set_stereo counts structures: a salt grouped with its counterions names theirs too)
       // (also for one entry that is a grouped salt, or not structure 1: the JSON says it, so the text does; outside review of #1285)
       const head = r.structures.length > 1 || s.includes?.length || (s.structure && s.structure !== 1) ? `  Structure ${s.structure || i + 1}${s.includes ? ` (with ${s.includes.length === 1 ? 'structure' : 'structures'} ${s.includes.join(', ')})` : ''}\n` : '';
-      if (s.error) { process.stdout.write(`${head}    ${s.error}\n`); return; }
+      if (s.error) { process.stdout.write(`${head}    ${plainLine(s.error)}\n`); return; }
       process.stdout.write(head + [
         `Formula: ${s.formula}${s.charge ? ` (charge ${s.charge > 0 ? '+' : ''}${s.charge})` : ''}`,
         // (none for a structure with a wildcard atom: its note says why)
         ...(s.mw !== null ? [`Molecular weight: ${s.mw.toFixed(2)} g/mol`] : []),
         ...(s.exactMass !== null ? [`Exact mass: ${s.exactMass.toFixed(4)}`] : []),
+        // (a polymer's masses, per repeat unit and for the end groups, as the Analysis panel gives them)
+        ...(s.polymer ? [
+          ...s.polymer.units.map((u) => `Repeat unit (${u.formula})${u.text}: ${u.mw.toFixed(2)} g/mol, exact mass ${u.exactMass.toFixed(4)}`),
+          ...(s.polymer.endsMw === null || s.polymer.endsExactMass === null ? [`End groups ${s.polymer.ends ? `${s.polymer.ends} and` : 'with'} a wildcard atom (*): no masses`]
+            : s.polymer.ends ? [`End groups ${s.polymer.ends}: ${s.polymer.endsMw.toFixed(2)} g/mol, exact mass ${s.polymer.endsExactMass.toFixed(4)}`] : []),
+        ] : []),
         `SMILES: ${s.smiles ?? '(not available)'}`,
         ...(s.inchi ? [`InChI: ${s.inchi}`] : []),
         ...(s.inchiKey ? [`InChIKey: ${s.inchiKey}`] : []),
         ...(s.unreadLabels.length ? [`Labels not read as chemistry: ${s.unreadLabels.join(', ')}`] : []),
         ...(s.note ? [s.note] : []),
-      ].map((l) => `  ${l}\n`).join(''));
+      ].map((l) => `  ${plainLine(l)}\n`).join(''));
     });
   }
   return problems ? 1 : 0;
 }
 
 interface Opts { output?: string; to?: string; outDir?: string; force: boolean; json: boolean; smiles: boolean; name: boolean; png: PngOptions }
+
+/** The options each command of this file takes, beside --max-nesting (the figure commands check their own). */
+const OWN_OPTIONS: Record<string, string[] | undefined> = {
+  convert: ['output', 'to', 'out-dir', 'force', 'dpi', 'background'],
+  draw: ['output', 'to', 'force', 'dpi', 'background', 'smiles', 'name'],
+  info: ['json', 'smiles', 'name'],
+  formats: [],
+  mcp: [],
+};
 
 /** Run the command line with these arguments; the exit code. */
 export async function run(argv: string[]): Promise<number> {
@@ -235,11 +254,13 @@ export async function run(argv: string[]): Promise<number> {
     png = pngOptions(v.dpi, v.background);
     if (png.background) await checkColor(png.background);
   } catch (e) { log((e as Error).message); return 2; }
-  // (the figure commands' own options are a mistake for draw, convert and info, not ignored)
-  if (command === 'convert' || command === 'draw' || command === 'info') {
-    const stray = Object.keys(FIGURE_OPTIONS).find((k) => v[k as keyof typeof v] !== undefined);
+  // (another command's options are a mistake for these, not ignored)
+  const own = Object.hasOwn(OWN_OPTIONS, command) ? OWN_OPTIONS[command] : undefined;
+  if (own) {
+    const stray = Object.keys(v).find((k) => k !== 'max-nesting' && !own.includes(k) && v[k as keyof typeof v] !== undefined);
     if (stray) { log(`--${stray} is not an option of chemweave ${command}.`); return 2; }
   }
+  if ((command === 'formats' || command === 'mcp') && rest.length) { log(`chemweave ${command} takes no file.`); return 2; }
   const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
   try {
     switch (command) {
