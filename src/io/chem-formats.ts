@@ -40,7 +40,7 @@ import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30L
 import { allSpecies, captionReading, captionSpecies, loneIon, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype } from './xml';
 import { atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
@@ -2498,10 +2498,10 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
 }
 
 /** The atoms `ids` with each numbered repeat group drawn out, as the kept molfile writes them (drawingMolfileToKeep). */
-function drawnOut(doc: Doc, ids: number[]): { md: Doc; mids: number[]; owners: MolfileOptions['flagOwners']; reps: RepeatToWrite[] | undefined } {
+function drawnOut(doc: Doc, ids: number[]): { md: Doc; mids: number[]; owners: MolfileOptions['flagOwners']; reps: RepeatToWrite[] | undefined; x: RepeatExpansion | null } {
   const groups = repeatGroups(doc);
   const x = groups.length ? expandNumbered(doc, ids, groups) : null;
-  return { md: x?.doc ?? doc, mids: x?.ids ?? ids, owners: x ? flagOwners(doc) : undefined, reps: groups.length ? repeatsToWrite(doc, ids, x) : undefined };
+  return { md: x?.doc ?? doc, mids: x?.ids ?? ids, owners: x ? flagOwners(doc) : undefined, reps: groups.length ? repeatsToWrite(doc, ids, x) : undefined, x };
 }
 
 /**
@@ -2522,9 +2522,9 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   // atoms alone are, for every program that reads it, and reads back here as drawn, its brackets
   // and the unit shown, for the picture and Edit Structure; the chiral flags from the drawing, which
   // the drawn-out copy has no shapes for)
-  const { md, mids, owners, reps } = drawnOut(doc, ids);
+  const { md, mids, owners, reps, x } = drawnOut(doc, ids);
   const plain = molfileToKeep(md, mids, [], owners, notes ? plainMols : undefined, reps);
-  const ions = drawingSpecies(doc);
+  const ions = speciesDrawnOut(drawingSpecies(doc), x);
   if (ions.length) {
     const ionMols: MolNoteSource[] = [];
     const out = molfileToKeep(md, mids, ions, owners, notes ? ionMols : undefined, reps);

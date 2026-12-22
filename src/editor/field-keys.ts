@@ -78,6 +78,21 @@ const heldBy = (el: HTMLElement): string => (el.tagName === 'INPUT' || el.tagNam
 /** The box's text counts as nothing of its own to undo from here on: it was just used (Replace All) or saved. */
 export function settleField(el: HTMLElement): void { typedIn.set(el, { was: heldBy(el), typed: false }); }
 
+/** Boxes whose text is being saved as a step of an SI project's Undo, with the text being saved. */
+const saving = new Map<HTMLElement, string>();
+
+/** The box's text is being saved: it is the project's to undo once that is a step of its Undo (fieldsSaved), and still the box's if it never is (nothing changed, or it could not be saved). */
+export function savingField(el: HTMLElement): void { saving.set(el, heldBy(el)); }
+
+/** The project's Undo has a change in it: the boxes saved with it have nothing of their own to undo but what was typed meanwhile. */
+export function fieldsSaved(): void {
+  for (const [el, text] of saving) {
+    if (heldBy(el) === text) settleField(el);
+    else { const s = typedIn.get(el); if (s) s.was = text; }
+  }
+  saving.clear();
+}
+
 /**
  * Does Undo (or Redo) belong to the text box the keys are in? It does while the box holds something
  * typed in it since the keys came to it; a box nobody has typed in has nothing to undo, so the key

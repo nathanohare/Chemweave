@@ -13,6 +13,10 @@ import { parseUserTable } from '../src/kb/tables';
 import { DocLayouter } from '../src/document/doc-layout';
 import { newDocument, type DocText } from '../src/document/document';
 import { compileSi, type CompileHost } from '../src/si/compile-doc';
+import { unbalancedIons } from '../src/chem/counterion';
+import { repeatGroups } from '../src/chem/polymer';
+import { plainMeasure } from '../src/chem/reaction';
+import { drawingMolfileToKeep, keptMolfileDoc, molfileToSave } from '../src/io/chem-formats';
 import { insertText } from '../src/si/custom-text';
 import { MemoryFolder } from '../src/si/folder';
 import { rowFields } from '../src/si/ms-parse';
@@ -46,6 +50,31 @@ describe('a counterion typed as text inside repeat brackets', () => {
     const [inside, outside] = [18, 60].map((y) => { const d = salt('n', y); return descriptorSig(d, new Set(d.atoms.keys())); });
     expect(inside).not.toBe(outside);
   }, 120_000);
+
+  it('is in a saved molfile once for each unit, inside the brackets, which read back as drawn', async () => {
+    // (the library's file code asks for the browser's window)
+    vi.stubGlobal('window', globalThis);
+    const { libraryForms } = await import('../src/library/structures');
+    vi.unstubAllGlobals();
+    const atoms = (mb: string) => [...mb.matchAll(/^ +-?[\d.]+ +-?[\d.]+ +-?[\d.]+ ([A-Z][a-z]?) /gm)].map((m) => m[1]).sort().join('');
+    for (const write of [(d: Doc) => molfileToSave(d, [...d.atoms.keys()]).molblock, (d: Doc) => drawingMolfileToKeep(d), (d: Doc) => libraryForms(d, { atoms: [...d.atoms.keys()], ions: [...d.captions.values()] }).molfile]) {
+      const mb = write(salt('3', 18));
+      expect(atoms(mb)).toBe('CCClClClNNN');
+      const back = keptMolfileDoc(mb, new Doc().style)!;
+      expect([...back.atoms.values()].map((a) => a.z).sort((a, b) => a - b)).toEqual([6, 6, 7, 17]);
+      expect(repeatGroups(back).map((g) => [g.text, g.inner.length])).toEqual([['3', 2]]);
+    }
+    expect(molfileToSave(salt('3', 18), [1, 2, 3]).chargeLeft).toBeUndefined();
+    // (a polymer's n keeps its one unit)
+    expect(atoms(molfileToSave(salt('n', 18), [1, 2, 3]).molblock)).toBe('CCClN');
+  });
+
+  it('balances the charge of each unit, so there is no warning', () => {
+    const left = (y: number) => { const d = salt('3', y), m = plainMeasure(d); return [...unbalancedIons(d, (id) => m.captionBox(d.captions.get(id)!), () => -1).values()]; };
+    expect(left(18)).toEqual([]);
+    // (typed outside the brackets, two are missing)
+    expect(left(40)).toEqual([2]);
+  });
 });
 
 describe('an imported table with the heading 1H twice', () => {
@@ -54,6 +83,9 @@ describe('an imported table with the heading 1H twice', () => {
     const t = parseUserTable('Solvent\tImpurity\t1H\t1H\nCDCl3\tEthyl acetate\t2.05\t4.12\nCDCl3\tAcetone\t2.17\t', 'Mine', 'mine')!;
     expect(t.columns.map((c) => c.label)).toEqual(['Solvent', 'Impurity', '1H', '1H (2)']);
     expect(importedPeaks(JSON.stringify([t]), 'CDCl3', '1H')).toEqual([{ name: 'Ethyl acetate', shift: 2.05 }, { name: 'Ethyl acetate', shift: 4.12 }, { name: 'Acetone', shift: 2.17 }]);
+    // (a number of the heading's own stays)
+    const own = parseUserTable('Solvent\t1H Adduct (2)\t1H Adduct (3)\nCDCl3\t2.05\t4.12', 'Mine', 'mine')!;
+    expect(importedPeaks(JSON.stringify([own]), 'CDCl3', '1H').map((p) => p.name)).toEqual(['Adduct (2)', 'Adduct (3)']);
   });
 });
 
@@ -66,7 +98,9 @@ describe('numbers in reports', () => {
   });
   it('a four-part ratio in a table cell is read whole however its colons are spaced', () => {
     expect(rowFields({ dr: '70 : 20:5 : 5' }).dr).toBe('70:20:5:5');
+    for (const t of ['70:20:5 : 5', '70:20:5: 5', '70:20:5 :5', '70 : 20 : 5:5', '70: 20: 5:5', '70: 20: 5 :5']) expect(rowFields({ dr: t }).dr, t).toBe('70:20:5:5');
     expect(rowFields({ dr: '90 : 5:5' }).dr).toBe('90:5:5');
+    expect(rowFields({ dr: '90:5:5a' }).dr).toBe('90:5:5');
   });
 });
 

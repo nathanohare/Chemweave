@@ -454,7 +454,8 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
  * inside the brackets of a group, a Cl⁻ typed beside each unit's cation, is there once for each unit, as a drawn
  * counterion there is. A copy goes where its unit does, and says where the text box itself is (`from`).
  */
-export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonly T[], x: Pick<RepeatExpansion, 'doc' | 'drawn'>): T[] {
+export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonly T[], x: Pick<RepeatExpansion, 'doc' | 'drawn'> | null): T[] {
+  if (!x) return [...species];
   return species.flatMap((sp) => {
     let all: T[] = [sp];
     // (the groups inside others come first, so an outer one copies what an inner one made)
@@ -468,8 +469,8 @@ export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonl
   });
 }
 
-/** The molfile atoms (0-based) a text box read as chemistry was written as, and where the text box is in the drawing. */
-export interface TypedAtoms { x: number; y: number; atoms: number[] }
+/** The molfile atoms (0-based) a text box read as chemistry was written as, and where the text box is in the drawing. `copy`: for a later unit of a group drawn out (speciesDrawnOut), after the first unit's. */
+export interface TypedAtoms { x: number; y: number; atoms: number[]; copy?: true }
 
 /**
  * The pairs `fragments` is asked to break for each bond the drawing-out moved (`moved`), by the

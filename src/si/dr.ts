@@ -15,9 +15,9 @@ export const CELL_NOTE = String.raw`(?!d\.?r)[a-z](?:,[a-z])*(?![\w-])`;
 
 /** Three parts or more, every colon spaced the same way, or the first set apart ("90 : 5:5"; not the last, "dr 10:1 : 5 examples"), or, in a cell, which holds the ratio alone, any way; `num` is the pattern of one part. */
 const partsOf = (num: string, cell: boolean): string => {
-  const end = cell ? `(?:(?=${CELL_NOTE})|${END})` : END;
+  const end = cell ? `(?:(?=${CELL_NOTE})|${END})(?!\\s*:\\s*\\d)` : END;
   const more = (colon: string): string => String.raw`${num}(?:${colon}${num}){2,6}${end}`;
-  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}${cell ? String.raw`(?!\s*:\s*\d)` : ''}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
+  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
 };
 
 /** The pattern of a dr: all its parts, else its two. `cell`: in a table's cell or a value of its own, where a letter after it is a footnote's, not a unit. */

@@ -159,15 +159,14 @@ export class MemoryFolder implements SiFolder {
   /** The project's own folder in that file ("" at its top, or the one folder there): the paths in `renamed` start above it. */
   renamedRoot = '';
   constructor(readonly where = 'memory') {}
-  /** Each file's `change` number: a new array of bytes for a path is a change. */
-  private changes = new Map<string, { bytes: Uint8Array; at: number }>();
+  /** Each file's `change` number, by its bytes: new bytes for a path, or bytes written again, are a change. */
+  private changes = new WeakMap<Uint8Array, number>();
   private changed = 0;
   private changedAt(k: string): number {
     const bytes = this.files.get(k)!;
-    const was = this.changes.get(k);
-    if (was?.bytes === bytes) return was.at;
-    this.changes.set(k, { bytes, at: ++this.changed });
-    return this.changed;
+    let at = this.changes.get(bytes);
+    if (at === undefined) this.changes.set(bytes, (at = ++this.changed));
+    return at;
   }
   private async ask(rel: string): Promise<void> { if (this.beforeChange && !unguarded(rel)) await this.beforeChange(rel); }
 
@@ -177,7 +176,7 @@ export class MemoryFolder implements SiFolder {
   }
   async readBytes(rel: string): Promise<Uint8Array | null> { return this.files.get(inside(rel) ?? '\0') ?? null; }
   async writeText(rel: string, text: string): Promise<void> { const r = norm(rel); await this.ask(r); this.files.set(r, new TextEncoder().encode(text)); }
-  async writeBytes(rel: string, bytes: Uint8Array): Promise<void> { const r = norm(rel); await this.ask(r); this.files.set(r, bytes); }
+  async writeBytes(rel: string, bytes: Uint8Array): Promise<void> { const r = norm(rel); await this.ask(r); this.changes.delete(bytes); this.files.set(r, bytes); }
   async exists(rel: string): Promise<boolean> {
     const r = inside(rel);
     if (r === null) return false;

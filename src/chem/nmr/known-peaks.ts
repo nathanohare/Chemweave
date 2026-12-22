@@ -436,10 +436,11 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
 /** An impurity's name from its shift column's label, without the nucleus, unit or "chemical shift"
  *  ("13C Acetone", "1H NMR: Acetone (ppm)" -> Acetone), or '' when the label names nothing else
  *  ("Chemical shift, 1H (ppm)"). */
-function columnName(c: KbColumn): string {
+function columnName(c: KbColumn, columns: readonly KbColumn[] = []): string {
   if (typeof c.label !== 'string') return '';
   // (a heading the table has twice is numbered when it is imported, "1H (2)": the number names nothing)
-  let l = trimChars(c.label.normalize('NFKC').trimEnd().replace(/ \(\d{1,4}\)$/, '')
+  const own = c.label, first = own.replace(/ \(\d{1,4}\)$/, '');
+  let l = trimChars((first !== own && columns.some((x) => x.label === first) ? first : own).normalize('NFKC')
     .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
     .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' '), ' :,;-–/').trim();
   const outer = /^\((.*)\)$/.exec(l);
@@ -503,7 +504,7 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
       if (solventCol && (solventCol.headed || !perSolvent.length) && !inCol(r[solventCol.col.key])) continue;
       // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
       // (rows by solvent: each peak is the impurity its column names, "13C Acetone" -> Acetone)
-      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
+      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c, t.columns) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
     }
   }
   return out;

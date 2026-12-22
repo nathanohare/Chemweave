@@ -20,7 +20,7 @@ import { loneIon, readSpecies } from './species';
 import { diatomicBridge } from './diatomic-bridge';
 import { givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
-import type { Vec } from '../geom';
+import { inPolygon, type Vec } from '../geom';
 import { expandNumbered, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
@@ -231,7 +231,7 @@ export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number
  * the same order in each (the first unit the drawn one; one unit only for a group not drawn out),
  * its count (MUL) or label (SRU), and its brackets' ends as drawn (the labelled bracket last).
  */
-export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean; /** The labeled bracket, of one not drawn out. */ id?: number }
+export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean; /** The labeled bracket, of one not drawn out. */ id?: number; /** The region between the brackets: a text box in it read as chemistry is in the group too. */ poly?: Vec[] }
 
 /** What a connection table holds besides atoms and bonds. */
 export interface CtabExtra {
@@ -632,8 +632,8 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
     if (d) {
       if (d.nested) continue;
       const order = [...d.units[0].keys()];
-      out.push({ kind: 'MUL', units: d.units.map((u) => order.map((id) => u.get(id)!)), mult: d.units.length, label: g.text, brackets, ...round });
-    } else if (g.count === 1) out.push({ kind: 'MUL', units: [g.inner], mult: 1, label: g.text, brackets, ...round });
+      out.push({ kind: 'MUL', units: d.units.map((u) => order.map((id) => u.get(id)!)), mult: d.units.length, label: g.text, brackets, poly: g.poly, ...round });
+    } else if (g.count === 1) out.push({ kind: 'MUL', units: [g.inner], mult: 1, label: g.text, brackets, poly: g.poly, ...round });
     else {
       // (inside a group drawn out, its copies made: not written as one unit. One round groups drawn
       // out (a polymer's n, or a count too large, round a numbered group) is written with every atom
@@ -644,7 +644,7 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
       // (one partly in a group drawn out has no unit of its own to keep: written as one unit, and said)
       if ([...drawn.values()].some((o) => !held.includes(o) && g.inner.some((id) => o.group.inner.includes(id)))) { dropped?.push(g); continue; }
       const all = [...new Set([...g.inner, ...held.flatMap((o) => o.units.flatMap((u) => [...u.values()]))])];
-      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, ...round, id: g.label.id });
+      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, poly: g.poly, ...round, id: g.label.id });
     }
   }
   return out;
@@ -671,7 +671,7 @@ export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<Molf
   // the bonds of the rest of the drawing, which would make a V3000 molfile with no reason given,
   // and so an RXN V2000 file holding it; review of #1353)
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
-  const ex = toMolfile(md, mids, name, { ...o, files: true, ...(x ? { flagOwners: flagOwners(doc), drawing: doc } : {}), ...(reps.length ? { repeats: reps } : {}) });
+  const ex = toMolfile(md, mids, name, { ...o, ...(o.species ? { species: speciesDrawnOut(o.species, x) } : {}), files: true, ...(x ? { flagOwners: flagOwners(doc), drawing: doc } : {}), ...(reps.length ? { repeats: reps } : {}) });
   const out = x ? { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : ex;
   return lost ? { ...out, repeatsDropped: lost } : out;
 }
@@ -1389,7 +1389,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const sp of opts.species ?? []) {
     const base = atoms.length;
     pushWritten(((files || opts.coordination) && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
-    typed.push({ x: sp.from?.x ?? sp.x, y: sp.from?.y ?? sp.y, atoms: atoms.slice(base).map((_, k) => base + k) });
+    typed.push({ x: sp.from?.x ?? sp.x, y: sp.from?.y ?? sp.y, atoms: atoms.slice(base).map((_, k) => base + k), ...(sp.from ? { copy: true as const } : {}) });
   }
   const bondAt = new Map<number, [number, number]>();
   const seen = new Set<number>();
@@ -1648,7 +1648,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
   }
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
-  const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first) : [];
+  const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first, typed) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
   const out = { map, bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
@@ -1697,7 +1697,7 @@ function unflaggedRanks(drawing: Doc, owners: Map<number, Shape>, above: number)
  * reader can match each copied atom to the one shown. A group whose units don't come out alike (an
  * atom left out, a label written differently) is not written.
  */
-function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup[], n: number, L: number, first: { x: number; y: number }): MRepeat[] {
+function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup[], n: number, L: number, first: { x: number; y: number }, typed: readonly TypedAtoms[] = []): MRepeat[] {
   const at = new Map<number, number>();
   map.forEach((id, i) => { if (id >= 0 && !at.has(id)) at.set(id, i); });
   const own = new Map<number, number[]>();
@@ -1710,6 +1710,14 @@ function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup
     const sizes = units[0].map((x) => x!.length);
     if (units.some((u) => u.length !== sizes.length || u.some((x, k) => x!.length !== sizes[k]))) continue;
     const flat = units.map((u) => u.flatMap((x) => x!));
+    // (a counterion typed as text inside the brackets, once for each unit: with its unit, as a drawn one is)
+    const boxes: number[][][] = [];
+    for (const t of typed) {
+      if (!g.poly || !inPolygon(t, g.poly)) continue;
+      if (t.copy) boxes.at(-1)!.push(t.atoms); else boxes.push([t.atoms]);
+    }
+    if (g.kind === 'SRU') for (const b of boxes) for (const a of b) flat[0] = [...flat[0], ...a];
+    else if (boxes.every((b) => b.length === flat.length)) for (const b of boxes) b.forEach((a, k) => { flat[k] = [...flat[k], ...a]; });
     const all = flat.flat();
     if (new Set(all).size !== all.length || all.some((k) => k < 0 || k >= n)) continue;
     out.push({ kind: g.kind, atoms: all, parents: flat[0], mult: g.mult, label: g.label, brackets: g.brackets.map(([p, q]) => [(p.x - first.x) / L, -(p.y - first.y) / L, (q.x - first.x) / L, -(q.y - first.y) / L]), ...(g.round ? { round: true } : {}) });

@@ -18,6 +18,7 @@ import { SiRichBox } from '../src/ui/si-rich';
 import { SiSpectraPage } from '../src/ui/si-spectra';
 import { siSettingsWindow } from '../src/ui/si-settings';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import type { JournalFolder } from '../src/si/journal';
 import { idTableOf, type Json } from '../src/si/project';
 import { flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
 
@@ -128,7 +129,8 @@ describe('Undo in an SI text box after it was saved', () => {
   it('is the project’s, and the box’s again once something more is typed', () => {
     fieldKeys.watchFieldTyping?.();
     const saved: string[] = [];
-    const box = new SiRichBox('Dry', { changed: (t: string) => { saved.push(t); } } as never);
+    let stored = true;
+    const box = new SiRichBox('Dry', { changed: (t: string) => { saved.push(t); if (stored) fieldKeys.fieldsSaved(); } } as never);
     // (jsdom doesn't say which boxes can be typed in)
     Object.defineProperty(box.el, 'isContentEditable', { value: true });
     document.body.append(box.el);
@@ -144,10 +146,17 @@ describe('Undo in an SI text box after it was saved', () => {
     box.el.textContent = 'Dry over MgSO4, filter';
     box.el.dispatchEvent(new Event('input', { bubbles: true }));
     expect(fieldKeys.fieldKeepsUndo(box.el)).toBe(true);
+    // (a save that changed nothing, or failed, is no step of the project's Undo: the typing is still the box's)
+    stored = false;
+    box.commit();
+    expect(saved).toHaveLength(2);
+    expect(fieldKeys.fieldKeepsUndo(box.el)).toBe(true);
   });
   it('is the project’s in a compound’s boxes and the front page’s too', async () => {
     fieldKeys.watchFieldTyping?.();
     const { p } = await openProject();
+    // (as the app does)
+    (p.folder as JournalFolder).onRecord = () => fieldKeys.fieldsSaved();
     const mode = makeMode(), tab = tabOf(p);
     tab.sheetState = { pick: { kind: 'compound', id: p.compounds[0].id } };
     show(mode, tab);

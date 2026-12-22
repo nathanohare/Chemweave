@@ -260,8 +260,8 @@ function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: num
 }
 
 /** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
-const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
-const colShut = (s: Sheet, c: number): boolean => s.hiddenCols.has(c) || s.colWidths.get(c) === 0;
+export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
+export const colShut = (s: Sheet, c: number): boolean => s.hiddenCols.has(c) || s.colWidths.get(c) === 0;
 
 export class SheetView {
   wb: Workbook | null = null;
@@ -402,8 +402,7 @@ export class SheetView {
     this.scroller.addEventListener('keydown', (e) => this.onKey(e));
     this.input.addEventListener('keydown', (e) => this.onInputKey(e));
     this.input.addEventListener('input', () => { this.pointRef = null; this.fitInput(); this.host.typing(this.input.value); });
-    // (a click in the formula itself ends pointing: a Shift+click after it doesn't replace the last reference)
-    this.input.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.pointRef = null; });
+    this.input.addEventListener('pointerdown', (e) => e.stopPropagation());
     new ResizeObserver(() => this.render()).observe(this.scroller);
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const view = this;
@@ -559,7 +558,7 @@ export class SheetView {
     } else if (style?.wrap && c.input) {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
-      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align);
+      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align ?? formatValue(s.value(row, col), style.numFmt).align);
       const lines = this.linesOf(s.shownText(row, col), this.font(style, 1), w);
       h = lines * this.lineHeight(style) + 6;
     } else if (style?.rotate && c.input) {

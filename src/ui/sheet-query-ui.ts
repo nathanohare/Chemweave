@@ -1089,8 +1089,8 @@ export class SheetQueries {
     const w = this.paneWin;
     if (!w || ToolWindow.open !== w || w.guard?.()) return;
     if (this.paneOf?.queries === this.wb.queries && this.paneOf.places === this.placesNow()) return;
-    const at = document.activeElement, buttons = () => [...(this.paneWin?.d.querySelectorAll<HTMLElement>('button') ?? [])];
-    const held = at instanceof HTMLElement ? buttons().indexOf(at) : -1, name = at?.textContent;
+    const at = document.activeElement, name = at?.textContent;
+    const query = at instanceof HTMLElement && w.d.contains(at) ? at.closest<HTMLElement>('.qp-item')?.dataset.query : undefined;
     const { left, top, right } = w.d.style;
     const down = w.body.scrollTop, listDown = w.body.querySelector('.qp-list')?.scrollTop ?? 0;
     this.queriesPane();
@@ -1104,8 +1104,8 @@ export class SheetQueries {
     const list = now.body.querySelector('.qp-list');
     if (list) list.scrollTop = listDown;
     if (at instanceof HTMLElement && at.isConnected) at.focus({ preventScroll: true });
-    // (a button of the window itself: the one in its place now, when it is the same one)
-    else if (held >= 0 && buttons()[held]?.textContent === name) buttons()[held].focus({ preventScroll: true });
+    // (a query's button: the same one of the same query)
+    else if (query) [...now.body.querySelectorAll<HTMLElement>(`.qp-item[data-query="${query}"] button`)].find((b) => b.textContent === name)?.focus({ preventScroll: true });
   }
 
   /** The Queries & Connections window, drawn again when it is open. */
@@ -1130,6 +1130,7 @@ export class SheetQueries {
     }
     for (const q of qs) {
       const item = el('div', 'qp-item');
+      item.dataset.query = String(Number(q.id));
       const place = queryTable(this.wb, q);
       item.append(el('strong', undefined, q.name));
       item.append(el('div', 'muted', sourceText(q.source)));

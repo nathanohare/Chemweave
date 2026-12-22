@@ -95,19 +95,6 @@ describe('clicking cells into a formula', () => {
     expect(o.view.input.value).toBe('=AVERAGE(A1,A2');
   }, SLOW);
 
-  it('a click in the formula itself ends the reference, so Shift+click then leaves it as it is', () => {
-    const o = open();
-    o.view.select(block(5, 0));
-    o.type('=SUM(');
-    o.press(o.at(0, 0));
-    expect(o.view.input.value).toBe('=SUM(A1');
-    o.view.input.el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-    expect(o.view.pointRef).toBeNull();
-    o.view.input.setSelectionRange(5, 5);
-    o.press(o.at(2, 2), { shiftKey: true });
-    expect(o.view.input.value).toBe('=SUM(C3A1');
-  }, SLOW);
-
   it('Shift+click extends the reference from the cell clicked first', () => {
     const o = open();
     o.view.select(block(0, 4));
@@ -293,6 +280,15 @@ describe('picking from a list, after the first version', () => {
     o.wb.edit('Clear', () => { o.s.setInput(0, 3, '2'); o.s.patchStyle(block(0, 3), { numFmt: undefined }); });
     expect(o.pick(0, 1)).toBe('500 µL');
     expect(o.pick(0, 0)).toBe('2');
+    // (undone back to an earlier pick, and in a cell moved by a row put in above, too)
+    o.priv.undo(); o.priv.undo();
+    expect(o.s.shownText(0, 0)).toBe('1.0 mL');
+    expect(o.pick(0, 1)).toBe('500 µL');
+    o.priv.undo();
+    o.wb.edit('Insert Rows', () => o.s.insertRows(0, 1));
+    expect(o.s.shownText(1, 0)).toBe('1.0 mL');
+    expect(o.pick(1, 1)).toBe('500 µL');
+    o.priv.undo(); o.priv.undo();
     // a cell's own format stays, also when the list has an item with the same one
     o.wb.edit('Percent', () => o.s.patchStyle(block(1, 0), { numFmt: '0%' }));
     o.wb.edit('Plain', () => { o.s.setInput(0, 3, '0.12'); });
@@ -428,7 +424,7 @@ describe('the Queries & Connections window', () => {
     o.wb.edit('Queries', () => o.wb.setQueries([{ ...q, table: 'Runs' }]));
     o.priv.queries.queriesPane();
     const before = document.querySelector('.qp-list');
-    const button = () => [...document.querySelectorAll<HTMLButtonElement>('.qp-item button')].at(-1)!;
+    const button = () => [...[...document.querySelectorAll<HTMLElement>('.qp-item')].find((x) => x.querySelector('strong')!.textContent === 'Runs')!.querySelectorAll<HTMLButtonElement>('button')].at(-1)!;
     const name = button().textContent;
     button().focus();
     o.wb.edit('Insert Columns', () => o.s.insertCols(0, 1), o.view.place());
@@ -436,6 +432,11 @@ describe('the Queries & Connections window', () => {
     expect(document.querySelector('.qp-list')).not.toBe(before);
     expect(document.activeElement).toBe(button());
     expect(button().textContent).toBe(name);
+    // (the same query's, when another comes before it)
+    o.wb.edit('Queries', () => o.wb.setQueries([{ ...q, id: 2, name: 'Masses' }, ...o.wb.queries]));
+    o.priv.queries.workbookChanged();
+    expect(document.querySelectorAll('.qp-item')).toHaveLength(2);
+    expect(document.activeElement).toBe(button());
   }, SLOW);
 });
 

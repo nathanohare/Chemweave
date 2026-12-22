@@ -65,6 +65,8 @@ export class JournalFolder implements SiFolder {
   maxHeldBytes = MAX_HELD_BYTES;
   /** Called when what Undo and Redo would do changes (for the Edit menu). */
   onChange: (() => void) | null = null;
+  /** Called when a change goes into a step (not when Undo or Redo puts one back). */
+  onRecord: (() => void) | null = null;
   /**
    * Goes up each time a file is written, moved or put back, at the start and again at the end of
    * it, so what was worked out from the folder is known to be current while this has not moved.
@@ -194,6 +196,7 @@ export class JournalFolder implements SiFolder {
   }
 
   private record(): UndoStep {
+    this.onRecord?.();
     if (!this.open) {
       this.open = { label: 'Change', changes: [] };
       this.implicit = setTimeout(() => { this.implicit = 0; if (this.depth === 0) this.finish(); }, 600) as unknown as number;
