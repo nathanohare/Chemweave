@@ -2924,7 +2924,7 @@ export class DocumentMode {
     const gone = ed.text.length === text.length - (end - start);
     if (!this.clip) return;
     if (stays.size) this.clip.paras = this.clip.paras.map((p) => ownEntries(p, stays));
-    this.clip.moved = { gone, on: true, ed, was, now: ed.t, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last } } : {}) };
+    this.clip.moved = { gone, on: true, ed, was, now: ed.t, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last: stays.size ? ownEntries(last, stays) : last } } : {}) };
   }
 
   /** After Undo or Redo: whether the text cut last is out of the document and not pasted yet, so that the next paste moves it. */
