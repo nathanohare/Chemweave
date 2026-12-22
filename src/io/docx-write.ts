@@ -12,6 +12,8 @@
 // Footnotes and endnotes are Word's own (footnotes.xml and endnotes.xml), and a table of figures
 // is Word's TOC field for a caption label (\c "Figure").
 
+import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
+import { inkGeomXml, inkLnXml } from './ink-xml';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName } from '../document/bookmarks';
 import { pagesApart, tablesApart } from '../document/split-tables';
@@ -98,6 +100,8 @@ export interface DocxDeps {
   pages?(t: DocText): string[] | undefined;
   /** How many pages the text has as laid out here (what NUMPAGES fields show in the saved file); without it, counted from where `pages` says each paragraph's page changes. */
   pageCount?(t: DocText): number | undefined;
+  /** Each endnote's page number as laid out here, for the index entries and citations marked in it. */
+  endnotePages?(t: DocText): Map<number, string> | undefined;
   /** A drawing as CDX, ChemDraw's own format, for a ChemDraw object (null when it can't be written). */
   cdx?(contents: Contents, style: DocStyle, notes?: string[]): Uint8Array | null;
   /**
@@ -241,7 +245,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
   const apart = tablesApart(pruneObjects(t), true);
-  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t)).write(title);
+  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t)).write(title);
 }
 
 /**
@@ -547,7 +551,7 @@ class DocxWriter {
 
   /** The count each caption number reached (a hidden one with no cached number is written as this). */
   private seqCounts = new Map<number, number>();
-  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number) {
+  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
     // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": without the count, the changes of label, or a
@@ -1405,23 +1409,24 @@ class DocxWriter {
     return paras.join('');
   }
 
+  /** The page of an index entry or citation: its paragraph's, or that of the endnote it is in. */
+  private markPage = (p: number, end?: number): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? this.pages?.[p] ?? '';
+
   /**
    * An index as Word's INDEX field: its lines as worked out here (Index 1 and Index 2 paragraphs,
    * letter headings in Index Heading), which Word works out again with Update Field. Columns are
    * the index's own section's (Insert Index puts it in one).
    */
   private indexField(o: Extract<DocObject, { kind: 'index' }>, ps: ParaStyle): string {
-    const pages = this.pages;
-    const items = indexItems(this.t, (p) => pages?.[p] ?? '', o.letters);
+    const items = indexItems(this.t, this.markPage, o.letters);
     return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'));
   }
 
   /** A table of authorities as Word's TOA fields: one for each category listed (Word's way), each with its heading. */
   private toaField(o: Extract<DocObject, { kind: 'toa' }>, ps: ParaStyle): string {
-    const pages = this.pages;
     const cats = o.cat ? [o.cat] : [...new Set(authorities(this.t).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
-    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, (p) => pages?.[p] ?? '', o.passim), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
+    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
   }
 
   /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma or a tab. */
@@ -1485,7 +1490,9 @@ class DocxWriter {
             const c = cite(r);
             return c ? this.tracked(r.rev, this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? ''), r) : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
           }, p.cc);
-          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${body}</w:p>`, body };
+          // (its index entries and marked citations, as a body paragraph's: Word's INDEX and TOA read XE and TA fields in notes)
+          const marks = [...(p.xe ?? []).map((m) => markField(xeInstr(m))), ...(p.ta ?? []).map((m) => markField(taInstr(m)))].join('');
+          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${marks}${body}</w:p>`, body: marks + body };
         });
         // a line after a line break (Shift+Enter) goes in the paragraph before it, and content
         // controls round whole paragraphs round theirs (#758)
@@ -1764,6 +1771,7 @@ class DocxWriter {
 
   /** A text box: Word's text box shape, with its paragraphs inside it (Word fits its height to them). */
   private async textBox(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
+    if (isInkObject(o)) return this.ink(id, o, rPr);
     const n = paraCount(rt.plainText(o.runs));
     const paras = fitParas(o.paras, n);
     const runsOf = this.splitParas(o.runs);
@@ -1814,6 +1822,16 @@ class DocxWriter {
       `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>${geom}${fill}${line}${lookRest}</wps:spPr>` +
       `<wps:txbx><w:txbxContent>${ps.join('') || '<w:p/>'}</w:txbxContent></wps:txbx>` +
       `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="${emu(BOX_PAD.x)}" tIns="${emu(BOX_PAD.y)}" rIns="${emu(BOX_PAD.x)}" bIns="${emu(BOX_PAD.y)}" anchor="${o.geo ? 'ctr' : 't'}" anchorCtr="0">${o.geo ? '<a:noAutofit/>' : '<a:spAutoFit/>'}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic>`;
+    return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${this.placed(o, cx, cy, shape)}</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
+  }
+
+  /** A line of ink: a line of Word's, through its points. */
+  private ink(id: number, o: InkObject, rPr: string): string {
+    const h = o.h ?? 0, cx = emu(o.w), cy = emu(h), line = inkObjectLine(o, { x: 0, y: 0, w: o.w, h });
+    const shape = `<wp:docPr id="${this.docPr++}" name="Ink ${id}"/><wp:cNvGraphicFramePr/>` +
+      `<a:graphic><a:graphicData uri="${WPS_NS}"><wps:wsp><wps:cNvSpPr/>` +
+      `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>${inkGeomXml(line.pts, o.w, h)}<a:noFill/>` +
+      `${inkLnXml(line.width, o.clear ?? 0, (inside) => `<a:srgbClr val="${hex6(o.fill ?? '#000000')}">${inside}</a:srgbClr>`)}</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>`;
     return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${this.placed(o, cx, cy, shape)}</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
   }
 

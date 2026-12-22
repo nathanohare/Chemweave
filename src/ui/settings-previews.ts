@@ -293,17 +293,10 @@ export function structureSpan(doc: Doc, key: string): Span | null {
       if (!nAtom || !b) return null;
       const other = atom(b.a1 === nAtom.id ? b.a2 : b.a1);
       const [, e] = r.bondEnds(doc, other, nAtom);
-      const boxes = r.atomInfo(doc, nAtom).boxes;
-      if (!boxes.length) return null;
-      // the side of the label's box the bond stops at, and the letter that far inside it
-      let best = { dist: Infinity, n: { x: 0, y: 0 } };
-      for (const bx of boxes) {
-        for (const [dist, nn] of [[Math.abs(e.x - bx.x1), { x: -1, y: 0 }], [Math.abs(e.x - bx.x2), { x: 1, y: 0 }], [Math.abs(e.y - bx.y1), { x: 0, y: -1 }], [Math.abs(e.y - bx.y2), { x: 0, y: 1 }]] as const) {
-          if (dist < best.dist) best = { dist, n: nn };
-        }
-      }
-      const mw = st.marginWidth, inward = { x: -best.n.x, y: -best.n.y };
-      return { from: e, to: at(e, inward, mw), label: pt(mw), side: { x: best.n.y, y: -best.n.x } };
+      if (!r.atomInfo(doc, nAtom).ink.length) return null;
+      // on along the bond, to the edge of the letter
+      const mw = st.marginWidth, d = dirOf(other, nAtom);
+      return { from: e, to: at(e, d, mw), label: pt(mw), side: { x: -d.y, y: d.x } };
     }
   }
 }

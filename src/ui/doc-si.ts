@@ -12,6 +12,7 @@ import type { TextLayout } from '../text/layout';
 import type { TextEditing } from '../text/editing';
 import type { RunStyle } from '../richtext';
 import { COMPOUND } from '../document/document';
+import { allHf, hfObjectIds } from '../document/hf-bodies';
 import { checkAgainstSi, mentionCounts, compoundNumbers, isCompoundNumber, linkNumber, linkTypedIds, manuscriptIds, nextLetter, numberKey, renumberClashes, renumberPlan, siField, updateSiFields, useSiValue, type SiFinding, type SiView } from '../si/manuscript';
 import { ask, askChoice } from './ask';
 import { shownPath } from './confirm';
@@ -87,6 +88,22 @@ export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: Readonl
   };
   walk(t.runs, box ? null : caret);
   return before + 1;
+}
+
+/** The commands that put a compound number or an SI field in, and what each puts in. */
+const HEADERLESS = new Map([['compound-number', 'A compound number'], ['si-compound', 'A compound number'], ['si-reference', 'An SI reference']]);
+
+/**
+ * Why a compound number or an SI field can't go where typing goes now: null when it can, undefined
+ * for another command. They are numbered and brought up to date in the document's text only, so
+ * one in a header or footer (or in the cell of a table there) would show nothing.
+ */
+export function whyNotInHeader(cmd: string, f: DocFile | null): string | null | undefined {
+  const what = HEADERLESS.get(cmd);
+  if (what === undefined) return undefined;
+  const b = f?.box;
+  const inHeader = !!b && (!!b.hf || (!!b.cell && hfObjectIds(allHf(f!.t), f!.t.objects).includes(b.id)));
+  return inHeader ? `${what} can’t go in a header or footer. Double-click the document’s text, then insert it there.` : null;
 }
 
 const short = (s: string, n = 48): string => (s.length > n ? s.slice(0, n - 2).trimEnd() + '…' : s);
@@ -230,12 +247,20 @@ export class DocSiUI {
     this.host.flash(`Linked to “${short(got.link.title, 40)}”${parts.length ? ': ' + parts.join('; ') : ': up to date'}.`, 8000);
   }
 
+  /** Whether `cmd` can't run as a header or footer is typed into, said (the ribbon's button is greyed; the Linked SI panel's isn't). */
+  private refused(cmd: string): boolean {
+    const why = whyNotInHeader(cmd, this.f);
+    if (why) this.host.flash(why, 7000);
+    return !!why;
+  }
+
   /**
    * References ▸ SI Compound: a compound number for one of the SI's compounds. One the manuscript
    * has numbered already is mentioned again; else it gets a new number (by first mention) or the
    * next letter of a number (2d after 2a–2c), and the number learns which SI compound it is.
    */
   async insertCompound(): Promise<void> {
+    if (this.refused('si-compound')) return;
     const f = this.f;
     const got = await this.view();
     if (!got || !f || this.f !== f) return;
@@ -330,6 +355,7 @@ export class DocSiUI {
 
   /** References ▸ SI Reference: a table's, figure's or scheme's label in the SI, or the SI page it or a compound is on. */
   async insertReference(): Promise<void> {
+    if (this.refused('si-reference')) return;
     const f0 = this.f;
     const got = await this.view();
     if (!got || this.f !== f0) return;

@@ -18,7 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
-import { avoidDeviceName, newId } from './ids';
+import { avoidDeviceName, newFilename, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
@@ -30,6 +30,8 @@ import { dumpPyJson, parsePyJson } from './pyjson';
 import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
 import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
+import { drPattern } from './dr';
+import { charBefore, GuardedRegExp } from '../regex-behind';
 import { oneSpace } from '../text/space-runs';
 import { withoutBom } from '../text/bom';
 
@@ -152,9 +154,14 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   if (p.readOnly) throw new Error('This SI project is open read-only.');
   let base = safeName(name);
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
-  const dot = base.lastIndexOf('.');
-  const stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : '';
-  let pick = base;
+  const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
+  // (a file already there under its whole name, longer than a new file's is made, is the one replaced)
+  // (by the folder's own list: a folder can find a name too long for it under a shorter one)
+  const whole = replace && !OWN_FILES.includes(base) && (await manuscriptFiles(p)).includes(base);
+  const first = whole ? base : named(1);
+  // (a name cut to fit may be another document's, alike to where it was cut: that one stays, and this one gets " (2)")
+  if (!whole && first !== base) replace = false;
+  let pick = first;
   let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {
     // (the new one is written first, under a hidden name the check never reads: when it can't be,
@@ -175,12 +182,12 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
       await p.setAside(passing).catch(() => {});
     }
   }
-  for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = `${stem} (${n})${ext}`;
+  for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = named(n);
   try {
     await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
   } catch (e) {
     // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
-    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, base)).catch(() => false);
+    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, first)).catch(() => false);
     throw e;
   }
   return pick;
@@ -451,9 +458,19 @@ function numberOf(text: string): [string, number] | null {
   return m ? [m[1], parseFloat(m[2].replace(',', '.'))] : null;
 }
 
+/** The first ratio in a text: its sign and all its parts as written. (Tried only where a number begins: from inside a long one it would be read to its end again from each digit.) */
+const RATIO_PARTS = new GuardedRegExp(String.raw`([<>≥≤]?)\s*(${drPattern(String.raw`\d+(?:[.,]\d+)?`, true)})`, '', (m, t) => !/\d/.test(t[m.index]) || !/\d/.test(charBefore(t, m.index)), true);
+/** A value that is one ratio and nothing else, however its colons are spaced ("90 :5:5"). */
+const ONLY_RATIO = /^\s?[<>≥≤]?\s?\d+(?:[.,]\d+)?(?:\s?:\s?\d+(?:[.,]\d+)?)+\s?$/;
+function ratioText(text: unknown): [sign: string, ...parts: string[]] | null {
+  const t = oneSpace(P.normalize(str(text)));
+  const m = RATIO_PARTS.exec(ONLY_RATIO.test(t) ? t.replace(/ /g, '') : t);
+  return m ? [m[1], ...m[2].split(':').map((x) => x.trim().replace(',', '.'))] : null;
+}
+
 function ratioOf(text: string): [string, number, number] | null {
-  const m = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(str(text))));
-  return m ? [m[1], parseFloat(m[2].replace(',', '.')), parseFloat(m[3].replace(',', '.'))] : null;
+  const r = ratioText(text);
+  return r && [r[0], parseFloat(r[1]), parseFloat(r[2])];
 }
 
 const sameTuple = (a: unknown[] | null, b: unknown[] | null): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -495,18 +512,46 @@ export function sameEe(a: [string, number, boolean], b: [string, number, boolean
   return a[0] === b[0] && a[1] === b[1];
 }
 
+/** Half of the last figure a number is printed to. */
+const half = (s: string): number => 0.5 * 10 ** -(s.includes('.') ? s.split('.')[1].length : 0);
+
 /** The range of major:minor ratios a printed dr stands for, at the precision printed. */
 function drRange(text: string): [number, number] {
-  const m = /(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(text)))!;
-  const as = m[1].replace(',', '.'), bs = m[2].replace(',', '.');
-  const half = (s: string): number => 0.5 * 10 ** -(s.includes('.') ? s.split('.')[1].length : 0);
+  const [, as, bs] = ratioText(text)!;
   const a = parseFloat(as), b = parseFloat(bs), ha = half(as), hb = half(bs);
   if (b === 1) return [a - ha, a + ha];
   return [(a - ha) / (b + hb), (a + ha) / Math.max(b - hb, 1e-9)];
 }
 
+/** The share of the whole that each part of a dr is, with its range at the precision printed (in a ratio to 1, "10:1:1", the 1 is exact, as in drRange). */
+function drShares(parts: readonly string[], toOne: boolean): { share: number; lo: number; hi: number }[] {
+  const n = parts.map(Number), h = parts.map((p, i) => (toOne && n[i] === 1 ? 0 : half(p)));
+  const sum = n.reduce((a, b) => a + b, 0), slack = h.reduce((a, b) => a + b, 0);
+  return n.map((x, i) => ({
+    share: x / sum,
+    lo: (x - h[i]) / (sum - h[i] + (slack - h[i])),
+    hi: (x + h[i]) / Math.max(sum + h[i] - (slack - h[i]), 1e-9),
+  }));
+}
+
+/** sameDr for a ratio of three or more: as many parts, each the same share of the whole by the rules two parts have. */
+function sameShares([sa, ...pa]: string[], [sb, ...pb]: string[]): boolean {
+  if (sa !== sb || pa.length !== pb.length) return false;
+  const na = pa.map(Number), nb = pb.map(Number);
+  if (na.every((x, i) => x === nb[i])) return true;
+  if (na.includes(0) || nb.includes(0)) return false;
+  const oneA = Math.min(...na) === 1, oneB = Math.min(...nb) === 1;
+  const A = drShares(pa, oneA), B = drShares(pb, oneB);
+  // the same format: must be the same ratio
+  if (oneA === oneB) return A.every((x, i) => Math.abs(x.share - B[i].share) <= 1e-9);
+  return A.every((x, i) => Math.abs(x.share - B[i].share) <= 0.02 * Math.max(x.share, B[i].share) || (x.lo <= B[i].hi && B[i].lo <= x.hi));
+}
+
 /** Two dr values agree when written the same; written two ways they agree within 2 %, or at the precision printed. */
 export function sameDr(a: string, b: string): boolean {
+  // (a ratio of three or more diastereomers agrees only with one of as many)
+  const ta = ratioText(a), tb = ratioText(b);
+  if (ta && tb && (ta.length > 3 || tb.length > 3)) return sameShares(ta, tb);
   const ra = ratioOf(a), rb = ratioOf(b);
   if (!ra || !rb) return P.normalize(a).replace(/ /g, '') === P.normalize(b).replace(/ /g, '');
   if (ra[0] !== rb[0] || ra[2] === 0 || rb[2] === 0) return sameTuple(ra, rb);
@@ -974,7 +1019,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   }
   const nmr = mc.values('yield_nmr');
   if (nmr.length && !yields.length) {
-    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${nmr[0][0]}%); it is not compared with the SI's isolated yield.`, NOTE, `${nmr[0][0]}% (NMR)`, siY ? `${siY}%` : '—', nmr[0][1]);
+    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${pct(nmr[0][0])}); it is not compared with the SI's isolated yield.`, NOTE, `${pct(nmr[0][0])} (NMR)`, siY ? pct(siY) : '—', nmr[0][1]);
   }
 
   // --- ee / er

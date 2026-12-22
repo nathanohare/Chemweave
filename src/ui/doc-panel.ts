@@ -3,6 +3,7 @@
 // and margins), the header and footer with the page numbers, and the figure picked. Every
 // value can be typed in; lengths take inches, cm, mm or pt ("2.5 cm").
 
+import { isInkObject } from '../document/ink-objects';
 import { addInfo, setInfo } from './info-tip';
 import type { Justify } from '../model';
 import { FloatBox, PINNED_ICON } from './float-box';
@@ -502,14 +503,14 @@ export class DocPanel {
       const lay = f.layout();
       const sz = lay.sizes.get(id);
       const scale = o && (o.kind === 'drawing' || o.kind === 'picture') ? pictureScale(o.scale) : 1;
-      const isBox = o?.kind === 'textbox';
+      const isBox = o?.kind === 'textbox', isInk = isInkObject(o);
       const fl = floatOf(o);
       const show = (key: string, on: boolean) => { const el = this.fields.get(key); const row = el?.closest('label'); if (row) row.style.display = on ? '' : 'none'; };
       show('fig-scale', !isBox);
       show('fig-width', isBox);
       show('fig-fill', isBox);
       const nofill = this.sections.figure.querySelector<HTMLElement>('[data-key="fig-nofill"]');
-      if (nofill) nofill.style.display = isBox ? '' : 'none';
+      if (nofill) nofill.style.display = isBox && !isInk ? '' : 'none';
       for (const k of ['fig-x', 'fig-xfrom', 'fig-y', 'fig-yfrom', 'fig-gap']) show(k, !!fl);
       const wrapSel = this.fields.get('fig-wrap') as HTMLSelectElement | undefined;
       const inl = wrapSel?.querySelector<HTMLOptionElement>('option[value="inline"]');
@@ -530,7 +531,7 @@ export class DocPanel {
       put('fig-frame-colour', lk?.frameColor ?? '#000000');
       put('fig-shadow', lk?.shadow ?? 'none');
       // how to work with it goes behind the "i" on the heading; the line keeps only the size
-      if (this.figureTip) setInfo(this.figureTip, isBox ? 'A text box: click inside it to type, drag its edge to move it.' : o?.kind === 'picture' ? '' : o?.kind === 'drawing' && o.contents.shapes.some((x) => x.diagram) ? 'A diagram: double-click it to change its text, layout or colors (Edit Drawing opens the drawing tools on it).' : 'A drawing: double-click it to change it with the drawing tools.');
+      if (this.figureTip) setInfo(this.figureTip, isInk ? 'A line of ink: drag it to move it. The Draw tab changes its color, thickness and transparency.' : isBox ? 'A text box: click inside it to type, drag its edge to move it.' : o?.kind === 'picture' ? '' : o?.kind === 'drawing' && o.contents.shapes.some((x) => x.diagram) ? 'A diagram: double-click it to change its text, layout or colors (Edit Drawing opens the drawing tools on it).' : 'A drawing: double-click it to change it with the drawing tools.');
       this.figureInfo.textContent = (o?.kind === 'picture' ? 'A picture. ' : '') + (sz ? `Shown ${showLength(sz.w, 'in')} × ${showLength(sz.h, 'in')} in${fitted ? ', made smaller to fit between the margins' : ''}.` : '');
       const [edit, own, format] = this.figButtons.querySelectorAll('button');
       edit.style.display = o?.kind === 'drawing' ? '' : 'none';

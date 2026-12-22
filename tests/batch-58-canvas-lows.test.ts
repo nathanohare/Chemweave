@@ -5,9 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import * as rotate from '../src/morph/rotate';
 import { MScene, type MBond, type MNode, type MStyle } from '../src/morph/scene';
-import { Doc } from '../src/model';
-import type { Vec } from '../src/geom';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { docHolder } from '../src/ui/ref-holders';
 import { newDocument, type DocText } from '../src/document/document';
 import type { DocFile } from '../src/document/doc-file';
@@ -49,23 +46,8 @@ describe('Animate ▸ a turn measured in 3-D', () => {
   });
 });
 
-// a pentagon drawn freehand, away from everything
-const pentagon = (c: Vec, r: number): Vec[] => {
-  const out: Vec[] = [];
-  const corner = (i: number) => ({ x: c.x + r * Math.cos((-90 + 72 * i) * Math.PI / 180), y: c.y + r * Math.sin((-90 + 72 * i) * Math.PI / 180) });
-  for (let i = 0; i < 5; i++) for (let j = 0; j < 8; j++) { const a = corner(i), b = corner(i + 1), t = j / 8; out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }); }
-  out.push(corner(5));
-  return out;
-};
-
 describe('Undo names', () => {
-  it('read in Title Case for a sketched ring and the citation manager', () => {
-    const doc = new Doc();
-    const h: SketchHost = { doc, label: () => {}, atomKey: () => {}, setHot: () => {}, done: () => {}, repaint: () => {}, say: () => {} };
-    new Sketcher(h).stroke(pentagon({ x: 0, y: 0 }, doc.style.bondLength * 0.85));
-    expect(doc.atoms.size).toBe(5);
-    expect(doc.undoLabel).toBe('Sketch 5-Ring');
-
+  it('read in Title Case for the citation manager', () => {
     const labels: string[] = [];
     const file = { t: newDocument() as DocText, ed: { update(t: DocText, label: string) { file.t = t; labels.push(label); } } } as unknown as DocFile & { t: DocText };
     docHolder('k', 'A.docx', file, () => {}).manager!.set('zotero');

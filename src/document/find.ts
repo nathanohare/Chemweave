@@ -6,7 +6,7 @@ import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { fitParas, lastStart, paraCount } from '../text/paragraphs';
 import { scriptsRegExp } from '../text/plain-scripts';
 
 export interface FindOptions {
@@ -99,11 +99,7 @@ export function matchingScripts(runs: readonly TextRun[], query: string, hits: [
     shown.set(k, p!);
     return p!;
   };
-  const runAt = (i: number): number => {
-    let lo = 0, hi = starts.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= i) lo = mid; else hi = mid - 1; }
-    return lo;
-  };
+  const runAt = (i: number): number => lastStart(starts, i);
   return hits.filter(([a]) => {
     let t = a;
     for (let j = 0; j < qs.length; t += qs[j].length, j++) {
@@ -137,7 +133,7 @@ export function lookPatch(look: ReplaceLook): Partial<rt.RunStyle> | null {
  * replacement text but a look, the found text stays and only its look changes; with neither,
  * the found text goes.
  */
-export function replaceRanges(runs: TextRun[], hits: [number, number][], replacement: string, look: ReplaceLook = {}, fallback: rt.RunStyle = {}): TextRun[] {
+export function replaceRanges(runs: TextRun[], hits: [number, number][], replacement: string, look: ReplaceLook = {}, fallback: rt.RunStyle = {}, skip?: Skip): TextRun[] {
   const patch = lookPatch(look);
   const keep = !replacement && patch !== null;
   const sorted = [...hits].sort((x, y) => x[0] - y[0]);
@@ -154,7 +150,7 @@ export function replaceRanges(runs: TextRun[], hits: [number, number][], replace
   }
   // one walk over the runs, the replacement put in at each place (the same runs as one at a time)
   const out: TextRun[] = [];
-  walkHits(runs, sorted, (r, inside) => { if (!inside) out.push(r); }, (style) => {
+  walkHits(runs, sorted, (r, inside) => { if (!inside || skip?.(r)) out.push(r); }, (style) => {
     if (!replacement) return;
     const one = { ...style(fallback), text: replacement };
     out.push(patch ? { ...rt.cleanStyle({ ...rt.styleOf(one), ...patch }), text: replacement } : one);
@@ -207,7 +203,7 @@ function walkHits(runs: TextRun[], sorted: [number, number][], text: (r: TextRun
  * replacement after it marked inserted. Returns the text and where the caret goes after the
  * last place replaced (the first in the text).
  */
-export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, number][], replacement: string, look: ReplaceLook, fallback: rt.RunStyle, who: { author: string; date: string }): { t: T; caret: number } {
+export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, number][], replacement: string, look: ReplaceLook, fallback: rt.RunStyle, who: { author: string; date: string }, skip?: Skip): { t: T; caret: number } {
   const patch = lookPatch(look);
   const sorted = [...hits].sort((x, y) => x[0] - y[0]);
   const text = rt.plainText(t.runs);
@@ -231,6 +227,7 @@ export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, n
   let caret = 0, kept = 0;
   walkHits(t.runs, sorted, (r, inside) => {
     if (!inside) { out.push(r); return; }
+    if (skip?.(r)) { kept += r.text.length; out.push(r); return; }
     const kind = parseRev(r.rev)?.kind;
     if (kind === 'ins') return;
     kept += r.text.length;
@@ -249,12 +246,22 @@ export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, n
   return { t: { ...t, runs: rt.normalizeRuns(out), paras: fitParas(t.paras, paraCount(text)) }, caret };
 }
 
+/** A run that is no part of the text (an anchor of ink on the page): found across, and left when what is round it is replaced. */
+export type Skip = ((r: TextRun) => boolean) | null;
+
 /**
  * Every place the words are found in these runs: by letters, then where the search's subscript and
  * superscript characters say, then not in deleted text, and only then one place for each stretch of
  * text, so a place the checks drop never hides the one that overlaps it (²² in 222).
  */
-export function findIn(runs: TextRun[], text: string, query: string, opts: FindOptions = {}): [number, number][] {
+export function findIn(runs: TextRun[], text: string, query: string, opts: FindOptions = {}, skip?: Skip): [number, number][] {
+  if (skip && runs.some(skip)) {
+    const at: number[] = [];
+    let pos = 0;
+    for (const r of runs) { if (!skip(r)) for (let i = 0; i < r.text.length; i++) at.push(pos + i); pos += r.text.length; }
+    const left = runs.filter((r) => !skip(r));
+    return findIn(left, rt.plainText(left), query, opts).map(([a, b]) => [at[a], at[b - 1] + 1]);
+  }
   const hits = withoutDeleted(runs, matchingScripts(runs, query, findAll(text, query, { ...opts, overlapping: true })));
   const out: [number, number][] = [];
   for (const h of hits) if (!out.length || h[0] >= out[out.length - 1][1]) out.push(h);

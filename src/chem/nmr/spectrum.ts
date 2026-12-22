@@ -86,7 +86,14 @@ export function shareGapCouplings(perH: Map<string, number>, g: JGraph, gap: Rec
  * predicted shift difference (ppm) between its two diastereotopic protons (proton3d.ts); they are
  * simulated at h1 ± gap/2 with their couplings shared, since which proton is which is not known.
  */
-export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 400, quality: NmrQuality = 'balanced', width = 0.9, pj: ProtonJ[] = [], gap: Record<number, number> = {}): PredictedSpectrum {
+/** Most hydrogens one atom's protons are simulated with (a hydrogen count from a damaged file or
+ *  a typed label is rounded and bounded, so a fractional or huge count is never a RangeError from
+ *  `Array(h)` or a 2^h state space). */
+const MAX_H = 8;
+const boundedH = (h: number): number => Math.min(MAX_H, Math.max(0, Math.round(h) || 0));
+
+export function predictSpectrum(g0: JGraph, h1: number[], codes: string[], sf = 400, quality: NmrQuality = 'balanced', width = 0.9, pj: ProtonJ[] = [], gap: Record<number, number> = {}): PredictedSpectrum {
+  const g: JGraph = g0.atoms.every((a) => a.h === boundedH(a.h)) ? g0 : { ...g0, atoms: g0.atoms.map((a) => ({ ...a, h: boundedH(a.h) })) };
   const groups = protonGroups(g, h1, codes);
   // H-F couplings stay in: the F atoms join the simulation as weakly coupled spins (19F is 100%
   // spin 1/2), as they split the multiplets in the table

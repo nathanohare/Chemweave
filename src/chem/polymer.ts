@@ -210,6 +210,8 @@ export interface RepeatExpansion {
    * it joined in the drawing. By the drawing's bond id, the two atoms it now joins.
    */
   moved: Map<number, [number, number]>;
+  /** The new doc's bond standing for each bond of `moved`, by the drawing's bond id. */
+  movedBond: Map<number, number>;
   /**
    * Each group drawn out, with its units: unit 0 is the drawn atoms (and the copies of any group
    * drawn out inside it), each later unit the same atoms' copies, by the unit-0 atom they copy.
@@ -305,6 +307,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   tmp.style = doc.style;
   const copies = new Set<number>();
   const moved = new Map<number, [number, number]>();
+  const movedBond = new Map<number, number>();
   const drawn: RepeatExpansion['drawn'] = [];
   // what ties an atom to one place in the drawing is not carried to a copy of it
   const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
@@ -371,9 +374,14 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         unit.push(map);
       }
       // the same bond as drawn, from an atom of the unit to the atom outside (or the next unit): the inner end where it was
-      const join = (c: RepeatGroup['crossing'][number], from: number, to: number) => {
+      // (`toUnit`: `to` is the next unit's end of the other crossing bond, met where that bond meets it, not where this one meets the atom outside)
+      const join = (c: RepeatGroup['crossing'][number], from: number, to: number, toUnit?: RepeatGroup['crossing'][number]) => {
         const { id: _id, a1, a2: _a2, order: o, display, ...rest } = bondOf(c);
-        if (a1 === c.inner) tmp.addBond(from, to, o, display, rest); else tmp.addBond(to, from, o, display, rest);
+        if (toUnit) {
+          const t = bondOf(toUnit), meets = t.a1 === toUnit.inner ? t.beginAttach : t.endAttach, key = a1 === c.inner ? 'endAttach' : 'beginAttach';
+          if (meets === undefined) delete rest[key]; else rest[key] = meets;
+        }
+        return a1 === c.inner ? tmp.addBond(from, to, o, display, rest) : tmp.addBond(to, from, o, display, rest);
       };
       if (chelate) {
         // (both bonds go to the same metal outside (an element or a label for one: M, [Pd], L2PdCl2),
@@ -385,9 +393,9 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next
         tmp.removeBond(right0.bond);
-        join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0));
+        movedBond.set(right0.bond, join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0)).id);
         moved.set(right0.bond, [unit[unit.length - 1].get(right0.inner)!, outer(right0)]);
-        for (let k = 1; k < unit.length; k++) join(right0, unit[k - 1].get(right0.inner)!, unit[k].get(left0.inner)!);
+        for (let k = 1; k < unit.length; k++) join(right0, unit[k - 1].get(right0.inner)!, unit[k].get(left0.inner)!, left0);
         // the rest of the structure beyond the far bracket moves along with the last unit, so the far
         // bond is the one drawn, moved: a double bond or a stereocentre there keeps its sense
         // (CH3-CH=CH-[CH2]4-CH3 drawn trans stays (E), never (Z) from a bond drawn back across it).
@@ -400,7 +408,40 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       drawn.push({ group: g, units: unit, nested: nestedIn(g) });
     }
   });
-  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved, drawn };
+  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved, movedBond, drawn };
+}
+
+/**
+ * The pairs `fragments` is asked to break for each bond the drawing-out moved (`moved`), by the
+ * drawing's bond id: where the bond standing for it is in the molfile `raw` written from the
+ * drawn-out structure (fragmentCuts), for weighLeftUnits to cut there.
+ */
+export function movedCuts(x: Pick<RepeatExpansion, 'doc' | 'movedBond'> | null, raw: { map: number[]; bondAt: ReadonlyMap<number, [number, number]> }): Map<number, [number, number][]> {
+  const out = new Map<number, [number, number][]>();
+  if (!x?.movedBond.size) return out;
+  const index = new Map<number, number>();
+  raw.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
+  for (const [bond, now] of x.movedBond) {
+    const cuts = fragmentCuts([x.doc.bonds.get(now)!], index, raw.bondAt);
+    if (cuts.length) out.set(bond, cuts);
+  }
+  return out;
+}
+
+/**
+ * The pairs `fragments` is asked to break for these drawn bonds, by the molfile atoms each was
+ * written on (`ends`, molfile.ts bondAt; a bond to a label meets the label's atom named by its
+ * BeginAttach or EndAttach). A bond with both atoms in the molfile (`index`, by drawn atom id) that
+ * the molfile leaves out (a dative bond) is given as each atom with itself: nothing to break there,
+ * only where a piece starts.
+ */
+export function fragmentCuts(bonds: readonly Pick<Bond, 'id' | 'a1' | 'a2'>[], index: ReadonlyMap<number, number>, ends: ReadonlyMap<number, [number, number]>): [number, number][] {
+  return bonds.flatMap((b): [number, number][] => {
+    const i = index.get(b.a1), j = index.get(b.a2);
+    if (i === undefined || j === undefined) return [];
+    const at = ends.get(b.id);
+    return at ? [at] : [[i, i], [j, j]];
+  });
 }
 
 /**
@@ -452,17 +493,17 @@ export interface WeighedUnit { text: string; count: number | null; counts: Recor
 
 /**
  * The unit of each repeat group `expandNumbered` left (a polymer's n, a numbered group that can't
- * be drawn out), for counting by arithmetic: the molfile is cut at the group's crossing bonds and
- * the piece holding the group's first atom is weighed by `fragments` (the chemistry engine's
+ * be drawn out), for counting by arithmetic: the molfile is cut at the group's crossing bonds (where
+ * `ex.bondAt` says each was written) and the piece holding the group's first atom is weighed by `fragments` (the chemistry engine's
  * "fragments" request). `ex.map` gives each molfile atom's drawn atom id (-1 for one made for a
- * drawn-out unit) and `ex.moved` the molfile atoms of a crossing bond the drawing-out moved. One
+ * drawn-out unit) and `ex.moved` the cuts of a crossing bond the drawing-out moved (movedCuts). One
  * entry per group of `left`, in order: null for a group with no crossing bond or no piece found.
  * The Analysis panel and the command line both count with it. Null when `stale` says another run
  * came up while the engine worked. `misses` gets, one per group, why its unit wasn't weighed (null where it was).
  */
 export async function weighLeftUnits(
   doc: Doc,
-  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]>; joins?: [number, number][] },
+  ex: { molblock: string; map: number[]; bondAt: ReadonlyMap<number, [number, number]>; moved?: ReadonlyMap<number, [number, number][]>; joins?: [number, number][] },
   left: readonly RepeatGroup[],
   fragments: (molblock: string, cuts: [number, number][], joins: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[] | { error: string } | null>,
   stale: () => boolean = () => false,
@@ -472,8 +513,10 @@ export async function weighLeftUnits(
   ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
   const units: (WeighedUnit | null)[] = [];
   for (const g of left) {
-    const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
-      .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+    const cuts = g.crossing.flatMap((c) => {
+      const m = ex.moved?.get(c.bond), b = doc.bonds.get(c.bond);
+      return m ?? (b ? fragmentCuts([b], index, ex.bondAt) : []);
+    });
     // (what holds a hapto complex together, molfile.ts haptoJoins: brackets across one, a ring in
     // the unit and its metal outside it or the other way round, can't cut the unit out, as a hapto
     // bond isn't broken; the unit would take the metal and all beyond it, or be the engine's ionic
@@ -486,7 +529,9 @@ export async function weighLeftUnits(
     // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
     if (stale()) return null;
     const at = index.get(g.inner[0]);
-    const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
+    const piece = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
+    // (a piece that holds an atom drawn outside the brackets is not the unit: no numbers rather than wrong ones)
+    const unit = piece && !piece.atoms.some((k) => ex.map[k] >= 0 && !inside.has(k)) ? piece : null;
     units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
     // (a group whose crossing bonds were all lost from the molfile, as a bond with a variable attachment is, has bonds
     // crossing its brackets: its unit can't be cut out at them)
@@ -496,31 +541,35 @@ export async function weighLeftUnits(
 }
 
 /**
- * Why the numbered repeat groups `expandNumbered` left in a structure (`ids`, its atoms in the
- * drawing) can't be counted unit by unit, as the sentence to show; null when they can. Counting
- * adds each unit's numbers count - 1 more times, which is right only for a group on its own: one
- * inside a group that is repeated (drawn out or counted) is in every copy of that one, not once,
- * and one round another would be weighed with only one copy of it (CH3-[O-[CH2]3000]5000-CH3
- * would come out with 5000 + 2999 CH2, not 5000 × 3000). A count over REPEAT_COUNT_MAX would give
- * a formula such as C2e+25, or Infinity; and with no element counts from the engine (`hasCounts`
- * false) one unit's numbers would be all there is. The Analysis panel and the command line both
- * check with it, so neither gives a wrong formula.
+ * Why the repeat groups `expandNumbered` left in a structure (`ids`, its atoms in the drawing: a
+ * polymer's n, a numbered group that can't be drawn out) can't be counted unit by unit, as the
+ * sentence to show; null when they can. Counting adds each numbered unit's numbers count - 1 more
+ * times, and takes each polymer unit's off the end groups, which is right only for a group on its
+ * own: one inside a group that is repeated (drawn out or counted) is in every copy of that one, not
+ * once, and one round another would be weighed with only one copy of it (CH3-[O-[CH2]3000]5000-CH3
+ * would come out with 5000 + 2999 CH2, not 5000 × 3000, and the CH2 of CH3-[O-[CH2]m]n-CH3 would be
+ * taken off its end groups twice). A count over REPEAT_COUNT_MAX would give a formula such as
+ * C2e+25, or Infinity; and with no element counts from the engine (`hasCounts` false) one unit's
+ * numbers would be all there is. The Analysis panel and the command line both check with it, so
+ * neither gives a wrong formula.
  */
 export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean): string | null {
-  const mine = (g: RepeatGroup) => g.inner.some((id) => ids.has(id));
-  const numbered = (g: RepeatGroup) => g.count !== null && g.count !== 1;
-  const counted = left.filter((g) => numbered(g) && mine(g));
+  const mine = (g: RepeatGroup) => g.count !== 1 && g.inner.some((id) => ids.has(id));
+  const counted = left.filter(mine);
   if (!counted.length) return null;
-  const why = (s: string) => `This structure has a numbered repeat group ${s}, so its formula, mass and SMILES aren't given.`;
-  const huge = counted.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
-  if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`); }
-  const overlap = (g: RepeatGroup, h: RepeatGroup) => g.inner.some((id) => h.inner.includes(id));
+  const numbered = counted.filter((g) => g.count !== null);
+  const why = (s: string, isNumbered: boolean) => `This structure has a ${isNumbered ? 'numbered ' : ''}repeat group ${s}, so its formula, mass and SMILES aren't given.`;
+  const huge = numbered.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
+  if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`, true); }
+  const sets = new Map(groups.map((g) => [g, new Set(g.inner)]));
+  const overlap = (g: RepeatGroup, h: RepeatGroup) => g.inner.some((id) => sets.get(h)!.has(id));
   // (a group drawn out inside one left is weighed with its copies, so that one is right)
-  const drawn = groups.filter((g) => numbered(g) && mine(g) && !left.includes(g));
-  if (counted.some((g) => drawn.some((h) => overlap(g, h) && !h.inner.every((id) => g.inner.includes(id))))) return why('inside or overlapping another one that is drawn out');
+  const drawn = groups.filter((g) => g.count !== null && mine(g) && !left.includes(g));
+  const inDrawn = counted.find((g) => drawn.some((h) => overlap(g, h) && !h.inner.every((id) => sets.get(g)!.has(id))));
+  if (inDrawn) return why('inside or overlapping another one that is drawn out', inDrawn.count !== null);
   // (two groups left, one in or across the other: neither is weighed with the other's copies)
-  const others = left.filter((h) => h.count !== 1 && mine(h));
-  if (counted.some((g) => others.some((h) => h !== g && overlap(g, h)))) return why('inside or overlapping another one that can\'t be drawn out');
-  if (!hasCounts) return why('and its element counts couldn\'t be calculated');
+  if (numbered.some((g) => counted.some((h) => h !== g && overlap(g, h)))) return why('inside or overlapping another one that can\'t be drawn out', true);
+  if (counted.some((g, k) => counted.some((h, i) => i > k && overlap(g, h)))) return why('inside or overlapping another one', false);
+  if (!hasCounts) return why('and its element counts couldn\'t be calculated', numbered.length > 0);
   return null;
 }
