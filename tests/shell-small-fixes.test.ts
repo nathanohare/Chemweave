@@ -189,7 +189,7 @@ describe('Batch Convert into a folder', () => {
   it('writes each file as it is made, not all of them at the end', () => {
     const b = fn('async function batchConvert(');
     const loop = b.indexOf('for (const f of files)');
-    const write = b.indexOf('await writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE)');
+    const write = b.indexOf('writeFile({ kind: \'path\', path: inFolder(name) }, name, bytes, ZIP_TYPE, { createNew: true })');
     expect(write).toBeGreaterThan(loop);
     // (the loop at the end that wrote every collected file is gone)
     expect(b).not.toContain('for (const o of out) { const name = await freeBatchName');

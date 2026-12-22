@@ -293,6 +293,20 @@ pub(crate) fn rename_retrying_unless(from: &Path, to: &Path, stopped: impl Fn() 
     }
 }
 
+/// Remove a file, tried again as `rename_retrying` tries while another program holds it for a moment.
+pub(crate) fn remove_retrying(path: &Path) -> std::io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match std::fs::remove_file(path) {
+            Err(e) if tries < 10 && held_for_a_moment(&e) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Make (or empty) the temporary file `tmp` that will replace `target`, with the target's
 /// permissions where the system has them (Unix): a file only its owner could read stays so after
 /// a save, and is never readable by others even while it is written. A new target gets the usual ones.

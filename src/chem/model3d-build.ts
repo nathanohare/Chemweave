@@ -7,7 +7,7 @@
 // in xtb.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
-import { DEFAULT_SEARCH, finiteEnergies, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
+import { DEFAULT_SEARCH, finiteEnergies, fittedRmsd, NOT_RELAXED, withPopulations, type SearchOptions } from './conformer-rank';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
 
@@ -49,7 +49,7 @@ export interface Model3d {
   atoms: { z: number; charge: number; mass?: number }[];
   bonds: { a: number; b: number; order: number; aromatic: boolean }[];
   conformers: Conformer[];
-  /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
+  /** What the shapes and energies are from: 'MMFF94s+' (the default), 'GFN2-xTB' (refined with xTB), or NOT_RELAXED (no energies). */
   method?: string;
   /** The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine); left out, the lowest for the electron count. */
   multiplicity?: number;
@@ -199,7 +199,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   const gen = new ConformerGenerator(seed);
   if (!gen.initializeConformers(core, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) })) return null;
   const found: Conformer[] = [];
-  let shape: Molecule | null = null, tried = 0;
+  let shape: Molecule | null = null, tried = 0, relaxed = false;
   for (; tried < opts.starts; tried++) {
     const g = gen.getNextConformerAsMolecule();
     if (!g) break;
@@ -208,6 +208,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
       const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
       ff.minimise({ maxIts: 6000 });
       energy = ff.getTotalEnergy();
+      relaxed = true;
     } catch {
       energy = null;
     }
@@ -220,7 +221,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   }
   if (!shape || !found.length) return null;
   const model = describe(shape);
-  return { ...model, conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: 'MMFF94s+', starts: tried };
+  return { ...model, conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: relaxed ? 'MMFF94s+' : NOT_RELAXED, starts: tried };
 }
 
 /**
@@ -331,7 +332,7 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const gen = new ConformerGenerator(seed);
   if (!gen.initializeConformers(core)) return null;
   const conformers: Conformer[] = [];
-  let shape: Molecule | null = null;
+  let shape: Molecule | null = null, relaxed = false;
   for (let k = 0; k < count; k++) {
     const g = gen.getNextConformerAsMolecule();
     if (!g) break;
@@ -340,6 +341,7 @@ export function buildModel(molblock: string, count: number, seed: number): Model
       const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
       ff.minimise();
       energy = ff.getTotalEnergy();
+      relaxed = true;
     } catch {
       energy = null; // no MMFF parameters (most metals): keep the generator's geometry
     }
@@ -354,5 +356,5 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const model = describe(shape);
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
-  return { ...model, ...flags, conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: 'MMFF94s+' };
+  return { ...model, ...flags, conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: relaxed ? 'MMFF94s+' : NOT_RELAXED };
 }

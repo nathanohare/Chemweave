@@ -306,12 +306,14 @@ export async function saveFileDialog(suggestedName: string, type: FileType | Fil
 }
 
 /** Write text or bytes to a file chosen earlier (or download it when the browser cannot write files). */
-export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType): Promise<void> {
+export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType, opts: { createNew?: boolean } = {}): Promise<void> {
   // (text goes to the desktop app as JSON, which can't carry half a surrogate pair)
   if (typeof data === 'string') data = wellFormed(data);
   if (ref.kind === 'path') {
-    if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data });
-    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path) } });
+    // (createNew: only as a new file, the file system's own test; fails with FILE_THERE_ALREADY when one is there)
+    const fresh = !!opts.createNew;
+    if (typeof data === 'string') await invoke('write_text_file', fresh ? { path: ref.path, contents: data, createNew: true } : { path: ref.path, contents: data });
+    else await invoke('write_binary_file', data, { headers: fresh ? { path: encodeURIComponent(ref.path), 'create-new': '1' } : { path: encodeURIComponent(ref.path) } });
   } else if (ref.kind === 'embedded') {
     if (!embeddedWriter) throw new Error('drawings in other programs can only be edited in the Windows app');
     await embeddedWriter(ref, typeof data === 'string' ? data : new TextDecoder().decode(data));
@@ -327,6 +329,14 @@ export async function writeFile(ref: FileRef, name: string, data: string | Uint8
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
+}
+
+/** What the desktop app's create-new save says when a file of that name is there already (src-tauri/src/lib.rs FILE_THERE_ALREADY). */
+export const FILE_THERE_ALREADY = 'A file of that name is there already: ';
+
+/** Whether a save with createNew failed only because a file of that name is there already. */
+export function fileThereAlready(e: unknown): boolean {
+  return String(e instanceof Error ? e.message : e).startsWith(FILE_THERE_ALREADY);
 }
 
 /** Read a file by its path (desktop app only). */
