@@ -82,6 +82,7 @@ mod win {
 /// such as "ChemDraw XML drawing" and "*.cdxml".
 #[tauri::command]
 pub fn open_shared_dialog(window: tauri::WebviewWindow, names: Vec<String>, patterns: Vec<String>) -> Result<Option<String>, String> {
+    crate::test_copy::refuse("the screen")?;
     #[cfg(windows)]
     {
         let owner = window.hwnd().map_err(|e| e.to_string())?;

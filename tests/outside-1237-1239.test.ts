@@ -14,7 +14,6 @@ import { Editor } from '../src/editor/editor';
 import { LOCKED_WHY } from '../src/editor/can-run';
 import { atomPickable } from '../src/editor/frames';
 import { Renderer, withMeasure } from '../src/render/renderer';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { bondTo, freeRing, sproutDir } from '../src/chem/chemgeom';
 import { sproutGroup } from '../src/chem/sprouts';
 import { planCleanUp } from '../src/chem/scheme-layout';
@@ -596,29 +595,6 @@ describe('Make S-Shaped Arrow and Attach to Structure ▸ an arrow tail drawn wi
     expect(ed.setArrowS(true)).toBe(1);
     // (read as a start in the gap, the tail would sit near the middle of the two atoms, 114 points along)
     expect(w.doc.arrows.get(w.arrow.id)!.tail.x).toBeLessThan(110);
-  });
-});
-
-// ---------------------------------------------------------------- the pen
-
-describe('Sketch ▸ a letter bigger than a bond written over a locked figure\'s atom is refused', () => {
-  const arc = (cx: number, cy: number, rx: number, ry: number, from: number, to: number): Vec[] =>
-    Array.from({ length: 21 }, (_, i) => { const a = (from + ((to - from) * i) / 20) * Math.PI / 180; return { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) }; });
-  function write(how: 'locked' | 'free', size: number) {
-    const { doc, ids } = how === 'locked' ? heldRing('locked') : (() => { const d = new Doc(); let i: number[] = []; d.edit('Draw', () => { i = hexagon(d, 200, 200, d.style.bondLength); }); return { doc: d, ids: i }; })();
-    const said: string[] = [], labelled: number[] = [];
-    const h: SketchHost = { doc, label: (id) => { labelled.push(id); }, atomKey: () => {}, setHot: () => {}, done: () => {}, repaint: () => {}, say: (m) => { said.push(m); }, locked: () => false };
-    const sk = new Sketcher(h);
-    const at = doc.atoms.get(ids[0])!;
-    const before = doc.atoms.size;
-    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: at.x - size / 2 + p.x * size, y: at.y - size / 2 + p.y * size })));
-    sk.flush();
-    return { doc, said, labelled, grew: doc.atoms.size - before };
-  }
-  it('says the figure is locked and draws nothing', () => {
-    const r = write('locked', 1.2 * 14.4);
-    expect(r.said.join(' ')).toContain('locked figure');
-    expect(r.grew).toBe(0);
   });
 });
 

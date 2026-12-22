@@ -362,15 +362,15 @@ describe('reaction SMILES', () => {
   it('with coordinates names each field it leaves out once', () => {
     const left: string[] = [];
     splitReactionSmiles('CCO.[Na+]>>CC=O |f:0.1,2.3,(1.0,2.0,;3.0,4.0,),$a,b;;$,^1:0,1|', left);
-    expect(left).toEqual(['f', 'coordinates', 'atom labels', '^1']);
+    expect(left).toEqual(['fragment groups', 'coordinates', 'atom labels', 'radicals']);
     // (a space before a block changes nothing: its label text is no field)
     const spaced: string[] = [];
     splitReactionSmiles('CCO>>CC=O |f:0.1, $x, o1:1,y$|', spaced);
-    expect(spaced).toEqual(['f', 'atom labels']);
+    expect(spaced).toEqual(['fragment groups', 'atom labels']);
     // (a flag of one letter, relative stereo, is a field of its own)
     const flags: string[] = [];
     splitReactionSmiles('CCO>>CC=O |f:0.1,r|', flags);
-    expect(flags).toEqual(['f', 'r']);
+    expect(flags).toEqual(['fragment groups', 'relative stereo']);
   });
   it('with many brackets never closed is read in one pass', () => {
     const t = performance.now();

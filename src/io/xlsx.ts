@@ -75,6 +75,7 @@ import { keepFileValues, fileValues, keptBlockCells, blockFinder, type FileValue
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
+import type { ObjectNotes } from './chemdraw-object';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
 import { maxOf } from './min-max';
 import { notAfter } from '../regex-behind';
@@ -96,8 +97,8 @@ export interface XlsxPictures {
   chemdrawObjects?: boolean;
   /** A structure as ChemDraw's data (CDX) and its picture as an EMF, with its size in points, for a ChemDraw object. */
   chemdraw?(s: Structure, style: DocStyle, notes?: string[]): Promise<{ cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null> | { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null;
-  /** ChemDraw's data (CDX) as a structure, for one changed in ChemDraw from Excel. */
-  readChemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
+  /** ChemDraw's data (CDX) as a structure, for one changed in ChemDraw from Excel, with what there is to say about it given to `say`. */
+  readChemdraw?(cdx: Uint8Array, style: DocStyle, say?: (notes: ObjectNotes) => void): Contents | null;
 }
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -2100,6 +2101,13 @@ const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const sameWrote = (a: Wrote, b: Wrote) =>
   typeof a === 'number' && typeof b === 'number' ? a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) : a === b;
 
+/** One object's notes added to those of the ones before it. */
+function added(all: ObjectNotes | null, more: ObjectNotes | null): ObjectNotes | null {
+  if (!all || !more) return all ?? more;
+  all.join(more);
+  return all;
+}
+
 /** Open an Excel file. */
 export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
   let pkg: PackageReader;
@@ -2114,6 +2122,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const root = wbDoc.documentElement;
   const rels = pkg.rels(wbPath);
   const warnings: string[] = [];
+  /** What the ChemDraw objects made structures had to say when they were read, added up over the workbook. */
+  let oleNotes: ObjectNotes | null = null;
   const notKept = new Set<string>();
   // dates counted from 1904 (the old Mac default) are held here counting from 1900, and saved back as they were
   const date1904 = isOn(kid(root, 'workbookPr')?.getAttribute('date1904'));
@@ -2129,10 +2139,18 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const leftOut = new LeftOut();
 
   const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type)?.target ?? null;
-  const themeDoc = relTarget(RELS.theme) ? pkg.xml(relTarget(RELS.theme)!) : null;
+  // (an optional part that is damaged, an unclosed element, an entity or nested too deep, costs what it holds, said with `note`, not the
+  // workbook, as Word's are read: docx-read.ts optionalXml; the part is dropped, so it is not read again or saved back)
+  const optionalXml = (path: string | null, note: string): Document | null => {
+    if (!path) return null;
+    try { return pkg.xml(path); } catch { pkg.drop(path); warnings.push(note); return null; }
+  };
+  const themeDoc = optionalXml(relTarget(RELS.theme), 'The theme of this file (its theme fonts and colors) was damaged and was left out; the cells were read.');
   const theme = readTheme(themeDoc);
   const workbookTheme = readWorkbookTheme(themeDoc);
-  const stylesDoc = relTarget(RELS.styles) ? pkg.xml(relTarget(RELS.styles)!) : null;
+  const stylesDoc = optionalXml(relTarget(RELS.styles), 'The cell styles of this file (its number formats, fonts, fills and borders) were damaged and were left out; the cells were read.');
+  // (only a cell's number format tells a date from a number: without them the 1462 days a 1904 workbook's dates are lower by can't be put back)
+  if (date1904 && !stylesDoc && relTarget(RELS.styles)) warnings.push('This workbook counts its dates from 1904. Without its cell styles, dates in it can\'t be told from other numbers: its dates, and formulas that use them, may be about four years (1,462 days) too early.');
   const excelStyles: ExcelStyles = {};
   const xfs = readStyles(stylesDoc, theme, themeOf(workbookTheme), excelStyles);
   // the font cells show with none of their own (the theme's body font), which a run of rich text in one isn't set apart by
@@ -2141,7 +2159,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const dxfs = readDxfs(stylesDoc, colourOf);
   const dxfEls = stylesDoc ? kids(kid(stylesDoc.documentElement, 'dxfs'), 'dxf') : [];
   const personsPath = relTarget(NOTES_REL.persons);
-  const personsDoc = personsPath ? pkg.xml(personsPath) : null;
+  const personsDoc = optionalXml(personsPath, 'The list of people who wrote this file\'s threaded comments was damaged and was left out; the comments were read without their authors\' names.');
   const ssPath = relTarget(RELS.sharedStrings);
   const shared = ssPath ? kids(pkg.xml(ssPath)?.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
@@ -2937,7 +2955,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           return false;
         }
         // changed in ChemDraw from Excel: the cell's structure as ChemDraw saved it, where it can be read
-        const contents = cdx && home ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle) ?? null; } catch { return null; } })() : null;
+        let said: ObjectNotes | null = null;
+        const contents = cdx && home ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle, (n) => { said = n; }) ?? null; } catch { return null; } })() : null;
         if (!contents || !home || !contents.atoms.length) { keptOver.add(o); o.over = true; return true; }
         const [c, r] = home;
         // text typed in the cell in Excel, apart from the object, is kept: the object stays over it, as it was kept
@@ -2948,6 +2967,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); keptOverTyped.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
         restored.changed++;
+        oleNotes = added(oleNotes, said);
         return false;
       });
       // (a dashboard holds no embedded objects: those Excel added go to the sheet beside it with the cells)
@@ -3148,6 +3168,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   }
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
+  for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
   if (oleSaid) warnings.push(oleSaid);
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;

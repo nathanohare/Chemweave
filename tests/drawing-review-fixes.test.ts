@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Drawing-core fixes from the code review: the "text is chemistry" marks during a drag, and a
-// two-finger pinch on a touch screen leaving the drawing alone, the pen (Sketch tool), common
+// two-finger pinch on a touch screen leaving the drawing alone, common
 // inorganic reagents read as chemistry, and zooming a big drawing.
 
 import { describe, expect, it, vi } from 'vitest';
@@ -11,8 +11,6 @@ import { plainMeasure } from '../src/chem/reaction';
 import { Renderer } from '../src/render/renderer';
 import { VecPath } from '../src/render/vector';
 import { installPenAndTouch } from '../src/editor/touch';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
-import type { Vec } from '../src/geom';
 
 const L = new Doc().style.bondLength;
 
@@ -115,94 +113,6 @@ describe('a two-finger pinch whose first finger slid before the second landed', 
     expect(doc.atoms.size).toBe(2);
     expect(doc.undoLabel).toBe('draw');
     expect(doc.canRedo()).toBe(false);
-  });
-});
-
-// the host the app gives the sketcher, with a label that is one undoable step (as runAction's is)
-function sketchHost(app: { doc: Doc }): SketchHost {
-  return {
-    get doc() { return app.doc; },
-    label: (id, text) => app.doc.edit('Label', () => {
-      const z = ({ C: 6, N: 7, O: 8, S: 16, P: 15, F: 9, Cl: 17, Br: 35, I: 53, H: 1, B: 5 } as Record<string, number>)[text] ?? 6;
-      app.doc.updateAtom(id, { z });
-    }),
-    atomKey: () => {}, setHot: () => {}, done: () => {}, repaint: () => {}, say: () => {},
-  };
-}
-// an upright stroke half a bond long: the letter I
-const letterI = (x: number, y: number): Vec[] => Array.from({ length: 12 }, (_, i) => ({ x, y: y + (i * 0.5 * L) / 11 }));
-
-describe('pen letters waiting to be read when the tab or slide changes', () => {
-  it('do not land in the drawing switched to', () => {
-    vi.useFakeTimers();
-    try {
-      // the app's one document, whose contents the tabs and slides swap in and out (Doc.swap)
-      const app = { doc: new Doc() };
-      const sk = new Sketcher(sketchHost(app));
-      sk.stroke(letterI(600, 600)); // read 650 ms after the last stroke
-      const tab1 = new Doc(), tab2 = new Doc();
-      app.doc.swap(tab1); // put tab 1 away ...
-      app.doc.swap(tab2); // ... and show tab 2, all within those 650 ms
-      vi.advanceTimersByTime(1000);
-      expect(app.doc.atoms.size).toBe(0);
-      expect(sk.pending).toEqual([]);
-    } finally { vi.useRealTimers(); }
-  });
-
-  it('are read into the drawing they were written in when it is put away (as the tab-leave hook does)', () => {
-    const app = { doc: new Doc() };
-    const sk = new Sketcher(sketchHost(app));
-    sk.stroke(letterI(600, 600));
-    sk.flush();
-    expect([...app.doc.atoms.values()].map((a) => a.z)).toEqual([53]);
-  });
-});
-
-const hexagon = (cx: number, cy: number): Vec[] => {
-  const out: Vec[] = [];
-  for (let i = 0; i < 6; i++) for (let j = 0; j < 8; j++) {
-    const t = j / 8, a0 = ((-90 + 60 * i) * Math.PI) / 180, a1 = ((-90 + 60 * (i + 1)) * Math.PI) / 180, R = 1.1 * L;
-    out.push({ x: cx + R * ((1 - t) * Math.cos(a0) + t * Math.cos(a1)), y: cy + R * ((1 - t) * Math.sin(a0) + t * Math.sin(a1)) });
-  }
-  out.push(out[0]);
-  return out;
-};
-
-describe('a ring drawn with the pen in a big drawing', () => {
-  it('looks only at the bonds near the stroke to fuse it', () => {
-    const doc = new Doc();
-    // 40,000 bonds, well away from where the rings are drawn
-    doc.bulk(() => { for (let i = 0; i < 40000; i++) { const p = doc.addAtom((i % 200) * 30, Math.floor(i / 200) * 30); const q = doc.addAtom(p.x + L, p.y); doc.addBond(p.id, q.id); } });
-    const sk = new Sketcher(sketchHost({ doc }));
-    let looked = 0;
-    const values = doc.bonds.values.bind(doc.bonds);
-    doc.bonds.values = () => { looked++; return values(); };
-    for (let i = 0; i < 5; i++) sk.stroke(hexagon(-2000 - i * 100, -2000));
-    expect(doc.atoms.size).toBe(80000 + 30);
-    expect(looked).toBe(0);
-  });
-
-  it('is still fused onto a bond it is drawn over', () => {
-    const doc = new Doc();
-    // a bond along the hexagon's bottom-left edge
-    const R = 1.1 * L, corner = (k: number) => ({ x: 300 + R * Math.cos(((-90 + 60 * k) * Math.PI) / 180), y: 300 + R * Math.sin(((-90 + 60 * k) * Math.PI) / 180) });
-    doc.edit('bond', () => { const a = doc.addAtom(corner(2).x, corner(2).y), b = doc.addAtom(corner(3).x, corner(3).y); doc.addBond(a.id, b.id); });
-    new Sketcher(sketchHost({ doc })).stroke(hexagon(300, 300));
-    expect(doc.atoms.size).toBe(6);
-    expect(doc.bonds.size).toBe(6);
-  });
-});
-
-describe('a pen letter written in empty space', () => {
-  it('is one Undo step (no bare carbon left behind)', () => {
-    const doc = new Doc();
-    const sk = new Sketcher(sketchHost({ doc }));
-    sk.stroke(letterI(300, 300));
-    sk.flush();
-    expect([...doc.atoms.values()].map((a) => a.z)).toEqual([53]);
-    expect(doc.undoLabel).toBe('Sketch I');
-    doc.undo();
-    expect([...doc.atoms.values()].map((a) => a.z)).toEqual([]);
   });
 });
 

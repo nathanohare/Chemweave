@@ -7,6 +7,7 @@
 import { showContextMenu, type MenuItem } from './context-menu';
 import { moved } from './toolboxes';
 import { htmlText } from './escape';
+import { RETIRED_COMMANDS } from '../retired';
 
 /** What the bar has to start with. */
 // (the same in every kind of tab, and in the web and desktop apps: the maintainer, 2026-11-26)
@@ -22,7 +23,7 @@ export const MOST_ON_QUICK_BAR = 200;
 /** The bar's commands from the settings file: null (as it comes) unless it is a list of command names. */
 export function parseQuick(v: unknown): string[] | null {
   if (!Array.isArray(v)) return null;
-  return [...new Set(v.filter((c): c is string => typeof c === 'string' && CMD.test(c)))].slice(0, MOST_ON_QUICK_BAR);
+  return [...new Set(v.filter((c): c is string => typeof c === 'string' && CMD.test(c) && !RETIRED_COMMANDS.has(c)))].slice(0, MOST_ON_QUICK_BAR);
 }
 
 /** The list with `cmd` put on (at the end, or at `at`) or taken off; a full bar (MOST_ON_QUICK_BAR) takes no more. */

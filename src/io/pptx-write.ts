@@ -24,6 +24,7 @@ import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
 import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
+import { inkLine, inkSteps, plainInk } from '../design/ink';
 import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
@@ -2465,6 +2466,17 @@ export function geoGeomXml(geo: string | undefined, w: number, h: number, adjust
 export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: Rect; geom: string; fill: string; ln: string; shadow: string } {
   const box = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
   const w = box.x2 - box.x1, h = box.y2 - box.y1;
+  if (plainInk(s)) {
+    // ink as an open line with round ends, as wide as the pen: PowerPoint fills a path by the
+    // even-odd rule, which would leave holes where ink crosses itself
+    const line = inkLine({ kind: 'geo', geo: s.geo, x1: 0, y1: 0, x2: w, y2: h })!;
+    const see = Math.max(0, Math.min(1, s.transparency ?? 0));
+    return {
+      box, fill: '<a:noFill/>', shadow: '',
+      geom: `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>${geoPath(inkSteps(line.pts), Math.max(w, 0.01), Math.max(h, 0.01), ' fill="none"')}</a:pathLst></a:custGeom>`,
+      ln: `<a:ln w="${emu(line.width)}" cap="rnd"><a:solidFill>${clr(hex6(s.fillColor ?? s.color ?? '#000000'), see ? `<a:alpha val="${Math.round((1 - see) * 100000)}"/>` : '')}</a:solidFill><a:round/></a:ln>`,
+    };
+  }
   const width = s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
   const geom = geoGeomXml(s.geo, w, h, s.adjust);
   const fc = hex6(s.fillColor ?? s.color ?? '#000000');
@@ -2474,7 +2486,7 @@ export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: 
     : s.fill === 'faded' ? `<a:solidFill><a:srgbClr val="${hex6(tint('#' + fc, FADE))}">${alpha}</a:srgbClr></a:solidFill>`
     : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${hex6(tint('#' + fc, 0.85))}">${alpha}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="${fc}">${alpha}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>`
     : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
-  const dash = s.dashed ? '<a:prstDash val="dash"/>' : '';
+  const dash = s.dotted ? '<a:prstDash val="sysDot"/>' : s.dashed ? '<a:prstDash val="dash"/>' : '';
   const ln = width > 0 ? `<a:ln w="${emu(width)}"><a:solidFill>${clr(s.color ?? '#000000')}</a:solidFill>${dash}<a:round/></a:ln>` : '<a:ln><a:noFill/></a:ln>';
   const sl = shadowLook(s, s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h)));
   const outer = s.shadow ? `<a:outerShdw${sl.blur ? ` blurRad="${emu(sl.blur)}"` : ''} dist="${emu(sl.distance)}" dir="${Math.round((((sl.angle % 360) + 360) % 360) * 60000)}" algn="tl" rotWithShape="0"><a:srgbClr val="${hex6(sl.colour)}"><a:alpha val="${Math.round(sl.opacity * 100000)}"/></a:srgbClr></a:outerShdw>` : '';

@@ -68,7 +68,15 @@ export function denticity(l: Ligand): string {
   return ['', 'monodentate', 'bidentate', 'tridentate', 'tetradentate', 'pentadentate', 'hexadentate'][n] ?? `${n}-dentate`;
 }
 
-const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[′'‘’`]/g, "'").replace(/[‐-―−]/g, '-');
+const SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
+/**
+ * Lower case without accents, with subscripts as plain digits. `keepSup` keeps superscripts as they
+ * are (NFKD would make ² a plain 2): a search with a superscript finds only superscripts, so L²X does
+ * not find L₂X, while a plain digit still finds both (η6 finds η⁶).
+ */
+const foldText = (s: string, keepSup = false) =>
+  [...s.toLowerCase()].map((c) => (keepSup && SUPERSCRIPTS.includes(c) ? c : c.normalize('NFKD'))).join('')
+    .replace(/[̀-ͯ]/g, '').replace(/[′'‘’`]/g, "'").replace(/[‐-―−]/g, '-');
 
 /**
  * The ligands matching a search (an abbreviation, part of a name, a PubChem CID, or L₂X-style
@@ -77,6 +85,8 @@ const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g
  */
 export function searchLigands(query: string, family = ''): Ligand[] {
   const list = family ? LIGANDS.filter((l) => l.family === family) : LIGANDS;
+  const keepSup = [...query].some((c) => SUPERSCRIPTS.includes(c));
+  const fold = (s: string) => foldText(s, keepSup);
   const q = fold(query.trim());
   if (!q) return list;
   const words = q.split(/\s+/);

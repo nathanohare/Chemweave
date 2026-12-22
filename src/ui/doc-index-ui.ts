@@ -240,13 +240,13 @@ export class DocIndexUI {
   }
 
   /**
-   * Mark Entry or Mark Citation in a table cell whose paragraph has index entries or citations (from a Word or RTF file, or a table
-   * made from marked text): they are listed, and can be removed, in one step of Undo. New ones are marked in the document's own text.
-   * False when the caret is not in such a cell.
+   * Mark Entry or Mark Citation in a table cell, a text box or a note whose paragraph has index entries or citations (from a Word or
+   * RTF file, or a table made from marked text): they are listed, and can be removed, in one step of Undo. New ones are marked in the
+   * document's own text. False when the caret is not in such a paragraph (nor in a header or footer, whose marks are not listed).
    */
   private async removeCellMarks(f: DocFile, kind: 'xe' | 'ta'): Promise<boolean> {
     const box = f.box;
-    if (!box?.cell) return false;
+    if (!box || box.hf) return false;
     const ed = box.ed;
     const para = paraAt(ed.text, ed.start);
     const ps = ed.t.paras[para];
@@ -255,7 +255,7 @@ export class DocIndexUI {
     const what = kind === 'xe' ? 'Index Entries' : 'Citations';
     const got = await ask(`Remove ${what}`, [
       { name: 'remove', label: `Remove this paragraph's ${what.toLowerCase()}`, type: 'checkbox', value: 'true', help: `Marked here: ${names.join('; ')}` },
-    ], { ok: 'Remove', note: `New ${what.toLowerCase()} are marked in the document's own text, not in table cells.` });
+    ], { ok: 'Remove', note: `New ${what.toLowerCase()} are marked in the document's own text, not in table cells, text boxes or notes.` });
     this.host.focus();
     if (!got || got.remove !== 'true' || f.box !== box) return true;
     let t = ed.t as unknown as DocText;

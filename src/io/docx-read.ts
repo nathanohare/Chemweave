@@ -50,6 +50,7 @@ import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/field
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
+import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
@@ -76,6 +77,7 @@ import { chordLocal } from '../objects';
 import { maxOf, minOf } from './min-max';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
+import { linePoints } from '../text/line-spacing';
 
 export interface DocxReadDeps {
   /**
@@ -83,8 +85,8 @@ export interface DocxReadDeps {
    * font's at once, for showing the document where the font isn't installed.
    */
   embeddedFont?(family: string, faces: { bold: boolean; italic: boolean; data: Uint8Array }[]): void;
-  /** A ChemDraw drawing (CDX data) as a drawing in the document's style; null when it can't be read. */
-  chemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
+  /** A ChemDraw object's drawing (CDX data, or CDXML text) in the document's style, with what there is to say about it added to `notes`; null when it can't be read. */
+  chemdraw?(cdx: Uint8Array, style: DocStyle, notes?: ObjectNotes): Contents | null;
   /**
    * Turn ChemDraw objects into drawings as the file opens (redrawn here, in the document's
    * drawing style). Otherwise they are kept as they came, with Word's picture of them, and
@@ -158,6 +160,11 @@ const WARN = {
   damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
+  damagedNotes: 'The footnotes or endnotes of this file were damaged and were left out; the text was read.',
+  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
+  damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
+  damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   cellMarks: 'Index entries and marked citations inside tables drawn as figures were left out (those in tables in the text are kept).',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
@@ -422,6 +429,8 @@ class DocxReader {
   private W = W_NS;
   private main = 'word/document.xml';
   private warnings = new Set<string>();
+  /** What the document's ChemDraw objects had to say when they were read, added up and said once. */
+  private oleNotes = new ObjectNotes();
   private theme = { major: '', minor: '' };
   /** The theme's colours, for showing charts in them (read when the first chart is; null without a theme). */
   private chartTheme: Record<string, string> | null | undefined;
@@ -643,6 +652,7 @@ class DocxReader {
     keepUsedMarks(out);
     const props = this.readProps();
     if (props) out.props = props;
+    for (const n of this.oleNotes.texts()) this.warnings.add(n);
     return { doc: out, warnings: [...this.warnings] };
   }
 
@@ -1342,7 +1352,7 @@ class DocxReader {
   private readFontTable(): void {
     const path = this.pkg.relOfType(this.main, DOCX_REL.fontTable);
     let root: Element | null | undefined = null;
-    try { root = path ? this.pkg.xml(path)?.documentElement : null; } catch { root = null; }
+    root = this.optionalXml(path, 'damagedFonts')?.documentElement;
     if (!root) return;
     for (const f of Array.from(root.getElementsByTagNameNS(W_NS, 'font'))) {
       const name = f.getAttributeNS(W_NS, 'name');
@@ -1373,9 +1383,10 @@ class DocxReader {
 
   /** Other programs' data, kept as it is; Chem4Word's structures by their id. */
   private readKept(): void {
+    // (first, so a damaged font table, dropped as it is read, is not kept and written back)
+    this.readFontTable();
     // (with Word's building blocks stored in the file, and its list of the people who commented)
     this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable] });
-    this.readFontTable();
     for (const x of this.kept?.xml ?? []) {
       const guid = cmlGuid(x.xml);
       if (guid) this.cml.set(guid, x.xml);
@@ -1565,7 +1576,7 @@ class DocxReader {
     if (!m) {
       m = new Map();
       const path = this.pkg.relOfType(this.main, end ? DOCX_REL.endnotes : DOCX_REL.footnotes);
-      const root = path ? this.pkg.xml(path)?.documentElement : null;
+      const root = this.optionalXml(path, 'damagedNotes')?.documentElement ?? null;
       for (const n of root ? kids(root, end ? 'endnote' : 'footnote') : []) {
         const t = this.a(n, 'type');
         if (!t || t === 'normal') m.set(this.a(n, 'id') ?? '', n);
@@ -2169,7 +2180,7 @@ class DocxReader {
       align: p.align && p.align !== 'left' ? p.align : this.displayMath && !p.align ? 'center' : undefined,
       spaceBefore: round(p.before ?? 0), spaceAfter: round(p.after ?? 0),
       // spacing in points stays in points for the paragraph (its style takes the nearest multiple)
-      ...(p.line && p.line.rule !== 'auto' ? { linePt: round(p.line.v / 20), lineRule: p.line.rule === 'exact' ? 'exact' as const : 'atLeast' as const } : { line: this.lineOf(p, size) }),
+      ...(p.line && p.line.rule !== 'auto' ? { linePt: linePoints(round(p.line.v / 20)), lineRule: p.line.rule === 'exact' ? 'exact' as const : 'atLeast' as const } : { line: this.lineOf(p, size) }),
       indent: round(indent), indentRight: p.right ? round(p.right) : undefined, firstLine: list ? undefined : round(p.first ?? 0), keepNext: p.keepNext,
       keepLines: p.keepLines || undefined, noWidow: p.widow === false || undefined, rtl: p.bidi || undefined,
       pageBreak: p.pageBreak, section: brk, list, level: list ? ilvl : undefined, noLineNumbers: p.noLineNumbers, noHyphen: p.noHyphen || undefined,
@@ -2498,7 +2509,7 @@ class DocxReader {
    */
   private readComments(): { comments: Record<number, CommentThread>; replies: Set<number> } | null {
     const path = this.pkg.relOfType(this.main, DOCX_REL.comments);
-    const root = path ? this.pkg.xml(path)?.documentElement : null;
+    const root = this.optionalXml(path, 'damagedComments')?.documentElement ?? null;
     if (!root) return null;
     const notes = new Map<number, CommentNote & { para: string }>();
     for (const c of kids(root, 'comment')) {
@@ -2518,7 +2529,7 @@ class DocxReader {
       notes.set(id, { author: this.a(c, 'author') ?? '', date: fromWordDate(this.a(c, 'date') ?? ''), text, para: last?.getAttributeNS(W14_NS, 'paraId') ?? '', ...(runs ? { runs } : {}), ...(Object.keys(word).length ? { word } : {}) });
     }
     // Word 365 keeps each comment's time in UTC too, by a lasting id found from its paragraph id
-    const part = (rel: string) => { const at = this.pkg.relOfType(this.main, rel); return at ? this.pkg.xml(at)?.documentElement ?? null : null; };
+    const part = (rel: string) => this.optionalXml(this.pkg.relOfType(this.main, rel), 'damagedCommentTimes')?.documentElement ?? null;
     const durable = new Map<string, string>(), utc = new Map<string, string>();
     for (const e of [...(part(DOCX_REL.commentsIds)?.getElementsByTagNameNS(W16CID_NS, 'commentId') ?? [])]) durable.set(e.getAttributeNS(W16CID_NS, 'paraId') ?? '', e.getAttributeNS(W16CID_NS, 'durableId') ?? '');
     for (const e of [...(part(DOCX_REL.commentsExtensible)?.getElementsByTagNameNS(W16CEX_NS, 'commentExtensible') ?? [])]) utc.set(e.getAttributeNS(W16CEX_NS, 'durableId') ?? '', e.getAttributeNS(W16CEX_NS, 'dateUtc') ?? '');
@@ -2532,7 +2543,7 @@ class DocxReader {
     // which comment each reply answers, and which are resolved
     const parent = new Map<string, string>(), done = new Set<string>();
     const exPath = this.pkg.relOfType(this.main, DOCX_REL.commentsExtended);
-    const ex = exPath ? this.pkg.xml(exPath)?.documentElement : null;
+    const ex = this.optionalXml(exPath, 'damagedComments')?.documentElement ?? null;
     for (const e of ex ? [...ex.getElementsByTagNameNS(W15_NS, 'commentEx')] : []) {
       const pid = e.getAttributeNS(W15_NS, 'paraId') ?? '';
       const up = e.getAttributeNS(W15_NS, 'paraIdParent');
@@ -4040,12 +4051,16 @@ class DocxReader {
     const cdx = chemdrawCdx(bin);
     if (!cdx) return false;
     let contents: Contents | null = null;
+    const notes = new ObjectNotes();
     try {
-      contents = this.deps.chemdraw(cdx, this.drawingStyle);
+      contents = this.deps.chemdraw(cdx, this.drawingStyle, notes);
     } catch {
       contents = null;
     }
-    return this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
+    const placed = this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
+    // (in a table cell the drawing is left out, which is said: nothing of it to tell of)
+    if (placed && !ctx.cell) this.oleNotes.join(notes);
+    return placed;
   }
 
   /** A drawing in place of a picture, kept at the size the picture had (saved as a ChemDraw object with `ole`, its program name). False when there is none. */
@@ -4846,7 +4861,7 @@ class DocxReader {
 
   /** A header or footer read as paragraphs, with its pictures, tables and fields (its pictures from its own part). */
   private hfBody(path: string): HfBody {
-    const root = this.pkg.xml(path)?.documentElement;
+    const root = this.optionalXml(path, 'damagedHeaders')?.documentElement;
     if (!root) return { runs: [{ text: '' }] };
     // Word's watermark shapes are the page's look, not the header's
     for (const pict of Array.from(root.getElementsByTagNameNS(this.W, 'pict'))) {
@@ -4882,7 +4897,7 @@ class DocxReader {
   /** A header or footer: its text at the left, centre and right, and where its page number is. */
   private hfPart(path: string | null): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean } {
     const zones: [string, string, string] = ['', '', ''];
-    const root = path ? this.pkg.xml(path)?.documentElement : null;
+    const root = this.optionalXml(path, 'damagedHeaders')?.documentElement ?? null;
     if (!root) return { zones, page: null, rich: false };
     let rich = false;
     let page: { zone: number; prefix: string } | null = null;
@@ -5077,7 +5092,7 @@ class DocxReader {
     const border = this.pageBorderOf(sect);
     if (border) t.pageBorder = border;
     const head = this.relTarget(rAttr(kids(sect, 'headerReference').find((e) => (this.a(e, 'type') ?? 'default') === 'default'), 'id'));
-    const hroot = head ? this.pkg.xml(head)?.documentElement : null;
+    const hroot = this.optionalXml(head, 'damagedHeaders')?.documentElement ?? null;
     const shape = hroot ? Array.from(hroot.getElementsByTagNameNS('*', 'shape')).find((e) => /^PowerPlusWaterMarkObject/.test(e.getAttribute('id') ?? '')) : undefined;
     const tp = shape && Array.from(shape.getElementsByTagNameNS('*', 'textpath'))[0];
     const text = tp?.getAttribute('string');
