@@ -451,7 +451,8 @@ export class View {
         continue;
       }
       if (everyone && g.entry.who === who && !everyone.isQuiet(g)) {
-        // (what was moved into it meanwhile is where they had it)
+        // (what was moved into it meanwhile is where they had it, as long as it is deleted)
+        if (g.of.every((d) => s.versions(d.key).some((v) => v.ord > d.ord && !v.undo && replaces(v, d) && !(v.group?.contested && v.group.kind === g.kind)))) continue;
         for (const v of g.touches) if (v.reg.type === 'in' && !g.of.some((o) => o.key === v.key) && v.over.length) this.#out.add(v);
         continue;
       }

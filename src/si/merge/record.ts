@@ -417,7 +417,9 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
     const since: string[] = [];
     for (const k of s.regs()) { const x = view.shown(k); if (x?.entry && x !== v && (x.ord > v.ord || !hasSeen(e, x.entry)) && partOf(k, v.reg)) since.push(k); }
-    if (since.length) { stays.add(v); for (const k of since) stuck.add(k); } else goes.add(v);
+    if (since.length) { stays.add(v); for (const k of since) stuck.add(k); }
+    // (what brought something back only stops counting: it is deleted again as it was, waiting for whom it waited)
+    else if (!before(v)?.group) goes.add(v);
   }
   for (const v of stays) {
     left.add(v.key);
