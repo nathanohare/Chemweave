@@ -9,13 +9,14 @@
 import { describe, expect, it } from 'vitest';
 import { MScene, sceneOf, type Glyph, type MLabel, type MNode, type MStyle } from '../src/morph/scene';
 import { frame } from '../src/morph/frame';
+import { placeInk, roundInk } from '../src/chem/label-ink';
 import { Doc } from '../src/model';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 
 const STYLE: MStyle = { lineWidth: 0.6, boldWidth: 2, marginWidth: 1.6, hashSpacing: 2.5, bondLength: 14.4, gap: 2.6, wedge: 4.5, labelSize: 10, font: 'Arial' };
 const g = (text: string, dx: number, attach: boolean): Glyph => ({ text, dx, dy: 3.5, size: 10, attach } as Glyph);
-const label = (shown: string, canon: string, glyphs: Glyph[]): MLabel => ({ shown, canon, attach: 'O', glyphs, boxes: glyphs.map((x) => ({ x1: x.dx, y1: -4, x2: x.dx + 6 * x.text.length, y2: 4 })), color: [0, 0, 0] });
+const label = (shown: string, canon: string, glyphs: Glyph[]): MLabel => ({ shown, canon, attach: 'O', glyphs, boxes: glyphs.map((x) => ({ x1: x.dx, y1: -4, x2: x.dx + 6 * x.text.length, y2: 4 })), ink: glyphs.map((x) => placeInk(roundInk(3), { x: x.dx + 3, y: 0 })), margin: 1.6, color: [0, 0, 0] });
 const scene = (key: string, L: MLabel): MScene => {
   const sc = new MScene(STYLE);
   sc.nodes.set(key, { key, atom: Number(key), p: { x: 0, y: 0 }, label: L, charge: null, color: [0, 0, 0], frag: key, el: '8' } as MNode);
