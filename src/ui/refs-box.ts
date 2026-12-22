@@ -141,12 +141,16 @@ export class RefsBox {
     const match = (r: Reference) => !q || [r.authors.join(' '), r.title, r.journal, r.year, r.doi].join(' ').toLowerCase().includes(q);
     const ours = st.list.filter(match);
     const known = new Set(st.list.map((r) => r.id));
+    // (the reference the keyboard is on: its row is made again below, and keeps the focus)
+    const on = list.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('.rfb-row')?.dataset.ref : undefined;
+    const scrolled = list.scrollTop;
     const dois = new Set(st.list.map((r) => r.doi.toLowerCase()).filter(Boolean));
     const lib = q ? this.hooks.library().filter((r) => !known.has(r.id) && !(r.doi && dois.has(r.doi.toLowerCase())) && match(r)).slice(0, 20) : [];
     list.replaceChildren();
     const row = (r: Reference, fromLibrary: boolean) => {
       const item = document.createElement('label');
       item.className = 'rfb-row';
+      item.dataset.ref = r.id;
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.checked = !fromLibrary && st.ticked.includes(r.id);
@@ -206,5 +210,11 @@ export class RefsBox {
       if (!q) addInfo(none, 'Use Add from Library… or Add with Zotero… below, or type above to find one in your library.');
       list.append(none);
     }
+    list.scrollTop = scrolled;
+    if (on === undefined) return;
+    const again = [...list.querySelectorAll<HTMLElement>('.rfb-row')].find((x) => x.dataset.ref === on);
+    // (a reference no longer listed, as after Undo of adding it: to the search box, still in this box)
+    const to = again ? (this.mode === 'cite' ? again : again.querySelector<HTMLElement>('input')) : this.el?.querySelector<HTMLElement>('.rb-find');
+    to?.focus({ preventScroll: true });
   }
 }
