@@ -7,7 +7,7 @@ import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type Guide
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, inBoxDy, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -45,6 +45,15 @@ import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } f
 
 /** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
 const hasBoxHeight = (c: Caption): boolean => c.boxH !== undefined && (!!c.ph || !!c.fit);
+/** A reaction step's animation settings for the step run backward: each atom pair, shift and slide the other way, in the atoms of what is the starting material now. */
+function reverseMorph(m: MorphStep): MorphStep {
+  const to = new Map(m.pairs), has = (ids: number[]) => ids.every((id) => to.has(id)), of = (id: number) => to.get(id)!;
+  // (a shift or slide of atoms with no pair chosen has nothing to say where it goes: left out)
+  const shifts = m.shifts?.filter(has).map(([u, v, w]): [number, number, number] => [of(u), of(w), of(v)]);
+  const slides = m.slides?.filter((s) => has(s.flat())).map(([s, t]): [[number, number], [number, number]] => [[of(t[0]), of(t[1])], [of(s[0]), of(s[1])]]);
+  const { pairs, shifts: _shifts, slides: _slides, ...rest } = m;
+  return { ...rest, ...(pairs ? { pairs: pairs.map(([a, b]): [number, number] => [b, a]) } : {}), ...(shifts?.length ? { shifts } : {}), ...(slides?.length ? { slides } : {}) };
+}
 /** Can text be typed in this shape? */
 const takesText = (s: Shape): boolean => s.kind === 'geo' && !isInk(s);
 
@@ -1631,7 +1640,7 @@ export class Editor {
     const t = this.captionEd.box();
     const r = { x1: Math.min(t.x1, c.ph ? f.x1 : t.x1), y1: Math.min(t.y1, c.ph ? f.y1 : t.y1), x2: Math.max(t.x2, c.ph || c.wrap !== undefined ? f.x2 : t.x2), y2: Math.max(t.y2, c.ph ? f.y2 : t.y2) };
     if (!c.ph && c.fit && c.boxH) {
-      const top = c.inBox ? c.y - c.inBox.dy : r.y1;
+      const top = c.inBox || c.pbox ? this.r.captionTop(c) : r.y1;
       r.y1 = Math.min(r.y1, top);
       r.y2 = Math.max(t.y2, top + c.boxH);
     }
@@ -4486,8 +4495,7 @@ export class Editor {
         if (pin) patch.pin = pin;
         // the starting materials and products kept with it (chosen by hand, or from a file) change ends too
         if (r.step) patch.step = { ...r.step, reactants: r.step.products, products: r.step.reactants };
-        // (atom pairs chosen for its animation run from starting material to product)
-        if (r.morph?.pairs) patch.morph = { ...r.morph, pairs: r.morph.pairs.map(([a, b]) => [b, a]) };
+        if (r.morph) patch.morph = reverseMorph(r.morph);
         // the shapes its ends are stuck to change ends with them
         if (r.from || r.to) Object.assign(patch, { from: r.to, to: r.from });
         // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)
@@ -10360,6 +10368,12 @@ export class Editor {
         if (c.inBox?.anchor === anchor) continue;
         const { anchor: _was, ...room } = c.inBox ?? { l: 0, t: 0, r: 0, b: 0, dy: this.topOfText(c) };
         doc.dirtyRects.push(this.r.captionBox(c));
+        // (back at the top of a box with no margins: as a box never aligned has it, so it is where it was)
+        if (!anchor && !c.pbox && !room.l && !room.t && !room.r && !room.b) {
+          const a = ((c.rot ?? 0) * Math.PI) / 180, by = this.topOfText({ ...c, inBox: undefined }) - room.dy;
+          doc.updateCaption(c.id, { x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: undefined });
+          continue;
+        }
         doc.updateCaption(c.id, { inBox: { ...room, ...(anchor ? { anchor } : {}) } });
       }
       for (const s of shapes) doc.updateShape(s.id, { textValign: at === 'middle' ? undefined : at });
@@ -10372,20 +10386,19 @@ export class Editor {
 
   /** How far below its box's top the first baseline is, of text that starts at the top. */
   private topOfText(c: Caption): number {
-    const base = c.ph ? this.doc.textStyles?.[c.ph] : undefined;
-    if (c.ph) return c.y - placeholderRect(c, base).y1;
-    return inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, base, this.doc.style.captionSize);
+    return c.y - (c.ph ? placeholderRect(c, this.doc.textStyles?.[c.ph]).y1 : this.r.captionTop(c));
   }
 
   /** Where the first picked text box's or shape's text is, up and down in it; `grows` for a text box as tall as its text, which has no room for another place. */
   alignTextLook(): { at: 'top' | 'middle' | 'bottom'; grows?: boolean } | null {
-    const id = this.captionEd ? this.captionEdId : [...this.sel.captions][0];
-    const c = id !== null && id !== undefined ? this.doc.captions.get(id) : undefined;
-    const s = this.captionEd ? undefined : [...this.sel.shapes].map((x) => this.doc.shapes.get(x)).find((x) => x && takesText(x));
-    if (s && (!c || !hasBoxHeight(c))) return { at: s.textValign ?? 'middle' };
-    if (!c) return null;
-    const a = hasBoxHeight(c) ? c.inBox?.anchor : undefined;
-    return { at: a === 'ctr' ? 'middle' : a === 'b' ? 'bottom' : 'top', ...(hasBoxHeight(c) ? {} : { grows: true }) };
+    // (typing in a shape: that shape)
+    const typing = this.captionEd ? this.captionEdId : null, doc = this.doc;
+    const caps = (typing !== null ? [typing] : [...this.sel.captions]).map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c);
+    const c = caps.find(hasBoxHeight);
+    if (c) return { at: c.inBox?.anchor === 'ctr' ? 'middle' : c.inBox?.anchor === 'b' ? 'bottom' : 'top' };
+    const s = typing !== null ? undefined : [...this.sel.shapes].map((id) => doc.shapes.get(id)).find((x) => x && takesText(x));
+    if (s) return { at: s.textValign ?? 'middle' };
+    return caps.length ? { at: 'top', grows: true } : null;
   }
 
   /** The text box settings of the first picked text box (or the one being typed in). */

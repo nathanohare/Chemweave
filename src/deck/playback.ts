@@ -949,9 +949,28 @@ function boundsBy(at: Placed, b: Rect): Rect {
 /**
  * A part painted on its own, cut to its box: where it is (points) and its pixels; turned `rot` degrees about the
  * box's middle and see-through (`alpha`) as its animations left it. `look`: what makes its picture unlike the same
- * thing's elsewhere (only some of its paragraphs in, its color changed), when they cross-fade.
+ * thing's elsewhere (only some of its paragraphs in, its color changed), when they cross-fade. `drawn`: the turn and
+ * the see-through its picture already has in it (its own, set on the slide). `size`: how big it is before that turn.
  */
-interface Piece { part: Part; key: string; role: string; look: string; kind: string; box: Rect; rot: number; alpha: number; canvas: HTMLCanvasElement }
+interface Piece { part: Part; key: string; role: string; look: string; kind: string; box: Rect; rot: number; alpha: number; drawn: { rot: number; alpha: number }; size: { w: number; h: number }; canvas: HTMLCanvasElement }
+
+/** The turn and see-through a part has on its slide, and its box before it is turned (null for one not turned, or more than one thing). */
+function ownLook(doc: Doc, part: Part): { rot: number; alpha: number; flat: Rect | null } {
+  const { atoms, bonds, arrows, captions, shapes } = part.sel;
+  const none = { rot: 0, alpha: 1, flat: null };
+  if (atoms.size || bonds.size || arrows.size || captions.size + shapes.size !== 1) return none;
+  for (const id of captions) {
+    const c = doc.captions.get(id);
+    return c?.rot ? { rot: c.rot, alpha: 1, flat: plainMeasure(doc).captionBox({ ...c, rot: undefined }) } : none;
+  }
+  for (const id of shapes) {
+    const s = doc.shapes.get(id);
+    if (!s) return none;
+    const rot = shapeTurn(s);
+    return { rot, alpha: 1 - Math.max(0, Math.min(1, s.transparency ?? 0)), flat: rot ? paintedBox({ ...s, rot: undefined }, doc.style.lineWidth) : null };
+  }
+  return none;
+}
 
 /** What a part is, to find the same thing on the next slide: its kind and what it holds. */
 export function morphKey(doc: Doc, part: Part): { kind: string; key: string; role: string } {
@@ -1097,18 +1116,21 @@ export class MorphFrames {
         const parasAt = each && (some ?? bands.map((_, n) => n)).filter((n) => bands[n]).map((n) => ({ band: bands[n], e: each.get(n), at: placedBy(each.get(n), bands[n], page.size, whole) }));
         if (parasAt?.length) box = parasAt.map((q) => (q.at ? boundsBy(q.at, q.band) : q.band)).reduce(unionRect);
         /** Painted straight onto a canvas the size of box `b`, not on a whole screen to be cut from (every part would cost a screen). */
-        const paint = (b: Rect, draw: (ctx: CanvasRenderingContext2D) => void): { canvas: HTMLCanvasElement; x: number; y: number } => {
+        const paint = (b: Rect, draw: (ctx: CanvasRenderingContext2D) => void): { canvas: HTMLCanvasElement; x: number; y: number; q: number } => {
           const canvas = document.createElement('canvas');
           const x = Math.floor((at.x + b.x1 * at.k) * dpr), y = Math.floor((at.y + b.y1 * at.k) * dpr);
-          canvas.width = Math.max(1, Math.ceil((b.x2 - b.x1) * at.k * dpr));
-          canvas.height = Math.max(1, Math.ceil((b.y2 - b.y1) * at.k * dpr));
+          const W = Math.max(1, Math.ceil((b.x2 - b.x1) * at.k * dpr)), H = Math.max(1, Math.ceil((b.y2 - b.y1) * at.k * dpr));
+          // (one too big for a canvas, such as paragraphs flown far apart, is painted coarser)
+          const q = Math.min(1, Math.sqrt(MAX_LAYER_PIXELS / (W * H)));
+          canvas.width = Math.max(1, Math.floor(W * q));
+          canvas.height = Math.max(1, Math.floor(H * q));
           const ctx = canvas.getContext('2d');
           if (ctx) {
             // (its whole box, off the slide too: a piece may morph onto the slide from off it; draw() cuts to the slide)
-            ctx.setTransform(at.k * dpr, 0, 0, at.k * dpr, at.x * dpr - x, at.y * dpr - y);
+            ctx.setTransform(at.k * dpr * q, 0, 0, at.k * dpr * q, (at.x * dpr - x) * q, (at.y * dpr - y) * q);
             draw(ctx);
           }
-          return { canvas, x, y };
+          return { canvas, x, y, q };
         };
         /** All of it in box `b`, in the color its animations left it (`colour`), cut to `cut`. */
         const picture = (b: Rect, colour: string | undefined, cut: Rect[]) => {
@@ -1148,13 +1170,17 @@ export class MorphFrames {
               ctx.clip();
               ctx.globalAlpha = Math.max(0, Math.min(1, q.e?.alpha ?? 1));
               const d = at.k * dpr;
-              ctx.drawImage(p.canvas, (p.x - at.x * dpr) / d, (p.y - at.y * dpr) / d, p.canvas.width / d, p.canvas.height / d);
+              ctx.drawImage(p.canvas, (p.x - at.x * dpr) / d, (p.y - at.y * dpr) / d, p.canvas.width / (d * p.q), p.canvas.height / (d * p.q));
               ctx.restore();
             }
           }).canvas;
         } else canvas = picture(box, colourOf(e), some ? some.map((n) => bands[n]).filter(Boolean) : [box]).canvas;
         // where its animations left it: moved, grown and turned about its middle, as the show drew it
         const put = placedBy(e, own, page.size, () => own);
+        // (its own turn and see-through are in its picture; a box round paragraphs moved one by one is as it is)
+        const { flat, ...has } = ownLook(doc, part), inside = parasAt?.length ? { rot: 0, alpha: has.alpha } : has;
+        const flatBox = flat && inside.rot ? { x1: flat.x1 - pad, y1: flat.y1 - pad, x2: flat.x2 + pad, y2: flat.y2 + pad } : box;
+        const size = { w: (flatBox.x2 - flatBox.x1) * (put?.k ?? 1), h: (flatBox.y2 - flatBox.y1) * (put?.k ?? 1) };
         let rot = 0;
         if (put) {
           const c = putBy(put, middleOf(box)), hw = ((box.x2 - box.x1) / 2) * put.k, hh = ((box.y2 - box.y1) / 2) * put.k;
@@ -1165,7 +1191,7 @@ export class MorphFrames {
         const k = morphKey(doc, part);
         // (what is not the same picture as the thing on the other slide cross-fades with it)
         const look = JSON.stringify([some ?? null, colourOf(e) ?? null, view, each ? [...each] : null]);
-        return { part, key: k.key, role: k.role, look, kind: k.kind, box, rot, alpha: Math.max(0, Math.min(1, e?.alpha ?? 1)), canvas };
+        return { part, key: k.key, role: k.role, look, kind: k.kind, box, rot, alpha: Math.max(0, Math.min(1, e?.alpha ?? 1)), drawn: inside, size, canvas };
       });
     };
     this.from = pieces(page0, doc0, shown);
@@ -1186,28 +1212,45 @@ export class MorphFrames {
     ctx.beginPath();
     ctx.rect((x + sr.x1 * k) * d, (y + sr.y1 * k) * d, (sr.x2 - sr.x1) * k * d, (sr.y2 - sr.y1) * k * d);
     ctx.clip();
-    const put = (c: HTMLCanvasElement, r: Rect, alpha: number, rot: number) => {
-      if (alpha <= 0) return;
-      ctx.globalAlpha = Math.min(1, alpha);
-      const X = (x + r.x1 * k) * d, Y = (y + r.y1 * k) * d, W = Math.max(1e-3, (r.x2 - r.x1) * k * d), H = Math.max(1e-3, (r.y2 - r.y1) * k * d);
-      if (!rot) { ctx.drawImage(c, X, Y, W, H); return; }
+    /** A piece with its middle at `c`, `size` big before it is turned, turned `rot` and see-through `alpha` in all: what its picture has of these already is left out. */
+    const put = (pc: Piece, c: Vec, size: Piece['size'], rot: number, alpha: number, share: number) => {
+      const a = share * Math.min(1, alpha / Math.max(1e-6, pc.drawn.alpha));
+      if (a <= 0) return;
+      ctx.globalAlpha = Math.min(1, a);
+      const X = (x + c.x * k) * d, Y = (y + c.y * k) * d;
+      const sx = size.w / pc.size.w, sy = size.h / pc.size.h;
+      const W = Math.max(1e-3, (pc.box.x2 - pc.box.x1) * k * d), H = Math.max(1e-3, (pc.box.y2 - pc.box.y1) * k * d);
+      const by = rot - pc.drawn.rot;
+      if (Math.abs(by) < 1e-9 && (!pc.drawn.rot || Math.abs(sx - sy) < 1e-9)) { ctx.drawImage(pc.canvas, X - (W * sx) / 2, Y - (H * sy) / 2, W * sx, H * sy); return; }
       ctx.save();
-      ctx.translate(X + W / 2, Y + H / 2);
-      ctx.rotate((rot * Math.PI) / 180);
-      ctx.drawImage(c, -W / 2, -H / 2, W, H);
+      ctx.translate(X, Y);
+      if (pc.drawn.rot && Math.abs(sx - sy) >= 1e-9) {
+        // (made wider or taller along its own sides, not the slide's)
+        ctx.rotate((rot * Math.PI) / 180);
+        ctx.scale(sx, sy);
+        ctx.rotate((-pc.drawn.rot * Math.PI) / 180);
+        ctx.drawImage(pc.canvas, -W / 2, -H / 2, W, H);
+      } else {
+        ctx.rotate((by * Math.PI) / 180);
+        ctx.drawImage(pc.canvas, (-W * sx) / 2, (-H * sy) / 2, W * sx, H * sy);
+      }
       ctx.restore();
     };
+    const turnOf = (pc: Piece) => pc.drawn.rot + pc.rot, solid = (pc: Piece) => pc.drawn.alpha * pc.alpha;
+    const alone = (pc: Piece, share: number) => put(pc, middleOf(pc.box), pc.size, turnOf(pc), solid(pc), share);
+    const mix = (a: number, b: number) => a + (b - a) * e;
     const pairedA = new Set(this.pairs.map((q) => q[0])), pairedB = new Set(this.pairs.map((q) => q[1]));
-    this.from.forEach((pc, i) => { if (!pairedA.has(i)) put(pc.canvas, pc.box, (1 - e) * pc.alpha, pc.rot); });
+    this.from.forEach((pc, i) => { if (!pairedA.has(i)) alone(pc, 1 - e); });
     for (const [i, j] of this.pairs) {
-      const A = this.from[i], B = this.to[j];
-      const r = { x1: A.box.x1 + (B.box.x1 - A.box.x1) * e, y1: A.box.y1 + (B.box.y1 - A.box.y1) * e, x2: A.box.x2 + (B.box.x2 - A.box.x2) * e, y2: A.box.y2 + (B.box.y2 - A.box.y2) * e };
+      const A = this.from[i], B = this.to[j], a = middleOf(A.box), b = middleOf(B.box);
+      const c = { x: mix(a.x, b.x), y: mix(a.y, b.y) }, size = { w: mix(A.size.w, B.size.w), h: mix(A.size.h, B.size.h) };
       // (turned the shorter way round)
-      const by = B.rot - A.rot, rot = A.rot + (by - 360 * Math.round(by / 360)) * e, alpha = A.alpha + (B.alpha - A.alpha) * e;
-      if (A.key === B.key && A.role === B.role && A.look === B.look) put(e < 0.5 ? A.canvas : B.canvas, r, alpha, rot);
-      else { put(A.canvas, r, (1 - e) * alpha, rot); put(B.canvas, r, e * alpha, rot); }
+      const by = turnOf(B) - turnOf(A), rot = turnOf(A) + (by - 360 * Math.round(by / 360)) * e, alpha = mix(solid(A), solid(B));
+      // (one see-through on its slide, the other by its animation: only the fill is on the slide, so they cross-fade)
+      if (A.key === B.key && A.role === B.role && A.look === B.look && A.drawn.alpha === B.drawn.alpha) put(e < 0.5 ? A : B, c, size, rot, alpha, 1);
+      else { put(A, c, size, rot, alpha, 1 - e); put(B, c, size, rot, alpha, e); }
     }
-    this.to.forEach((pc, j) => { if (!pairedB.has(j)) put(pc.canvas, pc.box, e * pc.alpha, pc.rot); });
+    this.to.forEach((pc, j) => { if (!pairedB.has(j)) alone(pc, e); });
     ctx.restore();
     ctx.globalAlpha = 1;
   }

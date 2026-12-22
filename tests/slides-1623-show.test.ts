@@ -63,14 +63,14 @@ const page = { size: SIZE } as never;
 const RECT = { kind: 'geo', geo: 'rect', filled: true, fillColor: '#0000ff' };
 
 /** A slide with one shape 100 points square at (100, 100), and the same shape on the next slide at (500, 300). */
-function slides(anims: (id: number) => Anim[], text?: (d: Doc) => number) {
-  const make = (x: number, y: number) => {
+function slides(anims: (id: number) => Anim[], text?: (d: Doc) => number, next: object = {}, first: object = {}) {
+  const make = (x: number, y: number, own: object) => {
     const doc = new Doc();
     let id = 0;
-    doc.edit('Add', () => { id = text ? text(doc) : doc.addShape({ ...RECT, x1: x, y1: y, x2: x + 100, y2: y + 100 } as never).id; });
+    doc.edit('Add', () => { id = text ? text(doc) : doc.addShape({ ...RECT, x1: x, y1: y, x2: x + 100, y2: y + 100, ...own } as never).id; });
     return { doc, id };
   };
-  const a = make(100, 100), b = make(500, 300), list = anims(a.id);
+  const a = make(100, 100, first), b = make(500, 300, next), list = anims(a.id);
   return new MorphFrames(page, a.doc, morphLook(a.doc, list, list.length, undefined, SIZE), page, b.doc, 960, 540, 1, null);
 }
 
@@ -117,6 +117,38 @@ describe('Morph from a slide whose animations moved things', () => {
     expect(drawn(m, 0)[0].rot).toBeCloseTo(90, 6);
     expect(drawn(m, 1)[0].rot).toBeCloseTo(0, 6);
     expect(drawn(slides(on('spin', { turn: 360 })), 0)[0].rot).toBe(0);
+  });
+
+  it('ends as turned and as big as the next slide has the shape, its own turn there counted once', () => {
+    const plain = drawn(slides(() => []), 0)[0];
+    // Spin 90 degrees, and the next slide has it turned 90: no turn left to make
+    const m = slides(on('spin', { turn: 90 }), undefined, { rot: 90 });
+    expect(drawn(m, 0)[0].rot).toBeCloseTo(90, 6);
+    // (the second slide's picture has the turn in it)
+    for (const p of [0.6, 1]) expect(drawn(m, p)[0].rot, String(p)).toBeCloseTo(0, 6);
+    // from 30 to 60, both set on the slides: each picture turned by what it lacks, none stretched to the other's upright box
+    const s = slides(() => [], undefined, { rot: 60 }, { rot: 30 });
+    const first = drawn(s, 0)[0], last = drawn(s, 1)[0], half = drawn(s, 0.5)[0];
+    expect([first.rot, last.rot]).toEqual([expect.closeTo(0, 6), expect.closeTo(0, 6)]);
+    // (0.6875 of the way at half time, as it eases: turned 50.625 in all, 60 of it in the picture)
+    expect(half.rot).toBeCloseTo(-9.375, 6);
+    expect(first.w).toBeGreaterThan(1.2 * plain.w);
+    expect(half.w).toBeCloseTo(last.w, 6);
+  });
+
+  it('is as see-through on the way as both slides have it, when Transparency did on one what is set on the other', () => {
+    const m = slides(on('transparency', { opacity: 0.75 }), undefined, { transparency: 0.75 });
+    expect(drawn(m, 0)[0].alpha).toBeCloseTo(0.25, 6);
+    const [a, b] = drawn(m, 0.5);
+    // (the second's picture has it already)
+    expect([a.alpha, b.alpha]).toEqual([expect.closeTo(0.3125 * 0.25, 6), expect.closeTo(0.6875, 6)]);
+    expect(drawn(m, 1)[0].alpha).toBeCloseTo(1, 6);
+  });
+
+  it('paints paragraphs flown far apart on a canvas a browser can make', () => {
+    const m = slides((id) => [{ ...newAnim({ kind: 'caption', id, para: 1 } as never, 'path'), path: 'M 0 0 L 20 20 E' }], (d) =>
+      d.addCaption({ x: 100, y: 100, runs: [{ text: 'First\nSecond' }], justify: 'left' } as never).id);
+    for (const q of drawn(m, 0)) expect(q.canvas.width * q.canvas.height).toBeLessThanOrEqual(16e6);
   });
 
   it('starts in the color Color Change left a shape, which fades to its color on the next slide', () => {

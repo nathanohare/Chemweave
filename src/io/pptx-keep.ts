@@ -14,6 +14,7 @@ import { elementXml } from './kept-parts';
 import { kid, kids, emuOf } from './ooxml';
 import { turnAbout } from '../geom';
 import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
+import { inBoxDy } from '../model';
 
 /** What a run kept (see TextRun.pfx). */
 export interface RunKept {
@@ -274,7 +275,7 @@ interface FrameKept {
   /** The text's columns and the space between them as read (left out in frames kept before they were). */
   cols?: number | null;
   colGap?: number | null;
-  /** How far down its box the text started, and the box's margins and anchor as read (InBox; left out in frames kept before they were). */
+  /** How far down its box the text started (inside the margins, for one at the top with no InBox), and the box's margins and anchor as read (InBox; left out in frames kept before they were). */
   d?: number;
   in?: string;
 }
@@ -341,7 +342,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
   // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
-  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : {}) };
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
   return JSON.stringify(k);
 }
 
@@ -363,16 +364,23 @@ function alignedHere(c: Caption, k: FrameKept): { c: Caption; k: FrameKept } | n
   if (!now) return null;
   const bp = k.bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\sanchor="[^"]*"/g, '')} anchor="${now.anchor ?? 't'}"${end}>`);
   if (k.in !== undefined) {
-    const [l, t, r, b] = JSON.parse(k.in) as [number, number, number, number];
+    let room: unknown;
+    try { room = JSON.parse(k.in); } catch { return null; }
+    if (!Array.isArray(room)) return null;
+    const [l, t, r, b] = room as [number, number, number, number];
     return sameRoom(now, { l, t, r, b }) ? { c, k: { ...k, bp, in: inBoxSig(now) } } : null;
   }
   // (one read at the top of its box, inside the margins its frame has: where the box's top left corner,
   // inside them, was and is, in place of where the text starts)
-  if (c.ph || c.dir || !sameRoom(now, { l: 0, t: 0, r: 0, b: 0 })) return null;
+  if (c.ph || !sameRoom(now, { l: 0, t: 0, r: 0, b: 0 })) return null;
+  // (how far down it its text started is kept: frameNow takes the move off along the box's own side)
+  if (k.d !== undefined) return { c, k: { ...k, bp } };
+  // (a frame kept by an earlier version: from the frame and its margins)
+  if (c.dir) return null;
   const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(k.xf);
   if (!m || /\sflip[HV]="(1|true)"/.test(k.xf)) return null;
   const [x, y, w, h] = m.slice(1).map((v) => Number(v) / 12700);
-  const ins = (n: string, d: number) => Number(new RegExp(`\\s${n}="(-?\\d+)"`).exec(k.bp)?.[1] ?? d) / 12700;
+  const ins = (n: 'lIns' | 'tIns', d: number) => Number((n === 'lIns' ? /\slIns="(-?\d+)"/ : /\stIns="(-?\d+)"/).exec(k.bp)?.[1] ?? d) / 12700;
   const rot = c.rot ?? 0, a = (rot * Math.PI) / 180;
   const top = y + ins('tIns', 45720);
   const was = rot ? turnAbout({ x: x + ins('lIns', 91440), y: top }, { x: x + w / 2, y: y + h / 2 }, rot) : { x: k.x, y: top };

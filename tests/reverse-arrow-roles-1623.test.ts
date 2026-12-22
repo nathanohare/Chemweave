@@ -4,7 +4,7 @@
 // Only which thing is on which side is checked, no chemistry values.
 
 import { describe, it, expect } from 'vitest';
-import { Doc } from '../src/model';
+import { Doc, type MorphStep } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 
@@ -39,10 +39,10 @@ function setup(doc = new Doc()) {
 
 describe('Reverse Arrow on a reaction arrow with roles chosen by hand', () => {
   const step = { reactants: ['a1'], products: ['a2', 'c5'], above: ['c3'], below: ['c4'], plusses: ['c6'] };
-  const reversed = (own: object) => {
+  const reversed = (own: object, morph: MorphStep = { pairs: [[1, 2]] }) => {
     const { doc, ed } = setup();
     const id = doc.edit('Arrow', () => doc.addArrow({
-      tail: { x: 100, y: 100 }, head: { x: 200, y: 100 }, sweep: 90, step: { ...step, ...own }, morph: { pairs: [[1, 2]] },
+      tail: { x: 100, y: 100 }, head: { x: 200, y: 100 }, sweep: 90, step: { ...step, ...own }, morph,
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5,
     }).id);
     ed.sel.arrows = new Set([id]);
@@ -60,6 +60,15 @@ describe('Reverse Arrow on a reaction arrow with roles chosen by hand', () => {
     expect(arrow().tail.x).toBe(100);
     expect(arrow().step).toEqual({ ...step, manual: true });
     expect(arrow().morph).toEqual({ pairs: [[1, 2]] });
+  });
+
+  it('turns the shifts and slides of its animation around, and leaves out those with no pairs to go by', () => {
+    const pairs: [number, number][] = [[1, 11], [2, 12], [3, 13], [4, 14]];
+    // (bond 1–2 walks its atom 2 end onto 3, which is bond 11–13 there: back, that bond walks onto 12)
+    expect(reversed({}, { pairs, exact: true, shifts: [[1, 2, 3], [1, 2, 9]], slides: [[[1, 2], [3, 4]], [[1, 9], [3, 4]]] }).arrow().morph).toEqual({
+      pairs: [[11, 1], [12, 2], [13, 3], [14, 4]], exact: true, shifts: [[11, 13, 12]], slides: [[[13, 14], [11, 12]]],
+    });
+    expect(reversed({}, { pairs: [[1, 11]], shifts: [[1, 2, 3]] }).arrow().morph).toEqual({ pairs: [[11, 1]] });
   });
 
   it('swaps those kept with the arrow from a file too', () => {

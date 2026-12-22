@@ -225,7 +225,11 @@ export function buildSelectGalleries(root: ParentNode = document): void {
     });
     // a list that can't be used now (Wrap Text with nothing picked) greys its button
     btn.disabled = sel.disabled;
-    new MutationObserver(() => { btn.disabled = sel.disabled; }).observe(sel, { attributes: true, attributeFilter: ['disabled'] });
+    // (and says why, when the list's own tooltip changes to say so)
+    new MutationObserver((seen) => {
+      btn.disabled = sel.disabled;
+      if (sel.title && seen.some((m) => m.attributeName === 'title' && m.oldValue !== sel.title)) btn.title = sel.title;
+    }).observe(sel, { attributes: true, attributeOldValue: true, attributeFilter: ['disabled', 'title'] });
   }
 }
 

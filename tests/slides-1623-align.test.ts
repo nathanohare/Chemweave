@@ -10,6 +10,7 @@ import { Deck, placeholderRect, textStyles } from '../src/deck/deck';
 import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
 import { SlideTextRibbon } from '../src/ui/slide-text-ribbon';
+import { buildSelectGalleries } from '../src/ui/select-gallery';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 
@@ -45,8 +46,13 @@ function open(bytes: Uint8Array): Deck {
   return d;
 }
 const slideXml = (b: Uint8Array) => strFromU8(unzipSync(b)['ppt/slides/slide1.xml']);
-const bodyPrOf = (b: Uint8Array, name: string) => new RegExp(`name="${name}".*?(<a:bodyPr[^>]*>)`, 's').exec(slideXml(b))?.[1] ?? '';
-const xfrmOf = (b: Uint8Array, name: string) => new RegExp(`name="${name}".*?(<a:xfrm.*?</a:xfrm>)`, 's').exec(slideXml(b))?.[1] ?? '';
+/** What a named shape has between two marks in the slide's XML. */
+const between = (b: Uint8Array, name: string, from: string, to: string) => {
+  const xml = slideXml(b), at = xml.indexOf(from, xml.indexOf(`name="${name}"`));
+  return xml.slice(at, xml.indexOf(to, at) + to.length);
+};
+const bodyPrOf = (b: Uint8Array, name: string) => between(b, name, '<a:bodyPr', '>');
+const xfrmOf = (b: Uint8Array, name: string) => between(b, name, '<a:xfrm', '</a:xfrm>');
 
 const deck = () => { const d = Deck.blank(new Doc()); d.attach(); return d; };
 const setUp = <T>(doc: Doc, make: () => T): T => { let out!: T; doc.bulk(() => { out = make(); }); return out; };
@@ -54,11 +60,11 @@ const pick = (ed: Editor, ids: { captions?: number[]; shapes?: number[] }) => { 
 const fixedBox = (doc: Doc, more: Partial<Caption> = {}) => setUp(doc, () => doc.addCaption({ x: 100, y: 120, runs: [{ text: 'Reflux', size: 20 }], justify: 'left', wrap: 200, boxH: 150, fit: 'fixed', ...more }));
 
 /** A one-slide file with a 200 × 150 pt text box of PowerPoint's at (100, 100), its margins 10 and 5 pt. */
-async function withPowerPointBox(rot = 0, anchor = 't'): Promise<Uint8Array> {
+async function withPowerPointBox(rot = 0, anchor = 't', more: { xfrm?: string; body?: string } = {}): Promise<Uint8Array> {
   const files = unzipSync(await save(deck()));
   files['ppt/slides/slide1.xml'] = strToU8(strFromU8(files['ppt/slides/slide1.xml']).replace('</p:spTree>',
-    `<p:sp><p:nvSpPr><p:cNvPr id="77" name="Steps Box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm${rot ? ` rot="${rot * 60000}"` : ''}><a:off x="1270000" y="1270000"/><a:ext cx="2540000" cy="1905000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
-    `<p:txBody><a:bodyPr wrap="square" lIns="127000" tIns="63500" rIns="127000" bIns="63500" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2000"/><a:t>Reflux</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>`));
+    `<p:sp><p:nvSpPr><p:cNvPr id="77" name="Steps Box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm${rot ? ` rot="${rot * 60000}"` : ''}${more.xfrm ?? ''}><a:off x="1270000" y="1270000"/><a:ext cx="2540000" cy="1905000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+    `<p:txBody><a:bodyPr wrap="square" lIns="127000" tIns="63500" rIns="127000" bIns="63500" rtlCol="0" anchor="${anchor}"${more.body ?? ''}><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2000"/><a:t>Reflux</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>`));
   return zipSync(files);
 }
 const theBox = (d: Deck) => [...d.docOf(0).captions.values()].find((c) => !c.ph)!;
@@ -76,14 +82,15 @@ describe('Align Text', () => {
     const bottom = doc.captions.get(id)!.y;
     expect(ed.alignTextLook()).toEqual({ at: 'bottom' });
     expect(middle).toBeGreaterThan(top + 40);
-    // as far again from the middle to the bottom
-    expect(bottom - middle).toBeCloseTo(middle - top, 5);
+    // about as far again from the middle to the bottom (the first line's top is PowerPoint's when aligned)
+    expect(Math.abs(bottom - middle - (middle - top))).toBeLessThan(3);
     const now = ed.r.captionFrame(doc.captions.get(id)!);
+    expect(now.y1).toBeCloseTo(box.y1, 5);
     // (within the room under the last line's letters)
-    expect(Math.abs(now.y1 - box.y1)).toBeLessThan(3);
     expect(Math.abs(now.y2 - box.y2)).toBeLessThan(3);
     ed.setTextBox({ kind: 'align', at: 'top' });
     expect(doc.captions.get(id)!.y).toBeCloseTo(top, 5);
+    expect(doc.captions.get(id)!.inBox).toBeUndefined();
     doc.undo();
     expect(doc.captions.get(id)!.y).toBeCloseTo(bottom, 5);
     doc.undo();
@@ -124,6 +131,21 @@ describe('Align Text', () => {
     expect(doc.shapes.get(shape.id)!.textValign).toBeUndefined();
     pick(ed, { captions: [grows.id] });
     expect(ed.alignTextLook()).toEqual({ at: 'top', grows: true });
+    // (off only when nothing selected can be aligned)
+    pick(ed, { captions: [grows.id, title.id] });
+    expect(ed.alignTextLook()).toEqual({ at: 'top' });
+    pick(ed, { captions: [grows.id], shapes: [shape.id] });
+    expect(ed.alignTextLook()).toEqual({ at: 'middle' });
+    // a title put in the middle and back at the top is where it was
+    pick(ed, { captions: [title.id] });
+    ed.setTextBox({ kind: 'align', at: 'middle' });
+    ed.setTextBox({ kind: 'align', at: 'top' });
+    expect(doc.captions.get(title.id)!.y).toBeCloseTo(title.y, 5);
+    // typing in a shape: that shape's
+    pick(ed, { shapes: [shape.id] });
+    Object.assign(ed, { captionEd: { isOpen: true, commit: noop, close: noop, destroy: noop }, captionEdId: null });
+    expect(ed.alignTextLook()).toEqual({ at: 'middle' });
+    Object.assign(ed, { captionEd: null });
   });
 
   it('comes back from a saved PowerPoint file, for a text box, a title and a shape', async () => {
@@ -141,13 +163,17 @@ describe('Align Text', () => {
     expect(t.y).toBeCloseTo(doc.captions.get(title.id)!.y, 1);
   });
 
-  for (const rot of [0, 30]) it(`keeps the size, margins and place of a text box from PowerPoint${rot ? ', turned' : ''}`, async () => {
-    const file = await withPowerPointBox(rot);
+  const boxes: [string, number, { xfrm?: string; body?: string }][] = [['', 0, {}], [', turned', 30, {}], [' with its text running down', 0, { body: ' vert="vert"' }], [' with its text running up, turned', 30, { body: ' vert="vert270"' }],
+    [', flipped across', 0, { xfrm: ' flipH="1"' }], [', flipped up and down', 0, { xfrm: ' flipV="1"' }]];
+  for (const [how, rot, more] of boxes) it(`keeps the size, margins and place of a text box from PowerPoint${how}`, async () => {
+    const file = await withPowerPointBox(rot, 't', more);
     const d = open(file), doc = d.host, ed = editorOf(doc);
-    const read = theBox(d);
+    const read = theBox(d), frame = ed.r.captionFrame(read);
     pick(ed, { captions: [read.id] });
     for (const [at, anchor] of [['bottom', 'b'], ['middle', 'ctr'], ['top', 't']] as const) {
       ed.setTextBox({ kind: 'align', at });
+      // (the box that shows stays where it was, before it is turned)
+      if (!read.rot) expect(ed.r.captionFrame(doc.captions.get(read.id)!).y1, at).toBeCloseTo(frame.y1, 3);
       const bytes = await save(d);
       expect(xfrmOf(bytes, 'Steps Box'), at).toBe(xfrmOf(file, 'Steps Box'));
       const bp = bodyPrOf(bytes, 'Steps Box');
@@ -175,6 +201,18 @@ describe('Align Text', () => {
     const bytes = await save(d);
     expect(bodyPrOf(bytes, 'Steps Box')).toMatch(/lIns="127000".*anchor="t"/);
     expect(xfrmOf(bytes, 'Steps Box')).toContain('<a:off x="1270000" y="1270000"/>');
+  });
+
+  it('says on its button why it is off, and leaves the tooltips of the other galleries alone', async () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<div class="rb-selgal" data-size="icon" data-name="Align Text" title="Align Text"><select title="Align Text: where"><option value="top">Top</option></select></div>'
+      + '<div class="rb-selgal" data-name="Wrap Text" title="Wrap Text"><select title="Wrap"><option value="a">Square</option></select></div>';
+    buildSelectGalleries(root);
+    const [one, two] = root.querySelectorAll('select'), [a, b] = root.querySelectorAll<HTMLButtonElement>('.rb-fly-btn');
+    one.disabled = two.disabled = true;
+    one.title = 'As tall as its text';
+    await Promise.resolve();
+    expect([a.disabled, a.title, b.disabled, b.title]).toEqual([true, 'As tall as its text', true, 'Wrap Text']);
   });
 
   it('is on the ribbon: it shows where the text is, and is off for a box as tall as its text', () => {
