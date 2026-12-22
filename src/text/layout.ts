@@ -154,6 +154,8 @@ export interface Glyphs {
   spacing?: number;
   /** Text effects: kerning off, no fill, see-through, an outline, a shadow. */
   fx?: TextFx;
+  /** Measured with kerning off (a document's text): the places inside the piece are too. */
+  unkerned?: true;
   /** Extra width each space gets in a justified line. */
   spread?: number;
   /** A figure, table or field (documents): its id. Its one character isn't drawn. */
@@ -813,6 +815,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
             if (s.strike) g.strike = true;
             if (s.spacing) g.spacing = s.spacing;
             if (s.fx) g.fx = s.fx;
+            if (f.boxes && s.fx?.noKern) g.unkerned = true;
             if (s.look) g.look = s.look;
             pieces.push(g);
             x += w;
@@ -831,6 +834,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         if (s.strike) g.strike = true;
         if (s.spacing) g.spacing = s.spacing;
         if (s.fx) g.fx = s.fx;
+        if (f.boxes && s.fx?.noKern) g.unkerned = true;
         if (s.look) g.look = s.look;
         if (s.tab) { g.tab = true; if (s.leader) g.leader = s.leader; }
         if (s.hide) { g.hidden = true; pieces.push(g); continue; }
@@ -1036,7 +1040,7 @@ export function pieceX(lay: TextLayout, g: Glyphs, k: number): number {
   if (k >= g.text.length) return g.w;
   const t = g.text.slice(0, k);
   // (soft hyphens have no width, as in the piece's own: segWidth)
-  let w = lay.measure(unshy(t), g.size, g.family, g.style);
+  let w = lay.measure(unshy(t), g.size, g.family, g.unkerned ? g.style + NO_KERN : g.style);
   if (g.spacing) w += g.spacing * k;
   if (g.spread) for (const ch of t) if (ch === ' ') w += g.spread;
   return w;

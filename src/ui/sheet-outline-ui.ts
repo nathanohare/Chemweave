@@ -4,6 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ToolWindow } from './tool-window';
+import { deleteCount, groupCount } from './sheet-lines';
 import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName } from '../sheet/refs';
 import {
@@ -53,10 +54,14 @@ export class SheetOutline {
   group(x?: number, y?: number): void {
     const R = this.view.sel.range;
     const run = (axis: Axis) => {
-      const [a, b] = this.span(R, axis);
+      const sheet = this.view.sheet;
+      if (!sheet) return;
+      const used = axis === 'row' ? sheet.lastRow : sheet.lastCol;
+      const a = this.span(R, axis)[0], n = groupCount(R, axis, used), b = a + n - 1;
       let ok = true;
       this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); });
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
+      else if (n < deleteCount(R, axis, used)) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
     };
     this.pickAxis(R, 'Group', run, x, y);
   }

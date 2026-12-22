@@ -12,7 +12,7 @@ import { Doc, keepOnPage, type PageSetup } from './model';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
 import { Workbook, type Sheet, type CellStyle } from './sheet/workbook';
-import { colOf } from './sheet/refs';
+import { colOf, rowOf } from './sheet/refs';
 import { DocFile } from './document/doc-file';
 import { newDocument, usedObjects, type DocText } from './document/document';
 import type { DocStyle } from './style';
@@ -257,7 +257,9 @@ export function copyExtension(mode: Mode, name: string, macros: boolean, sheets 
 
 /**
  * What a CSV or SD file (`ext`) of a sheet would leave out of it: its formulas (a file of values
- * keeps only what they work out), property columns, charts or sparklines, and for a CSV, which
+ * keeps only what they work out), property columns, charts or sparklines, pictures and shapes, notes
+ * and comments, merged cells, tables, PivotTables, conditional formatting, data validation and the
+ * workbook's defined names, and for a CSV, which
  * keeps a structure only as its SMILES, its structures (for an SD file, those of more than one
  * column: it keeps the others only as SMILES). (Not its formatting: opening a CSV itself formats its
  * dates and percentages, which the file keeps as they show; see formattedByHand.)
@@ -278,6 +280,15 @@ function valuesFileLosses(sheet: Sheet, ext: string): string[] {
   if (sheet.colDefs.size) out.push('property columns');
   if (sheet.charts.length || sheet.sparklines.length) out.push('charts');
   if (structures) out.push(ext === CSV.extension ? 'structures' : 'the structures outside the structure column');
+  if (sheet.objects.length) out.push('pictures and shapes');
+  if (sheet.notes.size) out.push('notes and comments');
+  if (sheet.merges.length) out.push('merged cells');
+  if (sheet.tables.length) out.push('tables');
+  if (sheet.pivots.length) out.push('PivotTables');
+  if (sheet.condFormats.length) out.push('conditional formatting');
+  if (sheet.validations.length) out.push('data validation');
+  // (one a program hid from the Name Manager isn't the person's)
+  if (sheet.wb.names.some((n) => !n.hidden)) out.push('defined names');
   return out;
 }
 
@@ -295,24 +306,35 @@ const formatsRead = new WeakMap<Workbook, string>();
 /**
  * The formatting of every sheet of a workbook, as one string to compare. Number formats are left
  * out: the file keeps each value as it shows (12%, a date, 5 mL, 1.50), and typing gives a cell
- * the format of what was typed.
+ * the format of what was typed. `only`: just the cells it says yes to (and no rows, columns or blocks).
  */
-function formatsOf(book: Workbook): string {
-  const look = (st: CellStyle | undefined): string | null => {
+function formatsOf(book: Workbook, only?: (row: number, look: CellStyle) => boolean): string {
+  const look = (st: CellStyle | undefined, row = -1): string | null => {
     if (!st) return null;
     const rest: CellStyle = { ...st };
     delete rest.numFmt;
+    if (only && !only(row, rest)) return null;
     return Object.keys(rest).length ? JSON.stringify(rest) : null;
   };
   const lines = (m: Map<number, CellStyle>) => [...m].flatMap(([k, st]) => { const l = look(st); return l ? [`${k}:${l}`] : []; }).sort();
   return JSON.stringify(book.sheets.map((s) => {
     const cells: string[] = [];
-    for (const [k, c] of s.cells) { const l = look(c.style); if (l) cells.push(`${k}:${l}`); }
+    for (const [k, c] of s.cells) { const l = look(c.style, rowOf(k)); if (l) cells.push(`${k}:${l}`); }
     const ranges = s.rangeStyles.flatMap((x) => { const l = look(x.style); return l ? [`${JSON.stringify(x.range)}:${l}`] : []; });
     const rows = lines(s.rowStyles), cols = lines(s.colStyles);
     // (a sheet with none, as one added since, is the same as no sheet)
     return cells.length || rows.length || cols.length || ranges.length ? [s.uid, cells.sort(), rows, cols, ranges] : null;
   }).filter((x) => x));
+}
+
+/**
+ * The formatting opening a CSV or SD file gives a workbook, for one restored from a copy of another
+ * kind (a recovery copy or an earlier version, kept as a workbook), whose own formatting may have been
+ * added by hand: none for a CSV file, and an SD file's header row (io/sheet-files.ts readSdf).
+ */
+function formatsOpened(book: Workbook, ext: string): string {
+  return formatsOf(book, (row, look) => ext !== CSV.extension && row === 0 && look.bold === true && look.borders?.bottom?.style === 'thin'
+    && Object.keys(look).every((k) => k === 'bold' || k === 'borders') && Object.keys(look.borders).length === 1);
 }
 
 /**
@@ -1186,7 +1208,9 @@ export class Workspace {
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
-    if (VALUES_FILES.has(extensionOf(name))) formatsRead.set(book, formatsOf(book));
+    // (a copy kept as a workbook, reopened under its CSV or SD file's name, holds formatting added by hand too)
+    const kind = extensionOf(name);
+    if (VALUES_FILES.has(kind)) formatsRead.set(book, VALUES_FILES.has(extensionOf(file)) ? formatsOf(book) : formatsOpened(book, kind));
     this.place(t, at);
     if (spare) this.dropUntouched(spare);
     const n = book.sheets.length;

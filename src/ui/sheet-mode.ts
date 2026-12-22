@@ -1133,22 +1133,20 @@ export class SheetMode {
     v.commitEdit();
     const changes: { r: number; c: number; runs: TextRun[] | undefined }[] = [];
     const notes: string[] = [];
-    for (const a of v.areas()) {
-      // (only the cells in use, in reading order: a whole column or a big selection is looked at whole, none skipped)
-      const R = s.clip(a);
-      if (!R) continue;
-      for (const k of s.keysIn(R).sort((x, y) => x - y)) {
-        const r = rowOf(k), c = colOf(k);
-        const cell = s.cell(r, c);
-        if (!cell?.input || !canHoldRuns(cell.input)) continue;
-        const text = typedText(cell.input);
-        const looks = looksOf(text, runsOf(cell));
-        const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup');
-        if (chargeNote.text) notes.push(chargeNote.text);
-        if (!edits.length) continue;
-        for (const e of edits) for (let i = e.start; i < e.end; i++) looks[i] = { ...looks[i], pos: 'sup' };
-        changes.push({ r, c, runs: runsFrom(text, looks) });
-      }
+    // (only the cells in use, each once and in reading order over every selected area: a whole column or a big
+    // selection is looked at whole, none skipped)
+    const keys = new Set(v.areas().flatMap((a) => { const R = s.clip(a); return R ? s.keysIn(R) : []; }));
+    for (const k of [...keys].sort((x, y) => x - y)) {
+      const r = rowOf(k), c = colOf(k);
+      const cell = s.cell(r, c);
+      if (!cell?.input || !canHoldRuns(cell.input)) continue;
+      const text = typedText(cell.input);
+      const looks = looksOf(text, runsOf(cell));
+      const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup');
+      if (chargeNote.text) notes.push(chargeNote.text);
+      if (!edits.length) continue;
+      for (const e of edits) for (let i = e.start; i < e.end; i++) looks[i] = { ...looks[i], pos: 'sup' };
+      changes.push({ r, c, runs: runsFrom(text, looks) });
     }
     // (only the runs change: the cell keeps everything else it holds, a compound's card, a drawing, an
     // array formula's block, which typing the text in again would drop; outside review of #1302)

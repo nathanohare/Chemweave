@@ -59,7 +59,8 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
     if (!deps.flattenMolfile) return readSdf(text, baseOf(name), undefined, [], { query });
     // (the file is split into records once, and the same records are read into the sheet)
     const parsed = readSdRecords(text);
-    const flat = await flattenEach(parsed.records.map((r) => r.molblock), deps.flattenMolfile, deps.progress);
+    // (only the records that fit on the sheet below its header: readSdf leaves the others out)
+    const flat = await flattenEach(parsed.records.slice(0, MAX_ROWS - 1).map((r) => r.molblock), deps.flattenMolfile, deps.progress);
     const drawn = flat.map((f) => (f.flattened ? f.molblock : undefined));
     const flatFailed = flat.map((f) => f.failed);
     return readSdf(text, baseOf(name), undefined, drawn, { parsed, flatFailed, query });
