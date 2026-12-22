@@ -29,7 +29,7 @@ import type { ObjectLook, TextLook } from '../format-painter';
 import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
-import { htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
@@ -80,7 +80,7 @@ import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
 import { shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
-import { checkChartPaneNow, flushChartPaneNow } from './chart-pane-hub';
+import { checkChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
 import { PICTURE_SHAPES } from '../render/picture-fx';
@@ -1193,6 +1193,12 @@ export class DocumentMode {
     // one step and it can't land after the Undo and take Redo away (Ctrl+Z here and the History
     // list don't pass through the app's own Undo, which does the same)
     flushChartPaneNow();
+    this.undoStep(redo);
+    // (and what the pane shows is the chart as it is now)
+    reloadChartPaneNow();
+  }
+
+  private undoStep(redo: boolean): void {
     const f = this.file!;
     const b = f.box;
     // Redo after Undo closed a header or footer opened for typing: it is opened again
@@ -2393,7 +2399,7 @@ export class DocumentMode {
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
-      const html = richToHtml(flat, { defaultSize: 11, ownParas: sel.paras });
+      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras }), leftOutOf(f.t.objects, sel.runs));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
       if (texts) {
@@ -2477,7 +2483,9 @@ export class DocumentMode {
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    e.clipboardData.setData('text/html', table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
+    const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
+    // (with a count of the structures, equations and pictures it can't bring, for a paste on a slide or a canvas to say)
+    e.clipboardData.setData('text/html', lone && !table ? copied : markLeftOut(copied, leftOutOf(f.t.objects, visible)));
     this.keepOwnCopy(f, sel, plain, e.clipboardData);
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
@@ -2653,6 +2661,8 @@ export class DocumentMode {
       const style = styleOf(f.t, ed.currentPara());
       const paras = rich.paras.length > 1 ? rich.paras.map((p) => ({ ...p, align: p.align ?? (style.align === 'left' ? undefined : style.align), spaceAfter: p.spaceAfter ?? style.spaceAfter })) : undefined;
       ed.replaceSelection(rt.normalizeRuns(runs), paras);
+      const left = leftOutNote(h);
+      if (left) this.host.flash(left, 8000);
       return;
     }
     const text = text0 || got.text || '';
@@ -7145,6 +7155,22 @@ export class DocumentMode {
   }
 }
 
+
+/** The structures, equations and pictures in copied text (also in its tables' cells), which go to other programs and the other modes as nothing. */
+export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[]): LeftOutCounts {
+  const n: LeftOutCounts = { structure: 0, equation: 0, picture: 0 };
+  const count = (ids: number[], deep: number) => {
+    for (const id of ids) {
+      const o = objects[id];
+      if (o?.kind === 'drawing') n.structure++;
+      else if (o?.kind === 'math') n.equation++;
+      else if (o?.kind === 'picture') n.picture++;
+      else if (o?.kind === 'table' && deep < 8) count(innerObjects(o), deep + 1);
+    }
+  };
+  count(objectsInText(runs), 0);
+  return n;
+}
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {

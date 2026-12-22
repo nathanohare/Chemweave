@@ -35,7 +35,7 @@ import './app.css';
 import type { MethylStyle } from './chem/hydrogens';
 import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
-import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
+import { closeChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './ui/chart-pane-hub';
 import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
@@ -285,11 +285,11 @@ import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
-import { htmlToRich } from './text/html';
+import { htmlToRich, leftOutNote } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, isTypingField } from './editor/field-keys';
+import { fieldKeyHandler, historyKeyHandler, isTypingField } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -1942,7 +1942,9 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
   const rich = html ? htmlToRich(html) : null;
   // (the drawing's caption font and size, as typed text gets)
   const runs = (rich?.runs ?? [{ text } as TextRun]).map(({ size: _s, font: _f, obj: _o, ...r }: TextRun) => r).filter((r) => r.text);
-  if (!runs.length) { flash('There is nothing to paste.'); return; }
+  // (a structure or equation in text copied from a document isn't pasted with it: said, never dropped silently)
+  const left = plain ? '' : leftOutNote(html);
+  if (!runs.length) { flash(left || 'There is nothing to paste.', left ? 8000 : undefined); return; }
   const paras = rich && rich.paras.length > 1 ? rich.paras : undefined;
   finishTyping();
   renderer.useStyle(doc);
@@ -1961,6 +1963,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     editor.placeClear(placingPage());
   });
   editor.changed();
+  if (left) flash(left, 8000);
 }
 
 /** How a cycle from the gallery starts out (its species list changes each of these afterwards). */
@@ -6705,6 +6708,8 @@ function enterTab(tab: Tab, opened: boolean): void {
     deck.onLeave = () => { editor.sketcher.flush(); if (deck.inHistory) editor.dropUnfinished(); else editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
+    // (the slide the list below marks: the last presentation's number would hide the first move to that number here)
+    indexSeen = deck.index;
     slideList.show(design ? null : deck);
     if (design) showDesignState();
     showNotes(deck.current);
@@ -8127,8 +8132,9 @@ function undo(): void {
   if (docActive()) { docMode.run('undo'); return; }
   // (a drawing box over a presentation, such as a structure being drawn for a cell: its own Undo, not the deck's)
   const d = drawingOnTop() ? null : deckNow();
-  if (!d) { editor.undo(); return; }
+  if (!d) { editor.undo(); reloadChartPaneNow(); return; }
   if (d.undo()) editor.afterUndo();
+  reloadChartPaneNow();
   refreshHistory();
 }
 
@@ -8142,8 +8148,9 @@ function redo(): void {
   if (!(d ?? doc).canRedo()) return;
   editor.finishTypingForUndo();
   flushNotes();
-  if (!d) { editor.redo(); return; }
+  if (!d) { editor.redo(); reloadChartPaneNow(); return; }
   if (d.redo()) { editor.afterUndo(); editor.reopenRedone(); }
+  reloadChartPaneNow();
   refreshHistory();
 }
 
@@ -15475,16 +15482,10 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
-// Undo and Redo in the SI Project tab, on the keys set for them (a text box keeps its own undo while typing)
-window.addEventListener('keydown', (e) => {
-  if (ws.active.mode !== 'si' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
-  const chord = chordOf(e);
-  const action = chord ? keymap.lookup('command', chord) : null;
-  const verb = action ? parseAction(action).arg : '';
-  if (verb !== 'undo' && verb !== 'redo') return;
-  e.preventDefault();
-  if (verb === 'undo') undo(); else redo();
-});
+// Undo and Redo in the SI Project tab, and in Slide Sorter and Notes Page view (which keep the slide's own keys off),
+// on the keys set for them (a text box keeps its own undo while typing)
+const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;
+window.addEventListener('keydown', historyKeyHandler({ active: () => ws.active.mode === 'si' || slidesCovered(), lookup: (c) => keymap.lookup('command', c), undo: () => undo(), redo: () => redo() }));
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Alt') return;
   const alone = altAlone;
