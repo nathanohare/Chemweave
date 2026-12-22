@@ -107,7 +107,12 @@ function figureDetails(s: Shape): Record<string, unknown> {
   const p = s.plate;
   if (p?.kind === 'tlc') return { lanes: p.lanes.map((l) => `${l.label}: ${l.marks}`), note: p.note, stain: p.look, showRf: p.rf, lines: p.lines, labels: p.labels };
   if (p?.kind === 'gel') return { lanes: p.lanes.map((l) => `${l.label}${l.ladder ? ' (marker)' : ''}: ${l.marks}`), note: p.note, dye: p.look, unit: p.unit, showSizes: p.sizes, labels: p.labels };
-  if (p?.kind === 'mo' && p.mo) return { titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`) };
+  if (p?.kind === 'mo' && p.mo) return {
+    titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`),
+    energies: p.mo.levels.map((l) => l.e),
+    sources: p.mo.levels.map((l) => [l.from ?? '', l.fromSide ?? '']),
+    relative: !!p.mo.relative,
+  };
   if (p?.kind === 'crystal' && p.crystal) {
     const c = p.crystal;
     // (its geometry as a short hash: atoms' places to 0.001 Å, the bonds, the cell and the data table)

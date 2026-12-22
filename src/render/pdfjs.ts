@@ -4,11 +4,11 @@
 // Its "legacy" build, which brings the newest JavaScript it uses with it: the Mac and Linux app
 // windows don't have all of it.
 
-import { version } from 'pdfjs-dist/package.json';
+import pdfjsPackage from 'pdfjs-dist/package.json';
 import type { PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 /** Where the files are: beside the page, in the web version and the desktop app alike. */
-const folder = (): string => new URL(`pdfjs-${version}/`, document.baseURI).href;
+const folder = (): string => new URL(`pdfjs-${pdfjsPackage.version}/`, document.baseURI).href;
 
 /** What PDF.js is asked for besides the file: the options its getDocument takes. */
 type Options = Omit<Extract<Parameters<typeof import('pdfjs-dist/legacy/build/pdf.mjs').getDocument>[0], { data?: unknown }>, 'data'>;

@@ -2,7 +2,7 @@
 // for the document it goes into.
 
 import { Doc, type Bond, type Contents, type ParaStyle, type Pin, type TableData, type TextRun, scaleInBox } from '../model';
-import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
+import { bondWidths, scaleOwnLabels, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
 import { scaleShapeData } from '../deck/deck';
@@ -40,11 +40,11 @@ export const scaleSpacing = (r: TextRun, k: number): Pick<TextRun, 'spacing'> =>
  */
 export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
   const L = typicalBondLength(src);
-  fitBy(src, to, bondLength && L ? bondLength / L : 1);
+  scalePasted(src, to, bondLength && L ? bondLength / L : 1);
 }
 
-/** fitPasted, resized `k` times. */
-function fitBy(src: Doc, to: DocStyle, k: number): void {
+/** fitPasted, with the drawing resized `k` times: for one with no bonds to go by too (text and arrows only). */
+export function scalePasted(src: Doc, to: DocStyle, k: number): void {
   const from = src.style;
   // labels keep their own look (ChemDraw's bold labels stay bold in a drawing whose labels are
   // plain), and bonds their wedge, hash and margin widths where the drawing's own differ
@@ -126,7 +126,7 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
     t.restoreContents(c);
     t.style = { ...from };
     t.textStyles = src.textStyles;
-    fitBy(t, to, k);
+    scalePasted(t, to, k);
     return t.contents();
   };
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);
@@ -137,9 +137,11 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
         // a kept 3-D place and depth grow or shrink with it, as Scale does
         ...(a.xyz ? { xyz: [a.xyz[0] * k, a.xyz[1] * k, a.xyz[2] * k] as [number, number, number] } : {}),
         ...(a.depth !== undefined ? { depth: a.depth * k } : {}),
+        // (its R/S label and number where they have a place of their own; the bonds' E/Z labels below)
+        ...scaleOwnLabels(a, k),
       });
     }
-    for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k) });
+    for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k), ...scaleOwnLabels(b, k) });
     for (const c of [...src.captions.values()]) {
       src.updateCaption(c.id, {
         ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH), ...(c.colGap !== undefined ? { colGap: c.colGap * k } : {}), ...(c.inBox ? { inBox: scaleInBox(c.inBox, k) } : {}),

@@ -2,6 +2,8 @@
 
 /** Said when a picture can't be made for the file and is left out; the rest of the file is saved. */
 export const PICTURE_LOST_NOTE = 'A picture that could not be drawn was left out.';
+/** Said once when a picture went in with its effects worked in and its original could not go beside it. */
+export const PICTURE_WORKED_IN_NOTE = 'A picture was saved with its sharpening or background removal worked in, without its original.';
 
 /** Said when a drawing's picture can't be made: a light gray box stands in its place, and the drawing's chemistry is kept in the file (Word, PowerPoint). */
 export const PICTURE_STANDIN_NOTE = 'A picture that could not be drawn was saved as a gray box; its chemistry is kept.';
