@@ -11,7 +11,7 @@ import * as rt from '../richtext';
 import { TextEditing, type Move, type RichText } from '../text/editing';
 import { drawLayout } from '../text/draw';
 import { layoutText, selectionRects, type Measure } from '../text/layout';
-import { htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { htmlToRich, leftOutNote, richToHtml, richToPlain } from '../text/html';
 import { fitParas, numberedAsShown, paraCount } from '../text/paragraphs';
 import { afterTyping, finishWord, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
 import { findIssues, type Issue } from '../text/chemtext';
@@ -418,7 +418,8 @@ export class CaptionEditor {
     }
     if (this.caretOn && (this.ed.collapsed || this.ed.composing !== null)) {
       const c = this.ed.caret();
-      ctx.fillStyle = '#000';
+      // (in the color of the text typed there: a black one can't be seen on a dark slide)
+      ctx.fillStyle = this.ed.typingStyle().color ?? this.ed.defaults.color ?? '#000';
       ctx.fillRect(x + c.x - 0.6 * px, y + c.y1, 1.2 * px, c.y2 - c.y1);
     }
     ctx.restore();
@@ -575,13 +576,38 @@ export class CaptionEditor {
       ts.width = '';
       ts.height = `${line}px`;
     }
+    if (CaptionEditor.barPlace === 'docked' && !this.bar.hidden) {
+      // along the top, clear of the floating toolboxes over it (they would hide its font box)
+      const free = this.clearOfToolboxes(0, 34);
+      this.bar.style.left = free ? `${free.x1}px` : '';
+      this.bar.style.maxWidth = free ? `${free.x2 - free.x1}px` : '';
+    }
     if (CaptionEditor.barPlace !== 'floating') return;
     // the bar sits above the text, or below it near the top of the window
     const hb = this.bar.offsetHeight || 32;
-    const below = tl.y - hb - 8 < 0;
-    const left = Math.max(4, Math.min(tl.x, this.h.host.clientWidth - (this.bar.offsetWidth || 420) - 4));
+    const below = tl.y - hb - 8 < 0, top = below ? br.y + 8 : tl.y - hb - 8;
+    const wb = this.bar.offsetWidth || 420, free = this.clearOfToolboxes(top, top + hb, wb);
+    const left = Math.max((free?.x1 ?? 0) + 4, Math.min(tl.x, (free?.x2 ?? this.h.host.clientWidth) - wb - 4));
     this.bar.style.left = `${left}px`;
-    this.bar.style.top = `${below ? br.y + 8 : tl.y - hb - 8}px`;
+    this.bar.style.top = `${top}px`;
+  }
+
+  /**
+   * The widest stretch across the drawing with no floating toolbox over it, from `y1` to `y2` down
+   * it, in the drawing's own pixels; null when none is in the way, or what is left is too narrow.
+   */
+  private clearOfToolboxes(y1: number, y2: number, least = 320): { x1: number; x2: number } | null {
+    const host = this.h.host, o = host.getBoundingClientRect(), w = host.clientWidth;
+    const over = [...host.ownerDocument.querySelectorAll('.toolbox.floating')].map((t) => t.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.bottom > o.top + y1 && r.top < o.top + y2 && r.right > o.left && r.left < o.left + w)
+      .sort((a, b) => a.left - b.left);
+    if (!over.length) return null;
+    let best = { x1: 0, x2: 0 }, from = 0;
+    for (const [l, r] of [...over.map((t) => [t.left - o.left, t.right - o.left]), [w, w]]) {
+      if (l - from > best.x2 - best.x1) best = { x1: from, x2: l };
+      from = Math.max(from, r);
+    }
+    return best.x2 - best.x1 >= least ? best : null;
   }
 
   /** True when the same bar shows elsewhere (the Text Formatting toolbox), so this one stays hidden. */
@@ -742,6 +768,9 @@ export class CaptionEditor {
     const data = e.clipboardData;
     if (!data) return;
     const html = plain ? '' : data.getData('text/html');
+    // (a structure or equation in text copied from a document isn't pasted with it: said, never dropped silently)
+    const left = leftOutNote(html);
+    if (left) this.h.refused?.(left);
     const rich = html ? htmlToRich(html) : null;
     if (rich) {
       // pasted text takes the font and size of the text it goes into, unless it brings its own
