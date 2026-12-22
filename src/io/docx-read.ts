@@ -1810,7 +1810,10 @@ class DocxReader {
   private isChunk = false;
   /** The embedded parts read, by path, and how much more of them is put in (a part can be embedded any number of times). */
   private chunks = new Map<string, ChunkText | null>();
+  private chunkCost = new Map<ChunkText, number>();
   private chunkRoom = 20_000_000;
+  /** How many more paragraphs of them are put in: a blank line costs the reader and the page far more than its size. */
+  private chunkParas = 100_000;
 
   /** Content embedded from another format (w:altChunk, ECMA-376 Part 1, 17.17.2.1): its paragraphs, in its place. */
   private altChunk(el: Element): void {
@@ -1832,7 +1835,12 @@ class DocxReader {
       this.chunks.set(path, t);
     }
     if (!t) { this.warn('embeddedLost'); return; }
+    // (both counted before the copy is made; what it came to the first time says what it comes to again)
+    const paras = Math.max(1, t.paras.length);
+    if (paras > this.chunkParas || (this.chunkCost.get(t) ?? 0) > this.chunkRoom) { this.warn('embeddedLost'); return; }
+    this.chunkParas -= paras;
     const got = chunkCopy(t, this.nextId);
+    this.chunkCost.set(t, got.cost);
     this.chunkRoom -= got.cost;
     this.nextId = got.next;
     Object.assign(this.objects, got.objects);

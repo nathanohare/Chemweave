@@ -218,6 +218,9 @@ function paraProps(el: Element | null): ParaProps {
   return out;
 }
 
+/** A frame anchored to the page, with the page it is on (text:anchor-page-number, ODF 1.3 Part 3, 19.873; the one it stands on when not given). */
+const pageFrame = (el: Element): { el: Element; page: number } => ({ el, page: Math.min(100_000, Math.max(0, Math.trunc(Number(attr(el, 'text', 'anchor-page-number'))) || 0)) });
+
 /** A paragraph's or table's own page breaks (fo:break-before and fo:break-after, ODF 1.3 Part 3, 20.184 and 20.185). */
 function breaks(el: Element | null): Pick<ParaProps, 'pageBreak' | 'breakAfter'> {
   const before = attr(el, 'fo', 'break-before'), after = attr(el, 'fo', 'break-after');
@@ -365,7 +368,8 @@ class OdtReader {
     // (frames anchored to the page after the last paragraph: in a paragraph of their own)
     if (this.pageFrames.length) {
       const runs: TextRun[] = [];
-      for (const f of this.pageFrames.splice(0)) this.frame(f, {}, runs, false);
+      if (this.pageFrames.some((f) => f.page > this.pageAt)) this.warnings.add('A picture or text box anchored to a page was put at the end of the text, because the file does not say where that page starts.');
+      for (const f of this.pageFrames.splice(0)) this.frame(f.el, {}, runs, false);
       for (const r of runs) this.b.object(this.pending.get(r.obj!)!, rt.styleOf(r));
       this.pending.clear();
       if (runs.length) this.b.endPara({});
@@ -705,7 +709,7 @@ class OdtReader {
         if (name === 'p' || name === 'h') { this.paragraph(el, ctx, into); continue; }
         // (what holds text of its own that is not the body's: left to the paragraph it is in, or tracked as a deletion)
         if (name === 'note' || name === 'annotation' || name === 'deletion' || name === 'tracked-changes') continue;
-        if (name === 'frame') { if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); continue; }
+        if (name === 'frame') { if (!into) this.pageFrames.push(pageFrame(el)); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); continue; }
         if (name === 'table' && room && !(into && into.holder !== 'hf')) { this.table(el, undefined, undefined, into); continue; }
         // (a drawing's shapes other than a frame, as at shallow depth, are not the body's text; elements of other namespaces that wrap paragraphs are followed)
         for (let c = el.lastElementChild; c; c = c.previousElementSibling) if (c.namespaceURI !== NS.draw || c.localName === 'frame') todo.push(c);
@@ -790,7 +794,7 @@ class OdtReader {
         case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
         // a frame anchored to the page, which LibreOffice writes outside any paragraph (ODF 1.3 Part 3, 10.4.2, and
         // 19.874 text:anchor-type): put in the next paragraph, which is on its page, or one of its own at the end
-        case 'frame': if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); break;
+        case 'frame': if (!into) this.pageFrames.push(pageFrame(el)); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); break;
         case 'table': {
           // (a header's or footer's table is one of its paragraphs)
           if (into && into.holder !== 'hf') { this.warnings.add(into.holder === 'box' ? 'Tables inside text boxes were left out.' : into.holder === 'note' ? 'Tables inside notes were left out.' : 'Tables inside table cells were left out.'); break; }
@@ -801,6 +805,7 @@ class OdtReader {
           if (!into) {
             const t = this.resolved(attr(el, 'table', 'style-name'), 'table');
             if (titleBreak || t.para.pageBreak || (t.master && (this.b.paraCount || this.b.hasText))) this.b.pendingBreak = true;
+            if (!into) this.pageAt += (this.b.pendingBreak && (this.b.paraCount || this.b.hasText) ? 1 : 0) + el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
             titleBreak = false;
             this.table(el, title, notes, into);
             if (t.para.breakAfter) this.b.pendingBreak = true;
@@ -814,7 +819,8 @@ class OdtReader {
         // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
         // text:deletion here, is left out, and said so, as .doc files' are)
         case 'tracked-changes': if (el.getElementsByTagNameNS(NS.text, 'deletion').length) this.warnings.add(TRACKED_DELETIONS_NOTE); break;
-        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
+        case 'soft-page-break': if (!into) this.pageAt++; break;
+        case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
         default: break;
       }
     }
@@ -975,7 +981,11 @@ class OdtReader {
     counter.step(ps);
     const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(into?.bare ? look.own : look.text) };
     const runs: TextRun[] = [];
-    if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
+    if (!into) {
+      if ((ps.pageBreak || this.b.pendingBreak) && (this.b.paraCount || this.b.hasText)) this.pageAt++;
+      if (this.pageFrames.length) for (const f of this.framesHere()) this.frame(f, base, runs, false);
+      this.pageAt += el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
+    }
     // (a note or text box in it has paragraphs with bookmarks of their own)
     const outerMarks = this.marks, outerSet = this.markSet;
     this.marks = [];
@@ -1017,7 +1027,20 @@ class OdtReader {
   private markSet = new Set<string>();
 
   /** Frames anchored to the page met outside a paragraph, waiting for the next one. */
-  private pageFrames: Element[] = [];
+  private pageFrames: { el: Element; page: number }[] = [];
+  /** The page the text read so far is on, as its page breaks and the places LibreOffice says its pages end (text:soft-page-break) tell it. */
+  private pageAt = 1;
+  private framesAsked = '';
+  /** The frames whose page the text has come to. */
+  private framesHere(): Element[] {
+    // (asked at each paragraph: looked through again only on a new page or with more of them)
+    const now = `${this.pageAt} ${this.pageFrames.length}`;
+    if (now === this.framesAsked) return [];
+    this.framesAsked = now;
+    const here = this.pageFrames.filter((f) => f.page <= this.pageAt);
+    if (here.length) this.pageFrames = this.pageFrames.filter((f) => f.page > this.pageAt);
+    return here.map((f) => f.el);
+  }
 
   /** How many notes and text boxes the text being read is inside. */
   private nest = 0;
