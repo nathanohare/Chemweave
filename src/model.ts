@@ -52,6 +52,19 @@ export function outsideValence(b: Pick<Bond, 'display' | 'order'>): boolean {
 }
 
 /**
+ * Whether a drawn dative bond is an N-oxide's, a sulfoxide's or a phosphine oxide's or sulfide's, R3N→O:
+ * from an atom of group 15 or 16 to an uncharged O, S or Se with no other bond, which the pair completes. It is
+ * the same bond as R3N⁺–O⁻ (IUPAC Red Book 2005, IR-4.6; P-74.2.1 of the 2013 recommendations), so the
+ * oxygen has no hydrogens.
+ */
+export function isOxideBond(doc: Doc, b: Bond): boolean {
+  if (b.display !== 'dative') return false;
+  const from = doc.atoms.get(b.a1), to = doc.atoms.get(b.a2);
+  return !!from && !!to && (to.z === 8 || to.z === 16 || to.z === 34) && !to.charge && !to.radical && !to.multi && !to.group && (!to.label || to.label.trim() === SYMBOLS[to.z])
+    && [7, 15, 33, 51, 16, 34, 52].includes(from.z) && !from.multi && from.charge === 0 && doc.degree(to.id) === 1;
+}
+
+/**
  * The valence a bond takes from a label's atom it joins, for finding which atom of the label that
  * is (labelAtomAt): none for a dative, hydrogen, ionic or partial bond, one for an aromatic one,
  * else its order. (A metal's line to a donor atom of the label: labelJoinAt.)
@@ -3385,7 +3398,7 @@ export class Doc {
     let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
-      if (outsideValence(b)) continue;
+      if (outsideValence(b)) { if (b.a2 === atomId && isOxideBond(this, b)) own += 2; continue; }
       const order = hapto?.kekule.get(bid) ?? b.order;
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += order;
       else { own += order; if (order === 1.5) aromatic++; }

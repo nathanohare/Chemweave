@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+//
+// N-oxides, sulfoxides, phosphine oxides and sulfides drawn with a dative arrow, R3N→O: the same molecules
+// as with the charges written, R3N⁺–O⁻, so no hydrogen on the oxygen (IUPAC Red Book 2005, IR-4.6). Each is
+// compared with that SMILES, written by hand, by the chemistry engine (RDKit).
+import { createRequire } from 'node:module';
+import { Resources } from 'openchemlib';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { buildModel } from '../src/chem/model3d-build';
+import { implicitHydrogens } from '../src/chem/elements';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { Doc, type Atom } from '../src/model';
+import { Viewer3d } from '../src/ui/viewer3d';
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); Resources.registerFromNodejs(); });
+const canon = (s: string): string | null => { const m = RDKit.get_mol(s); const out = m?.get_smiles() ?? null; m?.delete(); return out; };
+
+/** `arms` methyls (or `label`) on a center, with a dative arrow from it to `to`. */
+function oxide(z: number, arms: number, to: Partial<Atom> = { z: 8 }, label?: string) {
+  const doc = new Doc();
+  return doc.edit('d', () => {
+    const c = doc.addAtom(0, 0, z, label ? { label } : {}), o = doc.addAtom(20, 0, to.z ?? 8, to);
+    for (let k = 0; k < arms; k++) doc.addBond(c.id, doc.addAtom(-14 * Math.cos(k - 1), 18 * Math.sin(k - 1), 6).id, 1);
+    doc.addBond(c.id, o.id, 1, 'dative');
+    return { doc, c: c.id, o: o.id };
+  });
+}
+const CASES: [string, () => ReturnType<typeof oxide>, string, number][] = [
+  ['trimethylamine N-oxide', () => oxide(7, 3), 'C[N+](C)(C)[O-]', 9], ['dimethyl sulfoxide', () => oxide(16, 2), 'C[S+](C)[O-]', 6],
+  ['trimethylphosphine oxide', () => oxide(15, 3), 'C[P+](C)(C)[O-]', 9], ['trimethylphosphine sulfide', () => oxide(15, 3, { z: 16 }), 'C[P+](C)(C)[S-]', 9],
+  ['with the O typed', () => oxide(7, 3, { z: 8, label: 'O' }), 'C[N+](C)(C)[O-]', 9], ['triphenylphosphine oxide, PPh3 typed', () => oxide(15, 0, { z: 8 }, 'PPh3'), '[O-][P+](c1ccccc1)(c1ccccc1)c1ccccc1', 15],
+];
+
+describe('an oxide drawn with a dative arrow', () => {
+  it('is one molecule with no hydrogen on its oxygen, and no warning', () => {
+    for (const [name, make, smiles] of CASES) {
+      const { doc, o } = make();
+      expect([name, canon(toMolfile(doc, [...doc.atoms.keys()]).molblock)]).toEqual([name, canon(smiles)]);
+      expect(implicitHydrogens(doc.atoms.get(o)!.z, doc.valenceSum(o), 0), name).toBe(0);
+      expect([...doc.atoms.values()].flatMap((a) => atomWarnings(doc, a)), name).toEqual([]);
+    }
+  });
+
+  it('has the same 3-D model as with its charges: all in one piece, with its own hydrogens', () => {
+    for (const [name, make, , h] of CASES) {
+      const { doc } = make(), m = buildModel(toMolfile(doc, [...doc.atoms.keys()], '', { coordination: true }).molblock, 1, 1)!;
+      expect([name, m.atoms.filter((a) => a.z === 1).length]).toEqual([name, h]);
+      // no source needed: one piece has at least one bond fewer than atoms, plus one for each ring (three phenyls)
+      expect([name, m.bonds.length]).toEqual([name, m.atoms.length - 1 + (name.includes('PPh3') ? 3 : 0)]);
+    }
+  });
+
+  it('keeps its arrow in CDXML and reads the same when opened again', () => {
+    const { doc } = oxide(7, 3), again = readCdxml(writeCdxml(doc)).doc;
+    expect([...again.bonds.values()].filter((b) => b.display === 'dative')).toHaveLength(1);
+    expect(canon(toMolfile(again, [...again.atoms.keys()]).molblock)).toBe(canon('C[N+](C)(C)[O-]'));
+  });
+
+  it('leaves other dative bonds as they were', () => {
+    // no source needed: water on a boron and an ammonia on borane stay two whole molecules
+    for (const [from, to, h] of [[8, 5, 3], [7, 5, 3]]) {
+      const { doc, o } = oxide(from, 0, { z: to });
+      expect(implicitHydrogens(to, doc.valenceSum(o), 0)).toBe(h);
+    }
+    // an oxygen with a bond of its own is no oxide
+    const { doc, o } = oxide(7, 3);
+    doc.edit('d', () => doc.addBond(o, doc.addAtom(40, 0, 6).id, 1));
+    expect(implicitHydrogens(8, doc.valenceSum(o), 0)).toBe(1);
+  });
+});
+
+describe('the 3-D Model window', () => {
+  it('says that the geometry at a metal is approximate, and nothing for a molecule without one', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const note = (z: number) => {
+      const v = new Viewer3d(() => {});
+      v.show({ atoms: [{ z, charge: 0 }, { z: 17, charge: 0 }], bonds: [{ a: 0, b: 1, order: 1, aromatic: false }], conformers: [{ xyz: [0, 0, 0, 2.3, 0, 0], energy: null }] }, '3-D Model', () => {});
+      return [...document.querySelectorAll<HTMLElement>('.v3d-note')].at(-1)!;
+    };
+    expect(note(78).textContent).toContain('approximate');
+    expect(note(78).hidden).toBe(false);
+    expect(note(6).hidden).toBe(true);
+  });
+});

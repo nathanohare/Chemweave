@@ -10,7 +10,7 @@
 
 import { FloatBox } from './float-box';
 import { popupHost } from './popup-host';
-import { SYMBOLS } from '../chem/elements';
+import { isMetal, SYMBOLS } from '../chem/elements';
 import { molProgramLine } from '../chem/molfile-header';
 import { needsV3000, v2000Molfile, v3000Molfile, type MAtom, type MBond } from '../chem/molfile';
 import type { Model3d } from '../chem/model3d-build';
@@ -376,7 +376,9 @@ export class Viewer3d {
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
       : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
-    this.note.textContent = text ? text + ' ' : '';
+    // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
+    const rough = m?.atoms.some((a) => isMetal(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
+    this.note.textContent = [text, rough].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
   }
