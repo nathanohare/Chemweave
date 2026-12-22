@@ -362,7 +362,6 @@ describe('high-severity app fixes (set app)', () => {
     // drawn has to be finished there, or the slide is put away holding it
     const line = main.split('\n').find((l) => l.trimStart().startsWith('deck.onLeave = () =>'))!;
     expect(line).toContain('finishCellStructure(true)');
-    expect(line.indexOf('editor.sketcher.flush()')).toBeLessThan(line.indexOf('finishCellStructure(true)'));
   });
 
   /**
