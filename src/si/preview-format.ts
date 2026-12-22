@@ -26,7 +26,7 @@ import * as rt from '../richtext';
 import { plainLook } from '../links';
 import type { SiFolder } from './folder';
 import { parseMarkup, writeMarkup, type Run as MarkupRun } from './markup';
-import { lineUp, printedOf } from './preview-edit';
+import { hiddenObjects, lineUp, printedOf } from './preview-edit';
 import type { SourceBlock, SourceSpan } from './source-map';
 
 export const PREVIEW_FORMAT_FILE = 'chemweave-preview-format.json';
@@ -494,7 +494,10 @@ export function markupFormat(raw: string, printed: string, a: number, b: number,
   // the stored text's characters, each with where it is (a link counts as one character that lines up with nothing)
   const where: { p: number; r: number; o: number }[] = [];
   let plain = '';
+  // (a figure's or table's line of which nothing is printed here: its words are not the ones formatted)
+  const hidden = new Set(hiddenObjects(raw, printed).map((l) => l.line));
   paras.forEach((para, pi) => {
+    if (hidden.has(pi)) return;
     if (pi) { plain += '\n'; where.push({ p: -1, r: -1, o: -1 }); }
     para.runs.forEach((run, ri) => {
       if (run.ref) { plain += '\uFFFC'; where.push({ p: -1, r: -1, o: -1 }); return; }

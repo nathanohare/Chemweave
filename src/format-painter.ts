@@ -8,6 +8,7 @@
 // an arrow's kind of head (one or two electrons) or a shape's kind; in a sheet, the cells' formats.
 
 import * as rt from './richtext';
+import { isInk } from './design/ink';
 import { isDataFrame, type Arrow, type Atom, type Bond, type Caption, type Doc, type ParaStyle, type Shape, type TextRun } from './model';
 import type { Sheet, CellBlock, CellStyle } from './sheet/workbook';
 import { MAX_COLS, MAX_ROWS, rowOf, colOf, type Range } from './sheet/refs';
@@ -142,7 +143,8 @@ export function pickObjectLook(doc: Doc, sel: PickedThings): ObjectLook | null {
   if (atom) out.atom = pick(atom, ATOM_KEYS);
   if (bond) out.bond = pick(bond, BOND_KEYS);
   if (arrow) out.arrow = pick(arrow, ARROW_KEYS);
-  if (shape) out.shape = pick(shape, SHAPE_KEYS);
+  // (ink gives its color: it has no fill and outline to give)
+  if (shape && !isInk(shape)) out.shape = pick(shape, SHAPE_KEYS);
   if (picture) out.picture = { look: picture.look && { ...picture.look } };
   if (texted) {
     const runs = 'runs' in texted ? texted.runs : texted.text!.runs;
@@ -195,6 +197,12 @@ export function paintObjects(doc: Doc, sel: PickedThings, look: ObjectLook): num
       continue;
     }
     if (!paintableShape(s)) continue;
+    // (and takes one: a box's fill, or its line)
+    if (isInk(s)) {
+      const c = look.shape ? (look.shape.filled && look.shape.fillColor) || look.shape.color : colour?.color;
+      if (look.shape ?? colour) { doc.updateShape(id, { color: c ?? '#000000', fillColor: c ?? '#000000' }); n++; }
+      continue;
+    }
     const p = look.shape ?? colour;
     const patch: Partial<Shape> = p ? (look.shape ? wholeLook(SHAPE_KEYS, p) : relook({}, ['color'], p)) : {};
     if (s.text?.runs.length && look.text) patch.text = paintAllText(s.text.runs, s.text.paras, look.text);

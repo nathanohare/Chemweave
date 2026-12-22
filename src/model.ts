@@ -9,6 +9,7 @@ import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
+import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
 import type { TorsionData } from './design/torsion';
@@ -151,10 +152,11 @@ export interface Atom {
   /**
    * A ChemDraw label's own inner fragment (what the label stands for, as ChemDraw expands it), kept
    * as the file had it so a copy back to ChemDraw keeps it while the label is unchanged: the label
-   * it belongs to, the node's NodeType (and GenericNickname), the fragment's XML, and where the
-   * atom was then (the fragment moves with it).
+   * it belongs to, the node's NodeType (and GenericNickname), the fragment's XML, where the
+   * atom was then (the fragment moves with it), and the atom's isotope and radical then (one
+   * changed here since is changed in the fragment too).
    */
-  cdxInner?: { label: string; type: string; nick?: string; xml: string; x?: number; y?: number };
+  cdxInner?: { label: string; type: string; nick?: string; xml: string; x?: number; y?: number; isotope?: number; radical?: Atom['radical'] };
   /**
    * Alt text for the whole structure this atom is in (Alt Text…), for people who can't see it:
    * kept on one of its atoms (see accessibility.ts). Saved as the description of the structure's
@@ -2041,6 +2043,9 @@ const CELL = 12; // spatial grid cell size in points
  */
 export const LONG_BOND = 200;
 
+/** Whether a range of grid cells can be gone through one by one: past 2^53 a cell's number plus one is the same number (a file's huge coordinate), so it never ends. */
+const cellsCount = (...cells: number[]): boolean => cells.every((c) => Math.abs(c) < 2 ** 50);
+
 function cellKey(cx: number, cy: number): number {
   return cx * 100003 + cy; // cx, cy stay well inside ±1e5 for any real drawing
 }
@@ -2668,6 +2673,10 @@ export class Doc {
     const c0x = Math.floor((p.x - r) / CELL), c1x = Math.floor((p.x + r) / CELL);
     const c0y = Math.floor((p.y - r) / CELL), c1y = Math.floor((p.y + r) / CELL);
     const r2 = r * r;
+    if (!cellsCount(c0x, c1x, c0y, c1y)) {
+      for (const a of this.atoms.values()) if ((a.x - p.x) ** 2 + (a.y - p.y) ** 2 <= r2) out.push(a);
+      return out;
+    }
     for (let cx = c0x; cx <= c1x; cx++) {
       for (let cy = c0y; cy <= c1y; cy++) {
         const l = this.grid.get(cellKey(cx, cy));
@@ -2687,7 +2696,7 @@ export class Doc {
     const out: Atom[] = [];
     const c0x = Math.floor(r.x1 / CELL), c1x = Math.floor(r.x2 / CELL);
     const c0y = Math.floor(r.y1 / CELL), c1y = Math.floor(r.y2 / CELL);
-    if ((c1x - c0x + 1) * (c1y - c0y + 1) > this.grid.size * 2) {
+    if ((c1x - c0x + 1) * (c1y - c0y + 1) > this.grid.size * 2 || !cellsCount(c0x, c1x, c0y, c1y)) {
       for (const a of this.atoms.values()) if (a.x >= r.x1 && a.x <= r.x2 && a.y >= r.y1 && a.y <= r.y2) out.push(a);
       return out;
     }
@@ -3005,7 +3014,7 @@ export class Doc {
     const s = this.shapes.get(id);
     if (!s) return;
     this.touch('s', id);
-    this.rawSet('s', id, { ...s, ...patch, id });
+    this.rawSet('s', id, { ...s, ...inkPatch(s, patch), id });
     this.followGlue(id);
   }
 

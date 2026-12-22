@@ -128,7 +128,7 @@ describe('a reaction SMILES with a racemic species', () => {
     const leftOut: string[] = [];
     const p = splitReactionSmiles('CC(=O)O.OC>[H+]>CC(=O)OC.O |f:0.1,&1:20|', leftOut);
     expect(p).toEqual({ reactants: ['CC(=O)O', 'OC'], agents: ['[H+]'], products: ['CC(=O)OC', 'O'] });
-    expect(leftOut).toEqual(['f', '&']);
+    expect(leftOut).toEqual(['fragment groups', 'stereo groups']);
   });
 
   it('is plain when no species has extras', () => {

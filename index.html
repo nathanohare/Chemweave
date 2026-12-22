@@ -493,7 +493,6 @@
     <button role="menuitemradio" aria-checked="false" data-cmd="touch-mode-off"><span>Off</span></button>
     <hr />
     <button role="menuitemcheckbox" aria-checked="false" data-cmd="atom-keypad" title="Keys along the bottom of the drawing for the atom or bond last drawn or selected: element labels, charges, a new bond, bond orders and rings"><span>Atom Keypad</span></button>
-    <button role="menuitemcheckbox" aria-checked="false" data-cmd="pen-sketch" title="The pen always sketches, whatever tool is selected; a mouse or finger still uses the tool"><span>Pen Always Sketches</span></button>
     </div>
     </div>
     <div class="submenu">
@@ -2324,6 +2323,7 @@
         <button role="tab" data-sl-tab="master" aria-selected="false" class="rb-ctx-tab" hidden title="Shows while Slide Master view is open">Slide Master</button>
         <button role="tab" data-sl-tab="home" aria-selected="true">Home</button>
         <button role="tab" data-sl-tab="insert" aria-selected="false">Insert</button>
+        <button role="tab" data-sl-tab="draw" aria-selected="false">Draw</button>
         <button role="tab" data-sl-tab="transitions" aria-selected="false" title="The slides' design (themes, slide size, background) and the transitions between them">Design &amp; Transitions</button>
         <button role="tab" data-sl-tab="animations" aria-selected="false">Animations</button>
         <button role="tab" data-sl-tab="show" aria-selected="false">Slide Show</button>
@@ -2784,6 +2784,28 @@
         <div class="rb-label">Comments</div>
       </div>
     </div>
+    <div class="rb-panel" data-sl-panel="draw" hidden>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button class="rb-big" data-cmd="draw-select" aria-pressed="false" title="Select: put the pen down, and click or drag a box around what to select"><span class="rb-icon"></span>Select</button>
+          <button class="rb-big" data-cmd="draw-lasso" aria-pressed="false" title="Lasso Select: drag a loop around ink or anything else to select it"><span class="rb-icon"></span>Lasso Select</button>
+          <button class="rb-big" data-cmd="ink-eraser" aria-pressed="false" title="Ink Eraser: click or drag over ink to remove it, a stroke at a time"><span class="rb-icon"></span>Ink Eraser</button>
+          <button class="rb-big" data-cmd="ink-pen" aria-pressed="false" title="Pen: write or draw freehand with a stylus, a mouse, or a finger until a stylus is used"><span class="rb-icon"></span>Pen</button>
+          <button class="rb-big" data-cmd="ink-highlighter" aria-pressed="false" title="Highlighter: mark over anything with see-through ink"><span class="rb-icon"></span>Highlighter</button>
+        </div>
+        <div class="rb-label">Drawing Tools</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row" data-ink-options></div>
+        <div class="rb-label">Ink</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button class="rb-big" data-cmd="pen-draws-ink" aria-pressed="false" title="Pen Always Draws Ink: a stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool"><span class="rb-icon"></span>Pen Always<br>Draws Ink</button>
+        </div>
+        <div class="rb-label">Stylus</div>
+      </div>
+    </div>
     <div class="rb-panel" data-sl-panel="transitions" hidden>
       <div class="rb-group">
         <div class="rb-row">
@@ -2931,6 +2953,7 @@
       <div class="rb-tablist" role="tablist" aria-label="Ribbon tabs">
         <button role="tab" data-dz-tab="home" aria-selected="true">Home</button>
         <button role="tab" data-dz-tab="insert" aria-selected="false">Insert</button>
+        <button role="tab" data-dz-tab="draw" aria-selected="false">Draw</button>
         <button role="tab" data-dz-tab="page" aria-selected="false">Page</button>
         <button role="tab" data-dz-tab="format" aria-selected="false" class="rb-ctx-tab" hidden title="Shows while a shape is selected">Shape Format</button>
         <button role="tab" data-dz-tab="picture" aria-selected="false" class="rb-ctx-tab" hidden title="Shows while a picture is selected">Picture Format</button>
@@ -3045,6 +3068,28 @@
           <button class="rb-big" data-cmd="alt-text" title="Alt Text: describe the selected picture or shape for screen readers"><span class="rb-icon">🏷</span>Alt Text</button>
         </div>
         <div class="rb-label">Picture</div>
+      </div>
+    </div>
+    <div class="rb-panel" data-dz-panel="draw" hidden>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button class="rb-big" data-cmd="draw-select" aria-pressed="false" title="Select: put the pen down, and click or drag a box around what to select"><span class="rb-icon"></span>Select</button>
+          <button class="rb-big" data-cmd="draw-lasso" aria-pressed="false" title="Lasso Select: drag a loop around ink or anything else to select it"><span class="rb-icon"></span>Lasso Select</button>
+          <button class="rb-big" data-cmd="ink-eraser" aria-pressed="false" title="Ink Eraser: click or drag over ink to remove it, a stroke at a time"><span class="rb-icon"></span>Ink Eraser</button>
+          <button class="rb-big" data-cmd="ink-pen" aria-pressed="false" title="Pen: write or draw freehand with a stylus, a mouse, or a finger until a stylus is used"><span class="rb-icon"></span>Pen</button>
+          <button class="rb-big" data-cmd="ink-highlighter" aria-pressed="false" title="Highlighter: mark over anything with see-through ink"><span class="rb-icon"></span>Highlighter</button>
+        </div>
+        <div class="rb-label">Drawing Tools</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row" data-ink-options></div>
+        <div class="rb-label">Ink</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button class="rb-big" data-cmd="pen-draws-ink" aria-pressed="false" title="Pen Always Draws Ink: a stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool"><span class="rb-icon"></span>Pen Always<br>Draws Ink</button>
+        </div>
+        <div class="rb-label">Stylus</div>
       </div>
     </div>
     <div class="rb-panel" data-dz-panel="page" hidden>

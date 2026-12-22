@@ -14,7 +14,7 @@
 //
 // What can't be matched is listed (cid "") for the user to assign in the review window.
 
-import { cdxToCdxml } from '../io/cdx';
+import { readChemdrawObject } from '../io/chemdraw-object';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
 import { reportNucleus } from './fields';
@@ -283,7 +283,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
     for (const d of members) {
       if (d.kind !== 'chemdraw' || !d.cdx) continue;
       let cdxml: string;
-      try { cdxml = cdxToCdxml(d.cdx); } catch { continue; }
+      try { cdxml = readChemdrawObject(d.cdx, undefined, { pictures: false }).text; } catch { continue; }
       for (const l of drawingLabels(cdxml)) if (known.has(l)) labels.add(l);
       for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1 && !s.listed) mols.push(s.molblock);
     }

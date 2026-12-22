@@ -1584,7 +1584,7 @@ class Compiler {
       return;
     }
     const [lines, left] = reportListing(bytes, file);
-    if (listingFailed(lines)) this.notes.push(`${where}: the HRMS report ${file} could not be read (it may be damaged); only a note is printed for it.`);
+    if (listingFailed(lines)) this.notes.push(`${where}: the HRMS report ${file} could not be read (${unreadableWhy(lines[0])}); only a note is printed for it.`);
     start();
     title();
     lines.forEach((l) => { this.b.text(l || ' ', { font: 'Courier New', size: 7 }); this.b.endPara(this.full({ spaceAfter: 0, keepNext: false })); });
@@ -1594,7 +1594,7 @@ class Compiler {
   /** A data file (mzML, mzXML, mzData, netCDF): its largest peaks near the expected m/z (the chosen ion's monoisotopic m/z), the one used as found marked. */
   private peaksTable(c: SiCompound, file: string, data: ReportData, where: string): void {
     // (a damaged file gives a message, printed under its title and said in the notes)
-    if (!data.readable) this.notes.push(`${where}: the HRMS report ${file} could not be read (it may be damaged); only a note is printed for it.`);
+    if (!data.readable) this.notes.push(`${where}: the HRMS report ${file} could not be read (${unreadableWhy(data.message)}); only a note is printed for it.`);
     const v = dict(valuesOf(c).hrms);
     let centre: number | null = null;
     try {
@@ -1813,6 +1813,8 @@ const HEADING_ROOM = 34;
 /** The spectra the live preview of the whole Spectra section shows (Compile prints them all). */
 export const PREVIEW_SPECTRA = 12;
 
+/** Why an HRMS report could not be read, for a note, from what its reading said (ms-reports.ts passwordMessage and LISTING_PASSWORD, which share these words). */
+const unreadableWhy = (said: string): string => (said.includes(' is protected with a password') ? 'it is protected with a password' : 'it may be damaged');
 /** What is said when a PDF can't be opened (SI Assistant's words). */
 const unreadablePdf = (name: string): string => `${name} could not be opened as a PDF (it may be damaged, password-protected or not really a PDF). Export it again and replace it on the compound page; omitted.`;
 
