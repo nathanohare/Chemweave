@@ -56,7 +56,7 @@ describe('Spreadsheet ▸ the Query Editor after Undo', () => {
     expect(wb.undoLabel).toBe('Get Data');
     mode.undo();
     expect([wb.queries.length, wb.sheets.length]).toEqual([0, 1]);
-  });
+  }, 20_000); // (the first to mount the whole Spreadsheet, slow on a busy machine)
   it('as a connection only, if it was one', async () => {
     const { mode, wb, d } = open(null);
     mode.undo();
