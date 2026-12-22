@@ -4,6 +4,7 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
+import { labelCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
@@ -124,7 +125,16 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
   if (isChargedN2(a, ext)) return '[N+]#N';
   const given = givenPairs(g, a.label, { ext });
   if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
-  return miniSmiles(g);
+  // (the − beside BF3 or CH2BF3 written in, on the boron: four bonds and no charge is no structure)
+  const ate = a.charge === -1 && !labelCharge(a.label) ? ateAtom(g, ext) : -1;
+  return miniSmiles(ate < 0 ? g : { ...g, atoms: g.atoms.map((x, i) => (i === ate ? { ...x, charge: -1 } : x)) });
+}
+
+/** The boron or aluminum of a label's graph that has four bonds, so takes the label's − (negativeChargeSite), or -1. */
+function ateAtom(g: MiniGraph, ext: number): number {
+  const used = g.atoms.map((x, i) => (x.hCount ?? 0) + (i === 0 ? ext : 0));
+  for (const b of g.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
+  return g.atoms.findIndex((x, i) => (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) === 4);
 }
 
 /**
@@ -575,8 +585,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const ids: number[] = [];
   // the label's own charge (kept apart from its text: PPh3 with a +) goes on its first atom, or a
   // negative one on the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻; review F398)
-  // (none to add where its SMILES has it already, [N+]#N: labelSmiles)
-  const q = isChargedN2(a, 1) && raw.atoms[f]?.chg === 1 ? 0 : a.charge ?? 0;
+  // (none to add where its SMILES has it already, [N+]#N or a borate's [B-]: labelSmiles)
+  const q = (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || (a.charge === -1 && !a.group && raw.atoms.some((p) => p.chg === -1 && (p.sym === 'B' || p.sym === 'Al'))) ? 0 : a.charge ?? 0;
   const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }

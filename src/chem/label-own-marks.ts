@@ -67,6 +67,7 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
   if (!charge || labelCharge(label)) return -1;
   const hs = (i: number) => atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), atoms[i].charge);
   const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0);
+  if (at < 0) return -1;
   const m = atoms[at];
   if (at !== 0 && m.hCount) m.hCount -= 1;
   m.charge += charge;

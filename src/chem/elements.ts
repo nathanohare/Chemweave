@@ -371,12 +371,17 @@ export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52])
  * then the group's first uncharged O, S or N that carries a hydrogen, which the charge replaces
  * (CO2 − is the carboxylate's O⁻, not C⁻; SO3 − the sulfonate's). `used` is each atom's bond
  * total, the head's including its bonds outside the group; `hasH` says whether an atom carries a
- * hydrogen (by default an implicit one). Shared by the molfile writer and Expand Label (review
+ * hydrogen (by default an implicit one). -1 when the atoms carry the charge already. Shared by the molfile writer and Expand Label (review
  * F398), so a label reads and expands the same way.
  */
 export function negativeChargeSite(atoms: readonly { z: number; charge?: number }[], used: readonly number[], head: number, q: number,
   hasH: (i: number) => boolean = (i) => implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > 0): number {
   if (q >= 0 || atoms.length < 2) return head;
+  // (a phosphate's two, already on its oxygens: atomLabelGraph)
+  if (q === -2 && atoms.filter((x) => x.charge === -1).length === 2) return -1;
+  // (a boron or aluminum with four bonds, of CH2BF3 −, is the borate's: the − is its)
+  const ate = q === -1 ? atoms.findIndex((x, i) => i !== head && (x.z === 5 || x.z === 13) && !x.charge && Math.ceil(used[i] - 1e-6) === 4) : -1;
+  if (ate >= 0) return ate;
   const u = Math.ceil(used[head] - 1e-6);
   const most = maxValence(atoms[head].z, q);
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
