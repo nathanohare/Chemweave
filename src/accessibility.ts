@@ -29,6 +29,7 @@ import { formulaRunParts } from './richtext';
 
 /** What is read of a page as laid out (PageBox): which header and footer it shows. */
 type LaidPage = Parameters<typeof hfOnPage>[1];
+import { FADE, SHADE, tint } from './colours';
 
 // ---------------------------------------------------------------- alt text
 
@@ -225,6 +226,15 @@ export function roughCaptionBox(c: Caption, size: number): Box {
   return { x1: c.x, y1: c.y - 0.9 * size, x2: c.x + w, y2: c.y + (lines.length - 0.6) * size * 1.2 };
 }
 
+/** The background color `fg` stands out from least. */
+const hardest = (fg: string, bgs: string[]): string => bgs.reduce((a, b) => (contrastRatio(fg, b) < contrastRatio(fg, a) ? b : a));
+
+/** The lightest and darkest of several colors (blends stacked on blends would double them each time). */
+function ends(list: string[]): string[] {
+  const known = list.filter((c) => hexOf(c)).sort((a, b) => luminance(hexOf(a)!) - luminance(hexOf(b)!));
+  return known.length > 2 ? [known[0], known[known.length - 1]] : [...new Set(list)];
+}
+
 /** What makes a drawing (or one slide, or a design) hard to use with a screen reader or to read. */
 export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   const out: Issue[] = [];
@@ -261,24 +271,29 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   }
   // text that doesn't stand out from what is behind it
   // (a fill with no color of its own is drawn in its outline's, else black, as the renderer's fillInk; a
-  // faded fill (Transparency) is seen mixed with what is behind it)
+  // see-through fill (Transparency) is seen mixed with what is behind it, a faded one as the light tint
+  // it is drawn in, and a shaded or gradient one runs from one color to another: text has to stand out
+  // from both ends)
   const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1 && !isInk(s))
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
-  const fillOver = (s: Shape, under: string): string => {
-    const ink = s.fillColor ?? s.color ?? '#000000';
+  const fillOver = (s: Shape, under: string[]): string[] => {
+    const ink = s.fillColor ?? s.color ?? '#000000', light = (k: number) => tint(ink, k);
+    const inks = s.fill === 'faded' ? [light(FADE)] : s.fill === 'shaded' ? [light(SHADE), ink] : s.fill === 'gradient' ? [ink, s.fill2 ?? '#ffffff'] : [ink];
     const t = Math.max(0, Math.min(1, s.transparency ?? 0));
-    if (!t) return ink;
-    const a = hexOf(ink), b = hexOf(under);
-    return a && b ? mix(a, b, t) : t < 0.5 ? ink : under;
+    if (!t) return inks;
+    return ends(inks.flatMap((c) => under.map((u) => {
+      const a = hexOf(c), b = hexOf(u);
+      return a && b ? mix(a, b, t) : t < 0.5 ? c : u;
+    })));
   };
   // (the stacking order: by z, then as added, as drawn)
   const stack = new Map([...doc.shapes.values()].sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((s, i) => [s, i]));
   /** What shows at the middle of a box: the background and the fills over it, or (for a shape's own
    *  text) only those stacked below that shape. */
-  const bgAt = (b: Box, above?: Shape) => {
+  const bgAt = (b: Box, above?: Shape): string[] => {
     const mx = (b.x1 + b.x2) / 2, my = (b.y1 + b.y2) / 2;
     const top = above ? stack.get(above) ?? Infinity : Infinity;
-    let bg = doc.background;
+    let bg = [doc.background];
     for (const s of opts.behind ?? []) if (shapeHit(s, { x: mx, y: my }, 0)) bg = fillOver(s, bg);
     for (const s of filled) if ((stack.get(s) ?? 0) < top && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
     return bg;
@@ -287,29 +302,29 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   const add = capped(out);
   for (const c of doc.captions.values()) {
     if (c.hidden || isEmptyText(c)) continue;
-    const bg = hexOf(bgAt(captionBox(c)));
-    if (!bg) continue;
-    let worst: { ratio: number; need: number; fg: string } | null = null;
+    const bgs = bgAt(captionBox(c)).map(hexOf).filter((x): x is string => !!x);
+    if (!bgs.length) continue;
+    let worst: { ratio: number; need: number; fg: string; bg: string } | null = null;
     for (const [k, r] of c.runs.entries()) {
       if (!r.text.trim()) continue;
       const fg = hexOf(r.color ?? textColor(c));
       if (!fg) continue;
-      const ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sizeOf(c), !!(r.bold ?? base(c)?.bold), SCRIPTS.size, () => scriptLines(c.runs, k).size > 0);
-      if (ratio < need && (!worst || ratio < worst.ratio)) worst = { ratio, need, fg };
+      const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sizeOf(c), !!(r.bold ?? base(c)?.bold), SCRIPTS.size, () => scriptLines(c.runs, k).size > 0);
+      if (ratio < need && (!worst || ratio < worst.ratio)) worst = { ratio, need, fg, bg };
     }
     if (!worst) continue;
-    add(issue('contrast', `Text ${captionName(c)}${on}`, at({ captions: [c.id] }), `${worst.fg} on ${bg}: ${worst.ratio.toFixed(1)} to 1 (needs ${worst.need} to 1)`));
+    add(issue('contrast', `Text ${captionName(c)}${on}`, at({ captions: [c.id] }), `${worst.fg} on ${worst.bg}: ${worst.ratio.toFixed(1)} to 1 (needs ${worst.need} to 1)`));
   }
   for (const s of doc.shapes.values()) {
     if (!s.text?.runs.some((r) => r.text.trim()) || s.hidden) continue;
     const under = bgAt(boxOf(s), s);
-    const bg = hexOf(s.filled && (s.transparency ?? 0) < 1 ? fillOver(s, under) : under);
-    if (!bg) continue;
+    const bgs = (s.filled && (s.transparency ?? 0) < 1 ? fillOver(s, under) : under).map(hexOf).filter((x): x is string => !!x);
+    if (!bgs.length) continue;
     const { runs } = s.text;
     for (const [k, r] of runs.entries()) {
       const fg = hexOf(r.color ?? '#000000');
       if (!r.text.trim() || !fg) continue;
-      const ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? shapeSize, !!r.bold, SCRIPTS.size, () => scriptLines(runs, k).size > 0);
+      const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? shapeSize, !!r.bold, SCRIPTS.size, () => scriptLines(runs, k).size > 0);
       if (ratio < need) { add(issue('contrast', `Text in ${s.name?.trim() || 'a shape'}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`)); break; }
     }
   }
@@ -322,12 +337,12 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (!t.head && t.rows.length > 1) out.push(issue('table-header', `${name}${on}`, at({ shapes: [s.id] })));
     const under = bgAt(boxOf(s), s), size = t.size ?? doc.style.captionSize;
     /** The first of these runs that is hard to read on `fill`, listed (one for each table: the rest is the same fix). */
-    const flag = (runs: TextRun[] | undefined, fill: string, sz: number): boolean => {
-      const bg = hexOf(fill);
-      for (const [k, r] of (bg ? runs ?? [] : []).entries()) {
+    const flag = (runs: TextRun[] | undefined, fill: string[], sz: number): boolean => {
+      const bgs = fill.map(hexOf).filter((x): x is string => !!x);
+      for (const [k, r] of (bgs.length ? runs ?? [] : []).entries()) {
         const fg = hexOf(r.color ?? '#000000');
         if (!r.text.trim() || !fg) continue;
-        const ratio = contrastRatio(fg, bg!), need = neededFor(r, ratio, r.size ?? sz, !!r.bold, SCRIPTS.size, () => scriptLines(runs!, k).size > 0);
+        const bg = hardest(fg, bgs), ratio = contrastRatio(fg, bg), need = neededFor(r, ratio, r.size ?? sz, !!r.bold, SCRIPTS.size, () => scriptLines(runs!, k).size > 0);
         if (ratio >= need) continue;
         add(issue('contrast', `Text in ${name}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
         return true;
@@ -337,8 +352,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (flag(t.title, under, size) || flag(t.notes, under, size * NOTE_SCALE)) continue;
     t.rows.some((row, r) => row.some((cell, c) => {
       if (!cell.runs.some((x) => x.text.trim()) || isCovered(t, r, c)) return false;
-      const look = slideCellLook(t, r, c);
-      return flag(styledRuns(cell.runs, look), cell.fill ?? look?.fill ?? under, size);
+      const look = slideCellLook(t, r, c), own = cell.fill ?? look?.fill;
+      return flag(styledRuns(cell.runs, look), own ? [own] : under, size);
     }));
   }
   if (opts.slideTitle) {
@@ -484,7 +499,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
     const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 ? [PAGE_NUMBER] : [])];
     const isNumber = (r: TextRun) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'field' && o.code === 'page'; };
     const runs = body?.runs.map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
-    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
+    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t, hf).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
   }
   // table cells (on their own shading or their table style's), text boxes and notes
   for (const id of used) {

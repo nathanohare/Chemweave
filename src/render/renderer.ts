@@ -15,16 +15,17 @@ import { crossingGapsCached, type FrontLine } from '../chem/crossing';
 import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygon, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
-import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
+import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
 import { chainSide } from '../chem/double-bond-side';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { besidePath, pathPoints } from '../arrow-path';
+import { bracketPath, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
-import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
+import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
@@ -88,12 +89,15 @@ interface AtomCache {
   stack: string;
 }
 
+/** Where a bond stops at a charge (AtomCache.charge; the animation has only the boxes). */
+type ChargeRoom = Pick<NonNullable<AtomCache['charge']>, 'hit' | 'cut'> & Partial<NonNullable<AtomCache['charge']>>;
+
 /** How far along p→q a bond from p starts so as to clear p's charge: 0 unless it would touch the sign. `extra` is how much further to each side it reaches there than a plain line (a wedge's wide end). */
-function chargeCut(p: Vec, q: Vec, c: AtomCache['charge'], extra = 0): number {
+export function chargeCut(p: Vec, q: Vec, c: ChargeRoom | undefined, extra = 0): number {
   if (!c) return 0;
   const plain = c.hit.every((r) => passParam(p, q, r) <= 0) ? 0 : Math.max(...c.cut.map((r) => passParam(p, q, r)));
   // (a wide end is square across the bond: measured along it, not by a box grown to each side, which would cut a wedge at 30° to a stub)
-  return extra > 0 ? Math.max(plain, inkCut(p, q, c.ink, c.gap, c.near + extra)) : plain;
+  return extra > 0 && c.ink ? Math.max(plain, inkCut(p, q, c.ink, c.gap ?? 0, (c.near ?? 0) + extra)) : plain;
 }
 
 interface BondCache {
@@ -320,7 +324,7 @@ export class Renderer {
   private tileBg = '';
   private freeCanvases: (OffscreenCanvas | HTMLCanvasElement)[] = [];
   private shapeList: Shape[] | null = null;
-  private shapeVersion = -1;
+  private shapeVersion = '';
   private shapeDoc: Doc | null = null;
   /** True when some tiles still need painting (the caller should ask for another frame). */
   incomplete = false;
@@ -705,29 +709,14 @@ export class Renderer {
    */
   private meetNeighbour(doc: Doc, at: Atom, other: Atom, pt: Vec, u: Vec): Vec | null {
     if (this.atomInfo(doc, at).boxes.length) return null;
-    const off = sub(pt, at);
-    if (len(off) < 1e-9) return null;
-    let best: Vec | null = null, bestT = -Infinity;
+    const beside: Vec[] = [];
     for (const bid of doc.adj.get(at.id) ?? []) {
       const nb = doc.bonds.get(bid);
       if (!nb || nb.spokes) continue;
       const n = doc.atoms.get(nb.a1 === at.id ? nb.a2 : nb.a1);
-      if (!n || n.id === other.id) continue;
-      const nl = len(sub(n, at));
-      if (nl < 1e-9) continue;
-      const dn = mul(sub(n, at), 1 / nl);
-      if (dot(dn, off) <= 1e-9) continue;
-      // pt + t·u = at + w·dn
-      const den = u.x * dn.y - u.y * dn.x;
-      if (Math.abs(den) < 1e-6) continue;
-      const w0 = sub(at, pt);
-      const t = (w0.x * dn.y - w0.y * dn.x) / den;
-      const w = (w0.x * u.y - w0.y * u.x) / den;
-      // (back toward the atom, not too far: a bond almost along the line would be met a long way off)
-      if (t > 1e-9 || w <= 0 || w > nl / 2 || -t > len(off) * 3) continue;
-      if (t > bestT) { bestT = t; best = add(pt, mul(u, t)); }
+      if (n && n.id !== other.id) beside.push(n);
     }
-    return best;
+    return meetBeside(at, pt, u, beside);
   }
 
   /**
@@ -920,7 +909,7 @@ export class Renderer {
    */
   private labelReach(doc: Doc): number {
     const got = this.reachOf;
-    if (got && got.doc === doc && got.version === doc.version && got.size === doc.style.labelSize) return got.reach;
+    if (got && got.doc === doc && got.version === doc.stamp && got.size === doc.style.labelSize) return got.reach;
     let most = 0;
     for (const a of doc.atoms.values()) {
       if (a.z === 6 && !a.label && !a.showCarbon && !a.isotope) continue;
@@ -930,10 +919,10 @@ export class Renderer {
       if (reach > most) most = reach;
     }
     const reach = most * 0.75 * doc.style.labelSize;
-    this.reachOf = { doc, version: doc.version, size: doc.style.labelSize, reach };
+    this.reachOf = { doc, version: doc.stamp, size: doc.style.labelSize, reach };
     return reach;
   }
-  private reachOf: { doc: Doc; version: number; size: number; reach: number } | null = null;
+  private reachOf: { doc: Doc; version: string; size: number; reach: number } | null = null;
 
   private dropTiles(doc: Doc, rects: Rect[]): void {
     this.stale = null;
@@ -1122,7 +1111,7 @@ export class Renderer {
    * with Arial's published widths, as when saving, so a label sits in the file where it was seen.
    */
   private stereoPlacer(doc: Doc): StereoPlacer {
-    const key = `${doc.version}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${chargePrefs.clear}|${chargePrefs.outside}`;
+    const key = `${doc.stamp}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${chargePrefs.clear}|${chargePrefs.outside}`;
     if (!this.placer || this.placerDoc !== doc || this.placerKey !== key) {
       this.placer = new StereoPlacer(doc, arialWidth, { preview: this.previewStereo });
       this.placerDoc = doc;
@@ -1133,9 +1122,9 @@ export class Renderer {
 
   private sortedShapes(doc: Doc): Shape[] {
     // (a version number alone can match another drawing's: an animation's copies of a scheme)
-    if (this.shapeVersion !== doc.version || this.shapeDoc !== doc || !this.shapeList) {
+    if (this.shapeVersion !== doc.stamp || this.shapeDoc !== doc || !this.shapeList) {
       this.shapeList = shapeOrder([...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden));
-      this.shapeVersion = doc.version;
+      this.shapeVersion = doc.stamp;
       this.shapeDoc = doc;
       this.ringShadows = ringShadowGroups(this.shapeList, doc.style.bondLength);
     }
@@ -1179,11 +1168,11 @@ export class Renderer {
     if (warns.length) this.drawWarnMarks(ctx, warns);
   }
 
-  private stackCache: { version: number; runs: StackRun[] | null } | null = null;
+  private stackCache: { version: string; runs: StackRun[] | null } | null = null;
 
   /** The drawing's objects as runs of one kind, back to front, when they have been put in order (else null). */
   private stackRuns(doc: Doc): StackRun[] | null {
-    if (this.stackCache?.version === doc.version && this.stackDoc === doc) return this.stackCache.runs;
+    if (this.stackCache?.version === doc.stamp && this.stackDoc === doc) return this.stackCache.runs;
     let runs: StackRun[] | null = null;
     if (usesStacking(doc)) {
       runs = [];
@@ -1200,7 +1189,7 @@ export class Renderer {
         else for (const id of it.ids) last.atoms.add(id);
       }
     }
-    this.stackCache = { version: doc.version, runs };
+    this.stackCache = { version: doc.stamp, runs };
     this.stackDoc = doc;
     return runs;
   }
@@ -1210,7 +1199,7 @@ export class Renderer {
     const st = doc.style;
     for (const s of list) {
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
-      const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s);
+      const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s, st.lineWidth);
       if (b.x2 < vis.x1 || b.x1 > vis.x2 || b.y2 < vis.y1 || b.y1 > vis.y2) continue;
       // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
       const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
@@ -1347,7 +1336,7 @@ export class Renderer {
         if (x2 + m < vis.x1 || x1 - m > vis.x2 || y2 + m < vis.y1 || y1 - m > vis.y2) continue;
       } else {
         // (an elbow's legs reach 12 past its ends; #797 review)
-        const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : r.elbow ? 12 + r.headLength : 10;
+        const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : isElbow(r) ? 12 + r.headLength : 10;
         if (hi + pad < vis.x1 || lo - pad > vis.x2 || bot + pad < vis.y1 || top - pad > vis.y2) continue;
       }
       this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
@@ -2030,12 +2019,7 @@ export class Renderer {
     ctx.save();
     ctx.fillStyle = a.color ?? '#000';
     ctx.beginPath();
-    if (a.hDot === 'dot') ctx.arc(a.x, a.y, 2.5 * lw, 0, Math.PI * 2);
-    else {
-      const down = doc.neighbors(a.id).some((n) => n.y > a.y && Math.abs(n.x - a.x) < 0.02 * (n.y - a.y));
-      const w = 2.5 * lw, cx = a.x - lw / 2;
-      for (const k of [3.5, 6]) ctx.rect(cx - w / 2, a.y + (down ? -k : k) * lw - lw / 2, w, lw);
-    }
+    traceHDot(ctx, a.hDot === 'dot' ? 'dot' : 'dash', a, lw, hDotOver(doc, a));
     ctx.fill();
     ctx.restore();
   }
@@ -2105,8 +2089,8 @@ export class Renderer {
     ctx.miterLimit = 10;
     const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
     const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
-    // (a design shape's outline, and a box or oval's from a PowerPoint file: its own width)
-    const own = s.kind === 'geo' ? geoLineWidth(s, lw) : (s.kind === 'rect' || s.kind === 'oval') && s.lineWidth !== undefined ? s.lineWidth : undefined;
+    // (a design shape's outline, and any other's own width: a graphic's from a ChemDraw file, an outline's from a PowerPoint file, or one kept when the drawing style changed)
+    const own = s.kind === 'geo' ? geoLineWidth(s, lw) : s.kind !== 'table' && s.kind !== 'ring' && s.kind !== 'picture' ? s.lineWidth : undefined;
     ctx.lineWidth = own ?? (s.bold ? lw * 2.5 : lw);
     ctx.strokeStyle = s.color ?? '#000';
     ctx.fillStyle = s.color ?? '#000';
@@ -2131,7 +2115,7 @@ export class Renderer {
         const r = s.rounded ? Math.max(0, Math.min(s.radius ?? 6 * lw, w / 2, h / 2)) : 0;
         if (s.shadow) {
           // the shadow shows only where it sticks out, so anything under the box stays visible
-          const d = Math.max(0, s.shadowSize ?? 4 * lw);
+          const d = boxShadow(s, lw);
           ctx.save();
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
@@ -2157,7 +2141,7 @@ export class Renderer {
           ctx.save();
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
-          ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, s.shadowSize ?? 4 * lw);
+          ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, boxShadow(s, lw));
           ctx.fill();
           ctx.restore();
           ctx.beginPath();
@@ -2321,8 +2305,8 @@ export class Renderer {
       }
       // a chart or an equation drawn from its data at the size it has now, not its saved picture
       // stretched (that one is only made again when it is edited in its dialog: coordinators #874)
-      // (rounded corners can't clip shapes in a vector picture: such a chart keeps its picture, cut round)
-      const live = (s.chart || s.math) && !r;
+      // (rounded corners, and an equation's crop, can't clip shapes in a vector picture: it keeps its picture, cut)
+      const live = (s.chart || (s.math && !s.crop)) && !r;
       if (live && look?.shadow) {
         // as on screen: a white box over the shadow, so it doesn't show through
         ctx.fillStyle = '#ffffff';
@@ -2369,7 +2353,10 @@ export class Renderer {
       paintChartBox(ctx, s.chart, x, y, w, h);
     } else if (s.math) {
       // so is an equation, from its LaTeX
-      paintShapeMath(ctx, s.math, x, y, w, h, measureText);
+      // (a cropped one at its whole size, cut to the box)
+      const c = s.crop ?? { l: 0, t: 0, r: 0, b: 0 }, fw = w / Math.max(1e-3, 1 - c.l - c.r), fh = h / Math.max(1e-3, 1 - c.t - c.b);
+      if (s.crop) { ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); }
+      paintShapeMath(ctx, s.math, x - c.l * fw, y - c.t * fh, fw, fh, measureText);
     } else if (!img) {
       ctx.fillStyle = '#eef1f5';
       outline();
@@ -2397,14 +2384,15 @@ export class Renderer {
       const d = sub(head, tail);
       const l = len(d);
       if (l < 0.1) return;
-      if (r.bez?.length && this.bezArrow(ctx, r)) return;
+      const bz = bezPoints(r);
+      if (bz) { this.bezArrow(ctx, r, bz); return; }
       if (r.sweep) { this.arcArrow(ctx, r, tail, head); return; }
       const dir = mul(d, 1 / l);
       const hl = Math.min(r.headLength, l * 0.6);
       const into = (style: Arrow['headStyle']) => style === 'none' ? 0 : shaftInto(hl, r.headType, ctx.lineWidth, isHalf(style) ? r.headWidth : undefined, r.headCenter);
       const back = into(headStyle);
       const tback = into(tailStyle);
-      ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+      ctx.setLineDash(shaftDash(r, lw));
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
       ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
@@ -2414,14 +2402,24 @@ export class Renderer {
       this.arrowHead(ctx, head, dir, headStyle, r, hl);
       this.arrowHead(ctx, tail, mul(dir, -1), tailStyle, r, hl);
     };
-    if (r.elbow && !r.equilibrium && !r.shaftSpacing) {
+    if (isElbow(r)) {
       this.elbowArrow(ctx, r, lw);
+    } else if ((r.equilibrium || r.shaftSpacing) && isCurved(r)) {
+      // bent: the two shafts run side by side along the curve
+      if (len(sub(r.head, r.tail)) >= 0.1) {
+        const path = pathPoints(r);
+        if (r.equilibrium) {
+          const half: Arrow = { ...r, headStyle: 'halfLeft', tailStyle: 'none', ellipse: undefined };
+          this.bezArrow(ctx, half, besidePath(path, -shaftOffset(r)));
+          this.bezArrow(ctx, half, besidePath(path, shaftOffset(r)).reverse());
+        } else this.bentRetroArrow(ctx, r, lw, path);
+      }
     } else if (r.equilibrium) {
       const d = norm(sub(r.head, r.tail));
       const off = mul(perp(d), -shaftOffset(r));
       shaft(add(r.tail, off), add(r.head, off), 'halfLeft', 'none');
       shaft(sub(r.head, off), sub(r.tail, off), 'halfLeft', 'none');
-    } else if (r.shaftSpacing && !r.sweep) {
+    } else if (r.shaftSpacing) {
       this.retroArrow(ctx, r, lw);
     } else {
       shaft(r.tail, r.head, r.headStyle, r.tailStyle);
@@ -2431,13 +2429,13 @@ export class Renderer {
     // (so a cross or a dipole's stroke sits on the line, not on the straight chord from tail to head)
     // (only for an arrow with a cross or a dipole stroke: it is worked out on every paint)
     const marks = r.noGo || r.dipole;
-    const elbowed = r.elbow && !r.equilibrium && !r.shaftSpacing;
+    const elbowed = isElbow(r);
     const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
     const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
     const L = route ? polylineLength(route) : len(d);
     if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
-      const arc = r.sweep && !route && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
+      const arc = r.sweep && !route ? arcCenter(r.tail, r.head, r.sweep) : null;
       let u = mul(d, 1 / Math.max(len(d), 1e-9)), n = perp(u);
       const at = (t: number) => {
         if (route) { const q = polylineAt(route, t); u = q.dir; n = perp(u); return q.at; }
@@ -2486,7 +2484,7 @@ export class Renderer {
     const lastLen = len(sub(pts[n - 1], pts[n - 2])), firstLen = len(sub(pts[1], pts[0]));
     const e = r.headStyle === 'none' ? pts[n - 1] : sub(pts[n - 1], mul(dirEnd, Math.min(hl * 0.7, lastLen * 0.6)));
     const s0 = r.tailStyle === 'none' ? pts[0] : sub(pts[0], mul(dirStart, Math.min(hl * 0.7, firstLen * 0.6)));
-    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+    ctx.setLineDash(shaftDash(r, lw));
     ctx.lineJoin = 'miter';
     ctx.beginPath();
     ctx.moveTo(s0.x, s0.y);
@@ -2511,7 +2509,7 @@ export class Renderer {
     const hw = h + r.headWidth;
     const stop = sub(r.head, mul(dir, (hl * h) / hw));
     const base = sub(r.head, mul(dir, hl));
-    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+    ctx.setLineDash(shaftDash(r, lw));
     ctx.beginPath();
     for (const k of [h, -h]) {
       ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
@@ -2519,6 +2517,38 @@ export class Renderer {
     }
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.lineJoin = 'miter';
+    ctx.beginPath();
+    ctx.moveTo(base.x + n.x * hw, base.y + n.y * hw);
+    ctx.lineTo(r.head.x, r.head.y);
+    ctx.lineTo(base.x - n.x * hw, base.y - n.y * hw);
+    ctx.stroke();
+  }
+
+  /** A retrosynthetic arrow bent along `path`: its two shafts beside the curve, each to where it meets the open head. */
+  private bentRetroArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, path: Vec[]): void {
+    const h = shaftOffset(r), hw = h + r.headWidth;
+    // the head points from where its base meets the curve to its tip, as on any curved arrow
+    const t = bezHeadBack(path, r.headLength, false);
+    const back = sub(r.head, bezPathAt(path, t));
+    const dir = norm(back), hl = Math.min(r.headLength, len(back)), n = perp(dir);
+    ctx.setLineDash(shaftDash(r, lw));
+    ctx.beginPath();
+    for (const k of [h, -h]) {
+      const side = besidePath(path, k), m = (side.length - 1) / 3;
+      // (more than 0 behind the head's arms, less past them)
+      const behind = (u: number) => { const q = sub(r.head, bezPathAt(side, u)); return dot(q, dir) - (hl * Math.abs(dot(q, n))) / hw; };
+      let lo = m, hi = m;
+      while (lo > 0 && behind(lo) < 0) { hi = lo; lo = Math.max(0, lo - 0.25); }
+      for (let i = 0; i < 20 && lo < hi; i++) { const mid = (lo + hi) / 2; if (behind(mid) < 0) hi = mid; else lo = mid; }
+      const part = bezSlice(side, 0, lo);
+      if (!part.length) continue;
+      ctx.moveTo(part[0].x, part[0].y);
+      for (let i = 1; i + 2 < part.length; i += 3) ctx.bezierCurveTo(part[i].x, part[i].y, part[i + 1].x, part[i + 1].y, part[i + 2].x, part[i + 2].y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const base = sub(r.head, mul(dir, hl));
     ctx.lineJoin = 'miter';
     ctx.beginPath();
     ctx.moveTo(base.x + n.x * hw, base.y + n.y * hw);
@@ -2546,7 +2576,7 @@ export class Renderer {
     const start = hasTail ? sub(tail, mul(tDir, into(r.tailStyle))) : tail;
     const end = hasHead ? sub(head, mul(hDir, into(r.headStyle))) : head;
     ctx.lineJoin = 'round';
-    ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
+    ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
@@ -2561,24 +2591,24 @@ export class Renderer {
   /**
    * An S-shaped arrow (Bézier curves). As on an arc, each head points from where its base meets
    * the curve to its tip, and the line runs along the curve to there and then straight into the
-   * head, so it can't show past its point. False when its curves don't add up (drawn as an arc then).
+   * head, so it can't show past its point. `pts` is its path on the page (its own, or one of an
+   * equilibrium arrow's two shafts).
    */
-  private bezArrow(ctx: CanvasRenderingContext2D, r: Arrow): boolean {
-    const pts = bezPoints(r);
-    if (!pts) return false;
+  private bezArrow(ctx: CanvasRenderingContext2D, r: Arrow, pts: Vec[]): void {
+    const tail = pts[0], head = pts[pts.length - 1];
     const n = (pts.length - 1) / 3;
     const hasHead = r.headStyle !== 'none', hasTail = r.tailStyle !== 'none';
     // (a head with ChemDraw's notch points from the curve where its notch sits, as ChemDraw draws it)
     const reach = r.headLength * (r.headCenter ?? 0.8);
     const tH = hasHead ? bezHeadBack(pts, reach, false) : n;
     const tT = hasTail ? bezHeadBack(pts, reach, true) : 0;
-    const hDir = norm(sub(r.head, bezPathAt(pts, tH))), tDir = norm(sub(r.tail, bezPathAt(pts, tT)));
+    const hDir = norm(sub(head, bezPathAt(pts, tH))), tDir = norm(sub(tail, bezPathAt(pts, tT)));
     const into = (style: Arrow['headStyle']) => shaftInto(r.headLength, r.headType, ctx.lineWidth, isHalf(style) ? r.headWidth : undefined, r.headCenter);
-    const start = hasTail ? sub(r.tail, mul(tDir, into(r.tailStyle))) : r.tail;
-    const end = hasHead ? sub(r.head, mul(hDir, into(r.headStyle))) : r.head;
+    const start = hasTail ? sub(tail, mul(tDir, into(r.tailStyle))) : tail;
+    const end = hasHead ? sub(head, mul(hDir, into(r.headStyle))) : head;
     const path = bezSlice(pts, tT, tH);
     ctx.lineJoin = 'round';
-    ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
+    ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     if (path.length) {
@@ -2588,10 +2618,9 @@ export class Renderer {
     ctx.lineTo(end.x, end.y);
     ctx.stroke();
     ctx.setLineDash([]);
-    if (r.ellipse) this.roundTail(ctx, r, hasTail, r.tail);
-    this.arrowHead(ctx, r.head, hDir, r.headStyle, r);
-    this.arrowHead(ctx, r.tail, tDir, r.tailStyle, r);
-    return true;
+    if (r.ellipse) this.roundTail(ctx, r, hasTail, tail);
+    this.arrowHead(ctx, head, hDir, r.headStyle, r);
+    this.arrowHead(ctx, tail, tDir, r.tailStyle, r);
   }
 
   /** ChemDraw rounds the end of an arc arrow's line where it has no head (its tail, usually). */
@@ -2683,7 +2712,21 @@ export class Renderer {
     ctx.restore();
   }
 
+  /** Only the lines of text whose ink can reach here are drawn (text not turned): for one paragraph of a long text box. */
+  lineBand: { y1: number; y2: number } | null = null;
+
   drawCaption(ctx: CanvasRenderingContext2D, c: Caption): void {
+    const band = this.lineBand;
+    if (band && !c.rot) {
+      const lay = this.captionLayout(c);
+      // (a line's own height of room each way, for accents, shadows and glows)
+      const lines = lay.lines.filter((l) => {
+        const y = c.y + l.y, up = Math.max(l.ascent, l.above ?? 0), down = Math.max(l.descent, l.below ?? 0), room = up + down;
+        return y - up - room <= band.y2 && y + down + room >= band.y1;
+      });
+      drawLayout(ctx, { ...lay, lines }, c.x, c.y);
+      return;
+    }
     if (!c.rot) { drawLayout(ctx, this.captionLayout(c), c.x, c.y); return; }
     ctx.save();
     turnAt(ctx, c, c.rot);
@@ -2914,7 +2957,7 @@ export class Renderer {
    */
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
-    if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    if (got && got.version === doc.stamp && got.doc === doc) return got.groups;
     // (not the structures of a hidden figure, which aren't drawn: figureHeld)
     const held = figureHeld(doc).hidden.atoms;
     const groups = layer
@@ -2923,13 +2966,13 @@ export class Renderer {
         return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
           : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
       })();
-    const e = { doc, version: doc.version, groups };
+    const e = { doc, version: doc.stamp, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);
     return groups;
   }
-  private wholeCache = new WeakMap<Doc, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
-  private layerCache = new WeakMap<ReadonlySet<number>, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
+  private wholeCache = new WeakMap<Doc, { doc: Doc; version: string; groups: Map<string, HighlightGroup> }>();
+  private layerCache = new WeakMap<ReadonlySet<number>, { doc: Doc; version: string; groups: Map<string, HighlightGroup> }>();
 
   /** A highlight's pieces at `t` times their size, widened by `grow`. */
   private highlightPieces(doc: Doc, g: HighlightGroup, t: number, grow: number): Piece[] {
@@ -3073,14 +3116,18 @@ export class Renderer {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
           const bands: { poly: Vec[]; color: string; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0) : gradientBands(outline(), angle, from, to);
-          for (const b of bands) {
-            const p = this.makePath();
-            for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
-              p.moveTo(part[0].x, part[0].y);
-              for (const v of part.slice(1)) p.lineTo(v.x, v.y);
-              p.closePath();
+          // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
+          for (let i = 0; i < bands.length;) {
+            const p = this.makePath(), color = bands[i].color;
+            for (; i < bands.length && bands[i].color === color; i++) {
+              const b = bands[i];
+              for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
+                p.moveTo(part[0].x, part[0].y);
+                for (const v of part.slice(1)) p.lineTo(v.x, v.y);
+                p.closePath();
+              }
             }
-            ctx.fillStyle = alpha(b.color);
+            ctx.fillStyle = alpha(color);
             ctx.fill(p);
           }
         }
@@ -3195,7 +3242,8 @@ export class Renderer {
   /**
    * `owner` keeps the areas worked out (a dozen polygon clippings) for the next tile and paint:
    * kept by the look, and by the outline when it is given as points (a ring's follows its atoms);
-   * an outline given as a function is the owner's own, which is replaced when it changes.
+   * an outline given as a function is the owner's own (one shape's, with its holes), which is
+   * replaced when it changes.
    */
   private paintShadow(ctx: CanvasRenderingContext2D, polys: Vec[][] | (() => Vec[][]), look: ReturnType<typeof shadowLook>, cut: boolean, owner?: object): void {
     let paints: FxPaint[];
@@ -3203,7 +3251,7 @@ export class Renderer {
     const kept = owner ? shadowAreas.get(owner) : undefined;
     if (kept && kept.sig === sig) paints = kept.paints;
     else {
-      paints = shapeShadow(typeof polys === 'function' ? polys() : polys, look, cut);
+      paints = typeof polys === 'function' ? shapeShadow(polys(), look, cut) : shapeShadow(polys, look, cut, true);
       if (owner) shadowAreas.set(owner, { sig, paints });
     }
     ctx.save();
@@ -3670,6 +3718,9 @@ export function turnAt(ctx: CanvasRenderingContext2D, at: Vec, deg: number): voi
   ctx.rotate(deg * DEG);
   ctx.translate(-at.x, -at.y);
 }
+
+/** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */
+const shaftDash = (r: Pick<Arrow, 'line' | 'hashSpacing'>, lw: number): number[] => (r.line !== 'dashed' ? [] : r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]);
 
 const isHalf = (style: Arrow['headStyle']): boolean => style === 'halfLeft' || style === 'halfRight';
 

@@ -335,7 +335,7 @@ The same effects are on the right-click menu under **Animation**. Each animation
 | **Delay** | Seconds to wait before it starts |
 | **Effect** | The side it comes from or goes to (Wipe and Fly) |
 | **▲ Earlier** / **▼ Later** | Change its place in the order |
-| **Sequence** | Text: as one object, or a paragraph at a time |
+| **Sequence** | Text: as one object, or a paragraph at a time. A PowerPoint file that animates only some paragraphs, or brings sub-bullets in with their bullet, shows an animation for each paragraph; choosing here makes them one |
 | **Trigger** | Play in click order, or when a certain object is clicked in the show |
 | **Remove** | Take it off |
 

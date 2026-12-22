@@ -6,7 +6,7 @@
 // spellings are used for A1# (ANCHORARRAY), @ (SINGLE) and LET's and LAMBDA's names (_xlpm.).
 
 import { parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
-import { liftedArgs, FUNCTION_NAMES } from './evaluate';
+import { takesOneValue, FUNCTION_NAMES } from './evaluate';
 import { notAfter } from '../regex-behind';
 import { maskParts } from './formula-parts';
 
@@ -15,15 +15,31 @@ const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUEN
   'BYROW', 'BYCOL', 'MAKEARRAY', 'VSTACK', 'HSTACK', 'TAKE', 'DROP', 'CHOOSEROWS', 'CHOOSECOLS', 'TOCOL', 'TOROW', 'TEXTSPLIT', 'EXPAND',
   'WRAPROWS', 'WRAPCOLS']);
 
-/** Where blocks of cells stand in for one value (as token numbers, spaces not counted). */
-function valueBlocks(n: Node, value: boolean, out: number[]): void {
+const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'MODE', 'LINEST', 'LOGEST'];
+/**
+ * Does Excel work out argument k (from 0) of a function as an array, however the formula was
+ * entered? So =SUMPRODUCT((A2:A9="x")*B2:B9), =SUMPRODUCT(1/COUNTIF(A2:A9,A2:A9)) and
+ * =LOOKUP(2,1/(A2:A9="x"),B2:B9) never needed Ctrl+Shift+Enter, and Excel shows them without an @.
+ */
+function takesArray(name: string, k: number): boolean {
+  if (PAIRED.includes(name)) return true;
+  if (name === 'LOOKUP' || name === 'FORECAST') return k > 0;
+  if (name === 'T.TEST' || name === 'TTEST') return k < 2;
+  return name === 'INDEX' && k === 0;
+}
+
+/**
+ * Where blocks of cells stand in for one value (as token numbers, spaces not counted). In an
+ * old-style formula (`old`) not those inside an argument Excel works out as an array.
+ */
+function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false): void {
   switch (n.t) {
     case 'ref':
-      if (value && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
+      if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
-    case 'neg': case 'pct': valueBlocks(n.x, true, out); return;
-    case 'bin': valueBlocks(n.l, true, out); valueBlocks(n.r, true, out); return;
-    case 'call': valueBlocks(n.f, false, out); n.args.forEach((a) => valueBlocks(a, false, out)); return;
+    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray); return;
+    case 'bin': valueBlocks(n.l, true, out, old, inArray); valueBlocks(n.r, true, out, old, inArray); return;
+    case 'call': valueBlocks(n.f, false, out, old); n.args.forEach((a) => valueBlocks(a, false, out, old)); return;
     case 'fn': {
       const name = n.name;
       n.args.forEach((a, k) => {
@@ -32,8 +48,9 @@ function valueBlocks(n: Node, value: boolean, out: number[]): void {
         if (name === 'IF' || name === 'CHOOSE' || name === 'SWITCH') v = k === 0 || value;
         else if (name === 'IFERROR' || name === 'IFNA') v = value;
         else if (name === 'IFS') v = k % 2 === 0 || value;
-        else v = k < liftedArgs(name);
-        valueBlocks(a, v, out);
+        else v = takesOneValue(name, k);
+        // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
+        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)));
       });
       return;
     }
@@ -64,7 +81,7 @@ export function legacyFormula(text: string): string {
   const t = tree(text);
   if (!t) return text;
   const marks: number[] = [];
-  valueBlocks(t, true, marks);
+  valueBlocks(t, true, marks, true);
   if (!marks.length) return text;
   const toks = tokens(text);
   if (!toks) return text;
@@ -90,7 +107,7 @@ export function needsDynamic(text: string): boolean {
 
 /** Does a formula call a defined name like a function (a LAMBDA one)? Excel saves those as dynamic array formulas. `names` in capitals. */
 export function callsName(text: string, names: ReadonlySet<string>): boolean {
-  return !!names.size && !!tokens(text)?.all.some((t) => t.t === 'fn' && names.has(t.v));
+  return !!names.size && !!tokens(text)?.all.some((t) => t.t === 'fn' && names.has(t.v.toUpperCase()));
 }
 
 const BUILT_IN = new Set(FUNCTION_NAMES);
@@ -270,8 +287,8 @@ function topLevelComma(toks: { t: string; v?: unknown }[]): boolean {
 export function readFileFormula(text: string): string {
   const { masked, unmask } = maskParts(text);
   let f = masked.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
-  f = f.replace(/\bANCHORARRAY\(\s*((?:\u0001\d+\u0002|[A-Za-z0-9_.]+)?!?\$?[A-Za-z]{1,3}\$?\d+)\s*\)/gi, '$1#');
+  f = f.replace(/\bANCHORARRAY\(\s*((?:\u0001\d+\u0002|[\p{L}\p{M}\p{Nd}_.]+)?!?\$?[A-Za-z]{1,3}\$?\d+)\s*\)/giu, '$1#');
   // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
-  f = f.replace(notAfter(/SINGLE\(/gi, /[\w.]/), '@(');
+  f = f.replace(notAfter(/SINGLE\(/gi, /[\p{L}\p{M}\p{Nd}_.]/u), '@(');
   return '=' + unmask(f);
 }

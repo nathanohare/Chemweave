@@ -9,6 +9,8 @@ import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marks
 import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type XAtom, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 import { infoIcon } from './info-tip';
+import { formulaHtml } from './analysis-panel';
+import { markDialogChanged } from './outside-click';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
 
@@ -165,7 +167,8 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       v.labelPlace = $<HTMLSelectElement>('select[name=labelPlace]').value as LabelPlace;
       v.labelStyle = $<HTMLSelectElement>('select[name=labelStyle]').value as XView['labelStyle'];
       const w = parseFloat(input('w').value), h = parseFloat(input('h').value);
-      if (w >= 40 && h >= 40) size = { w, h };
+      // (the boxes show whole points: a size left as it was shown stays exactly what it was)
+      if (w >= 40 && h >= 40) size = { w: w === Math.round(size.w) ? size.w : w, h: h === Math.round(size.h) ? size.h : h };
       const ortep = v.style === 'ortep';
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
@@ -181,20 +184,23 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       const s = spec;
       const mols = [...new Set(s.atoms.map((a) => a.mol))].sort((a, b) => a - b);
       const parts = [...new Set(s.atoms.map((a) => a.part).filter((p): p is string => !!p))].sort();
-      const row = (text: string, on: boolean, set: (v: boolean) => void, note?: string) => {
+      const row = (text: string, on: boolean, set: (v: boolean) => void, note?: string, formula = '') => {
         const l = el('label', { className: 'ask-check' });
         const c = el('input', { type: 'checkbox', checked: on });
         c.addEventListener('change', () => { set(c.checked); draw(); });
-        l.append(c, el('span', { textContent: text }));
+        const name = el('span', { textContent: text });
+        if (formula) name.append(el('span', { innerHTML: formulaHtml(formula) }));
+        l.append(c, name);
         // (how the formula was read, where it is a guess: behind an "i")
         if (note) l.append(infoIcon(note));
         box.append(l);
       };
       if (mols.length > 1) for (const m of mols) {
         const notes: string[] = [];
-        row(`Molecule ${m + 1}: ${moleculeFormula(s.atoms.filter((a) => a.mol === m), s.sharedSites, notes)}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        const formula = moleculeFormula(s.atoms.filter((a) => a.mol === m), s.sharedSites, notes);
+        row(`Molecule ${m + 1}: `, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
-        }, notes.join(' ') || undefined);
+        }, notes.join(' ') || undefined, formula);
       }
       for (const p of parts) {
         row(`Disorder part ${p}`, !s.view.hiddenParts.includes(p), (on) => {
@@ -406,6 +412,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       if (!turn) return;
       e.preventDefault();
       spec.view.rotation = turnView(spec.view.rotation, turn[0], turn[1]);
+      markDialogChanged(d);
       draw();
     });
 

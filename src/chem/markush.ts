@@ -3,7 +3,7 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, outsideValence, type Atom, type Bond } from '../model';
+import { Doc, copyCrossing, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
@@ -537,19 +537,22 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<n
     for (const f of OWN_FIELDS) delete extra[f];
     if (a.multi) extra.multi = a.multi.map((m) => map.get(m)!).filter((m) => m !== undefined);
     if (a.ringOf) extra.ringOf = a.ringOf.map((m) => map.get(m)!).filter((m) => m !== undefined);
+    if (extra.ringOf && extra.ringOf.length < 3) delete extra.ringOf;
     map.set(id, doc.addAtom(x + dx, y + dy, z, extra).id);
   }
+  const bonds = new Map<number, number>();
   for (const b of v.bonds.values()) {
-    const { id: _id, a1, a2, order, display, ...rest } = b as Bond;
+    const { id, a1, a2, order, display, ...rest } = b as Bond;
     const extra: Partial<Bond> = { ...rest };
     for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'alt'] as const) delete (extra as Record<string, unknown>)[f];
-    if (map.has(a1) && map.has(a2)) doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra);
+    if (map.has(a1) && map.has(a2)) bonds.set(id, doc.addBond(map.get(a1)!, map.get(a2)!, order, display, extra).id);
   }
+  copyCrossing(doc, v.bonds.values(), bonds);
   return [...map.values()];
 }
 
 /**
- * Draw the variants side by side in a grid, `where.right` plus four bond lengths to the right and
+ * Draw the variants side by side in a grid, `where.right` (given the heights the grid takes) plus four bond lengths to the right and
  * level with `where.top`, each copy's place worked out from its box with its atom labels (a long
  * CO2tBu or TBDPS takes the room it needs, so neighbours don't run into it). Call inside an edit:
  * all the copies are one undo step. Each copy is drawn where its variant was first, measured
@@ -560,7 +563,7 @@ export function copyVariant(doc: Doc, v: Doc, dx: number, dy: number, ids: Map<n
  * is left behind: it names that structure (its formula, its number). Returns each copy's atom
  * ids, in the order of `variants`.
  */
-export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number; top: number }, measure: () => Measure, flagWidth?: (text: string, size: number) => number): number[][] {
+export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: readonly Doc[], where: { right: number | ((rows: { y1: number; y2: number }) => number); top: number }, measure: () => Measure, flagWidth?: (text: string, size: number) => number): number[][] {
   const src = new Set([...srcAtoms].filter((id) => doc.atoms.has(id)));
   const L = ownBondLength(doc, src);
   const flag = structureFlag(doc, src);
@@ -572,9 +575,12 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
   const boxes = made.map((atoms) => structureBox(doc, new Set(atoms), m)!);
   const w = Math.max(...boxes.map((b) => b.x2 - b.x1)), h = Math.max(...boxes.map((b) => b.y2 - b.y1));
   const places = gridPlaces(made.length, w, h + L * 1.5, L * 2.5);
+  // (each copy's row with the room below it for its number)
+  const lowest = Math.max(...places.map((p) => p.y)) + h + L * 1.5;
+  const right = typeof where.right === 'number' ? where.right : where.right({ y1: where.top - L, y2: where.top + lowest });
   made.forEach((atoms, k) => {
     const b = boxes[k];
-    const dx = where.right + L * 4 + places[k].x + (w - (b.x2 - b.x1)) / 2 - b.x1, dy = where.top + places[k].y + (h - (b.y2 - b.y1)) / 2 - b.y1;
+    const dx = right + L * 4 + places[k].x + (w - (b.x2 - b.x1)) / 2 - b.x1, dy = where.top + places[k].y + (h - (b.y2 - b.y1)) / 2 - b.y1;
     doc.moveAtoms(atoms, dx, dy);
     const ids = maps[k];
     for (const s of stuck) {

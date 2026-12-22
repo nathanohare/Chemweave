@@ -10,10 +10,10 @@ import { keymap, chordOf, parseAction } from '../editor/keymap';
 import * as rt from '../richtext';
 import { TextEditing, type Move, type RichText } from '../text/editing';
 import { drawLayout } from '../text/draw';
-import { layoutText, selectionRects, type Measure } from '../text/layout';
+import { layoutText, wavyLines, type Measure } from '../text/layout';
 import { htmlToRich, leftOutNote, richToHtml, richToPlain } from '../text/html';
 import { fitParas, numberedAsShown, paraCount } from '../text/paragraphs';
-import { afterTyping, finishWord, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
+import { afterTyping, finishTyped, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
 import { findIssues, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { linkAtPoint } from '../links';
@@ -22,7 +22,7 @@ import { touchOn } from './touch-ui';
 import { placeTextMenu } from './text-menu';
 import { buildTextBar, type TextBar } from './text-bar';
 import { applyFormat } from '../text/format';
-import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 
 /** What the editor needs from the drawing it sits on. */
 export interface EditorHost {
@@ -431,8 +431,8 @@ export class CaptionEditor {
     const lay = this.ed.layout();
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.1 * px;
-    for (const r of selectionRects(lay, a, b)) {
-      const y = this.at.y + r.y2 - (r.y2 - r.y1) * 0.12;
+    for (const r of wavyLines(lay, a, b)) {
+      const y = this.at.y + r.y;
       const step = 2 * px;
       ctx.beginPath();
       for (let x = this.at.x + r.x1, k = 0; x <= this.at.x + r.x2 + 1e-9; x += step, k++) {
@@ -476,7 +476,7 @@ export class CaptionEditor {
       const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
       this.checked = {
         t: this.ed.t,
-        spell: wantSpell && sp ? sp.misspelled(text) : [],
+        spell: wantSpell && sp ? sp.misspelled(text, (i) => looks[i]?.pos === 'sup') : [],
         issues: wantChem ? findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
       };
     }
@@ -633,7 +633,7 @@ export class CaptionEditor {
   finish(): void {
     if (this.closed) return;
     // the last word gets its chemistry formatting (CH2Cl2 typed in a table cell, then Tab)
-    finishWord(this.ed);
+    finishTyped(this.ed);
     this.closed = true;
     if (CaptionEditor.typingHere === this) { CaptionEditor.typingHere = null; CaptionEditor.onHint?.(null); }
     this.closeMenu();
@@ -641,16 +641,19 @@ export class CaptionEditor {
     this.ta.remove();
     this.bar.remove();
     const r = this.ed.result();
-    let x = this.at.x;
+    // how far the text's start moves along its line
+    let along = 0;
     // a centred or right-aligned caption without a text box keeps its centre or right end
     if (r.wrap === undefined && r.width !== undefined) {
       const free = { ...r, width: undefined };
       const widest = layoutText(free, this.h.defaultSize, this.h.measure).boxWidth;
-      if (r.justify === 'center') x += (r.width - widest) / 2;
-      else if (r.justify === 'right') x += r.width - widest;
+      if (r.justify === 'center') along = (r.width - widest) / 2;
+      else if (r.justify === 'right') along = r.width - widest;
       r.width = r.justify === 'left' ? undefined : widest;
     }
-    this.done({ ...r, x, y: this.at.y });
+    // (turned text runs along a line turned about where it starts)
+    const t = (this.turn * Math.PI) / 180;
+    this.done({ ...r, x: this.at.x + along * Math.cos(t), y: this.at.y + along * Math.sin(t) });
     this.h.redraw();
   }
 
@@ -764,7 +767,7 @@ export class CaptionEditor {
     this.plainPaste = false;
     // (after a drawing copied here that the browser would not put on the clipboard, the text still there is
     // from before the copy: never pasted, as Paste elsewhere refuses it; coordinators #1164, from #1126)
-    if (copyWasRefused()) { this.h.refused?.('There is no text to paste: the drawing copied last has none.'); return; }
+    if (copyWasRefused()) { this.h.refused?.(NO_TEXT_IN_DRAWING); return; }
     const data = e.clipboardData;
     if (!data) return;
     const html = plain ? '' : data.getData('text/html');

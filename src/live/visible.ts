@@ -2,7 +2,7 @@
 // A text box or shape hidden in the Selection Pane or the Layers panel is not drawn or printed, so
 // it is not sent either; the file keeps it, but the person hid it.
 
-import { Doc, DATA_FRAME_KINDS, frozenStereo, type Shape } from '../model';
+import { Doc, DATA_FRAME_KINDS, carryStereo, mapSpeciesAtoms, type Shape } from '../model';
 import { plainText } from '../richtext';
 import { figureHeld } from '../editor/frames';
 import { holdsRef } from '../io/extract-drawing';
@@ -39,7 +39,7 @@ export function withoutHidden(d: Doc): Doc {
   // (the stereo labels the chemistry engine worked out, and whether only highlights are drawn, as
   // the drawing has them: a picture made from the copy shows what the drawing shows)
   out.onlyHighlights = d.onlyHighlights;
-  out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
+  carryStereo(out, d.stereo);
   // (a kept ChemDraw object, not drawn here, goes only with the shown things it names: one that names something
   // left out is only meaningful with it, and one that names nothing shown here (no names, or only names of things
   // the drawing hasn't got) can't be told apart from hidden content)
@@ -70,7 +70,7 @@ function framePatch(part: Doc, s: Shape, hiddenCaptions: { id: number; x: number
   if (f) {
     touched = f.captions.some((id) => hiddenCaptions.some((c) => c.id === id)) || f.shapes.some((id) => hiddenShapes.has(id));
     // (a frame that follows its members forgets the ones that are gone)
-    patch.frame = { ...f, atoms: f.atoms.filter((id) => part.atoms.has(id)), captions: f.captions.filter((id) => part.captions.has(id)), arrows: f.arrows.filter((id) => part.arrows.has(id)), shapes: f.shapes.filter((id) => part.shapes.has(id)) };
+    patch.frame = { ...f, atoms: f.atoms.filter((id) => part.atoms.has(id)), ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (part.atoms.has(id) ? id : undefined)) } : {}), captions: f.captions.filter((id) => part.captions.has(id)), arrows: f.arrows.filter((id) => part.arrows.has(id)), shapes: f.shapes.filter((id) => part.shapes.has(id)) };
   }
   // (a label the frame drew from its data, hidden by hand: its words are in the frame's labels and data too. A frame
   // with a list of members is told by it alone: another frame's shown label may have the same words. One with no list is

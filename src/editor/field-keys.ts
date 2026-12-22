@@ -22,6 +22,22 @@ export function isTypingField(t: EventTarget | null): t is HTMLElement {
 }
 
 /**
+ * Does the box a key was pressed in use it itself? One being typed in, a list, a number or a slider
+ * keeps every key. A check box or radio button left with the focus after a click keeps only those that
+ * work it (Space, Enter, Tab, and a radio button's arrows), so Delete, Undo, the arrows and the tool keys go to
+ * the drawing.
+ */
+export function boxKeepsKey(t: EventTarget | null, e: Pick<KeyboardEvent, 'key' | 'code'>): boolean {
+  const el = t as HTMLElement | null;
+  if (!el || !el.tagName) return false;
+  if (el.tagName === 'SELECT' || isTypingField(t)) return true;
+  if (el.tagName !== 'INPUT') return false;
+  const type = (el as HTMLInputElement).type;
+  if (type !== 'checkbox' && type !== 'radio') return true;
+  return e.code === 'Space' || e.key === ' ' || e.key === 'Enter' || e.key === 'Tab' || (type === 'radio' && e.key.startsWith('Arrow'));
+}
+
+/**
  * The file command a key pressed in a text box runs (`lookup` gives the action set for a chord
  * among the app's commands, such as "command save"), or null when the box keeps the key.
  */

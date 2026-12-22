@@ -163,6 +163,8 @@ function canonOf(t: DocText, how: { comments?: boolean; rejected?: boolean; form
     }
   };
   walk(x.runs);
+  // (and in the headers and footers, the sections' own too)
+  for (const hf of allHf(x)) for (const b of Object.values(hf.bodies ?? {})) if (b) walk(b.runs);
   const objects: Record<number, unknown> = {};
   for (const id of [...used].sort((a, b) => a - b)) {
     const o = x.objects[id];

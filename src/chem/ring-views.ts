@@ -416,8 +416,8 @@ export function shownAs(doc: Doc, vr: ViewRing): RingView | null {
 // ------------------------------------------------------------------ redrawing
 
 export interface RingLayout {
-  /** New page position (and depth) of every atom that moves. */
-  moves: Map<number, { x: number; y: number; depth?: number }>;
+  /** New page position (and depth) of every atom that moves; `ring`: an atom of the ring drawn, whose depth is the shape's. */
+  moves: Map<number, { x: number; y: number; depth?: number; ring?: boolean }>;
   /** Bonds whose look changes (wedges on a flat ring, plain on a chair), with their ends. */
   bonds: Map<number, { display: BondDisplay; a1: number; a2: number; wavyFromShape?: boolean }>;
   /**
@@ -587,10 +587,10 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // (a ring S=O with no face given can't be wavy: it is noted, so its place isn't read as one)
         else if (want[k] === 0 && real.has(id) && b.order !== 1 && !outsideValence(b)) (guessed ??= new Set()).add(x.bond);
       });
-      moves.set(id, { ...ringAt[i], depth: shape.z[pos[i]] * L });
+      moves.set(id, { ...ringAt[i], depth: shape.z[pos[i]] * L, ring: true });
     });
   }
-  if (view === 'flat') vr.ring.forEach((id, i) => moves.set(id, { ...ringAt[i], depth: undefined }));
+  if (view === 'flat') vr.ring.forEach((id, i) => moves.set(id, { ...ringAt[i], depth: undefined, ring: true }));
   // each substituent moves as a piece: its first atom onto the new bond, the rest turned with it
   for (const x of vr.subs) {
     const ring = doc.atoms.get(x.at)!, first = doc.atoms.get(x.first)!;
@@ -728,7 +728,13 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
 
 /** Put a layout into the drawing. Call inside an edit. */
 export function applyLayout(doc: Doc, lay: RingLayout): void {
-  for (const [id, m] of lay.moves) doc.updateAtom(id, { x: m.x, y: m.y, depth: m.depth });
+  for (const [id, m] of lay.moves) {
+    // (a structure turned in 3-D before: a ring drawn afresh is no longer that turn's shape, so its
+    // atoms forget their 3-D places; its groups, still as turned, take theirs along, the reader at −z)
+    const turned = doc.atoms.get(id)?.xyz !== undefined;
+    const xyz: [number, number, number] | undefined = m.ring || m.depth === undefined ? undefined : [m.x, m.y, -m.depth];
+    doc.updateAtom(id, { x: m.x, y: m.y, depth: m.depth, ...(turned ? { xyz } : {}) });
+  }
   // (a wavy bond the shape drew is marked on the bond, so undo, copy and a save keep it: drawn flat
   // again after any of them it is a plain bond again; coordinators #795, from #393)
   for (const [id, { wavyFromShape: fromShape, ...b }] of lay.bonds) doc.updateBond(id, fromShape ? { ...b, shapeWavy: true } : b);

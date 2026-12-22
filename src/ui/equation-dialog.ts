@@ -6,6 +6,7 @@ import { drawMath, layoutMath } from '../document/math';
 import { docMeasure } from '../document/doc-file';
 import { withStack } from '../text/layout';
 import { foldIntoInfo } from './info-tip';
+import { inputMethodKey } from './input-method-keys';
 
 export interface EquationChoice { tex: string; display: boolean }
 
@@ -168,7 +169,8 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
     });
     ta.addEventListener('input', draw);
     // Enter puts it in (Shift+Enter for a new line in the box)
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+    // (not an Enter that accepts an input method's word)
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !inputMethodKey(e)) { e.preventDefault(); form.requestSubmit(); } });
 
     let finished = false;
     const done = (v: EquationChoice | null) => {

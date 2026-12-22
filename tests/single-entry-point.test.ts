@@ -205,7 +205,7 @@ export const RAW_FORMS: RawForm[] = [
     scope: ['src/main.ts'],
     isRaw: (n, sf) => (ts.isCallExpression(n) && /^(this\.)?doc\.atoms\.(keys|values|entries|forEach)$/.test(calleeText(n, sf)))
       || (ts.isForOfStatement(n) && /^(this\.)?doc\.atoms$/.test(n.expression.getText(sf).replace(/\s+/g, ''))),
-    known: { 'src/main.ts': 7 },
+    known: { 'src/main.ts': 6 },
     why: "a command with nothing picked works on what is drawn: every atom took in a hidden figure's and a hidden PowerPoint object's (#1154, #1165)",
   },
   {
@@ -293,7 +293,7 @@ export const RAW_FORMS: RawForm[] = [
     known: {
       'src/deck/animation.ts': 1, 'src/deck/canvas-export.ts': 3, 'src/document/math.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/docx-read.ts': 2,
       'src/io/pptx-background.ts': 2, 'src/io/pptx-comments.ts': 2, 'src/io/pptx-keep.ts': 2, 'src/io/pptx-read.ts': 7, 'src/io/word-shape-path.ts': 2,
-      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 4, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
+      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 3, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
       'src/io/xlsx-view.ts': 3, 'src/io/xlsx.ts': 4, 'src/sheet/query.ts': 2, 'src/si/ms-read.ts': 1, 'src/si/ms-reports.ts': 1,
       'src/si/si-import-read.ts': 2,
     },

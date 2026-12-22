@@ -16,3 +16,12 @@ export function smilesCandidate(text: string): boolean {
   const t = text.trim();
   return smilesPrefs.draw && t.length > 1 && !t.startsWith('=') && !t.startsWith("'") && looksLikeSmiles(t);
 }
+
+/**
+ * Is this text a SMILES string rather than a heading? As looksLikeSmiles, and also a plain chain
+ * of atoms (CCO, ClCCl), which that leaves out because a word can look like one.
+ */
+export function writtenAsSmiles(text: string): boolean {
+  const t = text.trim();
+  return looksLikeSmiles(t) || (t.length > 1 && /^(?:Cl|Br|[BCNOPSFI])+$/.test(t));
+}

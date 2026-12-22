@@ -71,7 +71,7 @@ describe('Slides animation & timing fixes', () => {
     expect(anims.length).toBe(1);
     expect(anims[0]).toMatchObject({ effect: 'fade', byPara: true });
     // expanded for playback: one step per paragraph (three), not three for each of three
-    expect(expandParas(anims, () => ['One', 'Two', 'Three']).length).toBe(3);
+    expect(expandParas(anims, () => ['One', 'Two', 'Three']).map((a) => a.target.para)).toEqual([2, 1, 0]);
     // the same build played again (paragraphs 0, 1 then 0, 1) is two animations
     const twice = readTiming(parseXml(mainSeqXml(paraPar(10, 'entr', 10, 0) + paraPar(20, 'entr', 10, 1) + paraPar(30, 'entr', 10, 0) + paraPar(40, 'entr', 10, 1))),
       (spid) => (spid === 5 ? { kind: 'caption', id: 1 } : null), () => {});

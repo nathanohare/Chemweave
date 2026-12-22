@@ -177,6 +177,14 @@ export function cxSmilesLeftOut(extras: string): string[] {
  */
 const CX_KNOWN = /^(?:a|&\d+|o\d+|r|\^\d|C|H|wU|wD|w|c|t|ctu|m|Sg|SgD|SgH|LN|LO|f|RG|atomProp)$/;
 
+/** A SMILES from an AI model without the spaces it may have round the dots of a salt ("[NH4+] .[Cl-]"): the engine reads one only up to its first space. */
+export function closedSmiles(text: string): string {
+  const t = text.trim(), at = t.indexOf('|'), smiles = at < 0 ? t : t.slice(0, at);
+  return smiles.replace(/\s*\.\s+|\s+\./g, '.') + (at < 0 ? '' : t.slice(at));
+}
+/** What stands after a SMILES's first space, which the engine doesn't read ('' for nothing, or a CXSMILES's |…|). */
+export const afterSmiles = (text: string): string => /^\S+\s+([^|\s][\s\S]*)$/.exec(text.trim())?.[1] ?? '';
+
 /**
  * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
  * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
@@ -480,13 +488,20 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   return parts;
 }
 
-/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
-export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
+/**
+ * The fixed-width molecule counts of a V2000 RXN file. The agent count is optional: `na` is null when it
+ * is blank or not a number, and the molecules past the reactants and products are then the agents.
+ */
+export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number | null } | null {
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
-  const na = parseInt(counts.slice(6, 9), 10) || 0;
-  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
+  const agents = parseInt(counts.slice(6, 9), 10);
+  const na = Number.isFinite(agents) ? agents : null;
+  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || (na ?? 0) < 0) return null;
   return { nr, np, na };
 }
+
+/** Where the next record of an RD file starts (a reaction, or a field of data): the lines from here on are not this reaction's molecules. */
+export const RD_RECORD = /^\$(?:RXN|RFMT|MFMT|DTYPE)/;
 
 /** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
@@ -499,7 +514,7 @@ export function parseRxn(text: string): ReactionParts<string> | null {
   const { nr, np, na } = counts;
   i += 5;
   const mols: string[] = [];
-  while (i < lines.length) {
+  while (i < lines.length && !RD_RECORD.test(lines[i])) {
     if (!lines[i].startsWith('$MOL')) { i++; continue; }
     const start = ++i;
     while (i < lines.length && !lines[i].startsWith('M  END')) i++;
@@ -507,7 +522,8 @@ export function parseRxn(text: string): ReactionParts<string> | null {
     mols.push(lines.slice(start, i + 1).join('\n') + '\n');
     i++;
   }
-  // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
-  if (mols.length < nr + np + na) return null;
-  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
+  // (every species the counts line names, agents too, and none besides: a file cut short is not read as a
+  // smaller reaction, nor a molecule left out without a word, as the V3000 reader has it)
+  if (mols.length < nr + np + (na ?? 0) || (na !== null && mols.length > nr + np + na)) return null;
+  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np) };
 }

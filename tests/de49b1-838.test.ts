@@ -219,8 +219,10 @@ describe('NMR panel: the spectrometer frequency chosen', () => {
   it('is the one the Peak Report and the SI text write', () => {
     localStorage.setItem('ci-nmr-mhz', '300');
     // (13C at a 300 MHz spectrometer: 75 MHz, the ratio of the frequencies 0.2515; IUPAC Recommendations 2001, NMR nomenclature: nuclear spin properties, Pure Appl. Chem. 2001, 73, 1795, Table 1)
-    expect(siText([], 'CDCl3')).toMatch(/^¹H NMR \(300 MHz.*¹³C NMR \(75 MHz/);
-    expect(nmrReportHtml([], 'CDCl3')).toContain('H NMR (300 MHz');
+    // (one made-up signal of each nucleus: a nucleus with none is left out)
+    const hit = { value: 1, spread: 0.1, radius: 3, n: 12 };
+    expect(siText([{ atoms: [0], numbers: [1], label: '1', c13: hit, h1: hit, hCount: 3 }], 'CDCl3')).toMatch(/^¹H NMR \(300 MHz.*¹³C NMR \(75 MHz/);
+    expect(nmrReportHtml([{ atoms: [0], numbers: [1], label: '1', h1: hit, hCount: 3 }], 'CDCl3')).toContain('H NMR (300 MHz');
   });
 });
 

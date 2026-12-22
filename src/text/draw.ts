@@ -3,6 +3,7 @@
 
 import type { Glyphs, LaidLine, TextLayout } from './layout';
 import { placeX, pieceX } from './layout';
+import { charStarts } from './clusters';
 import { withFx } from './fx';
 import type { TextFx } from '../model';
 
@@ -57,8 +58,8 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, lay: TextLayout, l: LaidLine,
       else if (g.spacing) {
         // (spaces alone draw nothing: an equation's room can be 10,000 of them, each measured from the piece's start)
         if (!g.text.trim()) return;
-        // spaced out (or condensed): each character where the spacing puts it
-        for (let k = 0; k < g.text.length; k++) if (g.text[k] !== ' ') p(g.text[k], ox + g.x + (g.rtl ? g.w - pieceX(lay, g, k + 1) : pieceX(lay, g, k)) + dx, y + dy);
+        // spaced out (or condensed): each whole character where the spacing puts it
+        eachChar(g.text, (ch, k, end) => { if (ch !== ' ') p(ch, ox + g.x + (g.rtl ? g.w - pieceX(lay, g, end) : pieceX(lay, g, k)) + dx, y + dy); });
       } else if (g.spread) {
         // justified: each word goes where the stretched spaces put it
         let k = 0;
@@ -88,6 +89,16 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, lay: TextLayout, l: LaidLine,
     ctx.fillRect(ox + g.x, oy + l.y + g.dy - g.size * 0.27, g.w, Math.max(0.5, g.size * 0.05));
   }
   if (g.look && !g.tab) drawOver(ctx, lay, g, ox + g.x, y);
+}
+
+/** Go through a text by whole characters (an emoji or a letter with its accents is one), each with where it starts and ends. */
+function eachChar(text: string, f: (ch: string, start: number, end: number) => void): void {
+  const starts = charStarts(text);
+  const n = starts?.length ?? text.length;
+  for (let i = 0; i < n; i++) {
+    const a = starts ? starts[i] : i, b = starts ? starts[i + 1] ?? text.length : i + 1;
+    f(text.slice(a, b), a, b);
+  }
 }
 
 /** A piece's text effects, with Word's hollow letters (its outline in the text's colour, nothing inside). */
@@ -136,21 +147,20 @@ function drawOver(ctx: CanvasRenderingContext2D, lay: TextLayout, g: Glyphs, x: 
     const r = Math.max(0.5, g.size * 0.07);
     // above the letters, or (underDot) below the line
     const my = look.em === 'underDot' ? y + g.size * 0.3 : y - g.size * 0.95;
-    for (let k = 0; k < g.text.length; k++) {
-      // (none at spaces and soft hyphens, nor at the second half of a character beyond the basic plane)
-      const code = g.text.charCodeAt(k);
-      if (/[\s\u00ad]/.test(g.text[k]) || (code >= 0xdc00 && code <= 0xdfff)) continue;
+    eachChar(g.text, (ch, k, end) => {
+      // (none at spaces and soft hyphens; one for a letter with its accents or an emoji)
+      if (/^[\s\u00ad]/.test(ch)) return;
       // (at the middle of the letter, not of the letter and the spacing after it)
-      const mid = (pieceX(lay, g, k) + pieceX(lay, g, k + 1) + (g.rtl ? 1 : -1) * (g.spacing ?? 0)) / 2;
+      const mid = (pieceX(lay, g, k) + pieceX(lay, g, end) + (g.rtl ? 1 : -1) * (g.spacing ?? 0)) / 2;
       // (in right-to-left text, from the piece's right end)
       const cx = x + (g.rtl ? g.w - mid : mid);
       ctx.beginPath();
-      if (look.em === 'circle') { ctx.arc(cx, my, r * 1.4, 0, Math.PI * 2); ctx.stroke(); continue; }
+      if (look.em === 'circle') { ctx.arc(cx, my, r * 1.4, 0, Math.PI * 2); ctx.stroke(); return; }
       ctx.arc(cx, my, r, 0, Math.PI * 2);
       ctx.fill();
       // (a comma: a dot with a tail)
       if (look.em === 'comma') { ctx.beginPath(); ctx.moveTo(cx + r * 0.6, my); ctx.quadraticCurveTo(cx + r * 0.8, my + r * 2, cx - r * 0.6, my + r * 2.6); ctx.stroke(); }
-    }
+    });
   }
   ctx.restore();
 }

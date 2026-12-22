@@ -11,6 +11,7 @@ import { levelsOf, subtreeEnd } from './doc-views';
 import { sectionsInPlace } from './sections';
 import { isInkObject } from './ink-objects';
 import { findIn, type FindOptions } from './find';
+import { placesInText } from './goto';
 
 export interface NavHeading {
   /** The heading's paragraph. */
@@ -104,13 +105,15 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
     if (i < order.length - 1) runs.push(brk(p));
   });
   // (section breaks stay at their places: one moved to the top would be lost)
-  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order.map((p) => paras[p])) }, para: order.indexOf(from) };
+  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order) }, para: order.indexOf(from) };
 }
 
-/** Where a search found something: in the text, or in a table cell. */
+/** Where a search found something: in the text, a table cell, a text box, a footnote or an endnote. */
 export interface NavHit {
-  /** In the text (`cell` left out), or in this cell of this table. */
+  /** In the text (`cell` and `box` left out), or in this cell of this table. */
   cell?: { id: number; r: number; c: number };
+  /** In this text box, footnote or endnote. */
+  box?: { id: number; kind: 'textbox' | 'footnote' | 'endnote' };
   start: number;
   end: number;
   /** Words before the find, the find itself and words after it (to show in the list). */
@@ -133,7 +136,7 @@ function snip(text: string, a: number, b: number): Pick<NavHit, 'before' | 'matc
   return { before: (s > lineStart ? '…' : '') + clean(text.slice(s, a)), match: clean(text.slice(a, b)), after: clean(text.slice(b, e)) + (e < lineEnd ? '…' : '') };
 }
 
-/** Every place the words are found, in the text and in its tables' cells, in the order they come. */
+/** Every place the words are found, in the text, its tables' cells, its text boxes and its notes, in the order they come. */
 export function searchDocument(t: DocText, query: string, opts: FindOptions = {}): NavHit[] {
   if (!query.trim()) return [];
   const text = rt.plainText(t.runs);
@@ -150,9 +153,16 @@ export function searchDocument(t: DocText, query: string, opts: FindOptions = {}
     return holder ? placeOf(holder.id, seen) : Infinity;
   };
   let sub = 0;
+  // (a text box's or note's, where that is, also one in a table's cell)
+  const places = placesInText(t);
   for (const [k, o] of Object.entries(t.objects)) {
+    const id = Number(k), at = places.get(id);
+    if ((o.kind === 'textbox' || o.kind === 'note') && at !== undefined) {
+      const kind = o.kind === 'textbox' ? 'textbox' : o.end ? 'endnote' : 'footnote';
+      const bt = rt.plainText(o.runs);
+      for (const [a, b] of findIn(o.runs, bt, query, opts)) keyed.push({ key: at, sub: ++sub, hit: { box: { id, kind }, start: a, end: b, ...snip(bt, a, b) } });
+    }
     if (o.kind !== 'table') continue;
-    const id = Number(k);
     const key = placeOf(id);
     if (key === Infinity) continue;
     o.table.rows.forEach((row, r) => row.forEach((cell, c) => {

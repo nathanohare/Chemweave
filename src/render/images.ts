@@ -341,7 +341,8 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   // a Windows enhanced metafile: record type 1, then " EMF" 40 bytes in
   if (at(0, 1, 0, 0, 0) && at(40, 0x20, 0x45, 0x4d, 0x46)) return 'image/x-emf';
   const head = new TextDecoder().decode(b.subarray(0, 65536));
-  if (/<svg[\s>]/i.test(head.slice(0, 2000)) || startsAsSvg(head)) return 'image/svg+xml';
+  // (<svg as its root: a web page or text with a drawing in it is no picture; a damaged .svg goes by its name)
+  if (startsAsSvg(head)) return 'image/svg+xml';
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
@@ -374,6 +375,16 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
     return null;
   }
   return null;
+}
+
+/**
+ * The size in points a picture is placed at: `own`, the size it was copied at here, else 96 of its
+ * pixels to the inch; made smaller to fit `room`, keeping its shape.
+ */
+export function placedSize(px: { w: number; h: number }, room: { w: number; h: number }, own?: { w: number; h: number }): { w: number; h: number } {
+  const w = own?.w ?? px.w * 0.75, h = own?.h ?? px.h * 0.75;
+  const k = Math.min(1, room.w / w, room.h / h);
+  return { w: w * k, h: h * k };
 }
 
 /** CSS pixels in one of each unit an SVG's width and height may be given in (CSS Values and Units, 96 px to the inch). */

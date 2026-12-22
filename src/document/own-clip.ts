@@ -144,14 +144,14 @@ const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'),
 const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
 const justify = oneOf('left', 'center', 'right', 'justify');
 const cell = obj({
-  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', valign: oneOf('center', 'bottom'),
+  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', noFill: 'bool', valign: oneOf('center', 'bottom'), textDir: oneOf('tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV'),
   fig: size, borders: obj({ top: line, bottom: line, left: line, right: line }),
   pad: obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }),
 }, 'runs');
 const tableData = obj({
   cols: list(num(0), 1000), rows: list(list(cell, 1000)), head: int(0, 10_000), lines: oneOf('acs', 'grid', 'none'), lineW: num(0, 100),
   edges: list(list(obj({ left: num(), top: num(), bottom: num(), right: num() }, 'left', 'top', 'bottom', 'right'), 1000)), edgesKey: 'str',
-  align: list(justify, 1000), size: num(0.5, 4000), title: runs, notes: runs, style: 'str',
+  align: list(justify, 1000), size: num(0.5, 4000), title: runs, notes: runs, style: 'str', styleColor: 'str',
   look: obj({ header: 'bool', total: 'bool', bandRows: 'bool', firstCol: 'bool', lastCol: 'bool', bandCols: 'bool' }),
   pad: margins, rowH: list({ orNull: obj({ h: num(0), exact: 'bool' }, 'h') }), noRepeat: 'bool',
   width: { make: (v) => (v === 'auto' ? v : rebuild(v, obj({ pct: num(0, 1000) }, 'pct'))) }, indent: num(), autofit: 'bool',
@@ -170,7 +170,7 @@ const table: Spec = { make: (v) => {
 const KINDS: Record<string, Spec> = {
   drawing, picture, textbox,
   table: obj({ kind: oneOf('table'), table }, 'kind', 'table'),
-  note: obj({ kind: oneOf('note'), end: 'bool', runs, paras, lead: 'str' }, 'kind', 'runs'),
+  note: obj({ kind: oneOf('note'), end: 'bool', runs, paras, lead: 'str', mark: 'str' }, 'kind', 'runs'),
   seq: obj({ kind: oneOf('seq'), name: 'str', switches: 'str', text: 'str', hidden: 'bool', si: { make: (v) => (isObj(v) && Object.values(v).every((x) => typeof x === 'string' && x.length <= MAX_STR) ? { ...v } : undefined) } }, 'kind', 'name'),
   ref: obj({ kind: oneOf('ref'), target: int(-1, Number.MAX_SAFE_INTEGER) }, 'kind', 'target'),
   cite: obj({ kind: oneOf('cite'), refs: list('str', 1000) }, 'kind', 'refs'),

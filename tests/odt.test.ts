@@ -92,7 +92,7 @@ describe('ODT', () => {
 <office:font-face-decls><style:font-face style:name="Liberation Serif" svg:font-family="'Liberation Serif'"/></office:font-face-decls>
 <office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:text-align="justify" fo:margin-bottom="0.247cm" fo:line-height="150%"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style></office:automatic-styles>
 <office:body><office:text><text:sequence-decls/><text:h text:style-name="Heading_20_2" text:outline-level="2">Methods</text:h><text:p text:style-name="P1">The <text:span text:style-name="T1">ee</text:span> was 98%<text:span text:style-name="T2">a</text:span>,<text:s text:c="2"/>see<text:tab/>SI.</text:p><text:list text:style-name="L1"><text:list-item><text:p>one</text:p></text:list-item></text:list></office:text></office:body></office:document-content>`;
-    const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:styles><style:style style:name="Standard" style:family="paragraph"><style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/></style:style><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style></office:styles><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="21.001cm" fo:page-height="29.7cm" fo:margin-left="2cm" fo:margin-right="2cm" fo:margin-top="2cm" fo:margin-bottom="2cm"/></style:page-layout></office:automatic-styles></office:document-styles>`;
+    const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:styles><style:style style:name="Standard" style:family="paragraph"><style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/></style:style><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style></office:styles><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="21.001cm" fo:page-height="29.7cm" fo:margin-left="2cm" fo:margin-right="2cm" fo:margin-top="2cm" fo:margin-bottom="2cm"/></style:page-layout></office:automatic-styles></office:document-styles>`;
     const bytes = zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false], ['content.xml', strToU8(content), true], ['styles.xml', strToU8(styles), true]]);
     expect(isOdt(bytes)).toBe(true);
     const { doc } = readOdt(bytes);
@@ -269,7 +269,7 @@ describe('Line breaks (Shift+Enter) in ODT (#765)', () => {
 describe('ODT lists: each level\'s kind, and numbered paragraphs', () => {
   const NSL = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
   // a list style numbered at level 1 and bulleted at level 2 (ODF 1.3 Part 3, 16.31: each level has its own style)
-  const LIST = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/><text:list-level-style-bullet text:level="2" text:bullet-char="•"/></text:list-style>';
+  const LIST = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/><text:list-level-style-bullet text:level="2" text:bullet-char="•"/></text:list-style>';
   const odtOf = (body: string) => zipFiles([
     ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
     ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSL}><office:automatic-styles>${LIST}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
@@ -387,6 +387,17 @@ describe('Where ODT text boxes are anchored', () => {
     const box = boxOf(doc);
     expect(box?.kind === 'textbox' && rt.plainText(box.runs)).toBe('On the page');
     expect(box).toMatchObject({ float: { xFrom: 'page', yFrom: 'page' } });
+  });
+
+  it('opens one anchored to a later page in the first paragraph of that page', () => {
+    const at = (n: number) => `<draw:frame text:anchor-type="page" text:anchor-page-number="${n}" svg:width="2in"><draw:text-box><text:p>Boxed</text:p></draw:text-box></draw:frame>`;
+    const text = (body: string) => { const { doc, warnings } = readOdt(odtOf(body)); return [rt.plainText(doc.runs), warnings.length]; };
+    expect(text(`${at(2)}<text:p>One</text:p><text:p>Still<text:soft-page-break/> one</text:p><text:p>Two</text:p><text:p>Two</text:p>`)).toEqual(['One\nStill one\n\ufffcTwo\nTwo', 0]);
+    expect(text(`${at(3)}<text:p>One</text:p><text:soft-page-break/><text:p>Two</text:p><text:soft-page-break/><text:p>Three</text:p>`)).toEqual(['One\nTwo\n\ufffcThree', 0]);
+    // (one after another on the same page, each before a paragraph)
+    expect(text(`${at(1)}<text:p>One</text:p>${at(1)}<text:p>Two</text:p>${at(1)}<text:p>Three</text:p>`)).toEqual(['\ufffcOne\n\ufffcTwo\n\ufffcThree', 0]);
+    // (a file that doesn't say where its pages end)
+    expect(text(`${at(2)}<text:p>One</text:p><text:p>Two</text:p>`)).toEqual(['One\nTwo\n\ufffc', 1]);
   });
 
   it('opens one after the last paragraph in a paragraph of its own', () => {

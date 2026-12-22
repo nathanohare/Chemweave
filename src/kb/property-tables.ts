@@ -47,7 +47,8 @@ export const PKA_TABLE: KbTable = {
     { key: 'pka', label: 'pKa (as recorded)', prose: true },
     { key: 'formula', label: 'Formula' },
   ],
-  rows: COMPOUND_RECORDS.filter((r) => r.pka && /\d/.test(r.pka.text)).map((r): Record<string, Cell> => ({
+  // (a pK named, or a number first, "-1.34": the digit in "dissociates into Na+ and SO4-" is no pKa)
+  rows: COMPOUND_RECORDS.filter((r) => r.pka && /\d/.test(r.pka.text) && (/pK/i.test(r.pka.text) || /^[<>~≈]? ?[-−]? ?\d/.test(r.pka.text.trim()))).map((r): Record<string, Cell> => ({
     cid: r.cid, name: r.name, pka: cut(r.pka!.text, 200), formula: r.formula, smiles: r.smiles,
   })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
   sources: [{ label: 'Hazardous Substances Data Bank, via PubChem', url: 'https://pubchem.ncbi.nlm.nih.gov/source/hsdb' }],

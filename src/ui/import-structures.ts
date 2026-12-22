@@ -7,6 +7,7 @@ import { openReview, pixelsPng, type FoundPicture } from './import-review';
 import { pickDrawings, type PagePreview } from './import-pick';
 import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWithAi, PACK_MB, type ReadResult } from '../recognise/reader';
 import { checkRead, type Checked, type Engine } from '../recognise/check';
+import { afterSmiles, closedSmiles } from '../chem/reaction-io';
 import { engineDownText } from '../chem/engine-down';
 import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from '../recognise/picture';
 import { findDrawings, isProse, type Box } from '../recognise/find';
@@ -393,7 +394,8 @@ export async function readForEditing(host: ImportHost, p: Pixels): Promise<{ res
   host.flash(how === 'here' ? 'Reading the picture…' : `Reading the picture with ${aiName(host.ai()).split(',')[0]}…`, 60000);
   try {
     const result = how === 'here' ? await localReader.read(p) : await readWithAi(host.ai(), pixelsPng(p));
-    const molblock = result.kind === 'smiles' && result.smiles ? await host.chem.smilesToMol(result.smiles) : null;
+    // (part of an answer is not drawn: there is no window here to say what was left out)
+    const smiles = result.kind === 'smiles' ? closedSmiles(result.smiles) : '', molblock = smiles && !afterSmiles(smiles) ? await host.chem.smilesToMol(smiles) : null;
     return { result, molblock };
   } catch (e) {
     host.flash(`The picture could not be read: ${e instanceof Error ? e.message : String(e)}`, 8000);

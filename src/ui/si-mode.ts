@@ -92,7 +92,7 @@ import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable, tableFileName } from '../si/tables';
-import { nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
@@ -101,6 +101,7 @@ import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
+import { formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
@@ -129,7 +130,6 @@ import { dragPress } from './drag-press';
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
 /** Said when pasting text after a drawing copied here could not be put on the clipboard. */
-const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 
 export interface SiModeHost {
   flash(msg: string, ms?: number): void;
@@ -8204,7 +8204,7 @@ export class SiMode {
     const p = this.project!;
     if (!d) return;
     const lib = await this.host.library();
-    const picked = await pickFromList<LibCompound>('From Compound Library', lib.now.compounds, (x) => `${x.label ? x.label + '  ' : ''}${x.name || x.formula}`, (x) => `${x.formula} · MW ${x.mw ? x.mw.toFixed(2) : '?'}`, lib.problem || 'Your Compound Library is empty: Add to Compound Library (here, or from a drawing) keeps structures there.');
+    const picked = await pickFromList<LibCompound>('From Compound Library', lib.now.compounds, (x) => `${x.label ? x.label + '  ' : ''}${x.name || formulaCharacters(x.formula)}`, (x) => `${formulaCharacters(x.formula)} · MW ${x.mw ? x.mw.toFixed(2) : '?'}`, lib.problem || 'Your Compound Library is empty: Add to Compound Library (here, or from a drawing) keeps structures there.');
     if (!picked.length) return;
     await this.act(async () => {
       let last: SiCompound | null = null;
@@ -8334,8 +8334,10 @@ function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub:
     const list = el('div', 'si-pick-list');
     const chosen = new Set<T>();
     const fill = (): void => {
-      const q = search.value.trim().toLowerCase();
-      const rows = items.filter((x) => !q || (main(x) + ' ' + sub(x)).toLowerCase().includes(q)).slice(0, 400).map((x) => {
+      // (compatibility form: a formula shown C₈H₁₀ is found by typing C8H10)
+      const find = (t: string) => t.normalize('NFKC').toLowerCase();
+      const q = find(search.value.trim());
+      const rows = items.filter((x) => !q || find(main(x) + ' ' + sub(x)).includes(q)).slice(0, 400).map((x) => {
         const l = el('label', 'si-pick-row');
         const box = el('input');
         box.type = 'checkbox';

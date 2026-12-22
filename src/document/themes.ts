@@ -85,15 +85,17 @@ export const PARA_SPACINGS: { name: string; spaceBefore: number; spaceAfter: num
 
 const HEADINGS = (id: string) => /^(Title|Heading\d)$/.test(id);
 
-/** The styles a theme's fonts and colours change: headings (and the title) take the heading font and colour; the rest the body font. */
-function themed(s: NamedStyle, fonts?: ThemeFonts, colors?: ThemeColors): NamedStyle {
+/**
+ * What a theme's fonts and colours change: headings (and the title) take the heading font and
+ * colour. Of the others, only those in the body font the document had (`body`) take the new one,
+ * so code in Courier New stays in it; a colour of their own stays unless the theme sets one.
+ */
+function themed(s: NamedStyle, body: string | undefined, fonts?: ThemeFonts, colors?: ThemeColors): NamedStyle {
   const head = HEADINGS(s.id);
   let out = s;
-  if (fonts) out = { ...out, font: head ? fonts.heading : fonts.body };
-  if (colors) {
-    const c = head ? colors.heading : colors.text;
-    out = { ...out, color: c && c !== '#000000' ? c : undefined };
-  }
+  if (fonts && (head || s.id === 'Normal' || s.font === body)) out = { ...out, font: head ? fonts.heading : fonts.body };
+  const c = head ? colors?.heading : s.custom ? undefined : colors?.text;
+  if (c) out = { ...out, color: c !== '#000000' ? c : undefined };
   return out;
 }
 
@@ -110,13 +112,13 @@ function withStyles(t: DocText, change: (s: NamedStyle) => NamedStyle): DocText 
 export function setThemeFonts(t: DocText, name: string): DocText {
   const f = THEME_FONTS.find((x) => x.name === name);
   if (!f) return t;
-  return { ...withStyles(t, (s) => themed(s, f)), design: { ...t.design, fonts: name, theme: undefined } };
+  return { ...withStyles(t, (s) => themed(s, t.styles.Normal?.font, f)), design: { ...t.design, fonts: name, theme: undefined } };
 }
 
 export function setThemeColors(t: DocText, name: string): DocText {
   const c = THEME_COLORS.find((x) => x.name === name);
   if (!c) return t;
-  return { ...withStyles(t, (s) => themed(s, undefined, c)), design: { ...t.design, colors: name, theme: undefined } };
+  return { ...withStyles(t, (s) => themed(s, undefined, undefined, c)), design: { ...t.design, colors: name, theme: undefined } };
 }
 
 /** A whole theme: its fonts and its colours. */
@@ -124,7 +126,7 @@ export function setTheme(t: DocText, name: string): DocText {
   const th = THEMES.find((x) => x.name === name);
   if (!th) return t;
   const f = THEME_FONTS.find((x) => x.name === th.fonts), c = THEME_COLORS.find((x) => x.name === th.colors);
-  return { ...withStyles(t, (s) => themed(s, f, c)), design: { ...t.design, theme: name, fonts: th.fonts, colors: th.colors } };
+  return { ...withStyles(t, (s) => themed(s, t.styles.Normal?.font, f, c)), design: { ...t.design, theme: name, fonts: th.fonts, colors: th.colors } };
 }
 
 /**
