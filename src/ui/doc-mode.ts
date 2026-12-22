@@ -95,7 +95,7 @@ import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
 import type { TableData } from '../model';
 import {
-  canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
+  canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, keepWidth, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
 } from '../table';
 import { PaintDrag, cellMargins, type CellBlock } from '../document/table-styles';
 import { blockOf, canMergeBlock, mergeBlock } from '../document/table-convert';
@@ -260,8 +260,8 @@ const FIGURE_EDGE = '#7f8fae';
 const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
-/** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$|(accept|reject)-change$|(next|prev)-change$)/;
+/** Commands that, in a text box, work on its text (others leave the box first), or say there why they can't (a footnote). */
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$|insert-(footnote|endnote)$|(accept|reject)-change$|(next|prev)-change$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -272,7 +272,7 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$)/;
 
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
@@ -380,6 +380,8 @@ export class DocumentMode {
   private caretOn = true;
   private blink: ReturnType<typeof setInterval> | null = null;
   private clicks = { n: 0, time: 0, at: { x: 0, y: 0 } };
+  /** The text's selection before the last single click, for a double-click that isn't about the text (one in a page's margin). */
+  private beforeClick: { f: DocFile; anchor: number; focus: number } | null = null;
   /**
    * Above zero while a click picks something or a header is left: the caret moving then doesn't
    * scroll the window (what was clicked is where it is on the screen; leaving a header keeps the
@@ -913,6 +915,20 @@ export class DocumentMode {
     } else this.changed('selection');
   }
 
+  /** How wide a table can be before it passes the edge of the text it is in: its column of the page, or the cell that holds it. */
+  private tableRoom(f: DocFile, id: number): number {
+    const lay = f.layout();
+    const holder = cellHolding(f.t, id);
+    const ho = holder ? f.t.objects[holder.id] : undefined;
+    const tb = holder ? lay.tables.get(holder.id) : undefined;
+    const indent = lay.tables.get(id)?.indent ?? 0;
+    if (holder && ho?.kind === 'table' && tb) {
+      const m = cellMargins(ho.table, holder.r, holder.c);
+      return tb.xs[holder.c + spanOf(ho.table, holder.r, holder.c)] - tb.xs[holder.c] - m.left - m.right - indent;
+    }
+    return (lay.text.lines.find((l) => l.block === id)?.room ?? lay.textW) - indent;
+  }
+
   /** The Table tab's commands (and the table part of the right-click menu). */
   private tableCommand(cmd: string): void {
     const tg = this.tableTarget();
@@ -921,11 +937,16 @@ export class DocumentMode {
     const f = this.file!;
     const span = spanOf(t, r, c);
     const lay = f.layout();
+    // a new column; where it would push the table past the edge of the text, the table keeps its width and every column gets narrower
+    const columnIn = (at: number): TableData => {
+      const next = insertColumn(t, at, undefined, 'left');
+      return { ...next, cols: keepWidth(next.cols, t.cols, this.tableRoom(f, id)) };
+    };
     switch (cmd) {
       case 'table-row-above': this.setTable(id, insertRow(t, r), 'Insert Row', { r, c }); break;
       case 'table-row-below': this.setTable(id, insertRow(t, r + rowSpanOf(t, r, c)), 'Insert Row', { r: r + rowSpanOf(t, r, c), c }); break;
-      case 'table-col-left': this.setTable(id, insertColumn(t, c, undefined, 'left'), 'Insert Column', { r, c }); break;
-      case 'table-col-right': this.setTable(id, insertColumn(t, c + span, undefined, 'left'), 'Insert Column', { r, c: c + span }); break;
+      case 'table-col-left': this.setTable(id, columnIn(c), 'Insert Column', { r, c }); break;
+      case 'table-col-right': this.setTable(id, columnIn(c + span), 'Insert Column', { r, c: c + span }); break;
       case 'table-del-row':
         if (t.rows.length <= 1) { this.tableCommand('table-delete'); return; }
         this.setTable(id, deleteRow(t, r), 'Delete Row', { r: Math.min(r, t.rows.length - 2), c });
@@ -1214,10 +1235,15 @@ export class DocumentMode {
         this.updateRibbon();
         return;
       }
-      if (redo) f.ed.redo(); else f.ed.undo();
+      // (the Table tab stays up while the cell is left and gone back into)
+      this.keepTableTab = !!cell;
+      try { if (redo) f.ed.redo(); else f.ed.undo(); } finally { this.keepTableTab = false; }
       const o = f.t.objects[id];
-      if (cell && o?.kind === 'table' && o.table.rows[cell.r]?.[cell.c] && !isCovered(o.table, cell.r, cell.c)) this.startCell(id, cell.r, cell.c);
-      else this.changed('selection');
+      // (its row or column gone with the change: the cell nearest it)
+      if (cell && o?.kind === 'table' && f.layout().tables.has(id)) {
+        const at = coveringCell(o.table, Math.min(cell.r, o.table.rows.length - 1), Math.min(cell.c, o.table.cols.length - 1));
+        this.startCell(id, at.r, at.c);
+      } else this.changed('selection');
       return;
     }
     if (redo) this.ed.redo(); else this.ed.undo();
@@ -3343,7 +3369,14 @@ export class DocumentMode {
       // the top or bottom margin of a page: its header or footer, to type into (as in Word)
       if (id === null && !f.box) {
         const at = this.view.hfAt(e.clientX, e.clientY);
-        if (at) { e.preventDefault(); this.startHf(at.page, at.kind, this.view.toDoc(e.clientX, e.clientY)); return; }
+        if (at) {
+          e.preventDefault();
+          // (the text keeps the caret it had before the first of the two clicks, and nothing in it is selected by them)
+          const b = this.beforeClick;
+          if (b?.f === f) f.ed.select(b.anchor, b.focus);
+          this.startHf(at.page, at.kind, this.view.toDoc(e.clientX, e.clientY));
+          return;
+        }
       }
       if (id !== null && f.t.objects[id]?.kind === 'bib') { e.preventDefault(); void this.manageReferences(); return; }
       if (id !== null && f.t.objects[id]?.kind === 'toc') { e.preventDefault(); void this.tocOptions(id); return; }
@@ -3647,6 +3680,9 @@ export class DocumentMode {
     c.n = now - c.time < DOUBLE_CLICK_MS && Math.hypot(e.clientX - c.at.x, e.clientY - c.at.y) < 4 ? c.n + 1 : 1;
     c.time = now;
     c.at = { x: e.clientX, y: e.clientY };
+    if (c.n === 1) this.beforeClick = { f, anchor: ed.anchor, focus: ed.focus };
+    // (the second click of a double-click in a page's top or bottom margin opens its header or footer, which picks no word)
+    else if (c.n === 2 && this.view.hfAt(e.clientX, e.clientY)) return;
     const hit = placeAt(f.layout().text, p.x, p.y), o = hit.offset;
     if (c.n === 2) ed.selectWord(o);
     else if (c.n >= 3) ed.selectParagraph(o);
@@ -6280,7 +6316,7 @@ export class DocumentMode {
   private pickedMath(): number | null {
     const f = this.file;
     if (!f) return null;
-    const ed = f.ed;
+    const ed = f.textEd;
     const at = ed.end - ed.start === 1 ? ed.start : ed.collapsed ? ed.focus - 1 : -1;
     const id = at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0]?.obj : undefined;
     return id !== undefined && f.t.objects[id]?.kind === 'math' ? id : null;
@@ -6289,38 +6325,48 @@ export class DocumentMode {
   /**
    * Insert > Equation: typed as LaTeX in the equation window. On a line of its own it gets a
    * centred paragraph of its own (after the one the caret is in, unless that one is empty).
+   * Typing in a table cell, it goes into the cell.
    */
   private async insertEquation(): Promise<void> {
     const f = this.file!;
-    const ed = f.ed;
+    const cell = f.box?.cell ? f.box : null;
+    const ed = cell?.ed ?? f.ed;
     const style = ed.typingStyle();
     const font = style.font ?? styleOf(f.t, undefined).font;
     const text0 = ed.text;
     const r0 = paraRange(text0, paraAt(text0, ed.focus));
-    const got = await askEquation({ tex: '', display: r0.start === r0.end || /[:：]\s*$/.test(text0.slice(r0.start, ed.focus)), font, ok: 'Insert' });
-    if (!got) return;
-    const id = nextObjectId(f.t);
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert Equation');
+    const got = await askEquation({ tex: '', display: (!cell && r0.start === r0.end) || /[:：]\s*$/.test(text0.slice(r0.start, ed.focus)), font, ok: 'Insert' });
+    // (the tab, or the cell, was left while the equation was typed)
+    if (!got || this.file !== f || (cell && f.box !== cell)) return;
+    const id = nextObjectId(f.t), was = f.t;
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert Equation');
+    if (f.t === was) return;
+    // (in a cell, its text joins the step of Undo just made)
+    if (cell) cell.recorded = true;
+    this.placeEquation(ed, id, style, got.display);
+    if (cell) { cell.recorded = false; this.cellAgain(); }
+  }
+
+  /** An equation's character put at the caret, or with `display` in a centered paragraph of its own; the caret goes after it. */
+  private placeEquation(ed: TextEditing, id: number, style: rt.RunStyle, display: boolean): void {
     const run = equationRun(id, style);
-    if (!got.display) {
+    if (!display) {
       ed.replace(ed.start, ed.end, [run], undefined, null);
     } else {
       const text = ed.text;
       const p = paraAt(text, ed.focus);
       const r = paraRange(text, p);
       const empty = r.start === r.end;
-      const before = f.t.paras[p] ?? {};
-      // the text goes on below it in a paragraph like the one before, not centred
-      ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, [...(empty ? [] : [{ ...style, text: '\n' }]), run, { ...style, text: '\n' }], undefined, null);
+      const before = ed.t.paras[p] ?? {};
+      // the text goes on below it in a paragraph like the one before, not centred (a cell that ends with it needs no empty line there)
+      const last = ed !== this.file!.ed && r.end === text.length;
+      ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, [...(empty ? [] : [{ ...style, text: '\n' }]), run, ...(last ? [] : [{ ...style, text: '\n' }])], undefined, null);
       const h = empty ? p : p + 1;
       ed.setParas(h, h, { align: 'center', list: undefined, level: undefined, firstLine: undefined }, null);
-      ed.setParas(h + 1, h + 1, { align: undefined, list: undefined, level: undefined, ...before, pageBreak: undefined, colBreak: undefined }, null);
-      const at = objectOffsets(f.t.runs).get(id);
-      if (at !== undefined) ed.setCaret(at + 2);
-      return;
+      if (!last) ed.setParas(h + 1, h + 1, { align: undefined, list: undefined, level: undefined, ...before, pageBreak: undefined, colBreak: undefined }, null);
     }
-    const at = objectOffsets(f.t.runs).get(id);
-    if (at !== undefined) ed.setCaret(at + 1);
+    const at = objectOffsets(ed.t.runs).get(id);
+    if (at !== undefined) ed.setCaret(at + (display ? 2 : 1));
   }
 
   /** Change an equation (double-click it). Emptying it leaves it as it was; delete it like a letter. */
@@ -6328,10 +6374,12 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'math') return;
-    const run = f.t.runs.find((r) => r.obj === id);
+    const run = f.textEd.t.runs.find((r) => r.obj === id);
     const got = await askEquation({ tex: o.tex, font: run?.font ?? styleOf(f.t, undefined).font, ok: 'Apply' });
     if (!got || got.tex === o.tex) return;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Change Equation');
+    // (in a cell, Undo then takes this back before what was typed there earlier)
+    this.cellAgain();
   }
 
   // ---------------------------------------------------------------- tracked changes
