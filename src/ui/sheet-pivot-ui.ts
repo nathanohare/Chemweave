@@ -10,16 +10,14 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { valueInput } from '../sheet/workbook';
 import { MAX_ROWS, MAX_COLS, rangeName } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
-import type { Value } from '../sheet/values';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource, type PivotReport,
   filePivot,
   PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, hiddenList, hidesItem, itemNames, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
-import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange, withoutExcelFields, excelFieldsNote } from '../sheet/pivot-sheet';
+import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange, writeDetails, withoutExcelFields, excelFieldsNote } from '../sheet/pivot-sheet';
 
 export interface PivotUiHost {
   readonly view: SheetView;
@@ -166,7 +164,7 @@ export class SheetPivots {
       if (!text) return 'Enter the source table or cell range.';
       const at = sourceRange(this.wb, text, home);
       if (typeof at === 'string') return 'Invalid reference: enter a cell range with a header row, or a table name.';
-      const source = /^[A-Za-z_\\][\w.]*$/.test(text) && !readRef(this.wb, text, home) ? text : sourceText(at.sheet, at.range);
+      const source = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*$/u.test(text) && !readRef(this.wb, text, home) ? text : sourceText(at.sheet, at.range);
       const used = this.wb.sheets.flatMap((x) => x.pivots.map((p) => p.name));
       const fresh: PivotTable = {
         id: newPivotId(), name: newPivotName(used), source, at: { row: 2, col: 0 },
@@ -544,13 +542,16 @@ export class SheetPivots {
     w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
     w.actions('Update Source', () => {
+      // (as it is now: its layout may have changed, or it may have been cleared, while this window was open)
+      const pt = c.sheet.pivots.find((p) => p.id === c.pt.id);
+      if (!pt) return `${c.pt.name} is no longer on ${c.sheet.name}. Close this window.`;
       const text = src.value.trim();
       const at = sourceRange(this.wb, text, c.sheet);
       if (typeof at === 'string') return at;
       const source = readRef(this.wb, text, c.sheet) ? sourceText(at.sheet, at.range) : text;
-      const next: PivotTable = { ...c.pt, source };
+      const next: PivotTable = { ...pt, source };
       // (other records: laid out from them here, as Excel's parts hold the old ones)
-      if (next.file && source !== c.pt.source) next.file = { ...next.file, print: '' };
+      if (next.file && source !== pt.source) next.file = { ...next.file, print: '' };
       const recs = readSource(this.wb, next, c.sheet);
       if (typeof recs === 'string') return recs;
       // fields that went away leave the report
@@ -616,10 +617,7 @@ export class SheetPivots {
     let sheet: Sheet;
     this.wb.edit('Show Details', () => {
       sheet = this.wb.addSheet(this.wb.newSheetName(), this.wb.sheets.indexOf(b.sheet));
-      rows.forEach((row, r) => row.forEach((v: Value, c) => {
-        const input = v === null ? undefined : valueInput(v);
-        if (input || r === 0) sheet.setCell(r, c, { input: input || undefined, style: r === 0 ? { bold: true, fill: '#dde6f4' } : undefined });
-      }));
+      writeDetails(sheet, rows, src.formats);
     }, this.view.place());
     this.view.goSheet(this.wb.sheets.indexOf(sheet!));
     this.view.select({ r1: 0, c1: 0, r2: rows.length - 1, c2: rows[0].length - 1 });

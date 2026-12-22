@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, isXY, hasLevels, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, isXY, hasLevels, catTexts, labelTexts, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -425,7 +425,7 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   if (!d) return [];
   const h = histogram(d.ys, chart.bins);
   // (the bins are its categories now: the rows' outer category levels are not theirs)
-  return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
+  return [{ ...d, cats: h.labels, texts: undefined, catFmt: undefined, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
 }
 
 /** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
@@ -563,7 +563,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (no more entries than could be seen: a pie of a few hundred thousand rows has as many categories)
     // (a doughnut's rings share their colors: the ring with the most slices names them all)
     const named = doughnutHole(chart) === undefined ? data[0] : data.reduce<SeriesData | undefined>((m, d) => (m && m.cats.length >= d.cats.length ? m : d), undefined);
-    (named?.cats ?? []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
+    (named ? catTexts(named) : []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
   } else if (!hasLevels(kind)) {
     data.forEach((d, i) => {
       const s = chart.series[i];
@@ -768,7 +768,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (y2Title) right -= fs * 1.5 + 2;
   // (an axis set to show one level, Chart.oneLevel: each label is its outer groups' labels and its own on one line, "2019 Jan",
   // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
-  const cats = boxes ? boxes.cats : chart.oneLevel && !xy ? oneLineCats(data[0]?.cats ?? [], data[0]?.levels) : data[0]?.cats ?? [];
+  // (as their cells or the axis's number format show them: a date, not its number)
+  const own = data[0] ? catTexts(data[0]) : [];
+  const cats = boxes ? boxTexts(boxes.cats, data) : chart.oneLevel && !xy ? oneLineCats(own, data[0]?.levels) : own;
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
   const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
@@ -1217,6 +1219,12 @@ function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {
   return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean).join(' '));
 }
 
+/** A box and whisker chart's categories as they are drawn: each by the first series that has it. */
+function boxTexts(cats: string[], data: SeriesData[]): string[] {
+  const text = labelTexts(data);
+  return cats.map((c) => data.reduce((t, d, i) => (t === c && d.texts ? text(i, c) : t), c));
+}
+
 /**
  * Label the groups of an outer level of categories: each label in the middle of the categories it
  * covers, from where it is given to the next label given (as Excel's multi-level category axis);
@@ -1287,7 +1295,7 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   for (const d of data) for (const v of d.ys) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
   if (lo === Infinity) { lo = 0; hi = 1; }
   const a = numAxis(lo, hi, { ...chart.y, log: false }, 'auto', 5);
-  const cats = (data[0]?.cats ?? []).slice(0, n);
+  const cats = (data[0] ? catTexts(data[0]) : []).slice(0, n);
   const labelW = cats.reduce((m, c) => Math.max(m, measure(ctx, c, opt(tickFs, { plain: true }))), 0);
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
   const R = Math.max(10, Math.min(area.w / 2 - Math.min(labelW, area.w * 0.25) - 8, area.h / 2 - tickFs * 1.6));

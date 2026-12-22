@@ -27,6 +27,7 @@ import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -485,7 +486,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -573,9 +574,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         nodeIds.set(n.getAttribute('id') ?? '', id);
         continue;
       }
-      const z = num(n, 'Element', 6);
-      // a label's charge may be kept only on an atom of its inner fragment (BF4− as ChemDraw saves it)
       const inner = type === 'Fragment' || type === 'Nickname' ? kids(n).find((k) => k.nodeName === 'fragment') : undefined;
+      // (a label's node has no element: with a mass number, it is that of the inner atom with the same one, the ¹⁸O of OMe)
+      const mass = inner && !n.hasAttribute('Element') ? n.getAttribute('Isotope') : null;
+      const marked = mass ? kids(inner!).filter((k) => k.nodeName === 'n' && k.getAttribute('Isotope') === mass) : [];
+      const z = marked.length === 1 ? num(marked[0], 'Element', 6) : num(n, 'Element', 6);
+      // a label's charge may be kept only on an atom of its inner fragment (BF4− as ChemDraw saves it)
       const charge = n.hasAttribute('Charge') || !inner ? num(n, 'Charge', 0)
         : kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? num(k, 'Charge', 0) : 0), 0);
       const extra: Partial<Atom> = { id, charge, isotope: num(n, 'Isotope', 0) };
@@ -739,7 +743,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         else if (la === 'Left') atom.just = 'right';
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
-        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
+        const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
+          ? { text: shown, look: labelLookOf(runs, shown), inner: kids(innerEl).filter((k) => k.nodeName === 'n').map((k): [number, number] => [num(k, 'Element', 6), num(k, 'Charge', 0)]) } : undefined;
+        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -1945,7 +1951,20 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
     const lostStereoNicknames = new Set<string>();
-    for (const { atom, text, hShown, groupName, innerStereo } of pendingLabels) {
+    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
+      let text = bare;
+      // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
+      // would go on the CH2)
+      if (signed && signIsTheTexts(signed.text, bare, atom.charge, doc.valenceSum(atom.id), signed.inner)) {
+        text = signed.text;
+        atom.charge = 0;
+        delete atom.hideCharge;
+        delete atom.supDigits;
+        delete atom.labelMarks;
+        if (signed.look.supDigits !== undefined) atom.supDigits = signed.look.supDigits;
+        if (signed.look.marks) atom.labelMarks = signed.look.marks;
+        if (atom.cdxInner) atom.cdxInner = { ...atom.cdxInner, label: text, charge: 0 };
+      }
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);

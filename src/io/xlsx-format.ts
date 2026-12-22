@@ -7,7 +7,7 @@
 import { xml, xmlAttr, hex6, kid, kids, onOff } from './ooxml';
 import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
-import { newCondFormat } from '../sheet/conditional';
+import { newCondFormat, isTrueFalse } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
 import { tokenize } from '../sheet/formula';
@@ -31,7 +31,7 @@ const cfvo = (v: CfValue | undefined, fallback: 'min' | 'max'): string => {
   const t = !v || v.type === 'auto' ? fallback : v.type;
   return t === 'min' || t === 'max' ? `<cfvo type="${t}"/>` : `<cfvo type="${t}" val="${v?.value ?? 0}"/>`;
 };
-const formulaValue = (v: number | string): string => (typeof v === 'number' ? String(v) : `"${String(v).replace(/"/g, '""')}"`);
+const formulaValue = (v: number | string): string => (typeof v === 'number' ? String(v) : isTrueFalse(v) ? v.trim().toUpperCase() : `"${String(v).replace(/"/g, '""')}"`);
 const quoteText = (t: string) => `"${t.replace(/"/g, '""')}"`;
 
 /** The formula Excel gives a rule on text, for the first cell of its cells (without its =). */
@@ -244,10 +244,10 @@ const readValue = (f: string | null | undefined): number | string => {
   return t !== '' && Number.isFinite(Number(t)) ? Number(t) : t;
 };
 
-/** Is a cell rule's operand a number or text in quotes (what a 'cells' rule holds)? */
+/** Is a cell rule's operand a number, TRUE or FALSE, or text in quotes (what a 'cells' rule holds)? */
 const isLiteral = (f: string): boolean => {
   const t = f.trim();
-  return /^"(?:[^"]|"")*"$/s.test(t) || (t !== '' && Number.isFinite(Number(t)));
+  return /^"(?:[^"]|"")*"$/s.test(t) || isTrueFalse(t) || (t !== '' && Number.isFinite(Number(t)));
 };
 
 const OP_SIGNS: Partial<Record<CfOp, string>> = { gt: '>', ge: '>=', lt: '<', le: '<=', eq: '=', ne: '<>' };

@@ -176,11 +176,11 @@ describe('several rules', () => {
 
 describe('tables', () => {
   const t: TableDef = { id: 1, name: 'Table1', range: r(0, 0, 4, 2), style: 'TableStyleMedium2', header: true, bandRows: true };
-  it('has Excel\'s 56 looks in light, medium and dark', () => {
-    expect(TABLE_STYLES).toHaveLength(56);
+  it('has Excel\'s 60 looks in light, medium and dark', () => {
+    expect(TABLE_STYLES).toHaveLength(60);
     expect(TABLE_STYLES.map((x) => x.name)).toContain('TableStyleMedium2');
     expect(TABLE_STYLES.map((x) => x.name)).toContain('TableStyleLight21');
-    expect(TABLE_STYLES.map((x) => x.name)).toContain('TableStyleDark7');
+    expect(TABLE_STYLES.map((x) => x.name)).toContain('TableStyleDark11');
   });
   it('colours the default look as Excel\'s Medium 2: a blue header, bands of pale blue (accent 1 lightened 80%)', () => {
     expect(tableCellLook(t, 0, 0)).toMatchObject({ fill: '#4472c4', color: '#ffffff', bold: true });

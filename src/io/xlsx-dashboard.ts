@@ -12,7 +12,7 @@ import { isError, type Value } from '../sheet/values';
 import { textInput } from './xlsx';
 import { Chart, Series, SeriesData, chartData, refText, isXY } from '../sheet/chart';
 import {
-  Dashboard, Tile, groupSeries, tileMask, kpiValue, kpiName, resolveSource, shownRows, columnOf, sourceName,
+  Dashboard, Tile, groupSeries, tileMask, kpiValue, kpiName, resolveSource, shownRows, columnOf, sourceName, slicerWords,
 } from '../sheet/dashboard';
 import { maxOf } from './min-max';
 
@@ -68,7 +68,8 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
         case 'chart': {
           // the numbers as the tile shows them (slicers applied, same labels combined) go in the
           // cells under the chart, and the Excel chart reads those (plain numbers there, dates too, so as the file counts them)
-          const shown = groupSeries(chartData(book, book.sheet, t.chart, mask, datesAsFiled(book)), t.chart.kind, t.group);
+          // (the labels as the tile draws them, a date and not its number: the cells under the chart hold them as text)
+          const shown = groupSeries(chartData(book, book.sheet, t.chart, mask, datesAsFiled(book)), t.chart.kind, t.group).map(({ texts, catFmt: _fmt, ...d }) => ({ ...d, cats: texts ?? d.cats }));
           // (bubble charts are x-y too: numbers for x, and a column of sizes after each series)
           const scatter = isXY(t.chart.kind);
           const bubble = t.chart.kind === 'bubble';
@@ -152,7 +153,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           break;
         case 'slicer': {
           title(t.title ?? t.column);
-          put(r0 + 1, c0, t.selected?.length ? `Showing ${t.column}: ${t.selected.join(', ')}` : `Showing every ${t.column}`);
+          put(r0 + 1, c0, t.selected?.length ? `Showing ${t.column}: ${slicerWords(book, t).join(', ')}` : `Showing every ${t.column}`);
           break;
         }
         case 'table': case 'gallery': {

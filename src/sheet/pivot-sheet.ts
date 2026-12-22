@@ -7,6 +7,7 @@ import { Range, fitsOnSheet, rangesOverlap, inRange, rangeName, keyOf, rowOf, co
 import { nameTarget, resolveName, refersTo } from './names';
 import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChartSeries, filePivot, fieldItems } from './pivot';
 import type { Value } from './values';
+import { formatValue } from './numfmt';
 import type { Chart } from './chart';
 import { DEFAULT_COL_W } from './layout';
 import { cellHoldsContent } from './cell-holds';
@@ -37,7 +38,16 @@ export function sourceRange(wb: Workbook, source: string, home: Sheet): { sheet:
 export function readSource(wb: Workbook, pt: PivotTable, home: Sheet): PivotSource | string {
   const at = sourceRange(wb, pt.source, home);
   if (typeof at === 'string') return at;
-  return sourceOf(blockValues(at.sheet, at.range));
+  const block = blockValues(at.sheet, at.range);
+  return sourceOf(block, blockFormats(at.sheet, at.range, block));
+}
+
+/** Each column's number format: that of its first number under the heading, as Excel takes a field's. */
+function blockFormats(s: Sheet, R: Range, block: Value[][]): (string | undefined)[] {
+  return (block[0] ?? []).map((_, c) => {
+    const r = block.findIndex((row, i) => i > 0 && typeof row[c] === 'number');
+    return r < 0 ? undefined : s.styleAt(R.r1 + r, R.c1 + c)?.numFmt;
+  });
 }
 
 /** The values of a block of cells (stopping at the last row in use). */
@@ -141,7 +151,7 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
   if (typeof rep === 'string') return rep;
   const R = reportRange(pt, rep);
   if (!fitsOnSheet(R)) return 'The PivotTable does not fit on the sheet: move it further up or to the left.';
-  if (pt.last) s.clear(pt.last, 'all');
+  if (pt.last) s.clear(pt.last, 'all', true);
   // cells the person agreed to cover (outside the last report) lose their contents too, so none shows through a blank
   // report cell; their formats and notes are not the report's to take (the person was asked about contents only)
   s.clear(R, 'contents');
@@ -166,8 +176,10 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
       const v = row[c];
       if (v === null || v === undefined || r < rep.filterRows - 1) return;
       // (read from each cell's look worked out above, not by searching every style for each cell)
-      const indent = looks.get(keyOf(r, c))?.indent ?? 0;
-      chars = Math.max(chars, (typeof v === 'number' ? Math.min(11, String(Math.round(v * 100) / 100).length) : String(v).length) + indent * 1.3);
+      const look = looks.get(keyOf(r, c)), indent = look?.indent ?? 0;
+      // (a date or percentage among the headings is as wide as it shows)
+      const label = typeof v === 'number' && look?.numFmt && (r < rep.body.row || c < rep.body.col) ? formatValue(v, look.numFmt).text : null;
+      chars = Math.max(chars, (label !== null ? label.length : typeof v === 'number' ? Math.min(11, String(Math.round(v * 100) / 100).length) : String(v).length) + indent * 1.3);
     });
     const want = Math.min(300, Math.ceil(chars * 7.5 + 14));
     const col = R.c1 + c;
@@ -199,9 +211,18 @@ export function pivotChart(c: Chart, series: { name: string; x: string; y: strin
   };
 }
 
+/** Write the records behind a number (Show Details) into a new sheet, headings first, each field's numbers in its source's format. */
+export function writeDetails(s: Sheet, rows: Value[][], formats?: (string | undefined)[]): void {
+  rows.forEach((row, r) => row.forEach((v, c) => {
+    const input = v === null ? undefined : valueInput(v);
+    const numFmt = r > 0 && typeof v === 'number' ? formats?.[c] : undefined;
+    if (input || r === 0) s.setCell(r, c, { input: input || undefined, style: r === 0 ? { bold: true, fill: '#dde6f4' } : numFmt ? { numFmt } : undefined });
+  }));
+}
+
 /** Take a PivotTable away (Clear All): its report's cells and itself. PivotCharts become ordinary charts. */
 export function removePivot(s: Sheet, pt: PivotTable): void {
-  if (pt.last) s.clear(pt.last, 'all');
+  if (pt.last) s.clear(pt.last, 'all', true);
   s.setPivots(s.pivots.filter((p) => p.id !== pt.id));
   for (const sh of s.wb.sheets) {
     if (!sh.charts.some((c) => c.pivot === pt.id)) continue;

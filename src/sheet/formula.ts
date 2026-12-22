@@ -38,6 +38,15 @@ export type Token =
 
 export class FormulaSyntaxError extends Error {}
 
+/**
+ * A function's name in capitals. A name of the workbook's own can have a letter with no capital
+ * of its own (ß, which would become SS and then not be found): it stays as it is, in lower case.
+ */
+function inCapitals(word: string): string {
+  const up = word.toUpperCase();
+  return up.toLowerCase() === word.toLowerCase() ? up : word.toLowerCase();
+}
+
 const ERRORS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#CIRC!', '#BUSY!', '#FIELD!'];
 
 /** Split a formula (without its leading =) into tokens. Throws FormulaSyntaxError on text it can't read. */
@@ -87,10 +96,10 @@ export function tokenize(src: string): Token[] {
       i += m[0].length;
       continue;
     }
-    if ((m = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest()))) {
+    if ((m = /^[\p{L}_][\p{L}\p{M}\p{Nd}_.]*/u.exec(rest()))) {
       const word = m[0];
       const after = src.slice(i + word.length);
-      if (/^\s*\(/.test(after)) out.push({ t: 'fn', v: word.toUpperCase(), s: word });
+      if (/^\s*\(/.test(after)) out.push({ t: 'fn', v: inCapitals(word), s: word });
       else if (/^(TRUE|FALSE)$/i.test(word)) out.push({ t: 'bool', v: word.toUpperCase() === 'TRUE', s: word });
       else out.push({ t: 'name', v: word, s: word });
       i += word.length;
@@ -141,7 +150,8 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
     sheet = name;
     j = k + 2;
   } else {
-    const m = /^([A-Za-z_][A-Za-z0-9_.]*)!/.exec(src.slice(j));
+    // (accented, Greek and other letters too: Excel doesn't quote Übersicht!A1)
+    const m = /^([\p{L}_][\p{L}\p{M}\p{Nd}_.]*)!/u.exec(src.slice(j));
     if (m) { sheet = m[1]; j += m[0].length; }
   }
   const s = src.slice(j);
@@ -150,7 +160,7 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
     return { ref: { sheet, kind: 'cell', a: { row: 0, col: 0, absRow: false, absCol: false }, broken: true }, end: j + 5 };
   }
   // the character after a reference can't continue a name or open a function call
-  const ends = (k: number) => !/^[A-Za-z0-9_.(!]/.test(src.slice(j + k));
+  const ends = (k: number) => !/^[\p{L}\p{M}\p{Nd}_.(!]/u.test(src.slice(j + k));
   let m = /^(\$?[A-Za-z]{1,3}\$?\d{1,7}):(\$?[A-Za-z]{1,3}\$?\d{1,7})/.exec(s);
   if (m && ends(m[0].length)) {
     const a = parseCellRef(m[1]), b = parseCellRef(m[2]);
@@ -330,7 +340,7 @@ export function normalizeFormula(text: string, names?: ReadonlyMap<string, strin
   if (!text.startsWith('=')) return text;
   try {
     const toks = tokenize(text.slice(1));
-    return '=' + toks.map((t) => (t.t === 'ref' ? refText(t.v) : t.t === 'fn' ? names?.get(t.v) ?? t.v : t.t === 'bool' ? t.s.toUpperCase() : t.s)).join('');
+    return '=' + toks.map((t) => (t.t === 'ref' ? refText(t.v) : t.t === 'fn' ? names?.get(t.v) ?? names?.get(t.v.toUpperCase()) ?? t.v : t.t === 'bool' ? t.s.toUpperCase() : t.s)).join('');
   } catch {
     return text;
   }
@@ -482,7 +492,8 @@ export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken 
 /**
  * Keep a formula pointing at cells that were moved (Cut and Paste): a reference to a cell of the
  * block, or to a range inside it, follows the block by dr rows and dc columns, fixed ($) or not,
- * as in Excel. References to anything else stay as they are. With `to`, the block goes to
+ * as in Excel. Whole columns (A:C) follow when the block is whole columns holding all of them.
+ * References to anything else stay as they are. With `to`, the block goes to
  * another sheet of that name, and the references that follow it name that sheet.
  */
 export function moveRefs(text: string, home: string, sheet: string, block: { r1: number; c1: number; r2: number; c2: number }, dr: number, dc: number, to?: string): string {
@@ -490,7 +501,11 @@ export function moveRefs(text: string, home: string, sheet: string, block: { r1:
   const move = (c: CellRef): CellRef => ({ ...c, row: c.row + dr, col: c.col + dc });
   const there = to !== undefined && to.toLowerCase() !== sheet.toLowerCase() ? { sheet: to } : {};
   return mapRefs(text, (r) => {
-    if (r.broken || r.kind === 'cols' || !onSheet(r, home, sheet)) return r;
+    if (r.broken || !onSheet(r, home, sheet)) return r;
+    if (r.kind === 'cols') {
+      const held = block.r1 === 0 && block.r2 >= MAX_ROWS - 1 && [r.a, r.b!].every((c) => c.col >= block.c1 && c.col <= block.c2);
+      return held ? { ...r, ...there, a: move(r.a), b: move(r.b!) } : r;
+    }
     if (r.kind === 'cell') return inside(r.a) ? { ...r, ...there, a: move(r.a) } : r;
     return inside(r.a) && inside(r.b!) ? { ...r, ...there, a: move(r.a), b: move(r.b!) } : r;
   });
