@@ -1,6 +1,7 @@
 // A SMILES (or a CXSMILES with its |…| extras) as a molfile, by the chemistry engine (RDKit).
 
 import { cxSmiles } from './reaction-io';
+import { elementNumber, groupNumber } from './elements';
 import { smilesGraph, hasMacrocycle } from './engine-guard';
 
 /** The parts of RDKit's JavaScript molecule this needs. */
@@ -27,6 +28,31 @@ function starsAsR(molblock: string): string {
 }
 
 /**
+ * The engine counts a dative bond as one of its acceptor's own, so it gives the metal of [Li+]<-O1CCCC1 a
+ * radical (Mg2+ with two a triplet) and the one of O1CCCC1->[Pb](Cl)Cl a valence of 3, which is read as a
+ * hydrogen on it. The pair is the donor's: the acceptor keeps the valence of its other bonds, and a radical only
+ * when its own electrons leave one unpaired. (A main-group atom's; the engine gives a transition metal none.)
+ */
+function pairsFromDonors(molblock: string): string {
+  const [head, tail] = molblock.split('M  V30 BEGIN BOND');
+  if (tail === undefined) return molblock;
+  const taken = new Map<string, number>(), own = new Map<string, number>();
+  for (const [, type, a, b] of tail.matchAll(/^M {2}V30 \d+ (\d+) (\d+) (\d+)/gm)) {
+    if (type === '9') taken.set(b, (taken.get(b) ?? 0) + 1);
+    else for (const k of [a, b]) own.set(k, (own.get(k) ?? 0) + (type === '4' ? 1.5 : Number(type)));
+  }
+  if (!taken.size) return molblock;
+  return head.replace(/^M {2}V30 (\d+) (\S+) .*$/gm, (line, k: string, sym: string) => {
+    const n = taken.get(k), val = Number(/ VAL=(\d+)/.exec(line)?.[1] ?? NaN);
+    if (!n || !(val > 0)) return line;
+    const left = val - n, group = groupNumber(elementNumber(sym) ?? 0);
+    const electrons = group === null || (group > 2 && group < 13) ? null : (group > 2 ? group - 10 : group) - Number(/ CHG=(-?\d+)/.exec(line)?.[1] ?? 0) - Math.max(left, own.get(k) ?? 0);
+    const paired = electrons !== null && electrons >= 0 && electrons % 2 === 0;
+    return (paired ? line.replace(/ RAD=\d+/, '') : line).replace(/ VAL=\d+/, ` VAL=${left > 0 ? left : -1}`);
+  }) + 'M  V30 BEGIN BOND' + tail;
+}
+
+/**
  * A molfile for a SMILES, laid out by the engine (CoordGen, except for a macrocycle); null when it can't be read. A CXSMILES (RDKit
  * reads its extras) is written as V3000, which keeps its enhanced stereo (and, or, abs groups),
  * and keeps its own coordinates when it has them.
@@ -46,7 +72,7 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
       }
       if (!laid) mol.set_new_coords(false);
     }
-    return cx ? starsAsR(mol.get_v3Kmolblock()) : mol.get_molblock();
+    return pairsFromDonors(cx ? starsAsR(mol.get_v3Kmolblock()) : mol.get_molblock());
   } finally {
     mol.delete();
   }
