@@ -94,12 +94,14 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     // (the slide as recorded holds the whole original until the picture is taken out)
     // (the renderer itself no longer draws it whole either, since #1147: a gray box in its place; the copy below also counts it)
     expect(itemsToSvg(recordSlide(page, slide), { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h })).not.toContain(ORIGINAL.slice(22));
-    // Export Picture's slide branch takes it out of its copy of the slide when the file is an SVG
+    // Export Picture's slide branch takes it out of its copy of the slide when the file is an SVG, EMF or EPS
     const main = readFileSync('src/main.ts', 'utf8');
     const from = main.indexOf('const slide = snapshotOf(at.doc);');
     expect(from).toBeGreaterThan(-1);
     const branch = main.slice(from, main.indexOf('} else {', from));
-    expect(branch).toContain('unmade = type === SVG ? dropUnreadFx(slide) : 0;');
+    // (an EMF or EPS too)
+    expect(main).toContain('const vector = type === SVG || type === EMF || type === EPS;');
+    expect(branch).toContain('unmade = vector ? dropUnreadFx(slide) : 0;');
     expect(dropUnreadFx(slide)).toBe(1);
     expect(itemsToSvg(recordSlide(page, slide), { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h })).not.toContain(ORIGINAL.slice(22));
   });
@@ -116,12 +118,12 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     const svg = itemsToSvg(recordSlide(page, new Doc(), (d) => { const c = new Doc(); c.loadFrom(d); unmade += dropUnreadFx(c); return c; }), box);
     expect(svg).not.toContain(ORIGINAL.slice(22));
     expect(unmade).toBe(1);
-    // Export Picture's slide branch records the master's and layout's drawings that way when the file is an SVG
+    // Export Picture's slide branch records the master's and layout's drawings that way when the file is an SVG, EMF or EPS
     const main = readFileSync('src/main.ts', 'utf8');
     const from = main.indexOf('const slide = snapshotOf(at.doc);');
     const branch = main.slice(from, main.indexOf('} else {', from));
-    expect(branch).toContain('const layers = type === SVG ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;');
-    expect(branch).toContain('recordSlide(page, slide, layers)');
+    expect(branch).toContain('const layers = vector ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;');
+    expect(branch).toContain('recordSlide(page, slide, layers, ');
   });
 
   it('does not count a hidden picture whose effects are not there as one left out', async () => {
@@ -155,8 +157,8 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
   });
 
   it('says a picture left out without calling it cropped', () => {
-    expect(missedPicturesNote(1)).toBe('One picture could not be read in time, so it was left out.');
-    expect(missedPicturesNote(2)).toBe('2 pictures could not be read in time, so they were left out.');
+    expect(missedPicturesNote(1)).toBe('One picture could not be read or have its effects applied, so it was left out.');
+    expect(missedPicturesNote(2)).toBe('2 pictures could not be read or have their effects applied, so they were left out.');
     expect(missedPicturesNote(0)).toBe('');
   });
 

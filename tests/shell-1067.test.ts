@@ -93,7 +93,7 @@ describe('Print ▸ a page grid past 10,000 pages', () => {
     expect(got.list).toHaveLength(10000);
     expect(got.note).toContain('first 10,000');
     expect(pageGrid.printedPages(grid(2), new Set(), false)).toEqual({ list: [{ c: 0, r: 0 }, { c: 0, r: 1 }, { c: 0, r: 2 }], note: null });
-    expect(main).toMatch(/const \{ list, note: limit \} = printedPages\([\s\S]{0,1500}note: \[limit, missedNote\(missed\)\]/);
+    expect(main).toMatch(/const \{ list, note: limit \} = printedPages\([\s\S]{0,1500}note: \[limit, missedNote\(missed, pic\.missed\)\]/);
   });
   it('says nothing when every page asked for is printed', () => {
     expect(pageGrid.printLimitNote(grid(9999), new Set(), false)).toBeNull();

@@ -55,11 +55,13 @@ import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
-import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn } from '../chem/ring-views';
+import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn, unreadShapedRing } from '../chem/ring-views';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
+/** Said of a file whose fused or bridged rings are drawn in perspective with nothing to tell their stereochemistry (unreadShapedRing). */
+export const UNREAD_SHAPE_NOTE = 'Fused or bridged rings are drawn in perspective with nothing in the file to tell front from back, so their stereochemistry can\'t be read. Add wedges, or draw them again from a template, if you need it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { maxOf, minOf, pushAll } from './min-max';
 import { addCount, CDX_OBJECT, cdxObjectName, skippedText } from './chemdraw-names';
@@ -225,7 +227,7 @@ export function keptAbbreviationNote(name: string): string {
 export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
   const t0 = performance.now();
   let damaged = false;
-  /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
+  /** Bonds drawn plain that a file from an earlier version wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused
@@ -2184,6 +2186,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
       if (disagrees) other(CHAIR_WEDGE_NOTE);
     }
+    // (said rather than guessed: the depths are gone, as when another program left out our settings)
+    {
+      const seen = new Set<number>();
+      for (const id of doc.atoms.keys()) {
+        if (seen.has(id)) continue;
+        const f = doc.fragmentOf(id);
+        for (const x of f) seen.add(x);
+        if (f.size >= 7 && unreadShapedRing(doc, f)) { other(UNREAD_SHAPE_NOTE); break; }
+      }
+    }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)
     for (const [id, frag] of flagHomes) {
@@ -2379,6 +2391,8 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     }
     if (el.nodeName === 'group') for (const k of kids(el)) refsOf(k, out);
   };
+  /** The roles of steps that name more than one arrow, for the arrows after the first (below). */
+  const shared: { arrows: Arrow[]; roles: StepRoles }[] = [];
   for (const st of all) {
     if (st.nodeName !== 'step') continue;
     const arrows: string[] = [];
@@ -2388,8 +2402,9 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
       if (el && !refOf.has(el) && newer) el = byId.get(newer);
       refsOf(el, arrows);
     }
-    const r = arrows.map((a) => (a[0] === 'r' ? doc.arrows.get(Number(a.slice(1))) : undefined)).find(Boolean);
-    if (!r || r.step) continue;
+    // (a step can name more than one arrow: each has its roles, up to the most writeSteps looks at)
+    const own = arrows.map((a) => (a[0] === 'r' ? doc.arrows.get(Number(a.slice(1))) : undefined)).filter((r): r is Arrow => !!r && !r.step).slice(0, MAX_STEP_ARROWS);
+    if (!own.length) continue;
     const roles: StepRoles = { reactants: [], products: [], above: [], below: [] };
     // (a group that holds the step's own arrow is the scheme round it, not one of its roles: ChemDraw
     // keeps steps that later grouping and edits have left behind; and an arrow is never a role)
@@ -2410,18 +2425,21 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
       roles.below = roles.below.filter((x) => !inside.includes(x));
     }
     // roles chosen by hand (G1-15) and per-step cycle reagent-arrow override
-    const own = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STEP_TAG)?.getAttribute('Value');
+    const chosen = kids(st).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STEP_TAG)?.getAttribute('Value');
     try {
-      if (own) {
-        const parsed = JSON.parse(own);
+      if (chosen) {
+        const parsed = JSON.parse(chosen);
         if (parsed && typeof parsed === 'object') {
           if (parsed.manual === true) roles.manual = true;
           if (typeof parsed.reagentArrows === 'boolean') roles.reagentArrows = parsed.reagentArrows;
         }
       }
     } catch { /* not ours to read */ }
-    r.step = roles;
+    own[0].step = roles;
+    if (own.length > 1) shared.push({ arrows: own.slice(1), roles });
   }
+  // (not an arrow with a step of its own, later in the file)
+  for (const { arrows, roles } of shared) for (const r of arrows) if (!r.step) r.step = structuredClone(roles);
   // ChemDraw's atom-atom map (pairs of a reactant atom and its product atom): the atoms of each
   // pair get one number, kept along a chain of steps in whatever order the steps come. A chain with
   // a map number of ours takes it, the reactant side's where its atoms have different ones (the
@@ -2702,6 +2720,8 @@ export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
   const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
   return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
 }
+/** The most arrows of one step its roles are given to when read, and looked at when written (ChemDraw's steps name one, or two). */
+export const MAX_STEP_ARROWS = 64;
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */
 export const INSIDE_TAG = 'Chem Illustrator inside';
 /** A reaction step's own settings, as JSON: {"manual":true} when its roles were chosen by hand. */
