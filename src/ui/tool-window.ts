@@ -222,12 +222,17 @@ export class ToolWindow {
     const o = el('button', 'primary', ok);
     o.type = 'submit';
     this.buttons.append(c, o);
+    let busy = false;
     this.form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      // (pressed again while the first press still waits, for the answer to a question say)
+      if (busy) return;
       this.error(null);
       const blocked = this.guard?.();
       if (blocked) { this.error(blocked); return; }
-      const problem = await onOk();
+      busy = true;
+      let problem: string | false | null | void;
+      try { problem = await onOk(); } finally { busy = false; }
       if (typeof problem === 'string') this.error(problem);
       else if (problem !== false) this.close();
     });
