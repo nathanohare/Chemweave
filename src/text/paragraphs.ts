@@ -257,8 +257,17 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.ta || got.ta) keep.ta = [...(base.ta ?? []), ...(got.ta ?? [])];
     mid[0] = cleanPara({ ...got, ...keep });
   }
+  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
+  const item = insertedParas?.[0];
+  if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
+    const { list, level, bullet, scheme, numType } = item;
+    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType });
+  }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
+
+/** The paragraphs of pasted text that go with it: those of several, or of one that is a list item (one of other text takes the look of where it goes). */
+export const parasToPaste = (paras: ParaStyle[]): ParaStyle[] | undefined => (paras.length > 1 || paras[0]?.list ? paras : undefined);
 
 /** Change the style of the paragraphs from `first` to `last`. */
 export function patchParas(paras: ParaStyle[], first: number, last: number, patch: Partial<ParaStyle>): ParaStyle[] {

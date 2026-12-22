@@ -16,7 +16,7 @@ import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
 import { wordLook, type WordLook } from './word-look';
 import { anyWithin } from '../sorted';
-import { charCount, charsBefore, charStarts } from './clusters';
+import { charAfter, charBefore, charCount, charsBefore, charStarts } from './clusters';
 
 export const FONT_STACK = "Arial, 'Liberation Sans', Helvetica, sans-serif";
 
@@ -1392,18 +1392,15 @@ function textPieces(l: LaidLine): Glyphs[] {
   return l.pieces.some((g) => g.decor) ? l.pieces.filter((g) => !g.decor) : l.pieces;
 }
 
-/** Whether a place is between the two halves (UTF-16) of one character. */
-const midChar = (text: string, k: number): boolean => /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(Math.max(0, k - 1), k + 1));
-
-/** The same in a piece of a line, whose first or last character can be half of one (the other half in the next piece). */
+/** Whether a place in a piece of a line is between the two halves (UTF-16) of one character: its first or last can be half of one, the other half in the next piece. */
 const insideChar = (piece: string, k: number): boolean => /[\udc00-\udfff]/.test(piece[k] ?? '') || (k > 0 && k === piece.length && /[\ud800-\udbff]/.test(piece[k - 1]));
 
 /** Start and end of the word around a place (for double-click). */
 export function wordAt(text: string, offset: number): [number, number] {
-  // (whole characters: 𝑥 and emoji are two code units each)
-  const next = (i: number): number => i + (midChar(text, i + 1) ? 2 : 1), prev = (i: number): number => i - (midChar(text, i - 1) ? 2 : 1);
-  const isWord = (i: number) => i >= 0 && i < text.length && /[\p{L}\p{N}_'’\-]/u.test(text.slice(i, next(i)));
-  if (midChar(text, offset)) offset--;
+  // (whole characters: 𝑥, a letter with its accents and an emoji of several parts)
+  const next = (i: number): number => charAfter(text, i), prev = (i: number): number => (i > 0 ? charBefore(text, i) : -1);
+  const isWord = (i: number) => i >= 0 && i < text.length && /^[\p{L}\p{N}_'’\-]/u.test(text.slice(i, next(i)));
+  if (offset > 0 && offset < text.length) offset = prev(next(offset));
   let a = offset;
   if (!isWord(offset) && isWord(prev(offset))) a = prev(offset);
   if (!isWord(a)) return [offset, offset < text.length && text[offset] !== '\n' ? next(offset) : Math.min(text.length, offset)];

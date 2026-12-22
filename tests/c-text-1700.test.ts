@@ -2,11 +2,14 @@
 
 import { describe, expect, it } from 'vitest';
 import { handLooks, withLooks } from '../src/design/frame-labels';
+import { newDocument, type DocText } from '../src/document/document';
+import { insertTitledBlock } from '../src/document/insert-block';
 import { similarRanges } from '../src/document/goto';
 import { paintRuns, runLook } from '../src/format-painter';
 import type { TextRun } from '../src/model';
 import * as rt from '../src/richtext';
 import { TextEditing } from '../src/text/editing';
+import { wordAt } from '../src/text/layout';
 import { Speller } from '../src/text/spelling';
 import { afterTyping, DEFAULT_TYPING } from '../src/text/typing';
 
@@ -125,5 +128,83 @@ describe('a word with a superscript reference number', () => {
   });
   it('leaves units, hybridization, charges and names with figures alone', () => {
     for (const s of ['xq^3^', 'Csp^3^', 'qwertz^2+^', 'qwertz^2-^', 'qwertz⁻¹', 'qwertz2', 'qwertz^2^x', 'qwertz^−1^']) expect([s, wrong(s)]).toEqual([s, []]);
+  });
+});
+
+describe('an emoji of several parts and a letter with an accent of its own', () => {
+  const FAMILY = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}', THUMB = '\u{1F44D}\u{1F3FD}', E = 'e\u0301', FLAG = '\u{1F1FA}\u{1F1F8}';
+  const editor = (text: string, at: number) => { const ed = new TextEditing({ runs: [{ text }] }, {}, measure, 10); ed.setCaret(at); return ed; };
+  it('are stepped over whole by the arrow keys, also on a later line', () => {
+    for (const c of [FAMILY, THUMB, E, FLAG]) {
+      const text = `one\na${c}b`;
+      const ed = editor(text, 5);
+      ed.move('right', false);
+      expect([c, ed.focus]).toEqual([c, 5 + c.length]);
+      ed.move('left', false);
+      expect([c, ed.focus]).toEqual([c, 5]);
+    }
+    const ends = editor('a\nb', 1);
+    ends.move('right', false);
+    expect(ends.focus).toBe(2);
+    ends.move('left', false);
+    expect(ends.focus).toBe(1);
+  });
+  it('are deleted whole, but for an accent taken off its letter by Backspace', () => {
+    for (const c of [FAMILY, THUMB, FLAG]) {
+      const back = editor(`a${c}b`, 1 + c.length), del = editor(`a${c}b`, 1);
+      back.backspace(); del.deleteForward();
+      expect([back.text, del.text]).toEqual(['ab', 'ab']);
+    }
+    const back = editor(`a${E}b`, 3), del = editor(`a${E}b`, 1);
+    back.backspace(); del.deleteForward();
+    expect([back.text, del.text]).toEqual(['aeb', 'ab']);
+  });
+  it('are selected whole by a double-click, and a word with an accent is one word', () => {
+    expect(wordAt(`a ${FAMILY} b`, 4)).toEqual([2, 2 + FAMILY.length]);
+    expect(wordAt(`caf${E}s now`, 1)).toEqual([0, 6]);
+    expect(wordAt('one\ntwo', 5)).toEqual([4, 7]);
+    const ed = editor(`caf${E}s now`, 6);
+    ed.move('wordLeft', false);
+    expect(ed.focus).toBe(0);
+  });
+});
+
+describe('a table of contents put in after a list item or centered text', () => {
+  const placed = (runs: TextRun[], paras: DocText['paras'], at: number, after = false) => {
+    const t: DocText = { ...newDocument(), runs, paras, objects: { 1: { kind: 'toc', levels: 3 } } };
+    const ed = new TextEditing(t, {}, measure, 10);
+    ed.setCaret(at);
+    insertTitledBlock(ed, 1, 'Contents', after);
+    return ed;
+  };
+  it('has no bullet or alignment of it', () => {
+    const ed = placed([{ text: 'item' }], [{ list: 'bullet', align: 'center' }], 2, true);
+    expect(ed.text.split('\n').slice(0, 2)).toEqual(['item', 'Contents']);
+    expect(ed.t.paras.map((p) => p.list)).toEqual(['bullet', undefined, undefined, undefined]);
+    expect(ed.t.paras[1].align).not.toBe('center');
+  });
+  it('has none in an empty item either, whose section break stays', () => {
+    const ed = placed([{ text: 'one\n' }], [{ list: 'bullet' }, { list: 'bullet', section: { start: 'nextPage' } as never }], 4);
+    expect(ed.t.paras.map((p) => p.list)).toEqual(['bullet', undefined, undefined]);
+    expect(ed.t.paras[1].section).toBeDefined();
+  });
+});
+
+describe('a list of one item pasted into a text box', () => {
+  const pasted = (text: string, at: number) => {
+    const ed = new TextEditing({ runs: [{ text }] }, {}, measure, 10);
+    ed.setCaret(at);
+    ed.replaceSelection([{ text: 'item' }], [{ list: 'bullet', level: 1, align: 'right' }]);
+    return ed;
+  };
+  it('keeps its bullet in an empty paragraph, in one undo step', () => {
+    const ed = pasted('', 0);
+    expect(ed.t.paras).toEqual([{ list: 'bullet', level: 1 }]);
+    ed.undo();
+    expect([ed.text, ed.t.paras[0]?.list]).toEqual(['', undefined]);
+    expect(pasted('one\n\ntwo', 4).t.paras.map((p) => p.list)).toEqual([undefined, 'bullet', undefined]);
+  });
+  it('is words among other words', () => {
+    expect(pasted('some words', 5).t.paras[0]?.list).toBeUndefined();
   });
 });

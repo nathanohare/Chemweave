@@ -8,6 +8,7 @@
 import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
+import { charAfter, charBefore } from './clusters';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
 import { cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
@@ -41,7 +42,12 @@ export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' |
 /** What changed, for whoever is listening (the screen redraws, the bar updates). */
 export type ChangeKind = 'text' | 'selection';
 
-const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_'’]/u.test(ch);
+const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{M}\p{N}_'’]/u.test(ch);
+/** How far Backspace takes the caret back: over a whole emoji, but over an accent typed after its letter alone, as in Word. */
+const backspaceTo = (text: string, at: number): number => {
+  const from = charBefore(text, at);
+  return /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(text.slice(from, at)) ? from : at - (isLow(text[at - 1]) ? 2 : 1);
+};
 const isLow = (ch: string | undefined) => !!ch && ch.charCodeAt(0) >= 0xdc00 && ch.charCodeAt(0) <= 0xdfff;
 
 export class TextEditing {
@@ -418,7 +424,7 @@ export class TextEditing {
       }
       if (!at) return;
     }
-    const from = Math.max(0, word ? wordStart(text, at) : at - (isLow(text[at - 1]) ? 2 : 1));
+    const from = Math.max(0, word ? wordStart(text, at) : backspaceTo(text, at));
     this.keptLast = 0;
     this.replace(from, at, [], undefined, 'delete');
     // tracked: the deleted text stays, struck through, and the caret goes before it
@@ -431,7 +437,7 @@ export class TextEditing {
     const text = this.text;
     const at = this.pastAnchors(this.focus, 1);
     if (at >= text.length) return;
-    const to = word ? wordEnd(text, at) : at + (isLow(text[at + 1]) ? 2 : 1);
+    const to = word ? wordEnd(text, at) : charAfter(text, at);
     this.keptLast = 0;
     this.replace(at, Math.min(text.length, to), [], undefined, 'delete');
     // tracked: the deleted text stays, struck through, and the caret goes past it
@@ -499,8 +505,8 @@ export class TextEditing {
     let to: number | Place = at;
     let keepGoal = false;
     switch (how) {
-      case 'left': { const a = this.pastAnchors(at, -1); to = a - (isLow(text[a - 1]) ? 2 : 1); break; }
-      case 'right': { const a = this.pastAnchors(at, 1); to = a + (isLow(text[a + 1]) ? 2 : 1); break; }
+      case 'left': { const a = this.pastAnchors(at, -1); to = charBefore(text, a); break; }
+      case 'right': { const a = this.pastAnchors(at, 1); to = charAfter(text, a); break; }
       case 'wordLeft': to = wordStart(text, at); break;
       case 'wordRight': to = nextWord(text, at); break;
       case 'textStart': to = 0; break;
