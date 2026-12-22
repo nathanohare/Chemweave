@@ -155,9 +155,9 @@ function tidy(part: string): string {
   }
   return t.slice(lo, hi + 1);
 }
-/** A bracket at the end of a header's part that names the lock's solvent: "(CDCl3 lock)", "[D2O external lock]", "(D2O, lock)",
+/** A bracket in a header's part, after which it says no more than "at 25 °C", that names the lock's solvent: "(CDCl3 lock)", "[D2O external lock]", "(D2O, lock)",
  *  "(CDCl3 lock, 25 °C)"; [1] what is before it. */
-export const LOCK_BRACKET = /^(.*?)\s{0,3}[([]\s{0,3}[^\s,;()[\]]{1,20}(?:\s{0,3},)?\s{1,3}(?:[a-z]{1,12}\s{1,3})?lock(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]$/i;
+export const LOCK_BRACKET = /^(.*?)\s{0,3}[([]\s{0,3}[^\s,;()[\]]{1,20}(?:\s{0,3},\s{0,3}|\s{1,3})(?:[a-z]{1,12}\s{1,3})?lock(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]](?:\s[^()[\]]{0,60})?$/i;
 /** A header's part up to where it turns to a reference (withoutReference), and with no lock's solvent after the sample's
  *  own: "acetone (CDCl3 lock)" is "acetone". "sample (CDCl3 lock)", which names no other, keeps its bracket. */
 export function sampleOf(part: string): string {

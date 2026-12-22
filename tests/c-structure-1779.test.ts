@@ -71,6 +71,33 @@ describe('nested repeat brackets of uneven height', () => {
     expect(repeatGroups(doc).map((g) => [g.label.id, g.other.id])).toEqual([[outer[1], outer[0]], [inner[1], inner[0]]]);
   });
 
+  // no source needed: the repeat groups counted out
+  it('a pair split by single brackets added inside it is two groups', () => {
+    // CH3-[O-CH2-CH2]3-CH3, then ] after O and [ before the last CH2, one at a time: CH3-[O]2-CH2-[CH2]3-CH3
+    const doc = new Doc(), ids: number[] = [];
+    doc.edit('d', () => {
+      const a = [0, 1, 2, 3, 4].map((i) => doc.addAtom(100 + i * 20, 100, i === 1 ? 8 : 6));
+      for (let i = 0; i < 4; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+      const [l, r] = bracketsAround({ x1: 110, y1: 90, x2: 170, y2: 110 }, 'square');
+      ids.push(doc.addShape({ ...l, bracketPair: 1 }).id, doc.addShape({ ...r, bracketPair: 1, repeat: '3' }).id);
+    });
+    const formula = () => { const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!; return [...x.doc.atoms.values()].map((a) => a.z).sort().join(); };
+    const c = (carbons: number, oxygens: number) => [...Array(carbons).fill(6), ...Array(oxygens).fill(8)].join();
+    expect(formula()).toBe(c(8, 3));
+    const [open, close] = bracketsAround({ x1: 150, y1: 90, x2: 130, y2: 110 }, 'square');
+    doc.edit(']', () => { ids.push(doc.addShape({ ...close }).id); });
+    // (half done, the pair is still the pair)
+    expect(formula()).toBe(c(8, 3));
+    doc.edit('[', () => { ids.push(doc.addShape({ ...open }).id); });
+    doc.edit('2', () => { labelBrackets(doc, [ids[2]], '2'); });
+    expect(repeatGroups(doc).map((g) => [g.text, g.inner.length])).toEqual([['3', 1], ['2', 1]]);
+    expect(formula()).toBe(c(6, 2));
+    // (and a whole pair drawn inside with single brackets splits nothing)
+    const whole = nested();
+    whole.doc.edit('x', () => { for (const id of whole.inner) whole.doc.updateShape(id, { bracketPair: undefined }); });
+    expect(drawnOut(whole.doc)).toBe(smiles(WHOLE));
+  });
+
   it('pair by position when the other half is gone, or was turned away', () => {
     const draw = (change: (doc: Doc, ids: number[]) => void, of = 0) => {
       const doc = new Doc();

@@ -274,7 +274,7 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
     if (!levels.length) throw new Error('"levels" needs at least one level.');
     const titles = Array.isArray(p.titles) ? p.titles.map((t) => text(t)) : ['', '', ''];
     // (energies given in any units, such as eV: made 0 to 1 as the window keeps them)
-    const relative = levels.every((l) => l.e >= 0 && l.e <= 1) && flag(p, 'relative', true);
+    const asked = flag(p, 'relative', true), relative = asked && levels.every((l) => l.e >= 0 && l.e <= 1);
     spec = { levels, titles: [titles[0] ?? '', titles[1] ?? '', titles[2] ?? ''], axis: flag(p, 'axis', true), rich: true, ...(relative ? { relative: true } : {}) };
     if (!relative) spec = toRelative(spec);
   } else {
