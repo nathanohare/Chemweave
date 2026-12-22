@@ -6,6 +6,8 @@
 // substructure; insert it into the drawing, slide, document or cell showing, as it was drawn.
 
 import { withInfo } from './info-tip';
+import { formulaHtml } from './analysis-panel';
+import { formulaCharacters } from '../chem/formula';
 import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
 import { sdTitle, sdValue } from '../io/sd-text';
@@ -333,9 +335,11 @@ export class CompoundLibraryWindow {
 
   /** The compounds the list shows, in its order. */
   private shown(): LibCompound[] {
-    const q = this.search.value.trim().toLowerCase();
+    // (compatibility form: a formula copied from the table, C₈H₁₀N₄O₂, finds C8H10N4O2)
+    const find = (t: string) => t.normalize('NFKC').toLowerCase();
+    const q = find(this.search.value.trim());
     return this.lib.now.compounds
-      .filter((c) => (!q || compoundText(c).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
+      .filter((c) => (!q || find(compoundText(c)).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
       .sort((a, b) => compareLabels(a.label, b.label) || a.name.localeCompare(b.name));
   }
 
@@ -428,7 +432,7 @@ export class CompoundLibraryWindow {
         pic,
         el('td', { textContent: c.label }),
         el('td', { textContent: [c.name || c.synonyms[0] || '', c.tags.length ? `#${c.tags.join(' #')}` : ''].filter(Boolean).join('  ') }),
-        el('td', { textContent: c.formula }),
+        el('td', { innerHTML: formulaHtml(c.formula) }),
         el('td', { textContent: c.mw ? c.mw.toFixed(2) : '' }),
         el('td', { textContent: files }));
       tr.dataset.id = c.id;
@@ -495,7 +499,7 @@ export class CompoundLibraryWindow {
     this.anchor = [...this.selected][0] ?? null;
     this.reveal(this.selected);
     this.fill();
-    const had = r.known.map((c) => c.label || c.name || c.formula).filter(Boolean);
+    const had = r.known.map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean);
     const allNotes = [...molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false }), ...notes];
     this.host.flash([r.added.length
       ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library.${r.known.length ? ` ${r.known.length} ${r.known.length === 1 ? 'was' : 'were'} there already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.` : ''} Edit… gives ${r.added.length === 1 ? 'it' : 'each'} a name and notes.`
@@ -560,7 +564,8 @@ export class CompoundLibraryWindow {
     this.host.flash(`Reading ${recs.length} structure${recs.length === 1 ? '' : 's'}…`, 20000);
     const flatNotes: string[] = [];
     const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes);
-    const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k]) => keys.includes(k.toLowerCase()))?.[1].trim() ?? '';
+    // (the first of these items that holds something: a blank one, <Name> with nothing under it, doesn't hide an <IUPAC Name> after it)
+    const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k, v]) => keys.includes(k.toLowerCase()) && v.trim())?.[1].trim() ?? '';
     const list: StructureIn[] = [];
     const given = new Map<string, SdDetails[]>();
     recs.forEach((r, i) => {
@@ -646,7 +651,7 @@ export class CompoundLibraryWindow {
       const src = this.picture(c);
       form.append(el('h2', { textContent: 'Edit Compound' }));
       if (src) form.append(el('p', {}, el('img', { src, alt: c.smiles, className: 'compound-pic large' })));
-      form.append(el('p', { className: 'muted small', textContent: `${c.formula}${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}` }));
+      form.append(el('p', { className: 'muted small' }, el('span', { innerHTML: formulaHtml(c.formula) }), `${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}`));
       const row = (label: string, input: HTMLElement) => form.append(el('label', { className: 'ask-row ref-row' }, el('span', { textContent: label }), input));
       const text = (label: string, value: string, placeholder = '') => { const i = el('input', { type: 'text', value, placeholder }); row(label, i); return i; };
       const label = text('Number', c.label, '12a, S3');

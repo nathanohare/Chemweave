@@ -8,7 +8,7 @@
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
 import { repeatGroups } from './polymer';
-import { moveItemShape } from './reaction';
+import { moveItemShape, type Item } from './reaction';
 
 /** A repeat group's bracket shapes, the atoms they enclose, and all its atoms: those and the ones bonded to them across the brackets. */
 export interface HeldGroup { shapes: number[]; inner: number[]; atoms: number[] }
@@ -102,6 +102,13 @@ export function structureMover(doc: Doc): (atoms: Iterable<number>, d: Vec, toge
     }
     doc.moveAtoms(ids, d.x, d.y);
   };
+}
+
+/** Move a scheme item by `d`: a structure (by `move`, with its repeat brackets), a text or a shape (`together`: see moveItemShape). */
+export function moveItem(doc: Doc, it: Item, d: Vec, together: ReadonlySet<number>, move: ReturnType<typeof structureMover>): void {
+  if (it.atoms.length) move(it.atoms, d, together);
+  else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
+  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
 }
 
 /** Move atoms just added and the repeat brackets drawn with them (`brackets`, as their reader gave them) by d. Call inside an edit. */

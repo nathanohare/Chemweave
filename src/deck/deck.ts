@@ -1117,11 +1117,7 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.radius !== undefined ? { radius: s.radius * k } : {}),
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
-      ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
-      // (an energy diagram's, TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes, which the next edit draws it from)
-      ...(k !== 1 ? scaleFigure(s, k, (c) => scaleDrawn(c, k)) : {}),
-      // (an equation's letters, as its box)
-      ...(k !== 1 && s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
+      ...(k !== 1 ? scaleShapeData(s, k) : {}),
     });
   }
 }
@@ -1136,6 +1132,19 @@ export function scaleDrawn(c: Contents, k: number): Contents {
   const o = { w: 0, h: 0 };
   t.bulk(() => scaleContents(t, o, o, k, true));
   return t.contents();
+}
+
+/**
+ * What a shape keeps of its drawing in points, scaled by k with its box, on a slide of a new size and by Scale alike:
+ * a table's columns, rows and drawn structures; an equation's letters; and the sizes a figure is drawn again from (scaleFigure).
+ * `drawing`: how a structure an energy diagram keeps is scaled, where not as a slide's are. `text`: a figure's text goes with it too.
+ */
+export function scaleShapeData(s: Shape, k: number, drawing: (c: Contents) => Contents = (c) => scaleDrawn(c, k), text = false): Partial<Shape> {
+  return {
+    ...(s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+    ...(s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
+    ...scaleFigure(s, k, drawing, text),
+  };
 }
 
 /** The links in a slide's text and shapes pointed somewhere else by `f` (null: no link). Call inside a change. */

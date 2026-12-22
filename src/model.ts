@@ -3,9 +3,9 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect, boundSweep } from './geom';
+import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, gluePoint, paintedBox } from './objects';
+import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
@@ -1830,6 +1830,8 @@ export interface TableCell {
   noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
+  /** Documents: the way its text runs in Word (w:textDirection), kept for Word; shown across here. */
+  textDir?: 'tbRl' | 'btLr' | 'lrTbV' | 'tbRlV' | 'tbLrV';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
   fig?: { w: number; h: number };
   /** Documents: the cell's own borders (Word's cell borders), over the table style's. */
@@ -2637,7 +2639,7 @@ export class Doc {
     } else {
       // its glow, shadow and reflection reach past its box (and a turned shape's corners stick out):
       // all it paints, as the renderer finds what to draw in a tile (paintedBox)
-      const b = paintedBox(e as Shape);
+      const b = paintedBox(e as Shape, this.style.lineWidth);
       this.dirtyRects.push({ x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: b.y2 + 4 });
     }
   }
@@ -3579,7 +3581,8 @@ export class Doc {
 
   /**
    * The room a caption takes, as bounds() counts it: its text measured (every line of it), at
-   * least the stored width when it has one.
+   * least the stored width when it has one (a file's; text made bigger since runs past it). Turned
+   * text: the box round it as it is turned.
    */
   captionExtent(c: Caption): Rect {
     // (a guess past a short caption at the page's edge adds a page; each caption's layout is kept
@@ -3592,7 +3595,8 @@ export class Doc {
     }
     const b = memo.box;
     const bottom = Math.max(c.y + 4, c.y + b.y2, c.fit && c.boxH ? c.y + b.y1 + c.boxH : -Infinity);
-    return { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + (c.width === undefined ? b.x2 : c.width), y2: bottom };
+    const box = { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + Math.max(b.x2, c.width ?? -Infinity), y2: bottom };
+    return c.rot ? boxOf(turnedCorners(box, c, c.rot)) : box;
   }
 
   private measureBounds(): Rect | null {
@@ -3602,7 +3606,7 @@ export class Doc {
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
     // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
-    for (const s of this.shapes.values()) { const b = paintedBox(s); grow(b.x1, b.y1); grow(b.x2, b.y2); }
+    for (const s of this.shapes.values()) { const b = paintedBox(s, this.style.lineWidth); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;
     return { x1, y1, x2, y2 };
   }

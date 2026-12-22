@@ -19,7 +19,8 @@
 // Excel's theme are kept the same way: as the file had them, brought up to date where saving
 // changes them, as Office does.
 
-import { NS, REL, partKey, kids, xml, type Package, type PackageReader } from './ooxml';
+import { strToU8 } from 'fflate';
+import { NS, REL, partKey, partText, kids, xml, type Package, type PackageReader } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
@@ -117,6 +118,11 @@ export interface KeptParts {
    */
   numbering?: { abs: { id: string; xml: string }[]; nums: { id: string; abs: string; xml: string }[] };
   trees?: KeptTree[];
+  /**
+   * Parts embedded in the text (w:altChunk, 17.17.2.1) that are not shown here (too much to show, or of a kind not
+   * read), by the key their stand-in in the text has (CHUNK_FIELD): written back in its place, with their w:altChunkPr.
+   */
+  chunks?: Record<string, { tree: KeptTree; pr?: string }>;
   docProps?: KeptProps;
   /**
    * The theme part as the file had it (Word and Excel), written back while the theme isn't changed
@@ -290,8 +296,18 @@ export function appPropsXml(kept: KeptProps | undefined, counts = '', set: Recor
     `${tag('Template')}<Application>Chemweave</Application>${counts}${APP_KEPT.slice(1).map(tag).join('')}</Properties>`;
 }
 
-/** A part and the XML parts it leads to, with their relationships; null when the part isn't there. */
-export function readTree(pkg: PackageReader, start: string): Pick<KeptTree, 'parts' | 'rels'> | null {
+/** Whether a part's bytes are text that is written back as the same bytes (but for a byte order mark, and UTF-16 as UTF-8). */
+function isText(b: Uint8Array): boolean {
+  if ((b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff)) return partText(b).trimStart().startsWith('<');
+  const from = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+  const again = strToU8(partText(from ? b.subarray(from) : b));
+  return again.length === b.length - from && again.every((x, i) => x === b[i + from]);
+}
+
+/** A part and the XML parts it leads to, with their relationships; null when the part isn't there. `raw`: every part
+ * as its very bytes, whatever its name and type say (a part another program put there to open itself).
+ */
+export function readTree(pkg: PackageReader, start: string, raw = false): Pick<KeptTree, 'parts' | 'rels'> | null {
   const parts: KeptTree['parts'] = [];
   const rels: KeptTree['rels'] = [];
   const seen = new Set<string>();
@@ -301,9 +317,10 @@ export function readTree(pkg: PackageReader, start: string): Pick<KeptTree, 'par
     const bytes = pkg.bytes(path);
     if (!bytes) return;
     const type = pkg.contentType(path);
-    const isXml = /\.xml$/i.test(path) || /xml$/i.test(type ?? '');
-    parts.push({ path, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, type ?? 'application/octet-stream') }), ...(type ? { type } : {}) });
-    if (!isXml) return;
+    // (its name or type can say XML of a part that isn't: Microsoft's Open XML SDK gives an embedded .docx the type of its main part)
+    const isXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')) && isText(bytes);
+    parts.push({ path, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }), ...(type ? { type } : {}) });
+    if (!isXml && !raw) return;
     for (const [id, r] of pkg.rels(path)) {
       rels.push({ from: path, type: r.type, target: r.target, ...(r.external ? { external: true } : {}), ...(id ? { id } : {}) });
       if (!r.external) visit(r.target);

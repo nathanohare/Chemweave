@@ -168,7 +168,7 @@ function paintedMarkerBox(doc: Doc, p: Part): Rect | null {
   const own = markerBox(doc, p);
   if (!own) return null;
   let b = own;
-  for (const id of p.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s)); }
+  for (const id of p.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s, doc.style.lineWidth)); }
   const L = doc.style.bondLength;
   const lit = (o: { highlight?: string; hl?: HighlightStyle; s?: number }, ends: (Vec | undefined)[], labeled: boolean) => {
     if (!o.highlight) return;

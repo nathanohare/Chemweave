@@ -87,7 +87,7 @@ export function drawHeld(d: Doc, held: Held[]): void {
 function middle(d: Doc, sel: Selection): Vec | null {
   let b: Rect | null = selectionBox(d, sel, plainMeasure(d));
   if (!b) return null;
-  for (const id of sel.shapes) b = unionRect(b, paintedBox(d.shapes.get(id)!));
+  for (const id of sel.shapes) b = unionRect(b, paintedBox(d.shapes.get(id)!, d.style.lineWidth));
   return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
 }
 
