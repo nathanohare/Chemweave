@@ -18,7 +18,7 @@ import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, sameData, inBoxDy, putInBox, type BoxText, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
@@ -27,6 +27,7 @@ import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY }
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
 import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
 import { PartRefused } from './xml';
+import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';

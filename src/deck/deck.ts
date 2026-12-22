@@ -882,6 +882,13 @@ export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pi
   return { ...at, x: f.x + l, y: f.y + dy, wrap, inBox: { ...f.text, dy } };
 }
 
+/** Is a placeholder where a layout's box puts it (within a point, as its place is read from a file)? */
+function inFrame(c: Caption, f: Frame, base: TextBase): boolean {
+  if (c.rot) return false;
+  const r = placeholderRect(c, base), near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  return near(r.x1, f.x) && near(r.y1, f.y) && near(r.x2, f.x + f.w) && near(r.y2, f.y + f.h);
+}
+
 /** The box of a placeholder (its top-left corner and size), from its caption. */
 export function placeholderRect(c: Caption, base: TextBase | undefined): Rect {
   if (c.inBox) return { x1: c.x - c.inBox.l, y1: c.y - c.inBox.dy, x2: c.x + (c.wrap ?? 0) + c.inBox.r, y2: c.y - c.inBox.dy + (c.boxH ?? 0) };
@@ -1361,13 +1368,6 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
       if (unchanged) for (const a of frag) d.removeAtom(a);
     }
   }
-}
-
-/** Is a placeholder where a layout's box puts it (within a point, as its place is read from a file)? */
-function inFrame(c: Caption, f: Frame, base: TextBase): boolean {
-  if (c.rot) return false;
-  const r = placeholderRect(c, base), near = (a: number, b: number) => Math.abs(a - b) <= 1;
-  return near(r.x1, f.x) && near(r.y1, f.y) && near(r.x2, f.x + f.w) && near(r.y2, f.y + f.h);
 }
 
 const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '' }) === JSON.stringify({ ...b, name: '' });
