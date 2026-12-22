@@ -10,7 +10,7 @@
 
 import { FloatBox } from './float-box';
 import { popupHost } from './popup-host';
-import { isMetal, SYMBOLS } from '../chem/elements';
+import { SYMBOLS } from '../chem/elements';
 import { molProgramLine } from '../chem/molfile-header';
 import { needsV3000, v2000Molfile, v3000Molfile, type MAtom, type MBond } from '../chem/molfile';
 import type { Model3d } from '../chem/model3d-build';
@@ -22,6 +22,9 @@ import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+
+/** A metal of groups 3 to 12, whose complexes can be cis and trans (not a sodium or tin atom's). */
+const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 57 && z <= 80) || (z >= 89 && z <= 112);
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -377,7 +380,7 @@ export class Viewer3d {
       : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
     // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
-    const rough = m?.atoms.some((a) => isMetal(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
+    const rough = m?.atoms.some((a) => COMPLEX_METAL(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
     this.note.textContent = [text, rough].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
