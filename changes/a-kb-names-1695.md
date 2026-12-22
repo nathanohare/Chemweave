@@ -5,3 +5,5 @@ Fixed: Knowledge Base and Analysis panel: an ignition temperature is not shown a
 Fixed: Knowledge Base: lithium (6.94) and its compounds, such as lithium hydroxide (23.95) and lithium aluminum hydride (37.95), have their molar mass to two decimals. Some had whole numbers.
 Fixed: Knowledge Base: a structure search finds mercury(I) chloride, bromide and sulfate by their Hg–Hg bond, and pyridinium chlorochromate and dichromate as pyridinium salts.
 Fixed: Knowledge Base: 1,2-dimethoxyethane is in Physical Constants once, not twice under two names.
+Fixed: Knowledge Base: butyronitrile's flash point is 24 °C, not 76 °C, which was its °F reading.
+Fixed: Knowledge Base and Analysis panel: a flash point whose °F and °C disagree is left out when they are separated by a comma or "below", too (2-methyl-1-butene), and so are nitramine's explosion temperature and parathion's impurities.

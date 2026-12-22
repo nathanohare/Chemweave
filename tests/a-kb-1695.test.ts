@@ -84,3 +84,30 @@ describe('what a compound record is of', () => {
     expect(byCid(8071).name).toBe('1,2-Dimethoxyethane (ethylene glycol dimethyl ether)');
   });
 });
+
+describe('flash points written in two units', () => {
+  // (butyronitrile 24 °C open cup: the °C of its own source text, HSDB as PubChem CID 8008 quotes it)
+  it('butyronitrile is 24 °C, its °F written after the bracketed °C, in the table and in Analysis', () => {
+    const r = byCid(8008);
+    expect(Number(constantsRow(r).flash)).toBeCloseTo(24.4, 0);
+    expect(readFlashPoint([ownFlash(r.flash!.text)])).toBeCloseTo(24.4, 0);
+  });
+  it('one whose °F and °C disagree after "below" or a comma isn\'t read', () => {
+    for (const t of ['BELOW -20 °F (BELOW -7 °C) (CLOSED CUP)', '92 °F, -12 °C']) expect(readFlashPoint([ownFlash(t)])).toBeNull();
+    // (the same reading twice is read)
+    expect(readFlashPoint([ownFlash('92 °F, 33 °C')])).toBeCloseTo(33.3, 1);
+    // (nor an explosion's temperature, or one for the impurities)
+    for (const t of ['Flash point: explodes in air at 187C', 'FLASH POINT AT 120-160 °C UNTIL FLAMMABLE IMPURITIES ARE REMOVED']) expect(readFlashPoint([ownFlash(t)])).toBeNull();
+  });
+  it('every bundled flash point is the same in the table and in Analysis', () => {
+    const differ: string[] = [];
+    for (const r of ALL) {
+      if (!r.flash?.text) continue;
+      const shown = String(constantsRow(r).flash ?? '').replace(/−/g, '-').match(/^[<>~≈ ]*(-?\d+(?:\.\d+)?)(?:–(-?\d+(?:\.\d+)?))?/);
+      const read = readFlashPoint([ownFlash(r.flash.text)]);
+      // (one source's °F and °C are up to 5 °C apart)
+      if (!shown !== (read === null) || (shown && read !== null && (read < Number(shown[1]) - 5 || read > Number(shown[2] ?? shown[1]) + 5))) differ.push(`${r.name}: ${shown?.[0]} and ${read}`);
+    }
+    expect(differ).toEqual([]);
+  });
+});
