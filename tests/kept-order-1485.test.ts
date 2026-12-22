@@ -36,7 +36,8 @@ import { desktopStore, keptWritten, putText, getText } from '../src/keep/store';
 import { Keeper } from '../src/keep/keeper';
 import { DEFAULT_KEEP } from '../src/keep/prefs';
 import { memoryStore } from '../src/keep/store';
-import { lockPath } from '../src/keep/shared';
+import { lockPath, lockText } from '../src/keep/shared';
+import { parseSession, Recovery } from '../src/keep/recovery';
 import type { Tab, Workspace } from '../src/workspace';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -138,9 +139,9 @@ describe('kept copies, with the shell working on several threads', () => {
 });
 
 describe('lock files, with the shell working on several threads', () => {
-  const make = (store = memoryStore()) => {
+  const make = (store = memoryStore(), open = true) => {
     const tab = { id: 1, name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' } } as unknown as Tab;
-    const ws = { tabs: [tab], fileTabs: [tab] } as unknown as Workspace;
+    const ws = { tabs: open ? [tab] : [], fileTabs: open ? [tab] : [] } as unknown as Workspace;
     const prefs = { ...DEFAULT_KEEP, lockFiles: true };
     return { tab, keeper: new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, store) };
   };
@@ -197,7 +198,68 @@ describe('lock files, with the shell working on several threads', () => {
     await letAllGo();
     await closed;
     expect(locks.size).toBe(0);
+    // (the copies are gone; the list stays, with only that lock in it, for the next start)
+    const list = `recovery/${keeper.recovery.session}/session.json`;
+    expect([...store.files.keys()]).toEqual([list]);
+    expect(parseSession(await getText(store, list))).toMatchObject({ tabs: [], locks: [lockPath('/w/a.cdxml')] });
+  }, 10_000);
+
+  it('a lock slower to go than closing waits for: its list goes once it is gone', async () => {
+    const store = memoryStore();
+    const { tab, keeper } = make(store);
+    void keeper.lockFor(tab, '/w/a.cdxml');
+    await letAllGo();
+    const list = `recovery/${keeper.recovery.session}/session.json`;
+    const end = keeper.end();
+    await vi.waitFor(async () => expect(parseSession(await getText(store, list))?.locks).toEqual([lockPath('/w/a.cdxml')]));
+    await new Promise((r) => setTimeout(r, 2300));
+    expect(names()).toEqual([`remove_lock_file ${lockPath('/w/a.cdxml')}`]);
+    expect(parseSession(await getText(store, list))?.locks).toEqual([lockPath('/w/a.cdxml')]);
+    await letAllGo();
+    await end;
     expect(store.files.size).toBe(0);
+  }, 10_000);
+
+  it('a lock that could not be taken away stays in the list, and a later start takes it', async () => {
+    const store = memoryStore();
+    const { tab, keeper } = make(store);
+    void keeper.lockFor(tab, '/w/a.cdxml');
+    await letAllGo();
+    void keeper.unlockFor(tab, '/w/a.cdxml'); // the file is closed while its share is away
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls.pop()!.fail();
+    await tick();
+    const end = keeper.end();
+    await letAllGo();
+    await end;
+    const list = `recovery/${keeper.recovery.session}/session.json`;
+    expect(parseSession(await getText(store, list))?.locks).toEqual([lockPath('/w/a.cdxml')]);
+    // the next start: the share is still away, and the one after it is back
+    const start = async (answer: (c: Call) => void) => {
+      const k = make(store, false).keeper;
+      const going = k.start();
+      await vi.waitFor(() => expect(names()).toContain(`remove_lock_file ${lockPath('/w/a.cdxml')}`));
+      answer(calls.splice(calls.findIndex((c) => c.cmd === 'remove_lock_file'), 1)[0]);
+      await going;
+      return k;
+    };
+    locks.set(lockPath('/w/a.cdxml'), lockText({ user: 'jdoe', host: 'example-lab' }, keeper.recovery.session));
+    const away = await start((c) => c.fail());
+    expect(parseSession(await getText(store, list))?.locks).toEqual([lockPath('/w/a.cdxml')]);
+    const back = await start((c) => c.go());
+    expect(locks.size).toBe(0);
+    expect(await getText(store, list)).toBeNull();
+    for (const k of [away, back]) clearInterval((k as unknown as { timer: number }).timer);
+  });
+
+  it('a left lock on a share that never answers does not keep the timer from starting', async () => {
+    const store = memoryStore();
+    await new Recovery(store, 'old').setLocks([lockPath('/w/a.cdxml')]);
+    locks.set(lockPath('/w/a.cdxml'), lockText({ user: 'jdoe', host: 'example-lab' }, 'old'));
+    const { keeper } = make(store, false);
+    await keeper.start();
+    expect((keeper as unknown as { timer: number }).timer).not.toBe(0);
+    clearInterval((keeper as unknown as { timer: number }).timer);
   }, 10_000);
 
   it('two spellings of one path take turns where capitals do not count', async () => {

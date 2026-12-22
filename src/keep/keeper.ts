@@ -41,8 +41,10 @@ const MISSING = 'missing';
 /** How often files are checked for changes made elsewhere, and for lock files. */
 const DISK_MS = 5000;
 const LOCK_MS = 15000;
-/** As the app closes, how long the recovery copies wait for the lock files to go before they go too. */
+/** As the app closes, how long the recovery copies wait for the lock files to go before they go too (and at a start, how long the ones a crash left are waited for). */
 const LOCKS_END_MS = 2000;
+/** How long one tab's disk or lock check holds up the others'. It goes on by itself after that, and what it finds still counts. */
+const CHECK_MS = 2000;
 /** The web version's browser lock for a running session is this plus the session's id. */
 const SESSION_LOCK = 'chemweave-session:';
 
@@ -117,10 +119,15 @@ export class Keeper {
   private lastDisk = 0;
   private lastLocks = 0;
   private checking = false;
+  /** Checks under way, by tab, each with the file it looks at: one on a drive that has stopped answering is not asked again. */
+  private diskChecks = new Map<number, FileRef>();
+  private lockChecks = new Map<number, FileRef>();
   private timer = 0;
   private ended = false;
-  /** Lock files being written now, each giving its path once it is there (null: it isn't this app's). */
-  private lockWrites = new Set<Promise<string | null>>();
+  /** Lock files being written now, each giving its path once it is there (null: it isn't this app's), with where it is to be. */
+  private lockWrites = new Map<Promise<string | null>, string>();
+  /** Lock files of this app's being taken away, or that couldn't be: they may still be there. */
+  private going = new PathMap<string>();
   /** The last thing asked of each lock file: the shell's file work isn't done in the order it is asked for. */
   private lockTurns = new PathMap<Promise<unknown>>();
 
@@ -203,7 +210,8 @@ export class Keeper {
     window.addEventListener('focus', () => { this.lastDisk = 0; this.lastLocks = 0; });
     if (desktop) {
       await this.whoAmI();
-      await this.clearStrayLocks().catch(() => {});
+      // (one on a drive that doesn't answer never holds up the timer: no recovery copies would be made)
+      await within(this.clearStrayLocks(), LOCKS_END_MS);
     }
     this.timer = window.setInterval(() => void this.tick(), TICK_MS);
     // files opened before the timer started (a workspace, a file given when starting)
@@ -221,8 +229,9 @@ export class Keeper {
 
   /**
    * The app is closing normally (after the unsaved-changes questions): copies and locks go. Lock files
-   * on a drive that has stopped answering don't keep the recovery copies here from going; this then
-   * never ends, so whoever waits for it sets a limit (keptWritten, store.ts).
+   * on a drive that has stopped answering don't keep the recovery copies here from going: their list
+   * stays, with only those lock files in it, for the next start to take them away. This then never
+   * ends, so whoever waits for it sets a limit (keptWritten, store.ts).
    */
   async end(): Promise<void> {
     if (this.ended) return;
@@ -230,8 +239,16 @@ export class Keeper {
     clearInterval(this.timer);
     const locks = this.endLocks();
     await within(locks, LOCKS_END_MS);
-    await this.recovery.end().catch(() => {});
+    const left = this.locksLeft();
+    await this.recovery.end(left).catch(() => {});
     await locks;
+    // (gone after all)
+    if (left.length) await this.recovery.end(this.locksLeft()).catch(() => {});
+  }
+
+  /** The lock files that may still be there though no tab has them: being written, being taken away, or that couldn't be. */
+  private locksLeft(): string[] {
+    return [...this.going.values(), ...this.lockWrites.values()];
   }
 
   /** Take away every lock file this app wrote, one still being written (on a slow share) once it is there. */
@@ -239,7 +256,7 @@ export class Keeper {
     const mine = [...new Set(this.locks.values())];
     const take = (p: string | null) => (p === null ? undefined : this.removeLock(p, this.recovery.session));
     this.locks.clear();
-    await Promise.all([...mine.map(take), ...[...this.lockWrites].map((w) => w.then(take))]);
+    await Promise.all([...mine.map(take), ...[...this.lockWrites.keys()].map((w) => w.then(take))]);
     // (and one a tab closed just before is having taken away)
     while (this.lockTurns.size) await Promise.all([...this.lockTurns.values()]);
   }
@@ -279,23 +296,36 @@ export class Keeper {
       }
     } else if (this.lastCopy) {
       // switched off: the copies made so far go
+      // (the list of lock files stays: the files are still open)
       this.lastCopy = 0;
-      await this.recovery.end().catch(() => {});
+      await this.recovery.end([...this.locks.values(), ...this.locksLeft()]).catch(() => {});
     }
     if (this.checking) return;
     this.checking = true;
     try {
       if (now - this.lastDisk >= DISK_MS) {
         this.lastDisk = now;
-        for (const t of this.ws.fileTabs) if (this.ws.tabs.includes(t)) await this.checkDisk(t);
+        for (const t of this.ws.fileTabs) if (this.ws.tabs.includes(t)) await this.check(this.diskChecks, t, () => this.checkDisk(t));
       }
       if (desktop && now - this.lastLocks >= LOCK_MS) {
         this.lastLocks = now;
-        for (const t of this.ws.fileTabs) if (t.ref.kind === 'path') await this.checkLocks(t);
+        for (const t of this.ws.fileTabs) if (t.ref.kind === 'path') await this.check(this.lockChecks, t, () => this.checkLocks(t));
       }
     } finally {
       this.checking = false;
     }
+  }
+
+  /**
+   * One tab's check, waited for no longer than CHECK_MS: a file on a drive that has stopped
+   * answering keeps no other tab's from being checked. Not begun while the last one of the same
+   * file is still under way.
+   */
+  private async check(under: Map<number, FileRef>, t: Tab, f: () => Promise<void>): Promise<void> {
+    const ref = t.ref, was = under.get(t.id);
+    if (was && sameRef(was, ref)) return;
+    under.set(t.id, ref);
+    await within(f().finally(() => { if (under.get(t.id) === ref) under.delete(t.id); }), CHECK_MS);
   }
 
   /** A tab reopened after an update: the copy it opened from is its recovery copy (when it hasn't changed since). */
@@ -536,6 +566,8 @@ export class Keeper {
     this.auto.done(tab.id);
     this.writing.delete(tab.id);
     this.writes.delete(tab.id);
+    this.diskChecks.delete(tab.id);
+    this.lockChecks.delete(tab.id);
     // (exact keys: closing tab 1 must not close tab 12's notices)
     closeNotice(`disk-${tab.id}`);
     closeNotice(`lock-${tab.id}`);
@@ -547,8 +579,10 @@ export class Keeper {
 
   private async checkDisk(t: Tab): Promise<void> {
     if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isWriting(t)) return;
-    const writes = this.writes.get(t.id) ?? 0;
-    const disk = await stampOf(t.ref);
+    const writes = this.writes.get(t.id) ?? 0, ref = t.ref;
+    const disk = await stampOf(ref);
+    // (saved somewhere else meanwhile: an answer that took its time is about another file)
+    if (!sameRef(ref, t.ref)) return;
     // this app wrote the file meanwhile (or is writing it): the stamp read may be from half way through
     if (this.isWriting(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
     if (!this.ws.tabs.includes(t)) return;
@@ -714,7 +748,7 @@ export class Keeper {
     const lock = lockPath(path);
     const made = this.lockTurn(lock, () => this.makeLock(lock));
     const under = made.then((ours) => (ours ? lock : null), () => null);
-    this.lockWrites.add(under);
+    this.lockWrites.set(under, lock);
     void under.then(() => this.lockWrites.delete(under));
     return made;
   }
@@ -853,14 +887,17 @@ export class Keeper {
    * Take a lock file away, only when it is still the one `session` wrote: a sync tool may have put a
    * colleague's lock in its place meanwhile, which says the file is open on their computer. One that
    * can't be read here is left to the desktop shell, which reads it again and removes it only when
-   * it is that session's.
+   * it is that session's. False: it couldn't be taken away (its drive or share is away, say).
    */
-  private removeLock(path: string, session: string): Promise<void> {
+  private removeLock(path: string, session: string): Promise<boolean> {
+    const own = session === this.recovery.session;
+    if (own) this.going.set(path, path);
     return this.lockTurn(path, async () => {
       let owner: string | null | undefined;
       try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
-      if (owner !== undefined && owner !== session) return;
-      await invoke('remove_lock_file', { path, session }).catch(() => {});
+      const gone = (owner !== undefined && owner !== session) || (await invoke('remove_lock_file', { path, session }).then(() => true, () => false));
+      if (gone && own) this.going.delete(path);
+      return gone;
     });
   }
 
@@ -868,20 +905,21 @@ export class Keeper {
     return [...this.locks.values()].some((l) => samePath(l, path));
   }
 
-  /** Write down the lock files there are now, for the start after a crash. */
+  /** Write down the lock files there are now (one that couldn't be taken away too), for the start after a crash. */
   private noteLocks(): void {
-    if (!this.ended) void this.recovery.setLocks([...this.locks.values()]).catch(() => {});
+    if (!this.ended) void this.recovery.setLocks([...this.locks.values(), ...this.going.values()]).catch(() => {});
   }
 
-  /** Take away the lock files a crashed copy of this app left beside files (only those it wrote itself). */
+  /**
+   * Take away the lock files a crashed copy of this app left beside files (only those it wrote
+   * itself), each by itself, so one on a drive that doesn't answer holds up no other. One that
+   * can't be taken away now stays in that copy's list, for a later start.
+   */
   private async clearStrayLocks(): Promise<void> {
-    for (const s of await this.recovery.strayLocks()) {
-      for (const path of s.paths) {
-        try {
-          if (lockSession(new TextDecoder().decode(await readPath(path))) === s.session) await invoke('remove_lock_file', { path, session: s.session });
-        } catch { /* gone already */ }
-      }
-    }
+    const all = await this.recovery.strayLocks();
+    await Promise.all(all.flatMap((s) => s.paths.map(async (path) => {
+      if (await this.removeLock(path, s.session)) await this.recovery.locksGone(s.session, [path]).catch(() => {});
+    })));
   }
 
   // ---------------------------------------------------------------- Recover Unsaved Work

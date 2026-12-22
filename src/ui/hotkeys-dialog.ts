@@ -503,15 +503,15 @@ export class HotkeysDialog {
     if (chord === 'Escape') { this.stopRecording('Canceled: no key changed.'); return; }
     const { ctx, action } = this.recording;
     this.stopRecording('');
-    this.say(this.assign(ctx, action, chord));
+    this.say(this.assign(ctx, action, chord, e));
   }
 
-  /** Give `action` the key; returns what to tell the person. */
-  private assign(ctx: KeyContext, action: string, chord: string): string {
+  /** Give `action` the key (pressed as `e`, when it was recorded); returns what to tell the person. */
+  private assign(ctx: KeyContext, action: string, chord: string, e?: KeyboardEvent): string {
     const shown = displayChord(chord, this.opts.mac);
-    const before = keymap.lookup(ctx, chord);
+    const before = keymap.lookup(ctx, chord, e);
     if (before === action) return `${shown} already does “${actionName(action)}”.`;
-    keymap.bind(ctx, chord, action);
+    keymap.bind(ctx, chord, action, e);
     if (ctx === 'atom' && parseAction(action).verb === 'label') {
       const input = this.body.querySelector<HTMLInputElement>('.hk-addlabel input');
       if (input) input.value = '';

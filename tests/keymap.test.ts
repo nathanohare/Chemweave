@@ -135,6 +135,48 @@ describe('naming key presses', () => {
     expect(french.lookup('command', chordOf(comma)!, comma)).toBe('command preferences');
   });
 
+  it('recording a key for its default command wins over a shortcut set under the key\'s old name', () => {
+    const minus = press('-', { code: 'Slash', ctrlKey: true });
+    const km = new Keymap({ command: { 'Ctrl+/': 'command save' } });
+    // (told that Save lost the key)
+    expect(km.bind('command', 'Ctrl+-', 'command zoom-out', minus)).toBe('command save');
+    expect(km.lookup('command', 'Ctrl+-', minus)).toBe('command zoom-out');
+    // kept in the settings file; the key still shows as its default
+    const again = new Keymap(km.overrides());
+    expect(again.lookup('command', 'Ctrl+-', minus)).toBe('command zoom-out');
+    expect(again.isDefault('command', 'Ctrl+-')).toBe(true);
+    expect(again.actionIsDefault('command', 'command zoom-out')).toBe(true);
+    // Save's own shortcut stays on the key named / (the number pad's)
+    expect(again.lookup('command', 'Ctrl+/', press('/', { code: 'NumpadDivide', ctrlKey: true }))).toBe('command save');
+    // with no such shortcut, a default is not written down
+    const plain = new Keymap({ command: { 'Ctrl+-': 'command print' } });
+    plain.bind('command', 'Ctrl+-', 'command zoom-out', minus);
+    expect(plain.overrides()).toEqual({});
+  });
+
+  it('on a right-to-left layout the bracket keys, which sit swapped, keep their US places', () => {
+    // Israeli standard SI-1452: ] left of [ (X Keyboard Configuration Database, freedesktop.org,
+    // symbols/il, keys AD11 and AD12); Japanese (symbols/jp): [ on AD12, the US ] key
+    const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => [`Key${l}`, l.toLowerCase()] as const);
+    try {
+      // Chrome gives the map of the next layout that has Latin letters (US here)
+      setLayout(new Map([...letters, ['BracketLeft', '['], ['BracketRight', ']']]));
+      expect(ctrl(']', 'BracketLeft')).toBe('Ctrl+[');
+      expect(ctrl('[', 'BracketRight')).toBe('Ctrl+]');
+      // US
+      expect(ctrl('[', 'BracketLeft')).toBe('Ctrl+[');
+      expect(ctrl(']', 'BracketRight')).toBe('Ctrl+]');
+      // the map of the Hebrew layout itself
+      setLayout(new Map([['KeyA', 'ש'], ['BracketLeft', ']'], ['BracketRight', '[']]));
+      expect(ctrl(']', 'BracketLeft')).toBe('Ctrl+[');
+      setLayout(new Map([...letters, ['BracketLeft', '@'], ['BracketRight', '['], ['Backslash', ']']]));
+      expect(ctrl('[', 'BracketRight')).toBe('Ctrl+[');
+      expect(ctrl(']', 'Backslash')).toBe('Ctrl+]');
+    } finally { setLayout(null); }
+    expect(ctrl('[', 'BracketLeft')).toBe('Ctrl+[');
+    expect(ctrl(']', 'BracketRight')).toBe('Ctrl+]');
+  });
+
   it('text in a document grows and shrinks from every keyboard', () => {
     const does = (chord: string | null) => DEFAULT_KEYS.document[chord ?? '']?.replace('command ', '');
     // US: Shift with . and ,; German: the same keys, and the < > key beside Shift

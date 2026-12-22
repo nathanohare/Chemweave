@@ -352,7 +352,8 @@ fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
         match std::fs::read_to_string(p) {
             Ok(text) if lock_session(&text) == Some(s) => {}
             Ok(_) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            // (gone, when its folder can be seen: a share that is away also answers "not found" on Windows)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && p.parent().is_some_and(|d| d.is_dir()) => return Ok(()),
             Err(e) => return Err(format!("Could not read {}: {e}", p.display())),
         }
     }
@@ -421,6 +422,8 @@ mod tests {
         remove_own_lock(&lock, None).unwrap();
         assert!(!lock.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+        // the folder can't be seen (its share is away): not known to be gone
+        assert!(remove_own_lock(&lock, Some("s1")).is_err());
     }
 
     #[test]

@@ -77,12 +77,18 @@ function latinMark(key: string, code: string): boolean {
  * - on the number pad, whose decimal key types a comma in much of Europe;
  * - for a mark other than - on a digit key, so Ctrl+1 stays Ctrl+1 on a Czech keyboard, whose 1 key types +;
  * - on a letter or digit key of a layout for another alphabet (latinMark);
+ * - on a bracket key of a layout written right to left, whose ] and [ sit the other way round: the
+ *   Israeli standard SI-1452 and the Arabic, Persian and Jawi layouts of the X Keyboard Configuration
+ *   Database (freedesktop.org) have ] where a US keyboard has [. A Japanese or Brazilian keyboard
+ *   has [ where a US one has ] and no mirrored pair, so only the browser's layout map can tell;
+ *   without it the mark typed counts;
  * - with Alt, for the brackets, slash and backquote, which Option types from digit keys on a Mac.
  */
 function typedMark(key: string, code: string, shift: boolean, alt: boolean): string | null {
   if (shift || key.length !== 1 || code.startsWith('Numpad')) return null;
   if (code.startsWith('Digit') && key !== '-') return null;
   if (!(alt ? '-+=,' : '-+=,/[]`').includes(key)) return null;
+  if (layout && code.startsWith('Bracket') && (key === '[' || key === ']') && !latinMark(key, code)) return null;
   return /^(?:Key|Digit)/.test(code) && !latinMark(key, code) ? null : key;
 }
 
@@ -530,13 +536,16 @@ export class Keymap {
 
   /**
    * Give a key an action in a place (null takes the key away). Returns the action the key did
-   * before, if it was something else, so the window can say that action lost its key.
+   * before, if it was something else, so the window can say that action lost its key. With the key
+   * press `e` it was recorded from, the key's default is written down too when a shortcut set under
+   * the key's old name would otherwise still come first (lookup).
    */
-  bind(ctx: KeyContext, chord: string, action: string | null): string | undefined {
-    const before = this.maps[ctx].get(chord);
+  bind(ctx: KeyContext, chord: string, action: string | null, e?: KeyPress): string | undefined {
+    const before = this.lookup(ctx, chord, e);
     const def = DEFAULT_KEYS[ctx][chord];
     const ch = (this.changes[ctx] ??= {});
-    if ((action ?? undefined) === def) delete ch[chord];
+    const was = e ? chordBefore(e, chord) : null;
+    if ((action ?? undefined) === def && !(was && ch[was])) delete ch[chord];
     else ch[chord] = action;
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
@@ -546,14 +555,15 @@ export class Keymap {
 
   /** Whether a key in a place is as ChemDraw has it. */
   isDefault(ctx: KeyContext, chord: string): boolean {
-    return !this.changes[ctx] || !(chord in this.changes[ctx]!);
+    const ch = this.changes[ctx];
+    return !ch || !(chord in ch) || ch[chord] === DEFAULT_KEYS[ctx][chord];
   }
 
   /** Whether an action's keys are as ChemDraw has them. */
   actionIsDefault(ctx: KeyContext, action: string): boolean {
     const ch = this.changes[ctx];
     if (!ch) return true;
-    for (const [k, a] of Object.entries(ch)) if (a === action || DEFAULT_KEYS[ctx][k] === action) return false;
+    for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) return false;
     return true;
   }
 
@@ -561,7 +571,7 @@ export class Keymap {
   resetAction(ctx: KeyContext, action: string): void {
     const ch = this.changes[ctx];
     if (!ch) return;
-    for (const [k, a] of Object.entries(ch)) if (a === action || DEFAULT_KEYS[ctx][k] === action) delete ch[k];
+    for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) delete ch[k];
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
     this.emit();
