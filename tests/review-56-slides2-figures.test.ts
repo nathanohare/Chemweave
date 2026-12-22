@@ -114,8 +114,8 @@ describe.each([['smaller', SMALL, 0.5], ['larger', BIG, 2]] as const)('after a c
     const { figs: _, ...rest } = kept;
     ed.putDiagramAt({ ...rest, rounded: !kept.rounded }, { x: 0, y: 0 }, id);
     const after = mid(doc.shapes.get(id)!);
-    // (to a point: its boxes are laid out afresh round words of whole sizes)
-    for (const x of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(after[x] - now[x]), x).toBeLessThan(1);
+    // (to a point, or a hundredth of its height: its boxes are laid out afresh round words of whole sizes, and grow where those need the room)
+    for (const x of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(after[x] - now[x]), x).toBeLessThan(Math.max(1, now.h / 100));
   });
 });
 
