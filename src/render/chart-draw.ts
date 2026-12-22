@@ -538,7 +538,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
   // 100% stacked: each category's stack as shares of its whole (labels still say the values)
   const pct = percentStacked(chart);
-  const shares = pct ? percentData(raw) : raw;
+  // (none of them when a series was left out: shares of a part of the whole would be wrong)
+  const missing = data0.some((d) => d.cut);
+  const shares = !pct ? raw : missing ? raw.map((d) => ({ ...d, ys: [] })) : percentData(raw);
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
@@ -566,6 +568,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (!lines) text(ctx, chart.title, w / 2, top + ts * 0.9, opt(ts, { align: 'center' }));
     else lines.forEach((line, k) => text(ctx, titleMarkup(line), w / 2, top + ts * 0.9 + k * ts * 1.2, opt(ts, { align: 'center', rich: line })));
     top += ts * 1.3 + 4 + ((lines?.length ?? 1) - 1) * ts * 1.2;
+  }
+
+  if (missing) {
+    text(ctx, fitText(ctx, 'Some series have too much data to show.', w - 2 * pad, opt(fs * 0.85, { plain: true })), w / 2, bottom - fs * 0.15, opt(fs * 0.85, { align: 'center', plain: true }));
+    bottom -= fs * 1.3;
   }
 
   // legend

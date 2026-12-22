@@ -3090,6 +3090,7 @@ const VOLATILE_PASSES = 4;
 const CHAIN_WORK = 10_000;
 /** The most cells arrays fill in a chart's own data, all its formulas together. */
 const MAX_CHART_SPILL = 1_000_000;
+const MAX_REFUSED = 8_000_000;
 
 /** Where an array spilled, to compare. */
 const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2},${r.c2}` : '');
@@ -3262,8 +3263,8 @@ export class Workbook {
   forChart = false;
   /** The cells filled with arrays since every cell was last worked out. */
   private spilled = 0;
-  /** An array was past the limit while every cell is being worked out: the formulas after it aren't worked out. */
-  private spillFull = false;
+  /** The cells of the arrays past the limit while every cell is being worked out: after MAX_REFUSED of them the formulas left aren't worked out. */
+  private refused = 0;
   /**
    * A macro-enabled workbook's (.xlsm) VBA project, kept byte for byte and saved back into .xlsm
    * files. It is never run or changed here; null when the workbook has no macros.
@@ -3892,7 +3893,7 @@ export class Workbook {
     this.blocks.clear();
     this.graph = null;
     this.spilled = 0;
-    this.spillFull = false;
+    this.refused = 0;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
     // where arrays spilled last time
     const lastSpills = new Map<Sheet, Map<number, Range>>();
@@ -4066,7 +4067,7 @@ export class Workbook {
       done[i] = true;
       for (const j of dependents[i]) if (--indeg[j] === 0) queue.push(j);
     }
-    this.spillFull = false;
+    this.refused = 0;
     if (queue.length < nodes.length) {
       for (let i = 0; i < nodes.length; i++) if (!done[i] && !nodes[i].link) nodes[i].s.values.set(nodes[i].key, ERR.circ());
     }
@@ -4935,7 +4936,7 @@ export class Workbook {
     this.watching = !!this.tableWatch?.nodes.has(n);
     try {
       if (tree instanceof CellError) v = tree;
-      else if (this.spillFull) v = ERR.spill("The chart's data would be too large");
+      else if (this.refused > MAX_REFUSED) v = ERR.spill("The chart's data would be too large");
       else if (n.def) v = this.withNames(() => evaluate(tree, host));
       else {
         const a = this.withNames(() => evaluateArg(tree, host));
@@ -4996,7 +4997,7 @@ export class Workbook {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
     }
-    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.spillFull = true; return ERR.spill("The chart's data would be too large"); }
+    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.refused += h * w; return ERR.spill("The chart's data would be too large"); }
     const inTheWay = (k: number): boolean => {
       if (k === key) return false;
       const c = s.cells.get(k);
