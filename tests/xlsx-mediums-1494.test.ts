@@ -14,7 +14,7 @@ import { isError } from '../src/sheet/values';
 import { chartFromRange, type Chart } from '../src/sheet/chart';
 import { newDashboard, newTileId, type Dashboard, type Tile } from '../src/sheet/dashboard';
 import { newObjectId, type SheetObject } from '../src/sheet/sheet-objects';
-import { newPivotId, type PivotTable } from '../src/sheet/pivot';
+import { keyText, newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
 import { readPivot, pivotCacheItems } from '../src/io/xlsx-pivot';
 import { newCondFormat, type CfRule } from '../src/sheet/conditional';
@@ -356,7 +356,7 @@ describe('1494 ▸ PivotTable filters on date fields', () => {
 
   it('a damaged date, a time alone and a day before March 1900 are read as they are', () => {
     const doc = (items: string) => new DOMParser().parseFromString(`<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields><cacheField name="When"><sharedItems>${items}</sharedItems></cacheField></cacheFields></pivotCacheDefinition>`, 'application/xml');
-    expect(pivotCacheItems(doc('<d v="soon"/><d/><d v="1899-12-30T12:00:00"/><d v="1900-01-01T00:00:00"/><d v="1900-03-01T00:00:00"/>')).When).toEqual(['soon', '', '0.5', '1', '61']);
+    expect(pivotCacheItems(doc('<d v="soon"/><d/><d v="1899-12-30T12:00:00"/><d v="1900-01-01T00:00:00"/><d v="1900-03-01T00:00:00"/>')).When.map(keyText)).toEqual(['soon', '(blank)', '0.5', '1', '61']);
     expect(readPivot(doc('<d/>'), null, 'Runs')).toBeNull();
   });
 });
