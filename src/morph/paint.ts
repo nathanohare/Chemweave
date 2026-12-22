@@ -592,10 +592,7 @@ function drawStereo(ctx: Ctx, r: Stroke, segs: Piece[], look: BondLook): void {
     case 'hydrogen':
       ctx.beginPath();
       for (let i = 0; i < count; i++) {
-        const f = i / (count - 1);
-        // (one that falls where another bond crosses in front is left out, as a hash is)
-        if (!spans.some(([a, b]) => f >= a - 1e-6 && f <= b + 1e-6)) continue;
-        const c = at(f);
+        const c = at(i / (count - 1));
         ctx.moveTo(c.x + lw * 0.7, c.y);
         ctx.arc(c.x, c.y, lw * 0.7, 0, 2 * Math.PI);
       }

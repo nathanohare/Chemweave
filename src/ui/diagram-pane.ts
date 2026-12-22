@@ -20,7 +20,7 @@ import {
 } from '../design/diagram-rows';
 import {
   MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS,
-  heightWith, moCounts, moMolecule, moParts, moPeriod, moSides, parseMarkup, setMolecule, setSides,
+  moCounts, moMolecule, moParts, moPeriod, moSides, parseMarkup, pickMolecule, setSides,
   type MoSpec,
 } from '../design/mo';
 import {
@@ -911,8 +911,7 @@ export class DiagramPane {
       addSelect('molecule', 'Molecule', kinds, (v) => {
         const p = curPlate(), m = p?.mo;
         if (!p || !m) return;
-        const doc = this.hooks.doc();
-        this.hooks.restylePlate(id, { mo: setMolecule(m, v), ...heightWith(doc, id, p.h, v, doc.style.bondLength) });
+        this.hooks.restylePlate(id, pickMolecule(m, p.h, v, this.hooks.doc().style.bondLength));
       });
 
       if (!moMolecule(mo0.molecule)) {

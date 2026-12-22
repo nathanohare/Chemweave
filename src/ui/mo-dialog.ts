@@ -30,6 +30,7 @@ import {
   mixingFor,
   moCounts,
   moMolecule,
+  grownHeight,
   moleculeHeight,
   moPeriod,
   moSides,
@@ -707,13 +708,14 @@ export function askMo(
 
     // A ready-made molecule has more levels than most two-atom diagrams: one lower than its names need grows to
     // that, as in the Side Panel; the height it had comes back with another choice, unless it was typed since.
-    let grown: { from: number; to: number } | null = null;
+    let grown = spec.grown ?? null;
     const fitHeight = () => {
       const { w, h } = sizeBox.getPt(), need = moleculeHeight(L);
       if (moMolecule(spec.molecule)) {
         if (h < need) { grown = { from: h, to: need }; sizeBox.setPt(w, need); }
       } else {
-        if (grown && h === grown.to) sizeBox.setPt(w, grown.from);
+        const from = grownHeight(grown ?? undefined, h);
+        if (from !== undefined) sizeBox.setPt(w, from);
         grown = null;
       }
     };
@@ -806,6 +808,11 @@ export function askMo(
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const out = gather();
+      // (kept with the diagram, for the Side Panel and the quick controls to give back too)
+      if (out.mo) {
+        const { grown: _grown, ...mo } = out.mo;
+        out.mo = { ...mo, ...(grown && out.h === grown.to ? { grown } : {}) };
+      }
       if (!editing && out.mo) {
         lastMoLook = {
           w: out.w,

@@ -12,7 +12,8 @@ import { POINTS } from '../src/editor/arrange';
 import { plainMeasure } from '../src/chem/reaction';
 import { newDiagram } from '../src/design/diagrams';
 import { ENERGY_DEFAULTS, energyZero, putEnergy, soundEnergyZeros, type EnergyData } from '../src/design/energy';
-import { NEWMAN_LOOK, putMark, putNewman, refitNewman, type NewmanData } from '../src/design/newman';
+import { NEWMAN_LOOK, putMark, putNewman, refitNewman, remarked, type NewmanData } from '../src/design/newman';
+import { MO_CUSTOM, MO_TWO_ATOMS } from '../src/design/mo';
 import { newPlate, putPlate } from '../src/design/plates';
 import { resolve } from '../src/morph/mapping';
 import { sceneOf } from '../src/morph/scene';
@@ -20,12 +21,12 @@ import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { DiagramPane } from '../src/ui/diagram-pane';
 import { askDiagram } from '../src/ui/diagram-dialog';
-import { frameOf, startPixels, wholeScene } from './morph-still-ink';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let RDKit: any;
 beforeAll(async () => {
-  startPixels();
+  const ctx: unknown = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (x: string) => ({ width: x.length * 5 }) : () => undefined), set: () => true });
+  HTMLCanvasElement.prototype.getContext = (() => ctx) as never;
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
 });
 afterEach(() => { document.body.replaceChildren(); });
@@ -74,8 +75,16 @@ describe('a height grown for a ready-made molecule', () => {
     const h = () => doc.shapes.get(id)!.plate!.h, was = h();
     pick('molecule', 'H2O');
     expect(h()).toBeGreaterThan(was);
-    pick('molecule', 'two-atoms');
+    pick('molecule', MO_TWO_ATOMS);
     expect(h()).toBe(was);
+    // (undone, it comes back again)
+    doc.undo();
+    pick('molecule', MO_CUSTOM);
+    expect(h()).toBe(was);
+    pick('molecule', 'H2O');
+    doc.edit('Resize', () => { putPlate(doc, POINTS, { ...doc.shapes.get(id)!.plate!, h: 400 }, { x: 100, y: 100 }, id); });
+    pick('molecule', MO_TWO_ATOMS);
+    expect(h()).toBe(400);
   });
 });
 
@@ -93,23 +102,15 @@ describe('a viewing mark hidden or locked in the Layers panel', () => {
     doc.edit('Move', () => { for (const x of ids) { const a = doc.atoms.get(x)!; doc.updateAtom(x, { x: a.x + 30 }); } });
     expect(mark().map((s) => s.id)).not.toEqual(old);
     for (const s of mark()) expect([s.hidden, s.locked]).toEqual([true, true]);
-  });
-});
-
-describe('a hydrogen bond another bond crosses, in Animate Reaction', () => {
-  it('leaves out the dots at the crossing', () => {
-    const drawn = (cross: boolean) => {
-      const d = new Doc();
-      d.edit('Draw', () => {
-        d.addBond(d.addAtom(0, 0, 6).id, d.addAtom(30, 0, 6).id, 1, 'hydrogen');
-        if (cross) d.addBond(d.addAtom(15, -12, 6).id, d.addAtom(15, 12, 6).id);
-      });
-      const A = wholeScene(d);
-      // (each dot is a circle: the filled path's separate parts)
-      return frameOf(A, A, 0).flatMap((it) => (it.kind === 'path' && it.fill ? [JSON.stringify(it).length] : [])).reduce((t, n) => t + n, 0);
-    };
-    expect(drawn(true)).toBeLessThan(drawn(false));
-    expect(drawn(true)).toBeGreaterThan(0);
+    // one line alone, and all of them with an eye of other lines
+    doc.edit('Show', () => { mark().forEach((s, i) => doc.updateShape(s.id, { hidden: i === 0, locked: false })); });
+    doc.edit('Back', () => { for (const x of ids) { const a = doc.atoms.get(x)!; doc.updateAtom(x, { x: a.x - 30 }); } });
+    expect(mark().map((s) => !!s.hidden)).toEqual(mark().map((_, i) => i === 0));
+    doc.edit('Hide', () => { for (const s of mark()) doc.updateShape(s.id, { hidden: true }); });
+    let now: NewmanData | undefined;
+    const data = doc.shapes.get(frame)!.newman!;
+    doc.edit('Eye', () => { now = remarked(doc, { ...data, look: { ...data.look, eye: 'pupil' } }); });
+    expect(now!.mark!.shapes.map((x) => doc.shapes.get(x)!.hidden)).toEqual(now!.mark!.shapes.map(() => true));
   });
 });
 
@@ -121,10 +122,10 @@ describe('a species\' file energies on a damaged slide', () => {
 });
 
 describe('a lane\'s name clicked in the Diagram window\'s preview', () => {
-  it('goes to the first line of the lane', async () => {
+  it('goes to the first line that names it', async () => {
     HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     HTMLDialogElement.prototype.close = function () { this.open = false; };
-    void askDiagram(newDiagram('swimlane', 'Lab: Mix\nOffice: Order\nLab: Heat'), { preview: () => '<svg xmlns="http://www.w3.org/2000/svg"></svg>', scale: 1 });
+    void askDiagram(newDiagram('swimlane', 'Lab: Mix\nOffice: Order\nOffice: Pay\nLab: Heat'), { preview: () => '<svg xmlns="http://www.w3.org/2000/svg"></svg>', scale: 1 });
     await new Promise((r) => setTimeout(r, 0));
     const hits = [...document.querySelectorAll('.dg-preview .dg-hit-shape')], cards = [...document.querySelectorAll('.dg-card')];
     // (the second lane's cell and its step both stand for the text's second line)
@@ -139,7 +140,7 @@ describe('a lane\'s name clicked in the Diagram window\'s preview', () => {
 });
 
 // The C=O oxygen leaves as water, and the alcohol, diol or dithiol keeps its bonds: Clayden, Greeves and Warren,
-// Organic Chemistry, 2nd ed., ch. 11. (The products are drawn as input, not tested.)
+// Organic Chemistry, 2nd ed., ch. 11. (no source needed: the structures are drawn as input)
 describe('an acetal made in Animate Reaction', () => {
   const pair = (from: string[], to: string[], seed: number) => withMeasure((t, s) => arialWidth(t, s), () => {
     const doc = new Doc();
@@ -164,6 +165,7 @@ describe('an acetal made in Animate Reaction', () => {
     const m = resolve({}, sceneOf(doc, a.flat(), r), sceneOf(doc, b.flat(), r)).nmap;
     return { doc, a, b, to: (id: number) => Number(m.get(String(id))) };
   });
+  // (no source needed: drawn input, not a chemistry answer)
   it.each([
     ['acetaldehyde and ethylene glycol', ['CC=O', 'OCCO'], 'CC1OCCO1', 2],
     ['cyclohexanone and ethylene glycol', ['C1CCCCC1=O', 'OCCO'], 'C1CCC2(CC1)OCCO2', 6],
@@ -178,5 +180,14 @@ describe('an acetal made in Animate Reaction', () => {
       }
       expect(to(a[0][o])).toBe(b[1][0]);
     }
+  });
+  it('is not read into a hemiacetal, and what stood beside keeps to itself', () => {
+    // (no source needed: drawn input, not a chemistry answer)
+    const { a, b, to } = pair(['CC=O', 'CO', 'CO', 'CO'], ['COC(C)OC', 'O', 'CO'], 3);
+    expect(a.flat().every((id) => Number.isFinite(to(id)))).toBe(true);
+    expect(a.slice(1).filter((m) => b[2].includes(to(m[0])))).toHaveLength(1);
+    // (no source needed: a hemiacetal's OH is the old C=O's, as the alcohol adds to it: ch. 11 as above)
+    const h = pair(['CC=O', 'CO', 'O'], ['CC(O)OC', 'O'], 3);
+    expect(h.to(h.a[0][2])).toBe(h.b[0][2]);
   });
 });

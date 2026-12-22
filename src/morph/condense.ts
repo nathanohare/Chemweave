@@ -150,6 +150,8 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
   const A = new Graph(As), B = new Graph(Bs);
   let spent = 0;
   const spend = () => ++spent <= BUDGET;
+  // each of its two O or S comes from an alcohol or thiol, so is on another carbon too (not a hydrate's or hemiacetal's OH)
+  const fromAlcohol = (c: string, x: string) => B.nbr(x).some((q) => q !== c && B.z(q) === '6');
   const single = (g: Graph, k: string) => g.nbr(k).filter((q) => ['8', '16'].includes(g.z(q)) && g.order(k, q) === 1);
   // the C=O of an aldehyde or ketone: no other heteroatom on its carbon
   const carbonyls = [...A.frags.values()].flatMap((frag) => [...frag].flatMap((c) => {
@@ -164,7 +166,7 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
     if (before.has(made)) continue;
     for (const c of product) {
       const on = B.z(c) === '6' ? single(B, c) : [];
-      if (on.length !== 2) continue;
+      if (on.length !== 2 || !on.every((x) => fromAlcohol(c, x))) continue;
       for (const { c: centre, o, frag } of carbonyls) {
         const stays = [...frag].filter((k) => k !== o), others = [...A.frags.values()].filter((f) => f !== frag && [...f].some((k) => ['8', '16'].includes(A.z(k))));
         // one diol, or two molecules of an alcohol (drawn as two)
@@ -195,5 +197,14 @@ function withLeaving(A: Graph, B: Graph, m: NodeMap, group: Keys, product: Keys,
     if (ways.length) { put(ways[0]); break; }
   }
   put(rest);
+  // (what stood beside the reaction, an excess of the alcohol say, goes to the same molecule still there)
+  for (const f of A.frags.values()) {
+    if ([...f].some((k) => out.has(k))) continue;
+    for (const g of B.frags.values()) {
+      if ([...g].some((k) => taken.has(k)) || kinds(B, g) !== kinds(A, f)) continue;
+      const ways = isomorphisms(A, B, f, g, [], [], spend);
+      if (ways.length) { put(ways[0]); break; }
+    }
+  }
   return out;
 }

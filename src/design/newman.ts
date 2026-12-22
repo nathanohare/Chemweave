@@ -815,8 +815,9 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   const eye = d.look.eye ?? 'plain';
   const drawn = drawEyeMark(doc, f, b, color, eye);
   // (one hidden or locked in the Layers panel stays so when it is drawn again)
-  const kept = { ...(was.length && was.every((s) => s.hidden) ? { hidden: true } : {}), ...(was.length && was.every((s) => s.locked) ? { locked: true } : {}) };
-  if (kept.hidden || kept.locked) for (const x of drawn.shapes) doc.updateShape(x, kept);
+  // line by line, or all of them where another eye has other lines
+  const all = was.length ? { ...was[0], hidden: was.every((s) => s.hidden), locked: was.every((s) => s.locked) } : undefined;
+  drawn.shapes.forEach((x, i) => keepHideLock(doc, was.length === drawn.shapes.length ? was[i] : all, [x]));
   return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 
