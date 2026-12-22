@@ -5,7 +5,7 @@
 
 import type { Atom, Bond, BondDisplay, Doc } from '../model';
 import { isCentre, isMetalAtom, outsideValence } from '../model';
-import { Vec, dist, distToSegment } from '../geom';
+import { Vec, dist, distToSegment, insideLoop } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
@@ -28,15 +28,6 @@ function area2(pts: Vec[]): number {
   return s;
 }
 
-function inside(p: Vec, pts: Vec[]): boolean {
-  let c = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[i], b = pts[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
-  }
-  return c;
-}
-
 /** The smallest ring drawn round a point (its atoms in order), or null. */
 export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): number[] | null {
   const L = doc.style.bondLength || 14.4;
@@ -54,7 +45,7 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): 
         // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
         if (ok && !ring.every(ok)) continue;
         const pts = ring.map((id) => doc.atoms.get(id)!);
-        if (!inside(p, pts)) continue;
+        if (!insideLoop(p, pts)) continue;
         const ar = Math.abs(area2(pts));
         if (ar < bestArea) { bestArea = ar; best = ring; }
       }

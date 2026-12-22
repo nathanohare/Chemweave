@@ -49,12 +49,16 @@ export const isInk = (s: Pick<Shape, 'kind' | 'geo'> | undefined): boolean => !!
 /** Whether a line of ink was drawn with the Highlighter (by its name, or renamed, by being see-through). */
 export const isHighlighterInk = (s: Shape): boolean => isInk(s) && (s.name === 'Highlighter ink' || (s.name !== 'Ink' && !!s.transparency));
 
+/** Whether a line of ink was drawn by hand (a crystal structure's or a diagram's own lines are ink too, under other names). */
+export const isPenInk = (s: Shape | undefined): boolean => isInk(s) && (s!.name === 'Ink' || s!.name === 'Highlighter ink');
+
 /**
- * Where new ink goes in the drawing order (Shape.stack, editor/stacking.ts). Pen ink goes over
- * everything. A highlighter goes over the pictures and shapes there and under the structures and
- * text, which stay sharp, and which show in programs that can't draw see-through colors.
+ * Where new ink goes in the drawing order (Shape.stack, editor/stacking.ts, whose addInk places it
+ * in a drawing with an order of its own). Pen ink goes over everything. A highlighter goes over the
+ * pictures and shapes there and under the structures and text, which stay sharp, and which show in
+ * programs that can't draw see-through colors. (Under a million: what a pasted drawing may hold.)
  */
-const INK_STACK: Record<InkPen, number> = { pen: 2e9, highlighter: 5e8 };
+export const INK_STACK: Record<InkPen, number> = { pen: 9e5, highlighter: 4e5 };
 
 /** The box a line of ink takes, with room for its width. */
 function inkBox(pts: Vec[], width: number): Rect {

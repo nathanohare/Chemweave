@@ -152,3 +152,13 @@ export function arcCenter(tail: Vec, head: Vec, sweep: number): { center: Vec; r
   const center = add(mid, mul(n, (sweep > 0 ? 1 : -1) * (Math.abs(sweep) > Math.PI ? -h : h)));
   return { center, radius };
 }
+
+/** Whether a point is inside a closed loop (even-odd). */
+export function insideLoop(p: Vec, pts: Vec[]): boolean {
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}

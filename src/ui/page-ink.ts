@@ -2,7 +2,7 @@
 // Select over a page or a sheet's cells. The drawing area has its own (editor.ts); both make the
 // same lines of ink (design/ink.ts) with the same pens. Everything here is in points.
 
-import type { Rect, Vec } from '../geom';
+import { insideLoop, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { inkCursor } from '../editor/cursors';
 
@@ -58,16 +58,6 @@ type Press =
   | { kind: 'erase'; ids: Set<number>; lines: PageLine[]; last: Vec }
   | { kind: 'loop'; seen: Vec[]; pts: Vec[] }
   | { kind: 'move'; from: Vec; dx: number; dy: number };
-
-/** Whether a point is inside a loop (even-odd). */
-export function inLoop(loop: Vec[], p: Vec): boolean {
-  let inside = false;
-  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
-    const a = loop[i], b = loop[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
-}
 
 export class PageInk {
   /** The lines Lasso Select chose. */
@@ -149,6 +139,8 @@ export class PageInk {
   }
 
   private down(e: PointerEvent): boolean {
+    // (its end was never told: it ends here, and this press is a new one)
+    if (this.press && (e.pointerId === this.press.id || e.pointerType === 'pen')) this.finish(this.press, false);
     // (another pointer while one draws: a palm beside a pen does nothing, and a second finger turns the first's line into a pinch)
     if (this.press) {
       if (e.pointerType !== 'touch' || this.fingers.size !== 1) return true;
@@ -218,6 +210,13 @@ export class PageInk {
     const d = this.press;
     if (!d) return finger;
     if (e.pointerId !== d.id) return true;
+    // (where it was let go is part of the line; a press the system took away says no place)
+    if (!cancelled) this.move(e);
+    this.finish(d, cancelled);
+    return true;
+  }
+
+  private finish(d: Press, cancelled: boolean): void {
     this.press = null;
     this.host.preview(null);
     if (d.kind === 'draw') {
@@ -227,7 +226,6 @@ export class PageInk {
     else if (d.kind === 'move') { if (!cancelled && Math.hypot(d.dx, d.dy) * this.host.scale() >= 2) this.host.move([...this.selected], d.dx, d.dy); }
     else if (!cancelled) this.choose(d.pts);
     this.paint();
-    return true;
   }
 
   /** Lasso Select: the lines with more than half their points in the loop; a click takes the line under it. */
@@ -235,7 +233,7 @@ export class PageInk {
     const near = 5 / this.host.scale();
     const small = loop.every((p) => Math.hypot(p.x - loop[0].x, p.y - loop[0].y) < near);
     for (const l of this.host.lines()) {
-      const got = small ? lineNear(l.pts, l.width, loop[0], near) : l.pts.filter((p) => inLoop(loop, p)).length * 2 > l.pts.length;
+      const got = small ? lineNear(l.pts, l.width, loop[0], near) : l.pts.filter((p) => insideLoop(p, loop)).length * 2 > l.pts.length;
       if (got) this.selected.add(l.id);
     }
     if (this.selected.size) this.pens.changed();

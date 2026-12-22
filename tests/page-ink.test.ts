@@ -234,4 +234,13 @@ describe('the pen, eraser and lasso on a page', () => {
     send('pointerup', 60, 40, { pointerType: 'pen' });
     expect(host.add.mock.calls[0][0].pts).toEqual([{ x: 10, y: 10 }, { x: 60, y: 40 }]);
   });
+
+  it('goes to where the pen was let go, and keeps a line whose end was never told', () => {
+    const { host, send } = setup('pen');
+    send('pointerdown', 10, 10); send('pointermove', 40, 10); send('pointerup', 60, 30);
+    expect(host.add.mock.calls[0][0].pts).toEqual([{ x: 10, y: 10 }, { x: 40, y: 10 }, { x: 60, y: 30 }]);
+    send('pointerdown', 10, 90); send('pointermove', 40, 90);
+    send('pointerdown', 10, 150); send('pointermove', 40, 150); send('pointerup', 40, 150);
+    expect(host.add.mock.calls.slice(1).map((c) => c[0].pts[0].y)).toEqual([90, 150]);
+  });
 });
