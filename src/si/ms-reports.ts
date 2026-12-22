@@ -20,6 +20,7 @@
 // empty or still holds the value filled before (hrms.found_from = {file, mz}); a value typed
 // by hand is never changed, and a warning says when it differs from the reports'.
 
+import { trimEndChars } from '../text/space-runs';
 import { odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { charOfNumber } from '../text/char-number';
 import { unzipSync, Inflate } from 'fflate';
@@ -820,7 +821,7 @@ export function readNetcdfVariables(content: Uint8Array): [Record<string, unknow
     const size = NC_TYPES[type];
     if (!size) throw new ReportReadError('This netCDF file is damaged (an attribute has an unknown type).');
     let got: unknown;
-    if (type === 2) got = new TextDecoder().decode(content.subarray(pos, pos + n)).replace(/\0+$/, '');
+    if (type === 2) got = trimEndChars(new TextDecoder().decode(content.subarray(pos, pos + n)), '\0');
     else got = read(type, n, pos);
     pos += Math.ceil((n * size) / 4) * 4;
     return got;
@@ -1352,7 +1353,7 @@ function columnIndex(ref: string): number {
 function excelNumber(text: string): string {
   const v = Number(text);
   if (!Number.isFinite(v)) return text;
-  return v !== Math.trunc(v) || text.includes('.') ? v.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : String(Math.trunc(v));
+  return v !== Math.trunc(v) || text.includes('.') ? trimEndChars(v.toFixed(8), '0').replace(/\.$/, '') : String(Math.trunc(v));
 }
 
 function xlsxPartWanted(name: string): boolean {

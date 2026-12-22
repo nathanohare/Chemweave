@@ -96,7 +96,7 @@ export interface ZoteroLink {
 
 /** "123456", "users/123456", "groups/98765" or a group's link (zotero.org/groups/98765/its-name/items) as the library's path; null when it isn't one. */
 export function zoteroLibrary(text: string): string | null {
-  const t = text.trim().replace(/^https?:\/\/(?:www\.)?zotero\.org\//, '').replace(/\/+$/, '');
+  const t = trimEndChars(text.trim().replace(/^https?:\/\/(?:www\.)?zotero\.org\//, ''), '/');
   if (/^\d+$/.test(t)) return `users/${t}`;
   const m = /^(users|groups)\/(\d+)(?:\/|$)/.exec(t);
   return m ? `${m[1]}/${m[2]}` : null;

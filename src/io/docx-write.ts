@@ -2704,7 +2704,8 @@ class DocxWriter {
     }
     out.push(`<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>`);
     // the character styles (Emphasis, Strong, Compound Number and the person's own)
-    for (const cs of Object.values(this.charStyles)) out.push(charStyleXml(cs, builtIn, this.themeKept, this.charStyles));
+    const above = charAncestry(this.charStyles);
+    for (const cs of Object.values(this.charStyles)) out.push(charStyleXml(cs, builtIn, this.themeKept, above));
     // formulas look like any other text in Word: the style only marks them, so they stay formulas when opened here
     out.push(`<w:style w:type="character" w:customStyle="1" w:styleId="${FORMULA_STYLE}"><w:name w:val="Chemical Formula"/><w:basedOn w:val="DefaultParagraphFont"/><w:uiPriority w:val="1"/></w:style>`);
     // the table styles the tables use, as Word's own (so Word draws them as they are drawn here)
@@ -3388,23 +3389,36 @@ function keptStyleXml(k: { xml: string }, numIds: ReadonlyMap<string, string>): 
   }).replace(/<w:pPr><\/w:pPr>/g, '<w:pPr/>');
 }
 
-/** A character style: only what it sets. */
-function charStyleXml(s: CharStyle, builtIn: (name: string) => string | null = wordBuiltInName, themes = true, ours: Record<string, CharStyle> = {}): string {
+type CharLook = 'font' | 'size' | 'bold' | 'italic' | 'color' | 'allCaps' | 'smallCaps' | 'strike' | 'underline';
+
+/** What each character style and those it is based on set, or null for one that leads to a loop: each style is read once, so a chain of any length takes time in step with it. */
+function charAncestry(ours: Record<string, CharStyle>): Map<string, ReadonlySet<CharLook> | null> {
+  const done = new Map<string, ReadonlySet<CharLook> | null>();
+  for (const id of Object.keys(ours)) {
+    const way: string[] = [], on = new Set<string>();
+    let b: string | undefined = id;
+    // bounded: each style is taken once (`on`, `done`)
+    while (b && Object.hasOwn(ours, b) && !done.has(b) && !on.has(b)) { on.add(b); way.push(b); b = ours[b].basedOn; }
+    let set: ReadonlySet<CharLook> | null = b && on.has(b) ? null : (b ? done.get(b) : undefined) === null ? null : (b && done.get(b)) || new Set<CharLook>();
+    for (const x of way.reverse()) {
+      const a = ours[x];
+      const adds = [...(['font', 'size', 'bold', 'italic', 'color'] as const).filter((k) => a[k] !== undefined), ...(['allCaps', 'smallCaps', 'strike', 'underline'] as const).filter((k) => a[k])];
+      if (set && adds.some((k) => !set!.has(k))) set = new Set([...set, ...adds]);
+      done.set(x, set);
+    }
+  }
+  return done;
+}
+
+/** A character style: only what it sets. `above`: see charAncestry. */
+function charStyleXml(s: CharStyle, builtIn: (name: string) => string | null = wordBuiltInName, themes = true, above: ReturnType<typeof charAncestry> = new Map()): string {
   // based on another style here (not on itself through others): what the ones it is based on set comes
   // from them where it leaves it unset, so it says "off" where it has a property off that they have on,
   // and isn't based on them where it leaves unset a font, size, bold, italic or colour they set
-  const has = (id: string | undefined): id is string => !!id && Object.hasOwn(ours, id);
-  let chained = has(s.basedOn) && s.basedOn !== s.id;
-  const up: Partial<Record<'font' | 'size' | 'bold' | 'italic' | 'color' | 'allCaps' | 'smallCaps' | 'strike' | 'underline', boolean>> = {};
-  for (let b = s.basedOn, seen = new Set([s.id]); chained && has(b); b = ours[b].basedOn) {
-    if (seen.has(b)) { chained = false; break; }
-    seen.add(b);
-    const a = ours[b];
-    for (const k of ['font', 'size', 'bold', 'italic', 'color'] as const) if (a[k] !== undefined) up[k] = true;
-    for (const k of ['allCaps', 'smallCaps', 'strike', 'underline'] as const) if (a[k]) up[k] = true;
-  }
-  if (chained && (['font', 'size', 'bold', 'italic', 'color'] as const).some((k) => up[k] && s[k] === undefined)) chained = false;
-  const off = (k: 'allCaps' | 'smallCaps' | 'strike' | 'underline') => chained && !!up[k];
+  const up = s.basedOn ? above.get(s.basedOn) : undefined;
+  let chained = !!up;
+  if (chained && (['font', 'size', 'bold', 'italic', 'color'] as const).some((k) => up!.has(k) && s[k] === undefined)) chained = false;
+  const off = (k: 'allCaps' | 'smallCaps' | 'strike' | 'underline') => chained && up!.has(k);
   const own = WORD_CHAR[s.id];
   // (Word's own by its name too: Book Title, Subtle Reference...)
   const word = own ? null : builtIn(s.name);

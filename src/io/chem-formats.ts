@@ -1386,7 +1386,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         } else if (mrv && sym === 'L') {
           Object.assign(a, atomListAtom([], false));
         }
-        if (own && own !== a.sym && !a.list) aliasAtom(a, own);
+        if (own && own !== a.sym && !a.list) { aliasAtom(a, own); Object.assign(a, cutMark(r.mrvAlias!)); }
         const chg = parseInt(r.formalCharge ?? '', 10), iso = parseInt(r.isotopeNumber ?? r.isotope ?? '', 10), map = parseInt(r.mrvMap ?? '', 10);
         if (chg) a.charge = chg;
         // (an alias of D or T is the atom's mass, as in a Ketcher file)

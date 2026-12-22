@@ -6,14 +6,15 @@
 // built in the test.
 
 import { describe, expect, it } from 'vitest';
-import { strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { newDocument } from '../src/document/document';
 import { wordOf } from './hostile-office-files';
 import { readDocx } from '../src/io/docx-read';
 import { writeDocx } from '../src/io/docx-write';
 import { readOds } from '../src/io/ods';
 import { unwrapAlt } from '../src/io/pptx-read';
 import { queryNotes, readScene } from '../src/io/chem-formats';
-import { dataStart, parseHrms, parseYield, isData, itemSpans, sentences } from '../src/si/si-import';
+import { dataStart, eeDiffer, parseDr, parseEe, parseHrms, parseYield, isData, itemSpans, sentences } from '../src/si/si-import';
 import { reagentPieces } from '../src/chem/stoichiometry';
 import { roman } from '../src/chem/electrons';
 import { splitCharge } from '../src/chem/species';
@@ -62,6 +63,21 @@ describe('Word styles based one on another', () => {
     expect(performance.now() - w).toBeLessThan(5000);
   }, 300_000);
 
+  it('20,000 character styles deep are written back in seconds, with what a style turns off', async () => {
+    const n = 20_000, deps = { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } };
+    const charStyles = Object.fromEntries(Array.from({ length: n }, (_, i) => [`C${i}`, { id: `C${i}`, name: `C${i}`, ...(i ? { basedOn: `C${i - 1}` } : { allCaps: true, bold: true }), ...(i === 1 ? { bold: false } : {}), ...(i > 1 ? { bold: true } : {}) }]));
+    // (two based on each other, and one on them, are based on neither)
+    Object.assign(charStyles, { L1: { id: 'L1', name: 'L1', basedOn: 'L2' }, L2: { id: 'L2', name: 'L2', basedOn: 'L1' }, L3: { id: 'L3', name: 'L3', basedOn: 'L1' } });
+    const w = performance.now();
+    const out = await writeDocx({ ...newDocument(), runs: [{ text: 'Benzene' }], charStyles } as never, deps);
+    expect(performance.now() - w).toBeLessThan(5000);
+    const xml = strFromU8(unzipSync(out)['word/styles.xml']);
+    const style = (id: string) => xml.split('<w:style ').find((s) => s.includes(`w:styleId="${id}"`))!;
+    expect(style(`C${n - 1}`)).toContain(`<w:basedOn w:val="C${n - 2}"/>`);
+    expect(style(`C${n - 1}`)).toContain('<w:caps w:val="0"/>');
+    for (const id of ['C0', 'L1', 'L2', 'L3']) expect(style(id)).toContain('<w:basedOn w:val="DefaultParagraphFont"/>');
+  }, 60_000);
+
   it('table styles 130,000 deep open', async () => {
     const n = 130_000;
     const table = `<w:tbl><w:tblPr><w:tblStyle w:val="S${n - 1}"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Benzene</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>`;
@@ -98,6 +114,12 @@ describe('long runs of one character', () => {
     expect(timed(() => itemSpans(s))).toBeLessThan(BUDGET);
     expect(timed(() => isData(s))).toBeLessThan(BUDGET);
     expect(itemSpans('94.7368421052632% ee').map((x) => x[0])).toEqual(['ee']);
+    // (each value in the text is read on its own too)
+    for (const t of ['ee = ' + '1'.repeat(100_000) + ' x', 'HPLC: tR = ' + '1'.repeat(100_000), 'HRMS (ESI) calcd for C9H8O4 [M+H]+ ' + '1'.repeat(100_000) + ', found ' + '2'.repeat(100_000)]) {
+      expect(timed(() => { parseEe(t); eeDiffer(t); parseHrms(t); parseYield(t); parseDr(t); })).toBeLessThan(BUDGET);
+    }
+    // (a long number is read as written, not from its last digits)
+    expect(parseYield('1234567890123 mg')[0]).toMatchObject({ mass: '1234567890123' });
     expect(JSON.stringify(parseYield('12.5 mg, 94.7368421052632%')[0])).toContain('94.7368421052632');
   }, 120_000);
 
@@ -132,7 +154,7 @@ describe('long runs of one character', () => {
 describe('numbers and lists of any size', () => {
   it('an oxidation state past what Roman numerals reach is written in digits', () => {
     expect(roman(-10_000_000)).toBe('−10000000');
-    expect(roman(10_000_000)).toBe('10000000');
+    expect(roman(10_000_000)).toBe('+10000000');
     expect(roman(NaN)).toBe('');
     expect(roman(Infinity)).toBe('');
     expect([0, 2, 4, 8, -1].map(roman)).toEqual(['0', 'II', 'IV', 'VIII', '−I']);
@@ -163,7 +185,7 @@ describe('labels cut when a chemistry file is opened', () => {
     expect(notes('mrv', marvin(`elementType="R" mrvAlias="${long}"`))).toEqual(one);
     expect(notes('mrv', marvin(`elementType="${long}"`))).toEqual(one);
     expect(notes('cml', cml('x'.repeat(200)))).toEqual([]);
-    // (an alias on an atom that is an element isn't its label: nothing of it is shown, so nothing is said)
-    expect(notes('mrv', marvin(`elementType="C" mrvAlias="${long}"`))).toEqual([]);
+    // (an alias on an atom that is an element is shown in its place)
+    expect(notes('mrv', marvin(`elementType="C" mrvAlias="${long}"`))).toContain(one[0]);
   });
 });

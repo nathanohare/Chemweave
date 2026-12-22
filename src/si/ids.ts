@@ -64,8 +64,8 @@ export function bumpedName(base: string, n: number): string {
 /** A short folder-safe name from a display name: "1-(4-Methoxyphenyl)ethan-1-ol" → "1-4-methoxyphenyl-ethan-1-ol". */
 export function slugify(name: string, maxLen = 40): string {
   // accents are dropped (é → e); any other character outside A–Z and 0–9 (β, –) separates
-  const text = name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
-  return avoidDeviceName(text.slice(0, maxLen).replace(/-+$/, '') || 'untitled');
+  const text = trimChars(name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9]+/g, '-'), '-').toLowerCase();
+  return avoidDeviceName(trimEndChars(text.slice(0, maxLen), '-') || 'untitled');
 }
 
 /** A file name the person typed, made legal on Windows, macOS and Linux and kept readable. */

@@ -173,16 +173,17 @@ export const sup = (s: string | number) => String(s).replace(/[\d+\-−]/g, (d) 
 
 /**
  * Oxidation states written as Roman numerals, as in Pd(II); 0 as 0, negative ones with a minus. Past
- * 3,999, or not a number at all, in digits (a damaged file's charge can be any number: counted out in
+ * 100 in digits, and nothing for what is no number (a damaged file's charge can be any number: counted out in
  * X's, a trillion never ends).
  */
 export function roman(n: number): string {
   if (n === 0) return '0';
+  if (!Number.isFinite(n)) return '';
   // (numerals only for a number an oxidation state could be; a larger one in digits)
   if (!(Math.abs(n) <= 100)) return signed(n);
   const sign = n < 0 ? '−' : '';
   let v = Math.abs(n), out = '';
-  for (const [k, r] of [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as [number, string][]) while (v >= k) { out += r; v -= k; } // bounded: n ≤ 3,999 (checked above)
+  for (const [k, r] of [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as [number, string][]) while (v >= k) { out += r; v -= k; } // bounded: n ≤ 100 (checked above)
   return sign + out;
 }
 

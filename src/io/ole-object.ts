@@ -4,6 +4,7 @@
 // in the file's own program when the object is double-clicked). Written from Microsoft's
 // published descriptions ([MS-CFB], [MS-OLEDS]) and the Office Open XML standard.
 
+import { trimEndChars } from '../text/space-runs';
 import { cfbAllStreams, cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
 import { isCdx } from './cdx';
 import { zipHas } from './ooxml';
@@ -294,7 +295,7 @@ export function progIdOf(cfb: Uint8Array): string | null {
     if (skipStr() && skipStr() && at + 4 <= c.length) {
       const n = dv.getUint32(at, true);
       if (n > 1 && n < 256 && at + 4 + n <= c.length) {
-        const prog = String.fromCharCode(...c.subarray(at + 4, at + 4 + n - 1)).replace(/\0+$/, '');
+        const prog = trimEndChars(String.fromCharCode(...c.subarray(at + 4, at + 4 + n - 1)), '\0');
         if (/^[A-Za-z][\w.-]*$/.test(prog)) return prog;
       }
     }

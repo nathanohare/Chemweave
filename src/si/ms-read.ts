@@ -23,7 +23,7 @@ import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
-import { trimEndChars } from '../text/space-runs';
+import { trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { WORD_MAX_COLS } from '../table';
 
@@ -157,7 +157,7 @@ const isUpper = (c: string): boolean => !!c && c !== c.toLowerCase() && c === c.
 export function dehyphenate(textIn: string): string {
   const text = textIn.replace(/\xad\s*\n\s*/g, '').replace(/\xad/g, '');
   const joined = text.replace(/([\p{L}\p{N}_])-\n(\S)/gu, (_m, before: string, after: string, offset: number) => {
-    const word = /\S*$/.exec(text.slice(0, offset + before.length))![0];
+    const upTo = text.slice(0, offset + before.length), word = upTo.slice(trimEndWhere(upTo, (c) => !/\s/.test(c)).length);
     const piece = word.split('-').pop() ?? '';
     const keep = /[\d,()[\]']/.test(piece) || Array.from(piece).length <= 1 || HYPHEN_PREFIXES.has(piece.toLowerCase())
       || /^\d/.test(after) || '(['.includes(after[0]) || isUpper(after[0]);

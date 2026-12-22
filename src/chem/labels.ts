@@ -1,6 +1,7 @@
 // Atom labels: reading label text ("OMe", "CO2Et", "NHBoc"), choosing which way it runs
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
+import { trimEndChars } from '../text/space-runs';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
@@ -251,7 +252,7 @@ const formulaLike = (k: string): boolean => {
   if (NAMES_NOT_FORMULAS.has(k)) return false;
   const rest = k.replace(NAMED_GROUPS, '');
   const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
-  if (parts.join('') !== rest || !parts.every((x) => { const el = x.replace(/\d+$/, ''); return el !== 'D' && el !== 'T' && elementNumber(el) !== undefined; })) return false;
+  if (parts.join('') !== rest || !parts.every((x) => { const el = trimEndChars(x, '0123456789'); return el !== 'D' && el !== 'T' && elementNumber(el) !== undefined; })) return false;
   return /\d/.test(k) || rest !== k || parts.length < 5;
 };
 // (names kept whole only because D and T are not counted as elements, COD: read as D or T, they
@@ -261,7 +262,7 @@ const formulaLike = (k: string): boolean => {
 const DT_FORMULA = (k: string): boolean => {
   const rest = k.replace(NAMED_GROUPS, '');
   const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
-  return /[DT]/.test(rest) && parts.join('') === rest && parts.every((x) => { const e = x.replace(/\d+$/, ''); return e === 'D' || e === 'T' || elementNumber(e) !== undefined; });
+  return /[DT]/.test(rest) && parts.join('') === rest && parts.every((x) => { const e = trimEndChars(x, '0123456789'); return e === 'D' || e === 'T' || elementNumber(e) !== undefined; });
 };
 const nickNames = () => Object.keys(NICKNAMES)
   .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))

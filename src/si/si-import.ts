@@ -21,7 +21,7 @@ import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, run
 import { outline } from './si-import-text';
 import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
-import { oneSpace, trimEndChars } from '../text/space-runs';
+import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { drPattern } from './dr';
 
@@ -210,6 +210,12 @@ function stripLeading(runs: Run[], chars: string): Run[] {
 // ---------------------------------------------------------------------- data values
 
 // What a pattern may not follow (Python's lookbehinds), checked in code: old WebKit has none.
+/**
+ * The text with each run of more than 30 digits, which is no value, as # signs (as many, so places stay the same): a pattern
+ * looking for a number and its unit reads such a run again from each of its digits, minutes for a damaged file's.
+ */
+const noLongDigits = (text: string): string => text.replace(/\d{31,}/g, (d) => '#'.repeat(d.length));
+
 const notFollowing = (chars: RegExp) => (m: RegExpExecArray, t: string): boolean => m.index === 0 || !chars.test(charBefore(t, m.index));
 // (\w as rx() reads it: Unicode letters and digits)
 const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
@@ -226,7 +232,7 @@ export const KEYS: [string, RegExp][] = [
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
-  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:%\\s?ee\\b|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?r\\.)(?=\\s*[=:]|\\s(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
+  ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,20})?\\s?(?:%\\s?ee\\b|:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:er\\b|e\\.\\s?r\\.))|\\b(?:ee|er|e\\.\\s?r\\.)(?=\\s*[=:]|\\s(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?[:%])', '',
     // (a percentage ee, or a ratio before er, does not go on from a word or a point)
     (m, t) => !/^[\d<≤>≥]/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
@@ -241,8 +247,8 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
 // (digits counted: a run of tens of thousands of them was read again from each)
-const MASS = rx('(?P<v>\\d{1,9}(?:\\.\\d{1,20})?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
-const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d{1,9}(?:\\.\\d{1,20})?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
+const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
+const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
   // (nor one after its own "ee", "ee 97%", or the end of such a number)
   (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.)\s?[=:]?\s?[<>≤≥]?\s?|[\d.])$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
@@ -368,7 +374,7 @@ const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = oneSpace(subToDigits(textIn));
+  const text = noLongDigits(oneSpace(subToDigits(textIn)));
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
@@ -603,7 +609,8 @@ function yieldNote(text: string, percent: { index: number; end: number }): [stri
 }
 
 /** From "Isolated Yield: 1.25 g (64%) as a pale-yellow crystalline solid.": the Yield field's value, the physical state, and whether there is more. */
-export function parseYield(text: string): [Values, string, boolean] {
+export function parseYield(textIn: string): [Values, string, boolean] {
+  const text = noLongDigits(textIn);
   const body = sub(rx('^\\s*(?:[Ii]solated\\s+)?[Yy]ield\\s*:\\s*'), '', text);
   const value: Values = {};
   let rest = body;
@@ -740,7 +747,7 @@ const DR_LABELLED = rx(`(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*${drPat
 
 export function parseDr(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
-  const text = oneSpace(textIn);
+  const text = noLongDigits(oneSpace(textIn));
   const m = search(DR_LABELLED, text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
@@ -757,7 +764,7 @@ const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\
 
 /** Whether a text gives more than one ee or er that differ, "97:3 er (major), 80:20 er (minor)": there is one box. (An ee beside the er it comes from is one.) */
 export function eeDiffer(textIn: string): boolean {
-  const text = oneSpace(textIn), ers: number[] = [], ees: number[] = [];
+  const text = noLongDigits(oneSpace(textIn)), ers: number[] = [], ees: number[] = [];
   const ratio = (v: string): void => { const [a, b] = v.replace(/[<≤>≥\s]/g, '').split(':').map(Number); if (a + b > 0) ers.push((Math.abs(a - b) / (a + b)) * 100); };
   for (const m of finditer(RATIO_ER, text)) ratio(m.group('v')!);
   for (const m of finditer(rx('\\b(?:er|e\\.\\s?r\\.)\\s*[=:]?\\s*[<≤>≥]?\\s*(?P<v>\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), text)) ratio(m.group('v')!);
@@ -769,7 +776,7 @@ export function eeDiffer(textIn: string): boolean {
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = oneSpace(textIn);
+  const text = noLongDigits(oneSpace(textIn));
   const value: Values = {};
   let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
   if (m) value.value = m.group('v')!.replace(/\s+/g, '') + '% ee';
@@ -820,7 +827,7 @@ function citesReferences(bracketed: string | undefined, bare: string | undefined
   if (bare === undefined) return !(/^\s*\(/.test(all) && /\d\s*$/.test(before));      // ("75 (12)": an issue number; "compound 12 [3]" cites 3)
   if (/^\s/.test(all)) return /(?:^|\s)(?!(?:vol|coll|ser|suppl|fig|eq|pt|chap|no)\.)[a-z]{3,}[.)]$/.test(before)
     || /(?:^|[\s(])(?:literature|reported|described|published|previously|before|earlier|elsewhere|reports?|refs?\.?|references?|al\.?|works?|stud(?:y|ies))$/i.test(before);
-  const word = /\S*$/.exec(before)![0];
+  const word = before.slice(trimEndWhere(before, (c) => !/\s/.test(c)).length);
   // (a formula's count, not a superscript: CDCl3, Pd(PPh3)4, DMSO-d6)
   if (!word.endsWith('.') && (/[A-Z][^.]*[A-Z]/.test(word) || /^[A-Z][a-z]?$/.test(word) || /-d$/.test(word))) return false;
   return /[a-z.)]$/.test(before);
@@ -857,7 +864,8 @@ export function citations(textIn: string): [string, string[]] {
 // ---------------------------------------------------------------------- one compound
 
 /** [kind, start, end] of every value in a data paragraph, in order. */
-export function itemSpans(text: string): [string, number, number][] {
+export function itemSpans(textIn: string): [string, number, number][] {
+  const text = noLongDigits(textIn);
   const starts: [number, string][] = [];
   for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([m.index, kind]);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
@@ -1105,8 +1113,8 @@ const SENTENCE_START = rx('\\s+(?=[A-Z0-9(\\[])', '', (m, t) => m.index > 0 && /
 
 /** How much of a sentence's start is looked at to tell a value there (a label, a few words and the value's name). */
 const START_REACH = 400;
-/** The most sentences that start as data do which are then read whole to tell (a real paragraph has one or two). */
-const WHOLE_CHECKS = 50;
+/** The most text read, in characters, to tell whether sentences that start as data do are (each is read with all after it; a real paragraph has one or two). */
+const MOST_CHECKED = 2_000_000;
 
 /** Where the data begin in a paragraph that starts with the procedure; 0 if it starts with data or has none. */
 export function dataStart(text: string): number {
@@ -1122,12 +1130,12 @@ export function dataStart(text: string): number {
     return !!(match(STATE, unlabeled) || (first.length && first[0][1] <= 3));
   };
   if (startsWithData(text)) return 0;      // (the whole paragraph is data)
-  let checks = 0;
+  let read = 0;
   for (const m of finditer(SENTENCE_START, text)) {
     const rest = text.slice(m.end), end = rest.indexOf('. ');
     if (!startsWithData(rest) && !match(YIELD_WORD, end < 0 ? rest : rest.slice(0, end))) continue;
     if (isData(rest)) return m.end;
-    if (++checks >= WHOLE_CHECKS) break;
+    if ((read += rest.length) > MOST_CHECKED) break;
   }
   return 0;
 }

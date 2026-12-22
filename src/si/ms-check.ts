@@ -585,7 +585,7 @@ export function sameDr(a: string, b: string): boolean {
 /** Names are compared ignoring spacing, capitals, kinds of hyphens and quotes and a final full stop. */
 export function nameKey(name: string): string {
   const text = P.normalize(name).replace(/`/g, "'").replace(/″/g, "''").replace(/"/g, "''");
-  return text.replace(/\s+/g, '').toLowerCase().replace(/ß/g, 'ss').replace(/\.+$/, '');
+  return trimEndChars(text.replace(/\s+/g, '').toLowerCase().replace(/ß/g, 'ss'), '.');
 }
 
 /** Names agree as nameKey() says, or once hyphens are left out too. */

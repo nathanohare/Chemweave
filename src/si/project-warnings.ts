@@ -8,6 +8,7 @@
 // placed as a figure, a table's picture or an Attachment section's file with pages that could not
 // be drawn when it was last compiled. Warnings never block anything.
 
+import { trimEndChars } from '../text/space-runs';
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
 import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
@@ -313,7 +314,7 @@ async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
   for (const s of [...p.sections.filter((x) => x.type === 'xray'), ...[...p.anchored.values()].flat()]) {
     const { error, note } = await xrayCheck(p, s);
     // (one full stop after the error, whether or not its own message ended with one)
-    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error.trim().replace(/\.+$/, '')}. It is omitted from the SI until it can be drawn.`, ['section', s.id]));
+    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${trimEndChars(error.trim(), '.')}. It is omitted from the SI until it can be drawn.`, ['section', s.id]));
     // (drawn, but without the molecules its symmetry would add)
     else if (note) out.push(pw('xray', `X-ray structure “${s.name}”: ${note}`, ['section', s.id]));
   }

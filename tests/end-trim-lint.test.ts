@@ -18,7 +18,7 @@ export const KNOWN: Record<string, number> = {};
 
 /** Where the atom of a pattern's source that starts at `i` ends: an escape, a bracketed set, a group, or one character. */
 function atomEnd(src: string, i: number): number {
-  if (src[i] === '\\') return i + 2;
+  if (src[i] === '\\') return i + (/^\\(?:[pPu]\{[^}]*\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/.exec(src.slice(i))?.[0].length ?? 1);
   if (src[i] === '[') {
     for (let j = i + 1; j < src.length; j++) { if (src[j] === '\\') j++; else if (src[j] === ']' && j > i + 1) return j + 1; }
     return src.length;
@@ -49,14 +49,13 @@ function alternatives(src: string): string[] {
 }
 
 /**
- * Whether `atom` matches one character of white space or a set of them: `\s`, `\n`, a space, a
- * bracketed set, or a group of such alternatives (in a group, a plain character too: `(?:\s|x)`).
+ * Whether `atom` matches one character: an escape (`\s`, `\.`, `\0`, `\p{L}`), a bracketed set, a plain character,
+ * or a group of such alternatives (`(?:\s|x)`).
  */
-function oneChar(atom: string, inGroup = false): boolean {
-  if (/^\\[snrt]$/.test(atom) || atom === ' ' || (atom.startsWith('[') && atomEnd(atom, 0) === atom.length)) return true;
-  if (inGroup && (/^\\.$/.test(atom) || (atom.length === 1 && !'()[]|.^$+*?{}'.includes(atom)))) return true;
+function oneChar(atom: string): boolean {
+  if (/^\\[^bB1-9k]/.test(atom) || (atom.length === 1 && !'()[]|^$+*?{}'.includes(atom)) || (atom.startsWith('[') && atomEnd(atom, 0) === atom.length)) return true;
   const g = /^\((?:\?:)?([\s\S]*)\)$/.exec(atom);
-  return !!g && atomEnd(atom, 0) === atom.length && alternatives(g[1]).every((a) => a !== '' && atomEnd(a, 0) === a.length && oneChar(a, true));
+  return !!g && atomEnd(atom, 0) === atom.length && alternatives(g[1]).every((a) => a !== '' && atomEnd(a, 0) === a.length && oneChar(a));
 }
 
 /**
@@ -133,7 +132,10 @@ describe('end-anchored trims', () => {
       "a.replace(/^\\s+|[ \\t]*$/g, '');",
       "a.replace(/(?:ab)+$/, '');",
       "a.replace(/a|\\d+$/, '');",
+      "a.replace(/\\.+$/, '');",
+      "a.replace(/-+$/, '');",
+      "a.replace(/\\p{L}*$/u, '');",
     ].join('\n');
-    expect(endTrims('a.ts', code)).toEqual([1, 2, 3, 4, 5, 10, 11, 12]);
+    expect(endTrims('a.ts', code)).toEqual([1, 2, 3, 4, 5, 7, 10, 11, 12, 14, 15, 16, 17]);
   });
 });

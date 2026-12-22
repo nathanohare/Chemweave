@@ -15,6 +15,7 @@
 // Language schema (citationstyles.org, csl-citation.json and csl-data.json), Zotero's document
 // data by its Word integration's source, EndNote's record by its XML export format.
 
+import { trimEndChars } from '../text/space-runs';
 import { parseNoDoctype } from '../io/xml';
 import { cleanRef, findDuplicate, newRefId, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
@@ -306,7 +307,7 @@ export function readCiteField(instr: string, data?: string): ManagerCite | null 
     const inline = ins.replace(/^ADDIN\s+EN\.CITE\s*/i, '');
     if (/^<EndNote\b/i.test(inline)) return fromEndNote(inline);
     // (EndNote's field data often ends with a NUL after </EndNote>, which no XML parser takes)
-    if (data) { try { return fromEndNote(fromBase64(data).replace(/\0+$/, '')); } catch { return null; } }
+    if (data) { try { return fromEndNote(trimEndChars(fromBase64(data), '\0')); } catch { return null; } }
   }
   return null;
 }
