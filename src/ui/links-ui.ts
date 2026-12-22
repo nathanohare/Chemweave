@@ -8,7 +8,7 @@ import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
 import { onAnotherComputer } from '../io/network-place';
-import { SHOW_TOOLS, describeLink, doiOf, filePath, keyOfLink, linkKind, normalizeLink, slideOfLink, type LinkKind, type LinkPlace } from '../links';
+import { SHOW_TOOLS, describeLink, doiOf, filePath, joinPlace, keyOfLink, linkKind, normalizeLink, slideOfLink, splitPlace, type LinkKind, type LinkPlace } from '../links';
 import { askOpen, shownPath } from './confirm';
 import { BLANK_START, INVISIBLE_START } from '../text/invisible';
 import { shownUrl, withoutPassword, withoutPasswords } from '../web-error';
@@ -105,7 +105,8 @@ export async function followLink(given: string): Promise<void> {
     if (!filePath(link).replace(BLANK_START, '')) { refuse(); return; }
     // (the path as written: a file whose name starts with a space keeps it; only the characters
     // before it that show as nothing and are no space are dropped, invisible.ts INVISIBLE_START)
-    const path = wholePath(filePath(/^[a-z][a-z0-9+.-]+:/i.test(link) ? link : given.replace(INVISIBLE_START, '')));
+    // (and without the place in the file, Book2.xlsx#Sheet1!A1: the file is what opens)
+    const path = wholePath(filePath(splitPlace(/^[a-z][a-z0-9+.-]+:/i.test(link) ? link : given.replace(INVISIBLE_START, '')).file));
     // (nor once it is read as a path: file:ms-msdt:… is ms-msdt:… by then; a drive letter, C:, is one letter)
     if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(BLANK_START, ''))) { refuse(); return; }
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
@@ -318,12 +319,14 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const file = document.createElement('div');
     const pathIn = document.createElement('input');
     pathIn.placeholder = 'C:\\Users\\…\\Spectra\\4a 1H.mnova';
-    pathIn.value = startKind === 'file' ? filePath(start) : '';
+    // (joinPlace: a # in the file's own name stays part of it, one that starts a place in the file stays that)
+    const at = splitPlace(start);
+    pathIn.value = startKind === 'file' ? joinPlace(filePath(at.file), at.place) : '';
     const pick = document.createElement('button');
     pick.type = 'button';
     pick.textContent = 'Browse…';
     pick.hidden = !isTauri();
-    pick.addEventListener('click', () => void browse().then((p) => { if (p) { pathIn.value = p; if (!textIn.value) textIn.value = baseName(p); } }));
+    pick.addEventListener('click', () => void browse().then((p) => { if (p) { pathIn.value = joinPlace(p, ''); if (!textIn.value) textIn.value = baseName(p); } }));
     const fileRow = row('File', pathIn, pick);
     addInfo(fileRow.firstElementChild, 'Canvases, documents, presentations and spreadsheets open here; other files open in their default program. A relative path is relative to this file.');
     file.append(fileRow);

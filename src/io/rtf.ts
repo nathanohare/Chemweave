@@ -22,12 +22,13 @@ import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
+import { uprightPicture } from '../render/upright';
 import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
-import { linkFromTarget, officeTarget } from '../links';
+import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
@@ -348,8 +349,7 @@ const FORMAT_NFC: Record<NumFormat, number> = { decimal: 0, upperRoman: 1, lower
 export function hyperlinkOf(inst: string): string | undefined {
   const got = hyperlinkParts(inst, true);
   if (!got) return undefined;
-  const address = got.file ? linkFromTarget(got.file) : '';
-  return got.mark ? `${address}#${got.mark}` : address;
+  return got.file ? linkFromTarget(got.file, got.mark) : `#${got.mark}`;
 }
 
 /** A section as read (see RtfReader.first): where it starts (its first paragraph), how, and its own settings. */
@@ -2871,7 +2871,8 @@ class RtfWriter {
     const quoted = (v: string) => rtfText(v.split('\\').join('\\\\').split('"').join('%22'));
     const head = headingLinkPara(link);
     if (head >= 0) link = `#${tocMark(head)}`;
-    const inst = link.startsWith('#') ? `HYPERLINK \\\\l "${quoted(link.slice(1))}"` : `HYPERLINK "${quoted(officeTarget(link))}"`;
+    const { target, place } = link.startsWith('#') ? { target: '', place: link.slice(1) } : officeLink(link);
+    const inst = `HYPERLINK${target ? ` "${quoted(target)}"` : ''}${place ? ` \\\\l "${quoted(place)}"` : ''}`;
     return `{\\field{\\*\\fldinst{${inst}}}{\\fldrslt{${result}}}}`;
   }
 
@@ -3059,6 +3060,10 @@ class RtfWriter {
       const part = await croppedPart(got.bytes, mime, crop, w, h, this.deps);
       if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
       return this.pictureBytes(part, 'png', w, h, px && { w: Math.max(1, Math.round(px.w * (1 - crop.l - crop.r))), h: Math.max(1, Math.round(px.h * (1 - crop.t - crop.b))) });
+    }
+    if (mime === 'image/jpeg') {
+      const up = await uprightPicture(got, this.deps.svgToPng);
+      return this.pictureBytes(up.bytes, up.mime === 'image/png' ? 'png' : 'jpeg', w, h, up === got ? px : undefined);
     }
     // (a metafile a PNG can't be made of goes in as it is, a WMF without its file's placeable header, which RTF has no place for)
     if (mime === 'image/x-wmf') return this.pictureBytes(isPlaceable(got.bytes) ? got.bytes.subarray(PLACEABLE_SIZE) : got.bytes, 'wmf', w, h);

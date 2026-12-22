@@ -3,7 +3,7 @@
 // Headings, Total, Input, Output, the Accent styles and the number styles) and the workbook's
 // theme (its colours and fonts, Excel's Themes, Colours and Fonts menus).
 
-import { dismissPopupMenu } from './popup-menu';
+import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { textAnglePic } from './select-gallery';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
@@ -12,7 +12,6 @@ import { growToMerges, type Sheet, type CellStyle, type Workbook, type Border } 
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
 import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
-import { keyForWindowOver } from './window-drop';
 
 export interface LookHost {
   readonly view: SheetView;
@@ -28,22 +27,13 @@ export function galleryMenu(x: number, y: number, cls: string, fill: (m: HTMLDiv
   const m = document.createElement('div');
   m.className = `menu popup-menu ${cls}`;
   m.setAttribute('role', 'menu');
-  const off = () => {
-    document.removeEventListener('pointerdown', close, true);
-    document.removeEventListener('keydown', close, true);
-  };
-  const shut = () => { m.remove(); off(); };
-  const close = (e: Event) => {
-    if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
-    if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
-    shut();
-  };
-  fill(m, shut);
+  let off = () => {};
+  fill(m, () => { m.remove(); off(); });
   document.body.append(m);
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
   m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-  setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+  off = closeOutside(m);
   return m;
 }
 

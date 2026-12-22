@@ -1,12 +1,14 @@
 // Chemistry functions that need no structure: SIGMA, the Hammett substituent constant of a
 // group, for Hammett plots (Fit Line > Hammett). The values are the table the pKa estimates use
-// (src/chem/pka.ts), from Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165.
+// (src/chem/pka.ts), then the Knowledge Base's own (src/kb/hammett.ts) for every other group it has,
+// both from Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165.
 
 import { SIGMA } from '../chem/pka';
+import { HAMMETT, type Hammett } from '../kb/hammett';
 import { FnDef, omitted, textArg } from './args';
 import { ERR, isError } from './values';
 
-/** Common ways of writing a group, to the table's names (vinyl and ethynyl also as HAMMETT(…,"group") writes them, CH=CH2 and C≡CH; most of HAMMETT's other groups aren't in SIGMA's table). */
+/** Common ways of writing a group, to the table's names (vinyl and ethynyl also as HAMMETT(…,"group") writes them, CH=CH2 and C≡CH; its other groups are looked up in TABLE_GROUPS). */
 const ALIASES: Record<string, string> = {
   H: 'H', ME: 'Me', CH3: 'Me', ET: 'alkyl', C2H5: 'alkyl', IPR: 'alkyl', TBU: 'tBu', ALKYL: 'alkyl', R: 'alkyl',
   PH: 'aryl', C6H5: 'aryl', AR: 'aryl', ARYL: 'aryl', VINYL: 'vinyl', ETHENYL: 'vinyl', 'CH=CH2': 'vinyl', CHCH2: 'vinyl', C2H3: 'vinyl',
@@ -22,17 +24,36 @@ const ALIASES: Record<string, string> = {
   BPIN: 'B', 'B(OH)2': 'B', B: 'B', SIME3: 'Si', TMS: 'Si', SI: 'Si', 'PO(OET)2': 'P', P: 'P',
 };
 
+/** A group's name without its spaces, hyphens and capitals: t-Bu is TBU (t-butyl has its own values, -0.10 and -0.20). */
+const plainGroup = (group: string) => group.trim().replace(/[\s−–-]/g, '').toUpperCase();
+
+/**
+ * A group written with a hyphen or a space between S and O, which says that the O is in the chain: S-OMe, S-O-CH3 and
+ * S OMe (S–O–CH3) are not SOMe, the sulfoxide S(=O)CH3. (S-O2Me, with a number after the O, is a sulfone all the same.)
+ */
+const S_THEN_O = /^S[\s-]+O(?![\d₂₃])([^]*)$/i;
+const S_OME = HAMMETT.find((h) => h.group === 'S-OMe');
+
+/** Every group of the Knowledge Base's Hammett table, by its name there: what HAMMETT(…,"group") gives. */
+const TABLE_GROUPS = new Map<string, Hammett>(HAMMETT.map((h) => [plainGroup(h.group), h]));
+
 /** σ of a group: position "para" (or "p", the default), "meta" ("m") or "para-" ("p-", σp⁻). Null when unknown. */
 export function hammettSigma(group: string, position = 'para'): number | null {
-  // (hyphens too: t-Bu is TBU; t-butyl has its own values, -0.10 and -0.20)
   // (own names only: toString or constructor isn't a group)
   const own = (k: string) => (Object.hasOwn(ALIASES, k) ? ALIASES[k] : undefined);
-  const key = own(group.trim().replace(/[\s−–-]/g, '').toUpperCase()) ?? own(group.trim());
-  if (!key) return null;
+  const chain = S_THEN_O.exec(group.trim().replace(/[−–]/g, '-'));
+  const hyphened = chain && /^[\s-]*(?:ME|CH3|CH₃)$/i.test(chain[1]) ? S_OME : undefined;
+  // (the table has no other group of this kind: S-OPh is not SOPh, so it has no value rather than the sulfoxide's)
+  if (chain && !hyphened) return null;
+  const key = hyphened ? undefined : own(plainGroup(group)) ?? own(group.trim());
+  const listed = key ? undefined : hyphened ?? TABLE_GROUPS.get(plainGroup(group));
+  if (!key && !listed) return null;
   const p = position.trim().toLowerCase().replace(/[−–]/g, '-');
   const i = p === 'm' || p === 'meta' ? 0 : p === 'p-' || p === 'para-' || p === 'p minus' || p === 'para minus' ? 2 : p === 'p' || p === 'para' ? 1 : -1;
   if (i < 0) return null;
-  if (key === 'H') return 0;
+  // (σp⁻ is σp for a group with none measured, as in SIGMA's table; a group with neither has no value)
+  if (listed) return i === 0 ? listed.sm : i === 1 ? listed.sp : listed.spMinus ?? listed.sp;
+  if (!key || key === 'H') return 0;
   const row = SIGMA[key];
   return row ? row[i as 0 | 1 | 2] : null;
 }

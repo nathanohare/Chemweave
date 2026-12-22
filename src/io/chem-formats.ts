@@ -410,6 +410,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       // the substitution, unsaturation and ring bond counts a query asks for (0: none; BIOVIA CTfile
       // Formats 2020, property block)
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) {
         const a = atoms[parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1];
         if (!a) break;

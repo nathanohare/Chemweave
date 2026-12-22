@@ -6,13 +6,13 @@
 import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
-import { askChoice } from './ask';
+import { ask, askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
-  cellsToAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, showAllRows,
+  foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
+  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, extractCovers, extractsReplaced, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -86,7 +86,7 @@ function radios<T extends string>(name: string, legend: string, options: [T, str
 
 /** A window with a title, a form, a line for problems and OK and Cancel; `ok` returns a problem to show, or nothing to close. */
 function windowOf(title: string, cls: string, okLabel = 'Apply'): {
-  d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; onOk: (fn: () => string | void) => void; close: () => void;
+  d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; /** What the button does: a problem to show, false to keep the window open (a question is showing), or nothing to close it. */ onOk: (fn: () => string | false | void) => void; close: () => void;
 } {
   const d = el('dialog', `ask ${cls}`);
   const form = el('form');
@@ -102,10 +102,11 @@ function windowOf(title: string, cls: string, okLabel = 'Apply'): {
   const close = () => { if (d.open) d.close(); d.remove(); };
   cancel.addEventListener('click', close);
   d.addEventListener('close', () => d.remove());
-  let fn: () => string | void = () => {};
+  let fn: () => string | false | void = () => {};
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const msg = fn();
+    if (msg === false) return;
     if (msg) { problem.textContent = msg; problem.hidden = false; return; }
     close();
   });
@@ -203,7 +204,7 @@ export class SheetData {
     const matchCase = check('Match case', !!o.matchCase);
     const whole = check('Match entire cell contents', !!o.whole);
     const opts = el('details', 'sd-find-opts');
-    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? matches any single character, * matches any sequence of characters; put ~ before either to match it literally.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
+    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? matches any single character, * matches any sequence of characters; put ~ before either to match it literally. Find also matches superscripts and subscripts typed plainly (m2 finds m², Cl- finds Cl⁻), and takes a minus sign (−) and a hyphen as the same; Replace changes only exactly what is typed.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
     const status = el('p', 'muted small sd-find-status');
     const list = el('div', 'sd-find-list');
     const buttons = el('p', 'ask-buttons');
@@ -226,7 +227,7 @@ export class SheetData {
     };
     const read = (): FindOptions & { within: 'sheet' | 'workbook'; replace: string } => ({
       text: what.value, replace: by.value, matchCase: matchCase.box.checked, whole: whole.box.checked,
-      lookIn: lookIn.value as FindOptions['lookIn'], byColumns: order.value === 'cols', within: within.value as 'sheet' | 'workbook',
+      lookIn: lookIn.value as FindOptions['lookIn'], scripts: d.dataset.mode !== 'replace', byColumns: order.value === 'cols', within: within.value as 'sheet' | 'workbook',
     });
     const close = () => { this.lastFind = read(); if (d.open) d.close(); d.remove(); if (this.findWindow === d) this.findWindow = null; v.focus(); };
     findTab.addEventListener('click', () => setMode(false));
@@ -238,14 +239,19 @@ export class SheetData {
     });
     // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
     const book = v.wb, home = s;
+    const away = () => {
+      if (v.wb === book && book?.sheets.includes(home)) return false;
+      status.textContent = 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.';
+      return true;
+    };
     const go = (act: () => void) => () => {
-      if (v.wb !== book || !book?.sheets.includes(home)) { status.textContent = 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.'; return; }
+      if (away()) return;
       this.lastFind = read();
       // a pattern with hundreds of * is refused rather than matched (see wildcardSource)
       try { act(); } catch (e) { if (e instanceof WildcardTooLong) status.textContent = `${e.message}. Use fewer * in Find What.`; else throw e; }
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); go(() => this.findNext(status))(); });
-    findAll.addEventListener('click', go(() => this.findAll(list, status)));
+    findAll.addEventListener('click', go(() => this.findAll(list, status, away)));
     replOne.addEventListener('click', go(() => this.replaceOne(status)));
     replAll.addEventListener('click', go(() => this.replaceAll(status)));
     setMode(replace);
@@ -309,7 +315,7 @@ export class SheetData {
   }
 
   /** Find All: a list of every match; click one to go to it, or select them all. */
-  private findAll(list: HTMLElement, status: HTMLElement): void {
+  private findAll(list: HTMLElement, status: HTMLElement, away: () => boolean = () => false): void {
     const hits = this.matches();
     list.replaceChildren();
     status.textContent = hits.length ? `${hits.length} cell${hits.length === 1 ? '' : 's'} found.` : `Nothing found for "${this.lastFind.text}".`;
@@ -324,18 +330,19 @@ export class SheetData {
       const input = h.s.cell(h.r, h.c)?.input ?? '';
       tr.append(el('td', undefined, h.s.name), el('td', undefined, absName({ r1: h.r, c1: h.c, r2: h.r, c2: h.c })),
         el('td', undefined, this.lastFind.lookIn === 'notes' ? searchedText(h.s, h.r, h.c, 'notes') ?? '' : h.s.shownText(h.r, h.c)), el('td', undefined, input.startsWith('=') ? input : ''));
-      const go = () => { for (const x of table.querySelectorAll('tr.on')) x.classList.remove('on'); tr.classList.add('on'); this.show(h.s, h.r, h.c); };
+      const go = () => { if (away()) return; for (const x of table.querySelectorAll('tr.on')) x.classList.remove('on'); tr.classList.add('on'); this.show(h.s, h.r, h.c); };
       tr.addEventListener('click', go);
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
       table.append(tr);
     }
     const pickAll = button('Select All Found', '', 'Select every cell found on this sheet (then format them, or type and press Ctrl+Enter to fill them all)');
     pickAll.addEventListener('click', () => {
+      if (away()) return;
       const v = this.view;
       const mine = hits.filter((h) => h.s === v.sheet);
       if (!mine.length) { status.textContent = 'None of the matches are on this sheet.'; return; }
       // (the first match in the search's order is the active cell)
-      v.selectAreas(cellsToAreas(mine.map((h) => keyOf(h.r, h.c))), { r: mine[0].r, c: mine[0].c });
+      v.selectAreas(foundAreas(v.sheet!, mine.map((h) => keyOf(h.r, h.c))), { r: mine[0].r, c: mine[0].c });
       status.textContent = `Selected ${mine.length} cell${mine.length === 1 ? '' : 's'}.`;
     });
     list.append(table, pickAll);
@@ -900,7 +907,8 @@ export class SheetData {
     };
     for (const r of action.inputs.values()) r.addEventListener('change', sync);
     sync();
-    w.onOk(() => {
+    // (`agreed`: the block of cells in use the person said to write over)
+    const run = (agreed: string): string | false | void => {
       const L = readRange(list.value);
       if (!L || L.r2 <= L.r1) return 'Enter the list range: its header row and the rows under it (such as $A$1:$D$40).';
       const C = crit.value.trim() ? readRange(crit.value) : null;
@@ -909,12 +917,24 @@ export class SheetData {
       const dest = copy ? readCell(to.value.replace(/:.*$/, '')) : null;
       if (copy && !dest) return 'Enter a cell to copy the rows to (such as $K$1).';
       if (dest && copyMeetsList(dest, L)) return 'Copy the rows somewhere clear of the list.';
+      const odd = unmatchedCriterion(s, { list: L, criteria: C });
+      if (odd) return `The criteria heading ${odd.heading ? `“${odd.heading}” ` : ''}in ${cellName(odd.row, odd.col)} ${odd.heading ? 'does not match a column of the list' : 'is empty'}. Use a heading from the list’s first row.`;
       let got = { shown: 0, total: 0 };
       try {
         if (dest) {
           const pass = advancedRows(s, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest });
           if (!fitsOnSheet({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 })) {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
+          }
+          const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
+          if (block !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
+            const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
+            void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
+              if (!ok || !w.d.isConnected || v.sheet !== s) return;
+              const msg = run(block);
+              if (msg) w.fail(msg); else if (msg !== false) w.close();
+            });
+            return false;
           }
         }
         this.host.edit('Advanced Filter', (sh) => { got = applyAdvancedFilter(sh, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest }); },
@@ -925,7 +945,8 @@ export class SheetData {
       }
       this.host.flash(copy ? `Copied ${got.shown} of ${got.total} rows.` : `${got.shown} of ${got.total} rows show. Data ▸ Clear shows them all again.`, 6000);
       return undefined;
-    });
+    };
+    w.onOk(() => run(''));
     open(w, crit);
   }
 
