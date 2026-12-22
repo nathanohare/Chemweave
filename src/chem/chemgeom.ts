@@ -5,6 +5,7 @@
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
 import { SYMBOLS, tablePosition } from './elements';
+import { keepChairs } from './ring-views';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
@@ -570,12 +571,14 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   const side = swingQ ? sq! : sp!;
   const t = swingQ ? turn : -turn;
   const c = Math.cos(t), s = Math.sin(t);
-  for (const aid of side) {
-    const a = doc.atoms.get(aid)!;
-    if (a.multi) continue; // a ring's middle follows its atoms
-    const dx = a.x - x.x, dy = a.y - x.y;
-    doc.updateAtom(aid, { x: x.x + dx * c - dy * s, y: x.y + dx * s + dy * c });
-  }
+  keepChairs(doc, new Set(side), () => {
+    for (const aid of side) {
+      const a = doc.atoms.get(aid)!;
+      if (a.multi) continue; // a ring's middle follows its atoms
+      const dx = a.x - x.x, dy = a.y - x.y;
+      doc.updateAtom(aid, { x: x.x + dx * c - dy * s, y: x.y + dx * s + dy * c });
+    }
+  });
 }
 
 /**
