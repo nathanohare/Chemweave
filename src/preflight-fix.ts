@@ -5,7 +5,7 @@
 // places belong to. Each is one undo step. (Make It Fit scales the drawing in the editor.)
 
 import type { Doc, Shape, TableData, TextRun } from './model';
-import { cellRect, layoutTable, NOTE_SCALE, tableSize, type PlacedText, type TableLayout } from './table';
+import { layoutTable, NOTE_SCALE, tableSize, type PlacedText, type TableLayout } from './table';
 import type { Rect } from './geom';
 import { plainMeasure } from './chem/reaction';
 import { setLabelFont } from './editor/label-font';
@@ -58,18 +58,20 @@ function enlargeTable(s: Shape, t: TableData, base: number, where: Rect[], sizes
   let changed = false;
   const made = (runs: TextRun[], at: Rect, own: number): TextRun[] => {
     const box = { x1: s.x1 + at.x1, y1: s.y1 + at.y1, x2: s.x1 + at.x2, y2: s.y1 + at.y2 };
-    // (a place is in one cell: a piece of text that only touches the next one's edge is not that one's)
-    const inside = where.map((_, i) => i).filter((i) => { const x = (where[i].x1 + where[i].x2) / 2, y = (where[i].y1 + where[i].y2) / 2; return x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2; });
+    // (a place is in one text: not one only touching its edge, nor one of a caption over the table. A structure
+    // in a cell is above the cell's text: its small labels are the atom labels', below)
+    const inside = where.map((_, i) => i).filter((i) => { if (used.has(i)) return false; const x = (where[i].x1 + where[i].x2) / 2, y = (where[i].y1 + where[i].y2) / 2; return x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2; });
     const f = Math.max(1, ...inside.map((i) => (sizes[i] > 0 ? want / sizes[i] : 1)));
     if (f <= 1.0001) return runs;
     for (const i of inside) used.add(i);
     changed = true;
     return bigger(runs, f, own);
   };
-  const placed = (p: PlacedText): Rect => ({ x1: 0, y1: p.y + p.lay.box.y1, x2: Math.max(lay.width, p.x + p.lay.box.x2), y2: p.y + p.lay.box.y2 });
+  const placed = (p: PlacedText): Rect => grow({ x1: p.x + p.lay.box.x1, y1: p.y + p.lay.box.y1, x2: p.x + p.lay.box.x2, y2: p.y + p.lay.box.y2 }, 1);
   const rows = t.rows.map((row, r) => row.map((cell, c) => {
-    if (!lay.cells[r]?.[c] || !cell.runs.length) return cell;
-    const runs = made(cell.runs, cellRect(t, lay, r, c), size);
+    const at = lay.cells[r]?.[c];
+    if (!at || !cell.runs.length) return cell;
+    const runs = made(cell.runs, placed(at), size);
     return runs === cell.runs ? cell : { ...cell, runs };
   }));
   const title = t.title && lay.title ? made(t.title, placed(lay.title), size) : t.title, notes = t.notes && lay.notes ? made(t.notes, placed(lay.notes), size * NOTE_SCALE) : t.notes;

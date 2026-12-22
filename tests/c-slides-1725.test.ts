@@ -74,6 +74,9 @@ describe('Compare', () => {
     expect(slideDifferences(two([0], []), two([0], [], 40))).toEqual(['Moved: 2 objects']);
     const texts = (bold: number) => view((d) => { for (let k = 0; k < 2; k++) d.addCaption({ x: 100 + 200 * k, y: 100, justify: 'left', runs: [{ text: 'Yield', ...(k === bold ? { bold: true } : {}) }] }); });
     expect(slideDifferences(texts(0), texts(1))).toEqual(['Text formatting changed (2 text boxes)']);
+    // (two moved down together, one to where the other was)
+    const pair = (dy: number) => view((d) => { for (let k = 0; k < 2; k++) d.addCaption({ x: 100, y: 100 + 40 * k + dy, justify: 'left', runs: [{ text: 'Yield', ...(k ? {} : { bold: true }) }] }); });
+    expect(slideDifferences(pair(0), pair(40)).filter((l) => l.startsWith('Text'))).toEqual([]);
   });
 
   it('lists a styled table’s lines changed from white to black', () => {
@@ -81,12 +84,18 @@ describe('Compare', () => {
     // (Medium Style 2 draws its lines in white)
     expect(slideDifferences(table(), table('#000000'))).toEqual(['Table changed']);
     expect(slideDifferences(table(), table('#ffffff'))).toEqual([]);
+    // (Dark Style 2 without a header row draws none)
+    const none = (color?: string) => view((d) => d.addShape({ kind: 'table', x1: 0, y1: 0, x2: 40, y2: 20, ...(color ? { color } : {}), table: { cols: [40], rows: [[{ runs: [{ text: 'a' }] }]], head: 0, lines: 'grid', style: 'pp-dark2-1' } as TableData }));
+    expect(slideDifferences(none(), none('#000000'))).toEqual([]);
   });
 
   it('does not say that a centered title moved when it only has another number of lines', () => {
     const title = (text: string, down = 0) => view((d) => d.addCaption(putInBox({ ph: 'title', x: 40, y: 60 + down, justify: 'center', runs: [{ text }], wrap: 300, boxH: 120, fit: 'fixed', inBox: { l: 7, t: 4, r: 7, b: 4, anchor: 'ctr', dy: 20 } } as Omit<Caption, 'id'>, undefined, 24)));
     expect(slideDifferences(title('One'), title('One\nTwo'))).toEqual([expect.stringMatching(/^Title changed/)]);
     expect(slideDifferences(title('One'), title('One', 30))).toEqual(['Moved: 1 object']);
+    // (put at the top of its box instead of its middle, it looks different)
+    const at = (anchor?: 'ctr') => view((d) => d.addCaption(putInBox({ ph: 'title', x: 40, y: 60, justify: 'center', runs: [{ text: 'One' }], wrap: 300, boxH: 120, fit: 'fixed', inBox: { l: 7, t: 4, r: 7, b: 4, ...(anchor ? { anchor } : {}), dy: 20 } } as Omit<Caption, 'id'>, undefined, 24)));
+    expect(slideDifferences(at('ctr'), at())).toEqual(['Title formatting changed']);
   });
 
   it('lists a text box made wider or narrower', () => {
@@ -123,6 +132,8 @@ describe('a keyframe’s slide after a Color Change', () => {
     expect(after({ filled: true, color: '#4472c4', fillColor: '#4472C4' })).toMatchObject({ fillColor: '#c00000', color: '#c00000' });
     // (an outline of its own stays as it is)
     expect(after({ filled: true, color: '#4472c4', fillColor: '#ffffff' })).toMatchObject({ fillColor: '#c00000', color: '#4472c4' });
+    // (and so does one round a tint of its color)
+    expect(after({ filled: true, color: '#4472c4', fill: 'faded' })).toMatchObject({ fillColor: '#c00000', color: '#4472c4' });
   });
 });
 
@@ -194,6 +205,23 @@ describe('Check Figure for Journal on a table', () => {
     expect(d.style.labelSize).toBe(size);
   });
 
+  it('Enlarge Text leaves the cell’s text alone for a small atom label or caption over the cell', () => {
+    // (a compound number under its structure, as in a substrate table: room for the structure is kept above it)
+    const { d, id } = made({ rows: [[{ runs: [{ text: '1a', size: 9 }], fig: { w: 40, h: 40 } }, { runs: [] }]] });
+    d.edit('draw', () => { d.addAtom(140, 120, 7); });
+    const issue = { rule: 'text-min', level: 'error', title: '', where: [{ x1: 138, y1: 118, x2: 142, y2: 122 }], sizes: [4], want: 6 } as never;
+    const size = d.style.labelSize;
+    expect(enlargeText(d, issue, ctx())).toBe(true);
+    expect(d.shapes.get(id)!.table!.rows[0][0].runs[0].size).toBe(9);
+    expect(d.style.labelSize).toBeCloseTo(size * 1.5, 1);
+    const over = made({});
+    let cap = 0;
+    over.d.edit('draw', () => { cap = over.d.addCaption({ x: 185, y: 106, justify: 'left', runs: [{ text: 'x', size: 4 }] }).id; });
+    const at = { x1: 184, y1: 102, x2: 196, y2: 107 };
+    enlargeText(over.d, { rule: 'text-min', level: 'error', title: '', where: [at], sizes: [4], want: 6 } as never, { ...ctx(), captionBox: () => at });
+    expect([over.d.captions.get(cap)!.runs[0].size, over.d.shapes.get(over.id)!.table!.rows[0][1].runs[0].size]).toEqual([6, 9]);
+  });
+
   it('Use Arial changes the fonts in its cells, title and footnotes', () => {
     const { d, id } = made({ rows: [[{ runs: [{ text: 'a', font: 'Calibri' }] }, { runs: [{ text: 'b' }] }]], title: [{ text: 'T', font: 'Calibri' }], notes: [{ text: 'n', font: 'Georgia' }] });
     expect(useArial(d, ['Calibri'])).toBe(true);
@@ -254,6 +282,11 @@ describe('beside the slides', () => {
     expect([...el.querySelectorAll('.sl-item')].map((x) => !!x.querySelector('.sl-has-notes'))).toEqual([true, false]);
     d.setNotes('', 0);
     expect(el.querySelector('.sl-has-notes')).toBeNull();
+    // (and its After time, kept as its box is left)
+    d.slides[0].transition = { kind: 'none', dur: 0, advanceAfter: 5 };
+    told(d);
+    expect(el.querySelectorAll('.sl-item')[1]).toBe(pressed);
+    expect(el.querySelector('.sl-item .sl-time')!.textContent).toContain('0:05');
   });
 
   it('closing the Comments pane keeps the comment being edited', () => {

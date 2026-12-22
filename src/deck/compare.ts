@@ -449,7 +449,8 @@ function structureLook(c: Contents, atoms: Atom[], bonds: Bond[], told: Map<numb
   const around = new Map<number, { to: number; look: string }[]>();
   for (const b of bonds) for (const [from, to] of [[b.a1, b.a2], [b.a2, b.a1]]) around.set(from, [...(around.get(from) ?? []), { to, look: bondLooks.get(b.id)! }]);
   let is = new Map(atoms.map((a) => [a.id, hashOf(`${told.get(a.id)}${looks.get(a.id)}${(ringsAt.get(a.id) ?? []).sort().join('')}`)]));
-  for (let kinds = 0, round = 0; round <= atoms.length; round++) {
+  // (a very large structure's as far as 40 bonds away, which is quick)
+  for (let kinds = 0, round = 0; round <= Math.min(atoms.length, atoms.length > 400 ? 40 : 400); round++) {
     const now = new Set(is.values()).size;
     if (now === kinds) break;
     kinds = now;
@@ -476,7 +477,10 @@ function rounded(v: unknown): string {
   return stable(near(v)) ?? '';
 }
 
-/** How a text box is formatted: its characters' looks, its paragraphs' (bullets, levels, alignment, spacing), its line spacing, columns and direction. */
+/** A text box's margin above or below its text, where it isn't PowerPoint's usual one (0.05 inch). */
+const ownMargin = (m: number): number | undefined => (Math.abs(m - 3.6) < 0.05 ? undefined : m);
+
+/** How a text box is formatted: its characters' looks, its paragraphs' (bullets, levels, alignment, spacing), its line spacing, columns, direction and place in its box (top, middle or bottom). */
 function textLook(c: Caption): string {
   // (runs next to each other that look alike are one, however the text is split)
   const runs: [number, string][] = [];
@@ -493,7 +497,7 @@ function textLook(c: Caption): string {
     const { align, ppx: _p, line, ...p }: ParaStyle = c.paras?.[k] ?? {};
     return rounded({ ...p, line: line === 1 ? undefined : line, align: align ?? c.justify });
   });
-  return stable([runs, paras, rounded({ lineSpacing: c.lineSpacing === 1 ? undefined : c.lineSpacing, lineHeight: c.lineHeight, dir: c.dir, rot: c.rot, ...(c.cols && c.cols > 1 ? { cols: c.cols, colGap: c.colGap } : {}) })]);
+  return stable([runs, paras, rounded({ lineSpacing: c.lineSpacing === 1 ? undefined : c.lineSpacing, lineHeight: c.lineHeight, dir: c.dir, rot: c.rot, ...(c.inBox ? { anchor: c.inBox.anchor, top: ownMargin(c.inBox.t), bottom: ownMargin(c.inBox.b) } : {}), ...(c.cols && c.cols > 1 ? { cols: c.cols, colGap: c.colGap } : {}) })]);
 }
 
 /** Text for a value that does not depend on the order its fields were put in (so two decks that stored the same thing differently agree). */
@@ -517,12 +521,13 @@ function sameWay(x: { angle: number }, y: { angle: number }): boolean {
   return d <= Math.PI / 12;
 }
 
-/** A table's own line color, as compared, or undefined for the usual one: its style's lines, or black where it has no style. */
+/** A table's own line color, as compared, or undefined for the usual one: its style's, or black where it has no style. */
 function tableLine(s: Shape): string | undefined {
   const own = s.color?.trim().toLowerCase();
   if (!own || !s.table || !slideTableStyle(s.table.style)) return hue(own);
-  const line = own === '#000' ? '#000000' : own;
-  return line === styleLineColor(s.table)?.toLowerCase() ? undefined : line;
+  const line = own === '#000' ? '#000000' : own, usual = styleLineColor(s.table);
+  // (a style that draws no lines shows no color for them)
+  return !usual || line === usual.toLowerCase() ? undefined : line;
 }
 
 /** The things on a slide that are compared by what they are: pictures (by their image), charts (by their data), other shapes. */
@@ -583,6 +588,7 @@ function lookChanges(a: Looked[], b: Looked[]): number {
   for (const [list, by] of [[a, mine], [b, others]] as const) for (const x of list) { const l = by.get(x.key); if (l) l.push(x); else by.set(x.key, [x]); }
   for (const [key, xs] of mine) {
     const ys = others.get(key) ?? [];
+    if (movedTogether(xs, ys)) continue;
     // (several at one place: the one that looks the same first)
     const taken = new Set<Looked>();
     let moved: Looked[] = [];
@@ -606,6 +612,14 @@ function lookChanges(a: Looked[], b: Looked[]): number {
 }
 
 interface Looked { key: string; look: string; x: number; y: number }
+
+/** Whether these are the same things, looks and all, moved as one (so one of them can be where another was). */
+function movedTogether(a: Looked[], b: Looked[]): boolean {
+  if (!a.length || a.length !== b.length) return false;
+  const inOrder = (l: Looked[]) => [...l].sort((p, q) => p.y - q.y || p.x - q.x);
+  const xs = inOrder(a), ys = inOrder(b), dx = ys[0].x - xs[0].x, dy = ys[0].y - xs[0].y;
+  return xs.every((x, k) => x.look === ys[k].look && Math.abs(ys[k].x - x.x - dx) <= 2 && Math.abs(ys[k].y - x.y - dy) <= 2);
+}
 
 /**
  * Where a text box is on its slide, and how wide: its box's top, where its text sits in the middle or at the

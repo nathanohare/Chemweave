@@ -11,7 +11,7 @@ Fixed: Slides: Check Accessibility counts the shapes a template keeps on a canva
 Fixed: Canvas: Enlarge Text in Check Figure for Journal makes small text in tables bigger too.
 Fixed: Canvas: Use Arial in Check Figure for Journal changes the fonts in tables too.
 Fixed: Slides: in Outline View, a line with a citation made a new slide with Shift+Tab still cites its reference, and the new slide lists it.
-Fixed: Slides: a click on another slide right after typing a slide's first note goes to that slide.
+Fixed: Slides: a click on another slide right after typing a slide's first note or its After time goes to that slide.
 Fixed: Slides: closing the Comments pane keeps the comment you are editing.
 Fixed: Slides: scrolling to the next slide with the mouse wheel no longer takes you out of the Assistant's box or a search box.
 Fixed: Design: the first key you press after choosing a page in the New Design window is no longer lost.

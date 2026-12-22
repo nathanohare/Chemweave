@@ -170,8 +170,9 @@ function recolor(d: Doc, sel: Selection, h: Held, highlight: boolean): void {
     if (!area) return { color: ink(e, s.color) };
     const structure = h.part.kind === 'drawing';
     const fill: Partial<Shape> = e.color && (!structure || s.filled) ? { filled: true, fillColor: e.color, fill: undefined, picFill: undefined } : {};
-    // (a shape filled in its outline's color shows no outline: with a new fill it would get one)
-    if (e.color && (structure || (s.filled && !s.picFill && (!s.fillColor || s.fillColor.toLowerCase() === (s.color ?? '#000000').toLowerCase())))) fill.color = e.color;
+    // (a shape filled in its outline's color shows no outline: with a new fill it would get one. A design shape's
+    // outline shows round a tint or a gradient of that color, and stays)
+    if (e.color && (structure || (s.filled && !s.picFill && !(s.kind === 'geo' && s.fill) && (!s.fillColor || s.fillColor.toLowerCase() === (s.color ?? '#000000').toLowerCase())))) fill.color = e.color;
     if (solid(e) >= 1) return fill;
     const now = { ...s, ...fill };
     return {
