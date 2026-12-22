@@ -562,20 +562,37 @@ export async function weighLeftUnits(
     const inside = new Set(g.inner.map((id) => index.get(id)).filter((k): k is number => k !== undefined));
     const joins = ex.joins ?? [];
     if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) { units.push(null); misses.push('hapto'); continue; }
+    // (each atom inside is asked for as well, by a cut of the atom with itself, which breaks nothing and only
+    // starts a piece there: a counterion has no broken bond, and the engine gives only the pieces it is asked for)
+    const starts = cuts.length ? [...inside].map((k): [number, number] => [k, k]) : [];
     // (a request the engine stopped on before is skipped each time it is asked again: an answer, not a miss to try again)
-    const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch((e: unknown) => (e instanceof Error && e.message === ENGINE_SKIPPED ? { error: e.message } : null)) : null;
+    const pieces = cuts.length ? await fragments(ex.molblock, [...cuts, ...starts], joins).catch((e: unknown) => (e instanceof Error && e.message === ENGINE_SKIPPED ? { error: e.message } : null)) : null;
     // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
     if (stale()) return null;
     const at = index.get(g.inner[0]);
     const piece = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
     // (a piece that holds an atom drawn outside the brackets is not the unit: no numbers rather than wrong ones)
     const unit = piece && !piece.atoms.some((k) => ex.map[k] >= 0 && !inside.has(k)) ? piece : null;
-    units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
+    // (and what else is drawn whole inside the brackets, a counterion or a solvent, which is in every unit as well: coordinators #1627)
+    const others = unit && pieces && !('error' in pieces) ? pieces.filter((p) => p !== unit && p.atoms.some((k) => inside.has(k)) && p.atoms.every((k) => ex.map[k] < 0 || inside.has(k))) : [];
+    units.push(unit ? weighedUnit(g, [unit, ...others]) : null);
     // (a group whose crossing bonds were all lost from the molfile, as a bond with a variable attachment is, has bonds
     // crossing its brackets: its unit can't be cut out at them)
     misses.push(unit ? null : !g.crossing.length ? 'noCrossing' : !cuts.length ? 'noPiece' : !pieces ? 'engine' : 'error' in pieces ? 'engineError' : 'noPiece');
   }
   return units;
+}
+
+/** A group's unit from the pieces that make it up: their atoms, masses and charges added. */
+function weighedUnit(g: RepeatGroup, pieces: readonly { counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[]): WeighedUnit {
+  const counts: Record<string, number> = {};
+  for (const p of pieces) for (const [el, n] of Object.entries(p.counts)) counts[el] = (counts[el] ?? 0) + n;
+  const sum = (of: (p: (typeof pieces)[number]) => number) => pieces.reduce((t, p) => t + of(p), 0);
+  const charge = sum((p) => p.charge ?? 0);
+  return {
+    text: g.text, count: g.count, counts, exact: sum((p) => p.exact), mw: sum((p) => p.mw),
+    partial: pieces.some((p) => p.partial), ...(charge ? { charge } : {}),
+  };
 }
 
 /**

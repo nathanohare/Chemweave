@@ -19,6 +19,8 @@ import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSen
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
+import { picturesDecoded, rasterPng } from '../render/images';
+import { trimEndChars } from '../text/space-runs';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -101,7 +103,7 @@ const nextNumber = new WeakMap<Set<string>, Map<string, number>>();
 /** A file name safe on Windows and Mac, made different from the ones used already. */
 export function uniqueName(stem: string, ext: string, used: Set<string>): string {
   // (cut to length first, so no dot or space is left at the end; a device name gets a _ before it; review F534)
-  let clean = stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120).replace(/[. ]+$/, '') || 'structure';
+  let clean = trimEndChars(stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120), '. ') || 'structure';
   // (Windows' device names, as an SI project's: CLOCK$, CONIN$, COM¹ and the rest, si/ids.ts)
   if (isDeviceName(clean.trimStart())) clean = `_${clean}`;
   let name = `${clean}.${ext}`;
@@ -249,8 +251,16 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   if (format !== 'mol' && !await stereoReady([d])) notes?.push(STEREO_LEFT_OUT);
   switch (format) {
-    case 'cdxml': return writeCdxml(d, { notes });
-    case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
+    case 'cdxml': case 'cdx': {
+      // (an SVG or WebP picture goes in as a PNG of it, made once it has loaded, as Save As waits for it; one that can't be made is said)
+      await picturesDecoded([...d.shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
+      let unmade = 0;
+      const raster = (src: string, w: number, h: number) => { const png = rasterPng(src, w, h, '#ffffff'); if (!png) unmade++; return png; };
+      const xml = writeCdxml(d, { ...(format === 'cdx' ? { cdx: true } : { notes }), raster });
+      const data = format === 'cdx' ? cdxmlToCdx(xml, notes) : xml;
+      if (unmade) missed?.(unmade);
+      return data;
+    }
     // (as Save As MOL writes it)
     case 'mol': {
       // (a drawing whose chemistry is only in its captions, as Export Molfile writes it)

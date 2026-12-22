@@ -193,7 +193,7 @@ As in PowerPoint, a text box shows its frame (dashed while you type, solid while
 The **Font** and **Paragraph** groups on the **Home** tab work as in PowerPoint. While you are typing they change the selected words (or what you type next); with a text box or a shape selected, they change all of its text at once.
 
 - **Font:** font, size, **A+** and **A−** (bigger and smaller in PowerPoint's steps), **Clear All Formatting**, bold, italic, underline, strikethrough, subscript, superscript, formula style (CH₂Cl₂ with the numbers lowered) and color. **Character spacing** runs from Very Tight to Very Loose (**More Spacing…** takes any amount), and the small arrow at the corner of the group has **Change Case** (Sentence case, lowercase, UPPERCASE, Capitalize Each Word, tOGGLE cASE).
-- **Paragraph:** bullets, numbering, list level (or indent), line spacing, and lining up left, center, right or both edges. Three more set the whole text box: **Text Direction** (Horizontal, or all the text turned 90° or 270°), **Columns** (one, two, three, or **More Columns…**) and **AutoFit**, which says what happens when the text is longer than its box: **Resize shape to fit text**, **Shrink text on overflow** or **Do Not AutoFit**.
+- **Paragraph:** bullets, numbering, list level (or indent), line spacing, and lining up left, center, right or both edges. Four more set the whole text box: **Text Direction** (Horizontal, or all the text turned 90° or 270°), **Align Text** (the text at the **Top**, in the **Middle** or at the **Bottom** of its box; shapes with text too, but not a text box that is resized to fit its text, which is as tall as the text), **Columns** (one, two, three, or **More Columns…**) and **AutoFit**, which says what happens when the text is longer than its box: **Resize shape to fit text**, **Shrink text on overflow** or **Do Not AutoFit**.
 
 The small bar that appears above text while you type has the same buttons, plus Greek letters and symbols and the paragraph spacing. **Insert** tab ▸ **Symbol** has many more, found by name.
 
@@ -310,7 +310,7 @@ Zotero's preferences are saved in the PowerPoint file with the presentation's re
 
 Open the **Design & Transitions** tab.
 
-1. Pick **Fade**, **Push**, **Wipe**, **Cover** or **Morph**.
+1. Pick **Fade**, **Push**, **Wipe**, **Cover** or **Morph** (which starts from where the last slide's animations left things).
 2. **Effect** sets the direction.
 3. **Speed** sets how fast, or type any **Duration** in seconds.
 4. **After … s** moves on to the next slide automatically after that time (once the slide's animations have played).

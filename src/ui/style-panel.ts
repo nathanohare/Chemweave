@@ -54,7 +54,7 @@ import { newmanTextSize } from '../design/newman';
 import { bindNumericStep, setAutoNumber } from './num-range';
 import { TLC_LOOKS, GEL_LOOKS, LOCK_SPOTS_INFO, type PlateData } from '../design/plates';
 import { DIAGRAM_COLOURS, DIAGRAM_LAYOUTS, type DiagramData } from '../design/diagrams';
-import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, typeKey, typeText, type MetalCount } from '../chem/electrons';
+import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, ligandKey, typeText, type MetalCount } from '../chem/electrons';
 import { ECOUNT_RANGE } from '../chem/ecount-settings';
 import type { ElectronCountSettings } from '../model';
 
@@ -1623,6 +1623,10 @@ export class StylePanel {
       this.select('Second line', DOUBLE_POS, b.dpos, (v) => set('Double Bond Position', { dpos: v }));
       this.select('Second line style', SECOND_LINES, b.line2 ?? '', (v) => set('Second Line Style', { line2: (v || undefined) as Bond['line2'] }));
     }
+    if (b.order === 3) {
+      this.select('Third line style', SECOND_LINES.filter(([v]) => v === '' || v === 'dash'), b.line2 ?? '', (v) => set('Third Line Style', { line2: (v || undefined) as Bond['line2'] }));
+      if (b.line2) this.select('Third line', DOUBLE_POS.filter(([v]) => v === 'left' || v === 'right'), b.dpos === 'right' ? 'right' : 'left', (v) => set('Third Line Position', { dpos: v }));
+    }
     this.color('Color', b.color, (v) => set('Bond Color', { color: v }));
     this.color('Highlight', b.highlight, (v) => { set(v ? 'Highlight' : 'Remove Highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
     this.highlightControls([], [b]);
@@ -1938,7 +1942,7 @@ export class StylePanel {
     for (const r of c.ligands) {
       let type: string | HTMLElement = typeText(r.type);
       // (set by hand by its name and the type worked out for it: a bridging Cl's X and L rows are apart)
-      const key = typeKey(r.name, r.auto);
+      const key = ligandKey(r);
       if (!r.mm) {
         const sel = document.createElement('select');
         sel.setAttribute('aria-label', `Type of ${r.name}`);
@@ -2074,7 +2078,7 @@ export class StylePanel {
     reset.type = 'button';
     reset.textContent = 'Reset Types';
     // (only types that still match a ligand count: one kept for a ligand since deleted does nothing)
-    const anyOwn = c.ligands.some((r) => !r.mm && own[typeKey(r.name, r.auto)] !== undefined);
+    const anyOwn = c.ligands.some((r) => !r.mm && own[ligandKey(r)] !== undefined);
     reset.disabled = !anyOwn;
     reset.title = anyOwn ? 'Use the ligand types calculated from the drawing again' : 'Every ligand type is already the automatic one';
     reset.addEventListener('click', () => set('Reset Types', (now) => ({ ...now, types: undefined })));
