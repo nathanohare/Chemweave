@@ -10,8 +10,8 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { fitParas, lineGroups, paraCount, paraRange } from '../text/paragraphs';
-import { defaultStyles, setParaStyles, styleOf, type BreakKind, type DocText } from './document';
+import { fitParas, lineGroups, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { defaultStyles, floatOf, setParaStyles, styleOf, withFloat, type BreakKind, type DocText, type Float } from './document';
 import { sectionsInPlace } from './sections';
 
 export type DocViewKind = 'print' | 'read' | 'web' | 'outline' | 'draft';
@@ -159,9 +159,28 @@ export function screenText(t: DocText, v: ScreenView): DocText {
     });
     if (!o.formatting) runs = runs.map((r) => plainRun(r));
   }
+  const objects = floatsByPara(t);
   // (one endless page: no sections, and no line numbers, which Word shows only in Print Layout)
   const { lineNumbers: _l, ...rest } = t;
-  return { ...rest, page, hf, paras, runs };
+  return { ...rest, page, hf, paras, runs, ...(objects ? { objects } : {}) };
+}
+
+/**
+ * For the views without pages: the figures placed from the top of the page or its margins, placed
+ * from their own paragraph instead (the highest of a paragraph's at its top, the others as far
+ * below it as on the page). Null when there are none.
+ */
+function floatsByPara(t: DocText): DocText['objects'] | null {
+  const onPage = (id: number) => { const fl = floatOf(t.objects[id]); return fl && (fl.yFrom === 'margin' || fl.yFrom === 'page') ? fl : undefined; };
+  if (!Object.keys(t.objects).some((k) => onPage(Number(k)))) return null;
+  const y = (fl: Float) => (fl.yFrom === 'page' ? fl.y - t.page.top : fl.y);
+  const objects = { ...t.objects };
+  for (const runs of splitParagraphs(t.runs)) {
+    const placed = runs.flatMap((r) => { const fl = r.obj !== undefined ? onPage(r.obj) : undefined; return fl ? [{ id: r.obj!, fl }] : []; });
+    const top = placed.reduce((a, f) => Math.min(a, y(f.fl)), Infinity);
+    for (const { id, fl } of placed) objects[id] = withFloat(objects[id], { ...fl, yFrom: undefined, y: y(fl) - top });
+  }
+  return objects;
 }
 
 /** A run with its look taken away (Outline without text formatting), keeping what it is. */
@@ -285,7 +304,7 @@ export function moveParas(t: DocText, o: OutlineState, first: number, last: numb
   const where = new Map<number, number>();
   order.forEach((old, i) => where.set(old, i));
   // (section breaks stay at their places: one moved to the top would be lost)
-  const out = { ...t, runs, paras: sectionsInPlace(paras, order.map((p) => paras[p])) };
+  const out = { ...t, runs, paras: sectionsInPlace(paras, order) };
   return { t: out, first: where.get(first)!, last: where.get(last)!, moved: (p) => where.get(p) ?? p };
 }
 

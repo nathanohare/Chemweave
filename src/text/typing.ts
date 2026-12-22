@@ -6,7 +6,7 @@
 import type { TextEditing } from './editing';
 import {
   DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, DEFAULT_REPLACEMENTS, WORD_ENDS,
-  nameFormats, replacementAt, typingFormats, type AutoChemRules, type ChemCheckRules, type FixEdit,
+  formulaPart, nameFormats, replacementAt, typingFormats, type AutoChemRules, type ChemCheckRules, type FixEdit,
 } from './chemtext';
 import { linkOfChar, typedLink, typedLinkLength } from '../links';
 import { alkylWants, alkylPrefixes, dashFree, type AlkylLook } from '../chem/labels';
@@ -25,12 +25,34 @@ function shortTokenBefore(text: string, end: number, floor = 0): { from: number;
   return { from, word: text.slice(from, end) };
 }
 
-/** Something being typed that will be a web address, a DOI or an e-mail address: left alone until it is finished. */
-const LINKISH = /^(https?:|ftp:|www\.|doi:|mailto:)|@/i;
+/** The start of a web address, a DOI or an e-mail link being typed. */
+const LINK_START = /^(https?:|ftp:|www\.|doi:|mailto:)/i;
+
+/** A word without the opening brackets and quotation marks in front of it, which are no part of an address: "(https://…". */
+function unopened(t: { from: number; word: string }): { from: number; word: string } {
+  const n = /^[([{<"'“‘«（［｛＜「『〈《]*/.exec(t.word)![0].length;
+  return n ? { from: t.from + n, word: t.word.slice(n) } : t;
+}
+
+/**
+ * Something being typed that will be a web address, a DOI or an e-mail address: left alone until
+ * it is finished. A formula and an @ is a core and its shell (Fe3O4@SiO2), not an address, unless
+ * what follows the @ reads as a domain. `whole`: the word with its opening brackets, which can be
+ * the formula's own ((NH4)2SO4@C).
+ */
+function linkish(word: string, whole: string): boolean {
+  if (LINK_START.test(word)) return true;
+  if (!word.includes('@')) return false;
+  const parts = whole.split('@');
+  if (parts.slice(1).some((p) => /\.\p{L}/u.test(p))) return true;
+  // (a point just typed: the end of a sentence after formulas or elements, else that of a domain's first part)
+  if (word.endsWith('.') && !parts.every((p) => formulaPart(p, true))) return true;
+  return !parts.some((p) => formulaPart(p));
+}
 
 /** A web address, DOI or e-mail address just finished becomes a link (its own undo step). */
 function autoLink(ed: TextEditing, end: number): void {
-  const { from, word } = tokenBefore(ed.text, end);
+  const { from, word } = unopened(tokenBefore(ed.text, end));
   const link = typedLink(word);
   if (!link || linkOfChar(ed.t.runs, from) !== undefined) return;
   const to = from + typedLinkLength(word);
@@ -91,8 +113,8 @@ export function afterTyping(ed: TextEditing, typed: string, prefs: TypingPrefs =
   let end = ed.focus - 1;
   // a web address or e-mail address being typed: no replacements or chemistry inside it, and
   // once a space or a line break ends it, it becomes a link
-  const token = tokenBefore(ed.text, /\s/.test(typed) ? end : ed.focus);
-  if (LINKISH.test(token.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
+  const whole = tokenBefore(ed.text, /\s/.test(typed) ? end : ed.focus), token = unopened(whole);
+  if (linkish(token.word, whole.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
     if (prefs.links && /\s/.test(typed)) autoLink(ed, end);
     return;
   }
@@ -229,8 +251,8 @@ export function finishWord(ed: TextEditing, prefs: TypingPrefs = typingPrefs): v
   let end = ed.focus;
   // only at the end of a word, not in the middle of one or after a space
   if (end === 0 || /\s/.test(text[end - 1]) || (end < text.length && !/\s/.test(text[end]) && !WORD_ENDS.includes(text[end]))) return;
-  const token = tokenBefore(text, end);
-  if (LINKISH.test(token.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
+  const whole = tokenBefore(text, end), token = unopened(whole);
+  if (linkish(token.word, whole.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
     if (prefs.links) autoLink(ed, end);
     return;
   }
@@ -250,6 +272,12 @@ export function finishWord(ed: TextEditing, prefs: TypingPrefs = typingPrefs): v
   nameFormatWord(ed, prefs, text2[end - 1] === ')' ? end - 1 : end);
   end += alkylWord(ed, end, floor);
   rNumberWord(ed, end, floor);
+}
+
+/** A box, cell or caption closed: finishWord for the word at the caret if it was typed (or pasted) there, not one that was there when it was opened. */
+export function finishTyped(ed: TextEditing): void {
+  const end = ed.focus;
+  if (ed.typedTo > tokenBefore(ed.text, end).from && ed.typedTo <= end) finishWord(ed);
 }
 
 const listeners = new Set<() => void>();
