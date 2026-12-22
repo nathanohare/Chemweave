@@ -18977,8 +18977,9 @@ async function runAnalysis(force: boolean): Promise<void> {
   const nmrOwners = nmrOn ? flagOwners(doc) : undefined;
   nmrPanel.attach(panel, results.map((r, i) => {
     if (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial) return null;
+    const notes = molNoteSentences([exports[i]], { v3000: false });
     // (the Compound Library keeps it as Add to Compound Library does: its labels, stereo groups and chiral flag too)
-    return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners) };
+    return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners), drawing: shownKey, ...(notes.length ? { notes } : {}) };
   }));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {

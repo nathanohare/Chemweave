@@ -1670,7 +1670,7 @@ class CdxmlWriter {
     ];
     if (changes.every(([, was, now]) => was === now)) return;
     const points = new Set(kids(f).filter((e) => e.nodeName === 'n' && e.getAttribute('NodeType') === 'ExternalConnectionPoint').map((e) => e.getAttribute('id')));
-    const own = kids(f).filter((e) => e.nodeName === 'n' && !points.has(e.getAttribute('id')) && (!e.getAttribute('NodeType') || e.getAttribute('NodeType') === 'Element') && labelMarksGoTo(a.z, Number(e.getAttribute('Element') ?? 6)));
+    const own = kids(f).filter((e) => e.nodeName === 'n' && !points.has(e.getAttribute('id')) && (!e.getAttribute('NodeType') || e.getAttribute('NodeType') === 'Element') && labelMarksGoTo(a.z, Number(e.getAttribute('Element') ?? 6), a.group ? null : a.label, a.isotope ?? 'radical'));
     const joined = new Set(kids(f).filter((e) => e.nodeName === 'b').flatMap((b) => [[b.getAttribute('B'), b.getAttribute('E')], [b.getAttribute('E'), b.getAttribute('B')]]).filter(([p]) => points.has(p)).map(([, q]) => q));
     const at = own.find((e) => joined.has(e.getAttribute('id'))) ?? own[0];
     if (!at) return;
@@ -1707,8 +1707,8 @@ class CdxmlWriter {
         // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom;
         // and the drawn atom's own, a ¹³C labelled CH2OH, on the label's first atom when that is the
         // atom's element, as the molfile writer puts it; coordinators #1346)
-        Isotope: !m.dummy && m.iso ? m.iso : i === 0 && !m.dummy && a.isotope && labelMarksGoTo(a.z, m.z) ? a.isotope : null,
-        Radical: m.rad === 2 ? 'Doublet' : i === 0 && !m.dummy && a.radical && labelMarksGoTo(a.z, m.z) ? a.radical[0].toUpperCase() + a.radical.slice(1) : null,
+        Isotope: !m.dummy && m.iso ? m.iso : i === 0 && !m.dummy && a.isotope && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, a.isotope) ? a.isotope : null,
+        Radical: m.rad === 2 ? 'Doublet' : i === 0 && !m.dummy && a.radical && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, 'radical') ? a.radical[0].toUpperCase() + a.radical.slice(1) : null,
         NumHydrogens: m.hCount === 0 || donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,

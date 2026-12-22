@@ -1379,10 +1379,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
-    // (labelZ(g, a.z) differs from a.z only for a hydrogen atom, which the rule then turns down)
-    const isOwn = labelMarksGoTo(a.z, g.atoms[0]?.z);
-    const ownIso = isOwn && a.isotope && !g.atoms[0].iso ? a.isotope : 0;
-    const ownRad = isOwn ? (a.radical === 'singlet' ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0) : 0;
+    // (but a ¹³C or a radical typed HC is its carbon's: labelMarksGoTo)
+    const text = a.group ? null : a.label;
+    const ownIso = a.isotope && labelMarksGoTo(a.z, g.atoms[0]?.z, text, a.isotope) && !g.atoms[0].iso ? a.isotope : 0;
+    const ownRad = labelMarksGoTo(a.z, g.atoms[0]?.z, text, 'radical') ? (a.radical === 'singlet' ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0) : 0;
     // A group written as SMILES (a nickname, or a contracted label's own group) fixes the hydrogens
     // of its bracketed atoms ([C] of IMes's carbene carbon: none). Where the engine would add more,
     // the atom's valence is written (V2000 vvv, V3000 VAL=), and for the engine, as for a text box
