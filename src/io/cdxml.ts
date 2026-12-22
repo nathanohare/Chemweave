@@ -25,7 +25,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -699,6 +699,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const bare = withoutCharge(txt, atom.charge);
         if (atom.charge && bare === txt) atom.hideCharge = true;
         txt = bare;
+        // a group's node gives no element: its mass number is that of the atom the label joins by
+        if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') atom.z = fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
         if (innerEl && type && typeof XMLSerializer !== 'undefined') {

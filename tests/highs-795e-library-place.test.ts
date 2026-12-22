@@ -111,8 +111,10 @@ describe('a choice of place that can\'t be read is not taken for the app\'s own 
     const mem = memoryStore();
     await putText(mem, 'library/place.json', '{"folder":"S:/La');
     await expect(readPlaceChoice(mem)).rejects.toThrow(/damaged/);
-    // (an empty file is no choice, as none kept)
-    await putText(mem, 'library/place.json', '');
-    expect(await readPlaceChoice(mem)).toEqual({ folder: null });
+    // (nor is an empty file, as a power cut can leave it: a choice is never written blank, and no choice has no file)
+    for (const blank of ['', ' \r\n', '\0\0\0\0']) {
+      await putText(mem, 'library/place.json', blank);
+      await expect(readPlaceChoice(mem)).rejects.toThrow(/damaged/);
+    }
   });
 });
