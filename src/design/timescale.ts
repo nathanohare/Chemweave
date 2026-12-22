@@ -8,6 +8,7 @@
 // milestone. All the lines go on one axis: in days when the first dated line is on the calendar,
 // in steps when it is counted.
 import { maxOf, minOf } from '../io/min-max';
+import { utcAt } from '../utc-date';
 
 
 const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -17,13 +18,6 @@ const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep
 type Point =
   | { cal: true; year?: number; month: number; months: 1 | 3; day?: number }
   | { cal: false; n: number; word: string };
-
-/** Milliseconds at the start of a day (UTC); years 0 to 99 are those years, not 1900 to 1999 as Date.UTC takes them. */
-function utcAt(y: number, m: number, d: number): number {
-  const t = new Date(0);
-  t.setUTCFullYear(y, m, d);
-  return t.getTime();
-}
 
 /** The days in a month (February has 29 when the year is not known, so a date that can be real somewhere is read). */
 function daysIn(year: number | undefined, month: number): number {

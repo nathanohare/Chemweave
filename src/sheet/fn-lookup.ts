@@ -231,18 +231,9 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
     min: 2, max: 3,
     fn: (args) => {
       const b = asBlock(args[0]);
-      const r0 = numArg(args, 1);
-      if (isError(r0)) return r0;
-      const c0 = optNumber(args, 2, NaN);
-      if (isError(c0)) return c0;
-      let r = whole(r0), c = Number.isNaN(c0) ? NaN : whole(c0);
-      // one index into a single row picks the column
-      if (Number.isNaN(c)) {
-        if (b.h === 1 && b.w > 1) { c = r; r = 1; }
-        else c = b.w === 1 ? 1 : 0;
-      }
-      if (r < 0 || c < 0) return ERR.value('INDEX needs row and column numbers of 0 or more');
-      if (r > b.h || c > b.w) return ERR.ref('Outside the block');
+      const place = indexPlace(args);
+      if (isError(place)) return place;
+      const { r, c } = place;
       if (r === 0 && c === 0) return b;
       if (r === 0) return b.w === 1 ? b : line(b, c - 1, false);
       if (c === 0) return b.h === 1 ? b : line(b, r - 1, true);
@@ -252,6 +243,24 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
   ROWS: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? args[0].h : 1) },
   COLUMNS: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? args[0].w : 1) },
 };
+
+/** The row and column of its block INDEX picks, counted from 1 (0: all of them); an error outside it. */
+export function indexPlace(args: (Value | Block)[]): { r: number; c: number } | CellError {
+  const b = asBlock(args[0]);
+  const r0 = numArg(args, 1);
+  if (isError(r0)) return r0;
+  const c0 = optNumber(args, 2, NaN);
+  if (isError(c0)) return c0;
+  let r = whole(r0), c = Number.isNaN(c0) ? NaN : whole(c0);
+  // one index into a single row picks the column
+  if (Number.isNaN(c)) {
+    if (b.h === 1 && b.w > 1) { c = r; r = 1; }
+    else c = b.w === 1 ? 1 : 0;
+  }
+  if (r < 0 || c < 0) return ERR.value('INDEX needs row and column numbers of 0 or more');
+  if (r > b.h || c > b.w) return ERR.ref('Outside the block');
+  return { r, c };
+}
 
 /** CHOOSE's index: a whole number from 1 to the number of choices. */
 export function chooseIndex(v: Value, count: number): number | CellError {
