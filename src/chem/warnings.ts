@@ -5,7 +5,7 @@
 // Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
 // aromatic ring systems.
 
-import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { stereoDisagrees } from './stereo';
@@ -198,7 +198,7 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     if (b.order === PARTIAL) partial = true;
-    if (outsideValence(b)) continue;
+    if (outsideValence(b)) { if (b.a2 === a.id && isOxideBond(doc, b)) orders.push(2); continue; } // (the O of an N-oxide drawn N→O is complete)
     realBonds.push(b);
     // a 1½ bond in no ring can't be aromatic: it is drawn, and counts, as single
     orders.push(b.order === 1.5 && (single?.has(bid) || !aromaticBondInRing(doc, bid)) ? 1 : b.order);
@@ -347,7 +347,7 @@ const looksPlain = (b: Bond) => !!b.plain && !b.circle;
  * ring, as some files draw toluene's CH3, which can only be single. A ring aromatic all the way around that has no
  * Kekulé structure (a Cp ring with no charge or metal yet) has one warning, on its first bond. Gives each bond's warning.
  */
-function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
+export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
   const drawn = [...bonds].filter((b) => b.order === 1.5 && !looksPlain(b));
   const out = new Map<number, string>();
   if (!drawn.length) return out;
