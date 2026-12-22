@@ -1,7 +1,7 @@
 // Resizing a drawing read from elsewhere (the clipboard, a ChemDraw object in a PowerPoint file)
 // for the document it goes into.
 
-import { Doc, type Bond, type Contents, type ParaStyle, type Pin, type TableData, type TextRun } from '../model';
+import { Doc, type Bond, type Contents, type ParaStyle, type Pin, type TableData, type TextRun, scaleInBox } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
@@ -125,6 +125,7 @@ export function scalePasted(src: Doc, to: DocStyle, k: number): void {
     const t = new Doc();
     t.restoreContents(c);
     t.style = { ...from };
+    t.textStyles = src.textStyles;
     scalePasted(t, to, k);
     return t.contents();
   };
@@ -141,7 +142,7 @@ export function scalePasted(src: Doc, to: DocStyle, k: number): void {
     for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k) });
     for (const c of [...src.captions.values()]) {
       src.updateCaption(c.id, {
-        ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH), ...(c.colGap !== undefined ? { colGap: c.colGap * k } : {}),
+        ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH), ...(c.colGap !== undefined ? { colGap: c.colGap * k } : {}), ...(c.inBox ? { inBox: scaleInBox(c.inBox, k) } : {}),
         paras: c.paras?.map(para),
       });
     }
@@ -177,7 +178,7 @@ export function scalePasted(src: Doc, to: DocStyle, k: number): void {
         // a frame's room round what it holds
         ...(s.frame ? { frame: { ...s.frame, padX: s.frame.padX * k, padY: s.frame.padY * k } } : {}),
         // what it keeps of its drawing: a diagram's, plate's or chart's plot and margins
-        ...scaleShapeData(s, k, kept),
+        ...scaleShapeData(s, k, kept, true),
         ...(s.table ? { table: scaleTable(s.table) } : {}),
       });
     }

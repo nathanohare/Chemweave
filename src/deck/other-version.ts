@@ -16,9 +16,9 @@ export function otherVersionOfFile(got: DeckRead): Deck {
   return theirs;
 }
 
-/** The other version from another open deck: a copy of its slides, with its sections and references. */
+/** The other version from another open deck: a copy of its slides, with its sections and references (its own slides, as saved, when it is in Slide Master view). */
 export function otherVersionOfDeck(d: Deck): Deck {
-  const src = d.copySlides(d.slides.map((_, i) => i));
+  const { src, sections } = d.asSaved(() => ({ src: d.copySlides(d.slides.map((_, i) => i)), sections: d.sectionCounts() }));
   const theirs = new Deck(new Doc());
   // (only the references: its custom shows name its slides by their ids, which load would read as places)
   const settings: DeckSettings = d.settings.refs ? { refs: structuredClone(d.settings.refs) } : {};
@@ -29,6 +29,6 @@ export function otherVersionOfDeck(d: Deck): Deck {
     if (s.id !== undefined) made.id = s.id;
     return made;
   });
-  theirs.load(slides, src.size, src.master, d.sectionCounts(), settings);
+  theirs.load(slides, src.size, src.master, sections, settings);
   return theirs;
 }
