@@ -212,6 +212,8 @@ export interface LaidLine {
   last: boolean;
   /** A line of a block that a field shows (a bibliography): the field's id. */
   block?: number;
+  /** A table's row (the table is `block`): which row it is. */
+  row?: number;
 }
 
 export interface TextLayout {

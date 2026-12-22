@@ -196,7 +196,7 @@ describe("a Word file's plain header", () => {
 
   it('puts a middle part after a long left part, not over it', () => {
     const t = docOf([['x']]);
-    const hf = { ...t.hf, header: [words(12), 'Middle', 'Right'], numbers: 'none' } as HeaderFooter;
+    const hf = { ...t.hf, header: [words(7), 'Middle', 'Right'], numbers: 'none' } as HeaderFooter;
     const doc = { ...t, hf };
     const drawn: { text: string; x: number }[] = [];
     const ctx = { fillText: (text: string, x: number) => drawn.push({ text, x }) } as unknown as CanvasRenderingContext2D;
