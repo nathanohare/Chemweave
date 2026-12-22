@@ -36,7 +36,7 @@ import type { DocStyle } from '../style';
 import { defaultStyles, defaultWatermark, WATERMARKS, type DocText, type Watermark } from '../document/document';
 import { compileSi, compoundBookmark, siMark, labelKey, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type SiPreviewTarget, type SiTableRef } from '../si/compile-doc';
 import type { FlagChange, SiPreview } from './si-preview';
-import { addFlagComments } from '../si/flag-comments';
+import { addFlagComments, fieldNameOn } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
 import { EDIT_KEY, NO_CROP, editRecord, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
 import { askCrop, editableKind, renderEdited, sourceSize } from './si-crop';
@@ -68,7 +68,7 @@ import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, 
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
@@ -1270,7 +1270,7 @@ export class SiMode {
       try { if (!fieldsOf(p.compound(on.compound)).some((e) => fieldDef(e)?.key === field)) on = { compound: on.compound, field: 'name' }; } catch { /* (gone: refused below) */ }
     }
     if (!on) { this.host.flash('Click in a section’s or a compound’s text first: the cover page and the text block take no comments.'); return; }
-    const where = 'compound' in on ? `${(() => { try { return compoundName(p.compound(on.compound)) || displayId(p.idReport(), on.compound); } catch { return 'the compound'; } })()} ▸ ${fieldDef({ key: on.field })?.label ?? on.field}` : (() => { try { return p.section(on.section).name; } catch { return 'the section'; } })();
+    const where = 'compound' in on ? `${(() => { try { return compoundName(p.compound(on.compound)) || displayId(p.idReport(), on.compound); } catch { return 'the compound'; } })()} ▸ ${fieldNameOn(p.compounds.find((c) => c.id === on.compound) ?? null, on.field)}` : (() => { try { return p.section(on.section).name; } catch { return 'the section'; } })();
     const asking = ask('New Comment', [
       { name: 'text', label: 'Comment', value: '', placeholder: 'e.g. @Reviewer, is this yield isolated?', type: 'textarea' },
       { name: 'flag', label: 'Flag for checking', value: 'true', type: 'checkbox', help: 'A flag shows on the SI page’s field and is counted until it is resolved; a comment is a note only.' },
@@ -2523,7 +2523,7 @@ export class SiMode {
     const on = new Set(fieldKeys(c));
     const part = (key: string, sub: string): string => { const x = on.has(key) ? v[key] : undefined; return x && typeof x === 'object' && !Array.isArray(x) ? partText((x as Json)[sub]).trim() : ''; };
     const pct = part('yield', 'percent'), mass = part('yield', 'mass'), unit = part('yield', 'mass_unit');
-    const yieldText = [pct ? `${pct}%` : '', mass ? `(${mass} ${unit || 'mg'})` : ''].filter(Boolean).join(' ');
+    const yieldText = [pct ? percentText(pct) : '', mass ? `(${mass} ${unit || 'mg'})` : ''].filter(Boolean).join(' ');
     const state = part('physical_state', 'text');
     let hrms = '';
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
@@ -5169,7 +5169,8 @@ export class SiMode {
     const s = parseSrc(src);
     if (!s) return 'custom text';
     if (s.owner === 'c') {
-      const def = fieldDef({ key: s.field });
+      const c = this.project?.compounds.find((x) => x.id === s.id);
+      const def = fieldDef((c && fieldsOf(c).find((e) => e.key === s.field)) || { key: s.field });
       const part = def?.parts?.find((x) => x.key === s.path);
       return def ? (part?.label && (def.parts?.length ?? 0) > 1 ? `${def.label} (${part.label})` : def.label) : s.field;
     }
@@ -6191,7 +6192,7 @@ export class SiMode {
     // (none from a field off the page: the printed sentence doesn't use it either)
     const v = (fieldKeys(c).includes('yield') ? valuesOf(c).yield : undefined) as Json | undefined;
     const n = v ? partText(v.percent).trim() : '';
-    return n ? `${n}%` : '';
+    return percentText(n);
   }
   private autoPurification(c: SiCompound): string {
     // (none from a field off the page: the printed sentence doesn't use it either)

@@ -832,11 +832,15 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   return out;
 }
 
-/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box); no pages: the whole file. */
+/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box), or lack a picture (minus their number); no pages: the whole file. */
 export function undrawnPagesMessage(file: string, pages: readonly number[]): string {
   if (!pages.length) return `${file} could not be read as a PDF, so the compiled SI leaves it out. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
-  const one = pages.length === 1;
-  return `${one ? `Page ${pages[0]}` : `Pages ${pages.join(', ')}`} of ${file} could not be drawn, so the compiled SI prints a gray box saying so in ${one ? 'its' : 'their'} place. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
+  const lost = pages.filter((n) => n < 0).map((n) => -n), bad = pages.filter((n) => n > 0);
+  const said = [
+    bad.length === 0 ? '' : `${bad.length === 1 ? `Page ${bad[0]}` : `Pages ${bad.join(', ')}`} of ${file} could not be drawn, so the compiled SI prints a gray box saying so in ${bad.length === 1 ? 'its' : 'their'} place.`,
+    lost.length === 0 ? '' : `A picture on ${lost.length === 1 ? `page ${lost[0]}` : `pages ${lost.join(', ')}`} of ${file} could not be read, so it is missing from the compiled SI.`,
+  ].filter(Boolean).join(' ');
+  return `${said} Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
 }
 
 /** "compound", "figure", "table" or "scheme" for a mentioned id. */

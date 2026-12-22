@@ -8664,7 +8664,11 @@ async function pickObjectFile(): Promise<{ name: string; bytes: Uint8Array } | n
 function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promise<ObjectPicture> {
   return objectPicture(name, bytes, icon, {
     readBook: async (b) => (await (await import('./io/sheet-files')).readSheetFile(b, name, sheetFiles)).book,
-    pdfPage: (b) => import('./render/pdf-page').then((m) => m.pdfFirstPage(b)),
+    pdfPage: async (b) => {
+      const pic = await (await import('./render/pdf-page')).pdfFirstPage(b);
+      if (pic?.incomplete) flash(`A picture on the first page of ${name} could not be read and is missing from what the object shows. The PDF itself is kept whole.`, 8000);
+      return pic;
+    },
   });
 }
 
@@ -9771,9 +9775,10 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
     return;
   }
   if (!found) return;
-  const { found: drawings, pages } = found;
-  if (!drawings.length) { flash('No drawings were found in this PDF. If its pages are scans, try Import Structures from Picture on a screenshot.', 8000); return; }
-  flash(`Found ${drawings.length} drawings.`);
+  const { found: drawings, pages, leftOut } = found;
+  const missed = leftOut.length ? ` A picture on page${leftOut.length > 1 ? 's' : ''} ${leftOut.join(', ')} could not be read and wasn’t searched.` : '';
+  if (!drawings.length) { flash(`No drawings were found in this PDF.${missed} If its pages are scans, try Import Structures from Picture on a screenshot.`, 8000); return; }
+  flash(`Found ${drawings.length} drawings.${missed}`, missed ? 8000 : undefined);
   await importPdfDrawings({ ...importHost, place: placeReadIn(from, importHost.place) }, drawings, pages, {
     file: f.name,
     title: 'Import Structures from PDF',

@@ -19,6 +19,7 @@ import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
 import { plainMinus } from '../chem/nmr/peak-details';
 import { reportNucleus } from './fields';
+import { headerEnd } from './blocks';
 import { type ImportedCompound, type ImportPlan } from './si-import';
 import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
@@ -381,8 +382,12 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
-  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(texts.join(''));
-  return m ? m[0].replace(/\s+/g, ' ').trim() : '';
+  const all = texts.join('');
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(all);
+  if (!m) return '';
+  // (to the bracket that closes the header's, after a solvent with brackets of its own: "((CD3)2SO, 500 MHz)")
+  const from = m[0].indexOf('('), header = all.slice(m.index, m.index + from + 200), close = headerEnd(header, from);
+  return (close >= 0 ? header.slice(0, close + 1) : m[0]).replace(/\s+/g, ' ').trim();
 }
 
 /**

@@ -23,7 +23,7 @@ import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN
 import { countQueries, queryNotes, readMolfile } from '../io/chem-formats';
 import { v2000Counts } from '../chem/engine-guard';
 import { elementNumber } from '../chem/elements';
-import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
+import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, offPage, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import type { ProjectWarning } from './project-warnings';
 
 /** A change that can't be made as asked: nothing was saved. Its message lists the problems. */
@@ -349,8 +349,9 @@ function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkn
   const next: Json = { ...cloneJson(cur) };
   let changed = !isObj(valuesOf(c)[def.key]);
   for (const [k, v] of Object.entries(given)) {
-    // (a part that can't be set, given back as app_read_si gave it, is left as it is)
-    if (FIXED_PARTS[def.key]?.[k] && JSON.stringify(noneAsNull(v)) === JSON.stringify(noneAsNull(cur[k]))) continue;
+    // (a part given back as app_read_si gave it is left as it is, whatever would be said of a new value: one that can't be
+    // set, a yield of "quant.", a number an earlier program stored as one)
+    if ((k in cur || FIXED_PARTS[def.key]?.[k]) && JSON.stringify(noneAsNull(typeof v === 'string' ? v.trim() : v)) === JSON.stringify(noneAsNull(typeof cur[k] === 'string' ? cur[k].trim() : cur[k]))) continue;
     if (FIXED_PARTS[def.key]?.[k]) { problems.push(FIXED_PARTS[def.key][k]); continue; }
     const part = parts.find((x) => x.key === k);
     if (!part && !extra.includes(k)) { problems.push(`${def.label} has no part "${k}". Its parts: ${listed([...parts.map((x) => x.key), ...extra].map((x) => `"${x}"`))}.`); continue; }
@@ -724,13 +725,14 @@ const labelConflict = (what: string, r: Json, label: string | undefined, replace
 
 /** Put checked reports into their compounds' lists: an empty entry of the nucleus filled first, else a new one; typed text and labels only replaced with `replace`. */
 function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Planned {
-  const lists = new Map<SiCompound, { reports: Json[]; touched: Set<Json>; changed: boolean }>();
+  const lists = new Map<SiCompound, { reports: Json[]; touched: Set<Json>; changed: boolean; /** the reports kept with the field when it was taken off the page */ aside: number }>();
   const said: string[] = [];
   const conflicts: string[] = [];
   for (const it of items) {
     let l = lists.get(it.c);
     if (!l) {
-      l = { reports: nmrList(it.c), touched: new Set(), changed: false };
+      const reports = nmrList(it.c);
+      l = { reports, touched: new Set(), changed: false, aside: offPage(it.c).has('nmr') ? reports.length : -1 };
       lists.set(it.c, l);
     }
     const id = displayId(ctx.ids, it.c.id);
@@ -741,7 +743,12 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
     // (one set earlier in this call, the same report given twice, is there already as before)
     const sameText = mine.find((r) => partText(r.text).trim() === it.text);
     const sameLabel = (r: Json): boolean => it.label === undefined || partText(r.label).trim() === it.label;
-    if (sameText && (!it.id || partText(sameText.id) === it.id) && (sameLabel(sameText) || l.touched.has(sameText))) { said.push(`${id}: the ${it.nucleus} report is there already.`); continue; }
+    if (sameText && (!it.id || partText(sameText.id) === it.id) && (sameLabel(sameText) || l.touched.has(sameText))) {
+      said.push(`${id}: the ${it.nucleus} report is there already.`);
+      // (kept with a field taken off the page, so not printed: the field comes back, said below)
+      if (l.aside >= 0) { l.touched.add(sameText); l.changed = true; }
+      continue;
+    }
     const empties = mine.filter((r) => !partText(r.text).trim() && !l!.touched.has(r));
     const empty = empties[0];
     const typedOnes = mine.filter((r) => !l!.touched.has(r) && r !== empty);
@@ -783,6 +790,11 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
   if (conflicts.length) throw new LiveSiError(conflicts.join('\n'));
   const todo = [...lists].filter(([, l]) => l.changed);
   if (!todo.length) return { said: `${said.join('\n')}\nNothing was changed.`, write: null };
+  for (const [c, l] of todo) {
+    if (l.aside < 0) continue;
+    const others = l.reports.slice(0, l.aside).filter((r) => !l.touched.has(r) && partText(r.text).trim()).length;
+    said.push(`${displayId(ctx.ids, c.id)}: the NMR peak reports had been removed from this page on purpose; the field was added back${others ? `, with ${others === 1 ? 'the other report' : `the ${others} other reports`} it had` : ''}.`);
+  }
   return {
     said: said.join('\n'),
     touched: todo.map(([c]) => c),
