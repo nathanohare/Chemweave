@@ -12,6 +12,7 @@ import { applyStyle, chemDrawSafeText, normalizeRuns, plainText, replaceRange, s
 import { linkSpans } from '../links';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, listMarkers, paraCount, paraRange, splitParagraphs, storedParas } from './paragraphs';
+import { pushAll } from '../io/min-max';
 
 /** Name of the hidden object tag that carries the paragraph formatting. */
 export const TEXT_TAG = 'Chem Illustrator text';
@@ -99,7 +100,7 @@ export function runsForChemDraw(c: { runs: TextRun[]; paras?: ParaStyle[]; lineS
       const first = pr[0];
       out.push({ text: prefix, ...(first?.size !== undefined ? { size: first.size } : {}), ...(first?.font ? { font: first.font } : {}), ...(first?.color ? { color: first.color } : {}) });
     }
-    out.push(...pr.map((r) => ({ ...r })));
+    pushAll(out, pr.map((r) => ({ ...r })));
   });
   const all = normalizeRuns(out);
   const links = linkSpans(all).map((l): [number, number, string] => [l.start, l.end, l.link]);

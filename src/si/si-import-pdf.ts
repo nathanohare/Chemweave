@@ -13,6 +13,7 @@
 // Chemweave has no PDF writer for that). Without a canvas (tests), `cut` gives nothing unless
 // replaced.
 
+import { trimEndChars } from '../text/space-runs';
 import { pdfSpans, readingTask } from './ms-read';
 import type { Span } from './ms-parse';
 import { isIdLabel, STEREO, type ImportPlan } from './si-import';
@@ -153,7 +154,7 @@ function margins(spans: Span[]): [number, number] {
   return [xs0[Math.floor(0.05 * (xs0.length - 1))], xs1[Math.floor(0.95 * (xs1.length - 1))]];
 }
 
-const plainOf = (s: Span): string => s.text.trim().replace(/\.+$/, '');
+const plainOf = (s: Span): string => trimEndChars(s.text.trim(), '.');
 /** A label's ID: without its stereo prefix ("(±)-3", "(S)-2a", "rac-5": not part of the ID). */
 const STEREO_START = new RegExp('^' + STEREO);
 const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '');

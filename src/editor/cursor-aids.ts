@@ -95,8 +95,8 @@ export interface HintState {
   drag: 'none' | 'draw' | 'move' | 'rotate' | 'handle' | 'marquee' | 'pan' | 'other';
   /** What the pointer is over (or the drag began on). */
   over?: 'atom' | 'bond' | 'arrow' | 'shape' | 'caption' | null;
-  /** The handle being dragged: an arrow's or a shape's, and which. */
-  handle?: { kind: 'arrow' | 'shape'; which: string; line?: boolean };
+  /** The handle being dragged: an arrow's or a shape's, and which (`straight`: an arrow that was straight when the drag began). */
+  handle?: { kind: 'arrow' | 'shape'; which: string; line?: boolean; straight?: boolean };
   /** Settings that make a key matter. */
   fixedAngles: boolean;
   fixedLength: boolean;
@@ -138,7 +138,11 @@ export function modifierHints(s: HintState, m: Mods): ModHint[] {
       if (s.handle?.kind === 'arrow') {
         if (s.handle.which === 'tail' || s.handle.which === 'head') add('Alt', 'any angle');
         else if (s.handle.which === 'ea' || s.handle.which === 'eb') add('Alt', 'no snapping to a circle');
-        else if (s.handle.which === 'mid') { add('Alt', 'bend freely'); add('Shift', '15° steps'); }
+        else if (s.handle.which === 'mid') {
+          // (a straight arrow bends in 15° steps as it is; a curved one smoothly unless Shift is held)
+          if (s.handle.straight) add('Alt', 'bend freely');
+          else add('Shift', '15° steps');
+        }
         else if (s.handle.which[0] === 'b') { add('Alt', 'sharp corner'); add('Shift', '15° steps'); }
         return out;
       }
