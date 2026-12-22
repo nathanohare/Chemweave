@@ -11,14 +11,14 @@ import { floatTop } from '../document/doc-layout';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, lookExtent, lookOf, modifyStyle, setParaStyle, styleOf,
+  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, lookExtent, lookOf, modifyStyle, setParaStyle, styleOf, wholeLines,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numberFirstPage, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
 import { cleanBorders } from '../document/para-borders';
 import { spanOf } from '../table';
 import * as rt from '../richtext';
-import { fitParas, paraAt, paraCount, wholeParas } from '../text/paragraphs';
+import { fitParas, paraAt, paraCount } from '../text/paragraphs';
 import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
 
 export interface DocPanelHost {
@@ -338,7 +338,7 @@ export class DocPanel {
     this.row(s, 'Style', this.select('p-style', [], (id) => {
       const f = this.host.file();
       if (!f) return;
-      const [a, b] = wholeParas(f.t.paras, ...f.ed.selectedParas());
+      const [a, b] = wholeLines(f.t, ...f.ed.selectedParas());
       this.change('Style', (t) => setParaStyle(t, a, b, id));
     }), 'Normal, headings, and Caption (Home ▸ Styles); edit style formatting below');
     // Word's Paragraph settings, shared with the SI's Live Preview (para-rows.ts)
@@ -442,16 +442,20 @@ export class DocPanel {
     return sectionAt(secs, f ? paraAt(f.ed.text, f.ed.focus) : 0);
   }
 
-  /** Whether these indents leave each selected paragraph room for its text where it is: a column, or the table cell, text box, note, header or footer typed into. */
-  indentsOk(f: DocFile, patch: Partial<ParaStyle> | ((p: ParaStyle) => Partial<ParaStyle>)): boolean {
-    const then = (p: ParaStyle): ParaStyle => ({ ...p, ...(typeof patch === 'function' ? patch(p) : patch) });
+  /** Whether these indents leave each selected paragraph room for its text where it is. */
+  indentsOk(f: DocFile, patch: Partial<ParaStyle>): boolean {
+    return this.indentRoom(f, () => patch).every(Boolean);
+  }
+
+  /** For each selected paragraph (each of every cell dragged across), whether its new indents leave room for its text where it is: a column, or the table cell, text box, note, header or footer typed into. */
+  indentRoom(f: DocFile, patch: (p: ParaStyle) => Partial<ParaStyle>): boolean[] {
+    const fits = (width: number | null, paras: ParaStyle[]) => paras.map((p) => width === null || indentsFit(width, p, { ...p, ...patch(p) }));
     const block = this.host.block?.(), o = block ? f.t.objects[block.id] : undefined;
     if (block && o?.kind === 'table') {
-      return block.cells.every(({ r, c }) => { const width = this.cellRoom(f, block.id, r, c), x = o.table.rows[r][c]; return width === null || fitParas(x.paras, paraCount(rt.plainText(x.runs))).every((p) => indentsFit(width, p, then(p))); });
+      return block.cells.flatMap(({ r, c }) => { const x = o.table.rows[r][c]; return fits(this.cellRoom(f, block.id, r, c), fitParas(x.paras, paraCount(rt.plainText(x.runs)))); });
     }
-    const ed = f.textEd, width = this.textRoom(f);
-    const [a, b] = ed.selectedParas();
-    return ed.t.paras.slice(a, b + 1).every((p) => indentsFit(width, p, then(p)));
+    const ed = f.textEd, [a, b] = ed.selectedParas();
+    return fits(this.textRoom(f), fitParas(ed.t.paras, paraCount(ed.text)).slice(a, b + 1));
   }
 
   /** How wide the text typed into is: the column's, or the table cell's, text box's, note's, header's or footer's. */

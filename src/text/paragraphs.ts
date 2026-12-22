@@ -95,10 +95,11 @@ export function lineGroups(paras: ParaStyle[], alone: (p: number) => boolean = (
   return out;
 }
 
-/** The lines from `first` to `last`, with the rest of the paragraphs they are in: a line after a line break (Shift+Enter) goes with the one above it. */
-export function wholeParas(paras: ParaStyle[], first: number, last: number): [number, number] {
-  while (first > 0 && paras[first] && continuesLine(paras[first - 1], paras[first])) first--;
-  while (last + 1 < paras.length && continuesLine(paras[last], paras[last + 1])) last++;
+/** The lines from `first` to `last`, with the rest of the paragraphs they are in: a line after a line break (Shift+Enter) goes with the one above it, but for any `alone` says can't join (a table's paragraph). */
+export function wholeParas(paras: ParaStyle[], first: number, last: number, alone: (p: number) => boolean = () => false): [number, number] {
+  const joins = (p: number): boolean => !!paras[p] && !alone(p) && !alone(p - 1) && continuesLine(paras[p - 1], paras[p]);
+  while (first > 0 && joins(first)) first--;
+  while (last + 1 < paras.length && joins(last + 1)) last++;
   return [first, last];
 }
 

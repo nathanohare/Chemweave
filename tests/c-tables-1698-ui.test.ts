@@ -58,6 +58,7 @@ const mid = (f: DocFile, r: number, c: number, id = 1): [number, number] => { co
 /** Click in a cell, the caret at the end of its text. */
 const into = (s: Shown, r: number, c: number) => { click(s.v, ...mid(s.f, r, c)); s.f.box!.ed.setCaret(s.f.box!.ed.text.length); };
 const block = (s: Shown, a: [number, number], b: [number, number]) => drag(s.v, mid(s.f, ...a), mid(s.f, ...b));
+const body = (f: DocFile): string => plain(f.t.runs);
 const undo = (s: Shown) => press(s.ta, 'z', { ctrlKey: true });
 const redo = (s: Shown) => press(s.ta, 'y', { ctrlKey: true });
 
@@ -72,6 +73,12 @@ describe('a style given to one line of a paragraph with line breaks', () => {
       expect(styles(s), String(at)).toEqual(['Heading1', 'Heading1', 'Normal']);
       expect(s.f.t.paras[1].soft).toBe(true);
     }
+  }, 60000);
+  it('leaves a table above the line as it is', async () => {
+    const s = await open({ ...doc(grid([['a', 'b']]), 'before', 'Totals'), paras: [{}, {}, { soft: true }] });
+    s.f.ed.setCaret(body(s.f).length);
+    s.dm.run('style-h1');
+    expect(styles(s)).toEqual(['Normal', 'Normal', 'Heading1']);
   }, 60000);
   it('is by New Style too', async () => {
     const s = await open(three());
@@ -118,6 +125,19 @@ describe('Increase Indent in a narrow table cell', () => {
     expect(indents(s)[0]).toBe(indents(s)[1]);
     expect(indents(s)[0]).toBeGreaterThan(0);
     expect(indents(s)[0]).toBeLessThan(30);
+  }, 60000);
+});
+
+describe('Increase Indent on several paragraphs', () => {
+  it('indents those with room when one has none', async () => {
+    const s = await open(doc(grid([['a', 'b']], [40, 300])));
+    block(s, [0, 0], [0, 1]);
+    for (let i = 0; i < 3; i++) s.dm.run('doc-indent');
+    expect(table(s.f).rows[0].map((c) => c.paras?.[0]?.indent ?? 0)).toEqual([0, 54]);
+    const t = await open({ runs: [{ text: 'one\ntwo' }], paras: [{ indent: 432 }, {}] });
+    t.f.ed.selectAll();
+    press(t.ta, 'Tab');
+    expect(t.f.t.paras.map((p) => p.indent)).toEqual([432, 36]);
   }, 60000);
 });
 

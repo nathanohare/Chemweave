@@ -924,6 +924,13 @@ function mapParagraphRuns(runs: TextRun[], f: (r: TextRun, para: number) => Text
   return rt.normalizeRuns(out);
 }
 
+/** The paragraphs from `first` to `last` out to the whole of those with line breaks in them (Shift+Enter): what a style is given to. A table, contents or reference list in the text is one of its own. */
+export function wholeLines(t: DocText, first: number, last: number): [number, number] {
+  const own = new Set<number>();
+  for (const [id, p] of objectParas(t)) if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[id]?.kind)) own.add(p);
+  return wholeParas(t.paras, first, last, (p) => own.has(p));
+}
+
 /** Give paragraphs `first` to `last` a named style (Normal, Heading 1…). */
 export function setParaStyle(t: DocText, first: number, last: number, id: string): DocText {
   if (!t.styles[id]) return t;
@@ -1074,7 +1081,7 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
     border: cleanBorders(p.border), shade: p.shade,
   };
   // (the whole paragraph, its lines after line breaks too)
-  const [first, last] = wholeParas(t.paras, para, para);
+  const [first, last] = wholeLines(t, para, para);
   const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, first, last, id);
   // (its right indent and its spacing in points, which a style here doesn't hold, stay its own)
   const { indentRight, linePt, lineRule } = p;
