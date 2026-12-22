@@ -9,8 +9,9 @@
 //   1. the lint-like tests (regex from data, one way in, decisions, wording, popups, privacy, CSS order,
 //      old WebKit, the I/O and parity lists, undo for every command, backtracking regular
 //      expressions, readers' budgets, frozen prints), the hostile-input check that
-//      every reader is registered, and the test files this branch adds or changes (committed or not,
-//      and the tests of a changed helper);
+//      every reader is registered, the test files this branch adds or changes (committed or not,
+//      and the tests of a changed helper), and the test files that read a file it changes as text
+//      (#1458: a change to src/main.ts passed here and failed nine such tests on GitHub);
 //   2. npm run typecheck:strict and npm run typecheck:tests;
 //   3. node scripts/privacy-check.mjs;
 //   4. the change-file check (scripts/changelog.mjs check <base> <labels>), the UI wording rules on
@@ -23,8 +24,10 @@
 //      request's description from --body (its "## Fix tests" section), when the branch has "Fixed:" lines.
 // <base> is origin/staging unless --base says otherwise; fetch it first (git fetch origin staging).
 // Without --body, a PR_BODY already set in the shell is used.
+// It is not the whole test suite: a test that only imports a changed file, or reads it through a
+// helper or by listing its folder, runs on GitHub once the pull request is ready for review.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isMain } from './is-main.mjs';
 
 /** The checks in step 1 that run on every precheck. */
@@ -52,6 +55,8 @@ export const LINT_TESTS = [
   'tests/redos-lint.test.ts',
   'tests/reader-budget-lint.test.ts',
   'tests/frozen-prints.test.ts',
+  'tests/menu-shape.test.ts',
+  'tests/menu-paths.test.ts',
 ];
 
 /** The hostile-input test whose first check (every reader registered) runs on every precheck. */
@@ -86,6 +91,66 @@ export function changedTests(paths, exists = existsSync) {
   return [...out];
 }
 
+const QUOTES = ['\'', '"', '`'];
+
+/** Whether `text` holds `part` in a string: after a quote (or, with `inPath`, a slash) and before one of `ends`. */
+function quoted(text, part, inPath, ends) {
+  for (let i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + 1)) {
+    const before = text[i - 1];
+    if ((QUOTES.includes(before) || (inPath && before === '/')) && ends.some((e) => text.startsWith(e, i + part.length))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a test's code reads the file at `path` as text. It must read files at all (readFileSync,
+ * ?raw, import.meta.glob) and name this one in a string, in one of the ways the tests do:
+ * 'src/main.ts', '../src/main.ts' or `${root}/src/main.ts`; join('src', 'main.ts'); or its folder
+ * and its name apart, as in readFileSync(`src/io/${f}`) called with 'docx-read.ts'. An import
+ * ('../src/main') has no extension, and a comment has no quotes round the path, so neither counts.
+ * Where the folder and the name are apart it can take in a test of a file of the same name in a
+ * folder below; one test too many is better than one missed.
+ */
+export function readsAsText(code, path) {
+  if (!/readFile|\?raw\b|import\.meta\.glob/.test(code)) return false;
+  const parts = path.split('/');
+  if (!code.includes(parts[parts.length - 1])) return false;
+  // (tests name 'README.md' for the notes in the folders of samples they walk: only '../README.md' is the repository's)
+  if (path === 'README.md') return quoted(code, '../README.md', true, QUOTES);
+  // join('src', 'main.ts') as 'src/main.ts'
+  const joined = code.replace(/['"`],\s*['"`]/g, '/');
+  const texts = [code, joined];
+  if (texts.some((t) => quoted(t, path, true, [...QUOTES, '?raw']))) return true;
+  return parts.slice(1).some((_, i) => {
+    const folder = parts.slice(0, i + 1).join('/'), name = parts.slice(i + 1).join('/');
+    return quoted(code, name, false, QUOTES)
+      && texts.some((t) => quoted(t, folder, true, [...QUOTES, ...QUOTES.map((q) => `/${q}`), '/${']));
+  });
+}
+
+/** Every test file under tests/, with its code. */
+function testFiles() {
+  return readdirSync('tests', { recursive: true })
+    .map((f) => `tests/${String(f).replaceAll('\\', '/')}`)
+    .filter((f) => /\.test\.(ts|tsx|mts|js|mjs)$/.test(f))
+    .map((file) => ({ file, code: readFileSync(file, 'utf8') }));
+}
+
+/**
+ * The test files that read one of the changed files as text (src/main.ts, index.html, a
+ * stylesheet, a workflow ...), whether it was edited or deleted. `tests` is each test file with its code.
+ */
+export function readingTests(paths, tests = testFiles()) {
+  const sources = paths.filter((p) => !p.startsWith('tests/') && !p.startsWith('changes/'));
+  return tests.filter((t) => sources.some((p) => readsAsText(t.code, p))).map((t) => t.file).sort();
+}
+
+/** The last line: how it went, and that this was not the whole test suite. */
+export function lastLine(bad) {
+  const how = bad.length ? `${bad.length} failed: ${bad.join('; ')}.` : 'every check here passed.';
+  return `Precheck: ${how} The only tests run were the lint tests, the tests of changed files and the tests that read changed files as text, not the whole suite (npm test), which GitHub runs once the pull request is ready for review.`;
+}
+
 /** Whether a change file's diff adds a "Fixed:" line (so the fix-tests check has something to do). */
 export function addsFixed(diff) {
   return diff.split('\n').some((l) => /^\+\s*fixed\s*:/i.test(l));
@@ -112,7 +177,9 @@ function remoteHash(base) {
 
 function step(name, cmd, args, env = {}) {
   console.log(`\n== ${name}\n$ ${cmd} ${args.join(' ')}`);
-  const r = spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env }, shell: process.platform === 'win32' });
+  // (npx and npm need a shell on Windows; node doesn't, and a shell's command line there stops at
+  // 8,191 characters, which the list of tests can pass)
+  const r = spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env }, shell: process.platform === 'win32' && cmd !== 'node' });
   return r.status === 0 ? null : name;
 }
 
@@ -133,11 +200,14 @@ export function main(argv = process.argv.slice(2)) {
   const committed = git('diff', '--name-only', '--no-renames', `${base}...HEAD`).split('\n');
   const uncommitted = git('status', '--porcelain', '--untracked-files=all').split('\n').map((l) => l.slice(3).replace(/^.* -> /, ''));
   const changed = [...committed, ...uncommitted].filter(Boolean);
-  const tests = [...new Set([...LINT_TESTS, ...changedTests(changed)])];
+  const own = [...new Set([...LINT_TESTS, ...changedTests(changed)])];
+  const reading = readingTests(changed).filter((t) => !own.includes(t));
+  const tests = [...own, ...reading];
+  if (reading.length) console.log(`\n${reading.length} more test file${reading.length === 1 ? ' reads' : 's read'} a file this branch changes as text, and run${reading.length === 1 ? 's' : ''} too.`);
   const hostileChanged = tests.includes(HOSTILE[0]);
   const failed = [
     fresh,
-    step('lint tests and the tests this branch changes', 'npx', ['vitest', 'run', ...tests]),
+    step('lint tests, the tests this branch changes and the tests that read a file it changes', 'node', ['node_modules/vitest/vitest.mjs', 'run', ...tests]),
     hostileChanged ? null : step('every reader registered for hostile input', 'npx', ['vitest', 'run', HOSTILE[0], '-t', HOSTILE[1]]),
     step('strict type check', 'npm', ['run', '-s', 'typecheck:strict']),
     step('type check of the tests', 'npm', ['run', '-s', 'typecheck:tests']),
@@ -162,7 +232,7 @@ export function main(argv = process.argv.slice(2)) {
     failed.push(step('fix tests: each fix\'s test fails before it', 'node', ['scripts/fix-tests.mjs', 'check', base], { PR_BODY }));
   } else console.log('\n(No new "Fixed:" line: the fix-tests check has nothing to do.)');
   const bad = failed.filter(Boolean);
-  console.log(bad.length ? `\nPrecheck: ${bad.length} failed: ${bad.join('; ')}.` : '\nPrecheck: everything passed.');
+  console.log(`\n${lastLine(bad)}`);
   return bad.length ? 1 : 0;
 }
 
