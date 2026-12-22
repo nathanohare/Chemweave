@@ -5,6 +5,7 @@
 import { lineStartsIn } from './line-starts';
 import { inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
+import { plainAnionEnds } from '../chem/hapto';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -26,7 +27,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
@@ -199,7 +200,7 @@ const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read
  * (a SMILES with @, / or \\): Expand Label draws it out, but only CDXML keeps it while it is a label.
  */
 export function stereoAbbreviationNote(name: string): string {
-  return `The abbreviation “${name}” in this copy has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`;
+  return `The abbreviation “${name}” in this copy has stereochemistry in its group. CDXML files keep it, as do other saved and exported files, copied SMILES and the chemistry checks where they can show it (not a trans double bond in a ring, nor some bridged-ring stereocenters), and Expand Label draws it out with its R/S and E/Z.`;
 }
 
 /** What pasting a copy says of an abbreviation held as an inner fragment whose stereochemistry is lost. */
@@ -1100,10 +1101,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const at = grid.rows[r]?.[c];
       if (at) addText(at.cell, t);
     }
+    const tagEl = kids(tbl).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_TAG);
+    const tag = parseTableTag(tagEl?.getAttribute('Value') ?? null);
     // the size most of the text is set in becomes the table's own; runs keep any other size
+    // (the tag of a table saved here says the table's own, which most of the text may be set apart from)
     const sizes = new Map<number, number>();
     for (const row of grid.rows) for (const c of row) for (const r of c.cell.runs) if (r.size !== undefined && r.text.trim()) sizes.set(r.size, (sizes.get(r.size) ?? 0) + r.text.length);
-    const common = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? st.captionSize;
+    const common = tag ? tag.size ?? st.captionSize : [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? st.captionSize;
     const plain = (runs: TextRun[], size: number) => runs.map((r) => { if (r.size !== size) return r; const { size: _, ...rest } = r; return rest; });
     let table: NonNullable<Shape['table']> = {
       cols: grid.cols,
@@ -1116,8 +1120,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       lines: 'acs',
     };
     if (common !== st.captionSize) table.size = common;
-    const tagEl = kids(tbl).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_TAG);
-    const tag = parseTableTag(tagEl?.getAttribute('Value') ?? null);
     const cellBorders = grid.rows.map((row) => row.map((c) => c.borders));
     table = applyTableTag(table, tag, linesFromBorders(cellBorders), cellBorders);
     // with the tag, cells line up as their columns do unless they were set on their own
@@ -1957,6 +1959,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
     const lostStereoNicknames = new Set<string>();
+    const anionEnds = plainAnionEnds(doc);
+    const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
@@ -1973,7 +1977,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
-      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);
+      // (an OH at one end of an η³ O–C(=O)–O chain is a hydrogencarbonate's: drawn plain, that O would be a
+      // carbonate's, which has no hydrogen on a metal. With OH at both ends it is a carbonate as files
+      // written here before had it, both ends with the hydrogen their one bond gives)
+      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown) && !(hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) !== hShown);
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
       if (implicitOk && atom.z === 6) atom.showCarbon = true;
       if (!implicitOk) {
@@ -2004,21 +2011,28 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // own atoms only, with a note when the two differ)
         if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
         // (a group's stereo marks are kept with the label: Expand Label draws them, from the group's
-        // SMILES or the label read with it (coordinators #795); while it stays a label, the molfile
-        // writer, and so saved and exported files other than CDXML (whose group tag keeps the marks)
-        // and the engine's checks, leave them out)
+        // SMILES or the label read with it (coordinators #795), and the molfile writer writes them for a
+        // label, so saved and exported files and the engine's checks have them: label-stereo.ts)
         // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment
         // with no group kept: its wedges and R/S are lost, as the label is read by its name)
         if (atom.group && smilesHasStereo(atom.group)) stereoNicknames.add(groupName ?? atom.label ?? text);
         else if (!atom.group && innerStereo) lostStereoNicknames.add(groupName ?? atom.label ?? text);
-        if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
+        // (D and T say the isotope too, where the file gives none)
+        const heavyH = text === 'D' ? 2 : text === 'T' ? 3 : undefined;
+        if (hShown === null && (atom.z === 6 || (atom.z === 1 && heavyH)) && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
+          if (heavyH && !atom.isotope) atom.isotope = heavyH;
           atom.label = null;
         }
       }
       // a label the file lets run its own way (the node has no LabelDisplay) that runs the way this
       // program would run it by itself is automatic, so it turns again when the structure changes:
       // the justification is then only where the text sat when it was saved
+      // (H3O⁺ is always written with its direction, which is this program's own too)
+      if (atom.fixedDir && atom.just === 'left' && !doc.degree(atom.id)) {
+        const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, 0, 0, !atom.hideCharge, !!atom.showCarbon);
+        if (spec && hydronium(spec, 0)) { atom.just = 'auto'; atom.fixedDir = undefined; }
+      }
       if (!atom.fixedDir && !atom.stacked && !atom.centred && (atom.just === 'left' || atom.just === 'right')) {
         // (one letter is written the same whichever way it runs: the file can't say which)
         if ([...text].length <= 1) atom.just = 'auto';
@@ -2296,7 +2310,7 @@ function readPinTags(tags: [number, string][], refOf: Map<Element, string>, doc:
         const p = v[end];
         if (!p || !Array.isArray(p.ref) || !Array.isArray(p.at) || !p.at.slice(0, 2).every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
         const ref = p.ref.map((k) => atomOf.get(String(k)));
-        if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on)) continue;
+        if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on) || ref.length < (p.on === 'atom' ? 1 : 2)) continue;
         pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}), ...(Array.isArray(p.turn) && p.turn.length === 2 && p.turn.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { turn: { x: p.turn[0], y: p.turn[1] } } : {}) };
       }
       if (pin.tail || pin.head) r.pin = pin;
