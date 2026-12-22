@@ -2,7 +2,7 @@
 import { tokenize } from './chem/labels';
 
 /** The largest charge a molfile's atom can have (BIOVIA CTfile Formats, M  CHG: −15 to +15); a larger number typed is no charge. */
-const MAX_CHARGE = 15;
+export const MAX_CHARGE = 15;
 
 /** The net charge written at the end of a label ("CO2-" -1, "NH3+" +1, "Fe3+" +3, "S2-" -2); 0 when it writes none. */
 export function labelCharge(label: string | null | undefined): number {
