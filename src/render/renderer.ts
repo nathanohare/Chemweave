@@ -6,7 +6,7 @@
 // and bond and only recomputed near what changed.
 
 import { radicalDotSpots, RADICAL_DOT } from './radical-dots';
-import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, type TextBase, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, inBoxDy, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
@@ -3451,11 +3451,19 @@ export class Renderer {
       r = { x1: Math.min(r.x1, f.x1), y1: Math.min(r.y1, f.y1), x2: Math.max(r.x2, f.x2), y2: Math.max(r.y2, f.y2) };
     } else if (c.fit && c.boxH) {
       // a text box that doesn't grow with its text keeps its height
-      const top = c.inBox ? c.y - c.inBox.dy : r.y1;
+      const top = this.captionTop(c);
       r = { ...r, y1: Math.min(r.y1, top), y2: Math.max(r.y2, top + c.boxH) };
     }
     this.capBoxes.set(c, r);
     return r;
+  }
+
+  /** The top of a text box that keeps its height (not a placeholder), before it is turned. */
+  captionTop(c: Caption): number {
+    if (c.inBox) return c.y - c.inBox.dy;
+    // (one from PowerPoint: where PowerPoint has the top of its text)
+    if (c.pbox) return c.y - inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, this.baseOf(c), this.captionSize);
+    return c.y + this.captionLayout(c).box.y1;
   }
 
   /** Slide Master view: every placeholder's box is outlined on screen, as in PowerPoint. */
