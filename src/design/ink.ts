@@ -24,6 +24,8 @@ export const HIGHLIGHT_CLEAR = 0.5;
 
 export const SNAP_TIP = 'Snap to Text: the Highlighter colors the text, cells, or atoms and bonds in a drawing it is drawn over, as if you had selected and highlighted them. Anywhere else it draws freehand';
 
+export const CONVERT_TIP = 'Convert Ink with AI: the AI model you linked reads the selected ink as structures, arrows and text. You see each one before it replaces the ink';
+
 export const defaultInkLooks = (): InkLooks => ({
   pen: { color: '#111111', width: 1.5, transparency: 0 },
   highlighter: { color: HIGHLIGHT_COLORS[0], width: 12, transparency: HIGHLIGHT_CLEAR },
@@ -53,6 +55,9 @@ export const isHighlighterInk = (s: Shape): boolean => isInk(s) && (s.name === '
 
 /** Whether a line of ink was drawn by hand (a crystal structure's or a diagram's own lines are ink too, under other names). */
 export const isPenInk = (s: Shape | undefined): boolean => isInk(s) && (s!.name === 'Ink' || s!.name === 'Highlighter ink');
+
+/** Whether a shape is handwriting: pen ink drawn here, or read from an Office file ("Ink 4"). */
+export const isHandwriting = (s: Shape): boolean => isInk(s) && !isHighlighterInk(s) && /^Ink\b/.test(s.name ?? 'Ink');
 
 /**
  * Where new ink goes in the drawing order (Shape.stack, editor/stacking.ts, whose addInk places it

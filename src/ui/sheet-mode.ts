@@ -69,7 +69,7 @@ import type { IssuePlace } from '../accessibility';
 import { SheetPage } from './sheet-page-ui';
 import { TILE_NAMES } from '../sheet/dashboard';
 import type { TableDef } from '../sheet/table-styles';
-import type { Contents, TextRun } from '../model';
+import { Doc, type Contents, type TextRun } from '../model';
 import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-formats';
 import { ACS_1996, type DocStyle } from '../style';
 import type { Tab } from '../workspace';
@@ -78,6 +78,7 @@ import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favori
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
 import { isSheetInk, recolorSheetInk, sheetInkLine, sheetInkLook, sheetInkOf, turnedInk, type SheetInk } from '../sheet/sheet-ink';
 import { PageInk, type InkPens } from './page-ink';
+import { drawThings, type InkThing } from '../ai/ink-draw';
 import { SheetLook, themeColourGrid } from './sheet-look-ui';
 import { SheetOutline } from './sheet-outline-ui';
 import { SheetSparklines } from './sheet-sparkline-ui';
@@ -388,6 +389,36 @@ export class SheetMode {
       preview: (p) => { if (!p) pane = undefined; v.inkPreview = p; v.render(); },
       zoom: (k) => v.setZoom(v.zoom * k),
     }, pens);
+  }
+
+  /**
+   * Convert Ink with AI: each structure in the cell under its ink, each text as that cell's text; where
+   * that cell holds something, the next empty one below. Nothing there is written over.
+   */
+  convertInk(things: InkThing[], ink: number[]): void {
+    const v = this.view, gone = new Set(ink), cells: { row: number; col: number }[] = [];
+    if (!v.sheet || !this.canInk()) return;
+    const z = v.zoom / 0.75, style = this.book!.drawingStyle;
+    this.edit('Convert Ink', (s) => {
+      for (const { item, box, molblock } of things) {
+        const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s.mergeAt(row, col), c = m?.c1 ?? col;
+        let r = m?.r1 ?? row;
+        const taken = () => { const at = s.cell(r, c), over = s.mergeAt(r, c); return !!(at?.input || at?.structure || s.defAt(r, c) || (s.spillAt(r, c) && !s.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c))); };
+        while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
+        if (taken()) continue;
+        if (item.kind === 'text') s.setInput(r, c, /^[=+@'-]/.test(item.text) ? `'${item.text}` : item.text);
+        else if (item.kind === 'structure' && molblock) {
+          const doc = new Doc();
+          doc.style = { ...style };
+          doc.edit('Read', () => { drawThings(doc, [{ item, box, molblock }]); });
+          s.setStructure(r, c, doc.contents());
+        } else continue;
+        cells.push({ row: r, col: c });
+      }
+      s.setObjects(s.objects.filter((o) => !gone.has(o.id)));
+    });
+    this.pageInk?.clear();
+    if (cells.length) v.selectCell(cells[0].row, cells[0].col);
   }
 
   /** The Draw tab's tool changed. */

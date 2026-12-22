@@ -61,7 +61,8 @@ import { countText, documentText, rangeText } from '../document/word-count';
 import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
-import { addInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
+import { drawThings, type InkThing } from '../ai/ink-draw';
+import { addInk, drawingForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
 import { lineNear } from '../design/ink';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
@@ -2819,6 +2820,20 @@ export class DocumentMode {
       preview: (p) => { v.inkPreview = p; v.redraw(); },
       zoom: (k, x, y) => { const r = v.scroller.getBoundingClientRect(); v.setZoom(v.zoom * k, { x: x - r.left, y: y - r.top }); },
     }, pens);
+  }
+
+  /** Convert Ink with AI: what was read from ink as one drawing in its place, in front of the text. */
+  convertInk(things: InkThing[], ink: number[]): void {
+    const f = this.file;
+    if (!f || !this.canInk()) return;
+    const doc = new Doc();
+    doc.style = { ...f.t.drawingStyle };
+    doc.edit('Convert Ink', () => { drawThings(doc, things); });
+    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed;
+    if (!box) return;
+    const d = drawingForInk({ t: f.t, anchor: ed.anchor, focus: ed.focus }, f.layout(), ink, contents, box);
+    this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
+    this.pageInk?.clear();
   }
 
   /** The Draw tab's tool changed. */

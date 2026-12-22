@@ -3,7 +3,7 @@
 // the text moves, as Word's ink does. (A highlight on the text itself is the text's own formatting.)
 
 import type { Rect, Vec } from '../geom';
-import type { Shape } from '../model';
+import type { Contents, Shape } from '../model';
 import * as rt from '../richtext';
 import { inkColor, inkLine, inkShape, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { isInkId } from '../design/geo';
@@ -114,7 +114,7 @@ function anchors(t: DocText, lay: DocLayout): (page: number, y: number) => Ancho
 }
 
 /** Puts lines of ink on the pages laid out in `lay`, those already there taken from where they were. */
-function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject; box: Rect; float: Partial<Float> }[]): WithCaret {
+function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject | Extract<DocObject, { kind: 'drawing' }>; box: Rect; float: Partial<Float> }[]): WithCaret {
   const was = objectOffsets(d.t.runs), had = items.flatMap((i) => was.get(i.id) ?? []).sort((a, b) => a - b);
   const objects: Record<number, DocObject> = { ...d.t.objects }, anchorOf = anchors(d.t, lay);
   const left = without(d, new Set(items.map((i) => i.id)));
@@ -139,7 +139,7 @@ function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject; bo
     // (after the figures already there, so new ink is in front of them)
     while (own.has(place) && floatOf(objects[own.get(place)!])) place++;
     at.set(place, [...(at.get(place) ?? []), id]);
-    objects[id] = { ...o, w, h, float: { ...float, wrap: float.wrap ?? 'front', xFrom: 'page', yFrom: 'page', x: rd(box.x1 - page.x), y: rd(y) } };
+    objects[id] = { ...o, ...(o.kind === 'drawing' ? {} : { w, h }), float: { ...float, wrap: float.wrap ?? 'front', xFrom: 'page', yFrom: 'page', x: rd(box.x1 - page.x), y: rd(y) } };
   }
   let runs = t.runs;
   for (const [place, ids] of [...at].sort((a, b) => b[0] - a[0])) {
@@ -165,6 +165,12 @@ export function addInk(d: WithCaret, lay: DocLayout, ...strokes: Stroke[]): With
     return [{ id: id++, o, box: sh, float: {} }];
   });
   return items.length ? put(d, lay, items) : null;
+}
+
+/** A drawing in place of lines of ink (Convert Ink with AI), in front of the text with its corner at `box`'s, as ink is. */
+export function drawingForInk(d: WithCaret, lay: DocLayout, ink: number[], contents: Contents, box: Rect): WithCaret {
+  // (placed first: the pages are laid out as they were with the ink)
+  return removeInk(put(d, lay, [{ id: nextObjectId(d.t), o: { kind: 'drawing', contents }, box, float: {} }]), ink);
 }
 
 /** Lines of ink moved over the pages, each kept on the page it is now on. */

@@ -134,6 +134,11 @@ export class PageInk {
     if (this.pens.tool() === null) this.host.el.style.cursor = '';
   }
 
+  /** The handwriting selected (highlighter lines are marks, not writing). */
+  handwriting(): PageLine[] {
+    return this.host.page() === this.on && this.host.ready() ? this.host.lines().filter((l) => this.selected.has(l.id) && this.host.lookOf(l.id)?.pen !== 'highlighter') : [];
+  }
+
   /** Nothing selected any more. */
   clear(): void {
     if (this.selected.size) { this.selected.clear(); this.pens.changed(); }

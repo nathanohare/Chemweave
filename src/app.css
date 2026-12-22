@@ -1470,6 +1470,13 @@ html:not([data-density]) :is([data-doc-panel='home'], [data-sh-panel='home'], [d
 .ribbon button.ink-snap { width: 24px; min-width: 24px; height: 18px; padding: 0; border-color: var(--line); }
 .ink-snap .hl-ab { padding: 0 2px; background: var(--hl); color: #111111; }
 .ink-snap[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Convert Ink with AI, beside the options while ink is selected */
+.ribbon .rb-row.ink-options:has(> .ink-convert:not([hidden])) { display: grid; grid-template-columns: auto auto; align-content: center; }
+.ribbon .ink-options > .ink-convert { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; justify-content: flex-start; width: 62px; padding: 3px 4px; line-height: 1.15; white-space: normal; }
+.ribbon .ink-convert svg { width: 26px; height: 26px; }
+.ink-convert { display: inline-flex; align-items: center; gap: 4px; }
+.ink-convert[hidden] { display: none; }
+.ink-convert svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
 .ink-more { width: 20px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); cursor: pointer; }
 .ink-field { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 20px; font-size: var(--fs-sm); color: var(--muted); }
 .ribbon .ink-field select { width: 70px; height: 20px; padding: 0 2px; }
@@ -4219,6 +4226,9 @@ dialog.import-review[open] { display: flex; }
 .import-where { font-weight: 600; font-size: 0.9em; }
 .import-smiles { font-family: var(--mono, monospace); font-size: var(--fs-sm); width: 100%; box-sizing: border-box; }
 .import-problem { color: var(--slow); font-size: var(--fs-sm); }
+dialog.ink-review .import-status { margin: 4px 0; }
+.ink-sent { display: block; max-width: 100%; max-height: 50vh; margin: 0 auto; object-fit: contain; }
+dialog.ink-review .import-side input, dialog.ink-review .import-side select { width: 100%; box-sizing: border-box; }
 .import-side button { align-self: flex-start; }
 dialog.import-review .ask-buttons .grow { flex: 1; }
 dialog.import-pick { width: min(96vw, 900px); max-height: 92vh; display: flex; flex-direction: column; }
