@@ -1,0 +1,155 @@
+// Acyl transfer: an acid, acid chloride, anhydride or ester and the alcohol, phenol, thiol or amine
+// that takes the place of its leaving group. Fitting one drawing onto the other can't tell an acid's
+// two carbons and OH from an alcohol's, so which C–O bond breaks would go by how the molecules happen
+// to be drawn. Here it goes by the bonds: the product cut at the new bond has to be the two reactants,
+// atom for atom, and the atoms then pair the same way however they are drawn or numbered.
+
+import type { MScene } from './scene';
+import { motion, type NodeMap } from './match';
+
+/** Partial pairings tried on one step, at most (the pairing by position is then kept). */
+const BUDGET = 50_000;
+/** Ways of pairing a symmetric molecule that are compared, at most. */
+const WAYS = 200;
+
+type Keys = ReadonlySet<string>;
+const cut = (p: string, q: string) => (p < q ? `${p}|${q}` : `${q}|${p}`);
+
+/** One drawing as a graph of elements, with a bond left out where asked. */
+class Graph {
+  readonly frags = new Map<string, Set<string>>();
+  constructor(readonly sc: MScene) {
+    for (const [k, n] of sc.nodes) { const f = this.frags.get(n.frag); if (f) f.add(k); else this.frags.set(n.frag, new Set([k])); }
+  }
+  el(k: string): string { return this.sc.nodes.get(k)!.el; }
+  /** The element without its isotope. */
+  z(k: string): string { return this.el(k).split('^')[0]; }
+  order(p: string, q: string): number { const b = this.sc.bondBetween(p, q); return (b && this.sc.bonds.get(b)?.order) || 0; }
+  nbr(k: string): string[] { return this.sc.nbr.get(k)!; }
+  /** The atoms reached from `k` without crossing the bond k–`not`. */
+  side(k: string, not: string): Set<string> {
+    const seen = new Set([k]), queue = [k];
+    for (const p of queue) for (const q of this.nbr(p)) if (!seen.has(q) && !(p === k && q === not)) { seen.add(q); queue.push(q); }
+    return seen;
+  }
+  /** Is it a carbon, sulfur or phosphorus with a double bond to O or S (C=O, S=O)? */
+  acyl(k: string): boolean { return ['6', '15', '16'].includes(this.z(k)) && this.nbr(k).some((q) => ['8', '16'].includes(this.z(q)) && this.order(k, q) === 2); }
+  /** Is it a tertiary carbon: three carbons and one other atom, all by single bonds? */
+  tertiary(k: string): boolean { const n = this.nbr(k); return this.z(k) === '6' && n.length === 4 && n.filter((q) => this.z(q) === '6').length === 3 && n.every((q) => this.order(k, q) === 1); }
+}
+
+const kinds = (g: Graph, ks: Iterable<string>) => [...ks].map((k) => g.el(k)).sort().join(' ');
+
+/**
+ * The pairings of A's atoms `as` with B's `bs` that keep every bond among them and no others (the
+ * bond `notB` of B aside), `from` pinned. Bond orders don't count here: a benzene ring's double bonds
+ * may be drawn either way.
+ */
+function isomorphisms(A: Graph, B: Graph, as: Keys, bs: Keys, from: [string, string][], notB: string | null, spend: () => boolean): NodeMap[] {
+  if (as.size !== bs.size) return [];
+  const na = (k: string) => A.nbr(k).filter((q) => as.has(q));
+  const nb = (k: string) => B.nbr(k).filter((q) => bs.has(q) && cut(k, q) !== notB);
+  // outward along the bonds from the pinned atoms, then any part not reached
+  const pinned = new Map(from), order: string[] = [], seen = new Set<string>();
+  for (const s of [...pinned.keys(), ...as]) {
+    if (seen.has(s)) continue;
+    seen.add(s);
+    const queue = [s];
+    for (const p of queue) { order.push(p); for (const q of na(p)) if (!seen.has(q)) { seen.add(q); queue.push(q); } }
+  }
+  const out: NodeMap[] = [], m: NodeMap = new Map(), used = new Set<string>();
+  const walk = (i: number): void => {
+    if (out.length >= WAYS) return;
+    if (i === order.length) { out.push(new Map(m)); return; }
+    const p = order[i], mine = na(p), done = mine.filter((q) => m.has(q));
+    const at = pinned.get(p), near = done.length ? nb(m.get(done[0])!) : [...bs];
+    for (const q of at !== undefined ? [at] : near) {
+      if (!bs.has(q) || used.has(q) || A.el(p) !== B.el(q)) continue;
+      if (!spend()) return;
+      const theirs = nb(q);
+      if (theirs.length !== mine.length || !done.every((x) => theirs.includes(m.get(x)!)) || theirs.filter((x) => used.has(x)).length !== done.length) continue;
+      m.set(p, q); used.add(q);
+      walk(i + 1);
+      m.delete(p); used.delete(q);
+    }
+  };
+  walk(0);
+  return out;
+}
+
+/**
+ * The pairing of an acyl transfer, or null when the step is none. The acyl group's own bond breaks and
+ * the alcohol, phenol or amine stays whole (acyl substitution; Roberts and Urey, J. Am. Chem. Soc. 1938,
+ * 60, 2391). A tertiary alcohol and a carboxylic acid go the other way, the alcohol's C–O bond breaking
+ * by way of the cation (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 15). A step in
+ * which phosphorus takes up an oxygen (Mitsunobu) is left to the other rules. `rest` pairs whatever is
+ * neither of the two reactants nor their products.
+ */
+export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
+  const A = new Graph(As), B = new Graph(Bs);
+  const oxides = (g: Graph) => [...g.sc.nodes.keys()].filter((k) => g.z(k) === '15' && g.nbr(k).some((q) => g.z(q) === '8')).length;
+  if (oxides(B) > oxides(A)) return null;
+  let spent = 0;
+  const spend = () => ++spent <= BUDGET;
+  // the groups that can leave: from an acyl carbon, or the OH of a tertiary alcohol
+  const leaving: { centre: string; group: Set<string>; stays: Set<string>; frag: Set<string>; tertiary: boolean }[] = [];
+  for (const frag of A.frags.values()) for (const centre of frag) {
+    const acyl = A.acyl(centre), tertiary = !acyl && A.tertiary(centre);
+    if (!acyl && !tertiary) continue;
+    for (const l of A.nbr(centre)) {
+      if (A.order(centre, l) !== 1 || !['7', '8', '16', '9', '17', '35', '53'].includes(A.z(l))) continue;
+      const group = A.side(l, centre);
+      if (group.has(centre) || (tertiary && (group.size > 1 || A.z(l) !== '8'))) continue;
+      // (a tertiary ester loses its alkyl group as a cation: not an acyl transfer)
+      if (acyl && A.nbr(l).some((q) => q !== centre && A.tertiary(q))) continue;
+      leaving.push({ centre, group, stays: new Set([...frag].filter((k) => !group.has(k))), frag, tertiary });
+    }
+  }
+  if (!leaving.length) return null;
+  const isAcid = (frag: Keys) => [...frag].some((c) => A.z(c) === '6' && A.acyl(c) && A.nbr(c).some((o) => A.z(o) === '8' && A.order(c, o) === 1 && A.nbr(o).length === 1));
+  const before = new Set([...A.frags.values()].map((f) => kinds(A, f)));
+  let best: [cost: number, m: NodeMap] | null = null;
+  for (const product of B.frags.values()) {
+    const made = kinds(B, product);
+    // (there from the start: not what this step makes)
+    if (before.has(made) && [...A.frags.values()].some((f) => kinds(A, f) === made && isomorphisms(A, B, f, product, [], null, spend).length)) continue;
+    for (const c of product) for (const x of B.nbr(c)) {
+      const tertiary = B.tertiary(c);
+      if ((!B.acyl(c) && !tertiary) || B.order(c, x) !== 1 || !['7', '8', '16'].includes(B.z(x))) continue;
+      const open = B.side(c, x).has(x);
+      for (const g of leaving) {
+        if (g.tertiary !== tertiary) continue;
+        // the other reactant: a molecule of its own, or the same one where a ring closes
+        for (const other of open ? [new Set<string>()] : [...A.frags.values()].filter((f) => f !== g.frag)) {
+          if (g.stays.size + other.size !== product.size) continue;
+          // (a tertiary alcohol with an acid: the acid stays whole, whichever of the two is asked about)
+          if (g.tertiary ? !isAcid(other) : g.group.size === 1 && isAcid(g.frag) && [...other].some((o) => A.z(o) === '8' && A.nbr(o).length === 1 && A.nbr(o).some((q) => A.tertiary(q)))) continue;
+          const as = new Set([...g.stays, ...other]);
+          if (kinds(A, as) !== made) continue;
+          for (const m of isomorphisms(A, B, as, product, [[g.centre, c]], cut(c, x), spend)) {
+            // (a C=O stays a C=O: the drawing's own bond orders decide between ways that keep the atoms alike)
+            let wrong = 0;
+            for (const p of as) for (const q of A.nbr(p)) if (p < q && as.has(q) && A.order(p, q) !== B.order(m.get(p)!, m.get(q)!)) wrong++;
+            const cost = wrong * 1e6 + motion(As, Bs, m);
+            if (!best || cost < best[0] - 1e-6) best = [cost, withLeaving(A, B, m, g.group, product, rest, spend)];
+          }
+          if (spent > BUDGET) return null;
+        }
+      }
+    }
+  }
+  return best && best[1];
+}
+
+/** The pairing with the group that left going to the molecule it became, where one is drawn, and everything else as `rest` has it. */
+function withLeaving(A: Graph, B: Graph, m: NodeMap, group: Keys, product: Keys, rest: NodeMap, spend: () => boolean): NodeMap {
+  const out: NodeMap = new Map(m), taken = new Set(m.values());
+  const put = (more: NodeMap) => { for (const [k, v] of more) if (!out.has(k) && !taken.has(v)) { out.set(k, v); taken.add(v); } };
+  for (const f of B.frags.values()) {
+    if (f === product || kinds(B, f) !== kinds(A, group)) continue;
+    const ways = isomorphisms(A, B, group, f, [], null, spend);
+    if (ways.length) { put(ways[0]); break; }
+  }
+  put(rest);
+  return out;
+}

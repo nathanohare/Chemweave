@@ -22,7 +22,7 @@ import { layoutText, ASCENT, FONT_STACK, PPT_SINGLE, type Measure } from '../tex
 import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
 import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
-import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute } from '../objects';
+import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute, isElbow } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
 import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
@@ -50,7 +50,7 @@ import { dataUrl, fromDataUrl } from '../render/images';
 import { picturePart } from './picture-parts';
 import { patternClear, patternInk, shadowLook } from '../render/fills';
 import { FADE, tint } from '../colours';
-import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type MediaTiming } from '../deck/animation';
+import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
 import { effectsXml } from './pptx-effects';
 import { applyColorMods } from './dml-color';
@@ -467,8 +467,11 @@ function fieldId(): string {
 export type ColourXml = (color: string | undefined, inner?: string) => string;
 export const srgbXml: ColourXml = (color, inner = '') => `<a:srgbClr val="${hex6(color)}"${inner ? `>${inner}</a:srgbClr>` : '/>'}`;
 
+/** The size and font written on every run of text without its own (a table's, a text box's); black too, unless `color` is null: the color is then left to the table's style. */
+type ExplicitLook = { size: number; font: string; color?: null };
+
 /** One run as PowerPoint runs (formula style turns into subscripts and superscripts). */
-function runXml(r: TextRun, explicit: { size: number; font: string } | null, hlink?: LinkXml, clr: ColourXml = srgbXml, para?: readonly TextRun[]): string {
+function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr: ColourXml = srgbXml, para?: readonly TextRun[]): string {
   const click = r.link && hlink ? hlink(r.link) : '';
   const parts = r.formula && !r.sub && !r.sup ? formulaPartsIn(para, r) : [{ text: r.text, pos: r.sub ? 'sub' : r.sup ? 'sup' : 'base' }];
   // what the file had that isn't read here, while the looks it goes with are unchanged (pptx-keep.ts)
@@ -495,7 +498,7 @@ function runXml(r: TextRun, explicit: { size: number; font: string } | null, hli
     else if (p.pos === 'sub') attrs.push('baseline="-25000"');
     else if (p.pos === 'sup') attrs.push('baseline="30000"');
     attrs.push('dirty="0"');
-    const color = r.color ?? (explicit || r.transparency ? '#000000' : undefined);
+    const color = r.color ?? ((explicit && explicit.color !== null) || r.transparency ? '#000000' : undefined);
     const alpha = r.transparency ? `<a:alpha val="${Math.round((1 - r.transparency) * 100000)}"/>` : '';
     const fill = click && now.plainLink ? '' : now.fill ?? (r.noFill ? '<a:noFill/>' : color ? `<a:solidFill>${clr(color, alpha)}</a:solidFill>` : '');
     // the Font box's text effects: an outline round the letters (a:ln comes first) and a shadow
@@ -559,9 +562,24 @@ export function paraGroupsOf(c: Caption): number[][] {
   return lineGroups(fitParas(c.paras, splitParagraphs(c.runs).length));
 }
 
+/** A text box's paragraphs as the file has them (a:p), for its animations. */
+export function paraLines(doc: Doc, id: number): ReturnType<LinesOf> {
+  const c = doc.captions.get(id);
+  if (!c) return null;
+  const text = splitParagraphs(c.runs).map((p) => p.some((r) => r.text.trim()));
+  return paraGroupsOf(c).map((g) => {
+    const at = g.filter((k) => text[k]);
+    return { at: at.length ? at : g.slice(0, 1), text: at.length > 0 };
+  });
+}
+
 /** A caption's paragraphs as PowerPoint paragraphs. */
-export function paragraphsXml(c: Caption, explicit: { size: number; font: string } | null, defaultSize: number, measure: Measure, hlink?: LinkXml, clr: ColourXml = srgbXml): string {
+export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, defaultSize: number, measure: Measure, hlink?: LinkXml, clr: ColourXml = srgbXml): string {
   const paras = splitParagraphs(c.runs);
+  // a blank line's size: that of the '\n' that starts it (the first line's: of the text's first character), as it is laid out
+  const starts: (number | undefined)[] = [c.runs[0]?.size];
+  for (const r of c.runs) for (const ch of r.text) if (ch === '\n') starts.push(r.size);
+  const blankSize = (j: number) => (paras[j].some((r) => r.text) ? undefined : starts[j]);
   const styles = fitParas(c.paras, paras.length);
   const lists = listInfo(styles);
   const markers = lists.map((x) => x.marker);
@@ -596,7 +614,7 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
     const i = group[0];
     const runs = paras[i];
     const ps: ParaStyle = styles[i];
-    const em = runs[0]?.size ?? explicit?.size ?? defaultSize;
+    const em = blankSize(i) ?? runs[0]?.size ?? explicit?.size ?? defaultSize;
     const attrs: string[] = [];
     const align = ps.align ?? c.justify;
     // what the file had that isn't read here (pptx-keep.ts); its margins and level while the paragraph is unchanged
@@ -645,9 +663,15 @@ export function paragraphsXml(c: Caption, explicit: { size: number; font: string
       at('indent', kept.indent);
     }
     if (kept?.a) attrs.push(kept.a.trim());
-    const sizeAttr = explicit ? ` sz="${Math.round(em * 100)}"` : '';
-    const body = group.map((j) => paras[j].map((r) => runXml(r, explicit, hlink, clr, paras[j])).join('')).join(`<a:br><a:rPr ${lang}${sizeAttr} dirty="0"/></a:br>`);
-    const end = `<a:endParaRPr ${lang}${sizeAttr} dirty="0"/>`;
+    // (a line with no text is as tall in PowerPoint as what ends it says: the line break, or the paragraph's end mark)
+    const sizeAttr = (j: number) => {
+      const blank = !paras[j].some((r) => r.text);
+      const size = blank ? starts[j] ?? explicit?.size : explicit ? em : undefined;
+      return size ? ` sz="${Math.round(size * 100)}"` : '';
+    };
+    const last = group[group.length - 1];
+    const body = group.map((j) => paras[j].map((r) => runXml(r, explicit, hlink, clr, paras[j])).join('') + (j === last ? '' : `<a:br><a:rPr ${lang}${sizeAttr(j)} dirty="0"/></a:br>`)).join('');
+    const end = `<a:endParaRPr ${lang}${sizeAttr(last)} dirty="0"/>`;
     return `<a:p><a:pPr ${attrs.join(' ')}>${inner}</a:pPr>${body}${end}</a:p>`;
   }).join('');
 }
@@ -1288,7 +1312,10 @@ class Writer {
     this.phAt.clear();
     const seen = { ...phCount };
     for (const c of parts.texts) if (c.ph) { const k = c.ph === 'title' ? 'title' : 'body'; this.phAt.set(c, seen[k] = (seen[k] ?? 0) + 1); }
-    const back = (c: Caption) => !c.runs.some((r) => r.text.trim()) || !titleOverlaps(doc, c, roughCaptionBox(c, (c.ph === 'title' ? styles.title?.size : c.ph === 'subtitle' ? styles.subtitle?.size : styles.body?.size) ?? 24));
+    // (an empty one with a filled box of its own size behind it, a PowerPoint placeholder with a fill, stays in front of
+    // that box, so what is typed into it in PowerPoint shows)
+    const empty = (c: Caption) => !c.runs.some((r) => r.text.trim()) && !boxedBehind(doc, c);
+    const back = (c: Caption) => empty(c) || !titleOverlaps(doc, c, roughCaptionBox(c, (c.ph === 'title' ? styles.title?.size : c.ph === 'subtitle' ? styles.subtitle?.size : styles.body?.size) ?? 24));
     for (const c of parts.texts.filter((x) => x.ph && back(x))) {
       parts.texts.splice(parts.texts.indexOf(c), 1);
       mark({ captions: new Set([c.id]) }, id);
@@ -1434,7 +1461,17 @@ class Writer {
     const showAttrs = `${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}`;
     // the slide's animations (once all its things have their ids)
     let timingMade: string | undefined;
-    const timing = () => (timingMade ??= timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }, (cid, k) => { const c = doc.captions.get(cid); const g = c ? paraGroupsOf(c).findIndex((l) => l.includes(k)) : -1; return g < 0 ? k : g; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0]));
+    // (each text box's paragraphs looked up once, however many effects it has)
+    const placeOf = new Map<number, Map<number, number>>();
+    const placesIn = (cid: number) => {
+      let at = placeOf.get(cid);
+      if (!at) {
+        const c = doc.captions.get(cid);
+        placeOf.set(cid, at = new Map(c ? paraGroupsOf(c).flatMap((l, g) => l.map((k) => [k, g] as const)) : []));
+      }
+      return at;
+    };
+    const timing = () => (timingMade ??= timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }, (cid, k) => placesIn(cid).get(k) ?? k), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0], (cid) => paraLines(doc, cid)));
     // a keyframe's slide: things named the same on each of the canvas's slides, so Morph glides
     // them from one to the next, and a print of what it holds
     let part: Record<string, string> = {};
@@ -2016,9 +2053,9 @@ class Writer {
     const sp = connectorSpPr(r, lw, this.clr);
     const { ln } = sp;
     let { frame, geom, curved } = sp;
-    let name = curved ? `${r.elbow ? 'Elbow Connector' : 'Curved Arrow'} ${id - 1}` : `Straight Arrow Connector ${id - 1}`;
+    let name = curved ? `${isElbow(r) ? 'Elbow Connector' : 'Curved Arrow'} ${id - 1}` : `Straight Arrow Connector ${id - 1}`;
     // an elbow as PowerPoint's bent connector (bentConnector2 to 5) when its route is one
-    const bent = r.elbow ? bentConnector(elbowRoute(r)) : null;
+    const bent = isElbow(r) ? bentConnector(elbowRoute(r)) : null;
     if (bent) { frame = bent.frame; geom = bent.geom; curved = false; name = `Elbow Connector ${id - 1}`; }
     // (its own name, where it was given one)
     if (typeof r.name === 'string' && r.name.trim()) name = r.name.trim();
@@ -2274,9 +2311,12 @@ class Writer {
         // the style's text colour and bold: left to a style PowerPoint knows by its id, so the text
         // follows a style picked there as PowerPoint's own tables do (audit G2-04); written on the
         // runs only under "No Style, No Grid"
-        const runs = known ? cell.runs : styledRuns(cell.runs, look);
+        const runs = known ? cell.runs.map((x) => (x.transparency && look?.color && x.color === undefined ? { ...x, color: look.color } : x)) : styledRuns(cell.runs, look);
+        // (a heading's white is the style's too: black written for it would stay black on the style's dark fill;
+        // where the style has no color of its own, black is left out only when the theme's text is black)
+        const byStyle = known && (!!look?.color || (!this.deck.master.art?.theme && hex6(this.deck.master.textColor) === '000000'));
         const body = runs.some((x) => x.text)
-          ? this.paras({ id: 0, x: 0, y: 0, runs, paras: cell.paras, justify: align }, { size, font }, size, this.measure, this.hlink)
+          ? this.paras({ id: 0, x: 0, y: 0, runs, paras: cell.paras, justify: align }, { size, font, ...(byStyle ? { color: null } : {}) }, size, this.measure, this.hlink)
           : empty(algnOf(align));
         tcs.push(`<a:tc${down > 1 ? ` rowSpan="${down}"` : ''}${span > 1 ? ` gridSpan="${span}"` : ''}><a:txBody><a:bodyPr/><a:lstStyle/>${body}</a:txBody>${tcPr}</a:tc>`);
       }
@@ -2294,7 +2334,7 @@ class Writer {
     // as saved (relink, pptx-read.ts), which keeps what PowerPoint has no place for)
     const tblEl = fragment(tbl);
     const pr = tblEl ? slideTablePrint(tblEl) : null;
-    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
+    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
@@ -2351,6 +2391,21 @@ function hasNotesPage(s: { notes: string; notesKept?: NotesKept }): boolean {
 }
 
 /** One of a design template's shapes, as a plain PowerPoint shape in a slide layout. */
+/** Whether a placeholder has a filled box about its own size stacked behind it. */
+function boxedBehind(doc: Doc, c: Caption): boolean {
+  if (!c.wrap || !c.boxH) return false;
+  const b = roughCaptionBox(c, c.runs[0]?.size ?? 24);
+  const w = b.x2 - b.x1, h = b.y2 - b.y1, near = 24;
+  const boxes = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden &&
+    Math.abs(Math.abs(s.x2 - s.x1) - w) <= near && Math.abs(Math.abs(s.y2 - s.y1) - h) <= near &&
+    Math.abs((s.x1 + s.x2) / 2 - (b.x1 + b.x2) / 2) <= near && Math.abs((s.y1 + s.y2) / 2 - (b.y1 + b.y2) / 2) <= near);
+  if (!boxes.length) return false;
+  const order = stackItems(doc);
+  const at = (kind: string, id: number) => order.findIndex((it) => it.kind === kind && it.ids.includes(id));
+  const mine = at('caption', c.id);
+  return boxes.some((s) => { const k = at('shape', s.id); return k >= 0 && k < mine; });
+}
+
 /** The PowerPoint table style a table is saved with (by id), and its options (firstRow="1"…). */
 function tableStyleOf(t: TableData): { styleId: string; flags: string } {
   const look = lookOf(t);
@@ -2364,7 +2419,8 @@ function tableStyleOf(t: TableData): { styleId: string; flags: string } {
 /** The fill a table cell is saved with (its own, else its style's), for each place in the grid. */
 function cellFill(t: TableData, r: number, c: number): string | undefined {
   const o = coveringCell(t, r, c);
-  return t.rows[o.r][o.c]?.fill ?? slideCellLook(t, o.r, o.c)?.fill;
+  const own = t.rows[o.r][o.c];
+  return own?.fill ?? (own?.noFill ? undefined : slideCellLook(t, o.r, o.c)?.fill);
 }
 
 /**
@@ -2372,7 +2428,9 @@ function cellFill(t: TableData, r: number, c: number): string | undefined {
  * saved is told from what PowerPoint has after a change there (a new style, a fill cleared).
  */
 export function tableLookKey(styleId: string, flags: string[], fills: (string | undefined)[][]): string {
-  return [styleId.toUpperCase(), [...flags].sort().join(','), fills.map((row) => row.map((f) => (f ? hex6(f) : '-')).join(' ')).join('/')].join('|');
+  // (a style by which of ours it is: Medium Style 2 - Accent 2 has two ids, PowerPoint's and the one once written here)
+  const id = styleId.toUpperCase();
+  return [Object.hasOwn(PPT_STYLE_IDS, id) ? PPT_STYLE_IDS[id] : id, [...flags].sort().join(','), fills.map((row) => row.map((f) => (f ? hex6(f) : '-')).join(' ')).join('/')].join('|');
 }
 
 /**
@@ -2437,12 +2495,12 @@ export function savedTableLook(t: TableData): string {
  * them; `curved` when it is drawn along its path (a curve or an elbow) as a shape, not a connector.
  */
 export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml): { frame: string; geom: string; ln: string; curved: boolean } {
-  const curved = !r.elbow && !!r.sweep;
-  const pts = r.elbow ? elbowRoute(r) : curved ? arrowPoints(r, 32) : [r.tail, r.head];
+  const curved = !isElbow(r) && !!r.sweep;
+  const pts = isElbow(r) ? elbowRoute(r) : curved ? arrowPoints(r, 32) : [r.tail, r.head];
   const b = boxOf(pts);
   const w = Math.max(b.x2 - b.x1, 0), h = Math.max(b.y2 - b.y1, 0);
   let geom: string, frame: string;
-  if (r.elbow || curved) {
+  if (isElbow(r) || curved) {
     const steps = pts.map((p, i) => [i ? 'L' : 'M', p.x - b.x1, p.y - b.y1] as GeoStep);
     geom = `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>${geoPath(steps, Math.max(w, 0.01), Math.max(h, 0.01), ' fill="none"')}</a:pathLst></a:custGeom>`;
     frame = xfrm(b);
@@ -2456,7 +2514,7 @@ export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml): {
   const headEnd = end(r.tailStyle), tailEnd = end(r.headStyle);
   const ln = `<a:ln w="${emu(r.line === 'bold' ? width * 2.5 : width)}"><a:solidFill>${clr(r.color ?? '#000000')}</a:solidFill>${r.line === 'dashed' ? '<a:prstDash val="dash"/>' : ''}<a:miter lim="800000"/>` +
     `${headEnd ? `<a:headEnd type="${headEnd}"/>` : ''}${tailEnd ? `<a:tailEnd type="${tailEnd}"/>` : ''}</a:ln>`;
-  return { frame, geom, ln, curved: curved || !!r.elbow };
+  return { frame, geom, ln, curved: curved || isElbow(r) };
 }
 
 /** A library shape's outline `w` × `h` points big: PowerPoint's preset when it has one, else a custom shape with these outlines (as PowerPoint and Word both write them). */

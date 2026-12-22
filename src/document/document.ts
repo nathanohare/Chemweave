@@ -1123,6 +1123,7 @@ export function clearFormatting(t: DocText, start: number, end: number, first: n
         const plain: TextRun = { ...runStyleOf(st), text: '' } as TextRun;
         // (and what the text is or belongs to: its field or citation, its content control, its language, a tracked format change)
         for (const k of ['obj', 'rev', 'fmt', 'cmt', 'link', 'formula', 'field', 'cite', 'cc', 'lang', 'noProof'] as const) if (r[k] !== undefined) (plain as unknown as Record<string, unknown>)[k] = r[k];
+        Object.assign(plain, rt.keptNotLook(r));
         // a link keeps its link look
         if (r.link) { plain.color = r.color; plain.underline = r.underline; }
         const lo = start === end ? 0 : a - at, hi = start === end ? piece.length : b - at;

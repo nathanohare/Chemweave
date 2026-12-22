@@ -39,6 +39,15 @@ export const TIP_SHOWING = '.info-pop:not([hidden])';
 export const TIP_HELD = '.info-pop:not([hidden]):not(.info-hover)';
 /** Whether a tip is on screen (in `root`, else anywhere on the page). */
 export const tipShowing = (root: ParentNode = document): boolean => !!root.querySelector(TIP_SHOWING);
+/**
+ * Whether something matching `sel` (a tip, unless told otherwise) is in the same window as `el`, or
+ * on the page itself when `el` is in no window or null. One left showing in another window, as the
+ * Knowledge Base's Sources card, doesn't count: Esc here is not for it.
+ */
+export function showingBeside(el: Element | null, sel: string = TIP_SHOWING): boolean {
+  const win = el?.closest('dialog') ?? null;
+  return [...document.querySelectorAll(sel)].some((x) => x.closest('dialog') === win);
+}
 
 export function closeTip(): void {
   clearTimers();

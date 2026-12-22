@@ -73,6 +73,8 @@ export const SI_ICONS: Record<string, string> = {
   'si:ref-new': '<rect class="p" x="2.75" y="4.75" width="14" height="14.5" rx="1.5"/><text class="a" x="9.75" y="14.25" font-size="7" font-weight="650" text-anchor="middle">[1]</text>' + plus(19.25, 6),
   'si:ref-import': '<rect class="p" x="8.75" y="6.75" width="12.5" height="14.5" rx="1.5"/><path d="M11.5 15h7M11.5 18h4.5"/><path class="a" d="M5.25 2.75v8.5M2.5 8.5l2.75 2.75L8 8.5"/>',
   'si:ref-edit': '<rect class="p" x="2.75" y="4.75" width="14" height="14.5" rx="1.5"/><text x="9.75" y="14.25" font-size="7" font-weight="650" text-anchor="middle">[1]</text><path class="f a" d="M14.25 19.75l.75-3 6-6 2.25 2.25-6 6z"/>',
+  // Crystal Structure: a structure's block under a compound's
+  'si-xray:under-compound': hex(6.75, 6.75, 4) + '<path d="M13.25 5h7.5M13.25 8.5h5"/><path class="a" d="M6.75 13v3.75h3.5M8.5 15l1.75 1.75L8.5 18.5"/><rect class="f a" x="12.75" y="12.75" width="8.5" height="7.5" rx="1.25"/>',
   // Manuscript Check
   'si-ms:ms-add-doc': page + '<path d="M7.75 10.5h8.5M7.75 13.5h8.5M7.75 16.5h5"/><path class="a" d="M15.25 16.25l2.25 2.25 3.75-4"/>',
   'si-ms:ms-dismissed': '<path class="p" d="M2.25 12s3.5-6.25 9.75-6.25S21.75 12 21.75 12 18.25 18.25 12 18.25 2.25 12 2.25 12z"/><circle class="a" cx="12" cy="12" r="2.75"/><path class="a" d="M17.75 3.25v3.5M16 5h3.5"/>',

@@ -6,7 +6,7 @@ import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { LayersPanel } from '../src/ui/layers-panel';
-import { chargedGroupSmiles, type NewmanMol } from '../src/chem/newman';
+import { groupSmiles, type NewmanMol } from '../src/chem/newman';
 
 window.requestAnimationFrame = () => 0;
 const noop = () => undefined;
@@ -78,6 +78,6 @@ describe('Newman and sawhorse projections', () => {
       atoms: [{ z: 6, charge: 0 }, { z: 7, charge: 1, mass: 15 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 6, charge: 0 }],
       bonds: [{ a: 0, b: 1, order: 1 }, { a: 1, b: 2, order: 1 }, { a: 1, b: 3, order: 1 }, { a: 1, b: 4, order: 1 }, { a: 0, b: 5, order: 1 }],
     };
-    expect(chargedGroupSmiles(mol, 1, 0)).toBe('[15NH3+]');
+    expect(groupSmiles(mol, 1, 0)).toBe('[15NH3+]');
   });
 });

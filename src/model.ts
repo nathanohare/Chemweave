@@ -416,6 +416,16 @@ export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (E
   };
 }
 
+/** On copies of bonds (`ids`: each bond of `from` to its copy), the bonds a file said each one crosses are their own copies. */
+export function copyCrossing(doc: Doc, from: Iterable<Bond>, ids: ReadonlyMap<number, number>): void {
+  for (const b of from) {
+    const to = ids.get(b.id);
+    if (to === undefined || !b.crossing) continue;
+    const crossing = b.crossing.map((x) => ids.get(x)).filter((x): x is number => x !== undefined);
+    doc.updateBond(to, { crossing: crossing.length ? crossing : undefined });
+  }
+}
+
 /** An enhanced stereo label as drawn: abs, &1, or1. */
 export function enhancedText(e: EnhancedStereo): string {
   return e.type === 'abs' ? 'abs' : e.type === 'and' ? `&${e.group ?? 1}` : `or${e.group ?? 1}`;
@@ -1745,6 +1755,8 @@ export interface TableCell {
   rowSpan?: number;
   /** The cell's background colour (Word's shading; on slides, over the table style's own). */
   fill?: string;
+  /** Slides and drawings: the cell shows no fill where its table style gives one (PowerPoint's Shading ▸ No Fill). */
+  noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
@@ -1822,6 +1834,8 @@ export interface TableData {
    * see deck/table-styles.ts); in documents Word's, by its style id (document/table-styles.ts).
    */
   style?: string;
+  /** Slides and drawings: the color of a PowerPoint `style`, #rrggbb, where its deck's theme gives it another than Office's own. */
+  styleColor?: string;
   /** Which parts the style picks out (PowerPoint's and Word's Table Style Options). */
   look?: TableLook;
   /** Documents: the margins of every cell (Word's default cell margins), when not the standard ones. */
@@ -2083,7 +2097,7 @@ export class Doc {
   /** Called each time an undoable change is recorded (a slide deck keeps one history across its slides). */
   onCommit: (() => void) | null = null;
   /** Called when amend() adds to the last step instead of making a new one. */
-  onAmend: (() => void) | null = null;
+  onAmend: ((keptRedo: boolean) => void) | null = null;
   /** Called when the newest step is taken back as if never made (dropStep), for a listener counting steps. */
   onDrop: (() => void) | null = null;
   /**
@@ -2154,6 +2168,16 @@ export class Doc {
   private born: Partial<Record<Kind, Map<number, number>>> = {};
   private births = 0;
   private undoStack: UndoEntry[] = [];
+  /** The text of each caption the last step changed, before it and after it (a slide's animations of single paragraphs follow it). */
+  lastTexts(): Map<number, { was: TextRun[]; now: TextRun[] }> {
+    const out = new Map<number, { was: TextRun[]; now: TextRun[] }>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    for (const [key, was] of step?.before ?? []) {
+      const now = key[0] === 'c' ? step.after.get(key) : null;
+      if (was && now) out.set(Number(key.slice(1)), { was: (was as Caption).runs, now: (now as Caption).runs });
+    }
+    return out;
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
@@ -2276,8 +2300,10 @@ export class Doc {
    * Changes worked out after the last step finished (a caption's masses, from the chemistry
    * engine): they join that step, so one undo takes back both. With nothing to join, they make
    * a step of their own.
+   * `derived`: text worked out from the drawing (a caption's masses), never a change of the
+   * person's: what was undone can still be redone, and with no step to join it makes none.
    */
-  amend(label: string, fn: () => void, onto?: object): void {
+  amend(label: string, fn: () => void, onto?: object, derived = false): void {
     if (this.tx) { fn(); return; }
     // (onto: the step this belongs to; another on top of it, or it undone, and this is a step of its own;
     // coordinators #932, from #916)
@@ -2295,19 +2321,25 @@ export class Doc {
     }
     if (!tx.before.size) return;
     // a change made after an undo: what was undone can't be redone over it any more (as commit does)
-    this.redoStack.length = 0;
-    if (!last) {
+    if (derived) {
+      // (the next step to redo that changes the same things starts from them as they are now, so
+      // undoing it again brings back this text, not the one before it)
+      for (const key of tx.before.keys()) {
+        for (let i = this.redoStack.length - 1; i >= 0; i--) if (this.redoStack[i].before.has(key)) { this.redoStack[i].before.set(key, this.snapshot(key)); break; }
+      }
+    } else this.redoStack.length = 0;
+    if (!last && !derived) {
       for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
       this.undoStack.push(tx);
       this.onCommit?.();
     } else {
-      for (const [key, was] of tx.before) {
+      if (last) for (const [key, was] of tx.before) {
         if (!last.before.has(key)) last.before.set(key, was);
         last.after.set(key, this.snapshot(key));
       }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
       this.amends++;
-      this.onAmend?.();
+      this.onAmend?.(derived);
     }
   }
 
@@ -2344,6 +2376,10 @@ export class Doc {
   get inStep(): boolean { return !!this.tx; }
   canUndo(): boolean { return this.undoStack.length > 0; }
   canRedo(): boolean { return this.redoStack.length > 0; }
+  /** Does a step that can be redone change any of these things (keys such as "a12")? */
+  redoHolds(keys: readonly string[]): boolean {
+    return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }

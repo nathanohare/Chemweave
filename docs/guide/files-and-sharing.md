@@ -37,7 +37,7 @@ To save structures as ChemDraw objects instead of pictures, so that double-click
 
 - **.xls** (Excel 97 to 2003) opens with its values, formulas, number formats, bold and italic, alignment, merged cells and column widths. Save it as .xlsx. A password-protected .xls can't be opened; save it without the password in Excel first. Files from Excel 95 and older open with their values only.
 - **.xlsm** (macro-enabled) opens like an .xlsx. Its macros are never run here, but they are kept: save it as .xlsm again and Excel finds them exactly as they were. Saving as .xlsx leaves them out, and the app says so.
-- **.ods** (LibreOffice Calc and other OpenDocument programs) opens with its values, formulas, styles, merged cells, column widths and row heights. Save it as .xlsx; LibreOffice opens that too.
+- **.ods** (LibreOffice Calc and other OpenDocument programs) opens with its values, formulas (array formulas too), defined names, links, styles, merged cells, column widths and row heights. Save it as .xlsx; LibreOffice opens that too.
 
 ### Alt text and the accessibility checker
 

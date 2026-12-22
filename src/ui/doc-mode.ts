@@ -8,6 +8,7 @@ import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
 import { samePath } from '../io/same-path';
 import { cssEscape, tickMenuItems } from './escape';
+import { buttonsFor, buttonFor } from './command-button';
 import { dismissPopupMenu } from './popup-menu';
 import { chargeNote } from '../text/charge-digits';
 import { installFontGroups } from './font-group';
@@ -29,7 +30,7 @@ import type { ObjectLook, TextLook } from '../format-painter';
 import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
-import { hasOwnText, htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
@@ -63,7 +64,8 @@ import { cellsText, countText, documentText, rangeText, rangesText } from '../do
 import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
-import { addInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
+import { drawThings, type InkThing } from '../ai/ink-draw';
+import { addInk, drawingForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
 import { lineNear } from '../design/ink';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
@@ -87,7 +89,7 @@ import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
 import { shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
-import { checkChartPaneNow, flushChartPaneNow } from './chart-pane-hub';
+import { checkChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
 import { PICTURE_SHAPES } from '../render/picture-fx';
@@ -99,6 +101,7 @@ import { showsContents, type ObjectPicture } from '../render/object-picture';
 import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
 import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
+import { cellsForDocument } from '../document/pasted-cells';
 import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
 import type { TableData } from '../model';
@@ -240,7 +243,7 @@ export interface DocPaste {
   drawingNote?: string;
   /** The drawing is the last one copied here, read back: that copy's number (see DocHost.lastCopyStamp). */
   own?: number;
-  picture?: { bytes: Uint8Array; mime: string };
+  picture?: { bytes: Uint8Array; mime: string; /** The size in points it was copied at here. */ size?: { w: number; h: number } };
   html?: string;
   /** The HTML asked for (readPaste's `html`) where a paste of text otherwise has none: to know this window's own copy by its mark, not to paste. */
   mark?: string;
@@ -774,9 +777,9 @@ export class DocumentMode {
     return ed.text.slice(ed.start, ed.end);
   }
 
-  /** The Assistant: the document's body text, cut at `max` characters. */
-  documentText(max = 20000): string {
-    return this.file ? this.file.ed.text.slice(0, max) : '';
+  /** The Assistant: the document's body text, whole (what is sent is cut, and said to be, by cappedText). */
+  documentText(): string {
+    return this.file ? this.file.ed.text : '';
   }
 
   /** The last step of Undo in what is being typed in now, to tell whether anything was done since (the Assistant's Undo). */
@@ -1252,6 +1255,12 @@ export class DocumentMode {
     // one step and it can't land after the Undo and take Redo away (Ctrl+Z here and the History
     // list don't pass through the app's own Undo, which does the same)
     flushChartPaneNow();
+    this.undoStep(redo);
+    // (and what the pane shows is the chart as it is now)
+    reloadChartPaneNow();
+  }
+
+  private undoStep(redo: boolean): void {
     const f = this.file!;
     const b = f.box;
     // Redo after Undo closed a header or footer opened for typing: it is opened again
@@ -2156,10 +2165,15 @@ export class DocumentMode {
   private lastTableKind = 'grid';
   private keepTableTab = false;
 
+  /** The ribbon button for a command: the one just pressed or showing (a copy in a group of your own too), else the ribbon's own. */
+  private ribbonButton(cmd: string): HTMLElement | null {
+    return buttonFor(cmd, { kind: 'doc' }) ?? this.ribbon.querySelector<HTMLElement>(buttonsFor(cmd, '', 'doc'));
+  }
+
   /** Word's highlighter colours, then no colour and any other colour. */
   private highlightMenu(): void {
     // the text being typed in (a table cell, a text box or a note too), as the Text Highlight Color button
-    showHighlightMenu(this.ribbon.querySelector<HTMLElement>('[data-doc="doc-highlight-menu"]')!, { now: this.file?.textEd.currentStyle().highlight, other: this.highlighter, word: true }, (c) => {
+    showHighlightMenu(this.ribbonButton('doc-highlight-menu')!, { now: this.file?.textEd.currentStyle().highlight, other: this.highlighter, word: true }, (c) => {
       if (c) this.highlighter = c;
       this.paintHighlighter();
       if (this.file) this.setTextStyle({ highlight: c });
@@ -2222,12 +2236,12 @@ export class DocumentMode {
     const chord = chordOf(e);
     // Word's keys first, then the text styling keys, both from the key map (Edit > Hotkeys)
     if (chord) {
-      const docAction = keymap.lookup('document' as KeyContext, chord);
+      const docAction = keymap.lookup('document' as KeyContext, chord, e);
       if (docAction) {
         const cmd = parseAction(docAction).arg;
         if (this.run(cmd) || this.host.command(cmd)) { e.preventDefault(); return; }
       }
-      const action = keymap.lookup('text', chord);
+      const action = keymap.lookup('text', chord, e);
       if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
       if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
     }
@@ -2435,7 +2449,7 @@ export class DocumentMode {
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
-      const html = richToHtml(flat, { defaultSize: 11, ownParas: sel.paras });
+      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras }), leftOutOf(f.t.objects, sel.runs));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
       if (texts) {
@@ -2515,8 +2529,10 @@ export class DocumentMode {
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
+    const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
     this.keepOwnCopy(f, sel, plain, e.clipboardData);
-    this.stampCopy(e.clipboardData, table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
+    // (with a count of the structures, equations and pictures it can't bring, for a paste on a slide or a canvas to say)
+    this.stampCopy(e.clipboardData, lone && !table ? copied : markLeftOut(copied, leftOutOf(f.t.objects, visible)));
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -2617,7 +2633,7 @@ export class DocumentMode {
       // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V
       // finds it; a copy made in a box is known by the mark in its HTML, when the clipboard gives the
       // HTML, as another copy of the same text is not this one)
-      if (!own && !e && !plain && this.clip && (read?.text || read?.html || read?.mark)) own = this.isClip(this.clip, read.text ?? '', read.html ?? read.mark) ? this.clip : null;
+      if (!own && !e && !plain && this.clip && (read?.text || read?.html || read?.mark)) own = this.isClip(this.clip, read.text ?? '', read.mark ?? read.html) ? this.clip : null;
       // this window's own copy with figures or fields in it, copied in a box of this kind (a header's
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
@@ -2646,7 +2662,7 @@ export class DocumentMode {
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && !refused && this.clip && got.text && this.isClip(this.clip, got.text, got.html ?? got.mark)) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && !refused && this.clip && got.text && this.isClip(this.clip, got.text, got.mark ?? got.html)) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;
@@ -2671,7 +2687,7 @@ export class DocumentMode {
       if (got.drawingNote) this.host.flash(got.drawingNote, 8000);
       return;
     }
-    if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime); this.caretAfterPaste(); return; }
+    if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime, got.picture.size); this.caretAfterPaste(); return; }
     const h = plain ? '' : html || got.html || '';
     // cells (from a sheet, a slide's table, Excel or Word) become a table in the text
     // (HTML of several tables and nothing else: each of them, one after another, as one paste)
@@ -2681,7 +2697,11 @@ export class DocumentMode {
       const room = f.layout().textW;
       let last = -1;
       for (const [i, cells] of grids.entries()) {
-        const t0 = tableFromCells(cells!, this.host.measure, N.size, { head: 0 });
+        // (a structure in cells copied from a spreadsheet here goes in its cell as the drawing)
+        const own = nextObjectId(f.t);
+        const drawn = cellsForDocument(cells!, own + 1, f.t.drawingStyle, (c, s) => figures.size(c, s));
+        const t0 = tableFromCells(drawn.rows, this.host.measure, N.size, { head: 0 });
+        for (const [k, w] of drawn.width) t0.cols[k] = Math.max(t0.cols[k], w);
         // as wide as its text needs, up to the width of the text
         const wide = t0.cols.reduce((a, b) => a + b, 0);
         const k = wide > room ? room / wide : 1;
@@ -2691,7 +2711,7 @@ export class DocumentMode {
           if (at !== undefined) { f.ed.replace(at + 1, at + 1, [{ ...f.ed.typingStyle(), text: '\n' }], undefined, null); f.ed.setCaret(at + 2, false); }
         }
         last = nextObjectId(f.t);
-        if (!this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false)) return;
+        if (!this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false, drawn.objects)) return;
       }
       // (rows left out to stay within the paste's limits are said; review of PR #1085)
       const cut = grids.map((g) => rowsLeftOutNote(g!)).filter(Boolean);
@@ -2706,6 +2726,8 @@ export class DocumentMode {
       const style = styleOf(f.t, ed.currentPara());
       const paras = rich.paras.length > 1 ? rich.paras.map((p) => ({ ...p, align: p.align ?? (style.align === 'left' ? undefined : style.align), spaceAfter: p.spaceAfter ?? style.spaceAfter })) : undefined;
       ed.replaceSelection(rt.normalizeRuns(runs), paras);
+      const left = leftOutNote(h);
+      if (left) this.host.flash(left, 8000);
       return;
     }
     const text = text0 || got.text || '';
@@ -2950,6 +2972,26 @@ export class DocumentMode {
       preview: (p) => { v.inkPreview = p; v.redraw(); },
       zoom: (k, x, y) => { const r = v.scroller.getBoundingClientRect(); v.setZoom(v.zoom * k, { x: x - r.left, y: y - r.top }); },
     }, pens);
+  }
+
+  /** Convert Ink with AI: what was read from ink as one drawing in its place, in front of the text. */
+  convertInk(things: InkThing[], ink: number[]): boolean {
+    const f = this.file;
+    if (!f || !this.canInk()) return false;
+    const doc = new Doc();
+    doc.style = { ...f.t.drawingStyle };
+    doc.edit('Convert Ink', () => { drawThings(doc, things); });
+    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed, lay = f.layout(), was = f.t;
+    if (!box) return false;
+    // (one wider than the text is shown as wide as that: its middle stays where the ink's was)
+    const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
+    const at = { x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k };
+    const d = drawingForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, contents, at);
+    this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
+    // (a protected document turned it away, and said so)
+    if (f.t === was) return false;
+    this.pageInk?.clear();
+    return true;
   }
 
   /** The Draw tab's tool changed. */
@@ -4735,9 +4777,9 @@ export class DocumentMode {
       case 'style-h3': style('Heading3'); break;
       case 'style-caption': style('Caption'); break;
       case 'style-h4': case 'style-h5': case 'style-h6': case 'style-h7': case 'style-h8': case 'style-h9': style(`Heading${cmd.slice(7)}`); break;
-      case 'styles-pane': this.stylesPane.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="styles-pane"]')); return true;
+      case 'styles-pane': this.stylesPane.toggle(this.ribbonButton('styles-pane')); return true;
       // the Styles group's corner button opens the Styles pane, as Word's does (not the Style box)
-      case 'styles-launcher': this.stylesPane.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="styles-launcher"]')); return true;
+      case 'styles-launcher': this.stylesPane.toggle(this.ribbonButton('styles-launcher')); return true;
       case 'doc-strike': ed.toggle('strike'); break;
       case 'doc-small-caps': ed.toggle('smallCaps'); break;
       case 'doc-all-caps': ed.toggle('allCaps'); break;
@@ -4753,13 +4795,12 @@ export class DocumentMode {
       case 'clear-formatting': case 'clear-char-formatting': {
         if (f.box) {
           // as in the body (clearFormatting): a formula stays a formula, and a link keeps its link look
-          const plain: Partial<rt.RunStyle> = Object.fromEntries(rt.CLEARED.filter((k) => k !== 'formula').map((k) => [k, undefined]));
           // (the runs in the selection, in the order setStyleEach visits them)
           const hit: TextRun[] = [];
           let at = 0;
           for (const r of ed.t.runs) { if (Math.min(ed.end, at + r.text.length) > Math.max(ed.start, at)) hit.push(r); at += r.text.length; }
           let k = 0;
-          ed.setStyleEach(() => { const r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
+          ed.setStyleEach((s) => { const { formula: _f, ...plain } = rt.clearPatch(s), r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
           break;
         }
         const [a, b] = ed.selectedParas();
@@ -4884,14 +4925,14 @@ export class DocumentMode {
       case 'borders-shading': void this.paragraphs.bordersDialog(); return true;
       case 'shading-none': this.paragraphs.shade(undefined); break;
       case 'para-sort': void this.paragraphs.sortDialog(); return true;
-      case 'spelling-grammar': this.proofing.spelling(this.ribbon.querySelector<HTMLElement>('[data-doc="spelling-grammar"]')); return true;
-      case 'thesaurus': void this.proofing.lookUp(this.ribbon.querySelector<HTMLElement>('[data-doc="thesaurus"]')); return true;
-      case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbon.querySelector<HTMLElement>('[data-doc="word-count"]')); return true; }
+      case 'spelling-grammar': this.proofing.spelling(this.ribbonButton('spelling-grammar')); return true;
+      case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
+      case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
       case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
       case 'track-changes': void this.toggleTracking(); break;
       case 'review-name': void this.askReviewName(); break;
       case 'design-default': void this.designDefault(); return true;
-      case 'selection-pane': this.arranging.selectionPane(this.ribbon.querySelector<HTMLElement>('[data-doc="selection-pane"]')); return true;
+      case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {
         const f = this.file;
         if (!f) return true;
@@ -4933,7 +4974,7 @@ export class DocumentMode {
           changeCase: (mode) => { if (this.file) this.ed.changeCase(mode); },
           allCaps: () => { if (this.file) this.ed.toggle('allCaps'); },
         });
-        this.fontBox.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="font-box"]'));
+        this.fontBox.toggle(this.ribbonButton('font-box'));
         return true;
       }
       case 'box-para': case 'box-style': case 'box-page': case 'box-hf':
@@ -4996,12 +5037,12 @@ export class DocumentMode {
   }
 
   /** A picture dropped on the pages: it goes in the text at the caret. */
-  dropPicture(bytes: Uint8Array, mime: string): void {
+  dropPicture(bytes: Uint8Array, mime: string, /** The size in points it was copied at here (a chart); unset: 96 of its pixels to the inch. */ size?: { w: number; h: number }): void {
     const f = this.file;
     if (!f) return;
     const src = dataUrl(bytes, mime);
     const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
-    this.insertObject({ kind: 'picture', src, w: px.w * 0.75, h: px.h * 0.75, px }, 'Insert Picture');
+    this.insertObject({ kind: 'picture', src, w: size?.w ?? px.w * 0.75, h: size?.h ?? px.h * 0.75, px }, 'Insert Picture');
     this.focus();
   }
 
@@ -6071,7 +6112,7 @@ export class DocumentMode {
   }
 
   /** Put a table in the text as a paragraph of its own (after the caret's paragraph text), and type into its first cell. False when a protected document turned it away. */
-  private insertTableObject(table: TableData, kind: string | null = 'Insert Table', type = true): boolean {
+  private insertTableObject(table: TableData, kind: string | null = 'Insert Table', type = true, inside: DocText['objects'] = {}): boolean {
     const f = this.file!;
     const ed = f.ed;
     const id = nextObjectId(f.t);
@@ -6081,7 +6122,7 @@ export class DocumentMode {
     const style = ed.typingStyle();
     // a table is a paragraph of its own: after this one (unless it is empty), with an empty paragraph to carry on typing in
     const runs = r.end === r.start ? [objectRun(id, style)] : [{ ...style, text: '\n' }, objectRun(id, style)];
-    if (!this.pasteWith({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'table', table } } } as DocText, () => ed.replace(r.end, r.end, runs, undefined, null), kind)) return false;
+    if (!this.pasteWith({ ...f.t, objects: { ...f.t.objects, ...inside, [id]: { kind: 'table', table } } } as DocText, () => ed.replace(r.end, r.end, runs, undefined, null), kind)) return false;
     if (!rt.plainText(f.t.runs).slice(objectOffsets(f.t.runs).get(id)! + 1).startsWith('\n')) {
       const at = objectOffsets(f.t.runs).get(id)! + 1;
       ed.replace(at, at, [{ ...style, text: '\n' }], undefined, null);
@@ -6910,7 +6951,7 @@ export class DocumentMode {
       const at = cur ? -1 : paras.findIndex((p) => (p.style ?? 'Normal') === id);
       if (!cur && at < 0) { this.host.flash('Apply this style to a paragraph first (click it in the list), then use Modify to change its formatting.'); return; }
       if (at >= 0) f.ed.setCaret(paraRange(f.ed.text, at).start);
-      this.panel.open('style', this.ribbon.querySelector<HTMLElement>('[data-doc="styles-pane"]'));
+      this.panel.open('style', this.ribbonButton('styles-pane'));
       return;
     }
     const s: CharStyle = charStylesOf(f.t)[id];
@@ -7426,6 +7467,22 @@ export class DocumentMode {
   }
 }
 
+
+/** The structures, equations and pictures in copied text (also in its tables' cells), which go to other programs and the other modes as nothing. */
+export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[]): LeftOutCounts {
+  const n: LeftOutCounts = { structure: 0, equation: 0, picture: 0 };
+  const count = (ids: number[], deep: number) => {
+    for (const id of ids) {
+      const o = objects[id];
+      if (o?.kind === 'drawing') n.structure++;
+      else if (o?.kind === 'math') n.equation++;
+      else if (o?.kind === 'picture') n.picture++;
+      else if (o?.kind === 'table' && deep < 8) count(innerObjects(o), deep + 1);
+    }
+  };
+  count(objectsInText(runs), 0);
+  return n;
+}
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {

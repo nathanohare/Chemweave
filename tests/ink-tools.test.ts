@@ -403,7 +403,7 @@ describe('the Ink group', () => {
     const row = document.createElement('div');
     let now = { pen: 'pen' as 'pen' | 'highlighter', look: { color: '#1e5bd8', width: 1.7, transparency: 0 } };
     const set = vi.fn();
-    const show = inkOptions(row, { now: () => now, set, snap: () => false, setSnap: vi.fn() });
+    const show = inkOptions(row, { now: () => now, set, snap: () => false, setSnap: vi.fn(), canConvert: () => false, convert: vi.fn() });
     expect(row.querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')).toBe('Blue');
     const width = row.querySelector<HTMLSelectElement>('[data-ink="width"]')!;
     expect(width.selectedOptions[0].textContent).toBe('1.7 pt');

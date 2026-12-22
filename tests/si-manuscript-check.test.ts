@@ -24,6 +24,9 @@ const DIR = join(__dirname, 'fixtures', 'manuscript');
 // (SI Assistant's output, with its one British spelling in a message given in American, as the UI
 // writes it (G5-09); fingerprints stay SI Assistant's)
 const expected = JSON.parse(readFileSync(join(DIR, 'expected.json'), 'utf8').replace(/a labelled structure/g, 'a labeled structure'));
+// (Chemweave reads .cdx files, which SI Assistant did not: the sample one holds no drawing)
+expected.files['s.cdx'] = { ...expected.files['s.cdx'], kind: 'cdxml', error: '“s.cdx” could not be read (Error). It may be damaged; try saving it again from the program that made it.' };
+expected.files['notes.txt'].error = '“notes.txt” is not a PDF, Word .docx or ChemDraw .cdxml or .cdx file, so it was not read.';
 const bytesOf = (name: string): Uint8Array => new Uint8Array(readFileSync(join(DIR, 'files', name)));
 const FOOTNOTE_B = 'Reaction run for 48 h at 60 °C.';
 const FOOTNOTE_C = 'Using 10 mol% catalyst in toluene.';

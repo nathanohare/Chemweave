@@ -240,7 +240,9 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
     const label = shorten(pen, n.label, r.w - 8, size, { color: '#ffffff' });
     if (!label) return;
     pen.write(label, r.x + 4, r.y + size + 2, size, { color: '#ffffff' });
-    if (r.h >= size * 2.7) pen.write(generalNumber(n.total), r.x + 4, r.y + size * 2.2 + 2, size * 0.9, { color: '#ffffff' });
+    // (a number is never cut short, which would make it another number: it is left out where it doesn't fit)
+    const total = generalNumber(n.total);
+    if (r.h >= size * 2.7 && pen.width(total, size * 0.9) <= r.w - 8) pen.write(total, r.x + 4, r.y + size * 2.2 + 2, size * 0.9, { color: '#ffffff' });
   };
   const inset = (r: Box, by: number): Box => ({ x: r.x + by, y: r.y + by, w: r.w - 2 * by, h: r.h - 2 * by });
   const paint = (r: Box, color: string, on: boolean) => { ctx.fillStyle = on ? color : seeThrough(color, FADED); ctx.fillRect(r.x, r.y, r.w, r.h); };
