@@ -2,7 +2,7 @@
 // the user imported into the Knowledge Base (their own copy of a published impurity table). Check
 // Data names extra peaks from these.
 
-import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
+import { cellShiftRanges, isKbTable, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
@@ -349,6 +349,25 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
   }
   out.push(...importedPeaks(imported, key, nuc));
   return out;
+}
+
+/**
+ * The Knowledge Base's imported tables as Check Data uses them: their JSON, and a note when some or
+ * all of them can't be read, so a peak they would name is not taken for one nothing explains.
+ */
+export async function importedForCheck(read: (() => Promise<string | null>) | undefined): Promise<{ json: string | null; note: string }> {
+  const note = (what: string) => `${what} could not be read, so a peak in them is not named here.`;
+  let json: string | null = null;
+  try {
+    json = (await read?.()) ?? null;
+    if (!json?.trim()) return { json: null, note: '' };
+    const list = JSON.parse(json) as unknown;
+    if (!Array.isArray(list)) throw new Error('not a list of tables');
+    const good = list.filter(isKbTable), bad = list.length - good.length;
+    return bad ? { json: JSON.stringify(good), note: note(`${bad} of the ${list.length} tables you imported into the Knowledge Base`) } : { json, note: '' };
+  } catch {
+    return { json: null, note: note('The tables you imported into the Knowledge Base') };
+  }
 }
 
 /**

@@ -12,7 +12,7 @@ import { addCloseX } from './window-x';
 
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
-import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
+import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, isKbTable, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
 import { bestSolventHeading, isNmrSolventName, isSolventHeading, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
@@ -456,11 +456,16 @@ export class KnowledgeBaseWindow {
     }
     try {
       const text = await this.host.readImported();
-      if (!text) return;
-      const got = JSON.parse(text) as KbTable[];
-      if (!Array.isArray(got)) return;
-      for (const t of got) if (t && typeof t.id === 'string' && Array.isArray(t.rows) && Array.isArray(t.columns)) this.tables.push({ ...t, personal: true });
-    } catch { /* a damaged file: start without imported tables */ }
+      if (!text?.trim()) return;
+      const got = JSON.parse(text) as unknown;
+      if (!Array.isArray(got)) throw new Error('not a list of tables');
+      const good = got.filter(isKbTable), bad = got.length - good.length;
+      for (const t of good) this.tables.push({ ...t, personal: true });
+      if (bad) this.host.flash(`${bad} of the ${got.length} tables you imported could not be read, so ${bad === 1 ? 'it isn\'t' : 'they aren\'t'} shown. ${bad === 1 ? 'It stays' : 'They stay'} in the file with the others.`, 9000);
+    } catch {
+      // (tables are kept but can't be read, or are damaged: said, so they don't seem never to have been imported)
+      this.host.flash('The tables you imported could not be read, so they aren\'t shown. If their file is damaged, importing a table keeps a copy of it, then starts a new list.', 9000);
+    }
   }
 
   /**
@@ -508,12 +513,11 @@ export class KnowledgeBaseWindow {
         this.host.flash(`Your imported tables file was damaged: a copy is kept as ${copy}, and a new list of imported tables is started.`, 12000);
       }
     }
-    const isTable = (t: unknown): t is KbTable => !!t && typeof (t as KbTable).id === 'string' && Array.isArray((t as KbTable).rows) && Array.isArray((t as KbTable).columns);
-    const next = change(raw.filter(isTable));
+    const next = change(raw.filter(isKbTable));
     // (a change given up as too slow writes nothing: a later change may already have been saved)
     if (!turn.startWrite()) return false;
     // (entries not read as tables, perhaps from a later version, go back as they were)
-    await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isTable(t)), ...next], null, 1));
+    await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isKbTable(t)), ...next], null, 1));
     // (a table this window shows already stays the same table, so what is showing stays put)
     const mine = new Map(this.tables.filter((t) => t.personal).map((t) => [t.id, t]));
     this.tables = [...this.tables.filter((t) => !t.personal), ...next.map((t) => mine.get(t.id) ?? { ...t, personal: true })];

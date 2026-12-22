@@ -14,6 +14,8 @@ export interface RefsBoxHooks {
   state(): { list: Reference[]; ticked: string[]; cited: Set<string>; style: string; format: CiteFormat };
   /** The library's references (found by the search). */
   library(): Reference[];
+  /** Why the library couldn't be read or saved, or ''. */
+  libraryProblem?(): string;
   /** Tick or untick a reference on the slide (a library one joins the presentation's list). */
   tick(ref: Reference, on: boolean): void;
   /** Insert ▸ Citation: put a citation of the reference in the text. */
@@ -187,6 +189,14 @@ export class RefsBox {
       h.className = 'rfb-group';
       h.textContent = 'In your library';
       list.append(h, ...lib.map((r) => row(r, true)));
+    }
+    // (a library with nothing in it because it couldn't be read isn't an empty one)
+    const problem = this.hooks.library().length ? '' : this.hooks.libraryProblem?.() ?? '';
+    if (problem && (q || !list.children.length)) {
+      const why = document.createElement('div');
+      why.className = 'rfb-none';
+      why.textContent = problem;
+      list.append(why);
     }
     if (!list.children.length) {
       const none = document.createElement('div');

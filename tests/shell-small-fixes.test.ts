@@ -123,7 +123,7 @@ describe('saving and opening', () => {
   it('Save Workspace, Open Workspace and leaving the page put a structure being drawn in a cell or figure in place', () => {
     expect(fn('async function saveWorkspace(')).toContain('finishTab();');
     expect(fn('async function openWorkspace(')).toContain('finishTab();');
-    const at = main.indexOf("window.addEventListener('beforeunload', (e) => {");
+    const at = main.indexOf("window.addEventListener('beforeunload', (e) => {\n");
     expect(main.slice(at, at + 400)).toContain('finishTab();');
   });
   it('a file dropped after another that opened a tab is placed by the tab then showing', () => {
