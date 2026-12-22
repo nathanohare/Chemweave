@@ -8,7 +8,8 @@ import { startsAsCdxml } from './io/cdxml-sniff';
 import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
-import { Doc, keepOnPage, type PageSetup } from './model';
+import { Doc, carryStereo, keepOnPage, type Contents, type PageSetup } from './model';
+import { STEREO_LEFT_OUT, stereoReady, stereoReadyFor } from './chem/off-screen-stereo';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
 import { Workbook, type Sheet, type CellStyle } from './sheet/workbook';
@@ -392,6 +393,8 @@ function frozenCopy(d: Doc): Doc {
   c.kept = d.kept.slice();
   c.textStyles = d.textStyles;
   c.restoreContents(d.contents());
+  // (the window's labels as they are now; any other slide's copy has its own worked out: off-screen-stereo.ts)
+  carryStereo(c, d.stereo);
   return c;
 }
 
@@ -475,6 +478,14 @@ export function pictureNoteOf(notes: string[]): { pictureNote?: string } {
 
 /** Names of Office files (Open XML) whose readers say a file has a password themselves: a compound file under one of them goes to the reader. */
 const PASSWORD_SAID_BY_READER = ['docx', 'docm', 'dotx', 'dotm', 'xlsx', 'xlsm', 'pptx', 'pptm', 'potx', 'potm', 'ppsx', 'ppsm'];
+
+/** `slides` (the wait for a presentation's slides), and the labels of what is drawn on its master and layouts, which show on them. */
+export async function masterLabelsReady(deck: Deck, slides: Promise<boolean>, atMost?: number): Promise<boolean> {
+  const m = deck.master;
+  const drawn = [m.items, ...(m.layouts ?? []).map((l) => l.items)].filter((c): c is Contents => !!c);
+  const got = await Promise.all([slides, stereoReadyFor(drawn, m.drawing, atMost)]);
+  return got.every((x) => x);
+}
 
 export class Workspace {
   tabs: Tab[] = [];
@@ -1710,16 +1721,35 @@ export class Workspace {
     if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
   }
 
+  /**
+   * Wait for the R/S and E/Z labels of everything drawn in a tab (off-screen-stereo.ts), before a
+   * file or printout is made of it; false when some could not be worked out in time.
+   */
+  labelsReady(tab: Tab): Promise<boolean> {
+    if (tab.deck) return masterLabelsReady(tab.deck, stereoReady(tab.deck.outOfView(() => tab.deck!.slides.map((_, i) => tab.deck!.docOf(i)))));
+    if (tab.book) {
+      const drawn: Contents[] = [];
+      for (const s of tab.book.sheets) for (const c of s.cells.values()) if (c.structure) drawn.push(c.structure.contents);
+      return stereoReadyFor(drawn, tab.book.drawingStyle);
+    }
+    if (tab.document) {
+      const t = tab.document.t;
+      return stereoReadyFor(Object.values(t.objects).flatMap((o) => (o?.kind === 'drawing' ? [o.contents] : [])), t.drawingStyle);
+    }
+    return stereoReady([this.docOf(tab)]);
+  }
+
   async encode(tab: Tab, name: string, saving = false, copy = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
       const { writePptx } = await import('./io/pptx-write');
+      const labels = await this.labelsReady(tab);
       if (saving) this.notLent(tab);
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
       // another slide or tab, which swaps drawings in and out of the app's document)
       // (in Slide Master view, the deck's own slides with the master and layouts as the view has them now)
-      const told: string[] = [];
+      const told: string[] = labels ? [] : [STEREO_LEFT_OUT];
       const bytes = await writePptx(deck.asSaved(() => ({
         size: deck.size, master: deck.master, design: tab.mode === 'design', sections: deck.sectionCounts(), settings: deck.settings, kept: deck.kept, oleKept: deck.oleKept, picKept: deck.picKept,
         slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(deck.docOf(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
@@ -1728,7 +1758,8 @@ export class Workspace {
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
-      const told: string[] = [];
+      // (CSV and SD files hold no pictures)
+      const told: string[] = VALUES_FILES.has(ext) || await this.labelsReady(tab) ? [] : [STEREO_LEFT_OUT];
       const data = await this.hooks.sheets.write(book, name, told);
       // CSV files keep only the values of the sheet showing, SD files its structures and values: said
       // here, asked about before writing when something is left out (writeOnce)
@@ -1737,9 +1768,9 @@ export class Workspace {
       return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: saveNoteWith(note, told), ...pictureNoteOf(told) };
     }
     if (tab.mode === 'document') {
+      const notes: string[] = await this.labelsReady(tab) ? [] : [STEREO_LEFT_OUT];
       // the contents' page numbers come from the printed pages, whatever view shows
       tab.document!.printLayout();
-      const notes: string[] = [];
       // (the note is of the text written: the person may edit it while it is being written)
       const text = tab.document!.t;
       const data = await this.hooks.documents.write(text, name, notes);
@@ -1749,13 +1780,14 @@ export class Workspace {
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
+    const labels = await this.labelsReady(tab) ? [] : [STEREO_LEFT_OUT];
     if (saving) this.notLent(tab);
     const told: string[] = [];
     // (a copy kept for recovery or a restart has what only a CDX file holds too: the drawing may go back to one)
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told }));
-    if (ext !== 'cdx') return { data: text, type: CDXML, note: told.length ? ` (${told.join('; ')})` : '' };
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
     const data = cdxmlToCdx(text, told);
-    return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
+    return { data, type: CDX, note: saveNoteWith(told.length ? ` (${told.join('; ')})` : '', labels) };
   }
 
   /** Said once per tab after a Word or PowerPoint save that holds structures. */

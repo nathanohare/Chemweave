@@ -17,6 +17,8 @@ export interface TipTarget {
   group?: string;
   /** The atom of the label each bond meets (labelTipJoins), when not its first. */
   joins?: number[];
+  /** The charge beside the label. */
+  charge?: number;
   /** Where the mouse is, in window coordinates. */
   x: number;
   y: number;
@@ -45,13 +47,13 @@ export class LabelTooltip {
   /** The mouse is over this label (or over nothing that has one). */
   over(t: TipTarget | null): void {
     if (!this.enabled || !t) { this.hide(); return; }
-    const key = `${t.label}|${t.ext.join(',')}|${t.group ?? ''}|${t.joins?.join(',') ?? ''}`;
+    const key = `${t.label}|${t.ext.join(',')}|${t.group ?? ''}|${t.joins?.join(',') ?? ''}|${t.charge ?? 0}`;
     if (key === this.key) {
       if (this.el.hidden) return;
       return; // stays where it first showed, so it doesn't chase the mouse
     }
     this.hide();
-    const tip = labelTip(t.label, t.ext, t.group, t.joins);
+    const tip = labelTip(t.label, t.ext, t.group, t.joins, t.charge);
     if (!tip) return;
     this.key = key;
     this.timer = window.setTimeout(() => void this.show(tip, t, key), DELAY);

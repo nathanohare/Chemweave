@@ -68,15 +68,15 @@ function atomMaps(mol: any): number[] {
   return Array.from({ length: n }, (_, i) => parseInt(lines[4 + i].slice(60, 63), 10) || 0);
 }
 
-function readMol(RDKit: any, text: string): any {
+function readMol(RDKit: any, text: string, opts?: string): any {
   let mol: any = null;
-  try { mol = RDKit.get_mol(text); } catch { mol = null; }
+  try { mol = opts ? RDKit.get_mol(text, opts) : RDKit.get_mol(text); } catch { mol = null; }
   if (!mol || !mol.is_valid()) { mol?.delete?.(); return null; }
   return mol;
 }
 
-/** A molecule built from some atoms of a graph (and their bonds), extra atoms first. */
-function subJson(g: Graph, keep: number[], extra: { atom: any; bondTo: number; bo?: number }[] = [], capped = false): string {
+/** A molecule built from some atoms of a graph (and their bonds), extra atoms first (`for`: the atom of the graph an extra one stands for). */
+function subJson(g: Graph, keep: number[], extra: { atom: any; bondTo: number; bo?: number; for?: number }[] = [], capped = false): string {
   const idx = new Map<number, number>();
   keep.forEach((a, i) => idx.set(a, i + extra.length));
   // capped: an atom that loses a bond to an atom left out gets a hydrogen in its place
@@ -92,15 +92,25 @@ function subJson(g: Graph, keep: number[], extra: { atom: any; bondTo: number; b
   for (const b of g.bonds) {
     const p = idx.get(b.atoms[0]), q = idx.get(b.atoms[1]);
     if (p === undefined || q === undefined) continue;
-    const { atoms: _, ...rest } = b;
-    bonds.push({ ...rest, atoms: [p, q] });
+    // (a double bond's cis or trans is said by naming an atom at each end, so those are numbered again
+    // too, the added * standing for the ring atom; with one of them left out it says nothing)
+    const { atoms: _, stereo, stereoAtoms, ...rest } = b as Graph['bonds'][number] & { stereo?: string; stereoAtoms?: number[] };
+    const ends = stereoAtoms?.map((a) => idx.get(a) ?? extra.findIndex((e) => e.for === a));
+    bonds.push({ ...rest, ...(stereo !== undefined && ends?.length && ends.every((i) => i >= 0) ? { stereo, stereoAtoms: ends } : {}), atoms: [p, q] });
   }
   return JSON.stringify({ rdkitjson: { version: 11 }, defaults: g.defaults, molecules: [{ atoms, bonds }] });
 }
 
 const canonCache = new WeakMap<object, Map<string, number>>();
 
-/** The table's groups by canonical SMILES (and with E/Z marks taken out, as drawings often have none). */
+/** A SMILES without its E/Z marks. */
+const flatOf = (smiles: string): string => smiles.replace(/[/\\]/g, '');
+
+/**
+ * The table's groups by canonical SMILES. A group with E/Z marks is also there without them, for one
+ * drawn with no geometry, unless another row has the same group the other way round (CH=CHCF3 has an E and
+ * a Z row, with their own constants): then -1, as which is meant can't be told.
+ */
 function tableBySmiles(RDKit: any): Map<string, number> {
   let got = canonCache.get(RDKit);
   if (got) return got;
@@ -112,8 +122,11 @@ function tableBySmiles(RDKit: any): Map<string, number> {
     const s: string = mol.get_smiles();
     mol.delete();
     if (!got!.has(s)) got!.set(s, i);
-    const flat = s.replace(/[/\\]/g, '');
-    if (!got!.has(flat)) got!.set(flat, i);
+    const flat = flatOf(s);
+    if (flat === s) return;
+    const had = got!.get(flat);
+    if (had === undefined) got!.set(flat, i);
+    else if (had !== i && had >= 0 && /[/\\]/.test(HAMMETT[had].smiles)) got!.set(flat, -1);
   });
   canonCache.set(RDKit, got);
   return got;
@@ -243,18 +256,29 @@ function groupAt(RDKit: any, g: Graph, t: number, s: number, stop: Set<number>, 
     }
   }
   const bond = g.bonds.find((b) => (b.atoms[0] === t && b.atoms[1] === s) || (b.atoms[0] === s && b.atoms[1] === t));
-  const fm = readMol(RDKit, subJson(g, frag, [{ atom: { z: 0, impHs: 0 }, bondTo: s, bo: bond?.bo ?? 1 }]));
+  // (assignStereo off: the engine otherwise works a double bond's E/Z out again from coordinates or bond
+  // marks, which this form has none of, and so drops the cis or trans it gives in words)
+  const fm = readMol(RDKit, subJson(g, frag, [{ atom: { z: 0, impHs: 0 }, bondTo: s, bo: bond?.bo ?? 1, for: t }]), '{"assignStereo":false}');
   const smiles: string = fm ? fm.get_smiles() : '';
   fm?.delete();
-  const row = table.get(smiles) ?? table.get(smiles.replace(/[/\\]/g, ''));
-  if (row !== undefined || !smiles.includes('@')) return { row: row ?? -1, smiles };
   // the table's groups have no atom stereo: a drawn [C@H](C)O is CH(OH)Me, written again without it
-  return { row: table.get(withoutAtomStereo(RDKit, smiles)) ?? -1, smiles };
+  return { row: rowOf(table, smiles.includes('@') ? withoutAtomStereo(RDKit, smiles) : smiles), smiles };
 }
 
-/** A SMILES written again without its @/@@ marks (and E/Z marks), canonical; '' when it can't be read. */
+/**
+ * A group's row: the one with the same E/Z marks, or one that doesn't say its geometry (CH=CHCN). A
+ * group drawn Z whose only row is the E one (styryl) has none: its constant is another group's.
+ */
+function rowOf(table: Map<string, number>, smiles: string): number {
+  const exact = table.get(smiles);
+  if (exact !== undefined) return exact;
+  const flat = table.get(flatOf(smiles)) ?? -1;
+  return flat >= 0 && !/[/\\]/.test(HAMMETT[flat].smiles) ? flat : -1;
+}
+
+/** A SMILES written again without its @/@@ marks, canonical; '' when it can't be read. */
 function withoutAtomStereo(RDKit: any, smiles: string): string {
-  const m = readMol(RDKit, smiles.replace(/@+/g, '').replace(/[/\\]/g, ''));
+  const m = readMol(RDKit, smiles.replace(/@+/g, ''));
   if (!m) return '';
   try { return m.get_smiles(); } finally { m.delete(); }
 }
