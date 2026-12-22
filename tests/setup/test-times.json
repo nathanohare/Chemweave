@@ -1089,7 +1089,6 @@
   "tests/si-xray.test.ts": 1.3,
   "tests/side-sections.test.ts": 0.5,
   "tests/side-strip.test.ts": 0,
-  "tests/sketch.test.ts": 0.2,
   "tests/slide-backgrounds.test.ts": 0.4,
   "tests/slide-compare.test.ts": 0.1,
   "tests/slide-line-spacing.test.ts": 0.2,

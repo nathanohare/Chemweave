@@ -958,7 +958,8 @@ export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number
     if (!c.attach || sel.captions.has(c.id)) continue;
     const atoms = attachedAtoms(doc, c.attach);
     if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !kept?.has(id))) continue;
-    out ??= { atoms: sel.atoms, bonds: sel.bonds, captions: new Set(sel.captions), arrows: sel.arrows, shapes: sel.shapes };
+    // (with whatever else the selection says, the bonds a copy leaves out: the editor's Selection.leftOut)
+    out ??= { ...sel, captions: new Set(sel.captions) };
     out.captions.add(c.id);
   }
   return out ?? sel;
