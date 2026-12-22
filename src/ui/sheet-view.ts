@@ -290,6 +290,8 @@ export class SheetView {
   readonly noteLayer: HTMLDivElement;
   /** Data > Circle Invalid Data: red rings round cells that break their rules, until cleared. */
   circleInvalid = false;
+  /** The address of the HYPERLINK formula last asked for (linkOf). */
+  private linkMemo: { sheet: Sheet; key: ReturnType<typeof keyOf>; gen: number; formula: string; link: string | null } | null = null;
   private circles: { gen: number; sheet: Sheet; rules: Validation[]; cells: { row: number; col: number }[] } | null = null;
   /** The cell with a note the pointer is over. */
   private hovered: Cursor | null = null;
@@ -4445,8 +4447,16 @@ export class SheetView {
   linkOf(r: number, c: number): string | null {
     const s = this.sheet;
     if (!s) return null;
-    return s.cell(r, c)?.link ?? linkOfFormula(s.formulas.get(keyOf(r, c)),
-      (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
+    const own = s.cell(r, c)?.link;
+    if (own != null) return own;
+    const key = keyOf(r, c), formula = s.formulas.get(key);
+    if (!formula) return null;
+    // asked at every move of the pointer: worked out once until the values or the formula change
+    const m = this.linkMemo;
+    if (m && m.sheet === s && m.key === key && m.gen === s.valuesGen && m.formula === formula) return m.link;
+    const link = linkOfFormula(formula, (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
+    this.linkMemo = { sheet: s, key, gen: s.valuesGen, formula, link };
+    return link;
   }
 
   private tipFor(r: number, c: number): string {

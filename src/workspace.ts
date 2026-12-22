@@ -206,6 +206,8 @@ export interface WorkspaceHooks {
   closing?(tab: Tab): void;
   /** Typing in the tab showing is held out of its cell while a data validation alert asks: the window waits for the answer. */
   typingHeld?(tab: Tab): boolean;
+  /** A sheet cell (or the formula bar) is being typed in, in the tab showing. */
+  typingCell?(tab: Tab): boolean;
   /** A tab was closed. */
   dropped?(tab: Tab): void;
   /**
@@ -586,6 +588,16 @@ export class Workspace {
     if (!this.hooks.drawingStructure?.()) return false;
     const a = this.active;
     return t === a || this.mainOf(a) === this.mainOf(t);
+  }
+
+  /**
+   * A cell of this tab's workbook is being typed in, in the tab showing (this one, or another window
+   * of it): it can't be replaced (reloaded from disk, or a version restored) meanwhile. Leaving the
+   * tab would put half-typed text into the workbook, or have a data validation alert ask about it
+   * once the workbook it belongs to is gone.
+   */
+  typingOver(t: Tab): boolean {
+    return this.mainOf(this.active) === this.mainOf(t) && !!this.hooks.typingCell?.(this.active);
   }
 
   /** The tab beside this one in the split screen (null when it is in none). */
@@ -1240,14 +1252,16 @@ export class Workspace {
     if (as.replace && (!this.tabs.includes(as.replace) || !this.tabs.includes(rep!))) return null;
     // (a structure for a figure or cell is being drawn into it: refused before opening anything, since opening
     // the copy brings a tab to the front, which would end that drawing into the tab being replaced)
-    if (rep && this.drawnOver(rep)) return null;
+    // (and a sheet with a cell being typed in, in this window or another of it: refused, the typing left as it is)
+    const over = (r: Tab) => this.drawnOver(r) || this.typingOver(r);
+    if (rep && over(rep)) return null;
     // (`behind`: a tab replaced behind the one showing, as a file reloaded from disk, is opened
     // without coming to the front, so the tab showing is never left (its typing, Outline View or
     // notes kept as they are), and an untouched new tab showing stays open)
     // (`background`: a new tab, replacing none, opened behind the tab showing, as the tabs reopened
     // after an update are)
     const at: OpenAt = { behind: (!!as.behind && !!rep && rep !== this.active) || (!!as.background && !rep) };
-    if (rep) at.keepBehind = () => this.tabs.includes(rep) && this.drawnOver(rep);
+    if (rep) at.keepBehind = () => this.tabs.includes(rep) && over(rep);
     const before = this.active;
     if (!(await this.openBytesNow(bytes, as.name, { kind: 'none' }, file, undefined, at))) return null;
     const t = at.made;
@@ -1261,7 +1275,7 @@ export class Workspace {
     // put into the copy about to be dropped
     // (a structure being drawn there is checked first: leaving would end it into the copy being dropped)
     const old0 = rep;
-    const busy = !!old0 && this.tabs.includes(old0) && this.drawnOver(old0);
+    const busy = !!old0 && this.tabs.includes(old0) && over(old0);
     const shownWindow = !busy && !!old0 && this.tabs.includes(old0) && this.active !== t && this.active.windowOf === old0;
     if (shownWindow) { this.hooks.leave(this.active); this.noteChange(this.active); this.noteChange(old0); }
     else if (!busy && old0 && this.tabs.includes(old0) && before.windowOf === old0 && this.active === t) this.noteChange(old0);

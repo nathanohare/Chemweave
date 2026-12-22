@@ -95,30 +95,49 @@ export interface FindMatcher {
   replace(text: string, by: string): string;
 }
 
+const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−', PLAIN_FOR = '0123456789+--';
+/**
+ * A cell's text, or the words looked for, with subscript digits and signs as plain ones, so H2O
+ * finds H₂O and H₂O finds H2O, as the app's other searches do (text/plain-scripts.ts, charPattern;
+ * a minus sign counts as a hyphen there too). A superscript stays itself: a search for 2 must not
+ * find m². Each character stays one character, so a place in the result is the same place in the text.
+ */
+const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
+
 /** The words looked for as a FindMatcher, its patterns built once. */
-export function findMatcher(o: FindOptions): FindMatcher {
+export function findMatcher(asked: FindOptions): FindMatcher {
+  const o = { ...asked, text: plainSubscripts(asked.text) };
   if (o.whole) {
     const re = findPattern(o);
-    return { test: (text) => re.test(text), replace: (text, by) => (re.test(text) ? by : text) };
+    const test = (text: string) => re.test(plainSubscripts(text));
+    return { test, replace: (text, by) => (test(text) ? by : text) };
   }
   // anywhere: without trying every starting place in a long text (see wildcardFinder). Each *
   // takes as much as it can, as Replace wants; whether there is a match doesn't depend on that.
   const f = wildcardFinder(o.text, { matchCase: o.matchCase, unicode: true, greedy: true });
   let all: RegExp | null = null;
   return {
-    test: (text) => f.find(text) !== null,
+    test: (text) => f.find(plainSubscripts(text)) !== null,
     replace: (text, by) => {
+      const plain = plainSubscripts(text);
       // with a *, the first match runs to the last place the piece after the last * occurs (or to
       // the end), so there is no second one: it is found once, without the regex engine trying
       // every later starting place, which takes time about the square of a long text's length
       if (f.stars) {
-        const hit = f.find(text);
+        const hit = f.find(plain);
         // an empty match (a lone * on an empty text aside) is not a hit
         return !hit || (hit.end === hit.index && text !== '') ? text : text.slice(0, hit.index) + by + text.slice(hit.end);
       }
       // the replacement is taken as it is ($ has no special meaning); an empty match is not a hit
       all ??= findPattern(o, true);
-      return text.replace(all, (m) => (m === '' && text !== '' ? m : by));
+      // (found in the plain text and replaced in the cell's own, so subscripts outside a match stay)
+      let out = '', from = 0;
+      for (const m of plain.matchAll(all)) {
+        if (m[0] === '' && text !== '') continue;
+        out += text.slice(from, m.index) + by;
+        from = m.index + m[0].length;
+      }
+      return out + text.slice(from);
     },
   };
 }

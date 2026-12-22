@@ -644,6 +644,12 @@ export class Keeper {
       ]);
   }
 
+  /** What to finish before a tab can be replaced (a structure drawn for it, a cell being typed in), or null. */
+  private unfinished(t: Tab): string | null {
+    return this.ws.drawnOver?.(t) ? 'finish the structure being drawn (Apply or Cancel)'
+      : this.ws.typingOver?.(t) ? 'finish typing in the cell (Enter or Esc)' : null;
+  }
+
   /**
    * Read the tab's file again, in place of what the tab has. A tab with no unsaved changes when
    * the reload starts (always so when the app reloads by itself, `auto`) is not replaced when it is
@@ -651,11 +657,12 @@ export class Keeper {
    */
   async reload(t: Tab, auto = false): Promise<boolean> {
     // (a structure for a figure or cell drawn while this canvas waits aside, beside the document or
-    // sheet: reloaded when it is next checked after Apply or Cancel; asked for, it says why not)
+    // sheet, or a cell being typed in: reloaded when it is next checked after that is finished; asked for, it says why not)
     const busy = () => {
-      if (!this.ws.drawnOver?.(t)) return false;
+      const why = this.unfinished(t);
+      if (!why) return false;
       if (!auto) {
-        this.host.flash(`${t.name} was not reloaded: finish the structure being drawn (Apply or Cancel) first. The change on disk is offered again then.`, 6000);
+        this.host.flash(`${t.name} was not reloaded: ${why} first. The change on disk is offered again then.`, 6000);
         // (the notice that offered it is closed: offered again at the next check)
         this.told.delete(t.id);
       }
@@ -987,10 +994,11 @@ export class Keeper {
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {
     tab = this.ws.mainOf?.(tab) ?? tab;
     if (!this.ws.tabs.includes(tab)) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+    const notNow = () => { this.host.flash(`The version wasn’t restored: ${this.unfinished(tab)} first, then restore it.`, 6000); return false; };
+    if (this.unfinished(tab)) return notNow();
     const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
     if (i !== 1) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+    if (this.unfinished(tab)) return notNow();
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
@@ -1002,7 +1010,7 @@ export class Keeper {
       // version, and each restore would add one, pushing out the oldest real version)
       const kept = await this.versions.list(key);
       if (!this.ws.tabs.includes(tab)) return false;
-      if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+      if (this.unfinished(tab)) return notNow();
       // (another window of the document, or a split screen canvas, may have uncommitted typing: put it
       // into the document before checking dirty or taking the snapshot, so nothing misses the snapshot)
       this.ws.flushTab?.(tab);
@@ -1021,7 +1029,7 @@ export class Keeper {
           ? { keep: p.versionsKeep, days: p.versionsDays }
           : { keep: Number.POSITIVE_INFINITY, days: 0 };
         // (a structure started while the tab's contents were read: refused before keeping anything, so no version is pushed out)
-        if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+        if (this.unfinished(tab)) return notNow();
         await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
       }
     } catch (e) {
@@ -1032,7 +1040,7 @@ export class Keeper {
     // (`behind`: another tab brought to the front while the version was read and the tab's contents
     // kept stays in front; the restored tab takes its place behind it, and the message names it)
     const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => this.ws.token(tab) === mark });
-    if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+    if (!t && this.unfinished(tab)) notNow();
     else if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark) this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
     if (t) this.host.flash(`Restored ${t === this.ws.active || (this.ws.active && this.ws.mainOf?.(this.ws.active) === t) ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
