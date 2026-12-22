@@ -88,12 +88,12 @@ export function readTemperature(texts: string[]): number | null {
 }
 
 /** A temperature that follows a number and a comma, with the separators after it: ",20 °C, ". */
-const AFTER_TEMPERATURE = /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:(?:°|[Dd]eg(?:rees?)?\.?)\s*(?:C(?:elsius)?|F(?:ahrenheit)?|K(?:elvin)?)?|K(?:elvin)?\b)[\s,]*/;
+const AFTER_TEMPERATURE = /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:(?:°|[Dd]eg(?:rees?)?\.?)(?:\s?(?:C(?:elsius)?|F(?:ahrenheit)?|K(?:elvin)?))?|K(?:elvin)?\b)[\s,]*/;
 
 /** Whether what follows a density is a temperature and then the word gas or vapor as its state ("0.637,293 K, GAS"), not the start of other words ("vapor pressure 6 kPa", "gas-free"). */
 export function gasAfterTemperature(after: string): boolean {
   const m = AFTER_TEMPERATURE.exec(after);
-  return !!m && /^(?:gas(?:eous)?|vapou?r)(?:\s+(?:density|phase))?\s*(?:\.?\s*$|[,;()]|at\b|\d+(?:\.\d+)?\s*(?:atm|bar)\b)/i.test(after.slice(m[0].length));
+  return !!m && /^(?:gas(?:eous)?|vapou?r)(?:\s+(?:density|phase))?\s*(?:$|\.\s*$|[,;()]|at\b|\d+(?:\.\d+)?\s*(?:atm|bar)\b)/i.test(after.slice(m[0].length));
 }
 
 /** Whether the value at `at` to `end` of a clause is a gas's or vapor's density. */
