@@ -293,6 +293,8 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
   const v30Raw = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 '));
   const indent = v30Indent(v30Raw);
   const v30 = v30Raw
+    // (spaces after a "-" don't stop it going on, as v30Indent has it)
+    .map((l) => l.trimEnd())
     .reduce<string[]>((out, l) => { if (out.length && out[out.length - 1].endsWith('-')) out[out.length - 1] = out[out.length - 1].slice(0, -1) + v30Continued(l, indent); else out.push(l.slice(7)); return out; }, [])
     .map((l) => l.trim());
   const xy: [number, number][] = [];
@@ -471,12 +473,13 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   const counts = v30Words(lines[at + 4] ?? '');
   if (!counts?.startsWith('COUNTS ')) return null;
   const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
+  // (no agent count: any agents are kept, as readRxnFile has it)
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
   const ours = lines[at + 2]?.trim() === 'Chemweave';
   const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
   let into: string[] | null = null;
-  for (let i = at + 5; i < lines.length; i++) {
+  for (let i = at + 5; i < lines.length && !nextRecord(lines[i]); i++) {
     const w = v30Words(lines[i]);
     if (w === null) continue;
     const [verb, what] = w.split(' ');
@@ -504,15 +507,18 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
     }
   }
   // (every species the counts line names: a file cut short is not read as a smaller reaction)
-  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || parts.agents.length !== (n[2] || 0)) return null;
+  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || (n[2] !== undefined && parts.agents.length !== n[2])) return null;
   return parts;
 }
 
-/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
-export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
+/** Whether a line starts another reaction of a file that holds several, one after another or as an RD file's records: only the first is read. */
+export const nextRecord = (line: string): boolean => /^\s*\$(?:RXN|RFMT|MFMT)\b/.test(line);
+
+/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional: null when it is left blank. */
+export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number | null } | null {
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
-  const na = parseInt(counts.slice(6, 9), 10) || 0;
-  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
+  const na = counts.slice(6, 9).trim() ? parseInt(counts.slice(6, 9), 10) || 0 : null;
+  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || (na ?? 0) < 0) return null;
   return { nr, np, na };
 }
 
@@ -527,15 +533,18 @@ export function parseRxn(text: string): ReactionParts<string> | null {
   const { nr, np, na } = counts;
   i += 5;
   const mols: string[] = [];
-  while (i < lines.length) {
+  while (i < lines.length && !nextRecord(lines[i])) {
     if (!lines[i].startsWith('$MOL')) { i++; continue; }
     const start = ++i;
+    // (past its title, program and comment lines and its counts: a title can say M  END)
+    i += 4;
     while (i < lines.length && !lines[i].startsWith('M  END')) i++;
     if (i >= lines.length) return null;
     mols.push(lines.slice(start, i + 1).join('\n') + '\n');
     i++;
   }
   // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
-  if (mols.length < nr + np + na) return null;
-  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
+  // (nor one with more than it names, as the V3000 reader has it; with no agent count, any more are agents)
+  if (na === null ? mols.length < nr + np : mols.length !== nr + np + na) return null;
+  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np) };
 }

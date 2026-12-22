@@ -14,6 +14,7 @@ import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValen
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { labelMarksGoTo } from './label-own-marks';
+import { givenPairs } from './given-pairs';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -101,6 +102,25 @@ function givenToIt(doc: Doc, a: Atom): number {
   }
   return n;
 }
+
+/**
+ * A group 13 metal's label with its groups written in (Me2AlCl2, AlCl4) and more bonds than its ate
+ * complex holds: four for Al, Ga, In or Tl, neutral or 1−, and one more for each further minus (a
+ * hexafluoroaluminate's six; Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., ch. 7).
+ * Coordination bonds, in the label or drawn, aren't counted. Null when it has room.
+ */
+function ateOver(a: Atom, bonds: number): OverValent | null {
+  if (bonds <= 0) return null;
+  const g = labelGraph(a.label!, bonds);
+  const head = g?.atoms[0];
+  if (!g || !head || !GROUP_13_METALS.has(head.z)) return null;
+  const paired = givenPairs(g, a.label!, { files: true, ext: bonds }) ?? g;
+  const own = valenceOfBonds(paired.bonds.filter((b) => b.order !== 9 && (b.a === 0 || b.b === 0)).map((b) => b.order));
+  const max = Math.max(4, 3 - a.charge - head.charge), used = own + bonds;
+  // (one whose groups leave it room, Me2Al on two carbons, is not this warning's)
+  return own >= max && used > max ? { atom: 0, z: head.z, used, max, h: 0 } : null;
+}
+const GROUP_13_METALS: ReadonlySet<number> = new Set([13, 31, 49, 81]);
 
 /** True for a too-many-bonds warning made by tooManyText. */
 export const isTooMany = (text: string): boolean => /\(max \d+[;)]/.test(text);
@@ -209,7 +229,8 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
       // (bonds from a label that gives its lone pair, NH3 on AlH3, count no more than the writer counts them;
       // and a hydrogen-first label, H3Sn, as its element-first spelling; outside review of PR #1232)
       const stated = a.group ? null : statedOver(a, bonds - (metal ? givenToIt(doc, a) : 0));
-      const over = a.group ? [] : stated ?? (metal
+      const ate = metal && !a.group ? ateOver(a, ext - givenToIt(doc, a)) : null;
+      const over = a.group ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])]);
       if (over.length) {

@@ -160,6 +160,15 @@ export interface MolfileOptions {
 /** Stands in for R groups when working out R/S: oganesson, heavier than any atom in a real drawing. */
 const GENERIC_STAND_IN = 'Og';
 
+/**
+ * An R group label a file's number field can hold and give back the same (R1, R12): R0 and R01 are
+ * labels of their own, which 0 (no R group, in M  RGP) or 1 would turn into R or R1, so they are
+ * kept as aliases.
+ */
+export function numberedRGroup(label: string): RegExpExecArray | null {
+  return /^R([1-9]\d{0,8})$/.exec(label);
+}
+
 /** A molfile atom: an element symbol (or R#, *, or a label kept as an alias), position in bond lengths. */
 export interface MAtom {
   sym: string; x: number; y: number; charge: number; iso: number; rad?: number; map?: number; alias?: string;
@@ -1017,6 +1026,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     };
     return { bonds, solve };
   };
+  // (the bare N and P ends of the chains written out: their valence is written as their bonds alone, so no reader adds a hydrogen)
+  const bareEnds = new Set<number>();
   for (const id of centres) {
     const c = doc.atoms.get(id);
     // (a variable attachment says where a group may be, not a π-system bonded through its middle)
@@ -1078,11 +1089,18 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (ends.includes(m) && x.label && !x.charge && labelUses(x) === 1 && all(m).length === 1) return true;
       // (or such an end drawn plain on a 1½ bond, its one hydrogen the rule's: an NH typed there is
       // kept as the plain N, as the label box does for an N whose hydrogens the rule gives)
-      if (ends.includes(m) && (!x.label || x.label === SYMBOLS[x.z]) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
+      // (not a file's N stated to have no hydrogen, which is kept as the label N: only one whose
+      // file gave no count has the rule's)
+      if (ends.includes(m) && (!x.label || (x.label === SYMBOLS[x.z] && x.fileLabel && x.hByRule)) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
       return (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2;
     };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
-    const tries = drawnAnion.length ? drawnAnion : [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m))];
+    // (an end drawn as the bare N or P, stated to have no hydrogen: the anion only where nothing else can be)
+    const bare = (m: number) => {
+      const x = ligandAtom(m);
+      return [7, 15, 33, 51].includes(x.z) && ends.includes(m) && x.label === SYMBOLS[x.z] && !(x.fileLabel && x.hByRule) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5;
+    };
+    const tries = drawnAnion.length ? drawnAnion : [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m)), ...listed.filter(bare)];
     /** Write an atom of the ligand as an anion: its valence in a file with hapto bonds, else its charge, with the metal's to match. */
     const takeCharge = (m: number) => {
       // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
@@ -1135,6 +1153,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
     if (!drawnAnion.length) takeCharge(anion); // (else its charge is drawn already)
     for (const bid of sys.bonds) kekule.set(bid, doubles.has(bid) ? 2 : 1);
+    for (const m of ends) if (bare(m)) bareEnds.add(m);
   }
   // (the bonds of the η⁵ rings and η³ chains written out above)
   const hapticWritten = new Set(kekule.keys());
@@ -1371,7 +1390,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const stated = !a.label && !hapticValence.has(id) ? unlabelledStatedValence(doc, id, a, dative, kekule, charged.get(id) ?? 0) : undefined;
       const iso = opts.attachKinds && a.attach ? attachCode(a.attach, a.attachNum) : a.isotope;
       // an R group numbered as drawn (R1) is an R# atom with its number (BIOVIA CTfile: M  RGP, RGROUPS=)
-      const rg = files && dummyLabel ? /^R(\d+)$/.exec(a.label!) : null;
+      const rg = files && dummyLabel ? numberedRGroup(a.label!) : null;
       // (an unlabelled lead, aluminum, magnesium, gallium or indium with bonds, typed, picked from the
       // periodic table or read from a file, shows no hydrogen: written with its bonds as its valence, as
       // a bare label is (shownValence), so a reader adds none, Me3Pb not Me3PbH; outside review of PR #1232)
@@ -1430,11 +1449,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a group label that writes no hydrogens on its first atom, CMe at an allyl's end, takes the anion's valence)
     const typedH = hv === undefined ? null : g.atoms.length > 1
       ? (g.atoms[0].hCount === undefined ? null : g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? (b.order === 1.5 ? 1 : b.order) : 0), 0) + g.atoms[0].hCount)
-      : a.label !== SYMBOLS[a.z] ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+      : a.label !== SYMBOLS[a.z] || bareEnds.has(id) ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
     // (another atom of an η-bonded chain or ring written out above, labelled with its hydrogens, CH or
     // CH2: the bonds as written out plus those hydrogens, not its drawn bonds', which the written-out
     // double bond may have changed)
-    const inHapto = hv === undefined && g.atoms.length === 1 && a.label !== SYMBOLS[a.z] && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
+    const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
     const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
     const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's

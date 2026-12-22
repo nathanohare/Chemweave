@@ -731,6 +731,15 @@ const kids = (e: Element) => {
   return out;
 };
 
+/** Give an element's references to other objects (every property that holds object ids: an id, a list, a counted list) their new ids. */
+export function renameObjectRefs(e: Element, renamed: ReadonlyMap<string, string>): void {
+  for (const a of Array.from(e.attributes)) {
+    const kind = Object.hasOwn(P, a.name) ? P[a.name].kind : undefined;
+    if (kind !== 'id' && kind !== 'ids' && kind !== 'idsCounted' && !(e.nodeName === 'represent' && a.name === 'object')) continue;
+    a.value = a.value.trim().split(/\s+/).map((x) => renamed.get(x) ?? x).join(' ');
+  }
+}
+
 /** A font style: font id, face bits, size in twentieths of a point, colour index. */
 function fontStyle(font: string | null, face: string | null, size: string | null, color: string | null): Uint8Array {
   const b = new Bytes();
