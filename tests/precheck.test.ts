@@ -1,7 +1,10 @@
 // scripts/precheck.mjs: its options, the changed tests it adds, and when the fix-tests check runs.
 import { describe, expect, it } from 'vitest';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { addsFixed, batches, changedTests, HOSTILE, lastLine, LINT_TESTS, options, pathsOf, readingTests, readsAsText, staleBase } from '../scripts/precheck.mjs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { addsFixed, batches, changedTests, HOSTILE, lastLine, LINT_TESTS, options, pathsOf, readingTests, readsAsText, staleBase, vitestProgram } from '../scripts/precheck.mjs';
 import { lostFrozen, readFrozen } from '../scripts/frozen-check.mjs';
 
 describe('precheck', () => {
@@ -118,6 +121,23 @@ describe('precheck', () => {
     expect(batches(['a', 'b'])).toEqual([['a', 'b']]);
     expect(batches(['longer than the most'], 5)).toEqual([['longer than the most']]);
   });
+  it('runs only the repository\'s own tests, not the copies in worktrees kept inside it', () => {
+    // a folder laid out as a repository with an old worktree in it, listed with this repository's settings
+    const root = mkdtempSync(join(tmpdir(), 'precheck-copies-'));
+    try {
+      const copies = ['tests/x.test.ts', 'tests/decisions/1-y.test.ts', '.claude/worktrees/old/tests/x.test.ts', 'worktrees/old/tests/x.test.ts'];
+      for (const f of copies) {
+        mkdirSync(join(root, dirname(f)), { recursive: true });
+        writeFileSync(join(root, f), "import { it } from 'vitest'; it('x', () => {});\n");
+      }
+      const listed = (...filters: string[]) => {
+        const out = execFileSync(process.execPath, [vitestProgram(), 'list', ...filters, '--filesOnly', '--root', root, '--config', resolve('vitest.config.ts')], { encoding: 'utf8' });
+        return out.split('\n').map((l) => l.trim().replaceAll('\\', '/')).filter((l) => l.endsWith('.test.ts')).sort();
+      };
+      expect(listed('tests/x.test.ts')).toEqual(['tests/x.test.ts']);   // a path precheck passes
+      expect(listed()).toEqual(['tests/decisions/1-y.test.ts', 'tests/x.test.ts']);   // npm test
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60_000);
   it('ends by saying it was not the whole suite, passed or failed', () => {
     expect(lastLine([])).toMatch(/^Precheck: every check here passed\. .*not the whole suite/);
     expect(lastLine(['privacy check', 'change files'])).toMatch(/^Precheck: 2 failed: privacy check; change files\. .*not the whole suite/);
