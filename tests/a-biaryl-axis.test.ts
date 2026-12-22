@@ -257,7 +257,7 @@ describe('Flip keeps a biaryl\'s axis', () => {
     expect(f.now).not.toBe(f.was);
     expect(f.r).toBe('stereo');
     // (the engine reads no axis: the same SMILES before and after)
-    expect(await flipMadeOtherMolecule(f.before, f.after, async () => 'same')).toBe(true);
+    expect(await flipMadeOtherMolecule(f.before, f.after, async () => 'same')).toBe('axis');
   });
   it('a plain flip of the ring with the wedge, which leaves the axis as it was, warns of nothing', async () => {
     const f = flip(binol(true, 'CO'), [0, 11], 'v', false);
@@ -327,7 +327,7 @@ describe('turns in 3-D keep a biaryl\'s axis', () => {
       const pose = { pts: viewOf(shape, other), z: shape[0].map((a) => a[0]), bonds: shape[1].map(([a, b]): [number, number] => [a, b]), mirror: false };
       const { turn: t, notes } = await prepareTurn(d, [ids], true, { pose: async () => ({ pose }), smiles: async () => null });
       expect(t.pieces[0].solid).toBe(!(other && centre));
-      expect(notes).toEqual(other && centre ? ['The 3-D shape has a chiral axis (Ra or Sa) the other way round than the drawing.'] : []);
+      expect(notes).toEqual(other && centre ? ['The 3-D shape has a chiral axis (Ra or Sa) in the opposite configuration from the drawing.'] : []);
       d.edit('Turn', () => { t.apply(d, turn('y', 20), true); });
       if (!centre) expect(labels(d, ids)).toBe(was);
     }

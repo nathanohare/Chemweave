@@ -181,8 +181,8 @@ describe('PowerPoint reader ▸ room beside an equation wider than 10,000 en spa
     expect(width).toBeGreaterThan(5000);
     const room = [...got.captions.values()].flatMap((c) => c.runs).filter((r) => r.text.startsWith('\u2002'));
     expect(room).toHaveLength(1);
-    // (an en space is half its size wide)
-    expect(room[0].text.length * (room[0].size ?? 0) / 2).toBeGreaterThanOrEqual(width - 1);
+    // (an en space is half its size wide, and its character spacing more)
+    expect(room[0].text.length * ((room[0].size ?? 0) / 2 + (room[0].spacing ?? 0))).toBeGreaterThanOrEqual(width - 1);
   });
 });
 

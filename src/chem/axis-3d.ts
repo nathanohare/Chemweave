@@ -13,30 +13,35 @@ import { axesInSpace, axisSenses, readMol, type Mol } from './axial';
 export function withAxes(solid: string, flat: string): { molblock: string; shown: number } | null {
   const space = readMol(solid);
   const all = space ? axesInSpace(space) : [];
-  const axes = all.filter((x) => x.held);
+  const axes = all.filter((x) => x.held && x.turn);
   if (!axes.length) return { molblock: flat, shown: 0 };
   const m = readMol(flat);
   const table = bondLines(flat);
   if (!m || m.atoms.length !== space!.atoms.length || table?.at.length !== m.bonds.length) return null;
   const ends = (x: { ends: [number, number] }) => [...x.ends].sort((p, q) => p - q).join('-');
-  // (every axis the geometry gives, one that turns freely too: a wedge beside it may show it as well)
+  // (every axis the geometry gives, one that turns freely too: a wedge beside it may show it as well. One
+  // whose rings lie in one plane, turn 0, must not be shown: the wedge would make its Ra or Sa up)
   const want = new Map(all.map((x) => [ends(x), x.turn]));
   const ranks = new Map<string, number>();
   const changed = new Set<number>();
-  const reads = (due: string[]) => {
-    const now = new Map(axisSenses(m, undefined, ranks).filter((x) => x.ranked).map((x) => [ends(x), x.turn]));
-    return due.every((k) => now.has(k)) && [...now].every(([k, t]) => !want.has(k) || want.get(k) === t);
+  const drawn = () => new Map(axisSenses(m, undefined, ranks).filter((x) => x.ranked).map((x) => [ends(x), x.turn]));
+  const before = drawn();
+  // (`alone`: showing no axis the geometry says nothing of either, as an ester's beside the ring)
+  const reads = (due: string[], alone = false) => {
+    const now = drawn();
+    return due.every((k) => now.has(k)) && [...now].every(([k, t]) => (want.has(k) ? want.get(k) === t : !alone || before.has(k)));
   };
   const done: string[] = [];
   for (const x of axes) {
     const due = [...done, ends(x)];
-    if (!reads(due) && !candidates(m, x.ends, table.orders).some(([i, from]) => {
+    const wedge = (alone: boolean) => candidates(m, x.ends, table.orders).some(([i, from]) => {
       const b = m.bonds[i], was = { ...b };
       if (b.a !== from) [b.a, b.b] = [b.b, b.a];
-      for (b.stereo of [1, 6]) if (reads(due)) { changed.add(i); return true; }
+      for (b.stereo of [1, 6]) if (reads(due, alone)) { changed.add(i); return true; }
       Object.assign(b, was);
       return false;
-    })) return null;
+    });
+    if (!reads(due) && !wedge(true) && !wedge(false)) return null;
     done.push(ends(x));
   }
   const lines = flat.split('\n');

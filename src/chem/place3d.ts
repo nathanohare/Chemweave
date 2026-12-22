@@ -184,7 +184,7 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
  */
 export function unclearStereoMessage(undone: boolean, step: boolean, otherAxis = false): string {
   if (otherAxis) {
-    const why = 'This conformer has the chiral axis (Ra or Sa) the other way round than the drawing.';
+    const why = 'This conformer has the chiral axis (Ra or Sa) in the opposite configuration from the drawing.';
     return undone || !step ? `${why} Choose another conformer and place it again.` : `${why} Undo the 3-D Rotation, choose another conformer and place it again.`;
   }
   const what = 'A stereocenter can\'t be drawn clearly from this angle (a bond points straight at you).';

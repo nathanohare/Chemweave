@@ -7,8 +7,9 @@
 // the way the still drawing draws them.
 
 import type { Rect, Vec } from '../geom';
-import { exitParam, perp } from '../geom';
+import { perp } from '../geom';
 import { joinWideEnds, type EndJoin, type WideEnd } from '../render/bond-joins';
+import { inkCut } from '../chem/label-ink';
 import { circleIn } from '../chem/aromatic';
 import { frame, type FrameData, type FrameOptions, type Stroke } from './frame';
 import type { MScene, MStyle, RGB } from './scene';
@@ -221,15 +222,13 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
     ln.ends.slice(0, 2).forEach((k, i) => {
       const bx = F.boxes.get(k);
       if (!bx || bx.alpha <= 0.01) return;
-      // the box grows out of the atom with the label's opacity, so the bond end travels smoothly;
-      // a bond fading in or out stops at the label's full box, as it is drawn at its own end
+      // the letters grow out of the atom with the label's opacity, so the bond end travels smoothly;
+      // a bond fading in or out stops at the full label, as it is drawn at its own end
       const la = ln.whole ? 1 : Math.min(1, Math.max(0, bx.alpha));
       const anchor = i === 0 ? at0 : at1, far = i === 0 ? at1 : at0;
-      for (const r of bx.rects) {
-        const g: Rect = { x1: anchor.x + la * (r.x1 - anchor.x), y1: anchor.y + la * (r.y1 - anchor.y), x2: anchor.x + la * (r.x2 - anchor.x), y2: anchor.y + la * (r.y2 - anchor.y) };
-        const e = exitParam(anchor, far, g);
-        if (i === 0) t0 = Math.max(t0, e); else t1 = Math.max(t1, e);
-      }
+      const ink = la === 1 ? bx.ink : bx.ink.map((k) => k.map((v, j) => { const o = j % 2 ? anchor.y : anchor.x; return o + la * (v - o); }));
+      const e = inkCut(anchor, far, ink, la * bx.margin);
+      if (i === 0) t0 = e; else t1 = e;
     });
     if (t0 + t1 >= 0.95) { t0 = Math.min(t0, 0.45); t1 = Math.min(t1, 0.45); }
     const d = { x: p1.x - p0.x, y: p1.y - p0.y };

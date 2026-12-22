@@ -19,8 +19,7 @@ import { flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './rin
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
 import { axisTurns, drawnAxes } from './axis-keep';
-import { bondLength, lonePairBent } from './chemgeom';
-import { SYMBOLS } from './elements';
+import { bondLength, labelElement, lonePairBent } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
 export interface CleanAtom {
@@ -115,16 +114,19 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   }
   // (an H-Dot or H-Dash shows its atom's configuration too)
   for (const id of ids) if (doc.atoms.get(id)!.hDot) stereo.add(id);
-  // (an atom with two double bonds and a lone pair left over is bent, as VSEPR has it: the S of SO2
-  // and the Se of SeO2, while the C of CO2 and an allene's middle carbon stay straight; #797, from #195)
+  // (an atom with two double bonds and electrons left over is bent, as VSEPR has it: the S of SO2,
+  // the Se of SeO2 and a neutral P, which has room for a third bond, while the C of CO2 and an
+  // allene's middle carbon stay straight; #797, from #195)
   const bent = (id: number) => {
     const a = doc.atoms.get(id)!;
     // (a label that is just the element's symbol, a styled S or one read from a file, is still the
-    // element; a group label, Ph or CO2Me, is not one atom)
-    if (a.label && a.label.trim() !== SYMBOLS[a.z]) return false;
+    // element, and so is one with a mass number or a charge typed in, ³⁴S or S+, read with that
+    // charge; a group label, Ph or CO2Me, is not one atom; coordinators #1174)
+    const el = labelElement(a);
+    if (!el) return false;
     const orders = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!.order);
     if (orders.length !== 2 || orders[0] !== 2 || orders[1] !== 2) return false;
-    return lonePairBent(a.z, a.charge ?? 0);
+    return lonePairBent(el.z, el.charge);
   };
   const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label, bent: bent(id) }; });
   // the bond length the structure is drawn at (structures drawn smaller or larger keep their size)

@@ -98,6 +98,7 @@ export function readMol(molblock: string): Mol | null {
   return finish(atoms, bonds);
 }
 
+const MAX_H = 8;
 /** The molecule from its atoms and bonds: aromatic rings marked, neighbors listed and hydrogens counted. */
 export function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
   if (bonds.some((b) => !atoms[b.a] || !atoms[b.b])) return null;
@@ -109,7 +110,8 @@ export function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
   });
   atoms.forEach((a, i) => {
     const sum = nbrs[i].reduce((s, n) => s + (n.order === 4 ? 1.5 : n.order), 0);
-    a.h = hasImplicitH(a.z) ? implicitHydrogens(a.z, sum, a.charge) : 0;
+    // (no atom carries more hydrogens than this: a damaged file's charge of a billion gives as many)
+    a.h = hasImplicitH(a.z) ? Math.min(MAX_H, implicitHydrogens(a.z, sum, a.charge)) : 0;
   });
   return { atoms, bonds, nbrs };
 }
@@ -515,8 +517,9 @@ function axesAt(m: Mol, i: number, inRing: (bond: number) => boolean, skipped: R
   for (const [mid, end] of [[b.a, b.b], [b.b, b.a]]) {
     const doubles = m.nbrs[mid].filter((n) => n.order === 2);
     if (m.nbrs[mid].length !== 2 || doubles.length !== 2) continue;
-    const other = doubles.find((n) => n.to !== end)!.to;
-    if (end > other) continue; // each allene once
+    // (none where the same double bond is drawn twice)
+    const other = doubles.find((n) => n.to !== end)?.to;
+    if (other === undefined || end > other) continue; // each allene once
     if (skipped.has(other) || skipped.has(mid)) continue;
     const ga = twoGroups(m, end, [mid]), gb = twoGroups(m, other, [mid]);
     if (ga && gb) out.push({ a: { atom: end, groups: ga }, b: { atom: other, groups: gb }, viaGroup: false, mid });
@@ -580,8 +583,9 @@ export type AxisRanks = Map<string, number>;
  * is read from where the atoms are in space, not from the wedges, and an alkylidenecycloalkane is left
  * out (its wedge is on a tetrahedral atom, redrawn as a stereocentre's). `ranks` keeps the groups' ranks,
  * the costly part, between calls for the same atoms and bonds (they don't depend on places or wedges).
+ * Atoms in `skip` (inside abbreviations) are never an axis end.
  */
-export function axisSenses(m: Mol, depth?: readonly number[], ranks: AxisRanks = new Map()): AxisSense[] {
+export function axisSenses(m: Mol, depth?: readonly number[], ranks: AxisRanks = new Map(), skip: ReadonlySet<number> = new Set()): AxisSense[] {
   const rank = (root: number, p: number, q: number) => {
     const key = `${root}:${p}:${q}`;
     let r = ranks.get(key);
@@ -589,12 +593,8 @@ export function axisSenses(m: Mol, depth?: readonly number[], ranks: AxisRanks =
     return r;
   };
   const out: AxisSense[] = [];
-  const known = new Map<number, boolean>();
-  const inRing = (i: number) => {
-    let r = known.get(i);
-    if (r === undefined) known.set(i, r = ringBond(m, m.bonds[i].a, m.bonds[i].b, i));
-    return r;
-  };
+  let rings: ReturnType<typeof inRing> | undefined;
+  const cyclic = (i: number) => (rings ??= inRing(m.atoms.length, m.bonds.map((b): [number, number] => [b.a, b.b])))[i];
   // (the atoms a wedge or hash stands at, and those beside one: an axis has an end among them, which
   // spares looking for rings through every bond of a large structure)
   const near = new Set<number>();
@@ -607,7 +607,7 @@ export function axisSenses(m: Mol, depth?: readonly number[], ranks: AxisRanks =
       // (else only one that can be out of a ring to a carbon with a group on it: not a C=O)
       if (allene ? !m.nbrs[b.a].concat(m.nbrs[b.b]).some((n) => near.has(n.to)) : depth || m.nbrs[b.a].length < 2 || m.nbrs[b.b].length < 2) return;
     }
-    for (const x of axesAt(m, i, inRing, new Set(), true)) {
+    for (const x of axesAt(m, i, cyclic, skip, true)) {
       if (x.sides && depth) continue;
       let a = x.a, z = x.b;
       const ta0 = tilts(m, a, x.viaGroup), tb0 = tilts(m, z, x.viaGroup);
@@ -637,22 +637,23 @@ export function axisSenses(m: Mol, depth?: readonly number[], ranks: AxisRanks =
  * and biaryls and the like whose two rings can't turn past each other (`held`). A single bond that
  * turns freely has no configuration to keep: `held` is true where at least three of the four places
  * beside the axis carry a group larger than F (BINOL has four, an N-(2-hydroxynaphthyl)isoquinolone three).
+ * `turn` is 0 where the two rings lie in one plane: such an axis has no configuration to draw.
  */
-export function axesInSpace(m: Mol): { ends: [number, number]; turn: 1 | -1; held: boolean }[] {
-  const out: { ends: [number, number]; turn: 1 | -1; held: boolean }[] = [];
+export function axesInSpace(m: Mol): { ends: [number, number]; turn: 1 | -1 | 0; held: boolean }[] {
+  const out: { ends: [number, number]; turn: 1 | -1 | 0; held: boolean }[] = [];
   const depth = m.atoms.map((a) => a.d ?? 0);
   const cyclic = inRing(m.atoms.length, m.bonds.map((b): [number, number] => [b.a, b.b]));
   const ringEnd = (e: End) => m.nbrs[e.atom].filter((n) => cyclic[n.bond] && e.groups.includes(n.to)).length === 2;
   const crowded = (g: number) => m.nbrs[g].filter((n) => m.atoms[n.to].z > 1 && m.atoms[n.to].z !== 9).length > 2;
   m.bonds.forEach((b, i) => {
-    if (cyclic[i] || (b.order !== 1 && b.order !== 2)) return;
+    // (both double bonds of an allene can be in a ring, cyclonona-1,2-diene's; axesAt takes no other ring bond)
+    if (b.order !== 1 && b.order !== 2) return;
     for (const x of axesAt(m, i, (k) => cyclic[k], new Set(), true)) {
       if (x.sides || (x.viaGroup && !(ringEnd(x.a) && ringEnd(x.b)))) continue;
       const ra = rankPair(m, x.a.atom, ...x.a.groups), rb = ra && rankPair(m, x.b.atom, ...x.b.groups);
       if (!ra || !rb) continue;
       const l = turnInSpace(m, x.a, x.b, depth);
-      if (!l) continue;
-      out.push({ ends: [x.a.atom, x.b.atom], turn: (l === 'Ra') === (ra > 0 === rb > 0) ? 1 : -1, held: !x.viaGroup || [...x.a.groups, ...x.b.groups].filter(crowded).length >= 3 });
+      out.push({ ends: [x.a.atom, x.b.atom], turn: !l ? 0 : (l === 'Ra') === (ra > 0 === rb > 0) ? 1 : -1, held: !x.viaGroup || [...x.a.groups, ...x.b.groups].filter(crowded).length >= 3 });
     }
   });
   return out;

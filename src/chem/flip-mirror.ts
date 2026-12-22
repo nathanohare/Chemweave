@@ -34,14 +34,17 @@ const showsStereo = (smi: string): boolean => /[@/\\]/.test(smi);
  * the warning is given as before, never lost, and when the engine reads no configuration at all
  * before the flip: the chirality is then one it can't read (an allene drawn with a wedge, a biaryl
  * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image. An axis
- * whose Ra or Sa is worked out here (axial.ts) is compared instead, beside any the engine reads.
+ * whose Ra or Sa is worked out here (axial.ts) is compared instead, beside any the engine reads:
+ * 'axis' when only such an axis changed (with stereocentres kept, a diastereomer).
  */
-export async function flipMadeOtherMolecule(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<boolean> {
+export async function flipMadeOtherMolecule(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<boolean | 'axis'> {
   const [a, b] = await read(before, after, smiles);
   if (!a || !b || a !== b) return true;
   // (one ring of a biaryl flipped on its own, the ring with the wedge, leaves the axis as it was)
   const was = axesOf(before);
-  return was === '' ? !showsStereo(a) : was === null || was !== axesOf(after);
+  if (was === '') return !showsStereo(a);
+  const now = axesOf(after);
+  return was === null || now === null || (was !== now && 'axis');
 }
 
 /** The axes of chirality the engine can't read (an allene's or a biaryl's, drawn with a wedge) and their labels, as one text: empty for none, null when they can't be read. */

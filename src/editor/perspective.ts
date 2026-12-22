@@ -411,7 +411,7 @@ export async function prepareTurn(doc: Doc, structures: number[][], real: boolea
     const piece = 'pose' in r ? solidPiece(doc, ids, r.pose, job.ex) : null;
     if (piece && piece !== 'axis') add(piece);
     else {
-      notes.push('problem' in r ? r.message : piece === 'axis' ? 'The 3-D shape has a chiral axis (Ra or Sa) the other way round than the drawing.' : 'No 3-D shape could be placed over this drawing.');
+      notes.push('problem' in r ? r.message : piece === 'axis' ? 'The 3-D shape has a chiral axis (Ra or Sa) in the opposite configuration from the drawing.' : 'No 3-D shape could be placed over this drawing.');
       add(flatPiece(doc, ids));
     }
   }
