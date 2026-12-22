@@ -25,6 +25,7 @@ const molOf = (f: Files, id = C) => dec([...f].find(([k]) => k.includes(`/${id}_
 const refs = (f: Files) => JSON.parse(dec(f.get('references.json')) || '[]') as any[];
 const kinds = (p: Person) => p.open.map((c) => c.kind);
 /** Everything that waits for a decision, as text. */
+const p2 = (p: Person, f: (l: string[]) => void) => { p.text(p.path(TEXT, 'content.txt'), (t) => { const l = t.split('\n'); f(l); return l.join('\n'); }).save(); };
 const waiting = (p: Person) => JSON.stringify(p.open);
 const team = (...names: string[]) => (base: Files) => names.map((n) => new Person(n, base));
 /** Going back on one's last save. */
@@ -295,6 +296,23 @@ describe('files and histories of any content', () => {
       expect([kinds(a), kinds(b)], kind).toEqual(kind === 'compound' ? [['deleted'], ['deleted']] : [['part'], ['part']]);
       if (kind === 'compound') expect([yieldOf(shared(a)), yieldOf(a.files), live(b.files)]).toEqual(['61', '61', false]); else expect(waiting(b)).toContain('typed');
     }
+  });
+  it('a column deleted again by someone who saw what waited in it, while a third one typed in it too: that waits', () => {
+    const [a, b, c, s] = team('a', 'b', 'c', 's')(fixture()), at = (p: Person, r: number) => read(p.files, TEXT, TABLE).rows[r].length as number;
+    table((o) => { o.columns?.splice(2, 1); for (const r of o.rows) r.splice(2, 1); })(b); b.save(); s.get(b);
+    table((o) => { o.rows[1][2].text = 'of c'; })(c); c.save(); table((o) => { o.rows[1][2].text = 'of a'; })(a); a.save();
+    const wide = at(a, 1); c.get(s); expect(kinds(c)).toEqual(['part']);
+    c.decide(c.open[0], 'reject'); s.get(c).get(a);
+    expect([read(shared(s), TEXT, TABLE).rows[1].length, kinds(s), waiting(s).includes('of a')]).toEqual([wide - 1, ['part'], true]);
+    a.get(s); expect(at(a, 1)).toBe(wide);
+  });
+  it('one’s own version stays before them when they decide between two others', () => {
+    const [a, b, c] = team('a', 'b', 'c')(written('One\nTwo\nThree'));
+    p2(a, (l) => l.splice(1, 1)); type(['Two', 'Two of b'])(b); b.save(); type(['Two', 'Two of c'])(c); c.save();
+    c.get(a).get(b);
+    const d = c.open.find((x) => x.other?.includes('Two of b'))!;
+    c.decide(d, 'accept');
+    expect([textIn(shared(c)).includes('Two of b'), textIn(c.files).includes('Two of c'), waiting(c).includes('Two of c')]).toEqual([true, true, true]);
   });
   it('hundreds of paragraphs that wait are shown quickly', () => {
     const lines = Array.from({ length: 400 }, (_, i) => `Paragraph ${i} of the text\n`), t = (v: string) => (p: Person) => p.text(p.path(TEXT, 'content.txt'), () => lines.map((l, i) => l.replace('\n', ` ${v}${i}\n`)).join('\n'));

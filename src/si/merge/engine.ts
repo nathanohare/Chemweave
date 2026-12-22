@@ -101,7 +101,8 @@ export interface Conflict {
 
 /** One version of a register. */
 export interface Ver { key: string; reg: Reg; value: string | null; entry: Entry | null; ord: number; over: Ver[]; undo?: Ver; weak: boolean; origin: Ver; on?: string[]; group?: Group }
-interface Group { d: Deletion; entry: Entry; ord: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; touches: Ver[]; kind: 'folder' | 'file' | 'row' | 'reopen' }
+/** `since`: from when what it deleted was gone already (by the deletion it was made in place of), or its own place. `first`: the first change it had not seen. */
+interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; touches: Ver[]; kind: 'folder' | 'file' | 'row' | 'reopen' }
 
 const idOf = (v: Ver): string => v.entry?.id ?? '';
 const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
@@ -310,7 +311,7 @@ export class State {
     for (const d of e.deletions ?? []) {
       const of = d.of.flatMap((k) => mine.get(k) ?? []);
       if (!of.length) continue;
-      const t = of[0].reg.type, g: Group = { d, entry: e, ord, of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, touches: [], kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : t === 'resolved' ? 'reopen' : 'file' };
+      const t = of[0].reg.type, g: Group = { d, entry: e, ord, since: Math.min(ord, ...of[0].over.map((o) => (o.group && o.value === null ? o.group.since : ord))), of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, touches: [], kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : t === 'resolved' ? 'reopen' : 'file' };
       for (const v of of) v.group = g;
       this.#groups.push(g);
     }
@@ -452,7 +453,7 @@ export class View {
       if (g.kind === 'row') {
         // (the first of the two stays; the one who made the other has theirs)
         const mine = who !== null && (g.entry.who === who ? 'gone' : g.touches.some((v) => v.entry!.who === who) ? 'there' : null);
-        if (mine ? mine === 'there' : g.ord > g.first) this.#leave(g.of);
+        if (mine ? mine === 'there' : g.since > g.first) this.#leave(g.of);
         continue;
       }
       if (everyone && g.entry.who === who && !everyone.isQuiet(g)) {
@@ -861,7 +862,7 @@ function conflictsOf(s: State): Conflict[] {
       if (!there || all.val(d.reg.item) !== '@rows' || (d.reg.owner && all.where(d.reg.owner) === 'gone') || all.form(d.reg.file) === null) continue;
       // (decided, or deleted by someone who had it all)
       if (s.versions(d.key).some((v) => v.ord > d.ord && !v.undo && replaces(v, d))) continue;
-      const wins = g.ord < g.first, stay: Put = [d.key, idOf(there)];
+      const wins = g.since < g.first, stay: Put = [d.key, idOf(there)];
       const c = { id: `${g.entry.id}|${d.key}|deleted`, kind: 'part' as const, key: d.reg.item, part: d.reg.part };
       // (everyone who changed it has their own)
       const theirs = new Map(g.touches.map((v) => [v.entry!.who, v]));
