@@ -100,36 +100,45 @@ export function htmlSuper(html: string): boolean {
   return els.length === 1 && (els[0] as Element).tagName?.toLowerCase() === 'sup';
 }
 
-/** Pieces of an element's text, in italic or bold as its HTML has them. */
+const LOOKS = ['italic', 'bold', 'underline', 'smallCaps'] as const;
+/** The looks a piece of Zotero's bibliography can have besides its place on the line. */
+interface HtmlLook { italic?: true; bold?: true; underline?: true; smallCaps?: true }
+
+/** Pieces of an element's text, in italic, bold, underline or small capitals as its HTML has them. */
 function htmlPieces(el: Node): Piece[] {
   const out: Piece[] = [];
   // (subscripts and superscripts too: the charge and counts of a formula in a title, as SO<sub>4</sub><sup>2-</sup>)
-  const walk = (n: Node, italic: boolean, bold: boolean, raise: 'sub' | 'sup' | '' = ''): void => {
+  const walk = (n: Node, look: HtmlLook, raise: 'sub' | 'sup' | '' = ''): void => {
     if (n.nodeType === 3) {
       const text = (n.textContent ?? '').replace(/\s+/g, ' ');
       if (!text) return;
       const last = out[out.length - 1];
       const lastRaise = last?.sup ? 'sup' : last?.sub ? 'sub' : '';
-      if (last && !!last.italic === italic && !!last.bold === bold && lastRaise === raise) last.text += text;
-      else out.push({ text, ...(italic ? { italic } : {}), ...(bold ? { bold } : {}), ...(raise ? { [raise]: true } : {}) });
+      if (last && LOOKS.every((k) => !!last[k] === !!look[k]) && lastRaise === raise) last.text += text;
+      else out.push({ text, ...look, ...(raise ? { [raise]: true } : {}) });
       return;
     }
     if (n.nodeType !== 1) return;
     const e = n as HTMLElement;
     const tag = e.tagName.toLowerCase();
     const style = (e.getAttribute('style') ?? '').toLowerCase();
-    let i = italic, b = bold;
-    if (tag === 'i' || tag === 'em' || /font-style:\s*italic/.test(style)) i = true;
-    if (/font-style:\s*normal/.test(style)) i = false;
-    if (tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/.test(style)) b = true;
-    if (/font-weight:\s*normal/.test(style)) b = false;
+    const l = { ...look };
+    if (tag === 'i' || tag === 'em' || /font-style:\s*italic/.test(style)) l.italic = true;
+    if (/font-style:\s*normal/.test(style)) delete l.italic;
+    if (tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/.test(style)) l.bold = true;
+    if (/font-weight:\s*normal/.test(style)) delete l.bold;
+    // (CSL's text-decoration="underline" and font-variant="small-caps", as Zotero writes them)
+    if (tag === 'u' || /text-decoration(?:-line)?:[^;]*\bunderline/.test(style)) l.underline = true;
+    if (/text-decoration(?:-line)?:\s*none/.test(style)) delete l.underline;
+    if (/font-variant(?:-caps)?:[^;]*\bsmall-caps/.test(style)) l.smallCaps = true;
+    if (/font-variant(?:-caps)?:\s*normal/.test(style)) delete l.smallCaps;
     let r = raise;
     if (tag === 'sup' || /vertical-align:\s*super/.test(style)) r = 'sup';
     else if (tag === 'sub' || /vertical-align:\s*sub/.test(style)) r = 'sub';
     else if (/vertical-align:\s*baseline/.test(style)) r = '';
-    for (const c of Array.from(e.childNodes)) walk(c, i, b, r);
+    for (const c of Array.from(e.childNodes)) walk(c, l, r);
   };
-  walk(el, false, false);
+  walk(el, {});
   if (out.length) {
     out[0].text = out[0].text.replace(/^\s+/, '');
     out[out.length - 1].text = out[out.length - 1].text.trimEnd();
@@ -535,7 +544,7 @@ class DocStore implements ZoteroStore {
       for (const p of e.pieces) {
         runs.push({
           ...look, italic: p.italic || undefined, bold: p.bold || undefined, text: p.text,
-          ...(p.underline ? { underline: true } : {}), ...(p.sup ? { sup: true } : {}), ...(p.sub ? { sub: true } : {}), ...(p.link ? { link: p.link } : {}),
+          ...(p.underline ? { underline: true } : {}), ...(p.smallCaps ? { smallCaps: true } : {}), ...(p.sup ? { sup: true } : {}), ...(p.sub ? { sub: true } : {}), ...(p.link ? { link: p.link } : {}),
         });
       }
     });

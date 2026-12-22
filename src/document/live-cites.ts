@@ -74,7 +74,7 @@ export interface CiteLive {
  */
 export interface BibLive {
   code?: string;
-  entries?: { label: string; pieces: { text: string; italic?: boolean; bold?: boolean; underline?: boolean; sup?: boolean; sub?: boolean; link?: string }[] }[];
+  entries?: { label: string; pieces: { text: string; italic?: boolean; bold?: boolean; underline?: boolean; smallCaps?: boolean; sup?: boolean; sub?: boolean; link?: string }[] }[];
   for?: string;
 }
 

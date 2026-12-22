@@ -1618,7 +1618,7 @@ class OdtWriter {
     const base: TextRun = { ...r, obj: undefined, link: undefined };
     const out: string[] = [];
     for (const e of bibliography(this.t)) {
-      out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
+      out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
     }
     return out;
   }

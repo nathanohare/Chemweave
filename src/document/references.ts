@@ -838,7 +838,7 @@ export function citationWarning(t: Citing): string | null {
 // ---------------------------------------------------------------- the bibliography
 
 /** A piece of a bibliography entry in one look (a manager's entries kept from Word may also be underlined, raised, lowered or linked). */
-export interface Piece { text: string; italic?: boolean; bold?: boolean; underline?: boolean; sup?: boolean; sub?: boolean; link?: string }
+export interface Piece { text: string; italic?: boolean; bold?: boolean; underline?: boolean; smallCaps?: boolean; sup?: boolean; sub?: boolean; link?: string }
 
 export interface BibEntry {
   n: number;

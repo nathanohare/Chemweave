@@ -1741,7 +1741,7 @@ class DocxReader {
   /**
    * A manager's bibliography kept as Word had it: each paragraph read is an entry, its number (the
    * text before the first tab, when short) apart from its text, which keeps its italics, bold,
-   * underlining, raised and lowered text and links.
+   * underlining, small capitals, raised and lowered text and links.
    */
   private keepEntries(): void {
     const cap = this.capture;
@@ -1763,9 +1763,9 @@ class DocxReader {
         let t = r.text;
         if (skip > 0) { const n = Math.min(skip, t.length); t = t.slice(n); skip -= n; }
         if (!t) continue;
-        const pc: BibPiece = { text: t, ...(r.italic ? { italic: true } : {}), ...(r.bold ? { bold: true } : {}), ...(r.underline ? { underline: true } : {}), ...(r.sup ? { sup: true } : {}), ...(r.sub ? { sub: true } : {}), ...(r.link ? { link: r.link } : {}) };
+        const pc: BibPiece = { text: t, ...(r.italic ? { italic: true } : {}), ...(r.bold ? { bold: true } : {}), ...(r.underline ? { underline: true } : {}), ...(r.smallCaps ? { smallCaps: true } : {}), ...(r.sup ? { sup: true } : {}), ...(r.sub ? { sub: true } : {}), ...(r.link ? { link: r.link } : {}) };
         const last = pieces[pieces.length - 1];
-        if (last && !!last.italic === !!pc.italic && !!last.bold === !!pc.bold && !!last.underline === !!pc.underline && !!last.sup === !!pc.sup && !!last.sub === !!pc.sub && last.link === pc.link) last.text += pc.text;
+        if (last && !!last.italic === !!pc.italic && !!last.bold === !!pc.bold && !!last.underline === !!pc.underline && !!last.smallCaps === !!pc.smallCaps && !!last.sup === !!pc.sup && !!last.sub === !!pc.sub && last.link === pc.link) last.text += pc.text;
         else pieces.push(pc);
       }
       if (pieces.length) {

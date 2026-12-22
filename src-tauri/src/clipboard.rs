@@ -71,7 +71,7 @@ mod win {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            Err("The clipboard is being used by another program. Try again.".into())
+            Err("the clipboard is being used by another program. Try again.".into())
         }
     }
     impl Drop for Open {
@@ -99,12 +99,12 @@ mod win {
         unsafe {
             let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
             if h.is_null() {
-                return Err("Not enough memory to copy".into());
+                return Err("there is not enough memory".into());
             }
             let p = GlobalLock(h) as *mut u8;
             if p.is_null() {
                 GlobalFree(h);
-                return Err("Not enough memory to copy".into());
+                return Err("there is not enough memory".into());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
             GlobalUnlock(h);
@@ -147,7 +147,7 @@ mod win {
                     } else if id == CF_ENHMETAFILE {
                         let emf = SetEnhMetaFileBits(data.len() as u32, data.as_ptr());
                         if emf.is_null() {
-                            return Err("The picture could not be copied".into());
+                            return Err("the picture couldn't be made".into());
                         }
                         if SetClipboardData(id, emf).is_null() {
                             DeleteEnhMetaFile(emf);

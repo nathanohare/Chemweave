@@ -11788,7 +11788,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
     // (a structure in a cell has no picture command to name)
     const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -13718,7 +13718,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
     const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
   },
   'paste-smiles': async () => {
     const file = docMode?.file;
