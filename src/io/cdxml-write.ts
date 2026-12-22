@@ -14,7 +14,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
@@ -1440,8 +1440,10 @@ class CdxmlWriter {
    */
   private forcedDir(a: Atom): 'left' | 'right' | null {
     const spec = this.shownSpec(a);
-    if (!spec || !a.just || a.just === 'auto' || a.stacked) return null;
+    if (!spec || a.stacked) return null;
     const look = { ...spec, ...labelLook(a) }, dirs = labelBonds(this.doc, a);
+    // (H3O⁺ is this program's own choice: told, or it may open as OH3⁺)
+    if (!a.just || a.just === 'auto') return hydronium(look, dirs.length) ? 'left' : null;
     const dir = labelDir(look, dirs, a.just);
     if (dir !== 'left' && dir !== 'right') return null;
     return a.fixedDir || dir !== labelDir(look, dirs, 'auto') ? dir : null;

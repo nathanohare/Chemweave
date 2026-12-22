@@ -27,7 +27,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
@@ -2028,6 +2028,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       // a label the file lets run its own way (the node has no LabelDisplay) that runs the way this
       // program would run it by itself is automatic, so it turns again when the structure changes:
       // the justification is then only where the text sat when it was saved
+      // (H3O⁺ is always written with its direction, which is this program's own too)
+      if (atom.fixedDir && atom.just === 'left' && !doc.degree(atom.id)) {
+        const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, 0, 0, !atom.hideCharge, !!atom.showCarbon);
+        if (spec && hydronium(spec, 0)) { atom.just = 'auto'; atom.fixedDir = undefined; }
+      }
       if (!atom.fixedDir && !atom.stacked && !atom.centred && (atom.just === 'left' || atom.just === 'right')) {
         // (one letter is written the same whichever way it runs: the file can't say which)
         if ([...text].length <= 1) atom.just = 'auto';
@@ -2305,7 +2310,7 @@ function readPinTags(tags: [number, string][], refOf: Map<Element, string>, doc:
         const p = v[end];
         if (!p || !Array.isArray(p.ref) || !Array.isArray(p.at) || !p.at.slice(0, 2).every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
         const ref = p.ref.map((k) => atomOf.get(String(k)));
-        if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on)) continue;
+        if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on) || ref.length < (p.on === 'atom' ? 1 : 2)) continue;
         pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}), ...(Array.isArray(p.turn) && p.turn.length === 2 && p.turn.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { turn: { x: p.turn[0], y: p.turn[1] } } : {}) };
       }
       if (pin.tail || pin.head) r.pin = pin;
