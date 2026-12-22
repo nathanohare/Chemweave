@@ -146,6 +146,9 @@ describe('Settings', () => {
 
 describe('a menu with a checked item', () => {
   it('shows the tick beside the words, not in them, so every line starts in the same place', () => {
+    // (a list of the person's own words keeps a tick in them)
+    const own = popupMenu(0, 0, [['✓ Sample', () => {}]], { asTyped: true }).querySelector('button')!;
+    expect([own.textContent, own.getAttribute('role')]).toEqual(['✓ Sample', 'menuitem']);
     const m = popupMenu(0, 0, [['✓ Linear', () => {}], ['Logarithmic', () => {}]]);
     const [on, off] = m.querySelectorAll('button');
     expect(on.textContent).toBe('Linear');
@@ -272,6 +275,37 @@ describe('floating toolboxes', () => {
     self.found.clear(); // (dragged)
     priv.clearFound.call(self);
     expect(moved).toHaveLength(2);
+  });
+
+  it('are placed once, not without end, when a pane covers the place found too, or a corner is their place', () => {
+    const f = box('f', 'section', () => rect(700, 100, 200, 80));
+    const details = box('details', 'section', () => rect(0, 0, 1000, 700));
+    const places: Record<string, unknown> = { arrange: { dock: 'float' } };
+    let placed = 0;
+    // (as placing does: the toolboxes are drawn again, which looks for covered ones again)
+    const self = {
+      found: new Set(['arrange']), frames: new Map([['arrange', f], ['details', details]]), hooks: { get: () => ({ places }) },
+      workRect: () => rect(0, 0, 1000, 700), place: () => { if (++placed < 50) priv.clearFound.call(self); },
+      findRoom: (id: string) => (Toolboxes.prototype as unknown as { findRoom: (this: unknown, id: string) => void }).findRoom.call(self, id),
+    };
+    priv.clearFound.call(self);
+    expect(placed).toBe(1);
+    // (and looked for again the next time)
+    priv.clearFound.call(self);
+    expect(placed).toBe(2);
+    places.arrange = { dock: 'float', corner: 'right' };
+    priv.clearFound.call(self);
+    expect(placed).toBe(2);
+  });
+
+  it('look for free space above the other side of a split screen when it is below the drawing', () => {
+    const work = box('main', 'main', () => rect(0, 100, 700, 540));
+    let other = rect(0, 345, 700, 295);
+    box('split-pane', 'section', () => other);
+    const area = () => { const r = priv.workRect.call({ hooks: { work: () => work, get: () => defaultToolboxes() } }); return [r.left, r.top, r.right, r.bottom]; };
+    expect(area()).toEqual([0, 100, 700, 345]);
+    other = rect(0, 100, 700, 245);
+    expect(area()).toEqual([0, 345, 700, 640]);
   });
 
   it('look for free space on the side of the split screen with the drawing', () => {

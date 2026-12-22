@@ -326,8 +326,9 @@ export class Keeper {
     const tabs = this.ws.fileTabs.filter((t) => this.uncopied.has(t.id));
     if (!tabs.length) { closeNotice(UNCOPIED); return; }
     const names = tabs.length < 3 ? tabs.map((t) => t.name).join(' and ') : `${tabs.length} files`;
+    // (Save leaves the notice until the file is saved: a canceled Save As settles nothing)
     notice(UNCOPIED, `Couldn’t make a recovery copy of ${names}`, `${tabs.length < 3 ? '' : `${tabs.map((t) => t.name).join(', ')}.\n`}Your work is still here, but the latest changes couldn’t be recovered after a crash: save ${tabs.length > 1 ? 'these files' : 'this file'} now.`, [
-      ...(tabs.length === 1 ? [{ label: 'Save', run: () => void this.ws.save(tabs[0]), main: true }] : []),
+      ...(tabs.length === 1 ? [{ label: 'Save', run: () => void this.ws.save(tabs[0]), main: true, stay: true }] : []),
       { label: 'Dismiss', run: () => {} },
     ]);
   }
@@ -507,7 +508,8 @@ export class Keeper {
   saved(tab: Tab, data: Uint8Array, how: SaveHow, was: FileRef): void {
     const p = this.prefs;
     tab.stampUnknown = false;
-    this.copyNotNeeded(tab);
+    // (changed again while it was written, it still needs one)
+    if (!tab.dirty) this.copyNotNeeded(tab);
     // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
     // until the file is seen back, or the tab is saved by hand)
     if (how === 'saved' || this.told.get(tab.id) !== MISSING) {

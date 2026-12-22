@@ -704,6 +704,9 @@ export class Toolboxes {
    * since (the Side Panel fills in just after a selection; the Chart Data pane opens on a double-click).
    */
   private clearFound(): void {
+    // (placing one renders the toolboxes, which ends here again: once is enough, wherever it then stands)
+    if (this.clearing) return;
+    this.clearing = true;
     for (const id of [...this.found]) {
       const f = this.frames.get(id);
       if (!f?.isConnected || !f.offsetWidth || this.hooks.get().places[id]?.dock !== 'float') continue;
@@ -712,12 +715,16 @@ export class Toolboxes {
         .some((el) => { const b = el?.offsetWidth ? el.getBoundingClientRect() : null; return !!b && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top; });
       if (over) this.findRoom(id);
     }
+    this.clearing = false;
   }
+
+  private clearing = false;
 
   /** Move a floating toolbox just shown to free space over the drawing, clear of the other toolboxes. */
   private findRoom(id: string): void {
     const f = this.frames.get(id);
-    if (!f?.isConnected) return;
+    // (one kept at a corner of the drawing goes back to its corner whenever it is drawn)
+    if (!f?.isConnected || this.hooks.get().places[id]?.corner) return;
     const r = f.getBoundingClientRect();
     const taken = [...this.frames.entries()].filter(([k, g]) => k !== id && g.isConnected && g.classList.contains('floating')).map(([, g]) => g.getBoundingClientRect());
     const { x, y } = freeSpot(r.width, r.height, this.workRect(f), taken);
@@ -994,8 +1001,14 @@ export class Toolboxes {
     const split = document.getElementById('split-pane'), splitShown = !!split && !split.hidden && split.offsetWidth > 0;
     const canvas = document.getElementById('canvas-host');
     const inSplit = splitShown && !!canvas && split.contains(canvas);
-    const w = (inSplit ? canvas : this.hooks.work()).getBoundingClientRect();
+    let w = (inSplit ? canvas : this.hooks.work()).getBoundingClientRect();
     if (inSplit) return w;
+    // (in a narrow window the other side is below the drawing, or above it)
+    const other = splitShown ? split.getBoundingClientRect() : null;
+    if (other && other.width >= w.width * 0.8) {
+      if (other.top > w.top + 4 && other.top < w.bottom) w = new DOMRect(w.left, w.top, w.width, other.top - w.top);
+      else if (other.bottom < w.bottom - 4 && other.bottom > w.top) w = new DOMRect(w.left, other.bottom, w.width, w.bottom - other.bottom);
+    }
     const boxes = (ids: readonly string[]): Box[] => ids.flatMap((id) => {
       const el = document.getElementById(id);
       return el && !el.hidden && el.offsetWidth && el.offsetHeight ? [el.getBoundingClientRect()] : [];

@@ -4397,7 +4397,7 @@ dialog.balance-dialog { width: min(92vw, 420px); }
 .calc-grid-2 .calc-row { display: grid; grid-template-columns: minmax(0, 1fr) 46px 42px; align-items: center; gap: 3px; margin: 0; min-width: 0; }
 /* (a narrower inside edge: room for a value such as 123.45) */
 .float-box.calc-pane .calc-grid-2 .calc-row input:not([type='checkbox']) { padding-inline: 2px; }
-.calc-pane[data-look='compact'] .calc-grid-2 .calc-row { grid-template-columns: minmax(0, 1fr) 42px 44px; }
+.calc-pane[data-look='compact'] .calc-grid-2 .calc-row { grid-template-columns: minmax(0, 1fr) 46px 42px; }
 .calc-grid-2 .calc-row .calc-name { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 1-column stacked lists (Known input, Scale, Solution, Guided Dilution): identical right-side [input][unit] tracks */
 .calc-eq-grid, .calc-sol-list { display: flex; flex-direction: column; gap: 3px; }

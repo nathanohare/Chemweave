@@ -12,7 +12,7 @@ export function dismissPopupMenu(): void {
 }
 
 /** A small menu at a point: [label, action, enabled?] items, null for a line. */
-export function popupMenu(x: number, y: number, items: ([string, () => void, boolean?, string?] | null)[]): HTMLDivElement {
+export function popupMenu(x: number, y: number, items: ([string, () => void, boolean?, string?] | null)[], opts: { asTyped?: boolean } = {}): HTMLDivElement {
   dismissPopupMenu();
   // where the keys went before (a document's caret, a sheet's cell): Escape goes back there
   const back = document.activeElement;
@@ -21,7 +21,8 @@ export function popupMenu(x: number, y: number, items: ([string, () => void, boo
   m.setAttribute('role', 'menu');
   // (an item whose words start with a tick is a checked item, its tick in the column every item of the
   // menu then leaves free, so their words line up; not beside pictures, which have that place)
-  const pics = items.some((it) => it?.[3]);
+  // (`asTyped`: the words are the person's own, such as a list's entries, where a tick is part of them)
+  const pics = !!opts.asTyped || items.some((it) => it?.[3]);
   for (const it of items) {
     if (!it) { m.append(document.createElement('hr')); continue; }
     const b = document.createElement('button');

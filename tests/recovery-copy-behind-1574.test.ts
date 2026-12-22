@@ -136,13 +136,28 @@ describe('a recovery copy that fails', () => {
       await k.copyNow().catch(() => {});
       expect(notices()[0]).toContain('Book1.xlsx and Notes.docx');
       expect(notices()[0]).not.toContain('The disk is full');
-      if (how === 'saved') k.saved(tabs[0], new Uint8Array([1]), 'saved', tabs[0].ref); else k.dropped(tabs[0]);
+      if (how === 'saved') { (tabs[0] as { dirty: boolean }).dirty = false; k.saved(tabs[0], new Uint8Array([1]), 'saved', tabs[0].ref); } else k.dropped(tabs[0]);
       expect(notices()).toHaveLength(1);
       expect(notices()[0]).toContain('recovery copy of Notes.docx');
       expect(notices()[0]).not.toContain('Book1.xlsx');
       k.dropped(tabs[1]);
       expect(notices()).toHaveLength(0);
     }
+  });
+
+  it('stays while the tab still has unsaved work: changed during its save, a canceled Save As, its drawing lent to a window', async () => {
+    const { k, tabs, notices, change } = setup();
+    await k.copyNow().catch(() => {});
+    k.saved(tabs[0], new Uint8Array([1]), 'saved', tabs[0].ref);
+    expect(notices()).toHaveLength(1);
+    (k as unknown as { ws: { save: () => Promise<boolean> } }).ws.save = async () => false;
+    [...document.querySelectorAll<HTMLButtonElement>('.keep-notice button')].find((b) => b.textContent === 'Save')!.click();
+    expect(notices()).toHaveLength(1);
+    change();
+    const copy = k.recovery.copy.bind(k.recovery);
+    k.recovery.copy = (t) => copy(t.map((x) => (x.id === 1 ? { ...x, held: true } : x)));
+    await k.copyNow();
+    expect(notices()).toHaveLength(1);
   });
 
   it('stays away once dismissed when one of its tabs is closed', async () => {
