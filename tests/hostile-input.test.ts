@@ -119,6 +119,7 @@ export const READERS: Reader[] = [
   { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakLists', sample: PEAKS },
   { entry: 'src/document/references.ts', fn: 'parseBibtex', sample: BIBTEX, nest: (n) => `@article{k, title = ${'{'.repeat(n)}x${'}'.repeat(n)}}`, grow: bibOf, growTo: 5_000 },
   { entry: 'src/document/references.ts', fn: 'parseRis', sample: RIS },
+  { entry: 'src/library/online.ts', fn: 'parseZoteroLink', sample: '{"library":"users/1","key":"example","version":4}', nest: jsonNest },
   { entry: 'src/sheet/csv.ts', fn: 'parseDelimited', sample: CSV, grow: rowsOf(',') },
   { entry: 'src/sheet/csv.ts', fn: 'parsePasted', sample: TSV, grow: rowsOf('\t') },
   { entry: 'src/io/table-clip.ts', fn: 'parseTextTable', sample: TSV, grow: rowsOf('\t') },
@@ -144,7 +145,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
   ],
   "Chemweave's own JSON file or setting, read with JSON.parse (not registered yet: needs a sample of each)": [
     'src/settings.ts#parseSettings', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',
-    'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary', 'src/library/online.ts#parseZoteroLink',
+    'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary',
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
   'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer', 'src/ai/ink-read.ts#readInkAnswer'],

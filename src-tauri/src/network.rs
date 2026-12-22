@@ -136,11 +136,21 @@ fn first_link(path: &Path, windows: bool) -> std::io::Result<Option<PathBuf>> {
 
 /// The kinds of file system that are another computer's, as macOS and Linux name them. autofs is a
 /// folder whose shares are mounted as they are asked for (/net). A Windows disk seen from WSL (9p) is
-/// this computer's own.
-const SHARES: [&str; 26] = [
-    "smbfs", "cifs", "smb3", "nfs", "nfs3", "nfs4", "afpfs", "webdav", "davfs", "ftp", "afs", "ceph", "ncpfs", "autofs", "gfs2", "lustre", "glusterfs",
-    "fuse.sshfs", "fuse.rclone", "fuse.davfs", "fuse.davfs2", "fuse.gvfsd-fuse", "fuse.glusterfs", "fuse.s3fs", "fuse.smbnetfs", "fuse.ceph",
+/// this computer's own. macfuse, osxfuse and fuse alone don't say what is behind them (sshfs on macOS).
+const SHARES: [&str; 24] = [
+    "smbfs", "cifs", "smb3", "nfs", "nfs3", "nfs4", "afpfs", "webdav", "davfs", "ftp", "afs", "ceph", "ncpfs", "autofs", "gfs2", "lustre", "glusterfs", "beegfs", "gpfs", "ocfs2", "coda",
+    "macfuse", "osxfuse", "fuse",
 ];
+
+/// The kinds a program of this computer provides (fuse.<program>) that are this computer's own; any
+/// other one may be anywhere (fuse.sshfs, fuse.rclone), so the person is asked.
+const OWN_FUSE: [&str; 13] = [
+    "fuse.portal", "fuse.lxcfs", "fuse.snapfuse", "fuse.squashfuse", "fuse.gocryptfs", "fuse.encfs", "fuse.cryfs", "fuse.veracrypt", "fuse.bindfs", "fuse.mergerfs", "fuse.unionfs", "fuse.ntfs-3g", "fuse.fuse-overlayfs",
+];
+
+fn far_kind(kind: &str) -> bool {
+    SHARES.contains(&kind) || (kind.starts_with("fuse.") && !OWN_FUSE.contains(&kind))
+}
 
 /// Each folder something is mounted on, in the order mounted, and whether that is another computer's.
 type Mounts = Vec<(PathBuf, bool)>;
@@ -153,10 +163,19 @@ fn mounted() -> Option<Mounts> {
     Some(mountinfo(&list, |b| PathBuf::from(std::ffi::OsString::from_vec(b))))
 }
 
+/// (kept for two seconds: a workspace asks about each file it lists at once, and this starts a program)
 #[cfg(target_os = "macos")]
 fn mounted() -> Option<Mounts> {
+    use std::time::{Duration, Instant};
+    static LAST: std::sync::Mutex<Option<(Instant, Mounts)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, mounts)) = last.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(2)) {
+        return Some(mounts.clone());
+    }
     let out = std::process::Command::new("/sbin/mount").output().ok().filter(|o| o.status.success())?;
-    Some(mount_lines(&String::from_utf8_lossy(&out.stdout)))
+    let mounts = mount_lines(&String::from_utf8_lossy(&out.stdout));
+    *last = Some((Instant::now(), mounts.clone()));
+    Some(mounts)
 }
 
 /// (Windows' shares are known by their paths and drives; an iPad has none in a file's path)
@@ -174,7 +193,7 @@ fn mountinfo(list: &[u8], to_path: impl Fn(Vec<u8>) -> PathBuf) -> Mounts {
             let mut parts = line.split(|&b| b == b' ');
             let folder = parts.nth(4)?;
             let kind = parts.skip_while(|p| *p != b"-").nth(1)?;
-            Some((to_path(unescaped(folder)), SHARES.iter().any(|s| s.as_bytes() == kind)))
+            Some((to_path(unescaped(folder)), std::str::from_utf8(kind).is_ok_and(far_kind)))
         })
         .collect()
 }
@@ -207,25 +226,54 @@ fn mount_lines(text: &str) -> Mounts {
             let (rest, kind) = line.rsplit_once(" (")?;
             let (_, folder) = rest.split_once(" on /")?;
             let kind = kind.split([',', ')']).next()?.trim();
-            Some((PathBuf::from(format!("/{folder}")), SHARES.contains(&kind)))
+            Some((PathBuf::from(format!("/{folder}")), far_kind(kind)))
         })
         .collect()
 }
 
-/// Whether `path` is in a folder of another computer: the mount nearest to it decides (the last one
-/// made, of two on one folder). `any_case`: names are the same in capitals, as on macOS.
-fn on_share(path: &Path, mounts: &[(PathBuf, bool)], any_case: bool) -> bool {
-    let plain = |p: &Path| if any_case { PathBuf::from(p.to_string_lossy().to_lowercase()) } else { p.to_path_buf() };
-    let path = plain(path);
-    let mut nearest: Option<(usize, bool)> = None;
-    for (folder, far) in mounts {
-        let folder = plain(folder);
-        let depth = folder.components().count();
-        if path.starts_with(&folder) && nearest.is_none_or(|(d, _)| depth >= d) {
-            nearest = Some((depth, *far));
+/// A path as macOS compares names: capitals don't matter, nor whether an accent is one character with its
+/// letter or written after it (each run of characters outside ASCII, with a letter an accent follows, is
+/// one "?" here: enough to tell a share by). What is under / is in /System/Volumes/Data as well.
+fn as_macos_compares(path: &Path) -> PathBuf {
+    let mut out = String::new();
+    for c in path.to_string_lossy().to_lowercase().chars() {
+        if c.is_ascii() {
+            out.push(c);
+            continue;
+        }
+        if ('\u{300}'..='\u{36f}').contains(&c) && out.ends_with(|b: char| b.is_ascii_alphanumeric()) {
+            out.pop();
+        }
+        if !out.ends_with('?') {
+            out.push('?');
         }
     }
-    nearest.is_some_and(|(_, far)| far)
+    match Path::new(&out).strip_prefix("/system/volumes/data") {
+        Ok(rest) => Path::new("/").join(rest),
+        Err(_) => PathBuf::from(out),
+    }
+}
+
+/// Whether `path` is in a folder of another computer: the mount nearest to it decides (the last one
+/// made, of two on one folder). `macos`: names are compared as macOS does; of two folders that can't be
+/// told apart so, one of another computer decides.
+fn on_share(path: &Path, mounts: &[(PathBuf, bool)], macos: bool) -> bool {
+    let plain = |p: &Path| if macos { as_macos_compares(p) } else { p.to_path_buf() };
+    let path = plain(path);
+    let mut nearest: Option<(usize, bool, &Path)> = None;
+    for (folder, far) in mounts {
+        let as_compared = plain(folder);
+        let depth = as_compared.components().count();
+        if !path.starts_with(&as_compared) {
+            continue;
+        }
+        nearest = match nearest {
+            Some((d, ..)) if d > depth => nearest,
+            Some((d, was, other)) if d == depth && other != folder => Some((depth, was || *far, folder)),
+            _ => Some((depth, *far, folder)),
+        };
+    }
+    nearest.is_some_and(|(_, far, _)| far)
 }
 
 /// Whether a drive ("Z:\") is a network one, or one Windows can't tell the kind of (a mapped drive
@@ -341,10 +389,12 @@ mod tests {
             41 40 8:2 / /mnt/lab\\040drive/disk rw - ext4 /dev/sdb1 rw\n\
             42 22 0:51 / /home/jdoe/remote rw shared:3 master:4 - fuse.sshfs jdoe@server: rw\n\
             43 22 0:52 / /mnt/c rw - 9p C:\\134 rw\n\
+            44 22 0:53 / /mnt/kept rw - fuse.gocryptfs /home/jdoe/kept rw\n\
+            45 22 0:54 / /mnt/bucket rw - fuse.some-new-kind bucket rw\n\
             not a line\n";
         let m = mountinfo(list, |b| PathBuf::from(String::from_utf8(b).unwrap()));
-        assert_eq!(m.len(), 5);
-        for (p, far) in [("/mnt/lab drive/a.cdxml", true), ("/mnt/lab drive/disk/a.cdxml", false), ("/home/jdoe/remote/a.cdxml", true), ("/home/jdoe/a.cdxml", false), ("/mnt/lab drives/a.cdxml", false), ("/mnt/c/a.cdxml", false)] {
+        assert_eq!(m.len(), 7);
+        for (p, far) in [("/mnt/lab drive/a.cdxml", true), ("/mnt/lab drive/disk/a.cdxml", false), ("/home/jdoe/remote/a.cdxml", true), ("/home/jdoe/a.cdxml", false), ("/mnt/lab drives/a.cdxml", false), ("/mnt/c/a.cdxml", false), ("/mnt/kept/a.cdxml", false), ("/mnt/bucket/a.cdxml", true)] {
             assert_eq!(on_share(Path::new(p), &m, false), far, "{p}");
         }
     }
@@ -354,10 +404,13 @@ mod tests {
         let text = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
             //jdoe@server/share on /Volumes/Lab (old) (smbfs, nodev, nosuid, mounted by jdoe)\n\
             /dev/disk4s1 on /Volumes/Stick (msdos, local, nodev)\n\
+            /dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled)\n\
+            //jdoe@server/cafe on /Volumes/Caf\u{e9} (smbfs, nodev)\n\
+            jdoe@server: on /Volumes/remote (macfuse, nodev)\n\
             map -hosts on /net (autofs, nosuid, automounted)\n";
         let m = mount_lines(text);
-        assert_eq!(m.len(), 4);
-        for (p, far) in [("/Volumes/Lab (old)/a.cdxml", true), ("/volumes/LAB (OLD)/a.cdxml", true), ("/Volumes/Stick/a.cdxml", false), ("/net/server/a.cdxml", true), ("/Users/jdoe/a.cdxml", false)] {
+        assert_eq!(m.len(), 7);
+        for (p, far) in [("/Volumes/Lab (old)/a.cdxml", true), ("/volumes/LAB (OLD)/a.cdxml", true), ("/Volumes/Stick/a.cdxml", false), ("/net/server/a.cdxml", true), ("/Users/jdoe/a.cdxml", false), ("/Volumes/Cafe\u{301}/a.cdxml", true), ("/Volumes/Cafe/a.cdxml", false), ("/Volumes/remote/a.cdxml", true), ("/System/Volumes/Data/Volumes/Lab (old)/a.cdxml", true), ("/System/Volumes/Data/Users/jdoe/a.cdxml", false)] {
             assert_eq!(on_share(Path::new(p), &m, true), far, "{p}");
         }
     }

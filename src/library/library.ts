@@ -297,9 +297,9 @@ export function libraryTextProblem(text: string): string | null {
   if (lists.some((k) => o[k] !== undefined && !Array.isArray(o[k])) || (o.deleted !== undefined && (!o.deleted || typeof o.deleted !== 'object'))) {
     return 'the file there is damaged, so it was left as it is';
   }
-  // (an object with none of a library's parts is some other file, not an empty library: this app always
-  // writes the lists, empty ones too. A version number alone, or nothing at all, doesn't make it one)
-  if (![...lists, 'deleted'].some((k) => o[k] !== undefined)) return 'the file there is not a library, so it was left as it is';
+  // (an object with none of a library's lists is some other file, not an empty library: this app always
+  // writes them, empty ones too. A version number or deleted marks alone, or nothing at all, don't make it one)
+  if (!lists.some((k) => o[k] !== undefined)) return 'the file there is not a library, so it was left as it is';
   return null;
 }
 
@@ -327,16 +327,31 @@ export function sortMentions(ms: FileMention[]): FileMention[] {
   return [...best.values()].sort((a, b) => b.seen - a.seen).slice(0, MAX_MENTIONS);
 }
 
-/** The unread items of two copies of the library together, each once. */
-function mergeUnread(a: UnreadItems | undefined, b: UnreadItems | undefined): UnreadItems | undefined {
-  if (!a || !b) return a ?? b;
+/**
+ * The unread items of two copies of the library together, each once. One with an id is as the first copy
+ * has it (the file read from disk, where there is one: it may have been changed there since), and is
+ * let go once an item with its id can be read (put right, by `read`) or was deleted.
+ */
+function mergeUnread(a: UnreadItems | undefined, b: UnreadItems | undefined, read: Pick<LibraryData, keyof UnreadItems>, deleted: Record<string, number>): UnreadItems | undefined {
+  if (!a && !b) return undefined;
   const out: UnreadItems = {};
   for (const k of ['references', 'compounds', 'collections'] as const) {
+    const stamped = (x: unknown): { id: string; modified: number } => {
+      const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+      return { id: str(o.id), modified: typeof o.modified === 'number' ? o.modified : 0 };
+    };
+    const good = new Set(read[k].map((x) => x.id));
+    const first = a?.[k] ?? [];
+    const ids = new Set(first.map((x) => stamped(x).id));
     const seen = new Set<string>();
-    const all = [...a[k] ?? [], ...b[k] ?? []].filter((x) => { const t = JSON.stringify(x); return !seen.has(t) && !!seen.add(t); });
+    const all = [...first, ...(b?.[k] ?? []).filter((x) => { const { id } = stamped(x); return !id || !ids.has(id); })].filter((x) => {
+      const { id, modified } = stamped(x), t = JSON.stringify(x);
+      if (seen.has(t) || (id && (good.has(id) || (Object.hasOwn(deleted, id) && deleted[id] >= modified)))) return false;
+      return !!seen.add(t);
+    });
     if (all.length) out[k] = all;
   }
-  return out;
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** What to say of the items a library's file holds that can't be read, or ''. */
@@ -369,12 +384,15 @@ function mergeList<T extends Stamped>(a: T[], b: T[], deleted: Record<string, nu
 export function mergeLibraries(a: LibraryData, b: LibraryData): LibraryData {
   const deleted: Record<string, number> = { ...a.deleted };
   for (const [k, v] of Object.entries(b.deleted)) deleted[k] = Math.max(deleted[k] ?? 0, v);
-  const unread = mergeUnread(a.unread, b.unread);
-  return {
-    version: 1,
+  const lists = {
     references: mergeList(a.references, b.references, deleted),
     compounds: mergeList(a.compounds, b.compounds, deleted, (newer, older) => ({ ...newer, files: sortMentions([...newer.files, ...older.files]) })),
     collections: mergeList(a.collections, b.collections, deleted),
+  };
+  const unread = mergeUnread(a.unread, b.unread, lists, deleted);
+  return {
+    version: 1,
+    ...lists,
     deleted,
     ...(unread ? { unread } : {}),
     // (the parts neither knows: the first's, as it is the file read from disk where there is one)

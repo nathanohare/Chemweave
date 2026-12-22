@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const sys = vi.hoisted(() => ({ disk: new Map<string, Uint8Array>(), errors: [] as string[], saveTo: null as string | null, wrote: [] as string[] }));
+const sys = vi.hoisted(() => ({ disk: new Map<string, Uint8Array>(), errors: [] as string[], saveTo: null as string | null, picked: null as unknown, wrote: [] as string[], fail: '' }));
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => false,
   invoke: async (cmd: string, args: unknown) => {
@@ -24,9 +24,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
-  saveFileDialog: async () => (sys.saveTo ? { name: sys.saveTo.split('/').pop()!, ref: { kind: 'path', path: sys.saveTo } } : null),
+  saveFileDialog: async () => (sys.picked ? { name: 'a.cdxml', ref: { kind: 'handle', handle: sys.picked } } : sys.saveTo ? { name: sys.saveTo.split('/').pop()!, ref: { kind: 'path', path: sys.saveTo } } : null),
   showError: async (m: string) => { sys.errors.push(m); },
-  writeFile: async (ref: { path?: string }, name: string) => { sys.wrote.push(ref.path ?? name); },
+  writeFile: async (ref: { path?: string }, name: string) => { if (sys.fail) throw new Error(sys.fail); sys.wrote.push(ref.path ?? name); },
   stampOf: async () => ({ modified: 1, size: 1 }),
 }));
 
@@ -152,9 +152,22 @@ describe('the library’s file', () => {
     expect(saved.compounds).toEqual([expect.objectContaining({ notes: 'changed' }), broken, null]);
   });
 
+  it('lets go of an item that can’t be read once it is put right, changed or deleted elsewhere', () => {
+    const mine = parseLibrary(file);
+    const there = (compounds: unknown[], deleted = {}) => parseLibrary(JSON.stringify({ version: 1, references: [], compounds, collections: [], deleted }));
+    const after = (l: lib.LibraryData) => (JSON.parse(libraryText(mergeLibraries(l, mine))) as { compounds: { id: string }[] }).compounds.filter((c) => c?.id === 'c-2');
+    // put right
+    expect(after(there([{ ...whole, id: 'c-2' }]))).toEqual([expect.objectContaining({ id: 'c-2', smiles: 'CCO' })]);
+    // changed, and still not readable: as the file has it
+    expect(after(there([{ ...broken, name: 'Renamed' }]))).toEqual([{ ...broken, name: 'Renamed' }]);
+    // deleted
+    expect(after(there([], { 'c-2': 99 }))).toEqual([]);
+    // (untouched there: it stays)
+    expect(after(there([broken]))).toEqual([broken]);
+  });
   it('is not one when it holds none of a library’s lists', () => {
-    for (const other of ['{}', '{"version":1}', '{"version":1,"lockfileVersion":3,"packages":{}}', '{"name":"x"}']) expect(libraryTextProblem(other), other).toMatch(/not a library/);
-    for (const own of [libraryText(emptyLibrary()), '{"compounds":[]}', '{"version":1,"deleted":{}}']) expect(libraryTextProblem(own), own).toBeNull();
+    for (const other of ['{}', '{"version":1}', '{"version":1,"lockfileVersion":3,"packages":{}}', '{"name":"x"}', '{"version":1,"deleted":{}}']) expect(libraryTextProblem(other), other).toMatch(/not a library/);
+    for (const own of [libraryText(emptyLibrary()), '{"compounds":[]}']) expect(libraryTextProblem(own), own).toBeNull();
   });
 });
 
@@ -224,7 +237,9 @@ describe('a linked SI project with a folder that can’t be listed for a moment'
     // (another folder's change is still one)
     expect(marks.knownMarks(was, ['a.txt|1|6', 'sections/a/|unread', 'sections/ab/content.txt|1|5'])).not.toEqual(was);
     // (nothing known from before)
-    expect(marks.knownMarks([], ['sections/a/|unread'])).toEqual(['sections/a/|unread']);
+    expect(marks.knownMarks(['a.txt|1|5'], ['a.txt|1|5', 'b.txt|1|unread'])).toEqual(['a.txt|1|5', 'b.txt|1|unread']);
+    // (a folder that was empty, so that nothing is known of it)
+    expect(marks.knownMarks(was, [...was, 'sections/empty/|unread'])).toEqual(was);
   });
   it('is not compiled again', async () => {
     const old = {}, fresh = {};
@@ -249,18 +264,32 @@ describe('Save As of a web SI project that became read-only while open', () => {
   it('counts the copy as saved, so closing doesn’t ask again', async () => {
     const p = { readOnly: true, stoppedSaving: true }, tab = { si: p, name: 'Example.chemsi' };
     const st = { ref: { kind: 'none' }, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, saving: null, autoPaused: true, name: 'Example.chemsi', recoveryId: 'r' };
+    const removed: string[] = [];
     const said: string[] = [], wrote = vi.fn(async () => {});
     const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, CHEMSI: { extension: 'chemsi' },
       saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'none' } }), siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: wrote,
-      ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {},
+      ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async (k: string) => { removed.push(k); } }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);
     expect(wrote).toHaveBeenCalledTimes(1);
     expect(said.join()).toMatch(/Saved a copy as Copy\.chemsi/);
     expect(st.counter.dirty).toBe(false);
+    // (and nothing is left to recover)
+    await Promise.resolve();
+    expect(removed).toEqual(['si-recovery/r']);
     // (the tab stays the project it was)
     expect(st.name).toBe('Example.chemsi');
+  });
+  it('and so in the desktop app', async () => {
+    const p = { readOnly: true, stoppedSaving: true, file: '/w/Example.chemsi' }, tab = { si: p, name: 'Example.chemsi' };
+    const st = { counter: { saved: 0, changes: 3 } };
+    const as = run<(tab: unknown) => Promise<boolean>>(body('async function saveSiFileAs(').replaceAll(/import\('[^']*'\)/g, 'Promise.resolve({ SI_FILE_EXT: "chemsi" })'), {
+      siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siTarget: async (f: string) => f,
+      saveSiFile: async () => { st.counter.saved = st.counter.changes; return true; }, rememberFile: () => {}, flash: () => {}, baseName: (f: string) => f,
+    });
+    expect(await as(tab)).toBe(true);
+    expect(st.counter.saved).toBe(3);
   });
 });
 
@@ -290,6 +319,7 @@ describe('Import SI ▸ Look Up DOIs on Crossref', () => {
       const refs = (plan as unknown as { references: { looked_up: string }[] }).references;
       expect(refs.map((r) => r.looked_up)).toEqual(['', '']);
       expect(document.querySelector('.si-imp-refs')!.innerHTML).not.toContain('Crossref:');
+      expect(document.querySelector('.si-imp-refs')!.textContent).not.toMatch(/could not be/);
     } finally { vi.unstubAllGlobals(); }
   });
 });
@@ -343,6 +373,68 @@ describe('Open Workspace on one that lists another', () => {
     sys.disk.set('/w/Next.ciworkspace', enc(workspaceText({ tabs: [{ file: 'a.cdxml' }], active: 0 })));
     await open(other.ws, 'Next.ciworkspace');
     expect(other.ws.active.name).toBe('a.cdxml');
+  });
+});
+
+describe('two workspaces opened at once', () => {
+  it('each bring their own tab to the front', async () => {
+    sys.disk.clear();
+    for (const n of ['a.cdxml', 'b.cdxml', 'c.cdxml']) drawing(n);
+    sys.disk.set('/w/One.ciworkspace', enc(workspaceText({ tabs: [{ file: 'a.cdxml' }], active: 0 })));
+    sys.disk.set('/w/Two.ciworkspace', enc(workspaceText({ tabs: [{ file: 'b.cdxml' }, { file: 'c.cdxml' }], active: 1 })));
+    const { ws, entered } = workspace();
+    await Promise.all([open(ws, 'One.ciworkspace'), open(ws, 'Two.ciworkspace')]);
+    expect(entered).toEqual(expect.arrayContaining(['a.cdxml', 'c.cdxml']));
+    expect(ws.active.name).toBe('c.cdxml');
+  });
+});
+
+describe('Save As in a browser onto a file open in another tab', () => {
+  // (the browser's Save window empties the file chosen: https://wicg.github.io/file-system-access/#api-showsavefilepicker, step 8)
+  const setUp = async () => {
+    sys.disk.clear();
+    for (const n of ['a.cdxml', 'b.cdxml']) drawing(n);
+    const { ws } = workspace();
+    const handle = () => ({ name: 'a.cdxml', of: 'a', isSameEntry: async (o: { of?: string }) => o.of === 'a' });
+    await ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', { kind: 'handle', handle: handle() } as never);
+    await open(ws, 'b.cdxml');
+    sys.errors = []; sys.wrote = [];
+    sys.picked = handle();
+    return { ws, a: ws.tabs.find((t) => t.name === 'a.cdxml')! };
+  };
+  afterEach(() => { sys.picked = null; sys.fail = ''; });
+  it('is refused, and the file gets its own contents back', async () => {
+    const { ws, a } = await setUp();
+    expect(await ws.saveAs(ws.active)).toBe(false);
+    expect(sys.wrote).toEqual(['a.cdxml']);
+    expect(sys.errors).toEqual(['a.cdxml is open in another tab: close it first, or choose another name.']);
+    expect(a.dirty).toBe(false);
+    expect(ws.active.name).toBe('b.cdxml');
+  });
+  it('when it can’t be written again, its tab counts as unsaved, and the message says so', async () => {
+    const { ws, a } = await setUp();
+    sys.fail = 'no room';
+    expect(await ws.saveAs(ws.active)).toBe(false);
+    expect(a.dirty).toBe(true);
+    expect(sys.errors.at(-1)).toMatch(/The browser emptied a\.cdxml/);
+  });
+  it('and so for an SI project', async () => {
+    const other = { si: {} };
+    const st = { name: 'Other.chemsi', saving: null, stamp: null as unknown, counter: { saved: 2, changes: 2, get dirty() { return this.saved !== this.changes; } } };
+    const wrote: unknown[] = [];
+    let fail = false;
+    const refill = run<(tab: unknown, ref: unknown) => Promise<boolean>>(body('async function refillSiWeb('), {
+      siWebStates: new Map([[other.si, st]]), packWeb: async () => 'packed', writeFile: async (...a: unknown[]) => { if (fail) throw new Error('no'); wrote.push(a.slice(0, 3)); }, CHEMSI: {},
+      stampOf: async () => 'now', ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {},
+    });
+    expect(await refill(other, 'the file')).toBe(true);
+    expect(wrote).toEqual([['the file', 'Other.chemsi', 'packed']]);
+    expect(st.stamp).toBe('now');
+    expect(st.counter.dirty).toBe(false);
+    fail = true;
+    expect(await refill(other, 'the file')).toBe(false);
+    expect(st.counter.dirty).toBe(true);
+    expect(body('async function saveSiWeb(')).toMatch(/if \(holder\) \{\s*const kept = await refillSiWeb\(holder, target\.ref\);/);
   });
 });
 

@@ -7,7 +7,8 @@ Fixed: Library: when saving the library fails just after “Added” was shown, 
 Fixed: Library: Library Location starts on where the library is kept now, not on a folder from an earlier choice.
 Fixed: Zotero: collections of two Zotero libraries that have the same key stay two collections, and a damaged or locked Zotero connection is said instead of being taken for none.
 Fixed: SI Project: a linked project isn't compiled again when one of its folders can't be listed for a moment.
-Fixed: SI Project: in the web version, a project that became read-only while open no longer asks to be saved again after Save As.
+Fixed: SI Project: a project that became read-only while open no longer asks to be saved again after Save As.
 Fixed: SI Project: in Import SI, a DOI changed or removed while Crossref is being asked no longer gets the earlier DOI's error.
 Fixed: Desktop app: saving an AI key no longer holds up the window or loses another key saved at the same moment, and a keys file that is a symbolic link stays one.
 Fixed: Desktop app: on macOS and Linux, a lock file left on a share that is disconnected is removed later instead of being forgotten.
+Fixed: SI Project: in the web version in Chrome and Edge, Save As onto a file that is open in another tab no longer leaves that file empty.

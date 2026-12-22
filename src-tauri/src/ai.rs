@@ -75,9 +75,8 @@ fn keys_to_change(path: &std::path::Path) -> Result<HashMap<String, Saved>, Stri
         Some(keys) => Ok(keys),
         None => {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let mut aside = path.as_os_str().to_owned();
-            aside.push(format!(".damaged-{secs}"));
-            let aside = PathBuf::from(aside);
+            // (under the app's own name for it wherever the file is, which the page can't open: is_key_file_name)
+            let aside = path.with_file_name(format!("ai-keys.json.damaged-{secs}"));
             match crate::folders::rename_retrying(path, &aside) {
                 Ok(()) => Err(format!("The saved keys file could not be read, so it was kept as {} and the keys are gone from the app. Enter them again.", aside.display())),
                 Err(e) => Err(format!("The saved keys file could not be read and could not be moved aside ({e}), so nothing was changed.")),
@@ -88,15 +87,11 @@ fn keys_to_change(path: &std::path::Path) -> Result<HashMap<String, Saved>, Stri
 
 /// Write the keys file through a temporary file next to it that only this user can read from the
 /// start (so the keys are never readable by others, even for a moment, and a full disk or a crash
-/// never leaves a half-written file where the keys were). When the keys file is a symbolic link (kept
-/// with the person's other settings files, say), the file it leads to is written, as it is the one
-/// read, and the link stays.
+/// never leaves a half-written file where the keys were). `path`: the file itself (real_keys_file).
+/// The temporary file has the app's own name for it, which the page can't open (is_key_file_name).
 fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let path = &crate::folders::read_links(path)?;
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".saving");
-    let tmp = PathBuf::from(tmp);
+    let tmp = path.with_file_name("ai-keys.json.saving");
     let _ = std::fs::remove_file(&tmp);
     let mut open = std::fs::OpenOptions::new();
     open.write(true).create_new(true);
@@ -201,6 +196,18 @@ fn web_address(base: &str) -> bool {
     b.starts_with("https://") || b.starts_with("http://")
 }
 
+/// The file the keys are in, for changing it: when the keys file is a symbolic link (kept with the
+/// person's other settings files, say), the one it leads to, so the link stays. An error when that one
+/// isn't there and its folder is gone or empty, as a share's is while it is away: the keys in it aren't
+/// known, and a file written there would not be the one meant.
+fn real_keys_file(path: &std::path::Path) -> Result<PathBuf, String> {
+    let real = crate::folders::read_links(path).map_err(|e| format!("The saved keys file is a link that can't be followed, so nothing was changed ({e})."))?;
+    if real != path && !real.exists() && !real.parent().is_some_and(|d| std::fs::read_dir(d).is_ok_and(|mut d| d.next().is_some())) {
+        return Err(format!("The saved keys file is a link to {}, which can't be reached now, so nothing was changed.", real.display()));
+    }
+    Ok(real)
+}
+
 /// One change to the keys file at a time: each reads it, changes it and writes it whole, so of two at
 /// once the later would write back the file without the other's key.
 static CHANGING_KEYS: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -214,8 +221,8 @@ pub fn ai_key_set(app: tauri::AppHandle, provider: String, key: String, base: St
     if !address_fits_key(&key, &base) {
         return Err("The address must start with http:// or https://.".into());
     }
-    let path = keys_file(&app)?;
     let _one = CHANGING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    let path = real_keys_file(&keys_file(&app)?)?;
     let mut keys = keys_to_change(&path)?;
     if key.trim().is_empty() {
         keys.remove(&provider);
@@ -350,9 +357,22 @@ mod local_tests {
         std::fs::write(dir.join("mine/keys.json"), "{}").unwrap();
         let path = dir.join("ai-keys.json");
         std::os::unix::fs::symlink("mine/keys.json", &path).unwrap();
-        write_private(&path, "{\"a\":1}").unwrap();
-        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        let is_link = || std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink();
+        write_private(&real_keys_file(&path).unwrap(), "{\"a\":1}").unwrap();
+        assert!(is_link());
         assert_eq!(std::fs::read_to_string(dir.join("mine/keys.json")).unwrap(), "{\"a\":1}");
+        // damaged: what it leads to is moved aside, under a name the page can't open, and made again
+        assert!(keys_to_change(&real_keys_file(&path).unwrap()).err().unwrap().contains("ai-keys.json.damaged-"));
+        assert!(is_link());
+        let kept: Vec<_> = std::fs::read_dir(dir.join("mine")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(kept.len() == 1 && is_key_file_name(&kept[0]), "{kept:?}");
+        write_private(&real_keys_file(&path).unwrap(), "{}").unwrap();
+        assert!(is_link() && dir.join("mine/keys.json").exists());
+        // away, as a share is that leaves the folder it was mounted on empty, or takes it along
+        std::fs::remove_dir_all(dir.join("mine")).unwrap();
+        assert!(real_keys_file(&path).is_err());
+        std::fs::create_dir(dir.join("mine")).unwrap();
+        assert!(real_keys_file(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

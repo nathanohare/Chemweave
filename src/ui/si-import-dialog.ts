@@ -591,9 +591,10 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
             done++;
           } catch (e) {
             const why = e instanceof Error ? e.message : String(e);
-            failed++;
             // (its DOI changed meanwhile: what went wrong is the other's, and this one isn't looked up yet)
-            r.looked_up = (r.ref as unknown as Record<string, unknown>).doi === asking ? why : '';
+            const same = (r.ref as unknown as Record<string, unknown>).doi === asking;
+            r.looked_up = same ? why : '';
+            if (same) failed++;
             if (/connect|network|fetch/i.test(why)) break;
           }
         }

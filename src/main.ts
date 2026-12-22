@@ -9275,7 +9275,7 @@ async function libraryLocation(): Promise<void> {
     flash(note ? `Your library is kept on this computer now. ${note}` : 'Your library is kept on this computer now (what was in the folder came with it).', note ? 15000 : 6000);
     return;
   }
-  const folder = await pickFolder(choice.folder ?? '');
+  const folder = await pickFolder(lib.place.folder ?? choice.folder ?? '');
   if (!folder) return;
   let note: string;
   try { note = await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
@@ -13299,9 +13299,8 @@ async function saveSiFileAs(tab: Tab): Promise<boolean> {
   const was = p.file;
   if (p.readOnly) {
     // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
-    const counter = { changes: st.counter.changes, saved: st.counter.saved };
+    // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
     const ok = await saveSiFile(tab, 'saved', true, file);
-    Object.assign(st.counter, counter);
     if (ok) { rememberFile(file); flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
     return ok;
   }
@@ -13458,6 +13457,35 @@ async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefine
   }
   return undefined;
 }
+/**
+ * Put a web SI project back in its file, which the browser's Save window has just emptied: choosing a file
+ * there clears it at once (File System Access, showSaveFilePicker), before the app can refuse it. When that
+ * fails the project counts as unsaved, so that closing it asks.
+ */
+async function refillSiWeb(tab: Tab, ref: FileRef): Promise<boolean> {
+  const st = siWebStates.get(tab.si!)!;
+  while (st.saving) await st.saving.catch(() => false);
+  const changes = st.counter.changes;
+  const write = async (): Promise<boolean> => {
+    try {
+      await writeFile(ref, st.name, await packWeb(st), CHEMSI);
+      st.stamp = await stampOf(ref);
+      st.counter.saved = changes;
+      return true;
+    } catch {
+      if (!st.counter.dirty) st.counter.saved = st.counter.changes - 1;
+      return false;
+    }
+  };
+  const run = write();
+  st.saving = run;
+  let ok: boolean;
+  try { ok = await run; } finally { if (st.saving === run) st.saving = null; }
+  ws.noteChange(tab);
+  renderTabs();
+  updateTitle();
+  return ok;
+}
 const SI_WEB_NO_SNAPSHOT = 'Snapshots are saved beside the project file, which the web version can’t do: File ▸ Save As saves a copy, and Compile to Document makes the Word file.';
 
 /** Whether the browser lets this page write to the file (asked for when `ask`: only straight after a click or key). */
@@ -13582,7 +13610,12 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     const target = await saveFileDialog(name.replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
     // (a read-only project's copy can't go over its own file either: that is the file it was opened from)
-    if (target.ref.kind === 'handle' && await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab)) { await showError(`${target.name} is open in a tab: close it first, or choose another name.`); return false; }
+    const holder = target.ref.kind === 'handle' ? await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab) : undefined;
+    if (holder) {
+      const kept = await refillSiWeb(holder, target.ref);
+      await showError(`${target.name} is open in a tab: close it first, or choose another name.${kept ? '' : ` The browser emptied ${target.name} when it was chosen, and it could not be written again: save its project from its own tab before closing that.`}`);
+      return false;
+    }
     asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
@@ -13642,6 +13675,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
     if (p.readOnly) {
       st.counter.saved = changes;
+      if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
       ws.noteChange(tab);
       renderTabs();
       updateTitle();

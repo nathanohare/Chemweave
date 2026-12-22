@@ -74,8 +74,9 @@ export function knownMarks(was: string[], now: string[]): string[] {
     const start = line.slice(0, -UNREAD.length);
     const folder = start.endsWith('/');
     const before = was.filter((l) => (start === '/' ? true : folder ? l.startsWith(start) : l.startsWith(`${start}|`)));
-    // (nothing known of it from before: it stays as one that can't be read)
-    if (!before.length) continue;
+    // (a folder with nothing in it before, as far as known: that is no change either. What it holds shows once it can
+    // be listed. One that couldn't be listed before, or a file not known, stays as one that can't be read)
+    if (!before.length) { if (folder) kept.delete(line); continue; }
     kept.delete(line);
     for (const l of before) kept.add(l);
   }
