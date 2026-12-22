@@ -3,10 +3,11 @@
 // spreadsheet cell or a document figure) counts the typed ions, balanced or grouped: a typed
 // species (a text box read as chemistry) counts when set to Chemical by hand (always), when it is
 // an ion grouped with a structure (Format > Group), or an ion that balances the drawn charge,
-// nearest first (an ion typed once that stands for two is written twice: Mg2+ drawn with one Cl-
-// is MgCl2). Typed neutral text (DMAP), beside a structure or grouped with it, does not count; a
+// nearest first. (Changed by the maintainer 2026-12-22: an ion is written once, as drawn, and never
+// repeated to balance the charge: Mg2+ drawn with one Cl- is saved so, and the charge left over is
+// flagged with a warning; tests/decisions/1609-ions-as-drawn.test.ts.) Typed neutral text (DMAP), beside a structure or grouped with it, does not count; a
 // canvas selection still counts what was selected.
-// Pyridinium: PubChem CID 4282 (pyridinium chloride); MgCl2: PubChem CID 5360315.
+// Pyridinium: PubChem CID 4282 (pyridinium chloride).
 import { describe, expect, it, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../../src/model';
@@ -41,7 +42,7 @@ describe('decision: one rule for the typed species a whole drawing counts', () =
     typed(grouped, 'DMAP', { grp: 3 });
     expect(drawingSpecies(grouped)).toEqual([]);
   });
-  it('counts a typed ion that balances the drawn charge, or grouped with it, written as often as the salt needs', () => {
+  it('counts a typed ion that balances the drawn charge, or grouped with it, written once', () => {
     const salt = drawn('c1cc[nH+]cc1');
     typed(salt, 'Cl-');
     expect(drawingSpecies(salt).map((s) => s.text)).toEqual(['Cl']);
@@ -51,6 +52,6 @@ describe('decision: one rule for the typed species a whole drawing counts', () =
     expect(drawingSpecies(grouped).map((s) => s.text)).toEqual(['Cl']);
     const mg = drawn('[Mg+2]');
     typed(mg, 'Cl-');
-    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl', 'Cl']);
+    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl']);
   });
 });

@@ -6,8 +6,9 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, distinctValues, columnOf, slicerText, GALLERY_CARDS, sourceName, tileChartData,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, slicerButtons, columnOf, slicerText, GALLERY_CARDS, sourceName, tileChartData,
 } from '../sheet/dashboard';
+import type { RowMask } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
@@ -39,6 +40,8 @@ interface Drag {
   id: number; how: 'move' | 'size'; x0: number; y0: number; orig: Tile; pointer: number; moved: boolean; el: HTMLElement;
   /** What the press began on (a chart's canvas, for a click on it). */
   downOn: EventTarget | null;
+  /** The tile picked before the press. */
+  was: number | null;
 }
 
 /** New structure pictures made in one frame at most. */
@@ -70,6 +73,7 @@ export class DashboardView {
     });
     this.el.addEventListener('pointermove', (e) => this.onMove(e));
     this.el.addEventListener('pointerup', (e) => this.onUp(e));
+    this.el.addEventListener('pointercancel', (e) => this.onCancel(e));
     this.el.addEventListener('keydown', (e) => this.onKey(e));
     this.el.addEventListener('contextmenu', (e) => {
       if (e.target === this.el || e.target === this.page) { e.preventDefault(); this.pick(null); this.host.contextMenu(e.clientX, e.clientY); }
@@ -181,12 +185,42 @@ export class DashboardView {
       hint.textContent = 'Empty dashboard. Add charts, KPIs, tables, slicers and structure galleries from the Dashboard tab.';
       els.push(hint);
     }
+    const back = this.keepPlace();
     this.page.replaceChildren(...els);
+    back();
+  }
+
+  /** The sheet whose tiles are on the page. */
+  private onPage: Sheet | null = null;
+
+  /**
+   * Remember how far each tile's contents are scrolled, and the tile's button with the keyboard
+   * focus, before the tiles are made again; the function returned puts them back.
+   */
+  private keepPlace(): () => void {
+    const same = this.onPage === this.sheet;
+    this.onPage = this.sheet;
+    if (!same) return () => {};
+    const tileOf = (id: string | undefined) => [...this.page.querySelectorAll<HTMLElement>('.dash-tile')].find((t) => t.dataset.id === id);
+    const at = [...this.page.querySelectorAll<HTMLElement>('.dash-tile')].flatMap((t) => {
+      const b = t.querySelector('.dash-body')!;
+      return b.scrollTop || b.scrollLeft ? [{ id: t.dataset.id, top: b.scrollTop, left: b.scrollLeft }] : [];
+    });
+    const on = document.activeElement?.closest('button');
+    const focus = on && this.page.contains(on) ? { id: on.closest<HTMLElement>('.dash-tile')?.dataset.id, text: on.textContent } : null;
+    return () => {
+      for (const p of at) {
+        const b = tileOf(p.id)?.querySelector('.dash-body');
+        if (b) { b.scrollTop = p.top; b.scrollLeft = p.left; }
+      }
+      // (a button that has gone, a slicer's Clear once pressed: the dashboard keeps the keys)
+      if (focus) ([...(tileOf(focus.id)?.querySelectorAll('button') ?? [])].find((b) => b.textContent === focus.text) ?? this.el).focus({ preventScroll: true });
+    };
   }
 
   // ---------------------------------------------------------------- tiles
 
-  private fill(t: Tile, head: HTMLElement, body: HTMLElement, mask: Map<Sheet, Set<number>>, g: ReturnType<DashboardView['grid']>): void {
+  private fill(t: Tile, head: HTMLElement, body: HTMLElement, mask: RowMask, g: ReturnType<DashboardView['grid']>): void {
     const wb = this.host.wb!;
     switch (t.kind) {
       case 'chart': return this.chartTile(t, body, mask, g);
@@ -202,7 +236,7 @@ export class DashboardView {
     body.append(Object.assign(document.createElement('p'), { className: 'dash-missing', textContent: what }));
   }
 
-  private chartTile(t: ChartTile, body: HTMLElement, mask: Map<Sheet, Set<number>>, g: ReturnType<DashboardView['grid']>): void {
+  private chartTile(t: ChartTile, body: HTMLElement, mask: RowMask, g: ReturnType<DashboardView['grid']>): void {
     const wb = this.host.wb!;
     const z = this.host.zoom;
     const w = Math.max(60, t.w * g.colW + (t.w - 1) * g.gap - 2), h = Math.max(60, t.h * g.rowH + (t.h - 1) * g.gap - (t.title ? 26 * z : 2));
@@ -214,7 +248,7 @@ export class DashboardView {
     c.className = 'dash-pickable';
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr * z, 0, 0, dpr * z, 0, 0);
-    const dataOf = (rowsOut: Map<Sheet, Set<number>>) => tileChartData(wb, chart, t.group, rowsOut);
+    const dataOf = (rowsOut: RowMask) => tileChartData(wb, chart, t.group, rowsOut);
     // the tile's own pick isn't a filter on it: it is drawn lit over the rest of what it shows
     const shown = t.pick?.length ? dataOf(unionMasks(mask, chartPickMask(wb, this.dashboard!, undefined, t.id))) : undefined;
     this.drawn.set(c, { tile: t.id, hits: drawChart(ctx, chart, dataOf(mask), chart.w, chart.h, shown) });
@@ -253,7 +287,7 @@ export class DashboardView {
     const pick = part?.pick.length && !picksEqual(part.pick, t.pick) ? part.pick : undefined;
     if (pick || t.pick) this.update(t.id, { pick } as Partial<ChartTile>, pick ? 'Filter by Chart' : 'Clear Chart Filter');
   }
-  private kpiTile(t: KpiTile, head: HTMLElement, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
+  private kpiTile(t: KpiTile, head: HTMLElement, body: HTMLElement, mask: RowMask): void {
     const wb = this.host.wb!;
     const v = kpiValue(wb, t, mask);
     if (!t.title) head.textContent = t.formula ? t.formula : kpiName(t);
@@ -277,7 +311,7 @@ export class DashboardView {
     }
   }
 
-  private tableTile(t: TableTile, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
+  private tableTile(t: TableTile, body: HTMLElement, mask: RowMask): void {
     const wb = this.host.wb!;
     const res = resolveSource(wb, t.source);
     if (!res) { this.missing(body, `The table ${sourceName(t.source)} is no longer in this workbook.`); return; }
@@ -325,8 +359,8 @@ export class DashboardView {
 
   private slicerTile(t: SlicerTile, head: HTMLElement, body: HTMLElement, wb: Workbook): void {
     if (!t.title) head.textContent = t.column;
-    const values = distinctValues(wb, t.source, t.column);
-    if (!values.length) { this.missing(body, `No column ${t.column} in ${sourceName(t.source)}.`); return; }
+    const buttons = slicerButtons(wb, t.source, t.column);
+    if (!buttons.length) { this.missing(body, `No column ${t.column} in ${sourceName(t.source)}.`); return; }
     const sel = new Set(t.selected ?? []);
     if (sel.size) {
       const clear = document.createElement('button');
@@ -339,16 +373,17 @@ export class DashboardView {
     }
     const box = document.createElement('div');
     box.className = 'dash-slicer';
-    for (const v of values) {
+    for (const { text, values } of buttons) {
+      const on = values.some((v) => sel.has(v));
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = v;
-      b.setAttribute('aria-pressed', String(sel.has(v)));
+      b.textContent = text;
+      b.setAttribute('aria-pressed', String(on));
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         const next = new Set(sel);
-        if (e.ctrlKey || e.metaKey || e.shiftKey || sel.size) { if (next.has(v)) next.delete(v); else next.add(v); }
-        else next.add(v);
+        if (e.ctrlKey || e.metaKey || e.shiftKey || sel.size) { for (const v of values) if (on) next.delete(v); else next.add(v); }
+        else for (const v of values) next.add(v);
         this.update(t.id, { selected: next.size ? [...next] : undefined }, 'Slicer');
       });
       box.append(b);
@@ -356,7 +391,7 @@ export class DashboardView {
     body.append(box);
   }
 
-  private galleryTile(t: GalleryTile, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
+  private galleryTile(t: GalleryTile, body: HTMLElement, mask: RowMask): void {
     const wb = this.host.wb!;
     const res = resolveSource(wb, t.source);
     const sc = res ? columnOf(res, t.structure) : null;
@@ -466,9 +501,10 @@ export class DashboardView {
     if ((e.target as HTMLElement).closest('button, th, input, select')) { this.pick(t.id); return; }
     e.preventDefault();
     this.el.focus({ preventScroll: true });
+    const was = this.picked;
     this.pick(t.id);
     el.setPointerCapture(e.pointerId);
-    this.drag = { id: t.id, how, x0: e.clientX, y0: e.clientY, orig: t, pointer: e.pointerId, moved: false, el, downOn: e.target };
+    this.drag = { id: t.id, how, x0: e.clientX, y0: e.clientY, orig: t, pointer: e.pointerId, moved: false, el, downOn: e.target, was };
   }
 
   /** Where a dragged tile would land, in grid squares. */
@@ -506,12 +542,25 @@ export class DashboardView {
     else this.render();
   }
 
+  /** The system took the pointer (a touch became a scroll): the drag is off, and the tile goes back. */
+  private onCancel(e: PointerEvent): void {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointer) return;
+    this.drag = null;
+    // (only this tile, and no other pick: drawn anew, the list being scrolled would be gone from under the finger,
+    // and a tile picked by scrolling would move with the next scroll)
+    if (d.moved) { this.place(d.el, d.orig, this.grid(this.dashboard!)); d.el.classList.remove('dragging'); }
+    if (this.picked === d.id) this.pick(d.was);
+  }
+
   private onKey(e: KeyboardEvent): void {
     const t = this.pickedTile;
     if (!t || e.ctrlKey || e.metaKey || e.altKey) { if (this.host.key(e)) e.preventDefault(); return; }
     const k = e.key;
     if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); this.remove(); return; }
     if (k === 'Escape') { e.preventDefault(); this.pick(null); return; }
+    // (on a slicer's button, Enter presses it, and the arrows don't move the tile around it)
+    if ((k === 'Enter' || k.startsWith('Arrow')) && (e.target as Element).closest('button')) return;
     if (k === 'Enter') { e.preventDefault(); this.host.open(t); return; }
     const arrows: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     if (arrows[k]) {

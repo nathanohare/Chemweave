@@ -76,6 +76,7 @@ export const ICONS: Record<string, string> = {
   lasso: svg('<path d="M7 17c-3.5-1.5-4-6 0-9s11-3.5 13 0-2 8.5-8 8.5c-2 0-3.5-.3-5-.5" stroke-dasharray="2.5 2"/><path d="M7 17c0 1.5 1 3 2.5 3.5"/>'),
   'ink-pen': svg('<path d="M4 20l1-4.2L16.5 4.3a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.2 19z"/><path d="M14.5 6.3l3.2 3.2"/><path d="M12 20.5c2-1.8 3 .8 5-.6s2.5-.4 3.5.1"/>'),
   'ink-highlighter': svg('<path d="M9 13l7.5-8.5 4 3.5L13 16.5z"/><path d="M9 13l-1.5 3.2 2.3 2 3.2-1.7"/><path d="M3 21h18" stroke-width="3" stroke-opacity=".35"/>'),
+  'ink-convert': svg('<path d="M3 17c2-5 3.5-5 4 0s2 3 3.5-1"/><path d="M16 5l4.3 2.5v5L16 15l-4.3-2.5v-5z"/><path d="M5 5v4M3 7h4"/>'),
   'ink-eraser': svg('<path d="M13.5 4.5l5 5-7 7H8l-3-3z"/><path d="M9.5 8.5l5 5"/><path d="M3 20.5c2-2 3.5 1.5 5.5 0s3.5 1 5.5 0"/>'),
   eraser: svg('<path d="M14.5 4.5l5 5-9 9H6l-2.5-2.5z"/><path d="M10 9l5 5"/><path d="M11 18.5h9"/>'),
   'bond-single': svg('<line x1="5" y1="18" x2="19" y2="6"/>'),

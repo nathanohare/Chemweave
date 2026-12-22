@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { addSubtotals, removeSubtotals, outlineGroups, setCollapsed } from '../src/sheet/outline';
-import { refValues, unionParts } from '../src/sheet/chart';
+import { refValues, rowsLeftOut, unionParts } from '../src/sheet/chart';
 import { sparkShape, groupLimits, sparkLimits, sparklineAt, SPARK_DEFAULTS, type SparklineGroup } from '../src/sheet/sparklines';
 import { workOutLooks, newCondFormat, type CfHost } from '../src/sheet/conditional';
 import { writeResult } from '../src/sheet/query-sheet';
@@ -78,7 +78,7 @@ describe('PivotChart unions', () => {
     const d = { cols: 12, tiles: [{ id: 7, kind: 'chart', x: 0, y: 0, w: 4, h: 4, chart, pick: [{ level: 0, value: 'Pd' }] }] };
     const mask = chartPickMask(wb, d as never);
     // the Ni row, in the second block, is left out; the subtotal row between them isn't charted
-    expect([...(mask.get(wb.sheet) ?? [])].sort()).toEqual([2]);
+    expect([...(rowsLeftOut(mask, wb.sheet) ?? [])].sort()).toEqual([2]);
   });
 });
 

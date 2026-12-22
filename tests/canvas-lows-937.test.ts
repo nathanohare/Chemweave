@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
@@ -419,11 +419,12 @@ describe('Settings that change how labels are drawn', () => {
   /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
   const PREF_STAND_INS = [
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'arrowRules', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
     'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
+    'withRenamedTools', 'RENAMED_TOOLS',
     'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
     'arrowGaps', 'arrowRules', 'resonanceTips', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
@@ -935,6 +936,8 @@ describe('Pane edges and the ruler', () => {
 });
 
 describe('The Live Preview grip', () => {
+  // (the SI Project code is large: loading it is not part of the first test's time)
+  beforeAll(async () => { await import('../src/ui/si-mode'); }, 60000);
   const pointer = (type: string, x: number, o: { button?: number; buttons?: number } = {}) => {
     const e = new MouseEvent(type, { bubbles: true, clientX: x, button: o.button ?? 0, buttons: o.buttons ?? 0 }) as MouseEvent & { pointerId: number };
     Object.assign(e, { pointerId: 1 });

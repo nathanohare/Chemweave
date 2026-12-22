@@ -1,4 +1,4 @@
-import { SNAP_TIP } from '../design/ink';
+import { CONVERT_TIP, SNAP_TIP } from '../design/ink';
 // The program's commands in one place: each one's id (what command() runs), its name, what it
 // does (the tooltip) and the kinds of tab it works in, and the menus built from them. The first
 // step of moving every command here (design critique #18): the Insert menu is made from this
@@ -125,6 +125,7 @@ export const INSERT_MENU: MenuEntry[] = [
     { id: 'ink-eraser', label: 'Ink Eraser', modes: 'drawing slides design document sheet', title: 'Click or drag over ink to remove it, a stroke at a time' },
     '-',
     { id: 'ink-snap', label: 'Snap to Text', modes: 'drawing slides design document sheet', title: SNAP_TIP },
+    { id: 'ink-convert', label: 'Convert Ink with AI…', modes: 'drawing slides design document sheet', title: CONVERT_TIP },
     { id: 'pen-draws-ink', label: 'Pen Always Draws Ink', modes: 'drawing slides design document sheet', title: 'A stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool' },
   ] },
   '-',

@@ -7,13 +7,14 @@
 
 import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
-import { aromaticBondInRing } from './aromatic';
+import { aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
+import { diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { atomCharge } from '../label-charge';
 import { labelMarksGoTo } from './label-own-marks';
@@ -164,12 +165,16 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   // a dative bond leaves both atoms' valences as they were (H3N→BF3); a bond to a metal may be
   // a lone pair the atom gives it (PPh3, a bridging Cl, a pyridine N), so it may go past the valence
   let toMetal = 0, partial = false;
+  // (the 1½ ring bonds of an atom with four bonds or more, as a sugar ring's in some old files, can only be
+  // single where the ring has no alternating double bonds: looked for only there, as a flat ring atom has three)
+  const drawn = (doc.adj.get(a.id) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!));
+  const single = drawn.length > 3 ? drawnAsSingle(doc, drawn.filter((bid) => doc.bonds.get(bid)!.order === 1.5)) : null;
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     if (b.order === PARTIAL) partial = true;
     if (outsideValence(b)) continue;
     // a 1½ bond in no ring can't be aromatic: it is drawn, and counts, as single
-    orders.push(b.order === 1.5 && !aromaticBondInRing(doc, bid) ? 1 : b.order);
+    orders.push(b.order === 1.5 && (single?.has(bid) || !aromaticBondInRing(doc, bid)) ? 1 : b.order);
     if (isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1))) toMetal++;
   }
   // (a mass number above hydrogen's on a label typed hydrogen first, ¹³C on HC or HOCH2, is its heavy atom's)
@@ -197,6 +202,8 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   const ext = a.label && toMetal && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
+    // (N2 or O2 between two atoms, one bond on each of its atoms: within their valences)
+    else if (diatomicBridge(doc, a)) { /* nothing to say */ }
     else if (!atomLabelGraph(a, ext)) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)

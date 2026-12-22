@@ -21,7 +21,7 @@ import { setStereoShown, setStereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
-import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, setElectrons, setMolecule, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
+import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moleculeHeight, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, setElectrons, setMolecule, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
 import { isSmoothPath, reshapeFreeform } from '../design/freeform';
@@ -44,12 +44,14 @@ import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/l
 import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
-import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
+import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle, withSlideStyle } from '../deck/table-styles';
 import type { Measure } from '../text/layout';
 import { colourButton } from './colour-picker';
 import { centreEnd, haptoText, splitHapto } from '../chem/hapto';
 import { straightenAt } from '../chem/chemgeom';
 import type { EnergyData } from '../design/energy';
+import { newmanTextSize } from '../design/newman';
+import { bindNumericStep, setAutoNumber } from './num-range';
 import { TLC_LOOKS, GEL_LOOKS, LOCK_SPOTS_INFO, type PlateData } from '../design/plates';
 import { DIAGRAM_COLOURS, DIAGRAM_LAYOUTS, type DiagramData } from '../design/diagrams';
 import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, typeKey, typeText, type MetalCount } from '../chem/electrons';
@@ -172,9 +174,9 @@ export class StylePanel {
   /** Reaction step commands (set up by the app). */
   reaction: ReactionHooks | null = null;
   /** Energy diagrams (set up by the app): open the window, or redraw with some settings changed. */
-  energy: { edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<EnergyData>): void } | null = null;
+  energy: { edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<EnergyData>, onto?: object): void } | null = null;
   plate: {
-    edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<PlateData>): void;
+    edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<PlateData>, onto?: object): void;
     /** An MO diagram's level last pressed on the page (its place in the levels), to show its settings. */
     moLevel?(shapeId: number): number | null;
     moRename?(shapeId: number, level: number): void;
@@ -343,8 +345,9 @@ export class StylePanel {
     const shafts = r.equilibrium ? 'equilibrium' : r.shaftSpacing ? 'retro' : 'one';
     this.select('Shafts', SHAFTS, shafts, (v) => set('Arrow Shafts', (a) => {
       const w = a.lineWidth ?? lw;
-      if (v === 'equilibrium') return { equilibrium: true, shaftSpacing: undefined, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', sweep: 0, bez: undefined };
-      if (v === 'retro') return { equilibrium: false, shaftSpacing: w * 6, headStyle: 'full', tailStyle: 'none', headType: 'angle', headLength: w * 6, headWidth: w * 1.5, sweep: 0, bez: undefined };
+      // (two lines are drawn straight: bends left on the arrow would still be clicked on and saved)
+      if (v === 'equilibrium') return { equilibrium: true, shaftSpacing: undefined, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', sweep: 0, bez: undefined, elbow: undefined };
+      if (v === 'retro') return { equilibrium: false, shaftSpacing: w * 6, headStyle: 'full', tailStyle: 'none', headType: 'angle', headLength: w * 6, headWidth: w * 1.5, sweep: 0, bez: undefined, elbow: undefined };
       return { equilibrium: false, shaftSpacing: undefined, ...(a.equilibrium ? { headStyle: 'full', tailStyle: 'none' } : {}), ...(a.shaftSpacing ? { headType: 'solid', headLength: w * 10, headWidth: w * 2.5 } : {}) };
     }));
     if (!r.equilibrium) {
@@ -361,7 +364,10 @@ export class StylePanel {
         'Depth of the arrowhead\'s notch, measured from the tip. The full head length gives a plain triangle; less gives a swept-back head.');
     }
     if (!r.equilibrium && !r.shaftSpacing) {
-      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', () => ({ elbow: v || undefined, sweep: 0, bez: undefined })));
+      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', (a) => (
+        // (an arrow of two lines selected with it is drawn straight, so it takes no bends)
+        a.equilibrium || a.shaftSpacing ? { elbow: undefined } : { elbow: v || undefined, sweep: 0, bez: undefined }
+      )));
     }
     if (r.from || r.to) {
       const loose = (_a: Arrow) => ({ from: undefined, to: undefined } as Partial<Arrow>);
@@ -701,12 +707,14 @@ export class StylePanel {
     const set = (patch: Partial<typeof look>) => this.newman?.look(sh.id, patch);
     this.check('Idealized Angles', !!look.ideal, (v) => set({ ideal: v }), 'Bonds 120° apart on each atom and staggered at exactly 60°, as textbooks draw them. Clear it to draw the true angles.');
     const size = document.createElement('input');
-    size.type = 'number'; size.min = '4'; size.max = '72'; size.step = '0.5'; size.placeholder = 'Auto';
+    size.type = 'number'; size.min = '4'; size.max = '72'; size.placeholder = 'Auto';
+    bindNumericStep(size, 0.5, 4, 72);
+    setAutoNumber(size, newmanTextSize({ ...look, text: undefined }, this.doc.style.captionSize));
     size.value = tx.size !== undefined ? String(tx.size) : '';
     const apply = () => { const v = Number(size.value); const { size: _old, ...rest } = tx; set({ text: size.value.trim() !== '' && Number.isFinite(v) ? { ...rest, size: Math.max(4, Math.min(72, v)) } : rest }); };
     size.addEventListener('change', apply);
     size.addEventListener('keydown', (e) => { if (e.key === 'Enter') { apply(); size.blur(); } e.stopPropagation(); });
-    this.row('Text Size', size, "In points. Empty: 2 points smaller than the drawing's caption text.");
+    this.row('Text Size', size, "In points. Empty: 2 points smaller than the drawing's caption text, and at least 5.");
     this.check('Bold', !!tx.bold, (v) => set({ text: { ...tx, bold: v || undefined } }));
     this.check('Italic', !!tx.italic, (v) => set({ text: { ...tx, italic: v || undefined } }));
     if (!saw) this.check('Auto-Scale Text', !!tx.auto, (v) => set({ text: { ...tx, auto: v } }), 'Make the labels smaller, down to 70%, where they would not fit at full size.');
@@ -776,7 +784,7 @@ export class StylePanel {
     if (mo.molecule && !molecule) kinds.splice(kinds.length - 1, 0, [mo.molecule, 'Other Molecule']);
     const kind = mo.molecule ? mo.molecule : sides.left === MO_CUSTOM && sides.right === MO_CUSTOM ? MO_CUSTOM : MO_TWO_ATOMS;
     // a ready-made molecule has twice the levels of most two-atom diagrams: one shorter than 22 bond lengths grows to that, so its names stay apart
-    const tall = Math.round(22 * this.doc.style.bondLength);
+    const tall = moleculeHeight(this.doc.style.bondLength);
     this.select('Molecule', kinds, kind, (v) => this.plate?.restyle(sh.id, { mo: setMolecule(mo, v), ...(moMolecule(v) && d.h < tall ? { h: tall } : {}) }));
     const opts: Opt<string>[] = [...MO_ATOMS.map((a): Opt<string> => [a.id, a.name]), [MO_CUSTOM, 'Custom']];
     // the list in groups: the atoms by period, then the single orbitals (Custom on its own)
@@ -1344,8 +1352,8 @@ export class StylePanel {
     const styleNow = slideTableStyle(t.style)?.id ?? `lines-${t.lines}`;
     const styles: Opt<string>[] = [...TABLE_LINES.map(([k, label]): Opt<string> => [`lines-${k}`, `No style: ${/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`]), ...SLIDE_TABLE_STYLES.map((x): Opt<string> => [x.id, x.name])];
     this.select('Table style', styles, styleNow, (v) => {
-      if (v.startsWith('lines-')) { const { style: _, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
-      else set('Table Style', { ...t, style: v });
+      if (v.startsWith('lines-')) { const { style: _, styleColor: _c, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
+      else set('Table Style', withSlideStyle(t, v));
     });
     if (slideTableStyle(t.style)) {
       // PowerPoint's Table Style Options
@@ -1374,8 +1382,8 @@ export class StylePanel {
         ['Split Cells', 'Split a joined cell back into single cells', spanOf(t, cell.r, cell.c) > 1 || rowSpanOf(t, cell.r, cell.c) > 1 ? () => set('Split Cell', splitCell(t, cell.r, cell.c), cell) : null],
       ]);
       const own = t.rows[cell.r][cell.c]?.fill;
-      this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
-        undefined, slideCellLook(t, cell.r, cell.c)?.fill);
+      this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, noFill: _n, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
+        undefined, t.rows[cell.r][cell.c]?.noFill ? undefined : slideCellLook(t, cell.r, cell.c)?.fill);
     }
     const size = t.size ?? this.doc.style.captionSize;
     this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table Text Size', resizeTableText(t, v)),
@@ -2317,8 +2325,11 @@ export class StylePanel {
 }
 
 /** Text with subscript and superscript characters (PPh₃, d⁸) shown with real sub and sup elements. */
-function scripted(text: string): DocumentFragment {
+export function scripted(text: string): DocumentFragment {
   const f = document.createDocumentFragment();
+  // (a charge's sign typed on the line after its raised number, O²−, is raised with it; not a minus
+  // or dash between two things, d⁸−d⁸, 10²−10³ or x²- y²)
+  text = text.replace(/([⁰¹²³⁴-⁹])([+−-])(?![\p{L}\p{N}(\[]| \d| \p{L}[⁰¹²³⁴-⁹](?![+−⁺⁻-]))/gu, (_, d: string, s: string) => d + (s === '+' ? '⁺' : '⁻'));
   for (const m of text.matchAll(/([₀-₉]+)|([⁰¹²³⁴-⁹⁺⁻]+)|([^₀-₉⁰¹²³⁴-⁹⁺⁻]+)/g)) {
     if (m[3]) { f.append(m[3]); continue; }
     const el = document.createElement(m[1] ? 'sub' : 'sup');

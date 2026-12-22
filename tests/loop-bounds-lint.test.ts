@@ -81,7 +81,6 @@ export const KNOWN: Record<string, number> = {
   'src/palettes.ts': 1,
   'src/print-layout.ts': 1,
   'src/recognise/measure.ts': 5,
-  'src/recognise/reader.ts': 1,
   'src/render/emf-read.ts': 2,
   'src/render/fills.ts': 3,
   'src/render/image-header.ts': 1,

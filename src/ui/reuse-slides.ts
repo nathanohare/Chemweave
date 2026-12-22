@@ -6,6 +6,7 @@ import { foldIntoInfo } from './info-tip';
 import type { Deck } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
+import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
 
 export interface ReuseChoice { indices: number[]; keep: boolean }
 
@@ -43,7 +44,7 @@ export function pickReuseSlides(name: string, from: Deck, keep: boolean, wording
     };
     const hgt = Math.round((W * from.size.h) / from.size.w);
     // the pictures are painted a few at a time once the window is up (a long file's slides at once would hold it back)
-    const todo: [HTMLCanvasElement, number][] = [];
+    const todo: LabelledPaint[] = [];
     for (let i = 0; i < n; i++) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -53,7 +54,7 @@ export function pickReuseSlides(name: string, from: Deck, keep: boolean, wording
       c.className = 'tg-thumb';
       c.style.width = `${W}px`;
       c.style.height = `${hgt}px`;
-      todo.push([c, i]);
+      todo.push(labelledPaint(() => from.slides[i] && from.docOf(i), () => paintSlide(c, W, hgt, window.devicePixelRatio || 1, from.page(i), from.docOf(i))));
       const label = document.createElement('span');
       label.className = 'muted tg-size';
       const title = [...from.docOf(i).captions.values()].find((x) => x.ph === 'title')?.runs.map((r) => r.text).join('').trim();
@@ -114,7 +115,8 @@ export function pickReuseSlides(name: string, from: Deck, keep: boolean, wording
         if (idle) paintSome();
       }, 60);
     });
-    d.addEventListener('close', () => { closed = true; unwatch(); clearTimeout(timer); d.remove(); resolve(result); });
+    const labels = repaintWhenLabels(() => !closed, () => every);
+    d.addEventListener('close', () => { closed = true; unwatch(); labels(); clearTimeout(timer); d.remove(); resolve(result); });
     document.body.append(d);
     mark();
     d.showModal();
@@ -123,8 +125,7 @@ export function pickReuseSlides(name: string, from: Deck, keep: boolean, wording
       if (closed) return;
       const t0 = performance.now();
       while (todo.length && performance.now() - t0 < 30) {
-        const [c, i] = todo.shift()!;
-        try { paintSlide(c, W, hgt, window.devicePixelRatio || 1, from.page(i), from.docOf(i)); } catch { /* left blank */ }
+        try { todo.shift()!(); } catch { /* left blank */ }
       }
       if (todo.length) setTimeout(paintSome, 0);
     };
