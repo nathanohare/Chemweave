@@ -16,6 +16,7 @@ import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
@@ -760,4 +761,15 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
     out.push({ role: w.role, atoms: it.atoms, ...(cap ? { cap } : {}), species });
   }
   return out;
+}
+
+/**
+ * A label with no bonds that is an ion of two or more charges and several atoms, SO4 with its 2− typed (SO4--) or beside
+ * it (`charge`): its atoms with a charge on each of two oxygens, as the same text in a text box reads. Null for any other label.
+ */
+export function loneIon(label: string, charge: number): MiniGraph | null {
+  const q = charge || labelCharge(label);
+  if (Math.abs(q) < 2 || Math.abs(q) > 4 || (charge && labelCharge(label))) return null;
+  const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
+  return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
 }

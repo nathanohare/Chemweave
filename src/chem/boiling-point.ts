@@ -76,6 +76,9 @@ function tidy(text: string): string {
     .replace(/(\d) ?[x×] ?10 ?\^? ?([-−+]?)(\d{1,3})(?=[ \]]|[a-z])/gi, (_m, a: string, sign: string, e: string) => `${a}e${sign && sign !== '+' ? '-' : ''}${e}`);
 }
 
+/** A temperature's text going on to say that the compound breaks down there, past the same value in another unit: "(392 °F) (decomposes)", ", dec.", " with slight decomposition". */
+const BREAKS_AFTER = /^(?: ?\([^()]{1,20}\))? ?[,(]? ?(?:with |and |under )?(?:slight |some |partial |rapid )?(?:dec(?![a-z])|decomp|explo)/i;
+
 interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at. */ breaksAt: boolean }
 
 /** The boiling points one text gives, each with the pressure written with it. */
@@ -122,7 +125,9 @@ function readings(text: string): Reading[] {
         mmHg = toNum(sub[1]);
         pressure = `${sub[1]} mmHg`;
       } else if (REDUCED.test(own) || /vacuum|vacuo|reduced pressure/i.test(before)) mmHg = NaN;
-      out.push({ c, mmHg, pressure, breaksAt: /decompos|explode/i.test(before) && !/boil|distil|\bb\.?p\b/i.test(before) });
+      // (said before the temperature, "decomposes at 200 °C", or right after it, "200 °C (decomposes)", "290 °C with decomposition")
+      const breaksAt = (/decompos|explode/i.test(before) || BREAKS_AFTER.test(own)) && !/boil|distil|\bb\.?p\b/i.test(before);
+      out.push({ c, mmHg, pressure, breaksAt });
     });
   }
   return out;

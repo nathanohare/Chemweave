@@ -3017,6 +3017,11 @@ const WHOLE_FORMULAS: Record<string, string> = Object.assign(Object.create(null)
   B2cat2: 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1', 'B2(cat)2': 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1',
 });
 
+/** I3 and Br3 whose − is kept beside the label: the atoms of I3− and Br3−, the one the charge goes on first (atomLabelGraph). */
+const BARE_IONS: Record<string, MiniGraph | undefined> = Object.assign(Object.create(null) as Record<string, MiniGraph>, {
+  I3: parseSmiles('I(I)I'), Br3: parseSmiles('Br.BrBr'),
+});
+
 const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);
 
 function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead {
@@ -3152,6 +3157,9 @@ export const readingBonds = (label: string, ext: number, charge: number): number
  * electron on the far atom. Undefined for any other label or charge, read as readingBonds says.
  */
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
+  // (N2+ and O2+ with the + typed: the same ions)
+  const typed = ext === 0 && !charge ? /^(N2|O2)\+$/.exec(label.trim()) : null;
+  if (typed) return chargedDiatomic(typed[1], ext, 1);
   const order = ext === 0 && !NICKNAMES[label.trim()] ? diatomicOrder(label) : undefined;
   if (!order || (charge !== 1 && charge !== -1 && charge !== -2)) return undefined;
   const z = label.trim()[0] === 'N' ? 7 : 8;
@@ -3473,6 +3481,9 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   if (a.charge === 1 && ext === 1 && a.label?.trim() === 'N2') return labelGraph(a.label, 0);
   // (SO2 with a − beside it, from the charge tool or a file, is a sulfinate, S(=O)O−, not an S− with two oxo)
   if (a.charge === -1 && ext === 1 && /^S(?:O2|\(O\)2|\(O2\))$/.test(a.label?.trim() ?? '')) return SULFINIC;
+  // (I3 or Br3 alone with a − beside it is the ion I3− and Br3− are, its atoms joined as they are there: the − is the caller's to add)
+  const ion = ext === 0 && a.charge === -1 ? BARE_IONS[a.label?.trim() ?? ''] : undefined;
+  if (ion) return ion;
   return a.label ? labelGraph(a.label, ext, a.charge ? undefined : bonds) : null;
 }
 

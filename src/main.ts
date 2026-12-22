@@ -20250,7 +20250,7 @@ function groupTipTarget(e: PointerEvent) {
   const pad = 2 / Math.max(1e-6, renderer.view.scale);
   if (!renderer.atomInfo(d, a).boxes.some((b) => p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad)) return null;
   const joins = labelTipJoins(d, a);
-  return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), x: e.clientX, y: e.clientY };
+  return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), ...(a.charge ? { charge: a.charge } : {}), x: e.clientX, y: e.clientY };
 }
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date
 renderer.overlay.addEventListener('pointermove', (e) => labelTips.over(groupTipTarget(e)));

@@ -6,6 +6,7 @@ import { groupFormula } from './group-formula';
 import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
 import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { withLabelCharge } from './label-own-marks';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 
@@ -65,7 +66,7 @@ export interface LabelTip {
  * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
  * propyl group), the tip shows the group, not the name's entry.
  */
-export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[]): LabelTip | null {
+export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[], charge = 0): LabelTip | null {
   const text = label.trim();
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
@@ -73,7 +74,9 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const own = !!group && !nameStandsForGroup({ label: text, group });
   // (N2 or O2 between two atoms, a bond on each: labelTipJoins gives one of them its second atom)
   const pair = !own && ext.length === 2 && joins?.length === 2 && joins[0] + joins[1] === 1 && ext[0] === ext[1] ? bridgeOrder(text, ext[0]) : 0;
-  const read = labelGraph(text, Math.round(sum), ext.length);
+  // (a charge beside the label, N2 or SO2 from the charge tool, is read with it and shown on its atom, as in a saved file)
+  const plain = charge ? atomLabelGraph({ label: text, charge }, Math.round(sum), ext.length) : labelGraph(text, Math.round(sum), ext.length);
+  const read = plain && withLabelCharge(plain, text, charge, sum);
   const g = own ? atomLabelGraph({ label: text, group }, 0) : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;

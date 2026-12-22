@@ -300,7 +300,7 @@ describe('Stereo Group\'s number when the kind of group is changed', () => {
 
 describe('a linked Newman projection worked out again after an Undo', () => {
   /** Butane with its projection, its last carbon then made N; `after` edits, the last of them undone; then the recalculation. */
-  function redone(after: (doc: Doc, frame: number) => void) {
+  function redone(after: (doc: Doc, frame: number) => void, kind: 'newman' | 'sawhorse' = 'newman') {
     const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 5 }) : k === 'canvas' ? document.createElement('canvas') : () => ctx), set: () => true });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
     const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
@@ -311,7 +311,7 @@ describe('a linked Newman projection worked out again after an Undo', () => {
     const ids = chain(doc, 0, 6);
     doc.edit('d', () => { const n = doc.addAtom(42, 0); doc.addBond(ids[2], n.id, 1); ids.push(n.id); });
     const g = (atom: number, angle: number, label: string) => ({ atom, angle, label, size: 1 });
-    const data = (end: string): NewmanData => ({ kind: 'newman', turn: 0, conformer: 0, source: 'stable', look: structuredClone(NEWMAN_LOOK), front: [g(1, 0, 'CH3'), g(2, 120, 'H'), g(3, 240, 'H')], back: [g(4, 60, end), g(5, 180, 'H'), g(6, 300, 'H')],
+    const data = (end: string): NewmanData => ({ kind, turn: 0, conformer: 0, source: 'stable', look: structuredClone(NEWMAN_LOOK), front: [g(1, 0, 'CH3'), g(2, 120, 'H'), g(3, 240, 'H')], back: [g(4, 60, end), g(5, 180, 'H'), g(6, 300, 'H')],
       link: { atoms: ids, front: ids[1], back: ids[2], key: structureKey(doc, ids) } });
     const frame = editor.putNewmanProjection(data('CH3'), { at: { x: 200, y: 200 } })!;
     doc.edit('N', () => doc.updateAtom(ids[3], { z: 7 }));
@@ -333,5 +333,13 @@ describe('a linked Newman projection worked out again after an Undo', () => {
   it('an undone edit of the projection itself can\'t be redone over its new parts', () => {
     const { doc } = redone((d, frame) => d.edit('Move', () => { const s = d.shapes.get(frame)!; d.updateShape(frame, { x1: s.x1 + 5, x2: s.x2 + 5 }); }));
     expect(doc.canRedo()).toBe(false);
+  });
+  it('nor an undone edit of a bond of a sawhorse projection, whose atoms are drawn anew', () => {
+    const { doc } = redone((d, frame) => d.edit('Bold', () => {
+      const own = new Set(d.shapes.get(frame)!.frame!.atoms);
+      d.updateBond([...d.bonds.values()].find((b) => own.has(b.a1) && own.has(b.a2))!.id, { display: 'bold' });
+    }), 'sawhorse');
+    while (doc.canRedo()) doc.redo();
+    expect([...doc.bonds.values()].filter((b) => !doc.atoms.has(b.a1) || !doc.atoms.has(b.a2))).toEqual([]);
   });
 });

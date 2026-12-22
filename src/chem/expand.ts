@@ -96,8 +96,8 @@ export function placeFreeLigand(doc: Doc, t: Template, at: Vec, scale = 1, color
   return ids;
 }
 
-/** N2 on one bond with a + from the charge tool: a diazonium (atomLabelGraph). */
-const isChargedN2 = (a: Atom, ext: number): boolean => ext === 1 && a.charge === 1 && !a.group && a.label?.trim() === 'N2';
+/** N2 on one bond with a +, from the charge tool or typed: a diazonium (atomLabelGraph). */
+const isChargedN2 = (a: Atom, ext: number): boolean => ext === 1 && !a.group && (a.charge === 1 ? a.label?.trim() === 'N2' : !a.charge && a.label?.trim() === 'N2+');
 
 /** SMILES (the first atom where the label joins) for what a label stands for, or null. `bonds`: how many lines its valence `ext` is (labelGraph). */
 export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null {
@@ -143,7 +143,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
   // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and
   // the label is that atom already, so it is left as it is)
-  if (!a.group && shownValence(doc, a.id, labelWithoutCharge(a.label, a.z), a.z, a.charge) !== undefined) return null;
+  if (!a.group && !isChargedN2(a, deg) && shownValence(doc, a.id, labelWithoutCharge(a.label, a.z), a.z, a.charge) !== undefined) return null;
   // (the mass number of a later atom of the label, the ¹¹⁹Sn of H3SnCH2, goes on that atom, as in a file)
   if (!a.group && a.isotope && !NICKNAMES[a.label]) {
     const g = labelGraph(a.label, deg);

@@ -14,7 +14,7 @@ import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainM
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
@@ -24,12 +24,12 @@ import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
-import { labelMarksGoTo } from '../chem/label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { captionSpecies } from '../chem/species';
+import { captionSpecies, loneIon } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { drawnDepthWedges } from '../chem/ring-views';
@@ -1536,7 +1536,17 @@ class CdxmlWriter {
     const bridge = diatomicBridge(this.doc, a);
     if (bridge) { joins.clear(); joins.set(bridge.second, { k: 1, dative: false }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
-    const g = bridge?.graph ?? chargedDiatomic(label, ext - later, a.charge) ?? labelGraph(label, readingBonds(label, ext - later, a.charge), this.doc.degree(a.id));
+    const ion = !a.group && !(this.doc.adj.get(a.id) ?? []).length ? loneIon(label, a.charge) : null;
+    if (ion) {
+      n.removeAttribute('Element');
+      n.setAttribute('NodeType', 'Fragment');
+      n.insertBefore(this.innerFragment(a, ion, donations), n.firstChild);
+      return;
+    }
+    const bonds = readingBonds(label, ext - later, a.charge);
+    const diatomic = chargedDiatomic(label, ext - later, a.charge);
+    // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
+    const g = bridge?.graph ?? diatomic ?? (a.group || bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1561,7 +1571,9 @@ class CdxmlWriter {
     }
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
-    const inner = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
+    const read = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
+    // (the charge beside the label is on one of the group's atoms, as in a molfile: another program reads the inner atoms)
+    const inner = a.group || bridge || diatomic ? read : withLabelCharge(read, label, a.charge, ext - later);
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
   }
 
@@ -1699,6 +1711,8 @@ class CdxmlWriter {
     const L = doc.style.bondLength * (a.s ?? 1);
     const across = { x: -away.y, y: away.x };
     const ids: string[] = [];
+    // (and one on the O of HOCH2, whose first atom is the C, on that O: labelIsotopeAtom)
+    const isoAt = a.isotope && g.atoms.length ? a.group || !a.label ? (labelMarksGoTo(a.z, g.atoms[0].z, null, a.isotope) ? 0 : -1) : labelIsotopeAtom(a.label, a.z, g.atoms.map((m) => m.z), a.isotope) : -1;
     g.atoms.forEach((m, i) => {
       // a simple zig-zag away from the structure; ChemDraw lays it out properly if the label is expanded
       const p = { x: a.x + away.x * L * 0.87 * i + across.x * (i % 2) * L * 0.5, y: a.y + away.y * L * 0.87 * i + across.y * (i % 2) * L * 0.5 };
@@ -1711,7 +1725,7 @@ class CdxmlWriter {
         // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom;
         // and the drawn atom's own, a ¹³C labelled CH2OH, on the label's first atom when that is the
         // atom's element, as the molfile writer puts it; coordinators #1346)
-        Isotope: !m.dummy && m.iso ? m.iso : i === 0 && !m.dummy && a.isotope && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, a.isotope) ? a.isotope : null,
+        Isotope: !m.dummy && m.iso ? m.iso : i === isoAt && !m.dummy ? a.isotope : null,
         Radical: m.rad === 2 ? 'Doublet' : i === 0 && !m.dummy && a.radical && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, 'radical') ? a.radical[0].toUpperCase() + a.radical.slice(1) : null,
         NumHydrogens: m.hCount === 0 || donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,

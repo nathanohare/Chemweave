@@ -869,6 +869,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
       const plain = (x: FAtom | undefined) => !!x && x.sym === g.label[0] && !x.label && !x.charge && !x.iso && !x.rad && !x.enh && !x.map && !x.hCount;
       const metals = crossing.filter((x) => isMetal(elementNumber(mol.atoms[inG.has(x.a) ? x.b : x.a].sym) ?? 0)).length;
       if (g.atoms.length === 2 && plain(a) && plain(b) && crossing.length === 2 && inside.length === 1 && metals < 2
+        // (not an azo group drawn cis or trans, which the label couldn't say)
+        && !(inside[0].order === 2 && crossing[0].order === 1 && inside[0].stereo !== 'wavy')
         && crossing.every((x) => !x.dative && !x.hbond && x.order === crossing[0].order) && bridgeOrder(g.label, crossing[0].order) === inside[0].order) {
         mol.atoms[p] = { sym: g.label, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, label: true };
         drop.add(q);
@@ -1851,12 +1853,15 @@ export function readKet(text: string): FScene | null {
       // (Ketcher's expanded: true, a group shown with its atoms, keeps them)
       const sup = (m.sgroups ?? []).filter((s) => s.type === 'SUP').map((s) => ({ atoms: (s.atoms as number[] | undefined) ?? [], label: (s.name as string | undefined) ?? '', ...(s.expanded === true ? { expanded: true } : {}) }));
       // (Ketcher's multiple groups and repeat units: the drawn unit's atoms, with its count, mul, or its label, subscript)
-      const units = (Array.isArray(m.sgroups) ? m.sgroups : []).filter((s) => s?.type === 'MUL' || s?.type === 'SRU').map((s): RepeatUnit => ({
+      // (as many as a drawing takes, as readMol reads a Marvin file's: the rest are counted for the note)
+      const repeats = (Array.isArray(m.sgroups) ? m.sgroups : []).filter((s) => s?.type === 'MUL' || s?.type === 'SRU');
+      const unitsLeft = Math.max(0, repeats.length - MAX_REPEAT_UNITS);
+      const units = repeats.slice(0, MAX_REPEAT_UNITS).map((s): RepeatUnit => ({
         atoms: Array.isArray(s.atoms) ? (s.atoms as unknown[]).map((k) => (Number.isInteger(k) ? k as number : -1)) : [],
         ...(s.type === 'MUL' ? { label: String(s.mul ?? ''), multiple: true } : { label: typeof s.subscript === 'string' ? s.subscript : '' }),
       }));
       const otherGroups = (Array.isArray(m.sgroups) ? m.sgroups : []).filter((s) => OTHER_KET_GROUPS.has(String(s?.type))).length;
-      scene.mols.push(contract({ atoms, bonds, ...(units.length ? { units } : {}), ...(otherGroups ? { otherGroups } : {}) }, clearOfUnits(sup, units)));
+      scene.mols.push(contract({ atoms, bonds, ...(units.length ? { units } : {}), ...(unitsLeft ? { unitsLeft } : {}), ...(otherGroups ? { otherGroups } : {}) }, clearOfUnits(sup, units)));
     } else if (n.type === 'arrow') {
       const d = n.data as { mode?: string; pos?: KetPoint[] } | undefined;
       const [p, q] = d?.pos ?? [];

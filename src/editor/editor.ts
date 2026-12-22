@@ -4686,7 +4686,7 @@ export class Editor {
     // last and an edit after it undone, that edit can still be redone, as beside an attached descriptor's
     // new text; not one that changed the projection itself, whose parts are drawn anew here)
     const f = old?.frame, mark = old?.newman?.mark;
-    const parts = old ? [`s${old.id}`, ...[...(f?.shapes ?? []), ...(mark?.shapes ?? [])].map((x) => `s${x}`), ...[...(f?.arrows ?? []), ...(mark?.arrows ?? [])].map((x) => `r${x}`), ...(f?.captions ?? []).map((x) => `c${x}`), ...(f?.atoms ?? []).map((x) => `a${x}`)] : [];
+    const parts = old ? [`s${old.id}`, ...[...(f?.shapes ?? []), ...(mark?.shapes ?? [])].map((x) => `s${x}`), ...[...(f?.arrows ?? []), ...(mark?.arrows ?? [])].map((x) => `r${x}`), ...(f?.captions ?? []).map((x) => `c${x}`), ...(f?.atoms ?? []).flatMap((x) => [`a${x}`, ...(doc.adj.get(x) ?? []).map((b) => `b${b}`)])] : [];
     const joins = !!old && !!opts.amend && doc.topStep === opts.amend && !doc.redoHolds(parts);
     if (opts.amend) doc.amend(label, run, typeof opts.amend === 'object' ? opts.amend : undefined, joins); else doc.edit(label, run);
     if (frame !== null && !opts.amend) this.selectOnly({ kind: 'shape', id: frame });
