@@ -3,6 +3,7 @@
 // Exported pictures, redrawn structures, two-arrow steps and opened objects, beside
 // a-export-951.test.ts. Each test fails without its fix. The photos and drawings are made here; a
 // canvas and a decoder stand in for the browser's.
+import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow, type Shape } from '../src/model';
@@ -126,6 +127,27 @@ describe('a small crop of a photo of more than 16 million pixels', () => {
   });
 });
 
+/** The pixels of an 8-bit RGBA PNG (PNG specification, 9.2: each row starts with its filter). */
+const pngPixels = (png: Uint8Array) => {
+  const v = new DataView(png.slice().buffer);
+  const w = v.getUint32(16), h = v.getUint32(20);
+  expect([png[24], png[25]]).toEqual([8, 6]);
+  const idat: Uint8Array[] = [];
+  for (let at = 8; at < png.length;) {
+    const n = v.getUint32(at);
+    if (String.fromCharCode(...png.subarray(at + 4, at + 8)) === 'IDAT') idat.push(png.subarray(at + 8, at + 8 + n));
+    at += n + 12;
+  }
+  const raw = inflateSync(Buffer.concat(idat)), row = w * 4 + 1, out = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let i = 0; i < w * 4; i++) {
+    const a = i >= 4 ? out[y * w * 4 + i - 4] : 0, b = y ? out[(y - 1) * w * 4 + i] : 0, c = i >= 4 && y ? out[(y - 1) * w * 4 + i - 4] : 0;
+    const f = raw[y * row], p = a + b - c;
+    const near = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
+    out[y * w * 4 + i] = raw[y * row + 1 + i] + [0, a, b, (a + b) >> 1, near][f];
+  }
+  return (x: number, y: number) => [...out.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)];
+};
+
 describe('Command line ▸ a very tall, thin SVG picture', () => {
   it('is made no taller than its box', async () => {
     const svg = (w: number, h: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#336699"/></svg>`;
@@ -134,6 +156,25 @@ describe('Command line ▸ a very tall, thin SVG picture', () => {
       const v = new DataView((await svgPng(svg(1, h), 50, 70)).slice().buffer);
       expect([v.getUint32(16), v.getUint32(20)]).toEqual([1, 70]);
     }
+    // (so tall that at the longest side a picture can have, 16,000 pixels, it is under half a pixel wide: pressed to its box, or to that side when only a width is asked for)
+    for (const h of [32001, 40000, 1e6, 1e9]) {
+      const v = new DataView((await svgPng(svg(1, h), 50, 70)).slice().buffer);
+      expect([v.getUint32(16), v.getUint32(20)], String(h)).toEqual([1, 70]);
+      const free = new DataView((await svgPng(svg(1, h), 50)).slice().buffer);
+      expect(free.getUint32(16), String(h)).toBe(1);
+      expect(free.getUint32(20), String(h)).toBeGreaterThan(15000);
+      expect(free.getUint32(20), String(h)).toBeLessThanOrEqual(16000);
+    }
+    // (and one as wide: its box is 50 by 1)
+    for (const w of [1000, 40000, 1e6, 1e9]) {
+      const v = new DataView((await svgPng(svg(w, 1), 50, 70)).slice().buffer);
+      expect([v.getUint32(16), v.getUint32(20)], String(w)).toEqual([50, 1]);
+    }
+    // (what is in it is still drawn: a file with a prolog, and a blue top half over a red one)
+    const halves = `<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY c "#0000ff">]><svg xmlns="http://www.w3.org/2000/svg" width="1" height="50000" viewBox="0 0 2 100000"><rect width="2" height="50000" fill="&c;"/><rect y="50000" width="2" height="50000" fill="#ff0000"/></svg>`;
+    const px = pngPixels(await svgPng(halves, 50, 70));
+    expect(px(0, 5)).toEqual([0, 0, 255, 255]);
+    expect(px(0, 64)).toEqual([255, 0, 0, 255]);
   }, 60000);
 });
 

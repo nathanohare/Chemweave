@@ -1263,7 +1263,7 @@ export class DocLayouter {
         // the room it takes with the paragraphs kept with it, up to `last`, and the start of the one after them (with
         // the footnotes of them all); null when that is taller than a page
         const kept = (last: number): { need: number; ids: number[] } | null => {
-          let need = before() + sum(hs) + (ps.spaceAfter ?? 0);
+          let need = before() + sum(hs) + (ps.spaceAfter ?? 0) + (bRoom?.below[p] ?? 0);
           const ids = pl.flatMap(lineFeet);
           for (let q = p + 1; q < n; q++) {
             const next = laid[q].lines;

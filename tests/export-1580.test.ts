@@ -208,6 +208,14 @@ describe('Keep with next over several paragraphs', () => {
     }
   });
 
+  it('counts the room of a border below the heading itself', () => {
+    const edge = { w: 6, color: '#000000' };
+    for (const text of [{ keepLines: true }, {}]) for (let gap = 0; gap < 14; gap++) {
+      const got = placed([['Section', { keepNext: true, spaceAfter: gap, border: { bottom: edge } } as unknown as Partial<ParaStyle>], [LONG, text]]);
+      for (const [head, next] of got) expect(next).toBe(head);
+    }
+  });
+
   it('moves a heading with its title above a long paragraph, itself kept with the next, that has to split', () => {
     const huge = Array.from({ length: 8 }, () => LONG).join(' ');
     const got = placed([['Section', { keepNext: true }], ['Compound', { keepNext: true }], [huge, { keepNext: true }], ['end', {}]]);
