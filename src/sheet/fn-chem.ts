@@ -27,6 +27,9 @@ const ALIASES: Record<string, string> = {
 /** A group's name without its spaces, hyphens and capitals: t-Bu is TBU (t-butyl has its own values, -0.10 and -0.20). */
 const plainGroup = (group: string) => group.trim().replace(/[\s−–-]/g, '').toUpperCase();
 
+/** Table groups whose hyphen says which group they are: S-OMe (S–O–CH3) is not SOMe, the sulfoxide S(=O)CH3. */
+const HYPHENED = new Map<string, Hammett>(HAMMETT.filter((h) => h.group === 'S-OMe').map((h) => [h.group.toUpperCase(), h]));
+
 /** Every group of the Knowledge Base's Hammett table, by its name there: what HAMMETT(…,"group") gives. */
 const TABLE_GROUPS = new Map<string, Hammett>(HAMMETT.map((h) => [plainGroup(h.group), h]));
 
@@ -34,8 +37,9 @@ const TABLE_GROUPS = new Map<string, Hammett>(HAMMETT.map((h) => [plainGroup(h.g
 export function hammettSigma(group: string, position = 'para'): number | null {
   // (own names only: toString or constructor isn't a group)
   const own = (k: string) => (Object.hasOwn(ALIASES, k) ? ALIASES[k] : undefined);
-  const key = own(plainGroup(group)) ?? own(group.trim());
-  const listed = key ? undefined : TABLE_GROUPS.get(plainGroup(group));
+  const hyphened = HYPHENED.get(group.trim().replace(/[−–]/g, '-').toUpperCase());
+  const key = hyphened ? undefined : own(plainGroup(group)) ?? own(group.trim());
+  const listed = key ? undefined : hyphened ?? TABLE_GROUPS.get(plainGroup(group));
   if (!key && !listed) return null;
   const p = position.trim().toLowerCase().replace(/[−–]/g, '-');
   const i = p === 'm' || p === 'meta' ? 0 : p === 'p-' || p === 'para-' || p === 'p minus' || p === 'para minus' ? 2 : p === 'p' || p === 'para' ? 1 : -1;

@@ -234,7 +234,7 @@ export const TABLE_I = `43|H|hydrogen|0.00|0.00|0.03|0.00||[*][H]
 139|NHCONH2|ureido|-0.03|-0.24|0.09|-0.33|156|[*]NC(N)=O
 140|N(Me)NO2|methyl(nitro)amino|0.49|0.61|0.43|0.18|112|[*]N(C)[N+](=O)[O-]
 141|NHCSNH2|thioureido|0.22|0.16|0.26|-0.10|158|[*]NC(N)=S
-145|SOMe|methoxysulfanyl|0.21|0.17|0.24|-0.07|74|[*]SOC
+145|S-OMe|methoxysulfanyl|0.21|0.17|0.24|-0.07|74|[*]SOC
 146|OS(=O)CH3|methanesulfinyloxy|0.44|0.45|0.43|0.02|74|[*]OS(C)=O
 147|S(O)OMe|methoxysulfinyl|0.50|0.54|0.47|0.07|74|[*]S(=O)OC
 149|SSO2Me|(methylsulfonyl)sulfanyl|0.43|0.54|0.38|0.16|74|[*]SS(C)(=O)=O

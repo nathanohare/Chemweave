@@ -396,7 +396,10 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
  */
 export function parseUserTable(text: string, title: string, id: string): KbTable | null {
   const plain = text.replace(/\r\n?/g, '\n');
-  const sep = (plain.split('\n').find((l) => l.trim()) ?? '').includes('\t') ? '\t' : ',';
+  // (a heading with a line break in it, in quotes, is stepped over: the first tab or comma after it says which text this is)
+  const wrapped = /^\s*"(?:[^"\t]|"")*"(?=[\t,\n])/.exec(plain.slice(0, 20_000));
+  const heading = wrapped?.[0].trim().includes('\n') ? plain.slice(wrapped[0].length) : plain;
+  const sep = (heading.split('\n').find((l) => l.trim()) ?? '').includes('\t') ? '\t' : ',';
   // the rows, read over the whole text rather than line by line: a quoted cell may hold a line
   // break, as a spreadsheet's CSV writes one (tab-separated text keeps its quotes as typed, but for a
   // cell with a line break in it, which a spreadsheet's copy puts in quotes: quotedLines). A quote

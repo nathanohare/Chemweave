@@ -65,6 +65,8 @@ describe('tables added to the Knowledge Base', () => {
     for (const sep of ['\t', ',']) {
       expect(rows(`Name${sep}Note\r\nExample${sep}"One\r\n""Two"""\r\nOther${sep}Three`))
         .toEqual([{ name: 'Example', note: 'One\n"Two"' }, { name: 'Other', note: 'Three' }]);
+      // (the first heading too: the text is tab-separated or comma-separated by what comes after it)
+      expect(rows(`"Name\n(short)"${sep}Note\nOne${sep}Two`).map((r) => Object.values(r))).toEqual([['One', 'Two']]);
     }
   });
 
@@ -169,6 +171,10 @@ it('SIGMA takes every group by its name in the Hammett table', () => {
   expect(hammettSigma('C≡CC6H5')).toBe(0.16);
   expect(hammettSigma('CHF2')).toBe(0.32);
   expect(HAMMETT.filter((h) => hammettSigma(h.group) === null && h.sp !== null).map((h) => h.group)).toEqual([]);
+  // (and with that group's own values: S-OMe, entry 145, is not the sulfoxide SOMe, entry 144)
+  expect(HAMMETT.filter((h) => h.sp !== null && (hammettSigma(h.group) !== h.sp || hammettSigma(h.group, 'meta') !== h.sm)).map((h) => h.group)).toEqual([]);
+  expect([hammettSigma('S-OMe', 'meta'), hammettSigma('S–OMe')]).toEqual([0.21, 0.17]);
+  expect([hammettSigma('SOMe', 'meta'), hammettSigma('SOMe')]).toEqual([0.52, 0.49]);
   expect(hammettSigma('no such group')).toBeNull();
   expect(hammettSigma('constructor')).toBeNull();
 });
