@@ -25,7 +25,7 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 - **Home** tab: font, size, color, bold (Ctrl+B), italic (Ctrl+I), underline (Ctrl+U), subscript (Ctrl+=), superscript (Ctrl+Shift+=), bigger and smaller (Ctrl+Shift+> and Ctrl+Shift+<, or Ctrl+] and Ctrl+[).
 - **C₉H₈** sets the selection in formula style: numbers lowered, charges raised.
 - **Strikethrough** and **Small Caps** (Ctrl+Shift+K) are beside them. The small arrow at the corner of the **Font** group (its dialog box launcher) has the rest: **Change Case**, **All Caps**, character spacing and kerning, and text effects (fill, outline, shadow).
-- **Clear All Formatting** puts the selected text and its paragraphs back to plain Normal text. Links, comments and formulas stay.
+- **Clear All Formatting** puts the selected text and its paragraphs back to plain Normal text; with nothing selected, the whole paragraph the cursor is in. Links, comments and formulas stay. In a table cell, text box, note, header or footer, the paragraphs go back to how a new one there looks.
 - **Show/Hide ¶** (Ctrl+Shift+8) shows the paragraph marks, spaces and tabs, to see why text sits where it does. They show on screen only, never in print or in the saved file.
 - **Format Painter** (beside **Copy**) copies the formatting of the selected text, or of the paragraph the cursor is in, to the next text you click or drag over; double-click it to keep painting until Esc. See [Getting started](getting-started.md#format-painter-every-mode).
 - **Insert** tab ▸ **Symbol** types Greek letters, arrows, °, Å and other signs, found by name; see [Insert ▸ Symbol](getting-started.md#insert--symbol-every-mode).
@@ -42,7 +42,7 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 - The arrow beside **Bullets** opens the **Bullet Library**, to choose the bullet of the selected items. **Multilevel List** sets how each level of a numbered list is numbered (1. a. i., 1. 1.1. 1.1.1., I. A. 1., Step 1. a. i. and others).
 - **Tabs…** sets tab stops for the selected paragraphs: left, center, right or decimal, with a leader (dots, dashes or a line up to the stop) if you want one. After the last stop, tabs go to the document's default tab stops, every 0.5 in unless you change **Default tab stops** in the same window; a Word, RTF or OpenDocument file keeps its own. In a text box, table cell, footnote or header, **Tabs…** sets the stops of the paragraphs there. With the ruler showing (**View** tab ▸ **Ruler**), a click on the ruler sets a stop, and the paragraph's indents can be dragged there.
 - The small arrow in the corner of a ribbon group (its dialog box launcher) opens all of that group's settings. Its pin button docks the box in the right-hand panel so it stays open while you work.
-- **Borders** (the ▦ ▾ button on the **Home** tab) puts lines above, below, beside or around the selected paragraphs, as Word's Borders menu. Choosing a side again removes it. **Borders and Shading…** sets the kind of line, its width and color, and a shading color; the shading button beside it shades paragraphs quickly. Paragraphs one after another with the same borders share one box.
+- **Borders** (the ▦ ▾ button on the **Home** tab) puts lines above, below, beside or around the selected paragraphs, as Word's Borders menu. Choosing a side again removes it. **Borders and Shading…** sets the kind of line, its width and color, and a shading color; a ticked side or shading goes on every selected paragraph, and one that already has it keeps its own line or color unless you change the line or color there, so changing only the shading keeps every side's own line. When only some of the selected paragraphs have a side or shading, its box shows a dash, and they stay as they are until you tick or clear it. The shading button beside it shades paragraphs quickly. Paragraphs one after another with the same borders share one box.
 - **Sort** (A↓Z) puts the selected paragraphs in order (as text, numbers or dates, by the whole paragraph or by a field cut at tabs or commas), or, with the cursor in a table, the table's rows by a column. Lines made with Shift+Enter stay with their paragraph. A heading row stays at the top; rows with cells merged down can't be sorted.
 
 ## Styles
@@ -51,7 +51,7 @@ The **Home** tab has **Normal**, **Title**, **Heading 1–3** and **Caption**. S
 
 To change a style, click the small arrow in the corner of **Styles** (or the **Format** panel on the right). Change the font, size, bold, spacing and so on, and every paragraph in that style follows, also in table cells, text boxes, notes, headers and footers, apart from anything you formatted by hand.
 
-- **Match This Paragraph** makes the style look like the paragraph the cursor is in.
+- **Match This Paragraph** makes the style look like the paragraph the cursor is in, with its borders and shading.
 - **Reset Style** puts the style back as it first was.
 - The **Styles pane** (Ctrl+Alt+Shift+S, or the last button of the Styles group) lists every paragraph and character style, with Heading 4 to 9 and your own. Apply, change and make new ones there.
 
@@ -101,8 +101,8 @@ A structure pasted as a picture (from ChemDraw as a picture, or from a paper) ca
 - **Use Default Style** draws it in the document's drawing style, so it matches your other structures.
 - The **▾** beside the button picks the style, and the button uses the style you picked last. **▾** ▸ **Compare…** (and right-click ▸ **Make Editable…**) reads the picture first and shows a window with the picture and the structure side by side and how sure the reader was. Switch the style there to see the difference, clear **Keep original picture** if you don't want it kept, then press **Make Editable** or **Cancel**. To change the style afterwards, use the **▾** menu or right-click ▸ **Original Picture**. The picture is not read again.
 - **Compare with Original** opens a card beside the structure. It shows the picture and the structure side by side at the same size, with who read it and how sure the reader was. From the card you can **Revert to Picture**, **Edit Structure** (the drawing tools), or **Keep** the structure. The card opens by itself when the reader was unsure or the chemistry checks find something odd.
-- **Revert to Picture** puts the picture back as it was, with the same size, place and wrapping. Make Editable and Revert to Picture are each one step to undo.
-- A picture of a whole scheme is made editable as a whole. Each structure is read on its own, straight arrows (with solid, open or half heads, and equilibrium arrows) become arrows, and reagents, conditions and compound numbers become text you can edit, with the numbers in formulas such as CH2Cl2 subscripted. The text is read on your computer by Tesseract, which comes with the app, so nothing is sent anywhere. Anything it can't read with confidence (curved or dashed arrows, faint or unusual text, other drawings) stays as a picture behind, in the same place, so nothing is lost.
+- **Revert to Picture** puts the picture back as it was, with the same size, place and wrapping. Make Editable and Revert to Picture are each one step to undo. Both work on a picture or structure in a table cell too.
+- A picture of a whole scheme is made editable as a whole. Each structure is read on its own, straight arrows (with solid, open or half heads, and equilibrium arrows) become arrows, and reagents, conditions and compound numbers become text you can edit, with the numbers in formulas such as CH2Cl2 subscripted. The text is read on your computer by Tesseract, which comes with the app, so nothing is sent anywhere. Anything it can't read with confidence (curved or dashed arrows, faint or unusual text, other drawings) stays as a picture behind, in the same place, so nothing is lost. Light gray or tinted paper is taken as white.
 - The original picture is saved with the structure in Word files, so Compare and Revert still work after you reopen the document. In Word, and when the structure is copied to Canvas or saved as CDXML, it is an ordinary structure.
 
 ### Drawing over a picture: Convert to Figure
@@ -127,7 +127,7 @@ Pick a structure, picture or text box, then use **Layout** tab ▸ **Wrap Text**
 | **Top and Bottom** | Text only above and below |
 | **Behind Text** / **In Front of Text** | Floats over or under the text |
 
-A floating item can be dragged anywhere and moves with the paragraph it is dropped beside. One in line with the text is dragged to another place in the text, as in Word: the cursor shows where it will land (Ctrl+Z restores it).
+A floating item can be dragged anywhere, to another page too, and moves with the paragraph it is dropped beside. (A page that one long paragraph fills has no paragraph starting on it to hold the item: a message says so, and it stays on its own page.) One in line with the text is dragged to another place in the text, as in Word: the cursor shows where it will land (Ctrl+Z restores it).
 
 **Insert** tab ▸ **Text Box** (also on the **Layout** tab) puts a box at the left margin with the text wrapping around it. Type in it, then press Esc to pick the box. Drag its edge to move it and its corner to make it wider. Fill color, frame and wrapping are in the panel.
 
@@ -135,10 +135,10 @@ A floating item can be dragged anywhere and moves with the paragraph it is dropp
 
 On the **Layout** tab, **Arrange** (folded into one **Arrange ▾** button when the window is narrow):
 
-- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line.
+- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line (not offered for a text box, which always floats). A group goes to the place as one; **In Line with Text** puts all its figures in the text, and a text box in it stays floating. A figure in a table cell, header, footer, note or text box stays in its line, as does an embedded object.
 - **Bring Forward ▾** and **Send Backward ▾** put one floating figure over or under another, a step at a time or to the front or back of all.
 - **Rotate ▾** turns a picture 90° right or left, flips it, or turns it by any angle (**More Rotation Options…**).
-- **Selection Pane** lists every floating figure, front first. Click a name to pick it, Ctrl+click to pick more, double-click to rename it. The eye hides a figure from its page (it stays in the document); **Show All** and **Hide All** do every one; ▲ and ▼ change the order.
+- **Selection Pane** lists every floating figure, front first. Click a name to pick it, Ctrl+click to pick more, double-click to rename it. The eye hides a figure from its page (it stays in the document); **Show All** and **Hide All** do every one; ▲ and ▼ change the order of the figure selected in the list.
 - **Group ▾** joins the figures selected in the Selection Pane so they move together; **Ungroup** parts them.
 
 Word gets the position, order, rotation, names and hidden figures as its own; groups come back as groups when the file opens here again.

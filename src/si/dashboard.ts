@@ -15,6 +15,7 @@ import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlag
 import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, percentText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
 import { pushAll } from '../io/min-max';
+import { ppmText } from './checks';
 
 export type CellState = 'filled' | 'empty' | 'missing' | 'not_used';
 export type Status = CellState | 'flagged' | 'warning';
@@ -288,7 +289,7 @@ export function fieldSummary(p: SiProject, c: SiCompound, def: FieldDef, f: Dash
       const found = partText(v.found).trim();
       if (!found) return '';
       const ppm = f.hrmsPpm(c);
-      return ppm === null ? found : `${found} (Δ ${ppm >= 0 ? '+' : '−'}${Math.abs(ppm).toFixed(1)} ppm)`;
+      return ppm === null ? found : `${found} (${Number.isFinite(ppm) ? 'Δ ' : ''}${ppmText(ppm)})`;
     }
     const need = requiredParts(def);
     const pieces: string[] = [];

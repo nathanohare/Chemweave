@@ -14,6 +14,7 @@ import * as rt from '../richtext';
 import { countChanges, decideEverywhere } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { uprightPicture } from '../render/upright';
 import { cropKeeps } from '../render/crop';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
@@ -2345,6 +2346,11 @@ class OdtWriter {
         let png: Uint8Array | null = null;
         try { png = await this.deps.pictureToPng(bytes, 'image/webp'); } catch { png = null; }
         if (png) { bytes = png; ext = 'png'; }
+      }
+      if (ext === 'jpg') {
+        const up = await uprightPicture({ mime: 'image/jpeg', bytes }, this.deps.svgToPng);
+        bytes = up.bytes;
+        if (up.mime === 'image/png') ext = 'png';
       }
       return this.image(bytes, ext, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, o.float, z);
     }

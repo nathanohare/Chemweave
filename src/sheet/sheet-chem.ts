@@ -59,7 +59,7 @@ export class SheetChem implements ChemHost {
   private nextQuery = 1;
   /** Questions not sent yet. */
   private wantProps = new Map<string, { input: () => string | null; store: (a: Answer) => void }>();
-  private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => { molblock: string | null; problem?: string }; key: string }> }>();
+  private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => { molblock: string | null; problem?: string; empty?: boolean }; key: string }> }>();
   private scheduled = false;
   /** Questions were answered with the engine's failure (so they are asked again if it comes up after all). */
   private answeredFailure = false;
@@ -71,7 +71,7 @@ export class SheetChem implements ChemHost {
    * @param molfile a structure's drawing as a molfile, or null (with the reason) when it has no structure in it;
    * `style` is the drawing style of its workbook, when known
    */
-  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string }) {}
+  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean }) {}
 
   structure(s: Structure, style?: DocStyle): Answer {
     const got = this.got(this.byStructure, s.id);
@@ -324,6 +324,8 @@ export class SheetChem implements ChemHost {
         items.forEach((it, i) => {
           const m = got[i];
           if (!m.molblock) {
+            // (a drawing with no atoms at all, only a caption or an arrow, holds no part to find: not a match)
+            if (m.empty) { this.keep(this.matches, it.key, false); return; }
             this.keep(this.matches, it.key, null);
             if (!this.matchErrors.has(q.qid)) this.matchErrors.set(q.qid, m.problem ?? 'A structure could not be read.');
             return;

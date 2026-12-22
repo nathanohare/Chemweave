@@ -11,7 +11,7 @@ import { addMolfile, molfileToSave, molNoteSentences, queryNotes, type MolNoteSo
 import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
-import { isError, CellError, ChemistryEngineError, readTyped } from '../sheet/values';
+import { ChemistryEngineError, readTyped } from '../sheet/values';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
@@ -21,6 +21,7 @@ import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
 import { sdHeader, sdTitle, sdValue } from './sd-text';
+import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
 
@@ -59,7 +60,8 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
     if (!deps.flattenMolfile) return readSdf(text, baseOf(name), undefined, [], { query });
     // (the file is split into records once, and the same records are read into the sheet)
     const parsed = readSdRecords(text);
-    const flat = await flattenEach(parsed.records.map((r) => r.molblock), deps.flattenMolfile, deps.progress);
+    // (only the records that fit on the sheet below its header: readSdf leaves the others out)
+    const flat = await flattenEach(parsed.records.slice(0, MAX_ROWS - 1).map((r) => r.molblock), deps.flattenMolfile, deps.progress);
     const drawn = flat.map((f) => (f.flattened ? f.molblock : undefined));
     const flatFailed = flat.map((f) => f.failed);
     return readSdf(text, baseOf(name), undefined, drawn, { parsed, flatFailed, query });
@@ -277,14 +279,6 @@ export function sheetRows(s: Sheet): string[][] {
   return rows;
 }
 
-function cellText(s: Sheet, r: number, c: number): string {
-  const v = s.values.get(keyOf(r, c));
-  if (s.cell(r, c)?.structure) return typeof v === 'string' ? v : '';
-  if (v === undefined || v === null) return '';
-  if (isError(v)) return (v as CellError).code === '#BUSY!' ? '' : (v as CellError).code;
-  return s.shownText(r, c);
-}
-
 /** Excel's rules for sheet names: at most 31 characters, none of \ / ? * [ ] :, no apostrophe at either end, not History, and none of `others` ("Name (2)" then). */
 export function safeSheetName(name: string, others: readonly string[] = []): string {
   return fixSheetName(name, others);
@@ -341,8 +335,7 @@ export function truncatedNote(n: number): string {
     : `${n} records of this SD file end before their structures do (no M  END line), most likely because the file was cut short. They were left out.`;
 }
 
-/** A data item's header that SD export takes for the records' titles (sdfText). */
-const TITLE_HEAD = /^(name|compound|title)$/i;
+
 
 /** An SD file as a sheet: a structure column, the names (titles) if any, then a column for each data item. */
 export function readSdf(
@@ -461,104 +454,16 @@ export function molblockContents(molblock: string, style: DocStyle, opts: { from
   return d.contents();
 }
 
-/** The structure column of a sheet: the one with the most structures. */
-function structureColumn(s: Sheet): number {
-  const count = new Map<number, number>();
-  for (const [k, c] of s.cells) if (c.structure) count.set(k % 16384, (count.get(k % 16384) ?? 0) + 1);
-  let best = -1, n = 0;
-  for (const [c, m] of count) if (m > n) { best = c; n = m; }
-  return best;
-}
-
-/**
- * A cell as an SD data item: as it shows, except a number typed into the cell and shown in the
- * format its typing gave it (none, or 1.00E-05 for 1e-5), which is written as typed: 7.50 stays
- * 7.50, and General's 1.23456789 is written in full. A format chosen for the cell is kept.
- */
-function sdfItemText(s: Sheet, r: number, c: number): string {
-  const input = s.cell(r, c)?.input;
-  const v = s.values.get(keyOf(r, c));
-  if (input && typeof v === 'number') {
-    const typed = readTyped(input);
-    const fmt = s.styleAt(r, c)?.numFmt;
-    const same = typed.format ? fmt === typed.format : !fmt || fmt === 'General';
-    if (typed.formula === undefined && typed.value === v && same) return input.trim();
-  }
-  return cellText(s, r, c);
-}
-
-/** Marks the title column's entry among a record's data items. */
-const TITLE = Symbol('title');
-
-/** A sheet as an SD file: a record for each row with a structure, the other columns as data items named by their headers. */
-/** `mols`, when given, is given each molfile written from a drawing (a record read from a file and unchanged is written as it was). */
+/** A sheet as an SD file: a record for each row with a structure, the other columns as data items named by their headers.
+ * `mols`, when given, is given each molfile written from a drawing (a record read from a file and unchanged is written as it was). */
 export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): string {
-  const isHead = (r: number, c: number) => /^structures?$/i.test(s.shownText(r, c).trim());
-  let col = structureColumn(s);
-  // (records with no atoms only: the column headed Structure, as an SD file opens)
-  for (let r = 0; col < 0 && r <= Math.min(s.lastRow, 20); r++) for (let c = 0; col < 0 && c <= s.lastCol; c++) if (isHead(r, c)) col = c;
-  if (col < 0) throw new Error('There are no structures in this sheet to save as an SD file.');
-  // the header row: the row whose structure column reads "Structure" (as an SD file opens), above
-  // the first structure; else the frozen header row; else the first row with text and no
-  // structure in the structure column (found upward from the first structure, past blank rows)
-  let first = 0;
-  while (first <= s.lastRow && !s.cell(first, col)?.structure) first++;
-  const hasText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
-  let headRow = first - 1;
-  while (headRow >= 0 && !isHead(headRow, col)) headRow--;
-  // (a first record with no atoms has no structure, and must not be taken for the header, so the
-  // frozen row is the header; but a frozen title row over the real header row is not: a row
-  // between it and the first structure that holds only text, in more cells than the frozen row
-  // or under a frozen row of one cell, is the header)
-  const frozen = s.frozen.rows;
-  if (headRow < 0) {
-    let near = first - 1;
-    while (near >= 0 && !hasText(near)) near--;
-    const f = frozen - 1;
-    const filled = (r: number) => { let n = 0; for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) n++; return n; };
-    const allText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim() && typeof s.value(r, c) !== 'string') return false; return true; };
-    headRow = frozen > 0 && f < first && hasText(f) ? f : near;
-    if (headRow === f && near > f && allText(near) && (filled(near) > filled(f) || filled(f) === 1)) headRow = near;
-    // (a row whose only text is a renamed structure column's header, its data columns' headers
-    // left blank, is the header row under a frozen title of one cell: a title is not a header)
-    const colOnly = (r: number) => s.shownText(r, col).trim() !== '' && !hasText(r);
-    if (headRow === f && f >= 0 && filled(f) + (s.shownText(f, col).trim() ? 1 : 0) === 1) {
-      let r = first - 1;
-      while (r > f && !hasText(r) && !colOnly(r)) r--;
-      if (r > f && colOnly(r)) headRow = r;
-    }
-  }
-  const names: [number, string][] = [];
-  for (let c = 0; c <= s.lastCol; c++) {
-    if (c === col) continue;
-    const h = headRow >= 0 ? s.shownText(headRow, c).trim() : '';
-    names.push([c, h || `Column ${c + 1}`]);
-  }
-  const titleCol = names.find(([, h]) => TITLE_HEAD.test(h))?.[0];
-  // the structure column's own header, for text typed there in place of a structure ("pending"). A
-  // text alone in its row over the first structure is a note or a renamed header, unless the column is headed Structure
-  const colHead = headRow >= 0 ? s.shownText(headRow, col).trim() : '', headed = headRow >= 0 && isHead(headRow, col);
+  const plan = sdfPlan(s);
+  if (!plan) throw new Error('There are no structures in this sheet to save as an SD file.');
+  const { titleCol } = plan;
   const out: string[] = [];
   // (as Save As MOL writes a drawing: writeMolFile)
   const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
-  const last = Math.max(s.lastRow, s.lastDataRow);
-  // (from under the header: records with no structure above the first drawn one are records too)
-  const items = (r: number) => names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
-  // (the row of the last record written)
-  let lastRecord = -1;
-  // (and of the last one that is a record whatever is in the structure column: one with a structure or another item)
-  let lastSure = last;
-  while (lastSure > headRow && !s.cell(lastSure, col)?.structure && !items(lastSure).length) lastSure--;
-  for (let r = headRow + 1; r <= last; r++) {
-    const st = s.cell(r, col)?.structure;
-    // (the title column's text is the record's title, not a data item; another column of the same header is one)
-    const data = items(r);
-    // (nor is one alone in its row under the table, with an empty row between it and the last record: a footnote)
-    const note = !data.length && ((r < first && !headed) || (lastRecord >= 0 && r > lastRecord + 1 && r > lastSure));
-    const instead = st || note ? '' : sdValue(sdfItemText(s, r, col));
-    if (instead) data.push([colHead || 'Structure', instead]);
-    if (!st && !data.length) continue;
-    lastRecord = r;
+  for (const { r, st, data } of plan.records) {
     // a record read from an SD file goes back as it was while its drawing is unchanged; any other
     // is written as a file molfile (labels kept as aliases, abbreviations as superatom groups)
     let mb = st?.source && structurePrint(st.contents) === st.source.print ? st.source.molblock

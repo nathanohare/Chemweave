@@ -403,7 +403,8 @@ export class DocProofingUI {
   }
 
   /** Make the edits, in the text and in its tables' cells, as one step of Undo. */
-  private fix(f: DocFile, edits: FixEdit[], kind: string): void {
+  private fix(f: DocFile, edits: FixEdit[], kind: string): boolean {
+    const was = f.t;
     const { body, cells } = byText(flatText(f.t), edits, (e) => [e.start, e.end], (e, start, end) => ({ ...e, start, end }));
     f.ed.together(() => {
       if (body.length) f.ed.fix(body, kind);
@@ -411,6 +412,7 @@ export class DocProofingUI {
       const of = new Map(cells.map((x) => [x.cell, x.list]));
       f.ed.update(changeCells(f.t, of.keys(), (x, cell) => { const ed = f.apart(x); ed.fix(of.get(cell)!, kind); return ed.t; }), kind);
     });
+    return f.t !== was;
   }
 
   private change(p: ProofProblem, to: string | undefined): void {
@@ -420,7 +422,8 @@ export class DocProofingUI {
     if (!this.stillThere(p)) return;
     const edits = keepDeleted(flatText(f.t).runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f, p.start, p.end)) : to }]);
     const shift = this.shiftFor(f, edits);
-    this.fix(f, edits, p.issue ? 'fix' : 'spell');
+    // (refused in a protected document, which says so itself: the problem is still there)
+    if (!this.fix(f, edits, p.issue ? 'fix' : 'spell')) return;
     this.moveSkipped(shift);
     // (on from after the new words: with changes tracked, they follow the words they replace)
     this.pos = p.issue ? shift(p.start) + 1 : shift(p.end);
@@ -437,7 +440,7 @@ export class DocProofingUI {
     const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f, q.start, q.end) === word && q.message === p.message);
     const edits = keepDeleted(flatText(f.t).runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
     const shift = this.shiftFor(f, edits);
-    this.fix(f, edits, 'spell');
+    if (!this.fix(f, edits, 'spell')) return;
     this.moveSkipped(shift);
     this.host.flash(`${same.length} changed.`);
     this.pos = shift(p.end);
@@ -470,6 +473,9 @@ export class DocProofingUI {
       while (a < b && /\s/.test(text[a])) a++;
       while (b > a && /\s/.test(text[b - 1])) b--;
     }
+    // (a quotation mark or hyphen at either end is not the word's: ‘active’, dogs’)
+    while (a < b && /['‘’-]/.test(text[a])) a++;
+    while (b > a && /['‘’-]/.test(text[b - 1])) b--;
     const word = text.slice(a, b).trim();
     const [start, end] = proofedPlace(read.at, a, b);
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }

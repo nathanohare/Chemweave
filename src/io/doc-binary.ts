@@ -1237,8 +1237,7 @@ class DocReader {
 export function hyperlinkOf(code: string): string | undefined {
   const got = hyperlinkParts(code);
   if (!got) return undefined;
-  const url = got.file.trim() ? linkFromTarget(got.file) : '';
-  return got.mark ? `${url}#${got.mark}` : url;
+  return got.file.trim() ? linkFromTarget(got.file, got.mark) : got.mark ? `#${got.mark}` : '';
 }
 
 /** Open an old Word document (.doc) as a document. */

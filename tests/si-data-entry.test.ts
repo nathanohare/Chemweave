@@ -152,6 +152,14 @@ describe('the dashboards', () => {
     idOf: (c: SiCompound) => c.id.slice(0, 4), warnings: () => [], label: (r) => r, formula: () => ({ formula: 'C8H10O', generic: [] }), hrmsPpm: () => 0.8, ...over,
   });
 
+  it('says an HRMS error that is not a number in words', async () => {
+    const p = await SiProject.open(exampleFolder());
+    const scope = sectionScope(p.dataSections.find((x) => x.id.startsWith(DATA))!);
+    const summary = (ppm: number) => buildRows(p, scope, facts({ hrmsPpm: () => ppm })).map((r) => r.cells.get('hrms')?.summary ?? '').find((x) => x.includes('('));
+    expect(summary(0.8)).toContain('(Δ +0.8 ppm)');
+    for (const bad of [Infinity, Number.NaN]) expect(summary(bad)).toMatch(/\(error not calculated\)$/);
+  });
+
   it('builds a row per compound, its cells filled, missing, empty or not used', async () => {
     const p = await SiProject.open(exampleFolder());
     const s = p.dataSections.find((x) => x.id.startsWith(DATA))!;

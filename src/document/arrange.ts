@@ -4,7 +4,7 @@
 // hidden figures.
 
 import { isInkObject } from './ink-objects';
-import { floatOf, objectOffsets, type DocObject, type DocText, type Float, type PageSetup } from './document';
+import { cellHolding, floatOf, objectOffsets, withFloat, type DocObject, type DocText, type Float, type PageSetup } from './document';
 import { pushAll } from '../io/min-max';
 
 /** Position's nine places, as Word's gallery has them: row (top, middle, bottom) then column (left, centre, right). */
@@ -134,6 +134,27 @@ export function grouped(t: DocText, ids: number[]): DocText {
   let g = 1;
   while (used.has(g) && !all.some((id) => floatOf(t.objects[id])?.group === g)) g++;
   return withFloats(t, all.map((id) => [id, { group: g }]));
+}
+
+/** Why a figure can't float on the page, in words for a message; null when it can. */
+export function staysInLine(t: DocText, id: number): string | null {
+  const o = t.objects[id];
+  if (o?.kind === 'picture' && o.embed) return 'Embedded objects stay in line with the text, as Word keeps them.';
+  if (cellHolding(t, id)) return 'A structure or picture in a table cell stays in its line.';
+  if (!objectOffsets(t.runs).has(id)) return 'A structure or picture in a header, footer, note or text box stays in its line.';
+  return null;
+}
+
+/**
+ * In Line with Text: a floating figure back in its line, with its group (a group's text boxes
+ * always float; one left on its own is in no group).
+ */
+export function inLine(t: DocText, id: number): DocText {
+  const ids = groupOf(t, id);
+  const boxes = ids.filter((x) => t.objects[x]?.kind === 'textbox');
+  const objects = { ...t.objects };
+  for (const x of ids) if (!boxes.includes(x) && floatOf(objects[x])) objects[x] = withFloat(objects[x], undefined);
+  return withFloats({ ...t, objects }, boxes.length === 1 ? [[boxes[0], { group: undefined }]] : []);
 }
 
 /** Ungroup the group a figure is in. */

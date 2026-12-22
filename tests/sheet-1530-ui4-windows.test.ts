@@ -86,10 +86,9 @@ describe('Outline Settings', () => {
     const first = ToolWindow.open!.d.querySelector<HTMLInputElement>('input[type=checkbox]')!;
     first.checked = false;
     r.mode.view.goSheet(1);
-    expect(await submit()).toContain('Switch back to Sheet1');
-    expect(r.wb.sheets[1].outline?.summaryAbove).toBeFalsy();
-    r.mode.view.goSheet(0);
     await submit();
+    expect(r.wb.sheets[1].outline?.summaryAbove).toBeFalsy();
+    // (it changes the sheet the window was opened on)
     expect(r.wb.sheets[0].outline?.summaryAbove).toBe(true);
     expect(ToolWindow.open).toBeNull();
   });

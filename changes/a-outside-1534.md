@@ -1,0 +1,4 @@
+Fixed: Spreadsheet: a chemistry formula reading plain numbers, such as =A3*MW("CCO"), cut and pasted to another row in Excel still reads the same cells on opening, as in Excel, instead of others with no warning. When the file can't say whether a sort or a cut moved it, the cell keeps the value Excel shows, and that is said on opening.
+Fixed: Spreadsheet: a box and whisker chart or histogram last saved by Excel keeps its labels and its copy of the numbers when it is saved here.
+Fixed: Spreadsheet: an Excel formula that fills several cells and uses a function this program doesn't have keeps those cells and their values when the workbook is saved, instead of losing all but the first.
+Fixed: Spreadsheet: when a cell that a chemistry formula reads, such as A1 in =A1*MW("CCO"), was cut and pasted elsewhere in Excel, the formula's cell now keeps the value Excel shows, and that is said on opening, instead of a wrong number with no warning.

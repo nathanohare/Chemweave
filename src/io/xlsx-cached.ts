@@ -31,6 +31,26 @@ const kept = new WeakMap<Cell, Kept>();
 /** For formulas whose references can't be read here: every cell's input when the file was read. */
 const bookSigs = new WeakMap<Workbook, number>();
 
+/**
+ * How many rows and columns the file says a dynamic array formula's cell fills, for a formula this program can't work
+ * out (which fills none here): what A1# stands for then.
+ */
+const fileSpills = new WeakMap<Cell, { rows: number; cols: number }>();
+
+/** Notes the block a dynamic array formula's cell fills in the file read. */
+export function noteFileSpill(cell: Cell | undefined, R: Range): void {
+  if (cell) fileSpills.set(cell, { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 });
+}
+
+/**
+ * The block a formula's cell filled in the file: a legacy array formula's, or a dynamic array formula's this program
+ * can't work out (an error here that fills none).
+ */
+function blockSize(s: Sheet, k: number, c: Cell | undefined): { rows: number; cols: number } | undefined {
+  if (!c) return undefined;
+  return c.array ?? (c.input?.startsWith('=') && !s.spills.has(k) && isError(s.values.get(k)) ? fileSpills.get(c) : undefined);
+}
+
 /** A number for a piece of text (FNV-1a). */
 function hash(text: string, h = 0x811c9dc5): number {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
@@ -95,13 +115,13 @@ export function freeBlock(s: Sheet, key: number, size: { rows: number; cols: num
 }
 
 /**
- * The blocks of a sheet's legacy array formulas of more than one cell that fill none here (their
+ * The blocks of a sheet's array formulas of more than one cell that fill none here (their
  * formulas being ones this program can't work out); those that do fill theirs are in spillOwner.
  */
 function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
   const out: { key: number; R: Range }[] = [];
   for (const [k, c] of s.cells) {
-    const a = c.array;
+    const a = blockSize(s, k, c);
     if (!a || a.rows * a.cols === 1 || !c.input?.startsWith('=') || s.spills.has(k)) continue;
     const r = rowOf(k), col = colOf(k);
     out.push({ key: k, R: { r1: r, c1: col, r2: Math.min(MAX_ROWS - 1, r + a.rows - 1), c2: Math.min(MAX_COLS - 1, col + a.cols - 1) } });
@@ -110,14 +130,14 @@ function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
 }
 
 /**
- * For saving: freeBlock for each legacy array formula's cell, worked out once a sheet (null where
+ * For saving: freeBlock for each cell of an array formula this program can't work out, worked out once a sheet (null where
  * the cell holds none, or one that fills a block here).
  */
 export function blockFinder(): (s: Sheet, k: number) => Range | null {
   const bySheet = new Map<Sheet, { others: { key: number; R: Range }[]; got: Map<number, Range | null> }>();
   return (s, k) => {
-    const c = s.cells.get(k), a = c?.array;
-    if (!a || a.rows * a.cols === 1 || !c.input?.startsWith('=') || s.spills.has(k)) return null;
+    const c = s.cells.get(k), a = blockSize(s, k, c);
+    if (!a || a.rows * a.cols === 1 || !c?.input?.startsWith('=') || s.spills.has(k)) return null;
     let on = bySheet.get(s);
     if (!on) bySheet.set(s, (on = { others: legacyBlocks(s), got: new Map() }));
     let R = on.got.get(k);
@@ -126,12 +146,12 @@ export function blockFinder(): (s: Sheet, k: number) => Range | null {
   };
 }
 
-/** The cells of a legacy array formula's block (other than its own) with values kept from the file. */
+/** The cells of an array formula's block (other than its own) with values kept from the file. */
 export function keptBlockCells(s: Sheet, k: number): number[] {
   const cell = s.cells.get(k);
-  const block = cell && kept.get(cell)?.block;
-  if (!block || !cell.array) return [];
-  return block.filter((b) => b.dr < cell.array!.rows && b.dc < cell.array!.cols).map((b) => keyOf(rowOf(k) + b.dr, colOf(k) + b.dc));
+  const block = cell && kept.get(cell)?.block, size = blockSize(s, k, cell);
+  if (!block || !size) return [];
+  return block.filter((b) => b.dr < size.rows && b.dc < size.cols).map((b) => keyOf(rowOf(k) + b.dr, colOf(k) + b.dc));
 }
 
 /** The other cells of a legacy array formula's block whose values in the file differ from the errors worked out here. */
@@ -374,6 +394,11 @@ class Reader {
     // (A1#: the whole block A1's array spills into now, not A1 alone)
     const sp = r.spill ? sheet.spills.get(keyOf(r.a.row, r.a.col)) : undefined;
     if (sp) ({ r1, c1, r2, c2 } = sp);
+    else if (r.spill) {
+      // (an array this program can't work out: the block the file gave it, so a value typed in the block counts)
+      const cell = sheet.cells.get(keyOf(r.a.row, r.a.col)), size = cell && fileSpills.get(cell);
+      if (size) { r2 = Math.min(MAX_ROWS, r1 + size.rows) - 1; c2 = Math.min(MAX_COLS, c1 + size.cols) - 1; }
+    }
     const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`;
     let got = this.ranges.get(id);
     if (got === undefined) {
@@ -401,7 +426,8 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const now = s.values.get(k);
       if (!cell?.input?.startsWith('=') || !isError(now)) continue;
       const value = valueOf(fv);
-      const block = cell.array && cell.array.rows * cell.array.cols > 1 ? blockValues(s, k, cell.array, list) : undefined;
+      const size = blockSize(s, k, cell);
+      const block = size && size.rows * size.cols > 1 ? blockValues(s, k, size, list) : undefined;
       if (!differs(value, now) && !block) continue;
       const reads = names.read(s, cell.input);
       if (!reads) unreadable = true;
@@ -411,6 +437,29 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
   if (unreadable) bookSigs.set(book, inputsSig(book));
 }
 
+/** A block of cells a formula reads. */
+interface Block { sheet: Sheet; r1: number; c1: number; r2: number; c2: number }
+
+/** The formula cells of a column: their rows in order, and for each the next one not known to be unchanged (itself, while it isn't; past the last, their number). */
+interface FormulaCol { col: number; rows: number[]; next: number[] }
+
+/** The most steps through the ranges formulas read, and the most blocks of cells the formulas being looked through hold, when saving. */
+const MAX_STEPS = 50_000_000;
+const MAX_OPEN_BLOCKS = 1_000_000;
+
+/** The first of n places in order for which `ok` holds (n when none does). */
+function firstAt(n: number, ok: (i: number) => boolean): number {
+  let lo = 0, hi = n;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (ok(mid)) hi = mid; else lo = mid + 1; }
+  return lo;
+}
+
+/** The first formula cell of a column from this one on that isn't known to be unchanged (shortening the way for the next look). */
+function notKnown(on: FormulaCol, at: number): number {
+  while (on.next[at] !== at) at = on.next[at] = on.next[on.next[at]];
+  return at;
+}
+
 /**
  * For saving: the kept value of a formula cell, while its formula and what it reads are unchanged
  * and it still gives an error here (undefined otherwise: the cell's own value is saved).
@@ -418,102 +467,138 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
 export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Range | null = blockFinder()): (s: Sheet, k: number) => Value | undefined {
   const reader = new Reader(book), names = new NameReader(book);
   let bookSig: number | undefined;
-  // the cells with kept values and the other formula cells, by sheet (a kept value read through them stays only
-  // while those that have one do: a formula between with no kept value of its own passes it on)
-  // (as a list and a set, so a range is looked through cell by cell when it is the smaller)
-  let formulaKeys: Map<Sheet, { list: number[]; set: Set<number> }> | null = null;
-  const formulaCells = () => {
-    if (formulaKeys) return formulaKeys;
-    formulaKeys = new Map();
-    for (const s of book.sheets) {
-      const list: number[] = [];
-      for (const [k, c] of s.cells) if (kept.has(c) || c.input?.startsWith('=')) list.push(k);
-      if (list.length) formulaKeys.set(s, { list, set: new Set(list) });
+  // the cells with kept values and the other formula cells, by sheet and column (a kept value read through them stays
+  // only while those that have one do: a formula between with no kept value of its own passes it on)
+  let formulaCols: Map<Sheet, FormulaCol[]> | null = null;
+  const columnsOf = (sheet: Sheet): FormulaCol[] => {
+    if (!formulaCols) {
+      formulaCols = new Map();
+      for (const s of book.sheets) {
+        const by = new Map<number, number[]>();
+        for (const [k, c] of s.cells) {
+          if (!kept.has(c) && !c.input?.startsWith('=')) continue;
+          const rows = by.get(colOf(k));
+          if (rows) rows.push(rowOf(k)); else by.set(colOf(k), [rowOf(k)]);
+        }
+        formulaCols.set(s, [...by].sort((a, b) => a[0] - b[0]).map(([col, rows]) => {
+          rows.sort((a, b) => a - b);
+          return { col, rows, next: rows.map((_, i) => i).concat(rows.length) };
+        }));
+      }
     }
-    return formulaKeys;
-  };
-  /** Collects the formula cells inside the ranges a formula reads. */
-  const collect = (into: [Sheet, number | Reads][]) => (sheet: Sheet, r1: number, c1: number, r2: number, c2: number) => {
-    const on = formulaCells().get(sheet);
-    if (!on) return;
-    if ((r2 - r1 + 1) * (c2 - c1 + 1) <= on.list.length) {
-      for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (on.set.has(keyOf(r, c))) into.push([sheet, keyOf(r, c)]);
-      return;
-    }
-    for (const x of on.list) {
-      const row = rowOf(x), col = colOf(x);
-      if (row >= r1 && row <= r2 && col >= c1 && col <= c2) into.push([sheet, x]);
-    }
+    return formulaCols.get(sheet) ?? [];
   };
   /** What was looked through, formula cells and names (by readsKey): whether every kept value it reads, through any others, is as it was (its own too). */
-  const holds = new Map<Cell | string, boolean>();
-  /** Whether what a formula with a kept value reads is as it was, its own cells and names only; puts what it reads that may hold others in `left`. */
-  const same = (s: Sheet, cell: Cell, entry: Kept, left: [Sheet, number | Reads][]): boolean => {
-    if (entry.sig === null) {
-      bookSig ??= inputsSig(book);
-      return bookSig === bookSigs.get(book);
+  const done = new Map<Cell | string, boolean>();
+  /** Steps left for looking through ranges, for all the workbook's formulas. */
+  let steps = MAX_STEPS;
+  /**
+   * The formula cells in the ranges a formula reads, found one at a time as they are asked for: thousands of formulas
+   * each reading the whole range above it would fill the memory if each had its cells listed. Those known to be
+   * unchanged are passed over.
+   */
+  function* cellsIn(ranges: Block[]): Generator<{ sheet: Sheet; on: FormulaCol; at: number }, void> {
+    for (const { sheet, r1, c1, r2, c2 } of ranges) {
+      const cols = columnsOf(sheet);
+      for (let i = firstAt(cols.length, (x) => cols[x].col >= c1); i < cols.length && cols[i].col <= c2; i++) {
+        const on = cols[i];
+        steps--;
+        for (let at = notKnown(on, firstAt(on.rows.length, (x) => on.rows[x] >= r1)); at < on.rows.length && on.rows[at] <= r2; at = notKnown(on, at + 1)) {
+          steps--;
+          yield { sheet, on, at };
+        }
+      }
     }
-    const reads = names.read(s, cell.input ?? '');
-    if (!reads || ((reader.all(s, reads) + reads.used) >>> 0) !== entry.sig) return false;
-    look(s, reads, left);
-    return true;
-  };
-  /** Puts the formula cells and names a formula or name reads in `left`. */
-  const look = (sheet: Sheet, r: Reads, left: [Sheet, number | Reads][]): void => {
-    reader.sig(sheet, r.refs, collect(left));
-    for (const n of r.names.keys()) left.push([sheet, n]);
+  }
+  /** What a formula or name reads: its blocks of cells, and the names it uses. */
+  interface Look { blocks: Block[]; names: Reads[] }
+  const looks = (sheet: Sheet, r: Reads): Look => {
+    const blocks: Block[] = [];
+    reader.sig(sheet, r.refs, (on, r1, c1, r2, c2) => blocks.push({ sheet: on, r1, c1, r2, c2 }));
+    return { blocks, names: [...r.names.keys()] };
   };
   /**
-   * Whether a cell's kept value, and those among what it reads (through names and formulas with none of their own), are
-   * as they were. Each cell and name is looked through once in all, whatever comes of it: when one changed, all those
-   * being looked through read it, and so do those waiting. What reads each other in a loop holds or not together, so one
-   * found to read back something still open waits until all of the loop is looked through (Tarjan's strongly connected
-   * components). The ones open are in a list, not in calls inside calls: a chain of thousands doesn't run out of stack.
+   * What a formula reads (nothing for one that can't be read here, as INDIRECT's, which is not looked through); null for
+   * a kept value whose own cells changed.
+   */
+  const readBy = (s: Sheet, cell: Cell): Look | null => {
+    const entry = kept.get(cell), none: Look = { blocks: [], names: [] };
+    if (entry?.sig === null) {
+      bookSig ??= inputsSig(book);
+      return bookSig === bookSigs.get(book) ? none : null;
+    }
+    const reads = entry || cell.input?.startsWith('=') ? names.read(s, cell.input ?? '') : null;
+    if (entry && (!reads || ((reader.all(s, reads) + reads.used) >>> 0) !== entry.sig)) return null;
+    return reads ? looks(s, reads) : none;
+  };
+  /** The names and formula cells to look through for what one reads, a name as itself: any number of formulas using it look through it once. */
+  function* inside(sheet: Sheet, look: Look): Generator<{ sheet: Sheet; on: FormulaCol; at: number } | { sheet: Sheet; name: Reads }, void> {
+    for (const name of look.names) { steps--; yield { sheet, name }; }
+    yield* cellsIn(look.blocks);
+  }
+  /**
+   * Whether a cell's kept value, and the kept values among what it reads (through formulas with none of their own),
+   * are as they were. The formulas and names being looked through are held in a list, not in calls inside calls: a chain of
+   * thousands of formulas each reading the next doesn't run out of stack. Past MAX_STEPS or MAX_OPEN_BLOCKS the
+   * value counts as changed (Excel works it out again on opening).
    */
   const valid = (s: Sheet, k: number): boolean => {
-    interface Open { node: Cell | string; left: [Sheet, number | Reads][]; at: number; low: number }
-    const open: Open[] = [], waiting: (Cell | string)[] = [], met = new Map<Cell | string, number>();
-    const visit = (sheet: Sheet, x: number | Reads): boolean => {
-      const node = typeof x === 'number' ? sheet.cells.get(x) : readsKey(sheet, x);
-      if (!node) return true;
-      const known = holds.get(node);
-      if (known !== undefined) return known;
-      const at = met.get(node);
-      if (at !== undefined) {
-        const top = open[open.length - 1];
-        top.low = Math.min(top.low, at);
-        return true;
-      }
-      const left: [Sheet, number | Reads][] = [];
-      open.push({ node, left, at: met.size, low: met.size });
-      met.set(node, met.size);
-      waiting.push(node);
-      if (typeof x !== 'number') { look(sheet, x, left); return true; }
-      const cell = node as Cell, entry = kept.get(cell);
-      if (entry) return same(sheet, cell, entry, left);
-      // (one that can't be read here, as INDIRECT's, is not looked through)
-      const reads = cell.input?.startsWith('=') ? names.read(sheet, cell.input) : null;
-      if (reads) look(sheet, reads, left);
-      return true;
+    const first = s.cells.get(k);
+    if (!first || !kept.has(first)) return true;
+    const had = done.get(first);
+    if (had !== undefined) return had;
+    /** The formulas and names being looked through, each read by the one before it. `low`: the first of them it reads again, in a loop. */
+    const open: { node: Cell | string; on?: FormulaCol; at: number; inside: ReturnType<typeof inside>; blocks: number; low: number; loops: number }[] = [];
+    const depth = new Map<Cell | string, number>();
+    /** Formulas looked through that read one still open: as they were only if that one is. */
+    const loops: { node: Cell | string; on?: FormulaCol; at: number }[] = [];
+    let blocks = 0;
+    // (one that changed changes every one of those open, as each reads the next, and those that read one of them)
+    const changed = (): false => {
+      for (const o of open) done.set(o.node, false);
+      for (const o of loops) done.set(o.node, false);
+      return false;
     };
-    let ok = visit(s, k);
-    while (ok && open.length) {
+    const begin = (sheet: Sheet, node: Cell | string, read: Look | null, on?: FormulaCol, at = 0): boolean => {
+      const n = read ? read.blocks.length + read.names.length : 0;
+      blocks += n;
+      depth.set(node, open.length);
+      open.push({ node, on, at, inside: inside(sheet, read ?? { blocks: [], names: [] }), blocks: n, low: open.length, loops: loops.length });
+      return !!read && blocks <= MAX_OPEN_BLOCKS;
+    };
+    const known = (o: { node: Cell | string; on?: FormulaCol; at: number }) => {
+      done.set(o.node, true);
+      depth.delete(o.node);
+      if (o.on) o.on.next[o.at] = o.at + 1;
+    };
+    if (!begin(s, first, readBy(s, first))) return changed();
+    while (open.length) {
       const top = open[open.length - 1];
-      const next = top.left.pop();
-      if (next) { ok = visit(...next); continue; }
-      open.pop();
-      if (top.low < top.at) {
-        const up = open[open.length - 1];
-        up.low = Math.min(up.low, top.low);
+      const got = top.inside.next();
+      if (steps < 0) return changed();
+      if (!got.done) {
+        const x = got.value, { sheet } = x;
+        const node = 'name' in x ? readsKey(sheet, x.name) : sheet.cells.get(keyOf(x.on.rows[x.at], x.on.col))!;
+        const was = done.get(node), loop = depth.get(node);
+        if (was === false) return changed();
+        if (was) { if ('on' in x) x.on.next[x.at] = x.at + 1; continue; }
+        if (loop !== undefined) top.low = Math.min(top.low, loop);
+        else if ('name' in x ? !begin(sheet, readsKey(sheet, x.name), looks(sheet, x.name)) : !begin(sheet, node as Cell, readBy(sheet, node as Cell), x.on, x.at)) return changed();
         continue;
       }
-      for (let node = waiting.pop(); node !== undefined; node = waiting.pop()) {
-        holds.set(node, true);
-        if (node === top.node) break;
+      open.pop();
+      blocks -= top.blocks;
+      if (top.low < open.length) {
+        // (it reads one still open)
+        open[open.length - 1].low = Math.min(open[open.length - 1].low, top.low);
+        depth.set(top.node, top.low);
+        loops.push(top);
+        continue;
       }
+      known(top);
+      while (loops.length > top.loops) known(loops.pop()!);
     }
-    if (!ok) for (const node of waiting) holds.set(node, false);
-    return ok;
+    return true;
   };
   // the cells of legacy array formulas' blocks with kept values, by sheet: their formula's cell, and the value
   let members: Map<Sheet, Map<number, [number, Value]>> | null = null;
@@ -523,9 +608,9 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       for (const sh of book.sheets) {
         const m = new Map<number, [number, Value]>();
         for (const [at, c] of sh.cells) {
-          const block = kept.get(c)?.block;
-          if (!block || !c.array) continue;
-          for (const b of block) if (b.dr < c.array.rows && b.dc < c.array.cols) m.set(keyOf(rowOf(at) + b.dr, colOf(at) + b.dc), [at, b.value]);
+          const block = kept.get(c)?.block, size = block && blockSize(sh, at, c);
+          if (!block || !size) continue;
+          for (const b of block) if (b.dr < size.rows && b.dc < size.cols) m.set(keyOf(rowOf(at) + b.dr, colOf(at) + b.dc), [at, b.value]);
         }
         if (m.size) members.set(sh, m);
       }
