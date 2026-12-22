@@ -528,9 +528,9 @@ describe('found by outside reviewers', () => {
       const l = p.files.get('references.json'), o = l ? JSON.parse(dec(l)) : [];
       p.files.set('references.json', enc(JSON.stringify([...o, { id, doi: '10.1000/xyz123' }]))); all(text)(p);
     };
-    const { s } = apart(add('ref-1', 'One'), add('ref-2', 'cites ref-2, ref-22 and xref-2'));
+    const { s } = apart(add('r-1', 'One'), add('r-2', 'cites r-2, r-22 and xr-2'));
     const t = JSON.stringify([textIn(shared(s)), s.open.map((c) => c.other)]);
-    expect([t.includes('cites ref-1, ref-22 and xref-2'), t.includes('ref-12')]).toEqual([true, false]);
+    expect([t.includes('cites r-1, r-22 and xr-2'), t.includes('r-12')]).toEqual([true, false]);
   });
   it('files of the same name deleted from two compounds each go with their own', () => {
     const base = fixture(), at = (p: Person, id: string) => p.path(id, 'compound.json').replace('compound.json', 'spectra/x.pdf');

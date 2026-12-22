@@ -90,12 +90,14 @@ describe('sections', () => {
 
 describe('comment threads', () => {
   const file = 'chemweave-flags.json', r = (text: string) => ({ text, by: 'A', at: text });
-  const done = { by: 'B', at: '9', flag: { comment: 'x', by: 'A', at: '1' } };
+  const done = { by: 'B', at: '9' }, held = { ...done, flag: { comment: 'x', by: 'A', at: '1' } };
   const t = (b: unknown, c: unknown, a: unknown) => both<unknown>((p, v) => p.files.set(file, enc(JSON.stringify({ version: 1, threads: { [`c:${C}/name`]: v }, notes: {} }))), (f) => JSON.parse(dec(f.get(file))).threads[`c:${C}/name`], b, c, a);
   it('keeps every reply, and a reply to a resolved thread reopens it', () => {
     expect(t({ replies: [r('1')] }, { replies: [r('1'), r('2')] }, { replies: [r('1'), r('3')] })).toEqual([{ replies: expect.arrayContaining([r('1'), r('2'), r('3')]) }, 0]);
     expect(t({ replies: [] }, { replies: [], resolved: done }, { replies: [r('2')] })).toEqual([{ replies: [r('2')] }, 0]);
     expect(t({ replies: [] }, { replies: [r('2')] }, { replies: [], resolved: done })).toEqual([{ replies: [r('2')] }, 0]);
+    // (a comment that is nowhere else stays with it)
+    expect(t({ replies: [] }, { replies: [], resolved: held }, { replies: [r('2')] })).toEqual([{ replies: [r('2')], resolved: held }, 0]);
     expect(t({ replies: [r('1')] }, { replies: [r('1')], resolved: done }, { replies: [] })).toEqual([{ replies: [], resolved: done }, 0]);
   });
 });

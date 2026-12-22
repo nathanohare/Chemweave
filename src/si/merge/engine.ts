@@ -20,10 +20,9 @@
 
 import { normaliseDoi } from '../../document/references';
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
-import { parseAnchor } from '../flag-threads';
-import { atKey, dec, enc, fileKeyOf, jsonKey, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
+import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
 import { Tree, type Side } from './order';
-import { HOLDERS, hashText, inTrash, isObj, kindAt, listFrom, listKey, listsIn, LISTS, oneText, placeOf, regOf, TREE, type Reg } from './registers';
+import { flagOf, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, oneText, placeOf, regOf, TREE, type Reg } from './registers';
 import { splitText } from './values';
 
 /** One register changed. */
@@ -101,8 +100,8 @@ export interface Conflict {
 
 /** One version of a register. */
 export interface Ver { key: string; reg: Reg; value: string | null; entry: Entry | null; ord: number; over: Ver[]; undo?: Ver; weak: boolean; origin: Ver; on?: string[]; group?: Group }
-/** `since`: from when what it deleted was gone already (by the deletion it was made in place of), or its own place. `first`: the first change it had not seen. */
-interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; touches: Ver[]; kind: 'folder' | 'file' | 'row' | 'reopen' }
+/** `since`: from when what it deleted was gone already (by the deletion it was made in place of), or its own place. `first`: the first change it had not seen. `wins`: a row that stays deleted for everyone while what was typed in it waits. */
+interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; kind: 'folder' | 'file' | 'row' | 'reopen' }
 
 const idOf = (v: Ver): string => v.entry?.id ?? '';
 const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
@@ -211,7 +210,7 @@ function* piecesIn(key: string, kind: Kind, text: string): Generator<[string, st
   if (kind === 'lines') {
     yield [key, '@lines'];
     const v = jsonValue(text).v as unknown[];
-    for (let i = 0; i < v.length; i++) { yield [`${key}@l/${i}`, oneText(v, i)]; yield [`${key}@l/${i}@pos`, `${key}@l`]; }
+    for (let i = 0; i < v.length; i++) { yield [`${key}@l/${i}`, oneText(v, i)]; if (!isByRow(key)) yield [`${key}@l/${i}@pos`, `${key}@l`]; }
     return;
   }
   const g = kind === 'rows' ? gridOf(text) : null;
@@ -233,7 +232,9 @@ function* piecesIn(key: string, kind: Kind, text: string): Generator<[string, st
   yield [key, isEmptyList(text) ? '@list' : kind === 'order' ? jsonText({}, pathOf(key).at(-1) ?? '', JSON.parse(text)) : text];
 }
 export const isEmptyList = (text: string): boolean => text.startsWith('{') && (() => { const v = jsonValue(text).v; return Array.isArray(v) && !v.length; })();
-const isBlank = (cell: string | null): boolean => { if (cell === null || cell === '-') return true; const x = (parsePyJson(cell) as unknown[])[0]; return x === null || x === '' || (isObj(x) && (x.text === '' || x.text === undefined)); };
+const isBlank = (cell: string | null): boolean => { if (cell === null || cell === '-') return true; const x = (parsePyJson(cell) as unknown[])[0], none = (y: unknown): boolean => y === null || y === ''; return none(x) || (isObj(x) && Object.values(x).every(none)); };
+/** What the comment of a resolved thread said, as text ('': it has none). */
+export const flagIn = (resolved: string): string => { const x = parsePyJson(resolved); return isObj(x) && x.flag ? dumpPyJson([x.flag]) : ''; };
 
 export class State {
   readonly entries: Entry[] = [];
@@ -311,7 +312,7 @@ export class State {
     for (const d of e.deletions ?? []) {
       const of = d.of.flatMap((k) => mine.get(k) ?? []);
       if (!of.length) continue;
-      const t = of[0].reg.type, g: Group = { d, entry: e, ord, since: Math.min(ord, ...of[0].over.map((o) => (o.group && o.value === null ? o.group.since : ord))), of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, touches: [], kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : t === 'resolved' ? 'reopen' : 'file' };
+      const t = of[0].reg.type, g: Group = { d, entry: e, ord, since: Math.min(ord, ...of[0].over.map((o) => (o.group && o.value === null ? o.group.since : ord))), of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, wins: false, touches: [], kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : t === 'resolved' ? 'reopen' : 'file' };
       for (const v of of) v.group = g;
       this.#groups.push(g);
     }
@@ -326,13 +327,24 @@ export class State {
   #settle(): void {
     if (this.#settled) return;
     this.#settled = true;
+    // (what was taken back is no change, and the other's copy in the Trash is none when two delete one thing)
+    const back = new Set<Ver>(), of = new Map<string, Group[]>();
+    for (let i = this.entries.length - 1; i >= 0; i--) for (const c of this.entries[i].changes) { const v = c.undo === undefined ? undefined : this.version(c.key, this.entries[i].id); if (v?.undo && !back.has(v)) back.add(v.undo); }
+    for (const g of this.#groups) for (const v of g.of) add(of, v.key, g);
     for (const g of this.#groups) {
-      const touches = new Set(this.#touching(g));
+      const none = new Set([...back, ...g.of.flatMap((v) => of.get(v.key)!).flatMap((h) => (h === g ? [] : h.with))]);
+      let touches = new Set([...this.#touching(g)].filter((v) => !none.has(v)));
+      // (the comment goes back to its place, and stays with the thread when it can't: it wasn't there, or the field was flagged again)
+      if (g.kind === 'reopen' && g.of.some((v) => {
+        const at = v.value === null || !flagIn(v.value) ? null : flagOf(v.reg.item), was = at === null ? undefined : g.with.find((x) => x.key === at);
+        return at !== null && (!was?.over.some((o) => o.value !== null) || this.versions(at).some((x) => !x.undo && x.value !== null && replaces(x, was)));
+      })) touches = new Set();
       // (what they deleted before is still in it, if someone changed that)
       if (g.kind === 'folder') for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'folder' && hasSeen(g.entry, h.entry) && h.of.some((v) => v.over.some((o) => o.value !== null && g.d.ids.includes(placeOf(o.value).up)))) for (const v of h.touches) if (apart(v.entry, g.entry)) touches.add(v);
       g.touches = [...touches].sort((a, b) => a.ord - b.ord);
       g.first = Math.min(Infinity, ...g.touches.map((v) => v.ord));
       // (what someone goes on to do with what they deleted, while others still have it, is part of that)
+      g.wins = g.since < g.first && !g.touches.some((v) => v.key === g.of[0].key && v.ord < g.ord);
       g.contested = g.touches.length > 0 || (!!g.d.waits && g.of.some((v) => v.over.some((o) => o.group?.contested && o.group.kind === g.kind && o.entry!.who === g.entry.who)));
     }
   }
@@ -342,7 +354,9 @@ export class State {
     let again: Entry | null = null;
     for (const d of g.of) for (const v of this.versions(d.key)) if (v.undo && v.ord > d.ord && (v.undo.undo === d || (!v.undo.undo && replaces(v.undo, d))) && (!again || v.entry!.n > again.n)) again = v.entry;
     const unseen = (e: Entry | null): boolean => apart(e, g.entry) || apart(e, again);
-    const look = (key: string, also: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && !v.undo && unseen(v.entry) && also(v)) out.add(v); };
+    // (taking back that something was taken out puts it there, as typing it does)
+    const puts = (v: Ver): boolean => !!v.undo && !v.undo.undo && v.undo.value === null && v.undo.entry !== g.entry && v.reg.type !== 'in';
+    const look = (key: string, also: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && unseen(v.entry) && (v.undo ? puts(v) && v.undo.over.some((o) => o.value !== null && also(o)) : also(v))) out.add(v); };
     for (const v of g.with) if (v.reg.type !== 'pos') look(v.key, (x) => x.value !== null);
     if (g.kind === 'folder') {
       for (const id of ids) for (const key of this.owned(id)) {
@@ -374,7 +388,8 @@ export class State {
     const byDoi = new Map<string, Ver[]>();
     // (each time it was added: also again, by someone who had it taken out)
     const isOut = (o: Ver, v: Ver): boolean => o.value === null || this.versions(o.key).some((u) => u.undo === o && !!v.entry && hasSeen(v.entry, u.entry!));
-    for (const key of this.#files.get(':references.json')?.kids.get(REFS) ?? []) for (const v of this.versions(key)) {
+    // (only ones that go by an ID as Chemweave makes them: the others' are put in every text that has it, where a word would be one too)
+    for (const key of this.#files.get(':references.json')?.kids.get(REFS) ?? []) if (/^r-([0-9a-f]{6,}|[0-9a-z]*\d[0-9a-z]*)$/i.test(dec(key.slice(REFS.length + 1)))) for (const v of this.versions(key)) {
       // (or by taking back that it was taken out)
       const text = v.undo ? (v.undo.value === null ? v.undo.over.find((o) => o.value?.startsWith('{'))?.value : null) : v.over.every((o) => isOut(o, v)) ? v.value : null;
       const doi = text?.startsWith('{') ? fieldsOf(text)?.doi : null;
@@ -439,9 +454,13 @@ function renameIn(v: unknown, to: ReadonlyMap<string, string>): unknown {
   return out;
 }
 
+/** Registers nobody is asked about: the first of several versions is everyone's (of a resolved thread, unless what was commented differs). */
+export const FIRST: ReadonlySet<Reg['type']> = new Set(['name', 'cols', 'rest', 'resolved']);
+
 /** The project as one person has it, or as everyone does. */
 export class View {
   #out = new Set<Ver>();
+  #back = new Set<Ver>();
   #heads = new Map<string, Ver[]>();
   #where = new Map<string, 'live' | 'trash' | 'gone'>();
   #items: Items | null = null;
@@ -453,7 +472,7 @@ export class View {
       if (g.kind === 'row') {
         // (the first of the two stays; the one who made the other has theirs)
         const mine = who !== null && (g.entry.who === who ? 'gone' : g.touches.some((v) => v.entry!.who === who) ? 'there' : null);
-        if (mine ? mine === 'there' : g.since > g.first) this.#leave(g.of);
+        if (mine ? mine === 'there' : !g.wins) this.#leave(g.of);
         continue;
       }
       if (everyone && g.entry.who === who && !everyone.isQuiet(g)) {
@@ -469,12 +488,14 @@ export class View {
     for (let i = s.entries.length - 1; i >= 0; i--) for (const c of s.entries[i].changes) {
       if (c.undo === undefined) continue;
       const v = s.version(c.key, s.entries[i].id);
-      if (v && !this.#out.has(v) && v.undo) this.#out.add(v.undo);
+      if (v && !this.#out.has(v) && v.undo) { this.#out.add(v.undo); this.#back.add(v.undo); }
     }
   }
   #leave(l: readonly Ver[]): void { for (const v of l) this.#out.add(v); }
   /** Whether a version doesn't count here. */
   isHidden(v: Ver): boolean { return this.#out.has(v); }
+  /** Whether someone went back on it. */
+  isTakenBack(v: Ver): boolean { return this.#back.has(v); }
   /** A deletion that waits, of something that isn't there anyway (or of a comment that was answered): nothing to decide. */
   isQuiet(g: Group): boolean { return g.kind === 'reopen' || !g.of.some((v) => this.has(v.reg)); }
   /** Whether what a deletion was of is there: its folder in the project, or its file. */
@@ -509,7 +530,7 @@ export class View {
     }
     if (r.type === 'in' && !all.some(isLive)) return all.find((v) => v.value !== null) ?? all[0];
     if (r.type === 'value' && kindAt(key) === 'quiet') return all.reduce((a, b) => (num(b) > num(a) ? b : a));
-    if (r.type === 'name' || r.type === 'cols' || r.type === 'rest') return all.find((v) => v.value !== null) ?? all[0];
+    if (FIRST.has(r.type)) return all.find((v) => v.value !== null) ?? all[0];
     return this.#mine(all) ?? all[0];
   }
   #mine(l: readonly Ver[]): Ver | undefined { return this.who === null ? undefined : l.filter((v) => v.entry?.who === this.who).at(-1); }
@@ -592,7 +613,9 @@ export class View {
       if (id.startsWith('s-')) { if (list && !this.#inTree(list, id)) list = ''; } else if (list !== p.up) {
         // (the scheme it is in is gone, or in another section now)
         const up = this.shown(`${list}@in`)?.value;
-        if (!up || this.where(list) === 'gone' || inTrash(placeOf(up)) || placeOf(up).up !== p.up) list = p.up;
+        // (in the Trash with it, it is still in it)
+        const at = up ? placeOf(up) : null;
+        if (!at || this.where(list) === 'gone' || at.up !== p.up || (inTrash(at) && at.dir.split('/')[1] !== p.dir.split('/')[1])) list = p.up;
       }
       if (list || id.startsWith('s-')) add(by, spaceName(id, list), id);
     }
@@ -707,10 +730,17 @@ export class View {
     const mine = file === ':project.json' ? TREE : ownerOf(`${file}#`) && LISTS.test(listKey(ownerOf(`${file}#`))) && listKey(ownerOf(`${file}#`)).startsWith(`${file}#`) ? listKey(ownerOf(`${file}#`)) : null;
     if (mine && !done.has(mine) && (mine !== TREE ? lists.get(ownerOf(mine))?.length : lists.get('tree/')?.length) && this.val(`${file}#`) !== null) order(mine);
   }
+  /** The entries of a list without IDs, as texts. */
+  lines(item: string, keys: readonly string[] = []): string[] {
+    if (!isByRow(item)) return this.there(keys).map((k) => this.val(k)!);
+    const out: string[] = [];
+    for (const k of keys) { const t = this.val(k); if (t !== null) out[Number(regOf(k)!.part)] = t; }
+    return Array.from(out, (t: string | undefined) => t ?? NO_ID);
+  }
   /** A list without IDs, a table or a thread, as a piece. */
   whole(item: string, kind: string, p: Partial<Record<Reg['type'], string[]>> = this.s.file(regOf(item)!.file)?.parts.get(item) ?? {}): { kind: Kind; value: string } {
     const name = pathOf(item).at(-1) ?? '';
-    if (kind === '@lines') return { kind: 'lines', value: jsonText({}, name, listFrom(this.there(p.line).map((k) => this.val(k)!))) };
+    if (kind === '@lines') return { kind: 'lines', value: jsonText({}, name, listFrom(this.lines(item, p.line))) };
     if (kind === '@thread') {
       const o: Record<string, unknown> = { replies: listFrom(this.there(p.reply).map((k) => this.val(k)!)) };
       const resolved = this.val(`${item}@resolved`), rest = this.val(`${item}@rest`);
@@ -733,7 +763,10 @@ export class View {
     return { rows, cols, cells };
   }
 }
-const BLANK = oneText([{ text: '' }], 0), NONE = oneText([null], 0);
+export const BLANK = oneText([{ text: '' }], 0);
+const NONE = oneText([null], 0);
+/** A row of the ID table without an ID of its own. */
+export const NO_ID = oneText([''], 0);
 const isLive = (v: Ver): boolean => v.value !== null && !inTrash(placeOf(v.value));
 const num = (v: Ver): number => { const x = v.value?.startsWith('{') ? jsonValue(v.value).v : null; return typeof x === 'number' ? x : -Infinity; };
 
@@ -823,12 +856,14 @@ function conflictsOf(s: State): Conflict[] {
     const heads = all.heads(key);
     if (heads.length < 2) continue;
     const shown = all.shown(key), r = heads[0].reg;
-    if (!shown || r.type === 'name' || r.type === 'cols' || r.type === 'rest' || (r.type === 'pos' && r.file) || (r.type === 'value' && kindAt(key) === 'quiet')) continue;
+    if (!shown || (FIRST.has(r.type) && r.type !== 'resolved') || (r.type === 'pos' && r.file) || (r.type === 'value' && kindAt(key) === 'quiet')) continue;
     if (r.owner && all.where(r.owner) === 'gone') continue;
-    const done = new Set([shown.value]);
+    const says = (v: Ver): string | null => (r.type === 'resolved' && v.value !== null ? flagIn(v.value) : v.value), done = new Set([says(shown)]);
     for (const v of heads) {
-      if (done.has(v.value)) continue;
-      done.add(v.value);
+      if (done.has(says(v))) continue;
+      done.add(says(v));
+      // (a comment opened again; a row or column deleted by one: that is about the whole of it, below)
+      if ((r.type === 'resolved' || r.type === 'row' || r.type === 'col') && (v.value === null || shown.value === null)) continue;
       if (r.type === 'pos') {
         const list = shown.value?.slice(0, shown.value.indexOf('|'));
         if (v.value === null || v.value.slice(0, v.value.indexOf('|')) !== list || all.where(r.owner) !== 'live') continue;
@@ -858,11 +893,11 @@ function conflictsOf(s: State): Conflict[] {
   for (const g of s.groups) {
     if (!g.contested || g.kind === 'reopen') continue;
     if (g.kind === 'row') {
-      const d = g.of[0], there = s.version(d.key, idOf(d.over[0] ?? d));
-      if (!there || all.val(d.reg.item) !== '@rows' || (d.reg.owner && all.where(d.reg.owner) === 'gone') || all.form(d.reg.file) === null) continue;
+      const d = g.of[0], there = keptIn(g);
+      if (!there || all.isTakenBack(d) || all.val(d.reg.item) !== '@rows' || (d.reg.owner && all.where(d.reg.owner) === 'gone') || all.form(d.reg.file) === null) continue;
       // (decided, or deleted by someone who had it all)
-      if (s.versions(d.key).some((v) => v.ord > d.ord && !v.undo && replaces(v, d))) continue;
-      const wins = g.since < g.first, stay: Put = [d.key, idOf(there)];
+      if (s.versions(d.key).some((v) => v.ord > d.ord && !v.undo && !all.isTakenBack(v) && replaces(v, d))) continue;
+      const { wins } = g, stay: Put = [d.key, idOf(there)];
       const c = { id: `${g.entry.id}|${d.key}|deleted`, kind: 'part' as const, key: d.reg.item, part: d.reg.part };
       // (everyone who changed it has their own)
       const theirs = new Map(g.touches.map((v) => [v.entry!.who, v]));
@@ -915,6 +950,15 @@ function conflictsOf(s: State): Conflict[] {
   }
   return [...out, ...[...decided.values()].filter((c) => !open.has(c.id))].sort((a, b) => a.ord - b.ord || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(({ ord: _, ...c }) => c);
 }
+/** The version of a row or column that is there when its deletion is not: what someone decided apart, or what it was. */
+function keptIn(g: Group): Ver | undefined {
+  const d = g.of[0], own = g.touches.find((v) => v.key === d.key);
+  if (own) return own;
+  const seen = new Set<Ver>();
+  let best: Ver | undefined;
+  for (const left = [...d.over]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if (v.value !== null) { if (!best || v.ord > best.ord) best = v; } else left.push(...v.over); }
+  return best;
+}
 /** A row's or column's cells as text. */
 function lineText(view: View, r: Reg): string {
   const g = view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).findIndex((k) => regOf(k)!.part === r.part);
@@ -939,7 +983,9 @@ export function filesOfForm(file: string, form: string | null): string[] {
 
 /** A structure and data that were entered with another structure than the one there now. */
 function checksOf(s: State, all: View, push: (c: Omit<Conflict, 'state' | 'decisions'>, ord: number) => void, origin: (v: Ver) => Pick<Conflict, 'who' | 'by' | 'entry'>): void {
-  const done = new Set(s.entries.flatMap((e) => (e.decisions ?? []).flatMap((d) => (d.was.pairs ?? []).map((p) => p.join('|')))));
+  // (checked, unless someone said since that it is not)
+  const done = new Set<string>();
+  for (const e of s.entries) for (const d of e.decisions ?? []) for (const p of d.was.pairs ?? []) if (d.choice === 'accept') done.add(p.join('|')); else done.delete(p.join('|'));
   for (const id of s.owners()) {
     if (!id.startsWith('c-') || s.versions(structureOf(id)).length < 1 || all.where(id) !== 'live') continue;
     const m = all.shown(structureOf(id));
@@ -977,4 +1023,4 @@ export function goesWith(view: View, key: string): string[] | undefined {
   const v = view.shown(structureOf(r.owner));
   return v && v.value !== null ? [idOf(v.origin)] : [];
 }
-export { idOf, jsonKey, parseAnchor };
+export { idOf };

@@ -257,13 +257,15 @@ function isDecision(d: unknown): d is Decision {
   if (!isObj(d) || !isText(d.conflict) || (d.choice !== 'accept' && d.choice !== 'reject') || !isOptional(d.note, isText) || !isObj(d.was)) return false;
   const c = d.was;
   return c.id === d.conflict && CONFLICTS.has(c.kind as string) && [c.key, c.who, c.by, c.entry].every(isText) && isOptional(c.part, isText) && isOrNull(c.base) && isOrNull(c.other) && isOptional(c.ids, areTexts)
-    && [c.accept, c.reject].every((l) => Array.isArray(l) && l.every(isPut)) && isOptional(c.pairs, (l) => Array.isArray(l) && l.every((p) => areTexts(p) && p.length === 2));
+    && [c.accept, c.reject].every((l) => Array.isArray(l) && l.every(isPut) && (c.kind === 'check' || l.length > 0)) && isOptional(c.pairs, (l) => Array.isArray(l) && l.every((p) => areTexts(p) && p.length === 2));
 }
 
 /** An entry as read from a file; null when it is not one. */
 export function readEntry(v: unknown): Entry | null {
   if (!isObj(v) || !isText(v.id) || !isText(v.who) || !WHO.test(v.who) || !isCount(v.n) || !isObj(v.saw) || !Array.isArray(v.changes)) return null;
   if (v.id !== `${v.who}.${seqOf(v.id)}` || !Number.isSafeInteger(seqOf(v.id)) || seqOf(v.id) < 1 || !Object.values(v.saw).every(isCount)) return null;
+  // (no more than one for each it was made after)
+  if (v.n < 1 || v.n > Object.values(v.saw).reduce<number>((n, x) => n + (x as number), seqOf(v.id))) return null;
   const changes = v.changes.map(readChange), keys = new Set(changes.map((c) => c?.key));
   if (changes.some((c) => !c) || keys.size !== changes.length) return null;
   const isDeletion = (d: unknown): d is Deletion => isObj(d) && areTexts(d.of) && areTexts(d.with) && areTexts(d.ids) && [d.decided, d.waits].every((o) => isOptional(o, (x) => x === true)) && d.of.length > 0 && [...d.of, ...d.with].every((k) => keys.has(k))

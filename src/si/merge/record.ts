@@ -2,17 +2,32 @@
 // decision, a step back, and putting the whole project back to an earlier version.
 
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
-import { parseAnchor } from '../flag-threads';
+import { BLANK, differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { SNAPSHOTS_DIR } from '../snapshot';
-import { HOLDERS, hashText, inTrash, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
+import { flagOf, HOLDERS, hashText, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
 import { alikeRow, alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
 /** What an entry does, before it is one. */
 export interface Draft { changes: Change[]; deletions: Deletion[] }
-const BLANK = oneText([{ text: '' }], 0);
 const refOf = (v: Ver | undefined): string | undefined => (v?.value ? v.value.slice(v.value.indexOf('|') + 1) : undefined);
 const isThere = (r: Reg, v: string | null): boolean => v !== null && (r.type !== 'in' || !inTrash(placeOf(v)));
+/** Whether what a register's parts are in goes when it is `want` instead of `cur`: a folder, a file (or what kind it is), a row or column, a thread, a list. */
+function drops(r: Reg, cur: string | null, want: string | null): boolean {
+  if (cur === null || cur === want) return false;
+  if (r.type === 'in' || r.type === 'row' || r.type === 'col') return isThere(r, cur) && !isThere(r, want);
+  if (r.type === 'file') return want === null || cur === 'text' || cur === 'json';
+  return r.type === 'value' && (WHOLE.has(cur) || (HOLDERS.includes(cur) && want !== null));
+}
+/** What a register is a part of, from the row or list it is in to the folders around it (a folder, file, row or list is one of its own too). */
+function holdersOf(view: View, key: string): Set<string> {
+  const r = regOf(key)!, out = new Set<string>();
+  if (r.type === 'cell') out.add(`${r.item}@r/${r.part}`).add(`${r.item}@c/${r.col}`);
+  if (r.type === 'pos' && r.part) out.add(r.of!);
+  if (r.item.includes('#')) for (let k = r.item; k.length > r.file.length + 1; k = k.slice(0, Math.max(k.lastIndexOf('/'), r.file.length + 1))) out.add(k);
+  if (r.file) out.add(`${r.file}@file`);
+  for (let up = r.owner, n = 0; up && n < 99; n++) { out.add(`${up}@in`); const at = view.shown(`${up}@in`)?.value; up = at ? placeOf(at).up : ''; }
+  return out;
+}
 /** The versions nobody replaced, also the ones that count for nothing now. */
 function loose(s: State, key: string): Ver[] {
   const out: Ver[] = [], all = s.versions(key), gone = new Set<Ver>();
@@ -41,7 +56,9 @@ class Writer {
     else if (container && (!isThere(r, after) || !isThere(r, shown?.value ?? null))) over = loose(this.s, key);
     else {
       const now = this.view.val(key);
-      over = this.view.heads(key).filter((v) => !shown || v.value === shown.value || (now !== null && v.value === now));
+      // (nobody is asked about these: what is said last is it, except of another comment than theirs)
+      const all = FIRST.has(r.type) && (after === null || r.type !== 'resolved'), same = (v: Ver): boolean => r.type === 'resolved' && !!v.value && !!shown?.value && flagIn(v.value) === flagIn(shown.value);
+      over = this.view.heads(key).filter((v) => all || same(v) || !shown || v.value === shown.value || (now !== null && v.value === now));
       if (r.type === 'pos' && !r.file) {
         // (a place in a list it was not in before them says nothing to them)
         const at = this.view.shown(`${r.owner}@in`)?.value, list = at ? placeOf(at).list : null;
@@ -56,6 +73,8 @@ class Writer {
 /** What someone changed: `now` is the project as they have it. */
 export function changesOf(s: State, who: string, now: Items): Draft {
   const view = s.view(who), w = new Writer(s, view), ord = s.entries.length;
+  // (a new row or an empty line says nothing by which two could be one: two people's are two)
+  const own = `${who} ${ord}`;
   const formIn = (items: Items): Map<string, string> => { const m = new Map<string, string>(); for (const [k, it] of items) { const f = fileKeyOf(k); if (f) m.set(f, it.kind === 'blob' ? it.value : it.kind === 'text' ? 'text' : 'json'); } return m; };
   const forms = formIn(now), shownForms = formIn(view.items);
   // what comes back is what it was, changed
@@ -76,8 +95,8 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const at = view.shown(`${id}@in`)?.value, p = at ? placeOf(at) : null;
     if (!p || !view.items.has(k) || `${p.up}:${p.dir}|${listOf.get(id) ?? '-'}` !== to) w.write(`${id}@in`, to);
     if ((view.shown(`${id}@name`)?.value ?? null) !== name) w.write(`${id}@name`, name);
-    const own = lists.nodes.get(id) ?? null;
-    if (id.startsWith('s-') && view.val(`${id}@node`) !== own) w.write(`${id}@node`, own);
+    const node = lists.nodes.get(id) ?? null;
+    if (id.startsWith('s-') && view.val(`${id}@node`) !== node) w.write(`${id}@node`, node);
   }
   for (const [k, it] of view.items) if (it.kind === 'at' && !now.has(k)) { gone.add(ownerOf(k)); w.write(k.replace(/@at$/, '@in'), null); }
   /** Things with IDs of their own in a list, as they are ordered now. */
@@ -107,7 +126,12 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       arrange(space, shownLists.get(space) ?? [], group, (id) => {
         const here = view.heads(`${id}@pos`).filter((v) => v.value?.slice(0, v.value.indexOf('|')) === list);
         return refOf(here.filter((v) => v.entry?.who === who).at(-1) ?? here[0]);
-      }, (id, ref, at) => w.write(`${id}@pos`, `${list}|${ref}`, { at }));
+      }, (id, ref, at) => {
+        w.write(`${id}@pos`, `${list}|${ref}`, { at });
+        // (it says another list, that is gone: from now on it is in this one)
+        const was = view.shown(`${id}@in`)?.value;
+        if (was && placeOf(was).list !== list && !w.changes.has(`${id}@in`)) w.write(`${id}@in`, `${splitAt(now.get(atKey(id))!.value).dir}|${list}`);
+      });
     }
   }
 
@@ -130,7 +154,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
 
   // what is in them
   /** Texts without IDs: which became which is told once, here. */
-  const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void): (string | null)[] => {
+  const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void, idBy: (i: number) => string | null = () => null): (string | null)[] => {
     const from = had.map((x) => x.text), kept = new Array<string | null>(after.length).fill(null), out: number[] = [];
     for (const x of stretches(from, after, alike)) {
       const n = x.b1 - x.b0, m = x.x1 - x.x0;
@@ -149,8 +173,9 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       if (key && ref) { prev = ref; if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       if (key) { prev = hang(space, prev, key, (r, at) => w.write(`${key}@pos`, r, { at })); if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       const tree = s.tree(space), { parent, side } = tree.after(prev);
-      let id = hashText(JSON.stringify([space, parent, side, t]));
-      for (let salt = 1; used.has(`${space}/${id}`) || view.val(`${space}/${id}`) !== null; salt++) id = hashText(JSON.stringify([space, parent, side, t, salt]));
+      const by = idBy(i), said = [space, parent, side, by ?? t, ...(by ?? t.trim() ? [] : [own])];
+      let id = hashText(JSON.stringify(said));
+      for (let salt = 1; used.has(`${space}/${id}`) || view.val(`${space}/${id}`) !== null; salt++) id = hashText(JSON.stringify([...said, salt]));
       used.add(`${space}/${id}`);
       tree.add(`n${id}`, parent, side, ord);
       const made = make(id, i);
@@ -164,10 +189,22 @@ export function changesOf(s: State, who: string, now: Items): Draft {
   const text = (f: string, t: string): void => {
     if (isWhole(f)) { if (view.val(`${f}@p/w`) !== t) w.write(`${f}@p/w`, t); return; }
     const l = splitText(t), had = view.there(s.file(f)?.paras).map((key) => ({ key, text: view.val(key)! }));
-    align(`${f}@p`, had, l, alikeText, (key, i) => w.write(key, l[i]), (id, i) => { w.write(`${f}@p/${id}`, l[i]); return `${f}@p/${id}`; }, (key) => w.write(key, null));
+    align(`${f}@p`, had, l, alikeText, (key, i) => w.write(key, l[i]), (id, i) => { w.write(`${f}@p/${id}`, l[i]); return `${f}@p/${id}`; }, (key) => w.write(key, null),
+      // (a text begun: its first paragraph is the one of everyone who begins it, so that two first texts are not put in one)
+      (i) => (had.length ? null : `first ${i}`));
   };
   const lines = (item: string, list: readonly unknown[]): void => {
-    const l = list.map((_, i) => oneText(list, i)), had = view.there(s.file(fileKeyOf(item))?.parts.get(item)?.line).map((key) => ({ key, text: view.val(key)! }));
+    const l = list.map((_, i) => oneText(list, i));
+    if (isByRow(item)) {
+      const keys = new Set([...(s.file(fileKeyOf(item))?.parts.get(item)?.line ?? []), ...l.map((_, i) => `${item}@l/${i}`)]);
+      for (const key of keys) {
+        const i = Number(regOf(key)?.part ?? NaN), want = l[i] ?? null, is = view.val(key);
+        // (an empty row only because of the ones after it says nothing)
+        if (want !== is && !(is === null && want === NO_ID && i < l.length - 1)) w.write(key, want);
+      }
+      return;
+    }
+    const had = view.there(s.file(fileKeyOf(item))?.parts.get(item)?.line).map((key) => ({ key, text: view.val(key)! }));
     align(`${item}@l`, had, l, undefined, (key, i) => w.write(key, l[i]), (id, i) => { w.write(`${item}@l/${id}`, l[i]); return `${item}@l/${id}`; }, (key) => w.write(key, null));
   };
   const thread = (item: string, t: NonNullable<ReturnType<typeof threadOf>>): void => {
@@ -190,7 +227,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const oldCols = colKeys.map((k) => (k ? column(k) : -1));
     colKeys.forEach((k, j) => {
       if (k) { prev = refOf(view.shown(`${k}@pos`)) ?? prev; if (view.val(k) !== g.cols[j]) w.write(k, g.cols[j]); return; }
-      const { parent, side } = s.tree(`${item}@c`).after(prev), id = hashText(JSON.stringify([item, 'c', parent, side, g.cols[j], g.rows.map((r) => r[j])]));
+      const { parent, side } = s.tree(`${item}@c`).after(prev), id = hashText(JSON.stringify([item, 'c', parent, side, g.cols[j], g.rows.map((r) => r[j]), own]));
       s.tree(`${item}@c`).add(`n${id}`, parent, side, ord);
       const key = (colKeys[j] = `${item}@c/${id}`);
       w.write(key, g.cols[j]); w.write(`${key}@pos`, `n${id}`, { at: [parent, side] });
@@ -200,7 +237,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     // its rows, by the columns there were
     const both = oldCols.flatMap((i, j) => (i < 0 ? [] : [[i, j] as const])), row = (r: readonly string[], n: 0 | 1): string => JSON.stringify(both.map((x) => r[x[n]]));
     const had = cur.rows.map((key, i) => ({ key, text: row(cur.cells[i], 0) })), after = g.rows.map((r) => row(r, 1));
-    const rowKeys = align(`${item}@r`, had, after, alikeRow, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); });
+    const rowKeys = align(`${item}@r`, had, after, alikeRow, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); }, (i) => `${own} ${after[i]}`);
     rowKeys.forEach((rk, i) => colKeys.forEach((ck, j) => {
       const key = `${item}@x/${regOf(rk!)!.part}/${regOf(ck!)!.part}`, r = cur.rows.indexOf(rk!), c = oldCols[j];
       const was = r >= 0 && c >= 0 ? cur.cells[r][c] : (view.val(key) ?? BLANK);
@@ -218,7 +255,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       : it.kind === 'order' ? jsonText({}, pathOf(item).at(-1) ?? '', JSON.parse(it.value)) : it.value;
     if (want !== cur) {
       w.write(item, want);
-      if (cur && (WHOLE.has(cur) || (HOLDERS.includes(cur) && want !== null) || held(item))) w.deletions.push({ of: [item], with: [], ids: [] });
+      if (cur && (drops(regOf(item)!, cur, want) || held(item))) w.deletions.push({ of: [item], with: [], ids: [] });
     }
     if (!it) { if (want === '@list') order(item); return; }
     if (want === '@lines') lines(item, jsonValue(it.value).v as unknown[]);
@@ -283,7 +320,7 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
     const at = view.shown(c.key)?.value;
     if (c.after === null) {
       let root = r.owner;
-      for (let up = at ? placeOf(at).up : ''; up && gone.has(up); up = placeOf(view.shown(`${up}@in`)!.value!).up) root = up;
+      for (let up = at ? placeOf(at).up : '', n = 0; up && gone.has(up) && n < 99; n++, up = placeOf(view.shown(`${up}@in`)!.value!).up) root = up;
       add(`gone ${root}`, r.owner);
     } else if (inTrash(placeOf(c.after))) add(`trash ${placeOf(c.after).dir.split('/')[1]}`, r.owner);
   }
@@ -322,8 +359,7 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
   for (const d of w.deletions) {
     const r = regOf(d.of[0])!;
     if (!r.item.startsWith(':chemweave-flags.json#/threads/')) continue;
-    const a = pathOf(r.item)[1], at = parseAnchor(a);
-    const flag = at?.kind === 'compound' ? `${at.id}:compound.json#/flags/${enc(at.field)}` : `:chemweave-flags.json#/notes/${enc(a)}`;
+    const flag = flagOf(r.item);
     if (w.changes.get(flag)?.after === null) d.with.push(flag);
   }
 }
@@ -414,21 +450,25 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
 export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
   const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v ? [v] : []; });
-  const hasParts = (v: Ver): boolean => ['in', 'file', 'row', 'col'].includes(v.reg.type);
-  const holders = all.filter((v) => !v.undo && hasParts(v));
+  const holders = all.filter((v) => !v.undo && (v.reg.type === 'in' || v.reg.type === 'file'));
   const before = (v: Ver): Ver | undefined => v.over[0];
-  /** Whether a part belongs to a holder. */
-  const partOf = (k: string, h: Reg): boolean => {
-    const r = regOf(k)!;
-    if (h.type === 'in') { for (let up = r.owner, n = 0; up && n < 99; n++) { if (up === h.owner) return true; const at = view.shown(`${up}@in`)?.value; up = at ? placeOf(at).up : ''; } return false; }
-    if (h.type === 'file') return r.file === h.file;
-    return r.item === h.item && (h.type === 'row' ? r.part === h.part && (r.type === 'cell' || r.type === 'pos') : r.type === 'cell' ? r.col === h.part : r.part === h.part && r.type === 'pos');
+  const holds = new Map<string, Set<string>>();
+  const holdersIn = (k: string): Set<string> => { let h = holds.get(k); if (!h) holds.set(k, (h = holdersOf(view, k))); return h; };
+  /** What was changed in each holder since. */
+  let recent: Map<string, [key: string, v: Ver][]> | null = null;
+  const sinceIn = (v: Ver): string[] => {
+    if (!recent) {
+      recent = new Map();
+      for (const k of s.regs()) {
+        const x = view.shown(k);
+        if (x?.entry && x.entry !== e && (x.ord > v.ord || !hasSeen(e, x.entry))) for (const h of holdersIn(k).add(k)) { const l = recent.get(h); if (l) l.push([k, x]); else recent.set(h, [[k, x]]); }
+      }
+    }
+    return (recent.get(v.key) ?? []).map(([k]) => k);
   };
-  /** What was changed in a holder since. */
-  const sinceIn = (v: Ver): string[] => [...s.regs()].filter((k) => { const x = view.shown(k); return !!x?.entry && x !== v && (x.ord > v.ord || !hasSeen(e, x.entry)) && partOf(k, v.reg); });
   // what was made then goes whole, or stays whole
   const stays = new Set<Ver>(), goes = new Set<Ver>(), left = new Set<string>();
-  const made = holders.filter((v) => isThere(v.reg, v.value) && !isThere(v.reg, before(v)?.value ?? null));
+  const made = all.filter((v) => !v.undo && drops(v.reg, v.value, before(v)?.value ?? null));
   for (const v of made) {
     if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
     const since = sinceIn(v);
@@ -437,16 +477,16 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     else if (!before(v)?.group) goes.add(v);
   }
   // (and what was brought back by taking back that it was deleted)
-  for (const v of all) if (v.undo && hasParts(v) && isThere(v.reg, view.shown(v.key)?.value ?? null) && !isThere(v.reg, v.undo.value)) {
+  for (const v of all) if (v.undo && drops(v.reg, view.shown(v.key)?.value ?? null, v.undo.value)) {
     const since = sinceIn(v);
     if (since.length) { stays.add(v); for (const k of [v.key, ...since]) stuck.add(k); }
   }
   for (const v of stays) {
     left.add(v.key);
-    for (const x of all) if (partOf(x.key, v.reg)) left.add(x.key);
+    for (const x of all) if (holdersIn(x.key).has(v.key)) left.add(x.key);
     if (v.reg.type === 'file') { const names = new Writer(s, view); for (const x of all) names.changes.set(x.key, { key: x.key, after: x.value, over: [] }); for (const k of naming(names, view, v.reg.file, (c) => c.after !== null)) left.add(k); }
   }
-  const under = (k: string): boolean => [...goes].some((g) => g.key !== k && partOf(k, g.reg));
+  const going = new Set([...goes].map((g) => g.key)), under = (k: string): boolean => [...holdersIn(k)].some((h) => h !== k && going.has(h));
   for (const v of all) {
     if (left.has(v.key) || (under(v.key) && !v.undo)) continue;
     const { reg, key } = v;
@@ -499,8 +539,8 @@ export function restoring(s: State, who: string, was: State, blobs: Blobs): Draf
     const lost = hashesIn(r.type === 'file' ? value : null).filter(([, h]) => !blobs.has(h));
     if (lost.length) { missing.push(...lost.map(([n]) => n)); continue; }
     w.write(key, value, { over: loose(s, key).map(idOf) });
-    if (![view, all].some((x) => isThere(r, x.shown(key)?.value ?? null)) || isThere(r, value)) continue;
-    if (r.type === 'in' && value === null) gone.add(r.owner); else if (r.type === 'file') dropped.push(r.file); else if (r.type === 'row' || r.type === 'col') w.deletions.push({ of: [key], with: [], ids: [] });
+    if (![view, all].some((x) => drops(r, x.shown(key)?.value ?? null, value))) continue;
+    if (r.type === 'in') { if (value === null) gone.add(r.owner); } else if (r.type === 'file' && value === null) dropped.push(r.file); else w.deletions.push({ of: [key], with: [], ids: [] });
   }
   together(w, to.items, view, gone, dropped.filter((f) => !gone.has(ownerOf(`${f}#`))));
   for (const d of w.deletions) { d.decided = true; delete d.waits; }

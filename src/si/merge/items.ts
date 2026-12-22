@@ -92,13 +92,14 @@ export const pathOf = (key: string): string[] => {
   const hash = key.indexOf('#');
   return hash < 0 ? [] : key.slice(hash + 1).replace(/@(order|obj)$/, '').split('/').slice(1).map(dec);
 };
-/** The name of the file a key is of, without its folders. */
-export const fileNameOf = (key: string): string => nameOf(decPath(fileKeyOf(key).slice(ownerOf(key).length + 1)));
-
 const ENTITY = /^([sck]-[0-9A-Za-z]+)(?:_|$)/;
 
-/** Files that are not part of the project's content: hidden ones, the program's own temporary ones, what was built from it, and the history itself. */
-const skipped = (p: string): boolean => p.split('/').some((x) => x.startsWith('.') || isAppFile(x)) || p.startsWith('build/') || p === HISTORY_FILE || p.startsWith(HISTORY_DIR + '/');
+/** Files that are not part of the project's content: hidden ones, the program's own temporary ones, what was built from it, and the history itself (whatever its capitals: on Windows and macOS those are one file), and what Windows would read as a drive. */
+const skipped = (p: string): boolean => {
+  if (p.split('/').some((x) => x.startsWith('.') || isAppFile(x)) || /^[a-z]:/i.test(p)) return true;
+  const low = p.toLowerCase();
+  return low.startsWith('build/') || low === HISTORY_FILE || low.startsWith(HISTORY_DIR + '/');
+};
 const inTrash = (p: string): boolean => p.startsWith(TRASH_DIR + '/');
 
 /** The folders that belong to an ID: one each (a second folder with the same ID stays plain files), the one outside the Trash first (none in a private folder, where people keep files of their own). */
@@ -129,8 +130,11 @@ export function isPiece(key: string, kind: Kind, values: readonly (string | null
   });
   const file = fileKeyOf(key).slice(id.length + 1);
   if (!key.includes(':') || !isContent(decPath(file))) return false;
-  return kind !== 'blob' || values.every((v) => v === null || (JSON.parse(v) as BlobValue).every(([name]) => !name.includes('/') && isContent(name)));
+  return kind !== 'blob' || values.every((v) => v === null || (JSON.parse(v) as BlobValue).every(([name]) => !name.includes('/') && isContent(name) && isNamed(name, nameOf(decPath(file)))));
 }
+
+/** Whether a file goes by this key: its own name, or for the files of one structure or picture ("structure.*") that without its ending. */
+const isNamed = (name: string, by: string): boolean => name === by || (by.endsWith('.*') && name.slice(0, name.lastIndexOf('.') + 1) === by.slice(0, -1));
 
 /** The nearest owned folder a path is in: its ID and the rest of the path. */
 function placeOf(path: string, folders: Map<string, string>): { id: string; rel: string } {
@@ -193,10 +197,6 @@ export function jsonValue(text: string): { holder: Json; key: string; v: unknown
   return { holder, key, v: holder[key] };
 }
 
-/** A value read from an item, to change (the numbers written as they were). */
-export function copyValue(x: { holder: Json; key: string; v: unknown }): { holder: Json; key: string; v: unknown } {
-  return jsonValue(jsonText(x.holder, x.key, x.v));
-}
 
 /** A table's rows as text, with its columns: they are one thing, as every row has a cell for each. */
 export function rowsText(o: Json, holder: object): string {

@@ -20,6 +20,7 @@ import { fixture } from './si-merge-fixture';
 import { C, C2, dec, dice, enc, GP, ownCopy, Person, read, reopen, S, sameItems, shared } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', T = 't-1ece4eb2', TABLE = `tables/${T}.json`, OTHER = 's-d79a6040', SCHEMES = ['k-730d7f01', 'k-95c635ac'];
+const FLAGS = 'chemweave-flags.json', ON = `c:${C}/yield`;
 const WORD = /\bw\d+w\b/g;
 const words = (t: string): string[] => (t.replace(/\\[nrt]/g, ' ').match(WORD) ?? []);
 const isText = (k: string) => /\.(json|txt|mol)$/.test(k);
@@ -32,6 +33,9 @@ function small(): Files {
   p.text(p.path(TEXT, 'content.txt'), () => `First line w1w\nSecond line w2w\nThird line w3w\n!table{${T}} Caption w4w\nLast line w5w`);
   p.json(p.path(TEXT, TABLE), (o) => { o.columns = ['center', 'center', 'center']; o.header_rows = 1; o.rows = [0, 1, 2].map((i) => [0, 1, 2].map((j) => ({ text: `w${10 + i * 3 + j}w` }))); });
   p.files.set('references.json', enc('[\n  {\n    "id": "r-00000001",\n    "title": "w20w",\n    "doi": "10.1000/one"\n  }\n]\n'));
+  p.files.set(FLAGS, enc(`{"version": 1, "threads": {"${ON}": {"replies": [{"text": "w50w", "by": "x", "at": "1"}]}}, "notes": {}}\n`));
+  p.compound(C, (o) => { o.flags = { yield: { comment: 'w51w', by: 'x', at: '1' } }; });
+  p.json(p.path(S, 'section.json'), (o) => { o.id_table = ['w60w', 'w61w']; });
   for (const [id, n] of [[C, 30], [C2, 40]] as const) p.compound(id, (o) => { o.values.yield = { percent: `w${n}w` }; o.values.name = { text: `w${n + 1}w` }; o.values.nmr = [{ id: 'r-n1', text: `w${n + 2}w` }]; });
   return p.files;
 }
@@ -121,6 +125,7 @@ class Run {
     // (a deletion is about all that is in what was deleted)
     for (const id of c.ids ?? []) for (const [k, b] of [...p.files, ...shared(p)]) if (isText(k) && k.includes(id)) for (const w of words(dec(b))) out.add(w);
     if (c.kind === 'deleted') { const f = shared(p); for (const [k, b] of f) if (k.endsWith('/content.txt') || k.endsWith('/section.json') || k === 'references.json') for (const line of dec(b).split('\n')) if ((c.ids ?? []).some((id) => line.includes(id))) for (const w of words(line)) out.add(w); }
+    if (c.kind === 'deleted') for (const s of [p.h.state.items, viewOf(p.h.state, p.who)]) for (const w of words(s.get(c.key)?.value ?? '')) out.add(w);
     // (and what waits in there)
     if (c.kind === 'deleted') for (const o of p.open) if ((c.ids ?? []).some((id) => o.key.includes(id))) for (const w of this.saidBy(p, JSON.stringify(o))) out.add(w);
     // (and the versions it is between)
@@ -188,6 +193,19 @@ class Run {
       [1, () => moveTo(this.pick([S, OTHER]))],
       [1, () => { const g = path(S, `procedures/${GP}.txt`); if (!g || !sec) return; const v = this.word(); if (r() < 0.6) { p.text(g, (t) => `${t} ${v}`); return `procedure ${v}`; } toTrash(g, `${GP}.txt`); p.json(sec, (o) => { o.general_procedures = (o.general_procedures ?? []).filter((x: any) => x.id !== GP); }); return 'deletes the procedure'; }],
       [1, () => { const v = this.word(); p.json('project.json', (o) => { o.title = v; if (r() < 0.5) o.section_tree.push(...o.section_tree.splice(0, 1)); }); return `title ${v}`; }],
+      // comments: answered, resolved, opened again, deleted; a field flagged
+      [3, () => { const v = this.word(); p.json(FLAGS, (o) => { (o.threads[ON] ??= { replies: [] }).replies.push({ text: v, by: p.who, at: v }); }); return `replies ${v}`; }],
+      [1, () => { if (!dir(C)) return; const v = this.word(); p.compound(C, (o) => { (o.flags ??= {}).yield = { comment: v, by: p.who, at: v }; }); return `flags ${v}`; }],
+      [1.5, () => { const k = path(C, 'compound.json'), flag = k ? read(p.files, C).flags?.yield : null; if (!flag) return; const x = r() < 0.8; if (x && JSON.parse(dec(p.files.get(FLAGS))).threads[ON]?.resolved) return; p.json(FLAGS, (o) => { if (x) (o.threads[ON] ??= { replies: [] }).resolved = { by: p.who, at: String(this.count), flag }; }).compound(C, (o) => { delete o.flags.yield; }); return x ? 'resolves the comment' : 'takes the flag off'; }],
+      [0.7, () => { const t = JSON.parse(dec(p.files.get(FLAGS))).threads[ON]; if (!t?.resolved?.flag || !path(C, 'compound.json') || read(p.files, C).flags?.yield) return; p.json(FLAGS, (o) => { delete o.threads[ON].resolved; }).compound(C, (o) => { (o.flags ??= {}).yield = t.resolved.flag; }); return 'opens the comment again'; }],
+      [0.5, () => { if (!JSON.parse(dec(p.files.get(FLAGS))).threads[ON]) return; p.json(FLAGS, (o) => { delete o.threads[ON]; }); return 'deletes the comments'; }],
+      // the ID table: a row named, emptied (the last ones are cut off), one put in
+      [2, () => { if (!sec) return; const v = this.word(), x = r(); p.json(sec, (o) => { const l = (o.id_table ??= []) as string[], i = Math.floor(r() * (l.length + 1)); if (x < 0.6) l[i] = v; else if (x < 0.8) l[Math.min(i, l.length - 1)] = ''; else l.splice(i, 0, v); while (l.length && !l.at(-1)) l.pop(); }); return `names a row ${v}`; }],
+      // a row with nothing in it, and how an empty cell is set
+      [1, () => { if (!tab) return; p.json(tab, (o) => { o.rows.push(o.columns.map(() => ({ text: '' }))); }); return 'an empty row'; }],
+      [1, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const c = (o.rows as any[][]).flat().find((k) => k?.text === ''); if (c) c.color = v; }); return `sets an empty cell ${v}`; }],
+      [1.5, () => { if (!there) return; const k = `${dir(id)}/procedure.txt`, t = p.files.get(k), v = this.word(); p.files.set(k, enc(t && r() < 0.7 ? `${dec(t)}\nThen ${v}` : `First ${v}`)); return `writes a procedure ${v}`; }],
+      [0.5, () => { const k = path(this.pick(SCHEMES), 'scheme.json'), x = k?.split('/')[3].split('_')[0]; if (!k || !x) return; const e = `trash/t${++this.count}`; for (const one of [x, ...(read(p.files, x, 'scheme.json').children ?? []) as string[]]) { const from = dir(one); if (from) for (const [q, b] of [...p.files]) if (q.startsWith(`${from}/`)) { p.files.delete(q); p.files.set(`${e}/${from.split('/')[3]}${q.slice(from.length)}`, b); } } p.files.set(`${e}/entry.json`, enc('{}')); for (const q of [...p.files.keys()]) if (/^sections\/[^/]+\/section\.json$/.test(q) && JSON.parse(dec(p.files.get(q))).compound_order?.includes(x)) p.json(q, (o) => { o.compound_order = o.compound_order.filter((z: string) => z !== x); }); return `deletes the scheme ${x}`; }],
       [0.5, () => { const v = this.word(); p.files.set('front/cover_text.txt', r() < 0.5 ? new Uint8Array([0xff, 0xfe, 0x00, Math.floor(r() * 256)]) : enc(`cover ${v}`)); return `the cover ${v}`; }],
     ];
     let at = r() * acts.reduce((n, [w]) => n + w, 0);

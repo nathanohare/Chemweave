@@ -16,7 +16,8 @@
 // Paragraphs, rows, columns and entries without an ID get one when they are first saved, and
 // keep it: which one is which is never worked out again from what they say.
 
-import { atKey, fileKeyOf, hashOf, isContent, isListId, isPiece, jsonValue, ownerOf, pathOf, type Items, type Kind } from './items';
+import { atKey, enc, fileKeyOf, hashOf, isContent, isListId, isPiece, jsonValue, ownerOf, pathOf, type Items, type Kind } from './items';
+import { parseAnchor } from '../flag-threads';
 import { isFloat, markFloat, dumpPyJson, parsePyJson } from '../pyjson';
 
 export const TREE = ':project.json#/section_tree';
@@ -71,6 +72,7 @@ function read(key: string): Reg | null {
   if (tail === 'resolved' || tail === 'rest' || tail === 'cols') return { type: tail, ...r };
   const [t, part, col, more] = tail.split('/');
   const type = Object.prototype.hasOwnProperty.call(PARTS, t) ? PARTS[t as keyof typeof PARTS] : undefined;
+  if (type === 'line' && isByRow(base) && !/^(0|[1-9]\d{0,4})$/.test(part ?? '')) return null;
   if (!type || type === 'para' || !part || !PART.test(part) || more !== undefined || (type === 'cell' ? !col || !PART.test(col) : col !== undefined)) return null;
   return { type, ...r, part, ...(col ? { col } : {}) };
 }
@@ -81,7 +83,6 @@ export function oneText(list: readonly unknown[], i: number): string {
   if (isFloat(list, i)) markFloat(one, 0);
   return dumpPyJson(one);
 }
-export const oneValue = (text: string): unknown => (parsePyJson(text) as unknown[])[0];
 /** A list from its entries' texts. */
 export function listFrom(texts: readonly string[]): unknown[] {
   const out: unknown[] = [];
@@ -92,6 +93,13 @@ export function listFrom(texts: readonly string[]): unknown[] {
 export const HOLDERS = ['@obj', '@list', '@order', '@tree', '@lines', '@rows', '@thread'];
 /** Holders whose parts go with them (the others' are taken out one by one). */
 export const WHOLE = new Set(['@lines', '@rows', '@thread']);
+/** A list whose entries go by their row, as the ID table's do: each is the ID of the compound in that place. */
+export const isByRow = (item: string): boolean => item.endsWith(':section.json#/id_table');
+/** Where the flag that a thread is about is kept (chemweave-flags.json holds the thread). */
+export function flagOf(thread: string): string {
+  const a = pathOf(thread)[1], at = parseAnchor(a);
+  return at?.kind === 'compound' ? `${at.id}:compound.json#/flags/${enc(at.field)}` : `:chemweave-flags.json#/notes/${enc(a)}`;
+}
 
 /** Where a folder is: the folder's own parent ("" for the project), the path in it, and the list it is in. */
 export interface Place { up: string; dir: string; list: string }
@@ -133,7 +141,7 @@ export function isValue(r: Reg, v: string | null): boolean {
       case 'resolved': case 'rest': return isObj(parsePyJson(v));
       case 'cols': case 'value': {
         if (r.type === 'cols' && v === '@list') return true;
-        if (r.type === 'value' && HOLDERS.includes(v)) return v !== '@tree' || r.item === TREE;
+        if (r.type === 'value' && HOLDERS.includes(v)) return v === '@tree' ? r.item === TREE : v !== '@order' || LISTS.test(r.item);
         if (/^=./.test(v)) return r.file === ':references.json';
         const h = jsonValue(v).holder;
         return isObj(h) && Object.keys(h).length === 1;
