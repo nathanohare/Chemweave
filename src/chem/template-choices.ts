@@ -28,6 +28,9 @@ const MAX_VALENCE: Record<number, number> = { 6: 4, 7: 3, 8: 2 };
 /** Structures bigger than this are compared by where the atoms go only (the graph sums would slow the pointer). */
 const MAX_ATOMS = 600;
 
+/** How a point (a multicenter atom) reads among moleculeSignature's nodes, as a drawn one's label does. */
+const POINT = '0|0||0||m|';
+
 /** A short, stable hash of a string (cyrb53). */
 function hash(s: string): string {
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -123,7 +126,9 @@ export function drawnSignature(t: Template, pl: Placement): string {
     // (not the order of a bond in an aromatic ring: a Kekulé form moved round it is the same drawing)
     return `${ends.join('>')}:${disp ?? ''}:${kekule.has(k) ? '' : o}`;
   }).sort().join(' ');
-  return `${atoms}|${bonds}`;
+  // (and which atoms a variable attachment or a hapto bond is on)
+  const on = [...(t.variable ?? []).map(([a, l]) => `v${at[a]}:${l.map((i) => at[i]).sort().join(';')}`), ...(t.hapto ?? []).map(([a, l]) => `h${at[a]}:${l.map((i) => at[i]).sort().join(';')}`)].sort().join(' ');
+  return `${atoms}|${bonds}|${on}`;
 }
 
 /** A saved template atom's contracted-label group as placing reads it, '' when it has none Chemweave reads (a hand-edited settings file). */
@@ -142,6 +147,9 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
   if (c.bondFrom !== undefined) seeds.push(c.bondFrom);
   const drawn = new Set<number>();
   const stack = [...seeds];
+  // (the points tied to each drawn atom: a group on any atom of a ring is met from the ring too)
+  const pointsOn = new Map<number, number[]>();
+  for (const a of doc.atoms.values()) for (const x of a.multi ?? []) { const l = pointsOn.get(x); if (l) l.push(a.id); else pointsOn.set(x, [a.id]); }
   while (stack.length) {
     const id = stack.pop()!;
     if (drawn.has(id) || !doc.atoms.has(id)) continue;
@@ -151,6 +159,8 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
       const b = doc.bonds.get(bid);
       if (b) stack.push(b.a1 === id ? b.a2 : b.a1);
     }
+    for (const x of pointsOn.get(id) ?? []) stack.push(x);
+    for (const x of doc.atoms.get(id)!.multi ?? []) stack.push(x);
   }
   // nodes and their own labels
   const label = new Map<number | string, string>();
@@ -182,6 +192,29 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
     edges.set(key(c.bondFrom, ids[t.attach]), [c.bondFrom, ids[t.attach], 1]);
     added = true;
   }
+  // A group on any of some ring atoms (a variable attachment) and a metal on a ring (a hapto bond)
+  // hang from a point tied to those atoms. The point is a node, joined to its atoms by links of
+  // their own kind, so two ways round that leave other atoms open to the group are two molecules.
+  // The links count in no atom's valence and close no ring.
+  const links: [number | string, number | string, string][] = [];
+  const drawnPoint = (id: number) => { const p = doc.atoms.get(id)!; for (const x of p.multi ?? []) if (drawn.has(x)) links.push([id, x, p.variable ? 'v' : 'h']); };
+  for (const id of drawn) if (doc.atoms.get(id)!.multi) drawnPoint(id);
+  // (a point laid over a drawn one, on the same atoms of the same atom, is that point, nothing new)
+  const alreadyDrawn = (from: number, members: number[]): boolean => {
+    const at = ids[from], on = new Set(members.map((i) => ids[i]));
+    return typeof at === 'number' && doc.neighbors(at).some(({ multi }) => !!multi && multi.length === on.size && multi.every((x) => on.has(x)));
+  };
+  const point = (id: string, from: number, members: number[], order: number, kind: string) => {
+    if (alreadyDrawn(from, members)) return;
+    if (!label.has(id)) {
+      label.set(id, POINT);
+      for (const i of members) links.push([id, ids[i], kind]);
+    }
+    edges.set(key(ids[from], id), [ids[from], id, order]);
+    added = true;
+  };
+  (t.hapto ?? []).forEach(([m, members], k) => point(`h${k}`, m, members, 1, 'h'));
+  (t.variable ?? []).forEach(([from, members, , , shared, order], k) => point(shared === undefined || shared === null ? `v${k}` : `s${shared}`, from, members, order ?? 1, 'v'));
   if (!added) return '';
   // an atom given more bonds than it can have (the template laid over the structure): a way to skip
   const valence = new Map<number | string, number>();
@@ -224,6 +257,7 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
   }
   const ringsAt = new Map<number | string, number[]>();
   for (const [ka, [a, b]] of edges) for (const x of [a, b]) { const r = ringsAt.get(x) ?? []; r.push(ringOf.get(ka)!); ringsAt.set(x, r); }
+  for (const [a, b, kind] of links) { nbrs.get(a)?.push([b, kind]); nbrs.get(b)?.push([a, kind]); }
   let cur = new Map<number | string, string>();
   for (const [id, l] of label) cur.set(id, hash(`${l}|${Math.round(doublesAt.get(id) ?? 0)}|${(ringsAt.get(id) ?? []).sort((x, y) => x - y).join('.')}`));
   let classes = new Set(cur.values()).size;

@@ -277,7 +277,7 @@ describe('ODT table titles and notes', () => {
 });
 
 describe('ODT list numbering', () => {
-  const NUMBERED = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>';
+  const NUMBERED = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>';
   const items = (...xs: string[]) => xs.map((x) => `<text:list-item><text:p>${x}</text:p></text:list-item>`).join('');
   const markers = (b: Uint8Array) => listMarkers(readOdt(b).doc.paras);
 
@@ -287,7 +287,7 @@ describe('ODT list numbering', () => {
   });
 
   it('starts a list at the number its level style says', () => {
-    const style = '<text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-format="1" text:start-value="3"/></text:list-style>';
+    const style = '<text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="." text:start-value="3"/></text:list-style>';
     expect(markers(odt(style, `<text:list text:style-name="L3">${items('A', 'B')}</text:list>`))).toEqual(['3.', '4.']);
   });
 
@@ -368,7 +368,7 @@ describe('ODT page number fields', () => {
 // ---------------------------------------------------------------- review fixes
 
 describe('ODT list numbering, review fixes', () => {
-  const NUMBERED = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>';
+  const NUMBERED = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>';
   const items = (...xs: string[]) => xs.map((x) => `<text:list-item><text:p>${x}</text:p></text:list-item>`).join('');
   const markers = (b: Uint8Array) => listMarkers(readOdt(b).doc.paras);
   const N: ParaStyle = { list: 'number' };

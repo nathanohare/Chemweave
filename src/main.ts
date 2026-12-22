@@ -287,7 +287,7 @@ import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
-import { hasWildcard, withoutCharge } from './chem/formula';
+import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -460,9 +460,9 @@ import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/cl
 import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { libraryForms, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
-import { parseIndex, indexText } from './library/file-index';
+import { engineSmiles, parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
 import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base';
@@ -4109,7 +4109,7 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
     return { ...l, compounds: l.compounds.map((x) => (x.id === c.id ? { ...x, spectra: [...have, ...fresh], modified: now } : x)) };
   });
   if (!id) { flash('This structure could not be added to the Compound Library.'); return; }
-  const what = entries.length > 1 ? 'predicted and measured spectra' : 'predicted spectrum';
+  const what = entries.length > 1 ? 'predicted and measured spectra' : `${entries[0].kind} spectrum`;
   const told = added && notes.length ? notes : [];
   const unsaved = notSavedYet(lib.unsavedWhy);
   const extra = (told.length ? ` ${told.join(' ')}` : '') + unsaved;
@@ -9441,7 +9441,7 @@ async function addToCompoundLibrary(): Promise<void> {
   lib.change((l) => (res = addStructures(l, got, from)).lib);
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
-  const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
+  const names = [...r.added, ...r.known].map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean).slice(0, 4).join(', ');
   const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
   const unsaved = notSavedYet(lib.unsavedWhy);
   const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved;
@@ -9568,7 +9568,7 @@ const INDEX_KEY = 'library/file-index.json';
 const folderReaders: FileReaders = {
   document: async (bytes, name) => (await (await import('./io/doc-files')).readDocumentFile(bytes, name, { ...docRead, convertChemDraw: true, keepBibliography: undefined })).doc,
   sheet: async (bytes, name, query) => (await (await import('./io/sheet-files')).readSheetFile(bytes, name, sheetFiles, query)).book,
-  slides: async (bytes) => (await import('./io/pptx-read')).readPptx(bytes).slides.map((s) => s.contents),
+  slides: async (bytes) => slideDrawings((await import('./io/pptx-read')).readPptx(bytes)),
 };
 
 const findHost = {
@@ -9597,7 +9597,7 @@ const findHost = {
   deps: {
     read: (path) => readPath(path),
     found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
-    smiles: async (mbs) => (await weighMolfiles(mbs)).map((r) => r?.smiles ?? null),
+    smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
   },
   index: {

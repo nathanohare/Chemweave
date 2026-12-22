@@ -24,7 +24,7 @@ export type MathNode =
   | { t: 'delim'; open: string; close: string; body: MathNode }
   /** A big operator (∑, ∏, ∫) with its limits. */
   | { t: 'big'; op: string; sub?: MathNode; sup?: MathNode }
-  /** A mark over something: a bar, hat, arrow, dot or tilde. */
+  /** A mark over something (a bar, hat, arrow, dot or tilde), or a bar under it. */
   | { t: 'acc'; mark: Accent; body: MathNode }
   /** Something with a smaller thing over or under it (\overset, \underset). */
   | { t: 'over'; body: MathNode; over?: MathNode; under?: MathNode }
@@ -35,7 +35,7 @@ export type MathNode =
   /** A matrix (\begin{matrix} a & b \\ c & d \end{matrix}): its rows of entries. */
   | { t: 'matrix'; rows: MathNode[][] };
 
-export type Accent = 'bar' | 'hat' | 'vec' | 'dot' | 'ddot' | 'tilde';
+export type Accent = 'bar' | 'under' | 'hat' | 'vec' | 'dot' | 'ddot' | 'tilde';
 
 /** Named symbols: Greek letters, operators, relations and arrows. */
 const SYMBOLS: Record<string, string> = {
@@ -54,9 +54,11 @@ const OPERATORS: Record<string, string> = {
 };
 const BIG: Record<string, string> = { sum: '∑', prod: '∏', int: '∫', iint: '∬', oint: '∮' };
 const FUNCTIONS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'ln', 'log', 'lg', 'exp', 'lim', 'max', 'min', 'det', 'deg', 'arg', 'dim', 'gcd', 'Pr']);
-const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };
+const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', underline: 'under', underbar: 'under', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };
 const SPACES: Record<string, number> = { ',': 3 / 18, ':': 4 / 18, '>': 4 / 18, ';': 5 / 18, '!': -3 / 18, quad: 1, qquad: 2, ' ': 0.25 };
 const LONG_ARROWS: Record<string, string> = { xrightarrow: '→', xleftarrow: '←', xrightleftharpoons: '⇌', xleftrightarrow: '↔', xLeftrightarrow: '⇔', xRightarrow: '⇒' };
+/** Letters set in italic by themselves: Latin and lowercase Greek (and ℓ and ℏ). */
+const ITALIC_CHARS = /[A-Za-zα-ωϵϑϖϱςϕℓℏ]/;
 /** Characters that are operators or relations when typed as they are. */
 const OP_CHARS = new Set([...'+−-=<>×÷±∓⋅≤≥≠≈∼≡∝→←↔⇌⇋⇒⇐⇔⟶↑↓∈∗']);
 const UPRIGHT_CHARS = /[0-9.ΓΔΘΛΞΠΣΥΦΨΩ∞∂∇°′‡†…⋯∠∅()[\]{}|,;:!?'/%@&]/;
@@ -354,7 +356,7 @@ class Reader {
     if (Object.hasOwn(SPACES, name)) return { t: 'space', em: SPACES[name] };
     if (name === '{' || name === '}' || name === '%' || name === '$' || name === '#' || name === '&' || name === '_' || name === '|') return { t: 'sym', s: name === '|' ? '‖' : name, style: 'up' };
     if (name === '\\') return { t: 'space', em: 1 };
-    if (Object.hasOwn(SYMBOLS, name)) { const s = SYMBOLS[name]; return { t: 'sym', s, style: /[α-ωϵϑϖϱςϕ]/.test(s) || s === 'ℓ' || s === 'ℏ' ? 'it' : 'up' }; }
+    if (Object.hasOwn(SYMBOLS, name)) { const s = SYMBOLS[name]; return { t: 'sym', s, style: ITALIC_CHARS.test(s) ? 'it' : 'up' }; }
     if (Object.hasOwn(OPERATORS, name)) return { t: 'sym', s: OPERATORS[name], style: 'op' };
     if (Object.hasOwn(BIG, name)) return { t: 'big', op: BIG[name] };
     if (FUNCTIONS.has(name)) return { t: 'sym', s: name, style: 'up' };
@@ -733,6 +735,10 @@ export class MathLayout {
     const th = this.rule(size);
     const y = -body.ascent - 0.08 * size;
     const x1 = 0.08 * size, x2 = Math.max(x1 + 0.25 * size, body.w - 0.02 * size), cx = (x1 + x2) / 2;
+    if (n.mark === 'under') {
+      const yu = body.descent + 0.04 * size;
+      return { ...body, descent: yu + th, items: [...body.items, { k: 'path', d: [['M', x1, yu], ['L', x2, yu]], width: th }] };
+    }
     let mark: MathItem[];
     switch (n.mark) {
       case 'bar': mark = [{ k: 'path', d: [['M', x1, y], ['L', x2, y]], width: th }]; break;
@@ -843,7 +849,7 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
 // ---------------------------------------------------------------- Word's equations (OMML)
 
 const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃' };
+const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', under: '̲', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃' };
 
 function ommlRun(s: string, style: 'it' | 'up' | 'op' | 'text'): string {
   // Word shows letters in italic by itself; upright text says so, and words are "normal text"
@@ -877,13 +883,16 @@ function omml(n: MathNode): string {
       let out = '';
       for (let i = 0; i < n.kids.length; i++) {
         const k = n.kids[i];
-        const next = n.kids[i + 1];
+        // (with any spaces before it, which alone are not what it acts on)
+        let to = i + 1;
+        if (k.t === 'big' || (k.t === 'sym' && FUNCTIONS.has(k.s))) while (n.kids[to]?.t === 'space' && to < n.kids.length - 1) to++;
+        const next: MathNode | undefined = to > i + 1 ? { t: 'row', kids: n.kids.slice(i + 1, to + 1) } : n.kids[to];
         if (k.t === 'big') {
-          if (next) i++;
+          if (next) i = to;
           out += nary(k, next);
         } else if (k.t === 'sym' && k.style === 'up' && FUNCTIONS.has(k.s) && next) {
           // a function name and what it acts on: Word's function, with its thin space
-          i++;
+          i = to;
           out += `<m:func><m:fName>${ommlRun(k.s, 'up')}</m:fName><m:e>${omml(next)}</m:e></m:func>`;
         } else out += omml(k);
       }
@@ -901,7 +910,7 @@ function omml(n: MathNode): string {
     case 'delim': return `<m:d><m:dPr><m:begChr m:val="${esc(n.open)}"/><m:endChr m:val="${esc(n.close)}"/></m:dPr><m:e>${e(n.body)}</m:e></m:d>`;
     case 'big': return nary(n, undefined);
     case 'acc':
-      if (n.mark === 'bar') return `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>${e(n.body)}</m:e></m:bar>`;
+      if (n.mark === 'bar' || n.mark === 'under') return `<m:bar><m:barPr><m:pos m:val="${n.mark === 'bar' ? 'top' : 'bot'}"/></m:barPr><m:e>${e(n.body)}</m:e></m:bar>`;
       return `<m:acc><m:accPr><m:chr m:val="${ACCENT_CHARS[n.mark]}"/></m:accPr><m:e>${e(n.body)}</m:e></m:acc>`;
     case 'over': {
       let x = e(n.body);
@@ -954,13 +963,22 @@ function texChars(s: string): string {
     else if (c === ' ') out += '\\quad ';
     else if (c === ' ') out += '\\ ';
     else if (c === ' ') out += '\\,';
+    // (any other space, an ordinary one too: LaTeX leaves a bare one out, and Word shows it)
+    else if (/[^\S\t\n\r\uFEFF]/.test(c)) out += '\\ ';
     else if (NAME_OF.has(c)) out += `\\${NAME_OF.get(c)} `;
     else out += c;
   }
   return out;
 }
 
-const group = (s: string) => (s.length === 1 || /^\\[A-Za-z]+ ?$/.test(s) ? s.trim() : `{${s.trim()}}`);
+/** LaTeX with the spaces round it taken off, but not the one a last backslash is followed by ('\\ ', a space of its own: cut, the backslash would take the brace after it). */
+function trimTex(s: string): string {
+  const t = s.trim();
+  let n = 0;
+  while (t[t.length - 1 - n] === '\\') n++;
+  return n % 2 ? `${t} ` : t;
+}
+const group = (s: string) => (s.length === 1 || /^\\[A-Za-z]+ ?$/.test(s) ? s.trim() : `{${trimTex(s)}}`);
 const local = (e: Element) => e.localName;
 const kidsOf = (e: Element | null | undefined) => (e ? Array.from(e.children) : []);
 const childOf = (e: Element, name: string) => kidsOf(e).find((k) => local(k) === name) ?? null;
@@ -983,13 +1001,14 @@ export const MATH_STRUCTURES: readonly string[] = ['acc', 'bar', 'borderBox', 'b
 
 /** A Word equation (m:oMath, or m:oMathPara holding them) as LaTeX. */
 export function ommlToTex(el: Element): string {
-  return texOf(kidsOf(el)).replace(/\s+/g, ' ').trim();
+  return trimTex(texOf(kidsOf(el)).replace(/\s+/g, ' '));
 }
 
-function texOf(els: Element[]): string {
+/** `marks`: straight in an equation array's row, where & and # are marks, not text (see eqArr). */
+function texOf(els: Element[], marks = false): string {
   let out = '';
   for (const k of els) {
-    const s = texEl(k);
+    const s = texEl(k, marks);
     // keep a command name apart from the letter after it
     if (/\\[A-Za-z]+$/.test(out) && /^[A-Za-z]/.test(s)) out += ' ';
     out += s;
@@ -1018,28 +1037,30 @@ function deepText(e: Element): string {
   return out;
 }
 
-function texEl(e: Element): string {
+function texEl(e: Element, marks: boolean): string {
   if (texDepth >= MAX_MATH_NESTING) return texChars(deepText(e));
   texDepth++;
-  try { return texElAt(e); } finally { texDepth--; }
+  try { return texElAt(e, marks); } finally { texDepth--; }
 }
 
-function texElAt(e: Element): string {
+function texElAt(e: Element, marks: boolean): string {
   const part = (name: string) => texOf(kidsOf(childOf(e, name)));
   switch (local(e)) {
     case 'oMath': case 'e': case 'num': case 'den': case 'sub': case 'sup': case 'deg': case 'lim': case 'fName': return texOf(kidsOf(e));
     case 'oMathParaPr': case 'rPr': case 'ctrlPr': case 'argPr': return '';
     case 'oMathPara': return kidsOf(e).filter((k) => local(k) === 'oMath').map((k) => texOf(kidsOf(k))).join(' \\quad ');
     case 'r': {
-      const t = kidsOf(e).filter((k) => local(k) === 't').map((k) => k.textContent ?? '').join('');
+      let t = kidsOf(e).filter((k) => local(k) === 't').map((k) => k.textContent ?? '').join('');
       const pr = childOf(e, 'rPr');
       if (pr && childOf(pr, 'nor')) return `\\text{${t.replace(/[{}]/g, '')}}`;
+      if (marks) t = t.replace(/&/g, '').replace(/#/g, '\u2003');
       const sty = val(pr, 'sty');
-      // upright words (units, element symbols) keep upright
-      if ((sty === 'p' || sty === 'b') && /[A-Za-z]/.test(t)) {
+      // upright words (units, element symbols, a Greek letter such as the μ of μM) keep upright: those with a letter that is italic by itself
+      if ((sty === 'p' || sty === 'b') && ITALIC_CHARS.test(t)) {
         const fn = t.trim();
-        if (FUNCTIONS.has(fn)) return `\\${fn} `;
-        return `\\mathrm{${t.replace(/[{}]/g, '')}}`;
+        // (a function's own thin space stands for one after it)
+        if (FUNCTIONS.has(fn)) return `${texChars(t.slice(0, t.indexOf(fn)))}\\${fn} `;
+        return `\\mathrm{${texChars(t.replace(/[{}]/g, ''))}}`;
       }
       return texChars(t);
     }
@@ -1070,14 +1091,16 @@ function texElAt(e: Element): string {
     }
     case 'acc': {
       const chr = val(childOf(e, 'accPr'), 'chr') ?? '̂';
-      return `\\${ACCENT_OF.get(chr) ?? 'hat'}{${part('e')}}`;
+      const accent = ACCENT_OF.get(chr) ?? 'hat';
+      return `\\${accent === 'under' ? 'underline' : accent}{${part('e')}}`;
     }
-    case 'bar': return `\\overline{${part('e')}}`;
+    // (its place, m:pos, is the bottom when the file gives none: ECMA-376 Part 1, 22.1.2.7)
+    case 'bar': return `\\${val(childOf(e, 'barPr'), 'pos') === 'top' ? 'overline' : 'underline'}{${part('e')}}`;
     case 'groupChr': {
       const pr = childOf(e, 'groupChrPr');
       const chr = val(pr, 'chr') ?? '⏟';
       const long = LONG_OF.get(chr);
-      const inner = part('e').replace(/\\quad\s*/g, '').trim();
+      const inner = trimTex(part('e').replace(/\\quad\s*/g, '')).replace(/^(?:\\ )+$/, '');
       // (the arrow over its text, pos top: the text goes under the arrow)
       if (long) return val(pr, 'pos') === 'top' ? `\\${long}[${optArg(inner)}]{}` : `\\${long}{${inner}}`;
       return val(pr, 'pos') === 'top' ? `\\overset{${texChars(chr)}}{${inner}}` : `\\underset{${texChars(chr)}}{${inner}}`;
@@ -1092,7 +1115,8 @@ function texElAt(e: Element): string {
     }
     case 'func': return `${part('fName')} ${part('e')}`;
     case 'box': case 'borderBox': case 'phant': return part('e');
-    case 'eqArr': return kidsOf(e).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k))).join(' \\quad ');
+    // (in an array's rows Word reads & as an alignment point and # as the start of the equation's number, and shows neither: the number is set off by a space here)
+    case 'eqArr': return kidsOf(e).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k), true)).join(' \\quad ');
     // a matrix: its entries and rows as LaTeX's (its brackets, if any, are the m:d round it)
     case 'm': {
       const rows = kidsOf(e).filter((k) => local(k) === 'mr').map((r) => kidsOf(r).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k))).join(' & '));
@@ -1100,7 +1124,7 @@ function texElAt(e: Element): string {
       const end = rows.length > 1 && !rows[rows.length - 1].trim() ? ' \\\\ ' : '';
       return `\\begin{matrix}${rows.join(' \\\\ ')}${end}\\end{matrix}`;
     }
-    default: return texOf(kidsOf(e));
+    default: return texOf(kidsOf(e), marks);
   }
 }
 
