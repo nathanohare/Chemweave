@@ -4287,6 +4287,7 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
   if (cmd === 'close-split') return ws.split ? null : 'No split screen: drag a tab down into the window to show it beside the tab you are working on.';
   const mode = menuMode();
   if (mode === 'sheet') return sheetMode?.cannotRun(cmd, lazy);
+  if (mode === 'document') return docMode?.cannotRun(cmd);
   if (mode === 'drawing' || mode === 'slides' || mode === 'design') {
     const why = whyDrawingCannotRun(cmd, lazy);
     // (the menu's tooltip gives the reason the click does: Lock Structures, not what is missing)

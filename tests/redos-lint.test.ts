@@ -303,6 +303,22 @@ export function backtracks(alts: Item[][]): string | null {
   return found;
 }
 
+/**
+ * Whether a pattern used on every match (the g flag) begins with a group that may take a long run and
+ * something after it can still fail: (\\*)x tries the run again from each of its characters, a time
+ * that grows with the square of its length. Find the x and look back from it instead. Only this form
+ * is found: \\*x, (\\+)x and (\s*,)x, or a pattern without g searched for in a long text, can take as long.
+ */
+export function rescansRun(alts: Item[][], flags: string): boolean {
+  if (!flags.includes('g')) return false;
+  return alts.some((seq) => {
+    const [head, ...after] = seq;
+    if (head?.kind !== 'group' || head.look) return false;
+    const starred = head.alts.some((a) => a.length === 1 && a[0].kind === 'char' && a[0].q.min === 0 && unbounded(a[0]));
+    return starred && after.some((x) => !canBeEmpty(x) || x.kind === 'empty' || (x.kind === 'group' && x.look));
+  });
+}
+
 /** The regular-expression literals in `code` that can backtrack and don't say why that's fine, as line numbers. */
 export function backtrackingPatterns(path: string, code: string): number[] {
   if (!code.includes('/')) return [];
@@ -315,7 +331,10 @@ export function backtrackingPatterns(path: string, code: string): number[] {
       const end = text.lastIndexOf('/');
       let why: string | null;
       // (a pattern this reader can't read is counted too, so a new one is looked at)
-      try { why = backtracks(parsePattern(text.slice(1, end), text.slice(end + 1))); } catch { why = 'a pattern this check cannot read'; }
+      try {
+        const alts = parsePattern(text.slice(1, end), text.slice(end + 1));
+        why = backtracks(alts) ?? (rescansRun(alts, text.slice(end + 1)) ? 'a run tried again from each of its characters' : null);
+      } catch { why = 'a pattern this check cannot read'; }
       if (why) {
         const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
         const said = /\/\/.*\bredos-ok:/.test(lines[line]) || /\/\/.*\bredos-ok:/.test(lines[line - 1] ?? '');
@@ -382,6 +401,17 @@ describe('regular expressions that can backtrack on a long line say why that is 
     expect(flagged(/[^]+[^]*x/)).toBe(true);
     expect(flagged(/\s*\u00a0+x/)).toBe(true);
     expect(flagged(/^\s*<[\w:]+[^>]*?\sid=/)).toBe(true);
+  });
+
+  it('finds a pattern used on every match that begins with a starred group', () => {
+    const lines = (code: string) => backtrackingPatterns('a.ts', code);
+    expect(lines('t.replace(/(\\\\*)x/g, "")')).toEqual([1]);
+    expect(lines('t.matchAll(/(?:\\s*),/g)')).toEqual([1]);
+    // (nothing after it can fail, the text's start holds it, or the run must be there and is taken whole)
+    expect(lines('t.replace(/(\\\\*)/g, "")')).toEqual([]);
+    expect(lines('t.replace(/^(\\\\*)x/g, "")')).toEqual([]);
+    expect(lines('t.replace(/x(\\\\*)/g, "")')).toEqual([]);
+    expect(lines('/(\\\\*)x/.exec(short)')).toEqual([]);
   });
 
   it('passes repeats that cannot take the same characters, and a stated reason', () => {
