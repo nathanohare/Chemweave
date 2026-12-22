@@ -1228,7 +1228,7 @@ export class DocLayouter {
         if (q < p && (!paras[q].keepNext || startsAnew(q + 1))) return true;
         // (one taller than a page goes by the rule for such a paragraph; what is left of it is kept with nothing)
         const own = sum(laid[q].lines.map(heightOf)), feet = laid[q].lines.flatMap(lineFeet);
-        ids.push(...feet);
+        for (const id of feet) ids.push(id);
         need += own + (q < p ? (paras[q].spaceAfter ?? 0) + (paras[q + 1].spaceBefore ?? 0) : 0);
         if (need + noteArea(ids) > textH) return q === p && own <= textH;
       }
