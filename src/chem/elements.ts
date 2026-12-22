@@ -384,3 +384,10 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number 
   const k = atoms.findIndex((x, i) => i !== head && (x.z === 8 || x.z === 16 || x.z === 7) && !x.charge && hasH(i));
   return k >= 0 ? k : head;
 }
+
+/** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */
+export function groupNumber(z: number): number | null {
+  const p = tablePosition(z);
+  if (!p || p.row > 7) return null;
+  return p.col;
+}

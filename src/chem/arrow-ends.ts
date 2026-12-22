@@ -11,7 +11,7 @@ import { isMetalAtom, outsideValence } from '../model';
 import type { Vec } from '../geom';
 import { dist } from '../geom';
 import { electronsOf, OCTET } from './atom-electrons';
-import { groupNumber } from './electrons';
+import { groupNumber } from './elements';
 import { arrowRules, isLonePair, pairOwner, sameEnd, unpairedOn, type PushEnd } from './mechanism';
 
 /** The atoms an end is on: an atom, a pair's or sign's atom, a bond's or gap's two. */
