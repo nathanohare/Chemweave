@@ -77,16 +77,17 @@ export const CORRECTIONS = {
   23689119: { name: 'Monosodium glutamate monohydrate', density: null }, // (the density is no density)
   73415808: { name: 'Antimony potassium tartrate trihydrate' },
   38078: { name: 'Glyphosate isopropylammonium (Roundup)' }, // the salt; Roundup is its solution
-  14817: { name: 'Phosphorus sulfide (P2S5, molecule P4S10)', mw: 444.50 },
+  14817: { name: 'Phosphorus pentasulfide (P4S10)', mw: 444.50 },
   8071: { name: '1,2-Dimethoxyethane (ethylene glycol dimethyl ether)' }, // in the table under both names before
   // another compound's formula
-  73415800: { formula: 'CaO3Si', mw: 116.16, smiles: '[Ca+2].[O-][Si](=O)[O-]' }, // Calcium silicate: the values are CaSiO3's; the record was Ca(H3SiO4)2
+  73415800: { formula: 'CaO3Si', mw: 116.16, smiles: 'O=[Si]([O-])[O-].[Ca+2]' }, // Calcium silicate: the values are CaSiO3's; the record was Ca(H3SiO4)2
   25247: { formula: 'Hg2N2O6', mw: 525.19, smiles: 'O=[N+]([O-])[O-].O=[N+]([O-])[O-].[Hg+][Hg+]' }, // Mercurous nitrate, half of it before
   24180708: { formula: 'Cl2H12O7Zr', mw: 286.21, smiles: 'O.O.O.O.O.O.[Cl-].[Cl-].[O-2].[Zr+4]' }, // Zirconium oxychloride hexahydrate: with 2 HCl before
   // mercury(I) is Hg–Hg, and these salts are ionic: a structure search finds the right form
   24829: { smiles: '[Br-].[Br-].[Hg+][Hg+]' }, // Mercurous bromide
-  24545: { smiles: 'O=S(=O)([O-])[O-].[Hg+][Hg+]' }, // Mercurous sulfate
-  24956: { smiles: '[Cl-].[Cl-].[Hg+][Hg+]' }, // Mercury chloride (Hg2Cl2)
+  24545: { mw: 497.24, smiles: 'O=S(=O)([O-])[O-].[Hg+][Hg+]' }, // Mercurous sulfate
+  24956: { mw: 472.08, smiles: '[Cl-].[Cl-].[Hg+][Hg+]' }, // Mercury chloride (Hg2Cl2)
+  16683011: { smiles: '[Hg+][Hg+].[O-2]' }, // Mercury oxide (Hg2O)
   46846327: { smiles: 'c1cc[nH+]cc1.O=[Cr](=O)([O-])Cl' }, // Pyridinium chlorochromate
   159879: { smiles: 'c1cc[nH+]cc1.c1cc[nH+]cc1.O=[Cr](=O)([O-])O[Cr](=O)(=O)[O-]' }, // Pyridinium dichromate
   // several isomers under one name: the formula and mass are theirs, the structure was one of them
@@ -94,6 +95,12 @@ export const CORRECTIONS = {
   5363265: { mw: 280.45, smiles: null }, // Gossyplure: the Z,Z and Z,E isomers
   6537506: { mw: 801.38, smiles: null }, // Octabromodiphenyl ethers
   36159: { mw: 564.69, smiles: null }, // Pentabromodiphenyl ethers
+  67296: { smiles: null }, // Nonylphenol
+  524223: { mw: 231.50, smiles: null }, // Trichloronaphthalene
+  114878: { smiles: null }, // Pentachloronaphthalene
+  11028658: { smiles: null }, // Hexabromodiphenyl oxide
+  3032840: { smiles: null }, // Octabromobiphenyl
+  25484: { smiles: null }, // Dipropylene glycol monomethyl ether
   // mixtures and materials of varying composition, which had one component's or a model's formula and mass
   23938: { formula: null, mw: null, smiles: null, bp: null, mp: null, density: null }, // Palladium on carbon: by its loading; the values were the metal's
   172866199: { formula: null, mw: null, smiles: null }, // Carbon Black: C72H26O7S, a model of elemental carbon
@@ -120,8 +127,16 @@ export const CORRECTIONS = {
   3939: { mw: 23.95 }, // Lithium hydroxide
   168937: { mw: 41.96 }, // Lithium hydroxide monohydrate
   62714: { mw: 7.95 }, // Lithium hydride
-  10129889: { mw: 68.95 }, // Lithium nitrate
+  10129889: { mw: 68.94 }, // Lithium nitrate
   28112: { mw: 37.95 }, // Lithium aluminum hydride
+  2724682: { mw: 107.13 }, // Lithium diisopropylamide
+  4148881: { mw: 21.78 }, // Lithium borohydride
+  11125: { mw: 73.89 }, // Lithium carbonate
+  433294: { mw: 42.39 }, // Lithium chloride
+  25489: { mw: 45.88 }, // Lithium peroxide
+  26627: { mw: 129.87 }, // Lithium chromate
+  61692: { mw: 229.87 }, // Lithium dichromate
+  23677927: { mw: 506.05 }, // Lithium (perfluorooctane)sulfonate
   24532: { mw: 22.96 }, // Lithium amide
   102446: { mw: 64.06 }, // sec-Butyllithium
   2724049: { mw: 21.98 }, // Methyllithium

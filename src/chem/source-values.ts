@@ -226,8 +226,8 @@ const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|f
  * "4E", "5EC", "200-E", "Tordon 101 mixture"), or by a trade name PubChem's flash points use.
  */
 const PRODUCT = /\b(?:herbicides?|insecticides?|miticides?|acaricides?|fungicides?|weed killers?|growth regulator|emulsifiable|\d{1,3}(?:\.\d)?[- ]?EC?(?![\w.+-])|tordon|abate|prowl|isobac|mitc-fume|dursban)\b/i;
-/** An ignition temperature written where a flash point should be: "Ignition temperature >300 °C", "Ignites in air at about 752 °F". */
-const IGNITION = /\bignit(?:es|ion temperature)\b/i;
+/** An ignition temperature written where a flash point should be: "Ignition temperature >300 °C", "Ignites in air at about 752 °F", "Autoignition: 867 °F". */
+const IGNITION = /(?:\b|auto|self)[- ]?ignit(?:es|ion)\b/i;
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?[(/=] ?[(/]? ?(?:[<>~] ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
 /** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
@@ -249,8 +249,8 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
     const whole = /[-−]?\d{1,5}(?:\.\d{1,4})?$/.exec(t.slice(Math.max(0, at - 10), at + n.length))?.[0] ?? n;
     return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
   }))
-  .split(/;|, ?(?=(?:pure|commercial|technical)\b)/i)
-  .filter((part) => !COMMERCIAL.test(part.split(/\d/)[0]) && !PRODUCT.test(part) && !IGNITION.test(part) && !unitsDisagree(part)).join(';');
+  .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
+  .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !unitsDisagree(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
 const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;
