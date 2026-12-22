@@ -109,12 +109,18 @@ const C_WORDS: Record<string, CTerminus> = { oh: 'OH', nh2: 'NH2', ome: 'OMe', o
  * is not one: most words must be three-letter codes (Ala, Gly…), allowing for the two ends.
  */
 function threeLetterWords(body: string): string[] | null {
-  if (!/^[A-Za-z0-9()\s\-\u2010-\u2015\u2212·,.;]+$/.test(body)) return null;
-  const words = body.replace(/\b([DLdl])[-\u2010-\u2015\u2212]\s*(?=[A-Za-z]{3}\b)/g, '$1~').split(/[\s\-\u2010-\u2015\u2212·,.;]+/).filter(Boolean);
+  if (!/^[A-Za-z0-9()\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+$/.test(body)) return null;
+  const words = body.replace(/\b([DLdl])[-\u2010-\u2015\u2212]\s*(?=[A-Za-z]{3}\b)/g, '$1~').split(/[\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+/).filter(Boolean)
+    // (a residue's number, Ala1-Gly2)
+    .map((w) => (THREE.has(w.replace(/\d{1,3}$/, '').toLowerCase()) ? w.replace(/\d+$/, '') : w));
   const isCode = (w: string) => THREE.has(w.toLowerCase().replace(/^[dl]~/, ''));
   const codes = words.filter(isCode).length;
   const ends = (N_WORDS[words[0]?.toLowerCase()] ? 1 : 0) + (C_WORDS[words[words.length - 1]?.toLowerCase()] ? 1 : 0);
-  return codes > 0 && codes + ends >= words.length - (words.length > 3 ? 1 : 0) && words.every((w) => w.length <= 6) ? words : null;
+  // (two codes written Ala, with small letters, make the text a three-letter sequence, so a word that is none, "Ala, G, Phe", is said to be wrong
+  // rather than the whole read letter by letter)
+  const small = words.filter((w) => isCode(w) && /^(?:[DLdl]~)?[A-Z][a-z]{2}$/.test(w)).length;
+  const others = Math.max(words.length > 3 ? 1 : 0, small > 1 ? Math.floor(words.length / 2) : 0);
+  return codes > 0 && codes + ends >= words.length - others && words.every((w) => w.length <= 6) ? words : null;
 }
 
 function parseThree(words: string[]): ParsedPeptide {

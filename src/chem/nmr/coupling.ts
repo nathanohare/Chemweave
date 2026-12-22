@@ -76,7 +76,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
         const ends = [hu, hv].flatMap((x) => (x ? [at[x.n].el] : []));
         const el = ends.find((x) => x !== 'N') ?? ends[0] ?? 'C';
         // (thiazole's is 3.2 Hz: 2-phenylthiazole, δ 7.87 (d, J = 3.2 Hz) and 7.33 (d, J = 3.3 Hz), J. Org. Chem. 2022,
-        // https://doi.org/10.1021/acs.joc.2c00504)
+        // https://doi.org/10.1021/acs.joc.2c00504, PMC9361354)
         const thiazole = ends.includes('N') && ends.includes('S');
         // 2,3-coupling (next to the heteroatom) vs 3,4
         const j23: Record<string, number> = { O: 1.8, S: 5.0, N: 2.7, Se: 5.6 };

@@ -1,9 +1,9 @@
 /** Multiplicities as written in any case: s, d, dd, ddt, quint, sept, m … */
-const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
+const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap(?!p))\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
 /** Octets, nonets and compound multiplicities with a p, sext, sept, oct or non part (dsept, dp, dquint,
  *  quintd, as the predicted table writes them) and h, a sextet ("hextet"), alone or with a d (dh, hd; not "ph", a phenyl): lower case only, so a label in a peak's brackets, such
  *  as "Oct", "Non", "Pd" or "Pt", is not read as one. */
-const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p)\s*)?(oct|non|h|d{1,2}h|hd{1,2}|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
+const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p(?!p))\s*)?(oct|non|h|d{1,2}h|hd{1,2}|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
 
 /** A multiplicity spelled out: "septet", "broad singlet", "doublet of doublets", "doublet-of-doublets",
  *  "doublet of multiplets", "double doublet", "septuplet" (each part's word, singular or plural). */
@@ -213,9 +213,10 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)", also with the carbon's hydrogens, "129.0 (2 × CH)", "21.0 (2 × CH3)", and such
-  // a carbon counted with no sign, "21.0 (2CH3)", as a whole part of the brackets: not the number of "C-2 CH")
+  // a carbon counted with no sign, "21.0 (2CH3)", as a whole part of the brackets: not the number of "C-2 CH" or "3 CH2", nor 13CH3's;
+  // and one after its O, N, S, = or Ar, "(2 × OCH3)", "(2 × ArC)")
   const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count)
-    : /(?:^|[^\w.])(\d+)\s*[×x]\s*C(?:H[23]?|q)?\b/.exec(count) ?? /(?:^|[,;])\s{0,3}(\d{1,2})\s{0,3}C(?:H[23]?|q)\s{0,3}(?=[,;]|$)/.exec(count);
+    : /(?:^|[^\w.])(\d+)\s*[×x]\s*(?:[ONS=]|Ar-?)?C(?:[HDF][23]?|q)?\b/.exec(count) ?? /(?:^|[,;])\s{0,3}([2-9])C(?:H[23]?|q)\s{0,3}(?=[,;]|$)/.exec(count);
   return times ? Number(times[1]) : null;
 }
 

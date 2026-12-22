@@ -72,6 +72,8 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
   const deg = doc.degree(id);
   const aromatic = isAromaticAtom(doc, id);
   const busy = deg >= 3 || aromatic;
+  // (a =CH– has no room for two more groups either)
+  const full = busy || (doc.adj.get(id) ?? []).reduce((n, b) => n + doc.bonds.get(b)!.order, 0) > 2;
   const L = bondLength(doc, a);
   // (what Lock Structures holds is never joined by a new atom: ok)
   const bond = (from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6): Atom => bondTo(doc, from, p, order, display, z, false, ok);
@@ -129,13 +131,13 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
       return grow(base.id, 2).id;
     }
     case 'dimethyl': {
-      const base = busy ? grow(id) : a;
+      const base = full ? grow(id) : a;
       const [d1, d2] = sproutPair(doc, base.id);
       bond(base, add(base, mul(d1, L)));
       return bond(base, add(base, mul(d2, L))).id;
     }
     case 'tbu': {
-      if (deg === 2 && !aromatic) {
+      if (deg === 2 && !full) {
         // on a CH2 in a chain: a wedged and a plain methyl (a quaternary stereocentre)
         const [d1, d2] = sproutPair(doc, id);
         bond(a, add(a, mul(d1, L)), 1, 'wedge');

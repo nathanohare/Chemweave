@@ -96,7 +96,7 @@ describe('ORCA level of theory', () => {
     expect(readQmOutput(orca({ line: '! B3LYP def2-SVP', e: -76.4 }, { line: '! RHF cc-pVTZ', e: -76.45 }), 'a.out')!.theory).toBe('B3LYP/cc-pVTZ');
   });
   it('is not a job word such as NEB-TS, COpt or UseSym', () => {
-    for (const w of ['NEB', 'NEB-TS', 'NEB-CI', 'Fast-NEB-TS', 'ZOOM-NEB-TS', 'COpt', 'ZOpt', 'UseSym', 'NumGrad']) expect(orcaTheory([`! ${w} B3LYP def2-SVP`]), w).toBe('B3LYP/def2-SVP');
+    for (const w of ['NEB', 'NEB-TS', 'NEB-CI', 'Fast-NEB-TS', 'ZOOM-NEB-TS', 'COpt', 'ZOpt', 'L-Opt', 'OptH', 'GOAT-REACT', 'UseSym', 'NumGrad', 'NMR', 'NoTRAH', 'AllPop', 'PrintMOs']) expect(orcaTheory([`! ${w} B3LYP def2-SVP`]), w).toBe('B3LYP/def2-SVP');
   });
 });
 
@@ -106,9 +106,12 @@ describe('thermal values and a geometry that moved', () => {
     const r = readQmOutput(orca(freq, { line: '! B3LYP def2-SVP Opt', e: -76.41 }), 'a.out')!;
     expect(r.scf).toBeCloseTo(-76.41, 9);
     expect([r.free, r.enthalpy]).toEqual([null, null]);
-    expect(r.note).toMatch(/job 1 .*before job 2 moved the atoms/);
+    expect(r.note).toMatch(/job 1 .*another geometry.*job 2 moved the atoms/);
     // (nor with a single point after it)
     expect(readQmOutput(orca(freq, { line: '! B3LYP def2-SVP Opt', e: -76.41 }, { line: '! B3LYP def2-TZVP', e: -76.5 }), 'a.out')!.free).toBeNull();
+  });
+  it('nor after any other kind of job that moves the atoms', () => {
+    for (const w of ['L-Opt', 'OptH', 'CI-Opt', 'GOAT', 'MD', 'NEB-TS']) expect(readQmOutput(orca(freq, { line: `! B3LYP def2-SVP ${w}`, e: -76.41 }), 'a.out')!.free, w).toBeNull();
   });
   it('frequencies after the optimization, or of the same job, are', () => {
     expect(readQmOutput(orca({ line: '! B3LYP def2-SVP Opt', e: -76.4 }, freq, { line: '! B3LYP def2-TZVP SP', e: -76.5 }), 'a.out')!.free).toBeCloseTo(-76.49, 9);
@@ -135,15 +138,27 @@ describe('shifts with decimal commas', () => {
     both(`${H}7,26 (s, 1H)`, [7.26]);
     both(`${H}7,26-7,20 (m, 5H), 0,88 (t, J = 7,1 Hz, 3H)`, [7.23, 0.88]);
     both(`${C}170,5, 128,4, 21,0`, [170.5, 128.4, 21]);
+    both(`${C}170,5`, [170.5]);
+    both(`${H}12 (s, 1H), 7,26 (s, 1H)`, [12, 7.26]);
+    both(`${H}7,26 (d, J = 8,0 Hz, 2H), 2.10 (s, 3H)`, [7.26, 2.1]);
     both('13C NMR (125,75 MHz, CDCl3) δ 170,5, 128,4', [170.5, 128.4]);
     expect(shifts('170,5, 128,4')).toEqual([[170.5, 128.4]]);
     expect(shifts('170,5, 128,4').length && parsePeakLists('170,5, 128,4')[0].nuc).toBe('13C');
+  });
+  it('also beside other data with points', () => {
+    expect(shifts(`Rf = 0.35 (hexanes). ${H}7,26 (s, 1H), 2,10 (s, 3H)`)).toEqual([[7.26, 2.1]]);
+    expect(peaks(`Rf = 0.35 (hexanes). ${H}7,26 (s, 1H), 2,10 (s, 3H)`).map((p) => p.shift)).toContain(7.26);
+    expect(peaks(`${C}170,5, 128,4. HRMS (ESI) m/z 137.0961`).map((p) => p.shift).slice(0, 2)).toEqual([170.5, 128.4]);
+    expect(shifts(`${H}7.26 (s, 1H), 2.10 (s, 3H). ${C}170,5, 128,4, 21,0`)).toEqual([[7.26, 2.1], [170.5, 128.4, 21]]);
+    expect(shifts(`${C}170,5, 128,4. Yield: 45.2 mg`)[0].slice(0, 2)).toEqual([170.5, 128.4]);
   });
   it('but whole-number lists and lists with points stay as they are', () => {
     both(`${C}171,60,21`, [171, 60, 21]);
     both(`${C}171, 60, 21`, [171, 60, 21]);
     both(`${C}171.4,60.5,21.0`, [171.4, 60.5, 21]);
     both(`${C}171,128,127`, [171, 128, 127]);
+    both(`${C}171,60,21 (CH3)`, [171, 60, 21]);
+    both(`${C}30,29 (2C)`, [30, 29]);
     both(`${H}7.05 (d, J = 8,0 Hz, 2H), 2.10 (s, 3H)`, [7.05, 2.1]);
   });
   it('a long list is read in one pass', () => {
@@ -164,7 +179,7 @@ describe('a measured multiplet', () => {
     expect(parsePeakLists(`${H}3.05 (dt, J = 3.1, 6.2 Hz, 1H)`)[0].peaks[0].j).toEqual([6.2, 3.1]);
   });
   it('h is a sextet, alone or with a doublet', () => {
-    expect(['h, J = 7.4 Hz, 2H', '2H, h, J = 7.4 Hz', 'dh, J = 13.1, 6.6 Hz, 1H', 'br h, 2H'].map(peakMultiplicity)).toEqual(['sext', 'sext', 'dsext', 'br sext']);
+    expect(['h, J = 7.4 Hz, 2H', '2H, h, J = 7.4 Hz', 'dh, J = 13.1, 6.6 Hz, 1H', 'br h, 2H', 'app h, 1H', 'app p, 1H', 'ap t'].map(peakMultiplicity)).toEqual(['sext', 'sext', 'dsext', 'br sext', 'app sext', 'app p', 'app t']);
     expect(multParts('dh')).toEqual(['d', 'sext']);
     // (not a phenyl written small, nor a label)
     expect(['5H, ph', '1H, H-3', '2 h'].map(peakMultiplicity)).toEqual(['', '', '']);
@@ -173,8 +188,8 @@ describe('a measured multiplet', () => {
 
 describe('a carbon count written with the carbon\'s hydrogens', () => {
   it('is read', () => {
-    expect(['2 × CH', '2 × CH3', '2 x CH2', '3 × Cq', '2 × C', '2CH3', 'd, J = 21.0 Hz, 2CH'].map((x) => peakCount(x, 'C'))).toEqual([2, 2, 2, 3, 2, 2, 2]);
-    expect(['C-2 CH', 'CH3', 'C2', '2 × CHO'].map((x) => peakCount(x, 'C'))).toEqual([null, null, null, null]);
+    expect(['2 × CH', '2 × CH3', '2 x CH2', '3 × Cq', '2 × C', '2CH3', 'd, J = 21.0 Hz, 2CH', '2 × OCH3', '2 × Ar-C', '2 × CF3'].map((x) => peakCount(x, 'C'))).toEqual([2, 2, 2, 3, 2, 2, 2, 2, 2, 2]);
+    expect(['C-2 CH', 'CH3', 'C2', '2 × CHO', '13CH3', '3 CH2', 'C-3, 5 CH'].map((x) => peakCount(x, 'C'))).toEqual([null, null, null, null, null, null, null]);
   });
 });
 
@@ -196,16 +211,18 @@ describe('the H4–H5 coupling of an azole', () => {
 describe('equivalents written in full', () => {
   it('are read from the brackets after a reagent', () => {
     expect(reagentPieces('NaBH4 (1.1 equivalents), H2O (1 equivalent), NaH (2 equiv.)')).toEqual([{ name: 'NaBH4', equiv: 1.1 }, { name: 'H2O', equiv: 1 }, { name: 'NaH', equiv: 2 }]);
+    expect(reagentPieces('K2CO3 (1,5 equivalents), NaH (2,0 equiv), LDA (0.5 M, 1.2 equiv), MeI (1,500 equiv)')).toEqual([{ name: 'K2CO3', equiv: 1.5 }, { name: 'NaH', equiv: 2 }, { name: 'LDA', equiv: 1.2, conc: 0.5 }, { name: 'MeI (1,500 equiv)' }]);
   });
 });
 
 describe('a three-letter peptide sequence', () => {
   it('may have commas, semicolons, dashes and a full stop', () => {
-    for (const t of ['Ala, Gly, Phe', 'Ala-Gly-Phe.', 'Ala; Gly; Phe', 'Ala—Gly‑Phe']) {
+    for (const t of ['Ala, Gly, Phe', 'Ala-Gly-Phe.', 'Ala; Gly; Phe', 'Ala—Gly‑Phe', 'Ala1-Gly2-Phe3', 'Ala-Gly-Phe*', 'Ala/Gly/Phe']) {
       const p = parsePeptide(t);
       expect([p.residues.map((r) => r.code).join(''), p.problems], t).toEqual(['AGF', []]);
     }
     expect(parsePeptide('H-Ala, D‑Phe-OH').residues).toEqual([{ code: 'A', d: false }, { code: 'F', d: true }]);
+    expect(parsePeptide('Ala, G, Phe').problems).toHaveLength(1);
     expect(parsePeptide('A, G, F').residues.map((r) => r.code).join('')).toBe('AGF');
   });
 });
@@ -224,6 +241,18 @@ describe('two methyls from the keyboard', () => {
   });
 });
 
+describe('two methyls on an alkene', () => {
+  it('make an isopropyl group on a =CH–, and go on a =CH2 itself', () => {
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.edit('t', () => { ids = [0, 1, 2].map((i) => doc.addAtom(i * 12, i % 2 ? 7 : 0).id); doc.addBond(ids[0], ids[1], 2); doc.addBond(ids[1], ids[2], 1); });
+    doc.edit('t', () => sproutGroup(doc, ids[1], 'dimethyl'));
+    expect(doc.degree(ids[1])).toBe(3);
+    doc.edit('t', () => sproutGroup(doc, ids[0], 'dimethyl'));
+    expect(doc.degree(ids[0])).toBe(3);
+  });
+});
+
 describe('a template saved from part of a ring', () => {
   it('joins by a bond, and a whole ring is fused', () => {
     const doc = new Doc();
@@ -239,10 +268,10 @@ describe('R groups counted in a formula on its own', () => {
   // (trialkylboranes BR3, trialkylaluminums AlR3, tetraalkylsilanes and -stannanes SiR4 and SnR4: three and four groups, Clayden, Organic Chemistry, 2nd ed.)
   const pos = (t: string) => formulaParts(t).filter((p) => p.pos !== 'base').map((p) => p.pos + p.text).join();
   it('go down in BR3, AlR3, SiR4 and SnR4', () => {
-    for (const [t, n] of [['BR3', 3], ['AlR3', 3], ['SiR4', 4], ['SnR4', 4], ['HBR2', 2]] as const) expect(pos(t), t).toBe(`sub${n}`);
+    for (const [t, n] of [['BR3', 3], ['AlR3', 3], ['SiR4', 4], ['SnR4', 4], ['HBR2', 2], ['MgR2', 2], ['TiR4', 4], ['PbR4', 4]] as const) expect(pos(t), t).toBe(`sub${n}`);
   });
   it('and stay a numbered R in OR2 and SR3, and on a label', () => {
-    expect([pos('OR2'), pos('SR3'), pos('BR4'), pos('SiR5')]).toEqual(['sup2', 'sup3', 'sup4', 'sup5']);
+    expect([pos('OR2'), pos('SR3'), pos('BR4'), pos('SiR5'), pos('X = N or CR4')]).toEqual(['sup2', 'sup3', 'sup4', 'sup5', 'sup4']);
     expect(rNumberDigits('BR3')).toEqual([2]);
     expect(labelGraph('BR3', 1)!.atoms.filter((a) => a.generic)).toHaveLength(1);
   });

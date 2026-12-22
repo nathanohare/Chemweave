@@ -130,8 +130,9 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
     const amounts = /\s*\(([^()]*)\)\s*$/.exec(t);
     if (amounts) {
       let read = false;
-      for (const bit of amounts[1].split(/[,;]/)) {
-        const eq = /^\s*(\d*\.?\d+)\s*(?:equiv(?:alents?)?|eq)\.?\s*$/i.exec(bit);
+      // (a decimal comma, "1,5 equiv", is one number; "1,500 equiv" may be either and is left as written)
+      for (const bit of amounts[1].replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2').split(/;|,(?!\d)/)) {
+        const eq = /^\s*(\d*\.?\d+)\s*(?:(?:mol(?:ar|e)?\s+)?equiv(?:alent)?s?|eq)\.?\s*$/i.exec(bit);
         const pc = /^\s*(\d*\.?\d+)\s*mol\s*%\s*$/i.exec(bit);
         const molar = /^\s*(\d*\.?\d+)\s*M\b/.exec(bit);
         if (eq) { piece.equiv = Number(eq[1]); read = true; }

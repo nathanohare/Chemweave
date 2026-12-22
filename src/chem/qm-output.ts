@@ -515,10 +515,10 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // (and on the same charge and spin state: a neutral molecule's never go with its radical cation's
   // energy; and, when the energy is not a composite job's own, the last one that isn't a composite
   // job, whose own (0 K) based values give no thermal correction, if there is one)
-  // (and at the energy's geometry: frequencies run before a job that moves the atoms, up to the energy's own, are of another one)
-  const lastMove = parts.map((p, i) => i <= eIdx && !!p.movesGeometry).lastIndexOf(true);
+  // (and at the energy's geometry: not frequencies run before a job that moves the atoms, up to the energy's own)
+  const moveBetween = (i: number): number => parts.findIndex((p, k) => k > i && k <= eIdx && !!p.movesGeometry);
   const onState = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
-  const fits = onState.map((f, i) => f && i >= lastMove);
+  const fits = onState.map((f, i) => f && moveBetween(i) < 0);
   const lastFit = fits.lastIndexOf(true);
   const plainFit = fits.map((f, i) => f && !isComposite(parts[i])).lastIndexOf(true);
   const tAt = lastFit >= 0 && lastFit !== eAt && isComposite(parts[lastFit]) && plainFit >= 0 ? plainFit : lastFit;
@@ -598,7 +598,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const stateNote = stateLeft >= 0 ? [`The enthalpy and free energy of job ${no(stateLeft)} are on another charge or spin state (${stateText(parts[stateLeft])}) than the energy of job ${no(eIdx)} (${stateText(e)}), so they are not used.`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
   const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
-  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at the geometry before job ${no(lastMove)} moved the atoms, so they are not used with the energy of job ${no(eIdx)}: the free energy needs a frequency job at the final geometry.`] : [];
+  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (job ${no(moveBetween(movedLeft))} moved the atoms), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
   const notes = [out.note, ...later, ...unused, ...movedNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
@@ -714,7 +714,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   return {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
     theory, atoms, unfinished: !gaussianFinished(text),
-    ...(routeWords(route, true).some((w) => /^(?:opt|irc|ircmax|scan)(?:$|[=(])/i.test(w)) ? { movesGeometry: true } : {}),
+    ...(routeWords(route, true).some((w) => /^(?:[fp]?opt|irc|ircmax|scan)(?:$|[=(])/i.test(w)) ? { movesGeometry: true } : {}),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
     ...(cm ? { charge: Number(cm[1]), multiplicity: Number(cm[2]) } : {}),
     ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root.root, excitedSpin: root.spin } : {}),
@@ -853,7 +853,10 @@ function gaussianGeometry(text: string): QmAtom[] {
 /** The words of an ORCA keyword line that name no method or basis set: the run types, SCF kinds, accuracy and output words of the ORCA 6.0
  *  manual, "General Structure of the Input File" (https://www.faccts.de/docs/orca/6.0/manual/contents/structure.html), and the kinds of
  *  nudged elastic band (https://orca-manual.mpi-muelheim.mpg.de/contents/structurereactivity/neb.html). */
-const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|zora|iora|x2c|dkh|dkh1|dkh2|[\w-]+\/c|rohf|roks|copt|zopt|goat|(?:(?:fast|flat|tight|loose|zoom)-)?neb(?:-(?:ts|ci|idpp|mmfts))?|usesym|nousesym|usesymmetry|energy|numgrad|numnacme|md|cim|paf|mass2016)$/i;
+const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|zora|iora|x2c|dkh|dkh1|dkh2|[\w-]+\/c|rohf|roks|usesym|nousesym|usesymmetry|energy|numgrad|numnacme|numhess|cim|paf|mass2016|split-?ri-?j|nosplit-ri-j|ri-j-xc|rijonx|nocosx|direct|conv|noiter|patom|pmodel|hueckel|hcore|autostart|(?:no)?decontract(?:bas|auxj|auxjk|auxc)?|dlu-x2c|nofinalgridx|sloppyscf|strongscf|scfconv\d+|normalopt|(?:no)?(?:diis|trah|damp|lshift|smear|keepints|readints|cheapints|mulliken|loewdin|mayer|npa|nbo|reducedpop)|easyconv|normalconv|angs|bohrs|fracocc|nopropfile|nokeepdens|keeptransdensity|u?c?(?:float|double)|(?:no)?printmos|printgap|allpop|uno|aim|pdbfile|nmr|hirshfeld)$/i;
+/** The ORCA run types that move the atoms: every kind of optimization (Opt, OptTS, OptH, L-Opt, COpt, CI-Opt, SurfCrossOpt …), nudged elastic
+ *  band, GOAT conformer search, molecular dynamics and reaction path (ORCA 6.0 manual, as at ORCA_JOB, and its "Geometry Optimizations" chapter). */
+const ORCA_MOVE = /^(?:(?:l-|ci-|mecp-|gdiis-|surfcross|loose|tight|verytight|[cz])?opt(?:ts|h)?|l-?bfgs|(?:(?:fast|flat|tight|loose|zoom)-)?neb(?:-(?:ts|ci|idpp|mmfts|irc)){0,2}|goat(?:-[a-z]+)?|md|irc|scants)$/i;
 
 /** An auxiliary basis set (def2/J, def2/JK, cc-pVTZ/JK, jun-cc-pVTZ/C, SARC/J, cc-pVDZ-F12-CABS, cc-pVTZ-F12-MP2Fit, cc-pVDZ-F12-OptRI): never the
  *  orbital basis (ORCA 6.1 manual, "Basis Sets", https://www.faccts.de/docs/orca/6.1/manual/contents/essentialelements/basisset.html;
@@ -997,7 +1000,7 @@ function orcaExcited(r: QmResult, text: string, own: OrcaExcitedBlock | null, bl
  *  States, MECPs, Conical Intersections", https://www.faccts.de/docs/orca/6.1/manual/), or a Scan in a %geom block. */
 function orcaMoves(input: string[]): boolean {
   // (the keyword line without its "!" and any "#" comment, split at spaces and commas: "!Opt", "! SP # on the opt geometry")
-  return input.some((l) => (/^\s*!/.test(l) && orcaWords(orcaComments(l.replace(/^\s*!/, ''))).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|goat|(?:(?:fast|flat|tight|loose|zoom)-)?neb(?:-(?:ts|ci|idpp|mmfts))?|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
+  return input.some((l) => (/^\s*!/.test(l) && orcaWords(orcaComments(l.replace(/^\s*!/, ''))).some((w) => ORCA_MOVE.test(w))) || /^\s*(?:%geom\s(?:.*\s)?)?scan\b/i.test(l));
 }
 
 /** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
@@ -1038,7 +1041,7 @@ function plainHartreeFock(input: string[], own: OrcaLevel): boolean {
   if (own.method || !own.basis) return false;
   const code = input.map(orcaComments);
   return code.some((l) => /^\s*!/.test(l) && orcaWords(l.replace(/^\s*!/, '')).some((w) => /^(?:r|u|ro)hf$/i.test(w)))
-    && !code.some((l) => /^\s*%(?:casscf|mrci|ci|mdci|mp2|xtb|autoci)\b/i.test(l) || /(?:^|\s)(?:functional|exchange|correlation|method)\s+[A-Za-z]/i.test(l));
+    && !code.some((l) => /^\s*%(?:casscf|mrci|ci|mdci|mp2|xtb|autoci|mrcc|ice|cipsi|dmrg)\b/i.test(l) || /(?:^|\s)(?:functional|exchange|correlation|method)\s+[A-Za-z]/i.test(l));
 }
 
 /**
@@ -1079,7 +1082,7 @@ function orcaLevel(input: string[]): OrcaLevel {
   let method = '', basis = '', disp = '', solv = '';
   for (const w of words) {
     const l = w.toLowerCase();
-    if (ORCA_JOB.test(l) || ORCA_AUX_WORD.test(l)) continue;
+    if (ORCA_JOB.test(l) || ORCA_MOVE.test(l) || ORCA_AUX_WORD.test(l)) continue;
     if (/^d3bj$/.test(l)) { disp = '-D3(BJ)'; continue; }
     if (/^d3(zero)?$/.test(l)) { disp = '-D3'; continue; }
     if (/^d4$/.test(l)) { disp = '-D4'; continue; }

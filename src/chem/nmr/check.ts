@@ -4,7 +4,7 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { decimalCommas } from './decimal-comma';
+import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
@@ -140,14 +140,6 @@ function inLabel(body: string, at: number): boolean {
   if (c === '.') return /\d/.test(charBefore(body, at - 1));
   return NON_SHIFT_PREFIX.test(c);
 }
-
-/**
- * What ends a peak list: another nucleus's NMR list, or the data an SI paragraph goes on with
- * (HRMS, MS, IR, a melting point, an optical rotation, Rf, an elemental analysis).
- */
-// (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
-// an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
 
 export { plainDigits };
 

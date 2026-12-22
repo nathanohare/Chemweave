@@ -7,6 +7,10 @@ import { elementNumber } from './elements';
 /** How many groups an atom written before R groups carries besides its bond to the structure (N and P may carry three: an amine or phosphine on a metal, or an onium ion). */
 const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, As: 3, B: 2, Al: 2, Ga: 2, O: 1, S: 1, Se: 1, Te: 1 };
 
+/** How many R groups a neutral molecule of the element carries, for a formula on its own: BR3, AlR3, SiR4, MgR2, TiR4 (IUPAC Red Book 2005, ch. IR-7 and
+ *  IR-10, for the parent hydrides and organometallic compounds). Not carbon: CR4 in a caption is a ring atom, "X = N or CR⁴". */
+const MOLECULE_ROOM: Record<string, number> = { B: 3, Al: 3, Ga: 3, In: 3, Tl: 3, Si: 4, Ge: 4, Sn: 4, Pb: 4, As: 3, Sb: 3, Bi: 3, Mg: 2, Zn: 2, Cd: 2, Hg: 2, Ti: 4, Zr: 4, Hf: 4 };
+
 /** The groups an atom that isn't an onium's N, P or As takes once the ion's charge gives it one more: an oxonium's or sulfonium's three (OR3+, SR3+), a borate's or aluminate's four (BR4−, AlR4−) (IUPAC Gold Book, "onium ions"; Clayden, Organic Chemistry, 2nd ed., ch. 4, for BH4− and its like). */
 const ION_ROOM: Record<string, { sign: 1 | -1; room: number }> = {
   O: { sign: 1, room: 3 }, S: { sign: 1, room: 3 }, Se: { sign: 1, room: 3 }, Te: { sign: 1, room: 3 },
@@ -175,10 +179,10 @@ export function rNumberDigits(text: string, formula = false): number[] {
       const ionRoom = ion ? ion.room - hs - groupsAfter - lead - (/[\d)\]]/.test(prior) ? 1 : 0) : 0;
       const charged = !!ion && (alone ? (ion.sign > 0 ? positive : NEGATIVE.test(sign))
         : ion.sign < 0 && !/[\d)\]]/.test(prior) && !lead && ALKALI.has(before[0]) && before.slice(1).every((a) => a === 'H') && Number(m[1]) === ionRoom - (before.length - 1));
-      // (a word that starts with the atom and is a whole molecule: one more group than on a bond; SR2 and OR2 stay R²)
-      const molecule = formula && alone && !lead && heavy !== undefined && !full && !(heavy in ION_ROOM && ION_ROOM[heavy].sign > 0)
-        && (!prior || /[\s,;:/([{]/.test(prior)) && !/^[A-Za-z([]/.test(rest) ? 1 : 0;
-      const free = charged ? ionRoom : molecule + room - hs - groupsAfter - (full && alone ? lead : 0) + (full && positive ? 1 : 0);
+      // (a word that starts with the atom and is a whole molecule; SR2 and OR2 stay R²)
+      const molecule = formula && alone && !lead && heavy !== undefined && heavy in MOLECULE_ROOM
+        && (!prior || /[\s,;:/([{]/.test(prior)) && !/^[A-Za-z[]/.test(rest);
+      const free = charged ? ionRoom : (molecule ? MOLECULE_ROOM[heavy!] : room) - hs - groupsAfter - (full && alone ? lead : 0) + (full && positive ? 1 : 0);
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;
