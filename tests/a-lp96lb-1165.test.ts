@@ -75,7 +75,7 @@ describe('a blank drawing in a substructure filter', () => {
   it('is a plain miss, while a structure that cannot be read is still neither', async () => {
     const q = carbon(), blank = makeStructure(new Doc().contents()), bad = makeStructure(carbon(10));
     const chem = new SheetChem({ ready: true, props: async () => [], substructure: async (_q: string, m: string[]) => ({ results: m.map(() => true) }) },
-      (c) => (!c.atoms.length ? { molblock: null, problem: 'There is no structure in this cell' } : c.atoms[0].x === 10 ? { molblock: null, problem: 'Not readable' } : { molblock: 'part' }));
+      (c) => (!c.atoms.length ? { molblock: null, empty: true } : c.atoms[0].x === 10 ? { molblock: null, problem: 'Not readable' } : { molblock: 'part' }));
     chem.substructure(blank, q);
     chem.substructure(bad, q);
     await chem.settled();
