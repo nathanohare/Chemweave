@@ -1225,8 +1225,9 @@ const sendToBack = (d: Doc, what: Partial<Selection>): void => { restack(d, { at
 function copyContents(d: Doc, lists: Contents[], front: number): void {
   const added = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
   let z = front - lists.reduce((k, c) => k + c.shapes.length, 0);
-  /** Each drawing's copies that a place in the shapes' order alone doesn't put behind the slide's: ones with places in the stack, structures, arrows and text. */
+  /** Each drawing's copies, and whether any needs a place in the stack to be behind the slide's: one with a place of its own, a structure, an arrow or text. */
   const back: Partial<Selection>[] = [];
+  let stacked = false;
   for (const c of lists) {
     const place = new Map(shapeOrder(c.shapes).map((x) => [x.id, z++]));
     const atoms = new Map<number, number>();
@@ -1274,11 +1275,11 @@ function copyContents(d: Doc, lists: Contents[], front: number): void {
     for (const x of c.bonds) follow('b', x, bonds.get(x.id), (id, p) => d.updateBond(id, p));
     for (const x of c.arrows) follow('r', x, arrows.get(x.id), (id, p) => d.updateArrow(id, p));
     for (const x of c.shapes) follow('s', x, shapes.get(x.id), (id, p) => d.updateShape(id, p));
-    if (c.atoms.length || c.arrows.length || c.captions.length || c.shapes.some((x) => x.stack !== undefined)) back.push({ atoms: new Set(atoms.values()), captions: new Set(captions.values()), arrows: new Set(arrows.values()), shapes: new Set(shapes.values()) });
-    else if (back.length) back.push({ shapes: new Set(shapes.values()) });
+    back.push({ atoms: new Set(atoms.values()), captions: new Set(captions.values()), arrows: new Set(arrows.values()), shapes: new Set(shapes.values()) });
+    if (c.atoms.length || c.arrows.length || c.captions.length || c.shapes.some((x) => x.stack !== undefined)) stacked = true;
   }
-  // (the last first, so the first is at the very back)
-  for (const x of back.reverse()) sendToBack(d, x);
+  // (the last first, so the first is at the very back; all of them or none, or the text of one goes behind the panel of another it is drawn over)
+  if (stacked) for (const x of back.reverse()) sendToBack(d, x);
   freshGroups(d, added);
 }
 

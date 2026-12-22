@@ -130,6 +130,22 @@ describe('Unlock Layout Items', () => {
     d.setOwnItems([0], false);
     expect(order(d.host)).toEqual([pic(9)]);
   });
+
+  it('keeps the master\'s and the layout\'s items in their order among themselves, so text on the layout shows over a panel on the master', () => {
+    const text = (t: string) => ({ x: 100, y: 60, runs: [{ text: t, size: 18 }], justify: 'left' }) as unknown as Omit<Caption, 'id'>;
+    const kinds = (doc: Doc) => stackItems(doc).flatMap((x) => (x.kind === 'shape' ? [doc.shapes.get(x.ids[0])!.src ?? doc.shapes.get(x.ids[0])!.fillColor] : x.kind === 'caption' && !doc.captions.get(x.ids[0])!.ph ? [doc.captions.get(x.ids[0])!.runs[0].text] : []));
+    const unlocked = (master: (t: Doc) => void, layout: (t: Doc) => void) => {
+      const d = deck();
+      d.useMaster({ ...d.master, items: contentsOf(master), layouts: [withItems('title-content', contentsOf(layout))] });
+      d.host.edit('Insert', () => { d.host.addShape(picture(pic(9), 100, 100, 300, 250)); });
+      d.setOwnItems([0], true);
+      return kinds(d.host);
+    };
+    expect(unlocked((t) => { t.addShape(panel('#aa0000')); }, (t) => { t.addCaption(text('Example Lab')); })).toEqual(['#aa0000', 'Example Lab', pic(9)]);
+    expect(unlocked((t) => { t.addShape(panel('#aa0000')); t.addShape(picture(pic(1))); }, (t) => { t.addShape(panel('#00aa00')); t.addCaption(text('Example Lab')); })).toEqual(['#aa0000', pic(1), '#00aa00', 'Example Lab', pic(9)]);
+    // (as a slide that follows the layout draws them: the master's things, then the layout's)
+    expect(unlocked((t) => { t.addCaption(text('DRAFT')); }, (t) => { t.addShape(panel('#00aa00')); })).toEqual(['DRAFT', '#00aa00', pic(9)]);
+  });
 });
 
 describe('Outline View keeps each line\'s formatting', () => {
