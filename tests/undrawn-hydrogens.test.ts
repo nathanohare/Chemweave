@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
+import { labelWithoutCharge } from '../src/chem/hydrogen-count';
 import { plainMeasure } from '../src/chem/reaction';
 import { drawUndrawnH, givesProton, isCarbonH, onlyBondsToGive, originOf, undrawnAt, undrawnCount, undrawnWays } from '../src/chem/undrawn-hydrogens';
 import { angleOf, dist, normAngle, sub } from '../src/geom';
@@ -140,4 +141,10 @@ describe('a stereocentre\'s hydrogen', () => {
     }
     expect(wrong).toEqual([]);
   });
+});
+
+// (a digit before the sign counts atoms after a group or hydrogens, and is the charge of an element on its own: IUPAC
+// Nomenclature of Inorganic Chemistry, 2005, IR-4.3 and IR-5.4)
+it.each([['NHMe2+', 7, 'NHMe2'], ['NBu4+', 7, 'NBu4'], ['NH3+', 7, 'NH3'], ['CO2−', 6, 'CO2'], ['BF4-', 5, 'BF4'], ['Fe3+', 26, 'Fe'], ['Fe+2', 26, 'Fe'], ['SO42−', 16, 'SO4'], ['O−', 8, 'O'], ['NMe2', 7, 'NMe2']])('%s without its charge', (label, z, bare) => {
+  expect(labelWithoutCharge(label, z)).toBe(bare);
 });

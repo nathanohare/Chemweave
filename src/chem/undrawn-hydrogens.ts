@@ -24,7 +24,7 @@ export interface UndrawnH { atom: number; way: Vec }
 interface AcidLabel { label: string; z: number; side: -1 | 1; /** How many characters before the O or S that carries it. */ at: number }
 
 /** The oxyacids whose formula doesn't show which atom the hydrogen is on. */
-const OXYACIDS: Record<string, string> = { HNO3: 'ONO2', H2SO4: 'OSO3H', H3PO4: 'OPO3H2', HCO2H: 'OCHO', HCOOH: 'OCHO' };
+const OXYACIDS: Record<string, string> = { HNO3: 'ONO2', H2SO4: 'OSO3H', H3PO4: 'OPO3H2', HCO2H: 'OCHO', HCOOH: 'OCHO', 'HC(O)OH': 'OCHO' };
 const acids = new Map<string, AcidLabel | null>();
 
 /**
@@ -209,7 +209,8 @@ export function drawUndrawnH(doc: Doc, m: Measure, h: UndrawnH): { h: number; bo
 function lessOneH(doc: Doc, id: number): { label: string | null; z: number; charge: number } {
   const a = doc.atoms.get(id)!, t = a.label!.trim(), z = labelZ(t, a.z), bare = labelWithoutCharge(t, z), own = labelHydrogens(bare, z);
   const typed = labelCharge(t), charge = a.charge || typed;
-  if (own === null) return { label: labelLessOneH(typed ? bare : t, a.z)!.label, z: a.z, charge };
+  // (taken off the whole label, sign and all, as the hydrogen was offered: NMe2 of NHMe2+)
+  if (own === null) { const less = labelLessOneH(t, a.z)!.label; return { label: typed ? labelWithoutCharge(less, a.z) : less, z: a.z, charge }; }
   return { label: hasImplicitH(z) && implicitHydrogens(z, doc.valenceSum(id) + 1, charge) === own - 1 ? null : hLabel(z, own - 1), z, charge };
 }
 

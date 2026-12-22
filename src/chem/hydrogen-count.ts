@@ -26,12 +26,13 @@ export function labelHydrogens(label: string, z: number): number | null {
 
 /**
  * A label without a charge written at its end (NH3+, O−, Fe3+). A digit before the sign is the
- * element's hydrogens where the label is the element with them (NH3+ is N with three), else the
- * charge number (Fe3+).
+ * charge number after an element on its own (Fe3+), else it counts atoms (NH3+ has three hydrogens,
+ * NHMe2+ two methyls); of two digits the last is the charge (SO42−).
  */
 export function labelWithoutCharge(label: string, z: number): string {
   const t = label.trim(), sign = t.replace(/[+\-−]+\d*$/, '');
-  return labelHydrogens(sign, z) !== null ? sign : t.replace(/\d*[+\-−]+\d*$/, '');
+  if (labelHydrogens(sign, z) !== null || sign === t) return sign;
+  return sign.replace(/^([A-Z][a-z]?)\d+$/, '$1').replace(/(\d)\d$/, '$1');
 }
 
 /** The p-block elements of groups 13 to 16 from boron to polonium (IUPAC periodic table). */

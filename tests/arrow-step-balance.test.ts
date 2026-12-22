@@ -103,15 +103,18 @@ describe('the step a hydride is given in', () => {
 });
 
 describe('the step a base takes an acid’s hydrogen in', () => {
-  const ACIDS: [string, number, string | null, number, boolean?][] = [
+  const ACIDS: [string, number, string | null, number, boolean?, boolean?][] = [
     ['water', 8, null, 0], ['typed H2O', 8, 'H2O', 0, true], ['H3O+', 8, null, 1], ['typed H3O+', 8, 'H3O+', 0, true], ['NH4+', 7, null, 1], ['typed NH4+', 7, 'NH4+', 0, true], ['HCl', 17, null, 0], ['typed HCl', 17, 'HCl', 0, true],
-    ...['EtOH', 'CH3CH2OH', 'MeOH', 'PhOH', 'HOAc', 'AcOH', 'CH3COOH', 'CH3CO2H', 'PhCO2H', 'PhCOOH', 'EtCO2H', 'CCl3CO2H', 'CF3CO2H', 'HOOCCOOH', 'HOOCCH2COOH', 'NH2CH2COOH', 'HCO2H', 'TsOH', 'PhSH'].map((l): [string, number, string, number, boolean] => [l, 6, l, 0, true]),
+    ...['EtOH', 'CH3CH2OH', 'MeOH', 'PhOH', 'HOAc', 'AcOH', 'CH3COOH', 'CH3CO2H', 'PhCO2H', 'PhCOOH', 'EtCO2H', 'CCl3CO2H', 'CF3CO2H', 'HOOCCOOH', 'HOOCCH2COOH', 'NH2CH2COOH', 'HCO2H', 'HC(O)OH', 'TsOH', 'PhSH'].map((l): [string, number, string, number, boolean] => [l, 6, l, 0, true]),
+    // on an ethyl group: the count before the sign is of its groups, not its charge
+    ...['NHMe2+', 'NHEt2+', 'NHPh2+', 'NHiPr2+', 'NHBn2+', 'HNMe2+', 'NHMeEt+'].map((l): [string, number, string, number, boolean, boolean] => [`ethyl–${l}`, 7, l, 0, false, true]),
   ];
-  it.each(ACIDS)('%s', (_n, z, label, charge, asTyped = false) => {
+  it.each(ACIDS)('%s', (_n, z, label, charge, asTyped = false, bonded = false) => {
     for (const from of [0, 90, 180, 270]) {
       const doc = new Doc();
       const ids = doc.edit('build', () => {
         const a = doc.addAtom(150, 150, z, { label, charge, ...(asTyped ? { asTyped: true } : {}) }).id, b = plus(at(doc, a), way(from, 6));
+        if (bonded) { const c = plus(at(doc, a), way(from + 150)), e = plus(c, way(from + 210)), id = doc.addAtom(c.x, c.y, 6).id; doc.addBond(a, id); doc.addBond(id, doc.addAtom(e.x, e.y, 6).id); }
         return { a, b: doc.addAtom(b.x, b.y, 8, { charge: -1 }).id };
       });
       const was = tally(doc), { ed, send, ghosts } = open(doc), b = at(doc, ids.b), a = at(doc, ids.a);
