@@ -6,8 +6,8 @@ Fixed: Energy Diagram: a species removed in the pane beside the diagram no longe
 Fixed: Energy Diagram: a level, a span or a + on the plot keeps the keyboard focus while you work with it, so the arrow keys, Enter and Space work again and again.
 Fixed: Energy Diagram: with File Geometries at 2-D, files just imported show their 2-D structures in the preview at once.
 Fixed: Equations: Enter that accepts a word typed with an input method (Japanese, Chinese, Korean) no longer inserts the unfinished equation.
-Fixed: Typing with an input method: Enter, Esc, Tab, Space and the arrow keys used to choose a word no longer also act on the box, list or window you are typing in, anywhere in the program.
-Fixed: Geometry View: Rotate 90° clockwise turns the structure clockwise.
+Fixed: Typing with an input method: Enter, Esc, Tab, Space and the arrow keys used to choose a word no longer also act on the box, list or window you are typing in, anywhere in Chemweave.
+Fixed: Geometry View: Rotate 90° clockwise rotates the structure clockwise.
 Fixed: Geometry View: after the geometry is rotated with the arrow keys or an atom is faded or hidden, a click outside the window asks before the change is discarded.
 Fixed: Crystal Structure: after the structure is rotated with the arrow keys, a click outside the window asks before the change is discarded.
 Fixed: MO Diagram: after the orbital order of a two-atom molecule such as N₂ or O₂ was changed, choosing it from the list again brings back its usual order and number of electrons.

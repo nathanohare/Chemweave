@@ -11,7 +11,7 @@ Fixed: Canvas: after typing in the Smart Scheme pane, the Size boxes and their u
 Fixed: Canvas: the "i" tip of the Smart Scheme pane stays open when it is clicked straight after typing in a row.
 Fixed: Canvas: clicking Style… in the Smart Scheme pane again closes Scheme Format, also after a change to the scheme.
 Fixed: Canvas: with Lock Structures on, Scheme Format goes back to the scheme's own values when a change is refused.
-Fixed: Canvas: dragging over the text in a row of the Smart Scheme pane selects it, instead of picking up the card.
+Fixed: Canvas: dragging over the text in a row of the Smart Scheme pane selects it, instead of dragging the card.
 Fixed: Canvas: clicking a selected species on the page again opens its card in the Smart Scheme pane.
 Fixed: Canvas: a size typed in the Smart Scheme pane is kept to 200 inches a side.
 Fixed: Canvas: Square bends chosen for several arrows at once leaves equilibrium and retrosynthetic arrows straight.

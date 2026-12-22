@@ -9,7 +9,6 @@ Fixed: Canvas: ticking Closed or Smooth on a rotated or flipped freeform no long
 Fixed: Text with character spacing shows emoji, math letters such as 𝛼 and letters with combining accents whole, spaced once each, on screen and in exported pictures.
 Fixed: Text with emphasis marks has one mark over an emoji or an accented letter, not one for each part of it.
 Fixed: SI Project: two racemic structures in a scheme are no longer marked as one stereo group (&1) when the scheme's drawing is edited or exported.
-Fixed: SI Project: a structure with a variable attachment in a scheme keeps the attachment on its own ring.
 Fixed: Energy diagrams and diagram items: racemic structures of different species or items get stereo groups of their own.
 Fixed: Energy diagrams: a stereo group (&1, or1, abs) set, changed or cleared by hand on a species' structure, and a ring atom added to or taken out of its variable attachment, are kept when the diagram is drawn again.
 Fixed: Energy diagrams: changing a bond of a structure with two variable attachments on one ring, moving that part of it, or deleting one attachment and drawing it again no longer puts both groups on one attachment or swaps them.
