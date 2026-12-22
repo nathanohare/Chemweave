@@ -607,7 +607,8 @@ const PROTON_SINGLETS: Record<string, [number, string][]> = {
   CD3CN: [[1.94, 'residual CHD₂CN'], [2.13, 'water'], [2.08, 'acetone'], [5.44, 'CH₂Cl₂'], [7.58, 'chloroform'], [1.97, 'ethyl acetate'], [3.28, 'methanol']],
   D2O: [[4.79, 'residual HDO'], [2.22, 'acetone'], [2.06, 'acetonitrile'], [3.34, 'methanol'], [2.71, 'DMSO']],
 };
-/** Distinctive ¹³C peaks, by solvent. */
+/** Distinctive ¹³C peaks, by solvent. (The CD₃CN row checked against Table 2 of the same paper,
+ * Organometallics 2010, 29, 2176, doi:10.1021/om100106e: CH₂Cl₂ is 55.32 there; 54.24 is its shift in CD₂Cl₂.) */
 const CARBON_PEAKS: Record<string, [number, string][]> = {
   CDCl3: [[77.16, 'CDCl₃ (solvent)'], [207.07, 'acetone'], [30.92, 'acetone'], [53.52, 'CH₂Cl₂'], [40.76, 'DMSO'], [50.41, 'methanol'], [116.43, 'acetonitrile'], [1.89, 'acetonitrile'], [128.37, 'benzene'], [67.14, '1,4-dioxane']],
   'DMSO-d6': [[39.52, 'DMSO-d₆ (solvent)'], [206.31, 'acetone'], [54.84, 'CH₂Cl₂'], [79.16, 'chloroform'], [48.59, 'methanol'], [117.91, 'acetonitrile']],
@@ -615,7 +616,7 @@ const CARBON_PEAKS: Record<string, [number, string][]> = {
   'acetone-d6': [[29.84, 'acetone-d₆ (solvent)'], [206.26, 'acetone-d₆ (solvent)'], [54.95, 'CH₂Cl₂'], [79.19, 'chloroform'], [49.77, 'methanol']],
   C6D6: [[128.06, 'C₆D₆ (solvent)'], [204.43, 'acetone'], [53.46, 'CH₂Cl₂'], [77.79, 'chloroform'], [49.97, 'methanol']],
   CD2Cl2: [[53.84, 'CD₂Cl₂ (solvent)'], [206.78, 'acetone'], [77.99, 'chloroform'], [50.45, 'methanol']],
-  CD3CN: [[1.32, 'CD₃CN (solvent)'], [118.26, 'CD₃CN (solvent)'], [207.43, 'acetone'], [54.24, 'CH₂Cl₂'], [79.17, 'chloroform']],
+  CD3CN: [[1.32, 'CD₃CN (solvent)'], [118.26, 'CD₃CN (solvent)'], [207.43, 'acetone'], [55.32, 'CH₂Cl₂'], [79.17, 'chloroform']],
 };
 
 export interface ImpurityRow { solvent: string; nucleus: string; shift: number | string; what: string; on: boolean }

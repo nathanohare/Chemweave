@@ -16,7 +16,7 @@
 // data by its Word integration's source, EndNote's record by its XML export format.
 
 import { parseNoDoctype } from '../io/xml';
-import { cleanRef, findDuplicate, newRefId, surname, type RefType, type Reference } from './references';
+import { cleanRef, findDuplicate, namedAuthors, nameParts, newRefId, plainTitle, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -117,23 +117,29 @@ const TO_CSL: Record<RefType, string> = { article: 'article-journal', book: 'boo
 
 const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
 
-/** A reference from CSL-JSON itemData (the journal's abbreviation when it has one). */
-export function refFromCsl(item: Json, id = newRefId()): Reference {
+/** The authors in CSL-JSON itemData ("Smith, Jr., John" with a suffix, which files saved before it was read are without). */
+function cslAuthors(item: Json, suffixes = true): string[] {
   const authors: string[] = [];
   for (const a of Array.isArray(item.author) ? (item.author as Json[]) : []) {
     if (!a || typeof a !== 'object') continue;
     const family = [str(a['non-dropping-particle']), str(a.family)].filter(Boolean).join(' ');
-    if (family) authors.push(`${family}, ${str(a.given)}`.trim().replace(/,$/, ''));
+    if (family) authors.push(`${family}, ${suffixes && str(a.suffix) ? `${str(a.suffix)}, ` : ''}${str(a.given)}`.trim().replace(/,$/, ''));
     else if (str(a.literal)) authors.push(str(a.literal));
   }
+  return authors;
+}
+
+/** A reference from CSL-JSON itemData (the journal's abbreviation when it has one). */
+export function refFromCsl(item: Json, id = newRefId()): Reference {
+  const authors = cslAuthors(item);
   const issued = item.issued as Json | undefined;
   const parts = Array.isArray(issued?.['date-parts']) ? (issued!['date-parts'] as unknown[][])[0] : undefined;
   const year = str(parts?.[0]) || (/\b(\d{4})\b/.exec(str(issued?.raw) || str(issued?.literal))?.[1] ?? '');
   const type = CSL_TYPES[str(item.type)] ?? 'misc';
   return cleanRef({
     id, type, authors,
-    title: str(item.title),
-    journal: str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title']),
+    title: plainTitle(str(item.title)),
+    journal: plainTitle(str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title'])),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
     doi: str(item.DOI), url: str(item.URL), publisher: type === 'thesis' ? str(item.publisher) || str(item.authority) : str(item.publisher),
     note: str(item.note),
@@ -145,11 +151,10 @@ export function hasDetails({ id: _i, type: _t, live: _l, ...said }: Reference): 
   return Object.values(said).some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
 }
 
-/** A family and given name for CSL ("Fulmer, Gregory R." → family Fulmer, given Gregory R.). */
+/** A family and given name, and a suffix, for CSL ("Fulmer, Gregory R." → family Fulmer, given Gregory R.). */
 function cslName(a: string): Json {
-  if (!a.includes(',')) return { literal: a };
-  const [family, ...rest] = a.split(',');
-  return { family: family.trim(), given: rest.join(',').trim() };
+  const n = nameParts(a);
+  return n.literal ? { literal: a } : { family: n.family, given: n.given, ...(n.suffix ? { suffix: n.suffix } : {}) };
 }
 
 /**
@@ -160,10 +165,13 @@ export function cslFromRef(r: Reference): Json {
   const stored = r.live && r.live.app !== 'endnote' ? r.live.item : undefined;
   const was = stored ? refFromCsl(stored, r.id) : null;
   const out: Json = stored ? structuredClone(stored) : { id: r.live?.id ?? r.id, type: TO_CSL[r.type] };
-  const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(r[k]);
+  // (a title kept with its tags, by a file saved when they were not taken out, is the manager's own, not a change here)
+  const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal) };
+  const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(now[k]);
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
-  if (changed('authors')) out.author = r.authors.map(cslName);
+  // (names kept without their suffixes, by a file saved when those were not read, are the manager's own too)
+  if (changed('authors') && !(stored && JSON.stringify(cslAuthors(stored, false)) === JSON.stringify(r.authors))) out.author = namedAuthors(r.authors).named.map(cslName);
   if (changed('title')) set('title', r.title);
   if (changed('journal')) {
     set('container-title', r.journal);
@@ -230,7 +238,7 @@ export function refFromEndNote(rec: Element, id = newRefId()): Reference {
   const url = Array.from(el(rec, 'urls', 'related-urls')?.children ?? []).map(text).find(Boolean) ?? '';
   return cleanRef({
     id, type, authors,
-    title: text(el(titles, 'title')), journal,
+    title: plainTitle(text(el(titles, 'title'))), journal: plainTitle(journal),
     year: text(el(rec, 'dates', 'year')), volume: text(el(rec, 'volume')), issue: text(el(rec, 'number')), pages: text(el(rec, 'pages')),
     doi: text(el(rec, 'electronic-resource-num')), url, publisher: text(el(rec, 'publisher')), note: '',
   });
@@ -260,13 +268,21 @@ export function fromEndNote(xmlText: string): ManagerCite | null {
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/** A name as EndNote has it: a suffix goes last ("Smith, Jr., John" → "Smith, John, Jr."). */
+function endNoteName(a: string): string {
+  const n = nameParts(a);
+  return n.suffix && n.given ? `${n.family}, ${n.given}, ${n.suffix}` : a;
+}
+
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
   if (link?.record) {
     const rec = parseNoDoctype(link.record).documentElement;
     const was = refFromEndNote(rec, r.id);
-    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(r[k]));
+    // (as in cslFromRef: a title kept with its tags is EndNote's own)
+    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal) };
+    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
     if (same) return link.record;
   }
   const num = link?.id ?? '';
@@ -275,7 +291,7 @@ export function endNoteRecord(r: Reference): string {
   return '<record>' + (num ? `<rec-number>${esc(num)}</rec-number>` : '') +
     (num ? `<foreign-keys><key app="EN"${link?.db ? ` db-id="${esc(link.db)}"` : ''}>${esc(num)}</key></foreign-keys>` : '') +
     `<ref-type name="${tname}">${tn}</ref-type>` +
-    (r.authors.length ? `<contributors><authors>${r.authors.map((a) => tag('author', a)).join('')}</authors></contributors>` : '') +
+    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', endNoteName(a))).join('')}</authors></contributors>` : '') +
     `<titles>${tag('title', r.title)}${tag('secondary-title', r.journal)}</titles>` +
     (r.journal ? `<periodical>${tag('full-title', r.journal)}</periodical>` : '') +
     tag('pages', r.pages.replace(/–/g, '-')) + tag('volume', r.volume) + tag('number', r.issue) +

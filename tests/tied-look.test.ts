@@ -83,6 +83,12 @@ describe('the look a drawing style gives tied text', () => {
     for (const t of ['12', '3a', 'S4', '12′', 'iv', 'IV', 'B', '(±)-7', '10ab', ' 7 ']) expect(looksLikeId(t), t).toBe(true);
     for (const t of ['crude', 'n-BuLi', '87% yield', '', '3 steps', 'THF', 'Ph']) expect(looksLikeId(t), t).toBe(false);
   });
+
+  it('does not take the formula of a small molecule for an ID', () => {
+    for (const t of ['CO2', 'H2', 'N2', 'O2', 'O3', 'NH3', 'SO2', 'SO3', 'CH4', 'BH3', 'BF3', 'CS2']) expect(looksLikeId(t), t).toBe(false);
+    // (IDs written the same way stay IDs: SI compounds, intermediates, products)
+    for (const t of ['S8', 'S2', 'I2', 'P4', 'TS2', 'N3', 'CO2a']) expect(looksLikeId(t), t).toBe(true);
+  });
 });
 
 describe('a structure with a focal point', () => {

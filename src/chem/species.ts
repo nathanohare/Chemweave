@@ -15,10 +15,11 @@ import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
+import { reagentPieces } from './stoichiometry';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 
@@ -59,7 +60,15 @@ function chargeOf(text: string): number {
 
 /** The text split into what is written and the charge after it. */
 export function splitCharge(raw: string): { body: string; charge: number } | null {
-  let t = raw.trim().replace(/[−–]/g, '-').replace(/[₀-₉]/g, (c) => SUB[c]);
+  const written = raw.trim().replace(/[−–]/g, '-');
+  const plain = (s: string) => s.replace(/[₀-₉]/g, (c) => SUB[c]);
+  // H₃+, O₂−, Hg₂2+: digits set as subscripts count atoms, so only what follows them is the charge
+  const counted = /[₀-₉](\d*[+-]+)$/.exec(written);
+  if (counted) {
+    const q = chargeOf(counted[1]);
+    if (!Number.isNaN(q)) return { body: unbracket(plain(written.slice(0, -counted[1].length))), charge: q };
+  }
+  let t = plain(written);
   // superscript digits and signs at the end are the charge (SO₄²⁻), its sign typed on the line too (SO₄²−)
   if (/[⁰¹²³⁴⁵⁶⁷⁸⁹][+-]$/.test(t)) t = t.slice(0, -1) + (t.endsWith('+') ? '⁺' : '⁻');
   const sup = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+$/.exec(t);
@@ -245,6 +254,14 @@ function readFormula(body: string, written: number): Species | null {
   // a group's own abbreviation (CO2H, CF3, NO2) is part of a molecule, not one: read on its own
   // it would take hydrogens that aren't written, which the count of H below finds; one that is a
   // whole molecule (C2H4, OEt2, PBu3) is read
+  const alone = parts.length === 1 && parts[0].kind === 'el';
+  if (alone && written) {
+    // (superoxide, O2 with its 2 a subscript: put together with its sign it would be oxide, O2−. The atoms
+    // counted are the ion's, their charge the one written; one this can't draw, Cl2−, is not read)
+    const ion = chargedDiatomic(original, 0, written);
+    if (ion) return { body: original, written, charge: netCharge(ion), graph: ion, kind: 'formula' };
+    if (!digitsCountAtoms(parts[0].text, `${parts[0].count}${written > 0 ? '+' : '-'}`)) return null;
+  }
   if (Math.abs(written) > 1) return null;
   const label = body + (written > 0 ? '+' : written < 0 ? '-' : '');
   let g = labelGraph(label, 0);
@@ -490,7 +507,7 @@ function mayHold(c: Caption): boolean {
 }
 
 interface Memo {
-  version: number;
+  version: string;
   /** Kept through structures moving in a step still being made: worked out again once it is done. */
   moved: boolean;
   /** What the arrows' text was worked out from, besides where the structures are. */
@@ -536,10 +553,10 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   let s = memo.get(doc);
   const limits = `${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
   if (s && s.limits !== limits) s = undefined;
-  if (s && s.version !== doc.version && onlyMoved(doc, s)) { s.version = doc.version; s.moved = true; }
-  if (!s || s.version !== doc.version || (s.moved && !doc.editing)) {
+  if (s && s.version !== doc.stamp && onlyMoved(doc, s)) { s.version = doc.stamp; s.moved = true; }
+  if (!s || s.version !== doc.stamp || (s.moved && !doc.editing)) {
     s = {
-      version: doc.version, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc), limits,
+      version: doc.stamp, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc), limits,
       arrowText: arrowCaptions(doc, m ?? plainMeasure(doc)), read: new Map(),
     };
     memo.set(doc, s);
@@ -641,6 +658,11 @@ export interface PlacedSpecies {
   drawn?: MiniGraph;
 }
 
+/** One reagent's name (a piece of reagentPieces, not a whole text box) without its phase and what comes after: HCl (g), HCl (g) in dioxane, NH3 (l) at reflux. */
+export function withoutPhase(name: string): string {
+  return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
+}
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -650,7 +672,12 @@ export interface PlacedSpecies {
 export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | null {
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
-  return readSpecies(chemText(c.runs));
+  const text = chemText(c.runs).trim(), whole = readSpecies(text);
+  if (whole) return whole;
+  // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
+  // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
+  const [piece, next] = reagentPieces(text);
+  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readSpecies(withoutPhase(piece.name));
 }
 
 /**

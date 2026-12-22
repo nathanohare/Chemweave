@@ -167,7 +167,8 @@ export function checkSpelling(box: HTMLElement): void {
   const ranges: Range[] = [];
   for (const block of blocksOf(box)) {
     const { text, at } = textOf(block);
-    for (const [s, e] of speller.misspelled(text)) {
+    const look = lookOf(at, block);
+    for (const [s, e] of speller.misspelled(text, (i) => look(i).pos === 'sup')) {
       const r = rangeOf(at, s, e);
       if (r && !atCaret(r)) ranges.push(r);
     }
