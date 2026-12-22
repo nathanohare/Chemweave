@@ -156,3 +156,28 @@ describe('Stoichiometry Table with rows drawn with R groups (coordinators #652, 
     expect(Number(sh.value(2, 5))).toBe(2);
   });
 });
+
+describe('a reagent whose equivalents need a word', () => {
+  // the triple salt 2KHSO5·KHSO4·K2SO4 holds two KHSO5: read off its formula, no source needed
+  it('says on its Equiv cell that Oxone holds two of its oxidant, and on no other', async () => {
+    const doc = new Doc();
+    const cap = caption(doc, 'Oxone (1.5 equiv), NaHCO3, 0 °C');
+    const rows = await stoichRows(doc, [{ role: 'Conditions', cap, atoms: [], species: [] }] as unknown as StepMember[], analyze);
+    expect(rows[0]).toMatchObject({ name: 'Oxone', equiv: 1.5 });
+    const sh = stoichiometryBook([{ role: 'Starting material', name: 'A', mw: 100 }, ...rows]).sheets[0];
+    expect(sh.noteAt(2, 4)?.text).toContain('1 equiv of Oxone is 2 equiv of KHSO₅');
+    expect(sh.cell(2, 4)?.input).toBe('1.5');
+    expect(sh.notes.size).toBe(1);
+  });
+
+  it('says it for Oxone written before the arrow too', async () => {
+    const doc = new Doc();
+    for (const text of ['Oxone', 'Oxone®', 'Oxone™', '1. Oxone']) {
+      const cap = caption(doc, text);
+      const rows = await stoichRows(doc, [{ role: 'Starting material', cap, atoms: [], species: [] }] as unknown as StepMember[], analyze);
+      expect([text, rows[0].equivNote]).toEqual([text, expect.stringContaining('2 equiv of KHSO₅')]);
+    }
+    const rows = await stoichRows(doc, [{ role: 'Conditions', cap: caption(doc, 'Oxone®, NaHCO3'), atoms: [], species: [] }] as unknown as StepMember[], analyze);
+    expect(rows[0]).toMatchObject({ name: 'Oxone®', equivNote: expect.stringContaining('KHSO₅') });
+  });
+});

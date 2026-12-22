@@ -119,6 +119,18 @@ describe('F729: the library filter and use counts do not search the whole list f
   });
 });
 
+describe('Collections: a parent that can’t be (coordinators #1518)', () => {
+  it('leaves the collection where it is when it, or one inside it, is chosen, and still renames it', async () => {
+    const { lib, click } = await open({ collections: [col('m', 'Methods'), col('c', 'Catalysis', 'm'), col('p', 'Pd', 'c')] }, []);
+    for (const parent of ['c', 'p']) {
+      answer = (f) => ({ ...Object.fromEntries(f.map((x) => [x.name, x.value])), pick: 'c', parent, name: `Into ${parent}` });
+      click('Collections…');
+      await done();
+      expect(lib.now.collections.find((c) => c.id === 'c')).toMatchObject({ parent: 'm', name: `Into ${parent}` });
+    }
+  });
+});
+
 describe('duplicateFinder agrees with findDuplicate', () => {
   it('on the DOI, the title and year, and the cases in between', () => {
     const mk = (over: Partial<Reference>): Reference => ({ ...blankRef('article', 'x'), ...over });

@@ -43,6 +43,7 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
   // (a mass per mole, "1.2 g mol-1", "g·mol−1", "g.mol-1", "g*mol-1", "g (mol-1)", "gmol-1", "g/mmol",
   // "g per mole": a molar mass, never a density)
   if (/^(?:kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g)\s*(?:[·⋅.*/]|per\b)?\s*\(?\s*[kmµμun]?mol(?:es?|s)?(?![a-z])/i.test(s)) return 'other';
+  // redos-ok: every run of whitespace is one space by now (the first line), so there is one way to split it
   const m = /^(kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g|pounds?|lbs?|oz)(?![a-z])(\s*\/\s*|\s*per\s+|\s*[·⋅]\s*|\s+)?(.*)$/i.exec(s);
   if (!m) return /^\/\s*[a-z\d]/i.test(s) ? 'other' : null;
   const [, mass, sep = '', tail] = m;

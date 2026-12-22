@@ -1363,7 +1363,13 @@ export function cellHolding(t: Pick<DocText, 'objects'>, id: number): { id: numb
 
 /** Whether an object is in the text of a text box, footnote or endnote. */
 export function inBoxOrNote(t: Pick<DocText, 'objects'>, id: number): boolean {
-  return Object.values(t.objects).some((o) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((x) => x.obj === id));
+  return boxHolding(t, id) !== null;
+}
+
+/** The text box, footnote or endnote whose text holds an object, if any. */
+export function boxHolding(t: Pick<DocText, 'objects'>, id: number): number | null {
+  const at = Object.entries(t.objects).find(([, o]) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((x) => x.obj === id));
+  return at ? Number(at[0]) : null;
 }
 
 /** Every object the text uses, with those inside tables. */
