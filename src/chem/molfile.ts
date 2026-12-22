@@ -4,10 +4,11 @@
 
 import { labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
-import { Doc, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence } from './later-joins';
+import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, readingBonds, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
@@ -830,12 +831,6 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const inSet = new Set(ids);
-  // (an atom a small ring through a crossed double bond may go round: one saved, not a metal, and
-  // one atom, not a label that stands for a group (an element with its hydrogens, NH, is one atom))
-  const ringPlace = (id: number): boolean => {
-    const a = doc.atoms.get(id);
-    return !!a && inSet.has(id) && !isMetalAtom(a) && (!a.label || elementNumber(a.label.replace(/H\d*$/, '')) !== undefined);
-  };
   // rings drawn as chairs or boats show their stereo by their shape: the engine is shown them flat, with wedges
   const stand = flatStandIn(doc, inSet);
   const L = doc.style.bondLength || 14.4;
@@ -930,6 +925,18 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (head.some((b) => b.order !== 1)) return null;
     return head.length + (g.atoms[0].hCount ?? 0);
   };
+  /** An atom of a ligand with the element its label starts with: a label read from a file (the NMe of an amidinate) is on a carbon there. */
+  const ligandAtoms = new Map<number, Atom>();
+  const ligandAtom = (m: number): Atom => {
+    let x = ligandAtoms.get(m);
+    if (!x) {
+      x = doc.atoms.get(m)!;
+      const z = x.z === 6 && x.label ? atomLabelGraph(x, 1)?.atoms[0]?.z : undefined;
+      if (z && z !== 6) x = { ...x, z };
+      ligandAtoms.set(m, x);
+    }
+    return x;
+  };
   const hapticSystem = (listed: number[], inner: (m: number) => Bond[], wide: boolean) => {
     const bonds = new Set<number>();
     for (const m of listed) for (const b of inner(m)) if (!kekule.has(b.id) && (b.order === 1 || b.order === 1.5 || b.order === 2)) bonds.add(b.id);
@@ -953,7 +960,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const fixedDouble = new Set<number>();
     const room = new Map<number, boolean>();
     for (const m of order) {
-      const x = doc.atoms.get(m)!;
+      const x = ligandAtom(m);
       let used = 0, dbl = false;
       for (const bid of doc.adj.get(m) ?? []) {
         const b = doc.bonds.get(bid)!;
@@ -977,7 +984,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // in a ring fused to it, a pyrrole's NH drawn with 1½ bonds, may go without, as before)
     const listedSet = new Set(listed);
     const needs = (m: number) => {
-      const x = doc.atoms.get(m)!;
+      const x = ligandAtom(m);
       // (and a listed O or S, an end of an η³ carboxylate: left without one, it would gain a hydrogen)
       return (x.z === 6 || (listedSet.has(m) && (NEEDS_DOUBLE.has(x.z) || CHALCOGEN.has(x.z)))) && !x.charge && !fixedDouble.has(m) && !!room.get(m);
     };
@@ -1033,7 +1040,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // not an anion: it is left as drawn. (A two-bonded N or P with no H, the pyrrolyl of
     // azaferrocene, is part of an anion.)
     const lonePair = (m: number) => {
-      const x = doc.atoms.get(m)!;
+      const x = ligandAtom(m);
       if ([8, 16, 34, 52].includes(x.z)) return true;
       // (a label is a group on it, NH or NMe; the bare symbol "N", as an imported file may have,
       // brings no group and is the anion's N)
@@ -1061,14 +1068,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // carbon, a C1 beside one); else a ring N or P with two bonds (a Kekulé pyrrolyl's N)
     // (a carbon with a label read as carbon and what it carries: CH2, CMe, CPh)
     // (and room for the charge: CH3 on a ring carbon, already more than four bonds, is not one)
-    const carbon = (m: number) => { const x = doc.atoms.get(m)!; const u = labelUses(x); return x.z === 6 && u !== null && u + all(m).length <= 3; };
+    const carbon = (m: number) => { const x = ligandAtom(m); const u = labelUses(x); return x.z === 6 && u !== null && u + all(m).length <= 3; };
     // (an O or S at a chain's end, bonded to nothing else: one O of an η³ carboxylate)
-    const chalcogenEnd = (m: number) => { const x = doc.atoms.get(m)!; return CHALCOGEN.has(x.z) && labelUses(x) === 0 && ends.includes(m) && all(m).length === 1; };
-    // (or the end of an open chain labelled with one hydrogen, the NH of an η³-amidinate HN–CH–NH)
+    const chalcogenEnd = (m: number) => { const x = ligandAtom(m); return CHALCOGEN.has(x.z) && labelUses(x) === 0 && ends.includes(m) && all(m).length === 1; };
+    // (or the end of an open chain labelled with one hydrogen or one group, the NH or NMe of an η³-amidinate)
     const nOrP = (m: number) => {
-      const x = doc.atoms.get(m)!;
+      const x = ligandAtom(m);
       if (![7, 15, 33, 51].includes(x.z)) return false;
-      if (ends.includes(m) && x.label && !x.charge && labelHydrogens(x.label, x.z) === 1 && all(m).length === 1) return true;
+      if (ends.includes(m) && x.label && !x.charge && labelUses(x) === 1 && all(m).length === 1) return true;
       // (or such an end drawn plain on a 1½ bond, its one hydrogen the rule's: an NH typed there is
       // kept as the plain N, as the label box does for an N whose hydrogens the rule gives)
       if (ends.includes(m) && (!x.label || x.label === SYMBOLS[x.z]) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
@@ -1076,6 +1083,21 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
     const tries = drawnAnion.length ? drawnAnion : [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m))];
+    /** Write an atom of the ligand as an anion: its valence in a file with hapto bonds, else its charge, with the metal's to match. */
+    const takeCharge = (m: number) => {
+      // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
+      // charges are the engine's only): the π-system written Kekulé, as for the engine, and the atom
+      // that is the anion to the engine written with its valence (V3000 VAL=: 3 for a carbon, 2 for
+      // an N, P, As or Sb, 1 for an O or S), so readers give it the hydrogens it has (the CH of C5H5, the CH2 of an allyl's
+      // end, none on a pyrrolyl's N), not one more. (A neutral ring of aromatic bonds instead is one
+      // RDKit, for one, can't read.) A file without them (`multicentres` false: Marvin, CML, KET)
+      // keeps the engine's ionic form, Cp⁻ and Fe²⁺, which is whole without the bonds.
+      if (files && opts.multicentres !== false) hapticValence.set(m, (VALENCE[ligandAtom(m).z] ?? 4) - 1);
+      else {
+        charged.set(m, -1);
+        charged.set(metals[0], (charged.get(metals[0]) ?? 0) + 1);
+      }
+    };
     let anion: number | undefined, doubles: Set<number> | null = null;
     let sys: NonNullable<(typeof systems)[number]> | null = null;
     for (const s of systems) {
@@ -1089,6 +1111,20 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
     if (anion === undefined || !doubles || !sys) {
       if (drawnAnion.length) continue;
+      // (a chain of three whose middle carbon has a double bond out of it, the C=O of an η³ carbonate
+      // O–C(=O)–O or oxyallyl, the C=CH2 of trimethylenemethane: neither end has a double bond to
+      // take, so both are anions, CO3²⁻ on M²⁺, not each with a hydrogen more. An end with a double
+      // or 1½ bond of its own out of the chain, a quinone's or divinyl ketone's C–C(=O)–C, is whole
+      // as drawn, and so is an end labelled with all its hydrogens, OH)
+      const mid = c.multi.find((m) => !ends.includes(m));
+      if (c.multi.length === 3 && ends.length === 2 && mid !== undefined && labelUses(ligandAtom(mid)) === 0 && ligandAtom(mid).z === 6
+        && inner(mid).every((b) => !kekule.has(b.id) && (b.order === 1 || b.order === 1.5))
+        && all(mid).filter((b) => !inner(mid).includes(b)).map((b) => b.order).join() === '2'
+        && ends.every((m) => tries.includes(m) && all(m).every((b) => inner(m).includes(b) || b.order === 1) && !ligandAtom(m).radical && !charged.has(m) && !hapticValence.has(m))) {
+        for (const b of inner(mid)) kekule.set(b.id, 1);
+        for (const m of ends) takeCharge(m);
+        continue;
+      }
       // (no atom can be the anion, as in a ring with a C=CH2 out of it, the fulvene skeleton: its
       // bonds are written Kekulé as a neutral ring where they can be, so no 1½ bond is left)
       for (const s of systems) {
@@ -1097,19 +1133,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       continue;
     }
-    // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
-    // charges are the engine's only): the π-system written Kekulé, as for the engine, and the atom
-    // that is the anion to the engine written with its valence (V3000 VAL=: 3 for a carbon, 2 for
-    // an N, P, As or Sb, 1 for an O or S), so readers give it the hydrogens it has (the CH of C5H5, the CH2 of an allyl's
-    // end, none on a pyrrolyl's N), not one more. (A neutral ring of aromatic bonds instead is one
-    // RDKit, for one, can't read.) A file without them (`multicentres` false: Marvin, CML, KET)
-    // keeps the engine's ionic form, Cp⁻ and Fe²⁺, which is whole without the bonds.
-    if (drawnAnion.length) { /* (its charge is drawn already) */ }
-    else if (files && opts.multicentres !== false) hapticValence.set(anion, (VALENCE[doc.atoms.get(anion)!.z] ?? 4) - 1);
-    else {
-      charged.set(anion, -1);
-      charged.set(metals[0], (charged.get(metals[0]) ?? 0) + 1);
-    }
+    if (!drawnAnion.length) takeCharge(anion); // (else its charge is drawn already)
     for (const bid of sys.bonds) kekule.set(bid, doubles.has(bid) ? 2 : 1);
   }
   // (the bonds of the η⁵ rings and η³ chains written out above)
@@ -1563,7 +1587,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // bond from each carbon), nor through a label that stands for more than one atom.)
       const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
         : order === 2 && b.order === 2 && b.display === 'wavy'
-          && !doc.ringThroughBond(b.id, 7, (e) => !outsideValence(e) && ringPlace(e.a1) && ringPlace(e.a2)) ? 3 : 0;
+          && !drawnCisRing(doc, b, inSet) ? 3 : 0;
       const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
       // (each end on the label atom it meets: b's own ends, BeginAttach on its a1)
       bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo });

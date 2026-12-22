@@ -10,18 +10,38 @@ export interface ReactionParts<T> {
 
 /** A reaction SMILES at its two arrows: the > of a dative bond, N->[Cu], is a bond's. */
 const splitArrows = (t: string): string[] => t.replace(/->/g, '-\u0001').split('>').map((p) => p.replace(/\u0001/g, '>'));
+/**
+ * A line starting with a CXSMILES, in the way of a pattern's match: the text, the SMILES, what is
+ * between the bars, and what comes after the closing bar (nothing, or a list's name); null for any
+ * other text. The block ends at its first bar outside $…$ atom labels, whose text may hold one, so a
+ * second |…| on the line, another structure's or a remark's, is never part of it. The one place that
+ * finds a block: typed and pasted text, reactions and SMILES lists all read it here.
+ */
+export function cxMatch(text: string): [text: string, smiles: string, extras: string, after: string] | null {
+  const head = /^(\S+)\s+\|/.exec(text);
+  if (!head) return null;
+  const from = head[0].length;
+  // (labels are a whole field, from its first $ to a $ before the next comma or the closing bar: a
+  // $ anywhere else, a remark's price, is only a character)
+  const labels = /\$[^$\n\r\u2028\u2029]*\$(?=[,|])/y;
+  let end = text.indexOf('|', from);
+  for (let i = from; i < end;) {
+    labels.lastIndex = i;
+    if (text[i] === '$' && labels.test(text)) { i = labels.lastIndex; if (i > end) end = text.indexOf('|', i); }
+    const comma = text.indexOf(',', i);
+    if (comma < 0) break;
+    i = comma + 1;
+  }
+  if (end < 0 || /[\n\r\u2028\u2029]/.test(text.slice(from, end))) return null;
+  return [text, head[1], text.slice(from, end), text.slice(end + 1)];
+}
 
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
-  // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
-  // ending in \|$, which is tried again from each space before a bar, " | | | …")
-  let t = text.trim();
-  const sp = t.search(/\s/);
-  if (sp >= 0) {
-    const extras = t.slice(sp).trimStart();
-    if (!(extras.length >= 2 && extras.startsWith('|') && extras.endsWith('|') && !/[\n\r\u2028\u2029]/.test(extras))) return false;
-    t = t.slice(0, sp);
-  }
+  // (CXSMILES extras, " |…|", taken off the end)
+  const cx = cxMatch(text.trim());
+  if (cx?.[3]) return false;
+  const t = cx ? cx[1] : text.trim();
   if (!t) return false;
   const parts = splitArrows(t).map((p) => p.replace(/->|<-/g, '-'));
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
@@ -35,9 +55,9 @@ const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
  * anything else. From ChemAxon's "ChemAxon Extended SMILES and SMARTS" documentation.
  */
 export function cxSmiles(text: string): { smiles: string; extras: string } | null {
-  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
+  const m = cxMatch(text.trim());
   // (a dative bond, N->[Cu] or [Cu]<-N, is a bond, not a reaction's arrow)
-  const plain = m ? m[1].replace(/->|<-/g, '-') : '';
+  const plain = m && !m[3] ? m[1].replace(/->|<-/g, '-') : '';
   return m && SMILES_CHARS.test(plain) && !plain.includes('>') ? { smiles: m[1], extras: m[2] } : null;
 }
 
@@ -209,7 +229,7 @@ export function cxLeftOutNote(text: string, before = false): string {
  * is given.
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
-  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
+  const cx = cxMatch(text.trim()), m = cx?.[3] ? null : cx;
   const [r, a, p] = splitArrows(m ? m[1] : text.trim());
   const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
   const parts = { reactants: each(r), agents: each(a), products: each(p) };

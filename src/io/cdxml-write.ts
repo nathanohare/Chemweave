@@ -16,9 +16,9 @@ import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid } from '../objects';
-import { kids, descendants, wellFormed, withoutDoctype } from './xml';
+import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
-import { withoutCdxOnly } from './cdx';
+import { fitObjectIds, withoutCdxOnly } from './cdx';
 import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
@@ -156,20 +156,20 @@ export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text, opts.notes);
   // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
   // was written, its atoms gone, is not in the file)
-  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !hasIdAttr(out, id) ? undefined : id)), kept: doc.kept });
+  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: writtenEls(out, w.keptEls), kept: doc.kept });
   return out;
 }
 
 /**
- * Does the CDXML text have an element with this id? In either quote style (an unchanged save in
- * place gives back the file's own text, which may write id='5'), after any white space.
+ * The ids of the kept elements as written, undefined for one the CDXML text has no longer. The ids
+ * are found in the text as XML lets a file write them (an unchanged save in place gives back the
+ * file's own text): in either quotes, with or without white space round the = sign.
  */
-function hasIdAttr(text: string, id: string): boolean {
-  for (const q of ['"', "'"]) {
-    const s = `id=${q}${id}${q}`;
-    for (let at = text.indexOf(s); at >= 0; at = text.indexOf(s, at + 1)) if (at > 0 && /\s/.test(text[at - 1])) return true;
-  }
-  return false;
+function writtenEls(text: string, els: (string | null | undefined)[]): (string | null | undefined)[] {
+  if (!els.some(Boolean)) return els;
+  const ids = new Set<string>();
+  for (const m of text.matchAll(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) ids.add(m[1] ?? m[2]);
+  return els.map((id) => (id && !ids.has(id) ? undefined : id));
 }
 
 /**
@@ -305,6 +305,14 @@ class CdxmlWriter {
     if (src && !this.changed) return src.text;
     if (b) this.root.setAttribute('BoundingBox', box(b));
     if (!src || doc.page) this.sizePage(b);
+    // (a drawing whose file had the largest id there can be: the objects added since get free ones in the file)
+    if (this.nextId > MAX_OBJECT_ID) {
+      const renamed = fitObjectIds(this.root);
+      if (renamed.size) {
+        this.renameRefs(renamed);
+        this.keptEls = this.keptEls.map((id) => (id ? renamed.get(id) ?? id : id));
+      }
+    }
     // characters XML 1.0 can't hold (from text pasted out of Word or a PDF) would make the file
     // unreadable: Word's line break (U+000B) becomes a line break, half an emoji U+FFFD, and the rest are dropped
     // (our page and step tags on objects ChemDraw keeps them on)
