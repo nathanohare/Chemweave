@@ -36,6 +36,8 @@ export class NotesPageView {
     if (!on) { this.flush(); this.round++; this.unwatch?.(); this.unwatch = undefined; }
     this.shown = on;
     this.el.hidden = !on;
+    // (the floating Drawing Tools would cover the pages with nothing to draw on; see app.css)
+    document.body.classList.toggle('notes-view', on);
     if (on) this.rebuild();
     else this.el.replaceChildren();
   }

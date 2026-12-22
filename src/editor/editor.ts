@@ -1223,7 +1223,7 @@ export class Editor {
   }
 
   /** The last hit test, as a pointer move asks twice for the same place (the hover and the group tooltip). */
-  private lastHit: { x: number; y: number; doc: Doc; version: number; scale: number; locked: boolean; hit: Hit } | null = null;
+  private lastHit: { x: number; y: number; doc: Doc; version: string; scale: number; locked: boolean; hit: Hit } | null = null;
 
   /** The link under a point of a caption (not one being typed), if any. */
   captionLinkAt(p: Vec): string | null {
@@ -1297,9 +1297,9 @@ export class Editor {
 
   hitTest(p: Vec): Hit {
     const lh = this.lastHit, scale = this.r.view.scale;
-    if (lh && lh.x === p.x && lh.y === p.y && lh.doc === this.doc && lh.version === this.doc.version && lh.scale === scale && lh.locked === this.structuresLocked) return lh.hit;
+    if (lh && lh.x === p.x && lh.y === p.y && lh.doc === this.doc && lh.version === this.doc.stamp && lh.scale === scale && lh.locked === this.structuresLocked) return lh.hit;
     const hit = this.hitTestNow(p);
-    this.lastHit = { x: p.x, y: p.y, doc: this.doc, version: this.doc.version, scale, locked: this.structuresLocked, hit };
+    this.lastHit = { x: p.x, y: p.y, doc: this.doc, version: this.doc.stamp, scale, locked: this.structuresLocked, hit };
     return hit;
   }
 
@@ -1310,7 +1310,7 @@ export class Editor {
     return this.restAt(p);
   }
 
-  private stackRankCache: { doc: Doc; version: number; rank: Map<string, number> | null } | null = null;
+  private stackRankCache: { doc: Doc; version: string; rank: Map<string, number> | null } | null = null;
 
   /**
    * Where each thing sits in the drawing order, once objects have been put in order with Format >
@@ -1318,14 +1318,14 @@ export class Editor {
    */
   private stackRank(): Map<string, number> | null {
     const doc = this.doc, c = this.stackRankCache;
-    if (c && c.doc === doc && c.version === doc.version) return c.rank;
+    if (c && c.doc === doc && c.version === doc.stamp) return c.rank;
     let rank: Map<string, number> | null = null;
     if (usesStacking(doc)) {
       rank = new Map();
       const pre = { shape: 's', structure: 'a', arrow: 'r', caption: 'c' } as const;
       stackItems(doc).forEach((it, i) => { for (const id of it.ids) rank!.set(pre[it.kind] + id, i); });
     }
-    this.stackRankCache = { doc, version: doc.version, rank };
+    this.stackRankCache = { doc, version: doc.stamp, rank };
     return rank;
   }
 
@@ -3190,7 +3190,7 @@ export class Editor {
    * pointer has moved off the bond) the fusion lying nearest the pointer, or the best.
    */
   private templatePlacement(t: Template, h: Hit, start: Vec, cursor: Vec | null, alt: boolean, d?: Drag): TemplateChoice | null {
-    const key = `${t.id}|${h?.kind}:${h?.id}|${alt}|${h?.kind === 'bond' ? '' : cursor ? `${Math.round(cursor.x)},${Math.round(cursor.y)}` : ''}|${this.doc.version}`;
+    const key = `${t.id}|${h?.kind}:${h?.id}|${alt}|${h?.kind === 'bond' ? '' : cursor ? `${Math.round(cursor.x)},${Math.round(cursor.y)}` : ''}|${this.doc.stamp}`;
     let pick = d?.tpl;
     const choices = pick?.key === key ? pick.choices : this.templateChoices(t, h, start, cursor, alt);
     if (!choices.length) return null;
@@ -4999,10 +4999,10 @@ export class Editor {
     return null;
   }
 
-  private smartOwnersCache: { version: number; doc: Doc; own: Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>> | null } | null = null;
+  private smartOwnersCache: { version: string; doc: Doc; own: Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>> | null } | null = null;
   private smartOwners(): Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>> | null {
     const doc = this.doc;
-    if (this.smartOwnersCache?.doc === doc && this.smartOwnersCache.version === doc.version) return this.smartOwnersCache.own;
+    if (this.smartOwnersCache?.doc === doc && this.smartOwnersCache.version === doc.stamp) return this.smartOwnersCache.own;
     let own: Record<'caption' | 'arrow' | 'shape' | 'atom', Map<number, number>> | null = null;
     const put = (m: Map<number, number>, id: number, frame: number) => { if (!m.has(id)) m.set(id, frame); };
     for (const s of doc.shapes.values()) {
@@ -5019,7 +5019,7 @@ export class Editor {
         if (doc.atoms.has(a)) for (const x of doc.fragmentOf(a)) put(own.atom, x, s.id);
       }
     }
-    this.smartOwnersCache = { version: doc.version, doc, own };
+    this.smartOwnersCache = { version: doc.stamp, doc, own };
     return own;
   }
 
@@ -5028,7 +5028,7 @@ export class Editor {
 
   private smartMarksCache: { key: string; marks: ReturnType<typeof smartMarks> } | null = null;
   private smartMarksOf(id: number): ReturnType<typeof smartMarks> {
-    const key = `${id} ${this.doc.version}`;
+    const key = `${id} ${this.doc.stamp}`;
     if (this.smartMarksCache?.key !== key) this.smartMarksCache = { key, marks: smartMarks(this.doc, this.measure(), id) };
     return this.smartMarksCache.marks;
   }
@@ -5160,7 +5160,7 @@ export class Editor {
   /** Where branches can start beside the species selected in Smart Scheme `id` (none unless one species is selected). */
   private smartSpotsCache: { key: string; spots: ReturnType<typeof branchSpots>; slot: number } | null = null;
   private smartSpots(id: number): ReturnType<typeof branchSpots> {
-    const key = `${id} ${this.doc.version} ${[...this.sel.captions].join()}|${[...this.sel.atoms].join()}|${[...this.sel.shapes].join()}|${this.sel.arrows.size}`;
+    const key = `${id} ${this.doc.stamp} ${[...this.sel.captions].join()}|${[...this.sel.atoms].join()}|${[...this.sel.shapes].join()}|${this.sel.arrows.size}`;
     if (this.smartSpotsCache?.key !== key) {
       const slot = this.sel.shapes.has(id) ? undefined : this.smartPicked()?.slot;
       this.smartSpotsCache = { key, slot: slot ?? -1, spots: slot === undefined ? [] : branchSpots(this.doc, this.measure(), id, slot) };
@@ -6984,7 +6984,7 @@ export class Editor {
     const s = this.sel;
     // (the ids themselves: two selections of the same size can add up to the same)
     const ids = (x: Set<number>) => [...x].join(',');
-    const key = `${this.doc.version}|${ids(s.atoms)}|${ids(s.captions)}|${ids(s.arrows)}|${ids(s.shapes)}`;
+    const key = `${this.doc.stamp}|${ids(s.atoms)}|${ids(s.captions)}|${ids(s.arrows)}|${ids(s.shapes)}`;
     if (key !== this.selBoxCache.key) this.selBoxCache = { key, box: selectionBox(this.doc, s, this.measure()) };
     return this.selBoxCache.box;
   }
@@ -7832,9 +7832,9 @@ export class Editor {
   }
 
   /** The things in the drawing as scheme items (remembered until the drawing changes). */
-  private itemsCache: { version: number; items: Item[]; find?: (ref: string) => Item | undefined } | null = null;
+  private itemsCache: { version: string; items: Item[]; find?: (ref: string) => Item | undefined } | null = null;
   schemeItems(): Item[] {
-    if (this.itemsCache?.version !== this.doc.version) this.itemsCache = { version: this.doc.version, items: schemeItems(this.doc, this.fullMeasure()) };
+    if (this.itemsCache?.version !== this.doc.stamp) this.itemsCache = { version: this.doc.stamp, items: schemeItems(this.doc, this.fullMeasure()) };
     return this.itemsCache.items;
   }
 
@@ -7879,7 +7879,7 @@ export class Editor {
   private stepsCache: { key: string; steps: { arrow: Arrow; roles: StepRoles }[] } | null = null;
   allSteps(): { arrow: Arrow; roles: StepRoles }[] {
     // (worked out again when the drawing changes, or how near a structure must be to count)
-    const key = `${this.doc.version} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
+    const key = `${this.doc.stamp} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
     if (this.stepsCache?.key !== key) {
       const bond = this.doc.style.bondLength;
       const steps = reactionSteps(this.doc, this.schemeItems());
@@ -10080,7 +10080,7 @@ export class Editor {
    */
   private sidesFree(r: Arrow): Record<ArrowSide, boolean> {
     // (and the role reach, Settings ▸ Schemes: which text an arrow owns depends on it)
-    const v = `${this.doc.version} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
+    const v = `${this.doc.stamp} ${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
     if (this.emptySides?.version !== v) this.emptySides = { version: v, map: new Map() };
     let got = this.emptySides.map.get(r.id);
     if (!got) {
