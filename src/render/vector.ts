@@ -6,6 +6,7 @@
 import { arialWidth } from '../text-metrics';
 import { turnedCorners } from '../geom';
 import type { LeftOutPicture } from './left-out';
+import { pushAll } from '../io/min-max';
 
 export type Seg =
   | { k: 'M'; x: number; y: number }
@@ -457,7 +458,7 @@ export function cutToRound(items: Item[], edge: { x: number; y: number }[]): Ite
           });
           poly = next;
         }
-        if (poly.length > 2) segs.push(...poly.map((p, i): Seg => ({ k: i ? 'L' : 'M', x: p.x, y: p.y })), { k: 'Z' });
+        if (poly.length > 2) pushAll(segs, [...poly.map((p, i): Seg => ({ k: i ? 'L' : 'M', x: p.x, y: p.y })), { k: 'Z' }]);
       }
     }
     if (segs.length) out.push({ ...it, segs });

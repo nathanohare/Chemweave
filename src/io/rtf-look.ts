@@ -5,12 +5,14 @@ export function lookBudget(length: number): { left: number } {
   return { left: 16 * length + 65536 };
 }
 
+const NONE: ReadonlySet<string> = new Set();
+
 /**
  * Whether a \trowd comes before the group that `from` is in ends. \binN data and nested destinations (a text box's table,
  * \*) are not looked into, as the reader skips them; a \binN in a picture is read as the reader does, its count checked
- * against where the data ends. `end` is where the look ended, and `steps` how many characters it went through (taken from `work`).
+ * against where the data ends. `skip` names the other destinations the reader passes over (\object ...). `end` is where the look ended, and `steps` how many characters it went through (taken from `work`).
  */
-export function rowAheadIn(s: string, from: number, work: { left: number }): { found: boolean; end: number; steps: number } {
+export function rowAheadIn(s: string, from: number, work: { left: number }, skip: ReadonlySet<string> = NONE): { found: boolean; end: number; steps: number } {
   let depth = 0;
   // (the depth of the destination being passed over, as a text box's, when inside one; and of a picture's, whose \binN count is checked)
   let skipAt = -1, pictAt = -1;
@@ -44,7 +46,7 @@ export function rowAheadIn(s: string, from: number, work: { left: number }): { f
       j++;
     } else if (c === '{') {
       depth++;
-      if (skipAt < 0 && (s.startsWith('\\*', j + 1) || s.startsWith('\\shp', j + 1) || s.startsWith('\\pict', j + 1))) skipAt = depth;
+      if (skipAt < 0 && (s.startsWith('\\*', j + 1) || s.startsWith('\\shp', j + 1) || s.startsWith('\\pict', j + 1) || skip.has(/^\\([a-zA-Z]+)/.exec(s.slice(j + 1, j + 40))?.[1] ?? ''))) skipAt = depth;
     } else if (c === '}') {
       if (skipAt === depth) skipAt = -1;
       if (pictAt === depth) pictAt = -1;

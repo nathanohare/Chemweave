@@ -24,7 +24,7 @@ describe('a file of a main-group hydride with PPh3 labels', () => {
 
   // (these were files RDKit refused; a hydrogen it can't hold beside the coordination bond may be missing there)
   it.each([[4, 'BeH2', 1], [4, 'BeH2', 2], [13, 'AlH3', 1], [13, 'AlH3', 2], [31, 'GaH3', 1], [49, 'InH3', 1], [55, 'CsH', 1], [82, 'PbH4', 1]] as const)('is one RDKit reads: element %i, %s with %i', (z, label, n) => {
-    expect(formula(file(drawn(z, label, n)))).toMatch(new RegExp(`^C${18 * n}H`));
+    expect(formula(file(drawn(z, label, n)))?.startsWith(`C${18 * n}H`)).toBe(true);
   });
   // PPh3 is C18H15P (PubChem CID 11776); each formula is that many of it with the label's own atoms
   it.each([

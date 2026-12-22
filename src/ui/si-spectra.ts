@@ -22,6 +22,7 @@ import { structureFit, structurePicture } from '../si/compile-doc';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
 import { dragPress } from './drag-press';
+import { pushAll } from '../io/min-max';
 
 export interface SiSpectraHost {
   project: SiProject;
@@ -198,7 +199,7 @@ export class SiSpectraPage {
     const show = (more: Entry[]): void => {
       const cur = this.current;
       const first = !this.entries.length;
-      this.entries.push(...more);
+      pushAll(this.entries, more);
       this.inOrder();
       // (the one shown last time comes to the front when its file is read, unless another was picked meanwhile)
       const was = this.chosen ? -1 : this.entries.findIndex((e) => nameOf(e) === last);

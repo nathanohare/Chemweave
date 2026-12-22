@@ -43,7 +43,7 @@ import { tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
 import { isInk } from '../design/ink';
-import { geoDef, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
+import { geoDef, isCompoundPathId, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
 import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
 import { shapeShadow } from '../render/highlight-fx';
@@ -57,7 +57,7 @@ import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle }
 import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
-import { minOf, maxOf } from './min-max';
+import { minOf, maxOf, pushAll } from './min-max';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -2712,7 +2712,7 @@ class CdxmlWriter {
     if (s.cdObject && s.kind === 'picture') { this.writeCdObject(s, s.cdObject); return; }
     if (s.kind === 'table') { this.writeTable(s); return; }
     if (s.kind === 'ring' && this.writeRingArea(s)) return;
-    if (s.kind === 'geo' && (isPathId(s.geo) || isPenId(s.geo)) && this.writePathCurve(s)) return;
+    if (s.kind === 'geo' && (isPathId(s.geo) || isPenId(s.geo)) && !isCompoundPathId(s.geo) && this.writePathCurve(s)) return;
     if (s.kind === 'geo' || s.kind === 'ring') { this.writeGeo(s); return; }
     const pic = s.picture || s.kind === 'picture';
     const names = pic ? ['embeddedobject'] : ['graphic'];
@@ -2967,8 +2967,8 @@ class CdxmlWriter {
       const fc = fillInk(s);
       // (ChemDraw has no see-through colors: highlighter ink is as it looks on white)
       const ink = s.fill === 'faded' ? tint(fc, FADE) : isInk(s) && s.transparency ? mix(fc, '#ffffff', Math.min(1, s.transparency)) : fc;
-      // an icon's holes (each part is filled on its own in ChemDraw) are painted over in white
-      if (def.icon && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink, p.depth % 2 === 0);
+      // an icon's holes, and a shape's of several curves (each part is filled on its own in ChemDraw) are painted over in white
+      if ((def.icon || isCompoundPathId(s.geo)) && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink, p.depth % 2 === 0);
       else curves(out.body, 'fill', ink, true);
     }
     if (width > 0) {
@@ -4577,7 +4577,7 @@ function moveCdObject(e: Element, map: (x: number, y: number) => [number, number
       continue;
     }
     const out: number[] = [];
-    for (let i = 0; i + 1 < n.length; i += 2) out.push(...map(n[i], n[i + 1]));
+    for (let i = 0; i + 1 < n.length; i += 2) pushAll(out, map(n[i], n[i + 1]));
     if (name === 'BoundingBox' && n.length === 4) {
       // all four corners, so a turned plate's box still holds it
       const cs = [map(n[0], n[1]), map(n[2], n[1]), map(n[2], n[3]), map(n[0], n[3])];

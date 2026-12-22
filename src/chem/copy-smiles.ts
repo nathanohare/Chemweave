@@ -3,6 +3,7 @@
 // again for the loose form.
 
 import type { Doc } from '../model';
+import { pushAll } from '../io/min-max';
 
 /**
  * Structures gathered so that ones with atoms in the same and/or stereo group (&1 on two
@@ -17,7 +18,7 @@ export function withSharedStereo(doc: Doc, structures: readonly Set<number>[]): 
     for (const id of s) { const e = doc.atoms.get(id)?.enhStereo; if (e && e.type !== 'abs') keys.add(`${e.type}${e.group ?? 1}`); }
     const met = [...new Set([...keys].map((k) => at.get(k)).filter((i): i is number => i !== undefined))].sort((a, b) => a - b);
     const to = met[0] ?? sets.push([]) - 1;
-    for (const i of met.slice(1)) { sets[to].push(...sets[i]); sets[i] = []; for (const [k, v] of at) if (v === i) at.set(k, to); }
+    for (const i of met.slice(1)) { pushAll(sets[to], sets[i]); sets[i] = []; for (const [k, v] of at) if (v === i) at.set(k, to); }
     sets[to].push(s);
     for (const k of keys) at.set(k, to);
   }

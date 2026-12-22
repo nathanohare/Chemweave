@@ -3,6 +3,7 @@
 import type { Shape } from '../model';
 import type { FxPicture } from '../render/picture-fx';
 import { layoutDef, slideBackground, type Deck } from './deck';
+import { pushAll } from '../io/min-max';
 
 /** Whether a picture's data is in the file itself: only such a picture is asked for (an address in a file edited by hand is not). */
 const inFile = (src: string | undefined): src is string => !!src && /^data:/i.test(src);
@@ -30,12 +31,12 @@ export function deckPictures(deck: Deck, slides: Iterable<number>): FxPicture[] 
   for (const i of slides) {
     const s = deck.slides[i];
     if (!s) continue;
-    out.push(...shapePictures(deck.docOf(i).shapes.values()));
+    pushAll(out, shapePictures(deck.docOf(i).shapes.values()));
     // (a canvas slide's keyframes are exported as slides of these two layouts: canvas-export.ts)
     for (const l of s.canvas ? [s.layout, 'blank', 'title-only'] : [s.layout]) { layouts.add(l); bg(slideBackground(m, l, s.background)); }
   }
-  out.push(...shapePictures(m.items?.shapes), ...shapePictures(m.art?.master?.contents?.shapes));
-  for (const l of layouts) out.push(...shapePictures(layoutDef(m, l).items?.shapes), ...shapePictures(m.art?.layouts?.[l]?.contents?.shapes));
+  pushAll(out, [...shapePictures(m.items?.shapes), ...shapePictures(m.art?.master?.contents?.shapes)]);
+  for (const l of layouts) pushAll(out, [...shapePictures(layoutDef(m, l).items?.shapes), ...shapePictures(m.art?.layouts?.[l]?.contents?.shapes)]);
   if (inFile(m.logo?.src)) out.push({ src: m.logo.src });
   return out;
 }

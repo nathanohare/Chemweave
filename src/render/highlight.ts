@@ -8,6 +8,7 @@
 
 import type { Rect, Vec } from '../geom';
 import { HIGHLIGHT_DEFAULTS, type HighlightStyle } from '../model';
+import { pushAll } from '../io/min-max';
 
 export type Piece =
   | { kind: 'disc'; c: Vec; r: number }
@@ -145,7 +146,7 @@ function piecesOf(bonds: [Vec, Vec][], atoms: { at: Vec; label: Rect | null }[],
     // straight: a disc round a label (it covers the bands' ends), else a corner or an end
     if (label) out.push(atomPiece(a, sizes.disc, label, pad, grow));
     else if (ways.length === 1) out.push(endPiece(a, ways[0].u, h, style.ends));
-    else out.push(...corners(a, ways.map((w) => w.u), h));
+    else pushAll(out, corners(a, ways.map((w) => w.u), h));
   }
   return out;
 }

@@ -6,7 +6,7 @@
 import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { rasterSize, shownJpegSize } from './image-header';
+import { dibAsBmp, rasterSize, shownJpegSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -251,10 +251,11 @@ export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array; ext
 
 /**
  * A picture's data URL that also names the extension it had in the file it came from (a kind
- * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name.
+ * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name. A packed
+ * DIB (no file header, as Office files save a .dib) gets one, as a page shows no other.
  */
 export function pictureDataUrl(bytes: Uint8Array, mime: string, ext: string | undefined): string {
-  const url = dataUrl(bytes, mime);
+  const url = dataUrl(mime === 'image/bmp' && !(bytes[0] === 0x42 && bytes[1] === 0x4d) ? dibAsBmp(bytes) ?? bytes : bytes, mime);
   return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
 }
 

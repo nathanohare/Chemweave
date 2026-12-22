@@ -155,7 +155,7 @@ export function wrapWords(text: string, width: number, widthOf: (t: string) => n
   for (const para of text.split(/\r\n|\r|\n/)) {
     let line = '';
     // (the space after a word may hang past the edge)
-    for (const word of (para.match(/\S*\s|\S+$/g) ?? [para]).flatMap(widePieces)) {
+    for (const word of (para.match(/\S+\s?|\s/g) ?? [para]).flatMap(widePieces)) {
       if (line && widthOf((line + word).trimEnd()) <= width) { line += word; continue; }
       if (line) out.push(line.trimEnd());
       line = word;
