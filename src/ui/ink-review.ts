@@ -8,8 +8,7 @@ import { logRequest } from '../ai/assistant';
 import { arrowInk, arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, missedItems, replacedInk, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
 import { drawThings, type InkThing } from '../ai/ink-draw';
 import { checkRead, type Engine } from '../recognise/check';
-import { recordPicture, pictureSvg } from '../render/picture';
-import { svgDataUrl } from '../io/xml';
+import { resultPicture } from './import-review';
 import { Doc, type Contents } from '../model';
 import type { DocStyle } from '../style';
 import { addInfo } from './info-tip';
@@ -253,7 +252,7 @@ function drawnAlone(t: InkThing, style: DocStyle): Doc {
 
 /** One thing as it will be drawn. */
 function picture(t: InkThing, style: DocStyle): HTMLElement | null {
-  const pic = recordPicture(drawnAlone(t, style), 4), { item } = t;
+  const { item } = t;
   const alt = t.contents ? inWords(t.contents) : item.kind === 'structure' ? item.smiles : item.kind === 'text' ? item.text : item.kind === 'arrow' ? [INK_ARROWS[item.arrow], item.above, item.below].filter(Boolean).join(', ') : '';
-  return pic && el('img', { className: 'import-structure', alt, draggable: false, src: svgDataUrl(pictureSvg(pic)) });
+  return resultPicture(drawnAlone(t, style), alt);
 }
