@@ -88,7 +88,7 @@ export function focusProblems(css, name = 'style sheet', fine = NO_OUTLINE_NEEDE
 export function inlineProblems(source, name) {
   const out = [];
   source.split('\n').forEach((line, i) => {
-    if (/style[^\n]*\boutline\s*[:=]\s*['"]?(?:none|0)\b/.test(line)) out.push(`${name}:${i + 1}: an element's own style takes its outline away, which no focus rule can give back: put it in src/app.css`);
+    if (/style[^\n]*\boutline\s*[:=]\s*['"]?(?:none\b|0(?![.\d]))/.test(line)) out.push(`${name}:${i + 1}: an element's own style takes its outline away, which no focus rule can give back: put it in src/app.css`);
   });
   return out;
 }

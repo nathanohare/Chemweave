@@ -31,7 +31,10 @@ describe('Expand Generic Structure', () => {
       doc.addAtom(0, 0);
       doc.addShape({ kind: 'table', x1: -20, y1: 50, x2: 300, y2: 120, table: emptyTable(3, 3, 10) });
     });
-    const right = run<number>(cut('  const right = Math.max(coreBox.x2', ';\n'), 'right', { ...(await painted()), doc, coreBox: { x2: 0 }, editor: { measure: () => plainMeasure(doc) } });
+    // (the lines that work out where they start, as the command has them)
+    const at = main.indexOf('  // to the right of everything on the page'), src = main.slice(at, main.indexOf("  const numbers = rowNumbers(", at));
+    const start = run<number | ((rows: { y1: number; y2: number }) => number)>(src, 'right', { ...(await painted()), doc, coreBox: { x2: 0 }, editor: { measure: () => plainMeasure(doc) } });
+    const right = typeof start === 'function' ? start({ y1: 0, y2: 100 }) : start;
     expect(right).toBeGreaterThanOrEqual(300);
   });
 });
