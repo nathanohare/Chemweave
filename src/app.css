@@ -2116,7 +2116,9 @@ body.ribbon-collapsed .ribbon.rb-peek > .rb-tabs [role='tab'][aria-selected='tru
 .hl-menu .hl-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .hl-menu .hl-row button { flex: 1; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
 /* the corner button of a ribbon group that opens its settings box */
-.rb-group:has(> .rb-launch) { position: relative; padding-right: 18px; }
+.rb-group:has(> .rb-launch) { position: relative; }
+/* (its own room beside the last buttons, whichever ribbon and density sets the group's padding) */
+html .rb-group.rb-group:has(> .rb-launch):not(.rb-folded) { padding-right: 18px; }
 .ribbon button.rb-launch { position: absolute; right: 2px; bottom: 0; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; min-width: 0; padding: 0; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
 .ribbon button.rb-launch svg { display: block; }
 .ribbon button.rb-launch:hover { background: var(--hover, rgb(0 0 0 / 0.08)); color: var(--text); }

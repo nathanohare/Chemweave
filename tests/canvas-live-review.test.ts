@@ -21,6 +21,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { groupedIons, saltFragment } from '../src/chem/species';
 import { AnalysisBox } from '../src/ui/canvas-ribbon-boxes';
+import { inSentence } from '../src/ui/toolbar';
 import { Toolboxes, clearSpot, defaultToolboxes, parseToolboxes } from '../src/ui/toolboxes';
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -474,5 +475,40 @@ describe('dashed lines after saving and opening', () => {
     const back = readCdxml(xml).doc;
     expect(dashes(back)).toEqual(dashes(doc));
     expect(dashes(back).filter((d) => d === undefined).length).toBe(3);
+  });
+});
+
+describe('the ribbon and the toolbox tips', () => {
+  it("a ribbon group's corner arrow has its own room beside the last button, in every density", () => {
+    const css = readFileSync(join(__dirname, '..', 'src/app.css'), 'utf8');
+    const rules = [...css.matchAll(/^[^{}@\n]*\.rb-group[^{}\n]*\{[^{}\n]*\bpadding[^{}\n]*\}$/gm)].map((r) => r[0]);
+    expect(rules.length).toBeGreaterThan(4);
+    const bar = document.createElement('div');
+    bar.className = 'ribbon canvas-ribbon cr-simple';
+    bar.innerHTML = '<div class="rb-group"><div class="rb-row"></div><button class="rb-launch"></button></div>';
+    document.body.append(bar);
+    onTestFinished(() => { bar.remove(); delete document.documentElement.dataset.density; });
+    // (which rule wins, by its classes and attributes, then its elements, then its place: jsdom goes by place alone)
+    const weight = (sel: string) => (sel.match(/\.[\w-]+|\[[^\]]*\]/g) ?? []).length * 100 + (sel.match(/(^|[\s>(])[a-z]+/g) ?? []).length;
+    const right = (el: Element) => {
+      let best = -1, px = 0;
+      for (const rule of rules) {
+        const sel = rule.slice(0, rule.indexOf('{')).trim();
+        const v = /padding-right: (\d+)px|padding: \d+(?:px)? (\d+)px/.exec(rule);
+        if (v && el.matches(sel) && weight(sel) >= best) { best = weight(sel); px = Number(v[1] ?? v[2]); }
+      }
+      return px;
+    };
+    for (const density of ['', 'standard', 'large']) {
+      if (density) document.documentElement.dataset.density = density;
+      // (the arrow is 16 px wide, 2 px from the edge)
+      expect(right(bar.firstElementChild!), density).toBeGreaterThanOrEqual(18);
+    }
+  });
+
+  it('a palette named in a tip keeps the capitals of 3-D', () => {
+    expect(inSentence('Conformers and fused rings in 3-D')).toBe('conformers and fused rings in 3-D');
+    expect(inSentence('Arrows')).toBe('arrows');
+    expect(inSentence('NMR Tools')).toBe('NMR tools');
   });
 });
