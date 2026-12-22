@@ -156,9 +156,9 @@ export function parasBetween(text: string, start: number, end: number): [number,
   return [paraAt(text, start), paraAt(text, end)];
 }
 
-/** The style a new paragraph after this one carries on: how it looks, without what belongs to where this one is. */
-export function carriedPara(from: ParaStyle): ParaStyle {
-  const p = { ...from };
+/** The style of a new paragraph made after one of this style, as Enter makes it. */
+export function carriedPara(base: ParaStyle): ParaStyle {
+  const p = { ...base };
   delete p.cont;
   // a list restart or start number belongs to the item that starts it, not the next item made by Enter
   delete p.restart;
@@ -173,7 +173,7 @@ export function carriedPara(from: ParaStyle): ParaStyle {
   delete p.marks;
   delete p.xe;
   delete p.ta;
-  return cleanPara(p);
+  return p;
 }
 
 /**
@@ -224,7 +224,7 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
   if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
-  const carry = (): ParaStyle => carriedPara(base);
+  const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
   if (apart) mid[breaks] = all[b];
