@@ -109,7 +109,7 @@ import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './u
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
-import { TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
+import { TEXT_OBJECT_FILE, downloadObjectFile, objectFile, watchObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -8797,11 +8797,8 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
 async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null> {
   // (the watch for its saves ends with the tab the object is in: a closed tab has nobody to hand the changes to)
   const tab = ws.mainOf(ws.active);
-  // (the extension of the name as it is saved: "notes.txt." is a .txt file)
-  const ext = /\.([^.\\/]+)$/.exec(file.name.replace(/[ .]+$/, ''))?.[1] ?? 'bin';
   if (!isTauri()) {
-    await writeFile({ kind: 'none' }, file.name, file.bytes, { description: file.name, extension: ext, mime: 'application/octet-stream' });
-    return `${file.name} was downloaded: in a browser it can't open in its program or bring changes back here (the desktop app does both).`;
+    return downloadObjectFile(file.name, (name, extension) => writeFile({ kind: 'none' }, name, file.bytes, { description: name, extension, mime: 'application/octet-stream' }));
   }
   // (written under its name made safe and cut to Windows' 255 characters: "notes.txt." is written
   // as "notes.txt", so which kind of file it is comes from the name written, as Windows opens it)
@@ -8819,11 +8816,11 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   try {
     const dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
-    await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: written.extension, mime: 'application/octet-stream' });
+    await writeFile({ kind: 'path', path }, written.name, file.bytes, { description: written.name, extension: written.extension, mime: 'application/octet-stream' });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
   } catch (e) {
-    return `Could not open ${file.name}: ${String(e)}`;
+    return `Could not open ${written.name}: ${String(e)}`;
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
   watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
