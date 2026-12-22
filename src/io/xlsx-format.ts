@@ -89,7 +89,7 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
     let rule = '';
     switch (r.kind) {
       case 'scale':
-        rule = `<cfRule type="colorScale" priority="${priority}"><colorScale>${r.stops.map((s, i) => cfvo(s.at, i === 0 ? 'min' : 'max')).join('')}${r.stops.map((s) => `<color rgb="FF${hex6(s.color)}"/>`).join('')}</colorScale></cfRule>`;
+        rule = `<cfRule type="colorScale" priority="${priority}"${stop}><colorScale>${r.stops.map((s, i) => cfvo(s.at, i === 0 ? 'min' : 'max')).join('')}${r.stops.map((s) => `<color rgb="FF${hex6(s.color)}"/>`).join('')}</colorScale></cfRule>`;
         break;
       case 'bar': {
         const solid = r.gradient === false;
@@ -102,7 +102,7 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
             `<x14:negativeFillColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule><xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`);
         }
         const ext = copy ? `<extLst><ext uri="${CF_ID_EXT}" xmlns:x14="${X14_NS}"><x14:id>${id}</x14:id></ext></extLst>` : '';
-        rule = `<cfRule type="dataBar" priority="${priority}"><dataBar${r.barOnly ? ' showValue="0"' : ''}>${cfvo(r.min, 'min')}${cfvo(r.max, 'max')}<color rgb="FF${hex6(r.color)}"/></dataBar>${ext}</cfRule>`;
+        rule = `<cfRule type="dataBar" priority="${priority}"${stop}><dataBar${r.barOnly ? ' showValue="0"' : ''}>${cfvo(r.min, 'min')}${cfvo(r.max, 'max')}<color rgb="FF${hex6(r.color)}"/></dataBar>${ext}</cfRule>`;
         break;
       }
       case 'icons': {
@@ -110,11 +110,11 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
         // (Excel's own 3 Stars, which only its Excel 2010 rules have, MS-XLSX x14:iconSet: the rule is there alone, as Excel writes it)
         if (r.set === 'stars') {
           const vo = (v: CfValue, end: 'min' | 'max') => x14Cfvo(v.type === 'auto' ? { type: end } : v, 'autoMin');
-          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="iconSet" priority="${priority}" id="${id}"><x14:iconSet iconSet="3Stars"${r.reverse ? ' reverse="1"' : ''}${r.iconOnly ? ' showValue="0"' : ''}>` +
+          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="iconSet" priority="${priority}"${stop} id="${id}"><x14:iconSet iconSet="3Stars"${r.reverse ? ' reverse="1"' : ''}${r.iconOnly ? ' showValue="0"' : ''}>` +
             `<x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo>${vo(a, 'min')}${vo(b, 'max')}</x14:iconSet></x14:cfRule><xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`);
           return '';
         }
-        rule = `<cfRule type="iconSet" priority="${priority}"><iconSet iconSet="${ICON_NAMES[r.set]}"${r.reverse ? ' reverse="1"' : ''}${r.iconOnly ? ' showValue="0"' : ''}>` +
+        rule = `<cfRule type="iconSet" priority="${priority}"${stop}><iconSet iconSet="${ICON_NAMES[r.set]}"${r.reverse ? ' reverse="1"' : ''}${r.iconOnly ? ' showValue="0"' : ''}>` +
           `<cfvo type="percent" val="0"/>${cfvo(a, 'min')}${cfvo(b, 'max')}</iconSet></cfRule>`;
         break;
       }

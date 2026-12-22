@@ -134,6 +134,12 @@ describe('Lab Calculator ▸ a density after a comma and a temperature', () => {
     expect(readDensity(['1.25,20 degrees Celsius (g/L)'])).toBeNull();
   });
   it('is a liquid\'s when a vapor density of its own comes next', () => {
+    // (and with what it is compared with, or the temperature in words or brackets)
+    expect(readDensity(['0.789 g/mL, 20 °C, vapor density: 1.59 (air = 1)'])).toBe(0.789);
+    expect(readDensity(['1.59,20 degrees Celsius, VAPOR; 0.789 g/mL'])).toBe(0.789);
+    expect(readDensity(['1.92 (20 degrees Celsius) g/L; 0.789 g/mL'])).toBe(0.789);
+    expect(densityCell('1.92 (20 °C) g/L; 0.789 g/mL')?.value).toBe(0.789);
+    expect(readDensity(['1.05 (20 °C) g/mL'])).toBe(1.05);
     expect(readDensity(['1.05 g/mL, 20 °C, vapor density: 3.2'])).toBe(1.05);
     expect(densityCell('1.05 g/mL, 20 °C, vapor density: 3.2')?.value).toBe(1.05);
     expect(readDensity(['1.05 g/mL, 20 °C, vapor pressure: 3 mmHg'])).toBe(1.05);

@@ -7,3 +7,4 @@ Fixed: All Charts shows the numbers beside a selected empty cell, which are what
 Fixed: All Charts says which of its pictures could not be drawn from the selected cells and show example numbers.
 Fixed: All Charts closes when another tab is shown, where choosing a template gave an error.
 Fixed: Long names in Sankey charts are shortened to fit before the next column (the amount goes where there is no room for it), and long amounts in decomposition trees are rounded to fit their bar.
+Fixed: COUNT, IFERROR and similar functions over several sheets, such as =COUNT(Jan:Mar!A1), no longer show and save a wrong number: they show an error, as other formulas over several sheets do, and the value from Excel is kept in the file.

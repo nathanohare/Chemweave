@@ -38,7 +38,10 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
   // before it is that number's ("0.79 at 20 °C, 6.59 lb/gal"), so the reading stops there
   for (let was = ''; was !== s;) {
     was = s;
-    s = s.replace(/^[ ([,:–—-]+/, '').replace(TEMPERATURE_CLAUSE, '').replace(/^units? ?:?/i, '');
+    s = s.replace(/^[ ([,:–—-]+/, '');
+    // (with the bracket that closes after it: "1.92 (20 °C) g/L")
+    const cool = s.replace(TEMPERATURE_CLAUSE, '');
+    s = (cool === s ? s : cool.replace(/^ ?[)\]]/, '')).replace(/^units? ?:?/i, '');
   }
   // (a mass per mole, "1.2 g mol-1", "g·mol−1", "g.mol-1", "g*mol-1", "g (mol-1)", "gmol-1", "g/mmol",
   // "g per mole": a molar mass, never a density)
@@ -84,7 +87,7 @@ export function readTemperature(texts: string[]): number | null {
 }
 
 /** A temperature that follows a number and a comma, with the separators after it: ",20 °C, ". */
-const AFTER_TEMPERATURE = /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°\s*[CFK]?|[Dd]eg(?:rees?)?\.?\s*[CFK]?|K(?:elvin)?\b)[\s,]*/;
+const AFTER_TEMPERATURE = /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:(?:°|[Dd]eg(?:rees?)?\.?)\s*(?:C(?:elsius)?|F(?:ahrenheit)?|K(?:elvin)?)?|K(?:elvin)?\b)[\s,]*/;
 
 /** Whether what follows a density is a temperature and then the word gas or vapor as its state ("0.637,293 K, GAS"), not the start of other words ("vapor pressure 6 kPa", "gas-free"). */
 export function gasAfterTemperature(after: string): boolean {
@@ -103,6 +106,8 @@ function isGas(clause: string, at: number, end: number): boolean {
   const temperature = AFTER_TEMPERATURE.exec(after);
   // (a number after it is another value's, "0.98,20 °C, 1.5 (GAS)": that one is the gas's, not this)
   const rest = temperature ? (/^[−-]?\d/.test(after.slice(temperature[0].length)) ? '' : ` ${after.slice(temperature[0].length)}`) : after;
+  // (the vapor's own density with its number, "vapor density: 3.2 (air = 1)": that is another value, not this one)
+  if (temperature && /^\s*(?:relative\s+)?(?:gas|vapou?r)\s+(?:density|specific gravity)[^\d,;]{0,20}\d/i.test(rest)) return false;
   const cut = rest.search(/[,;]/);
   return GAS_AFTER.test(cut < 0 ? rest : rest.slice(0, cut));
 }

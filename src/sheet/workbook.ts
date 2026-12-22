@@ -18,7 +18,7 @@ import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -3212,6 +3212,9 @@ interface Graph {
   bounds: { lastRow: number; lastCol: number; lastData: number }[];
 }
 
+/** The error of a formula that failed outright (in the evaluator, not by its own rules). */
+const formulaFailed = (e: unknown): CellError => (e instanceof SeveralSheets ? ERR.ref(e.message) : ERR.value(`This formula could not be calculated (${(e as Error).message})`));
+
 export class Workbook {
   sheets: Sheet[] = [];
   /** The sheet showing. */
@@ -3304,6 +3307,14 @@ export class Workbook {
   sheetNamed(name: string): Sheet | undefined {
     const low = name.toLowerCase();
     return this.sheets.find((s) => s.name.toLowerCase() === low);
+  }
+
+  /** The sheets a 3-D reference's sheet part (Jan:Mar) names, from first to last; none when it names a sheet of its own, or either end is no sheet. */
+  sheetsSpanned(name: string): Sheet[] {
+    const at = name.indexOf(':');
+    if (at < 0 || this.sheetNamed(name)) return [];
+    const i = this.sheets.indexOf(this.sheetNamed(name.slice(0, at)) as Sheet), j = this.sheets.indexOf(this.sheetNamed(name.slice(at + 1)) as Sheet);
+    return i < 0 || j < 0 ? [] : this.sheets.slice(Math.min(i, j), Math.max(i, j) + 1);
   }
 
   /** "Sheet2", "Sheet3"… not yet used. */
@@ -4851,7 +4862,7 @@ export class Workbook {
       host.home = { row, col };
       return tree instanceof CellError ? tree : this.withNames(() => evaluate(shiftTree(tree, row - home.row, col - home.col), host));
     } catch (e) {
-      return ERR.value(`This formula could not be calculated (${(e as Error).message})`);
+      return formulaFailed(e);
     }
   }
 
@@ -4869,7 +4880,7 @@ export class Workbook {
       host.home = { row, col };
       return this.withNames(() => evaluateArg(row === home.row && col === home.col ? tree : shiftTree(tree, row - home.row, col - home.col), host));
     } catch (e) {
-      return ERR.value(`This formula could not be calculated (${(e as Error).message})`);
+      return formulaFailed(e);
     }
   }
 
@@ -4934,7 +4945,7 @@ export class Workbook {
       }
     } catch (e) {
       // one formula that fails outright shows an error in its cell rather than stopping every other
-      v = ERR.value(`This formula could not be calculated (${(e as Error).message})`);
+      v = formulaFailed(e);
     }
     this.watching = wasWatching;
     const failure = this.chemistryRead;
@@ -5143,6 +5154,7 @@ export class Workbook {
         return out.length ? out : [[null]];
       },
       hasSheet: (name) => !!this.sheetNamed(name),
+      spansSheets: (name) => this.sheetsSpanned(name).length > 0,
       madeRef: (r) => { const s = this.madeRefs && sheetOf(r.sheet); if (s) this.madeRefs!.push({ s, r: refRange(r) }); },
       sameSheet: (a, b) => { const x = sheetOf(a); return !!x && x === sheetOf(b); },
       sumColumn: (sheet, col, r1, r2) => {
