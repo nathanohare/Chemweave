@@ -20,6 +20,8 @@ export interface TocEntry {
   para: number;
   /** Its number, when the heading is numbered (A., 2.1): shown before its text, as Word's contents do. */
   num?: string;
+  /** A heading on pages left out of this document (ParaStyle.leftOut): how many pages into them, and whether they come after `para` rather than before it. */
+  left?: { at: number; pages: number; after: boolean };
 }
 
 /** What the contents show when there are no headings yet (on screen and in the PDF only). */
@@ -55,6 +57,17 @@ export function tocEntries(t: DocText, levels = 3): TocEntry[] {
   return out;
 }
 
+/** What a table of contents lists: tocEntries, with the headings of pages left out of the document (ParaStyle.leftOut) in their places. */
+export function tocWithLeftOut(t: DocText, levels = 3): TocEntry[] {
+  const own = tocEntries(t, levels);
+  const left = t.paras.flatMap((ps, para) => (ps.leftOut?.heads ?? []).filter((h) => h.level <= levels)
+    .map((h): TocEntry => ({ level: h.level, text: h.text, para, left: { at: h.at, pages: ps.leftOut!.pages, after: !!ps.leftOut!.after } })));
+  if (!left.length) return own;
+  // (stable: a heading before its paragraph's own entry, or after it)
+  const place = (e: TocEntry): number => e.para + (e.left ? (e.left.after ? 0.5 : -0.5) : 0);
+  return [...own, ...left].sort((a, b) => place(a) - place(b));
+}
+
 /**
  * The hidden bookmark a contents line links to on its heading, as Word names its own (_Toc and a
  * number): made from the heading's paragraph, so the same document always gets the same names.
@@ -74,7 +87,7 @@ export const TOC_INDENT = 11;
  * The contents' lines, laid out `wrap` wide from the origin: each heading's text (wrapping short
  * of the page numbers), then dots and its page number at the right of its last line.
  */
-export function tocLines(entries: TocEntry[], pageOf: (para: number) => string, st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty = EMPTY_TOC, spaced = true, levelStyle?: (level: number) => NamedStyle | undefined, links = true, defaultTab?: number): LaidLine[] {
+export function tocLines(entries: TocEntry[], pageOf: (para: number, e: TocEntry) => string, st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty = EMPTY_TOC, spaced = true, levelStyle?: (level: number) => NamedStyle | undefined, links = true, defaultTab?: number): LaidLine[] {
   const base = { font: st.font, size: st.size };
   if (!entries.length) {
     return layoutText({ runs: [{ ...base, italic: true, color: '#8a8f98', text: empty }], paras: [{ line }], justify: 'left', wrap, boxes: true }, st.size, measure).lines;
@@ -87,7 +100,7 @@ export function tocLines(entries: TocEntry[], pageOf: (para: number) => string, 
   });
   // (as the layout writes a run's style for measuring)
   const styleKey = (i: number) => `${looks[i]?.italic ? 'italic ' : ''}${looks[i]?.bold ? 'bold ' : ''}`;
-  const labels = entries.map((e) => pageOf(e.para));
+  const labels = entries.map((e) => pageOf(e.para, e));
   const numW = Math.max(0, ...labels.map((l, i) => measure(l, looks[i].size, withStack(looks[i].font), styleKey(i))));
   // room kept at the right for the dots and the number
   const keep = numW + 2 * st.size;
@@ -130,7 +143,7 @@ export function tocLines(entries: TocEntry[], pageOf: (para: number) => string, 
   // each line goes to its heading (Ctrl+click, and links in PDF and Word files)
   for (const l of links ? lines : []) {
     const e = entries[l.para];
-    if (!e) continue;
+    if (!e || e.left) continue;
     const link = `#${tocMark(e.para)}`;
     l.pieces = l.pieces.map((g) => ({ ...g, link }));
   }

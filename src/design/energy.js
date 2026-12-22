@@ -1,0 +1,2104 @@
+// Reaction energy diagrams (Insert ▸ Energy Diagram): a level for each species at its energy,
+// joined by dashed lines or a smooth curve over the transition states, with the energies, the
+// names, an axis and the largest barrier marked. One or more pathways share the columns, so
+// two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
+// text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
+import { Doc } from '../model';
+import { turnMorphFor } from '../morph/turn-pairing';
+import { sweepThrough } from '../objects';
+import { chemRuns } from '../text/chemtext';
+import { plainMeasure } from '../chem/reaction';
+import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
+import { shapeBox } from '../objects';
+import { isInkId } from './geo';
+import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS } from './xray';
+import { COVALENT, mvec } from '../chem/crystal';
+import { hydrogensOn, qmBonds, strandedHydrogens } from '../chem/qm-bonds';
+import { frameRedrawn } from './frame-redrawn';
+import { keepLabels, readLabels } from './frame-labels';
+import { maxOf, minOf } from '../io/min-max';
+import { freshGroups } from '../editor/groups';
+const partsText = (parts) => parts.map((p) => p.text).join('');
+/** A name's pieces to draw: as typed with its looks while they say the same words as `text`, else read from `text` (_ and ^, and formulas). */
+export function labelParts(text, rich) {
+    const read = chemRuns(text);
+    // (the pieces are the name's when they say its words, or are what the window writes for them: a literal ^ typed in a name is in the pieces, though the text reads it as a raised letter)
+    return rich?.length && (partsText(rich) === partsText(read) || labelFromParts(rich).label === text) ? rich : read;
+}
+/**
+ * A name typed in the window as pieces: its text (as the drawing reads names: plain, or with _{ }
+ * and ^{ } where its positions aren't those its words give), and the pieces themselves when they
+ * hold more than that text says (bold, italic, underline, or a digit kept level).
+ */
+export function labelFromParts(parts) {
+    const plain = partsText(parts);
+    const pos = (ps) => ps.flatMap((p) => [...p.text].map(() => (p.sub ? 'b' : p.sup ? 'p' : '-'))).join('');
+    const label = pos(chemRuns(plain)) === pos(parts) ? plain
+        : parts.map((p) => (p.sub || p.sup ? `${p.sub ? '_' : '^'}{${p.text}}` : p.text)).join('');
+    const looks = parts.some((p) => p.bold || p.italic || p.underline);
+    const same = pos(chemRuns(label)) === pos(parts) && partsText(chemRuns(label)) === plain;
+    const clean = parts.filter((p) => p.text).map((p) => ({ text: p.text, ...(p.sub ? { sub: true } : p.sup ? { sup: true } : {}), ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}), ...(p.underline ? { underline: true } : {}) }));
+    return looks || !same ? { label, rich: clean } : { label };
+}
+/** Where each of `n` columns sits across a plot `w` wide, from its xs (evenly spaced where not given). */
+export function columnXs(n, w, xs) {
+    const given = Array.from({ length: n }, (_, k) => {
+        const v = xs?.[k];
+        return typeof v === 'number' && isFinite(v) ? v : null;
+    });
+    const colW = w / Math.max(1, n);
+    if (given.filter((v) => v !== null).length < 2)
+        return given.map((_, k) => (k + 0.5) * colW);
+    // fill the gaps: evenly between the given ones on either side, or stepping on from the nearest at the ends
+    const pos = [...given];
+    const known = pos.map((v, k) => (v !== null ? k : -1)).filter((k) => k >= 0);
+    const step = (pos[known[known.length - 1]] - pos[known[0]]) / Math.max(1, known[known.length - 1] - known[0]);
+    for (let k = 0; k < n; k++) {
+        if (pos[k] !== null)
+            continue;
+        const a = known.filter((i) => i < k).pop(), b = known.find((i) => i > k);
+        if (a !== undefined && b !== undefined)
+            pos[k] = pos[a] + ((pos[b] - pos[a]) * (k - a)) / (b - a);
+        else if (a !== undefined)
+            pos[k] = pos[a] + step * (k - a);
+        else
+            pos[k] = pos[b] - step * (b - k);
+    }
+    const lo = Math.min(...pos), hi = Math.max(...pos);
+    if (hi - lo < 1e-9)
+        return pos.map((_, k) => (k + 0.5) * colW);
+    // the ends sit half a column in, as when evenly spaced
+    return pos.map((v) => colW / 2 + ((v - lo) / (hi - lo)) * (w - colW));
+}
+/**
+ * A table's mark for a cell with no value: a dash alone ("-", "–", "—", or the minus sign "−"), "n/a", "n.a.",
+ * "n.d." or "n/d", any case. The Energy Diagram window and the command line leave such a cell out as an empty one.
+ * (Not "na" or "nd" written as one word: those are names too, sodium Na or neodymium Nd, so "Na<tab>-5" pasted is
+ * the species Na and its energy.)
+ */
+export function noValueMark(s) {
+    return /^(?:[-–—−]+|n\s?\/\s?[ad]|n\.\s?[ad]\.?)$/i.test(s.trim());
+}
+/** The colours pathways take in turn. */
+export const PATH_COLOURS = ['#000000', '#c00000', '#2f5597', '#548235'];
+const pts = (list) => list.map(([label, g]) => ({ label, g }));
+/** Starting points, with made-up numbers to be typed over. */
+export const ENERGY_PRESETS = [
+    {
+        id: 'one-step', name: 'One step (SN2, E2, Diels–Alder)', blurb: 'Starting materials, one transition state, products.',
+        data: { quantity: 'ΔG', unit: 'kcal/mol', paths: [{ name: '', color: '#000000', points: pts([['SM', 0], ['TS‡', 22], ['P', -8]]) }] },
+    },
+    {
+        id: 'two-step', name: 'Two steps through an intermediate (SN1, E1)', blurb: 'An intermediate between two transition states; the first is rate-limiting.',
+        data: { quantity: 'ΔG', unit: 'kcal/mol', paths: [{ name: '', color: '#000000', points: pts([['SM', 0], ['TS1‡', 24], ['Int', 12], ['TS2‡', 16], ['P', -6]]) }] },
+    },
+    {
+        id: 'catalysed', name: 'Catalyzed vs uncatalyzed', blurb: 'The same overall change by two routes: one high barrier, or two lower ones.',
+        data: {
+            quantity: 'ΔG', unit: 'kcal/mol', paths: [
+                { name: 'uncatalyzed', color: '#c00000', points: pts([['SM', 0], ['', null], ['TS‡', 32], ['', null], ['P', -10]]) },
+                { name: 'catalyzed', color: '#000000', points: pts([['SM', 0], ['TS1‡', 17], ['Int', 4], ['TS2‡', 14], ['P', -10]]) },
+            ],
+        },
+    },
+    {
+        id: 'cycle', name: 'Catalytic cycle profile', blurb: 'A cycle as a profile from resting state to product and back: oxidative addition, transmetalation, reductive elimination.',
+        data: { quantity: 'ΔG', unit: 'kcal/mol', paths: [{ name: '', color: '#000000', points: pts([['Pd(0)', 0], ['TS-OA‡', 14], ['OA', -6], ['TS-TM‡', 18], ['TM', -2], ['TS-RE‡', 12], ['Pd(0) + P', -20]]) }] },
+    },
+    {
+        id: 'blank', name: 'Blank', blurb: 'Three species to fill in.',
+        data: { quantity: 'ΔG', unit: 'kcal/mol', paths: [{ name: '', color: '#000000', points: pts([['A', 0], ['TS‡', 10], ['B', -5]]) }] },
+    },
+];
+export const ENERGY_DEFAULTS = { style: 'levels', values: true, digits: 1, axis: true, barrier: false };
+const clampSpanFrac = (v) => Math.max(-1, Math.min(2, v));
+/**
+ * Draw the diagram with its plot's top left corner at `at`. Returns what was made (the caller
+ * puts it in a frame). Call inside an edit.
+ */
+export function drawEnergy(doc, m, d, at) {
+    const out = { captions: [], arrows: [], shapes: [] };
+    const lw = doc.style.lineWidth, L = doc.style.bondLength;
+    const n = Math.max(1, ...d.paths.map((p) => p.points.length));
+    const all = d.paths.flatMap((p) => p.points.map((q) => q.g).filter((g) => g !== null && isFinite(g)));
+    if (!all.length)
+        return out;
+    const hi = Math.max(...all), lo = Math.min(...all);
+    const look = d.look ?? {};
+    const cols = columnXs(n, d.w, d.xs);
+    // levels are as wide as the closest pair of columns allows
+    // (two species given the same position don't count: they would make every level zero wide; review F430)
+    const closest = cols.slice(1).reduce((mn, c, k) => {
+        const apart = Math.abs(c - cols[k]);
+        return apart > 1e-6 ? Math.min(mn, apart) : mn;
+    }, d.w / n);
+    const bar = Math.min(closest * 0.55, 4 * L);
+    const y = (g) => (hi === lo ? at.y + d.h / 2 : at.y + ((hi - g) / (hi - lo)) * d.h);
+    const x = (k) => at.x + (cols[k] ?? (k + 0.5) * (d.w / n));
+    const sizeOf = { label: look.labelSize, value: look.valueSize, axis: look.axisSize };
+    const caption = (text, target, anchor, color, extra = {}, role = 'value', rich) => {
+        const size = sizeOf[role];
+        const runs = labelParts(text, rich).map((r) => ({
+            ...r, ...(color && color !== '#000000' ? { color } : {}), ...(look.font ? { font: look.font } : {}), ...(size ? { size } : {}),
+        }));
+        const c = doc.addCaption({ x: 0, y: 0, runs, justify: 'left', ...extra });
+        const b = m.captionBox(c);
+        const w = b.x2 - b.x1, h = b.y2 - b.y1;
+        const want = anchor === 'above' ? { x: target.x - w / 2, y: target.y - h } : anchor === 'below' ? { x: target.x - w / 2, y: target.y }
+            : anchor === 'left' ? { x: target.x - w, y: target.y - h / 2 } : anchor === 'right' ? { x: target.x, y: target.y - h / 2 } : { x: target.x - w / 2, y: target.y - h / 2 };
+        doc.updateCaption(c.id, { x: want.x - b.x1, y: want.y - b.y1 });
+        out.captions.push(c.id);
+        return doc.captions.get(c.id);
+    };
+    // points along every line and curve drawn, so a label can be kept off them
+    const ink = [];
+    const trace = (a, b) => {
+        const k = Math.min(512, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 2)));
+        for (let i = 0; i <= k && ink.length < 20000; i++)
+            ink.push({ x: a.x + ((b.x - a.x) * i) / k, y: a.y + ((b.y - a.y) * i) / k });
+    };
+    const line = (x1, y1, x2, y2, more = {}) => {
+        trace({ x: x1, y: y1 }, { x: x2, y: y2 });
+        out.shapes.push(doc.addShape({ kind: 'line', x1, y1, x2, y2, color: '#000000', ...more }).id);
+    };
+    const arrow = (tail, head, more = {}) => out.arrows.push(doc.addArrow({
+        tail, head, headStyle: 'none', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
+        headLength: lw * 8, headWidth: lw * 2.2, ...more,
+    }).id);
+    const gap = 0.25 * L;
+    const joinW = look.joinWidth ? { lineWidth: look.joinWidth } : {};
+    const fmt = (g) => (g < 0 ? '−' : '') + Math.abs(g).toFixed(d.digits);
+    /** On a curve, a peak's name goes over it (the curve falls away beneath). */
+    const peakAt = (shown, i) => {
+        const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
+        return d.style === 'curve' && shown[i].q.g > prev && shown[i].q.g > next;
+    };
+    const shownOf = (p) => p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
+    // a name pathways share in a column goes under the lowest level drawn with it (or over the
+    // highest peak, when every one of them is a peak), so it is written once, clear of the others (review F432)
+    // (`paths`: how many pathways give it there; a name more than one gives is written in black)
+    const nameAt = new Map();
+    d.paths.forEach((p, pi) => {
+        const shown = shownOf(p);
+        shown.forEach(({ q, k }, i) => {
+            if (!q.label)
+                return;
+            const key = `${k}|${q.label}`, peak = peakAt(shown, i), had = nameAt.get(key);
+            const better = !had || (had.peak && !peak) || (had.peak === peak && (peak ? q.g > had.g : q.g < had.g));
+            const paths = had?.paths ?? new Set();
+            paths.add(pi);
+            if (better)
+                nameAt.set(key, { g: q.g, peak, paths });
+        });
+    });
+    const labelled = new Set();
+    // how far the text round each drawn level reaches (above and below), so a second name there goes beyond it
+    const reach = new Map();
+    d.paths.forEach((p, pi) => {
+        const color = p.color || '#000000';
+        const tint = color !== '#000000' ? { color } : {};
+        const shown = shownOf(p);
+        shown.forEach(({ q, k }, i) => {
+            const yy = y(q.g);
+            const spot = `${k}|${q.g}`;
+            // a species pathways share (same column, same energy) is drawn once, by the first, in black
+            const shared = d.paths.slice(0, pi).some((o) => o.points[k]?.g === q.g);
+            const both = d.paths.slice(pi + 1).some((o) => o.points[k]?.g === q.g);
+            const own = both ? '#000000' : color;
+            const peak = peakAt(shown, i);
+            let { top, bottom } = reach.get(spot) ?? { top: yy - gap - (d.style === 'levels' ? lw : 0), bottom: yy + gap + lw };
+            if (!shared) {
+                if (d.style === 'levels')
+                    line(x(k) - bar / 2, yy, x(k) + bar / 2, yy, { bold: true, ...(look.levelWidth ? { lineWidth: look.levelWidth } : {}), ...(own !== '#000000' ? { color: own } : {}) });
+                // on a curve, a trough's energy goes under it too (the curve rises on either side)
+                const under = d.style === 'curve' && !peak;
+                if (d.values && under)
+                    bottom = m.captionBox(caption(fmt(q.g), { x: x(k), y: bottom }, 'below', own)).y2;
+                else if (d.values)
+                    top = m.captionBox(caption(fmt(q.g), { x: x(k), y: top }, 'above', own)).y1 - gap / 2;
+            }
+            const key = `${k}|${q.label}`;
+            const mine = nameAt.get(key);
+            // (a pathway's own name for a species it shares with an earlier one is still written, under the first; review F431)
+            if (q.label && !labelled.has(key) && mine?.g === q.g && mine.peak === peak) {
+                labelled.add(key);
+                const ink2 = pi && d.paths.length > 1 && !both && mine.paths.size < 2 ? color : undefined;
+                if (peak)
+                    top = m.captionBox(caption(q.label, { x: x(k), y: top }, 'above', ink2, {}, 'label', q.rich)).y1;
+                else
+                    bottom = m.captionBox(caption(q.label, { x: x(k), y: bottom }, 'below', ink2, {}, 'label', q.rich)).y2;
+            }
+            reach.set(spot, { top, bottom });
+        });
+        // joined: dashed between the ends of the levels, or a smooth S from middle to middle (or
+        // in the pathway's own line style)
+        const dash = joinDash(d, p);
+        for (let i = 0; i + 1 < shown.length; i++) {
+            const a = shown[i], b = shown[i + 1];
+            const ya = y(a.q.g), yb = y(b.q.g);
+            if (d.style === 'levels') {
+                line(x(a.k) + bar / 2, ya, x(b.k) - bar / 2, yb, { ...dashLook(dash), ...tint, ...joinW });
+                continue;
+            }
+            const p0 = { x: x(a.k), y: ya }, p1 = { x: x(b.k), y: yb };
+            for (let t = 0; t < 1; t += 1 / 24)
+                trace(cosineAt(p0, p1, t), cosineAt(p0, p1, t + 1 / 24));
+            // dots along a curve: short straight pieces of it, dotted
+            if (dash === 'dotted') {
+                for (let t = 0; t < 1 - 1e-9; t += 1 / 16) {
+                    const u = cosineAt(p0, p1, t), v = cosineAt(p0, p1, t + 1 / 16);
+                    out.shapes.push(doc.addShape({ kind: 'line', x1: u.x, y1: u.y, x2: v.x, y2: v.y, color, dashed: true, dotted: true, ...joinW }).id);
+                }
+                continue;
+            }
+            for (const piece of sCurve(p0, p1))
+                arrow(piece.tail, piece.head, { sweep: piece.sweep, ...(dash === 'dashed' ? { line: 'dashed' } : {}), ...tint, ...joinW });
+        }
+    });
+    if (d.overall) {
+        // the overall change: a double arrow past the last species (or at overallX), with dashed leader lines
+        d.paths.forEach((p, pi) => {
+            const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
+            if (shown.length < 2)
+                return;
+            const a = shown[0], b = shown[shown.length - 1];
+            if (Math.abs(b.q.g - a.q.g) < 1e-9)
+                return;
+            const color = p.color || '#000000';
+            const tint = color !== '#000000' ? { color } : {};
+            const q0 = d.quantity.replace(/‡$/, '');
+            if (d.overallX !== undefined && isFinite(d.overallX)) {
+                const xx = at.x + clampSpanFrac(d.overallX) * d.w + 1.1 * pi * L;
+                const leaderTo = (k, gk) => {
+                    if (d.style === 'curve') {
+                        if (Math.abs(xx - x(k)) > 1e-6) {
+                            const dir = xx >= x(k) ? 1 : -1;
+                            line(x(k), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+                        }
+                    }
+                    else if (Math.abs(xx - x(k)) > bar / 2) {
+                        const dir = xx > x(k) ? 1 : -1;
+                        line(x(k) + dir * (bar / 2), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+                    }
+                };
+                leaderTo(a.k, a.q.g);
+                leaderTo(b.k, b.q.g);
+                trace({ x: xx, y: y(a.q.g) }, { x: xx, y: y(b.q.g) });
+                arrow({ x: xx, y: y(a.q.g) }, { x: xx, y: y(b.q.g) }, { headStyle: 'full', tailStyle: 'full', ...tint });
+                const side = xx < x(a.k) ? -1 : 1;
+                caption(`${q0} = ${fmt(b.q.g - a.q.g)}`, { x: xx + side * gap, y: (y(a.q.g) + y(b.q.g)) / 2 }, side > 0 ? 'right' : 'left', color);
+                return;
+            }
+            const xx = x(b.k) + bar / 2 + (0.6 + 1.1 * pi) * L;
+            line(x(a.k) + bar / 2, y(a.q.g), xx + 0.3 * L, y(a.q.g), { dashed: true, color });
+            if (d.style === 'curve')
+                line(x(b.k), y(b.q.g), xx + 0.3 * L, y(b.q.g), { dashed: true, color });
+            trace({ x: xx, y: y(a.q.g) }, { x: xx, y: y(b.q.g) });
+            arrow({ x: xx, y: y(a.q.g) }, { x: xx, y: y(b.q.g) }, { headStyle: 'full', tailStyle: 'full', ...tint });
+            caption(`${q0} = ${fmt(b.q.g - a.q.g)}`, { x: xx + gap, y: (y(a.q.g) + y(b.q.g)) / 2 }, 'right', color);
+        });
+    }
+    if (d.axis) {
+        const ax = at.x - 0.6 * L, top = at.y - 1.6 * L, bottom = at.y + d.h + 2.4 * L;
+        const axisLook = { ...(look.axisWidth ? { lineWidth: look.axisWidth } : {}), ...(look.axisColor && look.axisColor !== '#000000' ? { color: look.axisColor } : {}) };
+        arrow({ x: ax, y: bottom }, { x: ax, y: top }, { headStyle: 'full', ...axisLook });
+        if (d.yLabel !== false) {
+            caption(look.yTitle?.trim() || `${d.quantity} (${d.unit.replace('/mol', ' mol^{−1}')})`, { x: ax - gap, y: (top + bottom) / 2 }, 'left', undefined, {}, 'axis');
+            // the axis title reads up the page
+            const t = doc.captions.get(out.captions[out.captions.length - 1]);
+            turnUp(doc, m, t, { x: ax - gap, y: (top + bottom) / 2 });
+        }
+        if (d.xLabel !== false) {
+            caption(look.xTitle?.trim() || 'Reaction coordinate', { x: at.x + d.w / 2, y: bottom + gap }, 'below', undefined, {}, 'axis');
+        }
+        line(ax, bottom, at.x + d.w, bottom, axisLook);
+    }
+    // what is drawn so far, to keep a bracket's label clear of
+    const taken = () => out.captions.map((id) => m.captionBox(doc.captions.get(id)));
+    // how badly a label at r would sit: text it covers counts most, then lines it crosses
+    const clash = (r, others) => others.reduce((n, o) => n + Math.max(0, Math.min(r.x2, o.x2) - Math.max(r.x1, o.x1)) * Math.max(0, Math.min(r.y2, o.y2) - Math.max(r.y1, o.y1)), 0)
+        + ink.filter((q) => q.x > r.x1 - lw && q.x < r.x2 + lw && q.y > r.y1 - lw && q.y < r.y2 + lw).length;
+    /**
+     * A double arrow from species `fromK`'s energy to species `toK`'s, beside `toK` (its right,
+     * else its left, wherever its label is clearer), with a dashed line across from `fromK`.
+     */
+    const span = (color, fromK, fromG, toK, toG, text) => {
+        const low = Math.min(fromG, toG), high = Math.max(fromG, toG);
+        const others = taken();
+        // beside the second species on its right, else on its left, as near halfway up as is clear
+        let side = toK >= fromK ? 1 : -1, f = 0.5, worst = Infinity;
+        const sides = toK >= fromK ? [1, -1] : [-1, 1];
+        search: for (const t of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) {
+            for (const s of sides) {
+                const xx = x(toK) + s * (bar / 2 + 0.4 * L);
+                const c = caption(text, { x: xx + s * gap, y: y(low) + (y(high) - y(low)) * t }, s > 0 ? 'right' : 'left', color);
+                const bad = clash(m.captionBox(c), others);
+                doc.removeCaption(c.id);
+                out.captions.pop();
+                if (bad < worst) {
+                    worst = bad;
+                    side = s;
+                    f = t;
+                }
+                if (!bad)
+                    break search;
+            }
+        }
+        const xx = x(toK) + side * (bar / 2 + 0.4 * L);
+        trace({ x: xx, y: y(low) }, { x: xx, y: y(high) });
+        const from = { x: xx, y: y(low) }, to = { x: xx, y: y(high) };
+        arrow(from, to, { headStyle: 'full', tailStyle: 'full', ...(color !== '#000000' ? { color } : {}) });
+        // the dashed line runs across from the first species' level (from its edge facing the arrow)
+        const fx = x(fromK) + (xx > x(fromK) ? bar / 2 : -bar / 2);
+        line(fx, y(fromG), xx + side * 0.3 * L, y(fromG), { dashed: true, color });
+        caption(text, { x: xx + side * gap, y: from.y + (to.y - from.y) * f }, side > 0 ? 'right' : 'left', color);
+    };
+    if (d.barrier) {
+        d.paths.forEach((p, pi) => {
+            const b = largestBarrier(p);
+            if (!b)
+                return;
+            const color = p.color || '#000000';
+            const text = `${d.quantity}^‡ = ${fmt(b.high - b.low)}`;
+            if (d.barrierX !== undefined && isFinite(d.barrierX)) {
+                const xx = at.x + clampSpanFrac(d.barrierX) * d.w + 1.1 * pi * L;
+                const leaderTo = (k, gk) => {
+                    if (d.style === 'curve') {
+                        if (Math.abs(xx - x(k)) > 1e-6) {
+                            const dir = xx >= x(k) ? 1 : -1;
+                            line(x(k), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+                        }
+                    }
+                    else if (Math.abs(xx - x(k)) > bar / 2) {
+                        const dir = xx > x(k) ? 1 : -1;
+                        line(x(k) + dir * (bar / 2), y(gk), xx + dir * 0.3 * L, y(gk), { dashed: true, color });
+                    }
+                };
+                leaderTo(b.from, b.low);
+                leaderTo(b.top, b.high);
+                trace({ x: xx, y: y(b.low) }, { x: xx, y: y(b.high) });
+                const from = { x: xx, y: y(b.low) }, to = { x: xx, y: y(b.high) };
+                arrow(from, to, { headStyle: 'full', tailStyle: 'full', ...(color !== '#000000' ? { color } : {}) });
+                const others = taken();
+                const prefSide = xx >= x(b.top) ? 1 : -1;
+                const sides = [prefSide, prefSide === 1 ? -1 : 1];
+                let side = prefSide, f = 0.5, worst = Infinity;
+                searchB: for (const t of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) {
+                    for (const s of sides) {
+                        const c = caption(text, { x: xx + s * gap, y: from.y + (to.y - from.y) * t }, s > 0 ? 'right' : 'left', color);
+                        const bad = clash(m.captionBox(c), others);
+                        doc.removeCaption(c.id);
+                        out.captions.pop();
+                        if (bad < worst) {
+                            worst = bad;
+                            side = s;
+                            f = t;
+                        }
+                        if (!bad)
+                            break searchB;
+                    }
+                }
+                caption(text, { x: xx + side * gap, y: from.y + (to.y - from.y) * f }, side > 0 ? 'right' : 'left', color);
+                return;
+            }
+            span(color, b.from, b.low, b.top, b.high, text);
+        });
+    }
+    for (const br of d.brackets ?? []) {
+        const p = d.paths[br.path];
+        const qa = p?.points[br.from], qb = p?.points[br.to];
+        if (!qa || !qb || qa.g === null || qb.g === null || !isFinite(qa.g) || !isFinite(qb.g) || br.from === br.to)
+            continue;
+        span(p.color || '#000000', br.from, qa.g, br.to, qb.g, bracketText(d, qa, qb, fmt));
+    }
+    if (d.paths.length > 1) {
+        // a key at the top right
+        let ky = at.y - 1.2 * L;
+        for (const p of d.paths) {
+            const x2 = at.x + d.w, x1 = x2 - 1.6 * L;
+            const k = caption(p.name || 'pathway', { x: x1 - gap, y: ky }, 'left', p.color, {}, 'label', p.name ? p.nameRich : undefined);
+            // the key shows a pathway's line style where the pathways differ in it, else its level
+            const styled = d.paths.some((o) => joinDash(d, o) !== joinDash(d, p));
+            line(x1, ky, x2, ky, { ...(styled ? dashLook(joinDash(d, p)) : { bold: d.style === 'levels' }), ...(p.color !== '#000000' ? { color: p.color } : {}) });
+            const b = m.captionBox(k);
+            ky += Math.max(b.y2 - b.y1, 0.8 * L);
+        }
+    }
+    const drawnAny = d.paths.some((p) => p.points.some((q) => q.drawn?.atoms.length));
+    if (d.structures || drawnAny) {
+        // each species' structure (drawn here, else its file's geometry) above its level (or as
+        // `place` says), moved on until it is clear of the text, lines and other structures
+        const box = Math.min(closest * 0.92, 5 * L), h = box * 0.8;
+        const place = d.place ?? 'above';
+        const taken = out.captions.map((id) => m.captionBox(doc.captions.get(id)));
+        const clear = (r) => !taken.some((o) => o.x1 < r.x2 && r.x1 < o.x2 && o.y1 < r.y2 && r.y1 < o.y2)
+            && !ink.some((q) => q.x > r.x1 && q.x < r.x2 && q.y > r.y1 && q.y < r.y2);
+        // (one structure per species: two pathways' species in one column at different energies, or
+        // named differently, each get theirs; review F061)
+        const first = speciesTracker(d.paths);
+        d.paths.forEach((p) => {
+            const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
+            shown.forEach(({ q, k }, i) => {
+                const drawn = q.drawn?.atoms.length ? q.drawn : null;
+                // (a species pathways share is the same column, energy and name; review F061. Two pathways that drew
+                // different structures for it each get theirs: coordinators #1164, from #1145)
+                if ((!drawn && (!d.structures || !q.geom?.length)) || !first(k, q))
+                    return;
+                const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
+                const up = place === 'above' ? -1 : place === 'below' ? 1 : q.g > prev && q.g > next ? -1 : 1;
+                const yy = y(q.g);
+                if (drawn) {
+                    // the structure as drawn, at the drawing's own size, its middle over the level's
+                    const b = contentsBox(drawn, L);
+                    const bw = b.x2 - b.x1, bh = b.y2 - b.y1;
+                    let top2 = up < 0 ? yy - gap - bh : yy + gap;
+                    const at3 = (t2) => ({ x1: x(k) - bw / 2, y1: t2, x2: x(k) + bw / 2, y2: t2 + bh });
+                    for (let n = 0; n < 40 && !clear(at3(top2)); n++)
+                        top2 += up * 0.25 * L;
+                    const r = at3(top2);
+                    // (with the signs stuck to its atoms: a charge shown circled is a sign, not the atom's own label)
+                    const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1, true);
+                    (out.placed ??= new Map()).set(q, { x: r.x1 - b.x1, y: r.y1 - b.y1 });
+                    taken.push(r);
+                    out.captions.push(...made.captions);
+                    out.shapes.push(...made.shapes);
+                    (out.atoms ??= []).push(...made.atoms);
+                    return;
+                }
+                let top = up < 0 ? yy - gap - h : yy + gap;
+                const at2 = (t) => ({ x1: x(k) - box / 2, y1: t, x2: x(k) + box / 2, y2: t + h });
+                for (let n = 0; n < 40 && !clear(at2(top)); n++)
+                    top += up * 0.25 * L;
+                const ts = isTsLabel(q.label, q.rich);
+                const bonds = qmBonds(q.geom, ts);
+                const flat2d = q.view?.style ? q.view.style === '2d' : d.structures === '2d';
+                const parts = flat2d
+                    ? drawSkeleton(doc, m, q.geom, bonds, q.flat, at2(top), L, ts && !!d.distances, geomHidden(q.geom, bonds, q.view))
+                    : drawBalls(doc, m, q.geom, bonds, at2(top), ts && !!d.distances, q.view, d.look3d);
+                taken.push(at2(top));
+                out.captions.push(...parts.captions);
+                out.shapes.push(...parts.shapes);
+            });
+        });
+    }
+    if (d.theory?.trim()) {
+        // under everything, at the left
+        const all = [...out.captions.map((id) => m.captionBox(doc.captions.get(id))), ...out.shapes.map((id) => shapeBox(doc.shapes.get(id)))];
+        const low = Math.max(at.y + d.h, ...all.map((r) => r.y2));
+        caption(d.theory.trim(), { x: d.axis ? at.x - 0.6 * L : at.x, y: low + gap }, 'right', undefined, { runs: [{ text: d.theory.trim(), size: doc.style.captionSize * 0.85, ...(look.font ? { font: look.font } : {}) }] });
+        const c = doc.captions.get(out.captions[out.captions.length - 1]);
+        const b = m.captionBox(c);
+        doc.updateCaption(c.id, { y: c.y + (low + gap - b.y1) });
+    }
+    return out;
+}
+/** Turn a caption to read up the page, its middle at `p` (it lies to the left of p). */
+function turnUp(doc, m, c, p) {
+    const b = m.captionBox({ ...c, rot: undefined });
+    const w = b.x2 - b.x1;
+    // turned −90° about (x, y): the text runs up from there, its top towards the left
+    const descent = b.y2 - c.y;
+    doc.updateCaption(c.id, { x: p.x - descent, y: p.y + w / 2, rot: -90 });
+}
+/**
+ * A smooth climb or fall from p0 to p1, flat at both ends (half a cosine wave), as short arcs:
+ * each runs through three points of the wave, so the pieces meet smoothly.
+ */
+/** A point `t` of the way along the cosine S from p0 to p1 (flat at both ends). */
+function cosineAt(p0, p1, t) {
+    return { x: p0.x + (p1.x - p0.x) * t, y: p0.y + ((p1.y - p0.y) * (1 - Math.cos(Math.PI * t))) / 2 };
+}
+export function sCurve(p0, p1, pieces = 6) {
+    if (Math.abs(p1.y - p0.y) < 1e-6)
+        return [{ tail: p0, head: p1, sweep: 0 }];
+    const at = (t) => cosineAt(p0, p1, t);
+    const out = [];
+    for (let i = 0; i < pieces; i++) {
+        const tail = at(i / pieces), head = at((i + 1) / pieces);
+        out.push({ tail, head, sweep: sweepThrough(tail, head, at((i + 0.5) / pieces)) });
+    }
+    return out;
+}
+/**
+ * The largest climb on a pathway: from the lowest point up to the highest point after it
+ * (the energetic span read simply). Columns of the low and high points, and their energies.
+ */
+export function largestBarrier(p) {
+    let best = null;
+    let lowK = -1, low = Infinity;
+    p.points.forEach((q, k) => {
+        if (q.g === null || !isFinite(q.g))
+            return;
+        if (lowK >= 0 && q.g - low > (best ? best.high - best.low : 0))
+            best = { from: lowK, top: k, low, high: q.g };
+        if (q.g < low) {
+            low = q.g;
+            lowK = k;
+        }
+    });
+    return best;
+}
+/** How a pathway's species are joined: its own style, else dashed between levels and solid along a curve. */
+export function joinDash(d, p) {
+    return p.dash ?? (d.style === 'levels' ? 'dashed' : 'solid');
+}
+/**
+ * Where the ‡ that mark a transition state are in a name given as pieces (as characters, counted by code
+ * point): every ‡ but one between a letter or digit and a letter set level with it ("a‡b"), which is part
+ * of a name. A ‡ before a digit is a mark ("TS‡2", the second transition state), and so is one followed
+ * by a raised or lowered letter (TS^{‡}_{a}).
+ */
+function tsMarksIn(pieces) {
+    const cs = pieces.flatMap((r) => [...r.text].map((c) => ({ c, level: !r.sub && !r.sup })));
+    const before = (c) => !!c && /[\p{L}\p{N}]/u.test(c);
+    const after = (x) => !!x && x.level && /\p{L}/u.test(x.c);
+    const at = [];
+    cs.forEach((x, i) => { if (x.c === '‡' && !(before(cs[i - 1]?.c) && after(cs[i + 1])))
+        at.push(i); });
+    return at;
+}
+/** Where the ‡ that mark a transition state are in plain text (see tsMarksIn). */
+export function tsMarkPlaces(label) {
+    return tsMarksIn([{ text: label }]);
+}
+/** A species named as a transition state: its label (with its `rich` pieces, if it has them), read as drawn (TS^{‡}_{a} is one), has a ‡ that is a mark, not part of a name (see tsMarksIn). */
+export function isTsLabel(label, rich) {
+    return label.includes('‡') && tsMarksIn(labelParts(label, rich)).length > 0;
+}
+/** As isTsLabel, for a name given as pieces (the window's fields), whose raised and lowered letters are not written with ^ and _ (a literal ^ stays one). */
+export function isTsParts(parts) {
+    return tsMarksIn(parts).length > 0;
+}
+/** A label's parts without its transition-state marks (a ‡ that is part of a name stays). */
+export function withoutTsMarks(parts) {
+    const gone = new Set(tsMarksIn(parts));
+    let k = 0;
+    return parts.map((p) => ({ ...p, text: [...p.text].filter(() => !gone.has(k++)).join('') })).filter((p) => p.text);
+}
+/** A species name as drawn, in plain text: TS^{‡} reads TS‡. */
+export const labelPlain = (label) => partsText(chemRuns(label));
+/**
+ * The name for a new transition state among species already named (`labels` as stored): TS‡ if none is
+ * called that, else TS1‡, TS2‡ and so on. A name is compared as drawn, so TS^{‡} counts as TS‡.
+ */
+export function nextTsName(labels) {
+    const have = new Set([...labels].map((l) => labelPlain(l).trim()));
+    // (a ‡ before a digit is a mark too: TS‡2 is the second transition state, so it takes the place of TS2‡)
+    if (!have.has('TS‡') && ![...have].some((s) => /^TS(\d*‡|‡\d+)$/.test(s)))
+        return 'TS‡';
+    for (let k = 1; k <= 99; k++)
+        if (!have.has(`TS${k}‡`) && !have.has(`TS‡${k}`))
+            return `TS${k}‡`;
+    return 'TS‡';
+}
+const dashLook = (dash) => (dash === 'dotted' ? { dashed: true, dotted: true } : dash === 'dashed' ? { dashed: true } : {});
+/**
+ * A bracket's label: ΔG‡ when it climbs to a transition state (a name with ‡), else ΔG, with
+ * the change from the first species to the second.
+ */
+export function bracketText(d, a, b, fmt) {
+    const q = d.quantity.replace(/[‡]$|\^‡$/, '');
+    const up = b.g > a.g;
+    const ts = up && isTsLabel(b.label, b.rich);
+    return `${q}${ts ? '^‡' : ''} = ${fmt(b.g - a.g)}`;
+}
+/** Where the plot goes in a diagram's frame box, and its size (when it is drawn again, or resized by hand). */
+export function plotFromBox(b, d, L) {
+    const g = d.margins ?? { l: d.axis ? 2.6 * L : 0.3 * L, t: 2.2 * L, r: 0.3 * L, b: d.axis ? 4.6 * L : 1.6 * L };
+    return { at: { x: b.x1 + g.l, y: b.y1 + g.t }, w: Math.max(4 * L, b.x2 - b.x1 - g.l - g.r), h: Math.max(3 * L, b.y2 - b.y1 - g.t - g.b) };
+}
+const barrierSideCache = new Map();
+function autoBarrierSide(d, rawTopX, bar, L) {
+    const key = previewBoxKey(d, L);
+    const cached = barrierSideCache.get(key);
+    if (cached !== undefined)
+        return cached;
+    let side = 1;
+    try {
+        const tmp = new Doc();
+        tmp.style = { ...tmp.style, bondLength: L };
+        const noExtra = { ...d, brackets: undefined, structures: false };
+        tmp.edit('SpanSide', () => { drawEnergy(tmp, plainMeasure(tmp), noExtra, { x: 0, y: 0 }); });
+        const leftX = rawTopX - (bar / 2 + 0.4 * L);
+        const rightX = rawTopX + (bar / 2 + 0.4 * L);
+        const doubles = [...tmp.arrows.values()].filter((r) => r.headStyle === 'full' && r.tailStyle === 'full');
+        if (doubles.some((r) => Math.abs(r.tail.x - leftX) < 1e-3) && !doubles.some((r) => Math.abs(r.tail.x - rightX) < 1e-3)) {
+            side = -1;
+        }
+    }
+    catch {
+        side = 1;
+    }
+    if (barrierSideCache.size >= 32)
+        barrierSideCache.delete(barrierSideCache.keys().next().value);
+    barrierSideCache.set(key, side);
+    return side;
+}
+/**
+ * Pure geometry and inverse energy mapping for an energy diagram whose plot sits at `at` with bond length `L`.
+ * Matches `drawEnergy`'s exact column positions, bar width and vertical scale, and supplies a smooth
+ * vertical span when `hi === lo` so dragging from a flat profile works cleanly.
+ */
+export function energyPlotGeometry(d, at, L) {
+    const n = Math.max(1, ...d.paths.map((p) => p.points.length));
+    const rawCols = columnXs(n, d.w, d.xs);
+    const cols = rawCols.map((cx) => at.x + cx);
+    const closest = rawCols.slice(1).reduce((mn, c, k) => {
+        const apart = Math.abs(c - rawCols[k]);
+        return apart > 1e-6 ? Math.min(mn, apart) : mn;
+    }, d.w / n);
+    const bar = Math.min(closest * 0.55, 4 * L);
+    const all = d.paths.flatMap((p) => p.points.map((q) => q.g).filter((g) => g !== null && isFinite(g)));
+    const hi = all.length ? Math.max(...all) : 0;
+    const lo = all.length ? Math.min(...all) : 0;
+    const flatSpan = Math.max(20, Math.abs(hi) || 20);
+    const effHi = hi === lo ? hi + flatSpan / 2 : hi;
+    const effLo = hi === lo ? hi - flatSpan / 2 : lo;
+    const yOf = (g) => (hi === lo && g === hi ? at.y + d.h / 2 : at.y + ((effHi - g) / (effHi - effLo)) * d.h);
+    const gAtY = (py, step = 0.5) => {
+        const raw = effHi - ((py - at.y) / Math.max(1e-6, d.h)) * (effHi - effLo);
+        const snapped = step > 0 ? Math.round(raw / step) * step : raw;
+        const rounded = Math.round(snapped * 1000) / 1000;
+        return rounded === 0 ? 0 : rounded;
+    };
+    const points = [];
+    const gaps = [];
+    const spans = [];
+    const span = Math.max(10, hi - lo || flatSpan);
+    const roundHalf = (v) => Math.round(v * 2) / 2;
+    d.paths.forEach((p, pi) => {
+        const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
+        const pathPts = shown.map(({ q, k }, i) => {
+            const interiorMax = i > 0 && i + 1 < shown.length && q.g > shown[i - 1].q.g && q.g > shown[i + 1].q.g;
+            const isPeak = isTsLabel(q.label, q.rich) || interiorMax;
+            return { path: pi, col: k, x: cols[k] ?? at.x + (k + 0.5) * (d.w / n), y: yOf(q.g), g: q.g, label: q.label, isPeak };
+        });
+        points.push(...pathPts);
+        for (let i = 0; i + 1 < pathPts.length; i++) {
+            const a = pathPts[i], b = pathPts[i + 1];
+            const suggestTs = !a.isPeak && !b.isPeak;
+            const bothPeaks = a.isPeak && b.isPeak;
+            const suggestedG = suggestTs
+                ? roundHalf(Math.max(a.g, b.g) + Math.max(6, span * 0.35))
+                : bothPeaks
+                    ? roundHalf(Math.min(a.g, b.g) - Math.max(4, span * 0.25))
+                    : roundHalf((a.g + b.g) / 2);
+            gaps.push({
+                path: pi,
+                afterCol: a.col,
+                x: (a.x + b.x) / 2,
+                y: (a.y + b.y) / 2,
+                suggestedG,
+                suggestTs,
+            });
+        }
+        if (pathPts.length >= 1) {
+            const last = pathPts[pathPts.length - 1];
+            const suggestTs = !last.isPeak;
+            const suggestedG = suggestTs
+                ? roundHalf(last.g + Math.max(8, span * 0.35))
+                : roundHalf(last.g - Math.max(6, span * 0.4));
+            gaps.push({
+                path: pi,
+                afterCol: Math.max(n - 1, last.col),
+                x: at.x + d.w + 0.35 * L,
+                y: last.y,
+                suggestedG,
+                suggestTs,
+            });
+        }
+    });
+    const p0 = d.paths[0];
+    if (p0 && all.length) {
+        if (d.barrier) {
+            const b = largestBarrier(p0);
+            if (b) {
+                const rawTop = rawCols[b.top] ?? (b.top + 0.5) * (d.w / n);
+                const topX = at.x + rawTop;
+                const hasCustom = d.barrierX !== undefined && isFinite(d.barrierX);
+                const bx = hasCustom ? clampSpanFrac(d.barrierX) : 0;
+                const xx = hasCustom
+                    ? at.x + bx * d.w
+                    : topX + autoBarrierSide(d, rawTop, bar, L) * (bar / 2 + 0.4 * L);
+                const rawFrac = hasCustom ? bx : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
+                spans.push({
+                    kind: 'barrier',
+                    x: xx,
+                    y1: yOf(b.low),
+                    y2: yOf(b.high),
+                    xFrac: rawFrac === 0 ? 0 : rawFrac,
+                });
+            }
+        }
+        if (d.overall) {
+            const shown0 = p0.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
+            if (shown0.length >= 2) {
+                const a = shown0[0], b = shown0[shown0.length - 1];
+                if (Math.abs(b.q.g - a.q.g) >= 1e-9) {
+                    const lastX = cols[b.k] ?? at.x + (b.k + 0.5) * (d.w / n);
+                    const hasCustom = d.overallX !== undefined && isFinite(d.overallX);
+                    const ox = hasCustom ? clampSpanFrac(d.overallX) : 0;
+                    const xx = hasCustom ? at.x + ox * d.w : lastX + bar / 2 + 0.6 * L;
+                    const rawFrac = hasCustom ? ox : Math.round(((xx - at.x) / Math.max(1, d.w)) * 1000) / 1000;
+                    spans.push({
+                        kind: 'overall',
+                        x: xx,
+                        y1: yOf(a.q.g),
+                        y2: yOf(b.q.g),
+                        xFrac: rawFrac === 0 ? 0 : rawFrac,
+                    });
+                }
+            }
+        }
+    }
+    return { cols, bar, lo, hi, yOf, gAtY, points, gaps, spans };
+}
+/** Hit-test `p` against the drawn `barrier` and `overall` vertical span arrows on pathway 0. */
+export function energySpanAt(d, at, L, p) {
+    const { spans } = energyPlotGeometry(d, at, L);
+    const hits = spans.filter((sp) => Math.abs(p.x - sp.x) <= 0.65 * L
+        && p.y >= Math.min(sp.y1, sp.y2) - 0.4 * L
+        && p.y <= Math.max(sp.y1, sp.y2) + 0.4 * L);
+    if (!hits.length)
+        return null;
+    hits.sort((a, b) => Math.abs(p.x - a.x) - Math.abs(p.x - b.x));
+    return hits[0].kind;
+}
+/** Convert a document X coordinate `px` into a horizontal plot fraction clamped to `[-0.15, 1.25]` and rounded to 3 decimals. */
+export function xFracAtX(d, at, px) {
+    const raw = (px - at.x) / Math.max(1, d.w);
+    const clamped = Math.max(-0.15, Math.min(1.25, raw));
+    const rounded = Math.round(clamped * 1000) / 1000;
+    return rounded === 0 ? 0 : rounded;
+}
+/**
+ * Pure helper inserting a new species column after `afterCol` across all pathways, suggesting a `TS‡`
+ * peak between two minima or an `Int`/`P` well after a peak, and remapping custom `xs` and `brackets`.
+ */
+export function insertEnergySpeciesAt(d, path, afterCol) {
+    if (!d.paths.length)
+        return d;
+    const pathIdx = Math.max(0, Math.min(path, d.paths.length - 1));
+    const n = Math.max(0, ...d.paths.map((p) => p.points.length));
+    const insertIdx = Math.max(0, Math.min(n, afterCol + 1));
+    const atEnd = insertIdx >= n;
+    const geom = energyPlotGeometry(d, { x: 0, y: 0 }, 14.4);
+    const matchGap = geom.gaps.find((g) => g.path === pathIdx && (atEnd ? g.x > d.w : g.afterCol === afterCol && g.x <= d.w))
+        ?? geom.gaps.find((g) => g.path === pathIdx && g.afterCol === afterCol);
+    let suggestTs = false;
+    let suggestedG = 0;
+    if (matchGap) {
+        suggestTs = matchGap.suggestTs;
+        suggestedG = matchGap.suggestedG;
+    }
+    else {
+        const pathPts = geom.points.filter((pt) => pt.path === pathIdx);
+        const leftPt = [...pathPts].reverse().find((pt) => pt.col < insertIdx);
+        const rightPt = pathPts.find((pt) => pt.col >= insertIdx);
+        const span = Math.max(10, geom.hi - geom.lo || 20);
+        const roundHalf = (v) => Math.round(v * 2) / 2;
+        if (leftPt && rightPt) {
+            suggestTs = !leftPt.isPeak && !rightPt.isPeak;
+            suggestedG = suggestTs
+                ? roundHalf(Math.max(leftPt.g, rightPt.g) + Math.max(6, span * 0.35))
+                : leftPt.isPeak && rightPt.isPeak
+                    ? roundHalf(Math.min(leftPt.g, rightPt.g) - Math.max(4, span * 0.25))
+                    : roundHalf((leftPt.g + rightPt.g) / 2);
+        }
+        else if (leftPt) {
+            suggestTs = !leftPt.isPeak;
+            suggestedG = suggestTs ? roundHalf(leftPt.g + Math.max(8, span * 0.35)) : roundHalf(leftPt.g - Math.max(6, span * 0.4));
+        }
+        else if (rightPt) {
+            suggestTs = !rightPt.isPeak;
+            suggestedG = suggestTs ? roundHalf(rightPt.g + Math.max(8, span * 0.35)) : roundHalf(rightPt.g - Math.max(6, span * 0.4));
+        }
+    }
+    const existing = new Set(d.paths[pathIdx].points.map((q) => q.label.trim()).filter(Boolean));
+    let label;
+    if (suggestTs) {
+        label = nextTsName(existing);
+    }
+    else if (atEnd && !existing.has('P')) {
+        label = 'P';
+    }
+    else if (!existing.has('Int') && ![...existing].some((s) => /^Int\d+$/.test(s))) {
+        label = 'Int';
+    }
+    else {
+        label = 'Int';
+        for (let k = 1; k <= 99; k++)
+            if (!existing.has(`Int${k}`)) {
+                label = `Int${k}`;
+                break;
+            }
+    }
+    const paths = d.paths.map((p, j) => {
+        const pts = Array.from({ length: n }, (_, k) => (p.points[k] ? { ...p.points[k] } : { label: '', g: null }));
+        pts.splice(insertIdx, 0, j === pathIdx ? { label, g: suggestedG } : { label: '', g: null });
+        return { ...p, points: pts };
+    });
+    let xs;
+    if (d.xs?.some((v) => typeof v === 'number' && isFinite(v))) {
+        const padded = Array.from({ length: n }, (_, k) => {
+            const v = d.xs?.[k];
+            return typeof v === 'number' && isFinite(v) ? v : null;
+        });
+        padded.splice(insertIdx, 0, null);
+        xs = padded;
+    }
+    const brackets = d.brackets?.map((b) => ({
+        ...b,
+        from: b.from >= insertIdx ? b.from + 1 : b.from,
+        to: b.to >= insertIdx ? b.to + 1 : b.to,
+    }));
+    const { xs: _oldXs, brackets: _oldBr, ...rest } = d;
+    return {
+        ...rest,
+        paths,
+        ...(xs ? { xs } : {}),
+        ...(brackets ? { brackets } : {}),
+    };
+}
+/**
+ * Hit-test `p` against drawn level bars, prioritizing `preferPath` when two pathways share a spot,
+ * then closest distance to the bar.
+ */
+export function energyLevelAt(d, at, L, p, preferPath) {
+    const { bar, points } = energyPlotGeometry(d, at, L);
+    const hx = bar / 2 + 0.55 * L, hy = 0.65 * L;
+    const hits = points.filter((pt) => Math.abs(p.x - pt.x) <= hx && Math.abs(p.y - pt.y) <= hy);
+    if (!hits.length)
+        return null;
+    const barDist = (pt) => Math.hypot(Math.max(0, Math.abs(p.x - pt.x) - bar / 2), p.y - pt.y);
+    hits.sort((a, b) => {
+        const da = barDist(a), db = barDist(b);
+        if (Math.abs(da - db) <= 1e-6 && preferPath !== undefined && (a.path === preferPath) !== (b.path === preferPath)) {
+            return a.path === preferPath ? -1 : 1;
+        }
+        if (Math.abs(da - db) > 1e-6)
+            return da - db;
+        return Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(p.x - b.x, p.y - b.y);
+    });
+    return hits[0];
+}
+/**
+ * Immutably update `d.paths[path].points[col]` with energy `g`, omitting `eh` on that modified point
+ * so manual dragging overrides an imported hartree energy just as typing over it does.
+ */
+export function withEnergyPoint(d, path, col, g) {
+    if (path < 0 || path >= d.paths.length || col < 0)
+        return d;
+    return {
+        ...d,
+        paths: d.paths.map((p, j) => {
+            if (j !== path)
+                return p;
+            const points = [...p.points];
+            while (points.length <= col)
+                points.push({ label: '', g: null });
+            const { eh: _eh, ...rest } = points[col];
+            points[col] = { ...rest, g };
+            return { ...p, points };
+        }),
+    };
+}
+/**
+ * Reverse the reaction coordinate from left to right across all pathways, mirroring custom `xs`
+ * relative spacing and remapping `brackets` so spans stay on the same species.
+ */
+export function mirrorEnergyData(d) {
+    const n = Math.max(0, ...d.paths.map((p) => p.points.length));
+    if (n <= 1)
+        return { ...d, paths: d.paths.map((p) => ({ ...p, points: p.points.map((q) => ({ ...q })) })) };
+    const paths = d.paths.map((p) => {
+        const padded = Array.from({ length: n }, (_, k) => (p.points[k] ? { ...p.points[k] } : { label: '', g: null }));
+        return { ...p, points: padded.reverse() };
+    });
+    let xs;
+    if (d.xs?.some((v) => typeof v === 'number' && isFinite(v))) {
+        const padded = Array.from({ length: n }, (_, k) => {
+            const v = d.xs?.[k];
+            return typeof v === 'number' && isFinite(v) ? v : null;
+        });
+        const fin = padded.filter((v) => v !== null);
+        if (fin.length >= 2) {
+            const lo = Math.min(...fin), hi = Math.max(...fin);
+            xs = padded.reverse().map((v) => (v === null ? null : Math.round((hi + lo - v) * 1e6) / 1e6));
+        }
+        else {
+            xs = padded.reverse();
+        }
+    }
+    const brackets = d.brackets?.map((b) => ({
+        ...b,
+        from: n - 1 - b.from,
+        to: n - 1 - b.to,
+    }));
+    const mirrorFrac = (v) => {
+        if (v === undefined || !isFinite(v))
+            return undefined;
+        const r = Math.round((1 - v) * 1e6) / 1e6;
+        return r === 0 ? 0 : r;
+    };
+    const barrierX = mirrorFrac(d.barrierX);
+    const overallX = mirrorFrac(d.overallX);
+    const { xs: _oldXs, brackets: _oldBr, barrierX: _oldBx, overallX: _oldOx, ...rest } = d;
+    return {
+        ...rest,
+        paths,
+        ...(xs ? { xs } : {}),
+        ...(brackets ? { brackets } : {}),
+        ...(barrierX !== undefined ? { barrierX } : {}),
+        ...(overallX !== undefined ? { overallX } : {}),
+    };
+}
+const previewBoxCache = new Map();
+function previewBoxKey(d, L) {
+    const pts = d.paths.map((p) => `${p.name}|${p.color}|${p.dash ?? ''}:${p.points.map((q) => `${q.label}=${q.g ?? ''}:${q.geom?.length ?? 0}:${q.drawn?.atoms.length ?? 0}`).join(',')}`).join(';');
+    const br = (d.brackets ?? []).map((b) => `${b.path}:${b.from}-${b.to}`).join(',');
+    const xs = (d.xs ?? []).join(',');
+    const lk = d.look ? JSON.stringify(d.look) : '';
+    return `${L}|${d.w}x${d.h}|${d.style}|${d.values}|${d.digits}|${d.axis}|${d.yLabel ?? ''}|${d.xLabel ?? ''}|${d.barrier}|${d.barrierX ?? ''}|${!!d.overall}|${d.overallX ?? ''}|${d.quantity}|${d.unit}|${d.theory ?? ''}|${String(d.structures ?? '')}|${d.look3d ?? ''}|${d.place ?? ''}|${!!d.distances}|${xs}|${br}|${lk}|${pts}`;
+}
+/**
+ * Exact coordinate transform between a preview diagram drawn at `{ x: 0, y: 0 }` and a `<canvas>`
+ * of CSS size `canvasW × canvasH` fitted with `pad = 8` (matching `paintEnergyPreview`).
+ */
+export function energyPreviewTransform(d, canvasW, canvasH, L = 14.4) {
+    const w = Math.max(40, canvasW || 360), h = Math.max(40, canvasH || 200);
+    const key = previewBoxKey(d, L);
+    let box = previewBoxCache.get(key) ?? null;
+    if (!box && d.paths.some((p) => p.points.some((q) => q.g !== null && isFinite(q.g)))) {
+        try {
+            const tmp = new Doc();
+            tmp.style = { ...tmp.style, bondLength: L };
+            let id = 0;
+            tmp.edit('Preview', () => { id = putEnergy(tmp, plainMeasure(tmp), d, { x: 0, y: 0 }); });
+            const sh = tmp.shapes.get(id);
+            if (sh) {
+                box = shapeBox(sh);
+                if (previewBoxCache.size >= 16)
+                    previewBoxCache.delete(previewBoxCache.keys().next().value);
+                previewBoxCache.set(key, box);
+            }
+        }
+        catch {
+            box = null;
+        }
+    }
+    if (!box) {
+        box = {
+            x1: -(d.axis ? 2.6 * L : 0.6 * L),
+            y1: -2.0 * L,
+            x2: d.w + 0.8 * L,
+            y2: d.h + (d.axis ? 3.2 * L : 1.6 * L),
+        };
+    }
+    const bw = Math.max(1, box.x2 - box.x1), bh = Math.max(1, box.y2 - box.y1), pad = 8;
+    const scale = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh);
+    const offsetX = w / 2 - (box.x1 + bw / 2) * scale;
+    const offsetY = h / 2 - (box.y1 + bh / 2) * scale;
+    return {
+        box,
+        scale,
+        offsetX,
+        offsetY,
+        toCanvas: (p) => ({ x: offsetX + p.x * scale, y: offsetY + p.y * scale }),
+        toDoc: (p) => ({ x: (p.x - offsetX) / scale, y: (p.y - offsetY) / scale }),
+    };
+}
+/**
+ * A shape an energy diagram draws itself (drawn again with it), rather than one put on it by hand:
+ * its lines, and the balls and sticks of structures read from files (not what was drawn on it with a pen).
+ */
+export const energyDrawn = (sh) => sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo) && sh.name !== 'Ink' && sh.name !== 'Highlighter ink');
+/** A shape's look, leaving out where it is, what it is stuck to and its numbers (a copy's are its own). */
+const lookOf = (sh) => {
+    const o = structuredClone(sh);
+    for (const k of ['id', 'x1', 'y1', 'x2', 'y2', 'poly', 'pin', 'grp', 'bracketPair', 'hidden', 'locked'])
+        delete o[k];
+    if (o.orb && typeof o.orb === 'object')
+        delete o.orb.id;
+    const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([a, b]) => [a, sorted(b)])) : v);
+    return JSON.stringify(sorted(o));
+};
+/**
+ * Draw a diagram in a frame of its own, with the plot's top left at `at`, or draw the diagram
+ * in frame `id` again with new numbers (what it drew before goes; structures and pictures put
+ * on it stay). Returns the frame's id. Call inside an edit.
+ */
+export function putEnergy(doc, m, d, at, id, drawnFrom) {
+    const old = id !== undefined ? doc.shapes.get(id) : undefined;
+    // (a frame changed in another program is redrawn too, in this edit's undo step; review F1d-R01)
+    frameRedrawn(doc, old);
+    const was = readLabels(doc, old);
+    const kept = { atoms: [], shapes: [] };
+    if (old?.frame) {
+        const f = old.frame;
+        for (const c of f.captions)
+            doc.removeCaption(c);
+        for (const r of f.arrows)
+            doc.removeArrow(r);
+        for (const s of f.shapes) {
+            const sh = doc.shapes.get(s);
+            // lines, and the balls and sticks of structures read from files, are drawn again
+            if (sh && energyDrawn(sh))
+                doc.removeShape(s);
+            else if (sh)
+                kept.shapes.push(s);
+        }
+        // structures drawn for species are drawn again; ones put on the diagram by hand stay
+        // (a structure of several separate molecules is found as all of them, each where it sits
+        // from the others, so a lone ion put on by hand isn't taken for one of them; review F062)
+        const frags = [];
+        const seen = new Set();
+        for (const a of f.atoms) {
+            if (!doc.atoms.has(a) || seen.has(a))
+                continue;
+            const atoms = [...doc.fragmentOf(a)];
+            for (const x of atoms)
+                seen.add(x);
+            const placed = atoms.map((x) => doc.atoms.get(x));
+            // (its bonds, from each atom's own: not a search of every bond in the drawing for each structure)
+            const bonds = [...new Set(atoms.flatMap((x) => [...(doc.adj.get(x) ?? [])]))].flatMap((b) => doc.bonds.get(b) ?? []);
+            frags.push({ atoms, bonds, first: a, sig: drawnSig(placed), spec: speciesSig({ atoms: placed, bonds }, false), corner: cornerOf(placed) });
+        }
+        const drawnFor = new Set();
+        // Each species drawn on the diagram took one structure: the old diagram's species (the new
+        // settings' for a diagram that kept none), each matched to one structure only, the one nearest where
+        // it was drawn (below), so a copy of a species put on the diagram by hand stays (coordinators #796, from #339).
+        // Only the species drawEnergy drew: one with an energy, and once for a species pathways share
+        // (the same column, energy and name), so a second pathway's point doesn't take the copy.
+        const before = old.energy ?? d;
+        const first = speciesTracker(before.paths);
+        // (where drawEnergy puts a structure: its box centered on its column, over or under its level, moved
+        // on up to 10 bond lengths to be clear of the text; a copy put anywhere else is by hand, and stays)
+        const L = doc.style.bondLength, mg = before.margins;
+        // (`drawnFrom`: where the plot's top left was when its structures were drawn, for a frame resized
+        // since: its box now is not where they sit)
+        const geo = mg ? energyPlotGeometry(before, drawnFrom ?? { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
+        // (`bb`: the stored structure's box, when the caller has it: not worked out again for each place tried)
+        const nearSpot = (q, k, boxX1, boxTop, bb = contentsBox(q.drawn, L)) => {
+            if (!geo)
+                return true;
+            const bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g), gap = 0.25 * L;
+            return Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) < 0.3 * L && boxTop > yy - gap - bh - 10.3 * L && boxTop < yy + gap + 10.3 * L;
+        };
+        // (how far a structure's box is from where drawEnergy put species `q`'s: across from its column, and up or
+        // down from the gap over or under its level; with no plot geometry, nothing is nearer than another)
+        const away = (q, k, boxX1, boxTop, bb = contentsBox(q.drawn, L)) => {
+            if (!geo)
+                return 0;
+            const bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g), gap = 0.25 * L;
+            const across = Math.abs(boxX1 + bw / 2 - (geo.cols[k] ?? boxX1 + bw / 2));
+            return across + Math.min(Math.abs(boxTop + bh - (yy - gap)), Math.abs(boxTop - (yy + gap)));
+        };
+        const drew = before.paths.flatMap((p, pi) => p.points.flatMap((q, k) => {
+            if (q.g === null || !isFinite(q.g))
+                return [];
+            const drawn = !!q.drawn?.atoms.length;
+            if ((!drawn && (!before.structures || !q.geom?.length)) || !first(k, q))
+                return [];
+            return drawn ? [{ q, k, pi }] : [];
+        }));
+        const options = [];
+        for (const { q, k, pi } of drew) {
+            const parts = drawnPieces(q.drawn);
+            const pieces = parts.map((ps) => {
+                const own = new Set(ps.map((a) => a.id));
+                return { sig: drawnSig(ps), spec: speciesSig({ atoms: ps, bonds: q.drawn.bonds.filter((bd) => own.has(bd.a1) && own.has(bd.a2)) }, false), corner: cornerOf(ps) };
+            });
+            const bb = contentsBox(q.drawn, L);
+            const [lead, ...rest] = pieces;
+            frags.forEach((f0, order) => {
+                if (f0.sig !== lead.sig)
+                    return;
+                const dx = f0.corner.x - lead.corner.x, dy = f0.corner.y - lead.corner.y;
+                if (!nearSpot(q, k, dx + bb.x1, dy + bb.y1))
+                    return;
+                const found = [f0];
+                for (const pc of rest) {
+                    const hit = frags.find((g) => !found.includes(g) && g.sig === pc.sig
+                        && Math.abs(g.corner.x - pc.corner.x - dx) < 0.15 && Math.abs(g.corner.y - pc.corner.y - dy) < 0.15);
+                    if (!hit)
+                        return;
+                    found.push(hit);
+                }
+                const edited = found.some((g, i) => g.spec !== pieces[i].spec);
+                options.push({ q, k, pi, found, parts, d: { x: dx, y: dy }, edited, far: away(q, k, dx + bb.x1, dy + bb.y1), order });
+            });
+        }
+        // (nearest first. Those at a species' place, within half a bond length of the nearest it has, all count as there:
+        // among them one as drawn before an edited one, then the first in the frame, which was drawn with the diagram; so a
+        // copy laid over the drawn structure by hand stays, whatever its bonds)
+        const nearest = new Map();
+        for (const o of options)
+            nearest.set(o.q, Math.min(nearest.get(o.q) ?? Infinity, o.far));
+        const at = (o) => o.far <= nearest.get(o.q) + 0.5 * L;
+        const rank = (o) => (at(o) ? nearest.get(o.q) : o.far);
+        options.sort((a, b) => rank(a) - rank(b) || Number(!at(a)) - Number(!at(b)) || Number(a.edited) - Number(b.edited) || a.order - b.order);
+        const matched = [];
+        for (const o of options) {
+            if (matched.some((x) => x.q === o.q) || o.found.some((g) => drawnFor.has(g.first)))
+                continue;
+            for (const g of o.found)
+                drawnFor.add(g.first);
+            matched.push(o);
+        }
+        // A species none of whose structures was found as drawn, with a structure at its place most of whose atoms
+        // are its stored ones where they were drawn: that is its structure with atoms changed by hand (an element
+        // changed, an atom moved, added or deleted, a bond deleted that split it), taken as the species' own, so it is
+        // drawn once as edited, not left beside the stored one drawn again (coordinators #1405)
+        // (each species' best, then the species with the most atoms in place first, nearest first: a structure goes to one species only)
+        // (where the last drawing put each species' structure, drawn again from its settings on a page of its own: a
+        // structure moved on past the text is not at the level's gap; review of #1405)
+        let spots;
+        const spotOf = (q) => {
+            if (spots === undefined) {
+                spots = null;
+                if (geo)
+                    try {
+                        const tmp = new Doc();
+                        tmp.style = { ...doc.style };
+                        tmp.textStyles = doc.textStyles;
+                        tmp.edit('Where', () => { spots = drawEnergy(tmp, m, before, drawnFrom ?? { x: old.x1 + mg.l, y: old.y1 + mg.t }).placed ?? null; });
+                    }
+                    catch {
+                        spots = null;
+                    }
+            }
+            return spots?.get(q);
+        };
+        // (how far a shift puts the structure from where it was drawn)
+        const fromSpot = (q, k, off, bb) => {
+            const sp = spotOf(q);
+            return sp ? Math.hypot(off.x - sp.x, off.y - sp.y) : away(q, k, off.x + bb.x1, off.y + bb.y1, bb);
+        };
+        const looseFor = (q, k) => byMostAtoms(doc, q.drawn, frags.filter((g) => !drawnFor.has(g.first)), contentsBox(q.drawn, L), L, (off, bb) => nearSpot(q, k, off.x + bb.x1, off.y + bb.y1, bb), (off, bb) => fromSpot(q, k, off, bb), spotOf(q));
+        const loose = !geo ? [] : drew.filter(({ q }) => !matched.some((x) => x.q === q)).map((o) => ({ ...o, hit: looseFor(o.q, o.k) }));
+        loose.sort((a, b) => (b.hit?.n ?? 0) - (a.hit?.n ?? 0) || (a.hit?.far ?? 0) - (b.hit?.far ?? 0));
+        for (const { q, k, pi, hit } of loose) {
+            // (a structure another species took is that species': this one looks again among those left)
+            const got = !hit ? null : !hit.found.some((g) => drawnFor.has(g.first)) ? hit : looseFor(q, k);
+            if (!got)
+                continue;
+            for (const g of got.found)
+                drawnFor.add(g.first);
+            matched.push({ q, k, pi, found: got.found, parts: [], d: got.off, edited: true, far: 0, order: 0, byAtoms: got.map });
+        }
+        // The stored structure of each species found brought up to date with the diagram: bonds changed by hand,
+        // each atom's charge, radical and isotope and whether its charge shows on its label (a circled charge or an
+        // electron dot put on by hand changes its atom), and the signs stuck to its atoms, where they now are (one put
+        // on by hand added, one moved kept where it was moved, one deleted gone), so the redraw keeps them.
+        const fresh = new Map();
+        // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
+        const pinned = [...doc.shapes.values()].filter((sh) => sh.pin && !energyDrawn(sh));
+        const absorbed = [];
+        const near = (p, q) => Math.abs(p - q) < 0.01;
+        for (const { q, found, parts, d: off, edited, byAtoms } of matched) {
+            const c = q.drawn;
+            // (each atom on the diagram to the stored one it is a copy of, by where it sits in its piece)
+            const toDrawn = new Map();
+            // (one found by most of its atoms: as matched there, an atom added by hand taking a new number)
+            let nextAtom = 1 + maxOf([0, ...c.atoms.map((a) => a.id)]);
+            if (byAtoms)
+                for (const [x, id] of byAtoms)
+                    toDrawn.set(x, id ?? nextAtom++);
+            if (!byAtoms)
+                found.forEach((g, i) => {
+                    const keyAt = new Map(parts[i].map((a) => [drawnKey(a, cornerOf(parts[i])), a.id]));
+                    for (const x of g.atoms) {
+                        const id = keyAt.get(drawnKey(doc.atoms.get(x), g.corner));
+                        if (id !== undefined)
+                            toDrawn.set(x, id);
+                    }
+                });
+            const fromDrawn = new Map([...toDrawn].map(([x, id]) => [id, x]));
+            let changed = false;
+            // (an edited atom's canvas group number to the stored one, as for the signs below)
+            const atomGrp = new Map();
+            const atoms = byAtoms ? atomsAsEdited(doc, c, toDrawn, off, atomGrp) : c.atoms.map((a) => {
+                const live = fromDrawn.has(a.id) ? doc.atoms.get(fromDrawn.get(a.id)) : undefined;
+                if (!live || (live.charge === a.charge && !!live.hideCharge === !!a.hideCharge && live.radical === a.radical && (live.isotope ?? 0) === (a.isotope ?? 0)))
+                    return a;
+                changed = true;
+                const { hideCharge: _h, radical: _r, ...was } = a;
+                return { ...was, charge: live.charge, isotope: live.isotope, ...(live.hideCharge ? { hideCharge: true } : {}), ...(live.radical ? { radical: live.radical } : {}) };
+            });
+            let bonds = c.bonds;
+            if (edited) {
+                let next = Math.max(0, ...c.bonds.map((b) => b.id)) + 1;
+                const hadAt = new Map();
+                for (const b of c.bonds)
+                    for (const key of [`${b.a1},${b.a2}`, `${b.a2},${b.a1}`])
+                        if (!hadAt.has(key))
+                            hadAt.set(key, b);
+                bonds = found.flatMap((g) => g.bonds).filter((bd) => toDrawn.has(bd.a1) && toDrawn.has(bd.a2)).map((bd) => {
+                    const a1 = toDrawn.get(bd.a1), a2 = toDrawn.get(bd.a2);
+                    const had = hadAt.get(`${a1},${a2}`);
+                    const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(bd);
+                    return { ...rest, id: had?.id ?? next++, a1, a2 };
+                });
+                changed = true;
+            }
+            // (the stored signs: each matched to its copy on the diagram and moved to where that is now; one whose atoms
+            // were found but whose copy is gone was deleted by hand)
+            const placedAt = new Set(toDrawn.values());
+            const own = c.shapes.filter((sh) => sh.pin && !energyDrawn(sh));
+            const left = [...own];
+            const signs = [];
+            let nextShape = Math.max(0, ...c.shapes.map((sh) => sh.id)) + 1;
+            const mv = (p) => ({ x: p.x - off.x, y: p.y - off.y });
+            // (the numbers of orbitals, groups and bracket pairs in the stored structure are its own: a shape the canvas
+            // renumbered takes the number of the stored one it replaces, or a new one beside them, so recoloring or moving
+            // one lobe neither merges two orbitals nor splits one)
+            let nextGrp = 1 + maxOf([0, ...c.shapes.map((sh) => sh.grp ?? 0), ...atoms.map((a) => a.grp ?? 0)]), nextOrb = 1 + maxOf([0, ...c.shapes.map((sh) => sh.orb?.id ?? 0)]), nextPair = 1 + maxOf([0, ...c.shapes.map((sh) => sh.bracketPair ?? 0)]);
+            const grpMap = new Map(atomGrp), orbMap = new Map(), pairMap = new Map();
+            const taken = new Set(atomGrp.values()), takenOrb = new Set(), takenPair = new Set();
+            // (a canvas number is mapped first to the stored number of a shape it matches, whichever shape comes first: a
+            // shape with nothing stored yet takes the same number as its orbital's other lobes)
+            const keep = (map, used, canvas, kept) => {
+                if (canvas !== undefined && kept !== undefined && !map.has(canvas) && !used.has(kept)) {
+                    map.set(canvas, kept);
+                    used.add(kept);
+                }
+            };
+            const local = (map, canvas, fresh) => {
+                if (canvas === undefined)
+                    return undefined;
+                let n = map.get(canvas);
+                if (n === undefined)
+                    map.set(canvas, (n = fresh()));
+                return n;
+            };
+            const matched = [];
+            for (const sh of pinned) {
+                const pin = sh.pin;
+                const ref = pin.ref.slice(0, pin.on === 'atom' ? 1 : 2);
+                if (!ref.length || !ref.every((x) => toDrawn.has(x)))
+                    continue;
+                const refs = pin.ref.map((x) => toDrawn.get(x));
+                if (refs.some((x) => x === undefined))
+                    continue;
+                const alike = (o) => o.kind === sh.kind && o.symbol === sh.symbol && o.pin.on === pin.on && o.pin.ref[0] === refs[0];
+                // (of the stored shapes it could be, the one whose orbital number its canvas number already maps to)
+                let i = left.findIndex((o) => alike(o) && sh.orb?.id !== undefined && o.orb?.id !== undefined && o.orb.id === orbMap.get(sh.orb.id));
+                if (i < 0)
+                    i = left.findIndex(alike);
+                const mine = i >= 0 ? left.splice(i, 1)[0] : undefined;
+                keep(grpMap, taken, sh.grp, mine?.grp);
+                keep(orbMap, takenOrb, sh.orb?.id, mine?.orb?.id);
+                keep(pairMap, takenPair, sh.bracketPair, mine?.bracketPair);
+                matched.push({ sh, refs, mine });
+            }
+            for (const { sh, refs, mine } of matched) {
+                const pin = sh.pin;
+                const { id: _id, ...rest } = structuredClone(sh);
+                const now = { ...rest, id: mine?.id ?? nextShape++, x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y,
+                    ...(rest.poly ? { poly: rest.poly.map(mv) } : {}), pin: { ...pin, ref: refs, ...(pin.was ? { was: mv(pin.was) } : {}) } };
+                const g = local(grpMap, sh.grp, () => nextGrp++);
+                if (g !== undefined)
+                    now.grp = g;
+                else
+                    delete now.grp;
+                if (now.orb)
+                    now.orb = { ...now.orb, id: local(orbMap, sh.orb?.id, () => nextOrb++) };
+                const pr = local(pairMap, sh.bracketPair, () => nextPair++);
+                if (pr !== undefined)
+                    now.bracketPair = pr;
+                else
+                    delete now.bracketPair;
+                const moved = !mine || !near(mine.x1, now.x1) || !near(mine.y1, now.y1) || !near(mine.x2, now.x2) || !near(mine.y2, now.y2)
+                    || JSON.stringify(mine.pin.at) !== JSON.stringify(now.pin.at) || mine.pin.ref.join() !== now.pin.ref.join();
+                // (a look changed by hand, such as a color, counts as a change too, so the redraw keeps it)
+                const restyled = !!mine && lookOf(mine) !== lookOf(now);
+                if (restyled)
+                    changed = true;
+                if (!mine)
+                    absorbed.push(sh.id);
+                if (moved)
+                    changed = true;
+                signs.push(mine && !moved && !restyled ? mine : now);
+            }
+            // (a stored sign kept only when its atoms weren't found on the diagram; one deleted there goes)
+            // (and, for a structure found by most of its atoms, one stuck to an atom deleted by hand)
+            const now = new Set(atoms.map((a) => a.id));
+            const gone = left.filter((sh) => sh.pin.ref.slice(0, sh.pin.on === 'atom' ? 1 : 2).every((x) => placedAt.has(x)) || (!!byAtoms && !sh.pin.ref.every((x) => now.has(x))));
+            if (gone.length)
+                changed = true;
+            if (changed) {
+                const ownSet = new Set(own);
+                fresh.set(q, { ...c, atoms, bonds, shapes: [...c.shapes.filter((sh) => !ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh))), ...signs] });
+            }
+        }
+        if (fresh.size) {
+            // (a species that pathways share, drawn once for all of them: each pathway's copy brought up to date)
+            const olds = before.paths.flatMap((p, pi) => p.points.map((q, k) => ({ q, k, pi })));
+            for (const [q, c] of [...fresh]) {
+                const k = olds.find((o) => o.q === q).k, sig = speciesSig(q.drawn);
+                for (const o of olds)
+                    if (o.k === k && o.q !== q && o.q.g === q.g && o.q.label === q.label && o.q.drawn?.atoms.length && !fresh.has(o.q) && speciesSig(o.q.drawn) === sig)
+                        fresh.set(o.q, c);
+            }
+            // (the settings drawn now: the same point, or one holding the same stored structure (a name, energy or column
+            // changed in the window keeps it), or else one at the same pathway and column, with the same name and structure)
+            const isOld = new Set(olds.map((o) => o.q));
+            const freshFor = (pi, k, q) => {
+                if (isOld.has(q))
+                    return fresh.get(q);
+                const same = olds.filter((o) => o.q.drawn === q.drawn);
+                const one = same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k);
+                if (same.length)
+                    return one ? fresh.get(one.q) : undefined;
+                const sig = speciesSig(q.drawn);
+                const o = olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && speciesSig(x.q.drawn) === sig);
+                return o ? fresh.get(o.q) : undefined;
+            };
+            d = { ...d, paths: d.paths.map((p, pi) => ({ ...p, points: p.points.map((q, k) => {
+                        const up = q.drawn?.atoms.length ? freshFor(pi, k, q) : undefined;
+                        return up ? { ...q, drawn: up } : q;
+                    }) })) };
+        }
+        for (const g of frags) {
+            if (drawnFor.has(g.first))
+                for (const x of g.atoms)
+                    doc.removeAtom(x);
+            else
+                kept.atoms.push(g.first);
+        }
+        for (const s of absorbed)
+            if (!kept.shapes.includes(s))
+                doc.removeShape(s);
+        // (a sign stuck to an atom of a structure drawn again, a circled charge, goes with it: the new copy has its own,
+        // and one stuck there by hand is now part of the stored structure, above)
+        kept.shapes = kept.shapes.filter((s) => {
+            const pin = doc.shapes.get(s)?.pin;
+            if (!pin || pin.ref.slice(0, pin.on === 'atom' ? 1 : 2).every((x) => doc.atoms.has(x)))
+                return true;
+            doc.removeShape(s);
+            return false;
+        });
+    }
+    const parts = drawEnergy(doc, m, d, at);
+    // (drawn again hidden or locked, its lines stay hidden or locked with it)
+    keepHideLock(doc, old, parts.shapes);
+    // (room round the outermost text and structures, so a border or the picture's edge isn't on them)
+    const pad = 0.5 * doc.style.bondLength;
+    // (the drawn structures first: the next redraw takes the first match of a species as its own,
+    // so a copy put on by hand, kept after them, stays through any number of redraws)
+    const frame = { atoms: [...(parts.atoms ?? []), ...kept.atoms], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
+    const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
+    const r = (v) => Math.round(v * 100) / 100;
+    const energy = { ...d, margins: { l: r(at.x - b.x1), t: r(at.y - b.y1), r: r(b.x2 - at.x - d.w), b: r(b.y2 - at.y - d.h) } };
+    // its background and border, as the window asks
+    const lk = d.look ?? {};
+    const back = { filled: !!lk.background, ...(lk.background ? { fillColor: lk.background } : {}), lineWidth: lk.border ? lk.borderWidth ?? doc.style.lineWidth : 0, color: lk.border ?? '#000000' };
+    // (looks set on its labels by hand stay)
+    const madeLabels = keepLabels(doc, was, frame);
+    if (old) {
+        doc.updateShape(old.id, { ...b, frame, energy, ...back, madeLabels, editedOutside: undefined });
+        return old.id;
+    }
+    return doc.addShape({ kind: 'geo', geo: 'rect', ...b, ...back, frame, energy, name: 'Energy diagram', madeLabels }).id;
+}
+/** The energy diagram a thing belongs to (its frame's id), if any. */
+export function energyFrameOf(doc, kind, id) {
+    if (kind === 'shape' && doc.shapes.get(id)?.energy)
+        return id;
+    for (const s of doc.shapes.values()) {
+        if (!s.energy || !s.frame)
+            continue;
+        const f = s.frame;
+        if (kind === 'caption' && f.captions.includes(id))
+            return s.id;
+        if (kind === 'arrow' && f.arrows.includes(id))
+            return s.id;
+        if (kind === 'shape' && f.shapes.includes(id))
+            return s.id;
+        if (kind === 'atom' || kind === 'bond') {
+            const atom = kind === 'atom' ? id : doc.bonds.get(id)?.a1;
+            if (atom !== undefined && frameMembers(doc, f).atoms.has(atom))
+                return s.id;
+        }
+    }
+    return null;
+}
+/**
+ * At the end of a change: a diagram whose frame was resized by hand (nothing inside it moved)
+ * is drawn again to fill its new box.
+ */
+export function refitEnergy(doc, before, m) {
+    for (const s of [...doc.shapes.values()]) {
+        if (!s.energy || !s.frame)
+            continue;
+        const old = before.get('s' + s.id);
+        if (!old)
+            continue;
+        const a = shapeBox(old), b = shapeBox(s);
+        if (Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) + Math.abs(a.x2 - b.x2) + Math.abs(a.y2 - b.y2) < 1e-6)
+            continue;
+        const f = s.frame;
+        const touched = f.captions.some((id) => before.has('c' + id)) || f.arrows.some((id) => before.has('r' + id)) || f.shapes.some((id) => before.has('s' + id));
+        if (touched)
+            continue;
+        const p = plotFromBox(b, s.energy, doc.style.bondLength);
+        const mg = s.energy.margins;
+        putEnergy(doc, m, { ...s.energy, w: p.w, h: p.h }, p.at, s.id, mg ? { x: a.x1 + mg.l, y: a.y1 + mg.t } : undefined);
+    }
+}
+/** The atoms a species' view leaves out: those hidden by hand, and hydrogens as it asks. */
+export function geomHidden(atoms, bonds, view) {
+    const out = new Set(view?.hidden ?? []);
+    const h = view?.hydrogens ?? 'all';
+    if (h !== 'all') {
+        const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
+        // (a hydrogen with no heavy atom to be counted on, as in H₂, stays: else the species draws as nothing)
+        const stranded = strandedHydrogens(atoms, bonds);
+        atoms.forEach((a, i) => { if ((a.el === 'H' || a.el === 'D') && !stranded.has(i) && (h === 'none' || !moving.has(i)))
+            out.add(i); });
+    }
+    return out;
+}
+/** The side a geometry is seen from when not turned by hand: the one that spreads it out most. */
+export function geomBestRotation(atoms) {
+    return bestRotation(atoms.map((a) => [a.x, a.y, a.z]));
+}
+/**
+ * A geometry read from a file as a 3-D figure: bonds from the covalent radii, turned to show it
+ * spread out (or as its view says), in the diagram's look (balls and sticks) or its own.
+ */
+export function geomSpec(atoms, found = qmBonds(atoms), view, look) {
+    const xyz = atoms.map((a) => [a.x, a.y, a.z]);
+    const bonds = found.filter((b) => !b.partial).map((b) => [b.i, b.j]);
+    const style = view?.style && view.style !== '2d' ? view.style : look ?? 'ball';
+    const hidden = geomHidden(atoms, found, view);
+    return {
+        name: '', bonds,
+        atoms: atoms.map((a, i) => ({ label: a.el + (i + 1), el: a.el, xyz: xyz[i], u: [0.02, 0.02, 0.02, 0, 0, 0], mol: 0 })),
+        view: {
+            ...defaultView(), rotation: view?.rot ?? bestRotation(xyz), style, labels: false, principal: false,
+            ...(hidden.size ? { hiddenAtoms: [...hidden] } : {}),
+            ...(view?.faded?.length ? { fadedAtoms: view.faded.filter((i) => !hidden.has(i)), fade: view.fade ?? 0.6 } : {}),
+        },
+    };
+}
+/** A distance (Å) written beside the middle of a bond, on the side away from `centre`. */
+function distanceLabel(doc, m, a, b, centre, len, size, avoid = []) {
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    let n = { x: -(b.y - a.y) / L, y: (b.x - a.x) / L };
+    if ((mid.x - centre.x) * n.x + (mid.y - centre.y) * n.y < 0)
+        n = { x: -n.x, y: -n.y };
+    const c = doc.addCaption({ x: 0, y: 0, runs: [{ text: len.toFixed(2), size }], justify: 'left', chem: false });
+    const r = m.captionBox(c);
+    const w = r.x2 - r.x1, h = r.y2 - r.y1;
+    // its nearest corner just off the bond's middle
+    // (moved further out while it would sit on an atom's label, with room for a subscript: CH₃)
+    const pad = 0.15 * size;
+    const hits = (cx, cy) => avoid.some((o) => o.x1 - pad < cx + w / 2 && cx - w / 2 < o.x2 + pad && o.y1 - pad < cy + h / 2 && cy - h / 2 < o.y2 + pad);
+    let off = 0.45 * size;
+    let cx = mid.x + n.x * (off + w / 2), cy = mid.y + n.y * (off + h / 2);
+    for (let k = 0; k < 12 && hits(cx, cy); k++) {
+        off += 0.25 * size;
+        cx = mid.x + n.x * (off + w / 2);
+        cy = mid.y + n.y * (off + h / 2);
+    }
+    doc.updateCaption(c.id, { x: cx - w / 2 - r.x1, y: cy - h / 2 - r.y1 });
+    avoid.push({ x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 });
+    return c.id;
+}
+/** A geometry as balls and sticks, the bonds being made or broken (a transition state) dashed, with their lengths when asked. */
+function drawBalls(doc, m, atoms, bonds, r, distances, view, look) {
+    const spec = geomSpec(atoms, bonds, view, look);
+    const hidden = new Set(spec.view.hiddenAtoms ?? []), faded = new Set(spec.view.fadedAtoms ?? []);
+    const w = r.x2 - r.x1, h = r.y2 - r.y1;
+    const parts = drawCrystal(doc, m, spec, { x: r.x1, y: r.y1 }, w, h);
+    const out = { captions: [...parts.captions], shapes: [...parts.shapes] };
+    const partial = bonds.filter((b) => b.partial && !hidden.has(b.i) && !hidden.has(b.j));
+    if (!partial.length)
+        return out;
+    const { place, scale } = crystalPlacer(spec, { x: r.x1, y: r.y1 }, w, h);
+    // the dashed bond runs from ball to ball (space-filling spheres cover it)
+    const style = spec.view.style;
+    // (lines: an atom with no line has a small ball, as crystalShapes draws it)
+    const lined = new Set(spec.bonds.filter(([i, j]) => !hidden.has(i) && !hidden.has(j)).flat());
+    const ball = (el, i) => (style === 'wire' ? (lined.has(i) ? 0 : WIRE_LONE_RADIUS) : style === 'stick' ? 0.1 : style === 'fill' ? Infinity : el === 'H' ? 0.17 : Math.max(0.15, 0.38 * (COVALENT[el] ?? 1) + 0.05)) * scale;
+    const pts = atoms.map((_, i) => place(i)).filter((p) => !!p);
+    const centre = { x: pts.reduce((s, p) => s + p.x, 0) / (pts.length || 1), y: pts.reduce((s, p) => s + p.y, 0) / (pts.length || 1) };
+    const lw = doc.style.lineWidth;
+    for (const b of partial) {
+        const p = place(b.i), q = place(b.j);
+        if (!p || !q)
+            continue;
+        const L = Math.hypot(q.x - p.x, q.y - p.y);
+        const ra = ball(atoms[b.i].el, b.i), rb = ball(atoms[b.j].el, b.j);
+        if (L <= ra + rb)
+            continue;
+        const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+        const a = { x: p.x + u.x * ra, y: p.y + u.y * ra }, z = { x: q.x - u.x * rb, y: q.y - u.y * rb };
+        const pale = faded.has(b.i) || faded.has(b.j);
+        out.shapes.push(doc.addShape({ kind: 'line', x1: a.x, y1: a.y, x2: z.x, y2: z.y, color: pale ? '#a0a0a0' : '#000000', dashed: true, lineWidth: lw * 1.2 }).id);
+        if (distances)
+            out.captions.push(distanceLabel(doc, m, a, z, centre, b.d, doc.style.captionSize * 0.8));
+    }
+    return out;
+}
+/**
+ * A geometry as a 2-D structure in box `r`: heavy atoms (carbons as corners, the rest
+ * labelled with their hydrogens), multiple bonds from their lengths, the bonds being made or
+ * broken dashed (with their lengths when asked). Laid out by `flat` (the engine's 2-D layout)
+ * when given, else the geometry seen from its best side.
+ */
+export function drawSkeleton(doc, m, atoms, bonds, flat, r, L, distances, hidden = new Set()) {
+    const out = { captions: [], shapes: [] };
+    const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
+    const stranded = strandedHydrogens(atoms, bonds);
+    const shown = (i) => !hidden.has(i) && (atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
+    let raw;
+    if (flat && flat.length === atoms.length)
+        raw = flat.map((q, i) => (hidden.has(i) ? null : q));
+    else {
+        // seen from the side that spreads it out most
+        const keep = atoms.map((_, i) => i).filter(shown);
+        const xyz = keep.map((i) => [atoms[i].x, atoms[i].y, atoms[i].z]);
+        const rot = bestRotation(xyz.length ? xyz : [[0, 0, 0]]);
+        raw = atoms.map((a, i) => { if (!shown(i))
+            return null; const s = mvec(rot, [a.x, a.y, a.z]); return [s[0], -s[1]]; });
+    }
+    const idx = atoms.map((_, i) => i).filter((i) => raw[i]);
+    if (!idx.length)
+        return out;
+    const drawn = bonds.filter((b) => raw[b.i] && raw[b.j]);
+    // scaled so a bond is the drawing's bond length or less, to fit the box
+    const lens = drawn.filter((b) => !b.partial).map((b) => Math.hypot(raw[b.i][0] - raw[b.j][0], raw[b.i][1] - raw[b.j][1])).sort((a, b) => a - b);
+    const unit = lens.length ? lens[Math.floor(lens.length / 2)] || 1 : 1;
+    const xs = idx.map((i) => raw[i][0] / unit), ys = idx.map((i) => raw[i][1] / unit);
+    const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+    const w = r.x2 - r.x1, h = r.y2 - r.y1;
+    const bl = Math.min(0.8 * L, (w * 0.86) / Math.max(bw + 1, 1), (h * 0.86) / Math.max(bh + 1, 1));
+    const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+    const at = new Map(idx.map((i) => [i, { x: (r.x1 + r.x2) / 2 + (raw[i][0] / unit - cx) * bl, y: (r.y1 + r.y2) / 2 + (raw[i][1] / unit - cy) * bl }]));
+    const size = Math.max(5, Math.min(doc.style.captionSize, bl * 0.75));
+    // labels: everything but a carbon with bonds drawn
+    const labelled = new Set();
+    const labelOf = new Map();
+    for (const i of idx) {
+        const el = atoms[i].el;
+        // a carbon is a corner unless only partial bonds reach it (a methyl coming in: CH3)
+        if (el === 'C' && drawn.some((b) => !b.partial && (b.i === i || b.j === i)))
+            continue;
+        labelled.add(i);
+        // (a moving hydrogen drawn as its own atom isn't counted again; one hidden is)
+        const nH = el === 'H' ? 0 : hydrogensOn(atoms, bonds, i, (h) => !!raw[h]);
+        const hs = nH ? 'H' + (nH > 1 ? `_${nH}` : '') : '';
+        // the hydrogens go before the symbol where its one bond leaves to the right (HO–), and
+        // in H₂O, H₂S and HCl on their own
+        const p = at.get(i);
+        const nbr = drawn.filter((b) => b.i === i || b.j === i).map((b) => at.get(b.i === i ? b.j : b.i));
+        const before = !!hs && ((nbr.length === 1 && nbr[0].x > p.x + 0.2 * bl) || (nbr.length === 0 && /^(O|S|Se|F|Cl|Br|I)$/.test(el)));
+        // an atom on its own (no bond, made, broken or whole) is an ion: F⁻ coming in, Cl⁻ leaving, Na⁺
+        const lone = !nH && !bonds.some((b) => b.i === i || b.j === i);
+        const charge = lone && /^(F|Cl|Br|I)$/.test(el) ? '^−' : lone && /^(Li|Na|K|Rb|Cs)$/.test(el) ? '^+' : '';
+        const text = (before ? hs + el : el + hs) + charge;
+        const c = doc.addCaption({ x: 0, y: 0, runs: chemRuns(text).map((run) => ({ ...run, size })), justify: 'left' });
+        const b = m.captionBox(c);
+        // centred on the atom's symbol
+        const lead = before ? m.captionBox({ ...c, runs: chemRuns(hs).map((run) => ({ ...run, size })) }) : null;
+        const sym = m.captionBox({ ...c, runs: [{ text: el, size }] });
+        const shift = lead ? lead.x2 - lead.x1 : 0;
+        doc.updateCaption(c.id, { x: c.x + p.x - (sym.x1 + sym.x2) / 2 - shift, y: c.y + p.y - (b.y1 + b.y2) / 2 });
+        out.captions.push(c.id);
+        labelOf.set(i, c.id);
+    }
+    const line = (a, b, more = {}) => out.shapes.push(doc.addShape({ kind: 'line', x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: '#000000', ...more }).id);
+    const centre = { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
+    const labelBoxes = out.captions.map((id) => m.captionBox(doc.captions.get(id)));
+    for (const b of drawn) {
+        let p = at.get(b.i), q = at.get(b.j);
+        const len = Math.hypot(q.x - p.x, q.y - p.y);
+        if (len < 1e-6)
+            continue;
+        const u = { x: (q.x - p.x) / len, y: (q.y - p.y) / len }, n = { x: -u.y, y: u.x };
+        // a bond stops short of its atoms' labels: at the edge of the whole label (the 3 of CH₃ too)
+        const trimAt = (k, from, dir) => {
+            const id = labelOf.get(k);
+            if (id === undefined)
+                return 0;
+            const r0 = m.captionBox(doc.captions.get(id)), g = 0.12 * size;
+            const r1 = { x1: r0.x1 - g, y1: r0.y1 + 0.1 * size, x2: r0.x2 + g, y2: r0.y2 - 0.1 * size };
+            const tx = dir.x > 1e-9 ? (r1.x2 - from.x) / dir.x : dir.x < -1e-9 ? (r1.x1 - from.x) / dir.x : Infinity;
+            const ty = dir.y > 1e-9 ? (r1.y2 - from.y) / dir.y : dir.y < -1e-9 ? (r1.y1 - from.y) / dir.y : Infinity;
+            return Math.max(0.42 * size, Math.min(tx, ty));
+        };
+        let tp = labelled.has(b.i) ? trimAt(b.i, p, u) : 0, tq = labelled.has(b.j) ? trimAt(b.j, q, { x: -u.x, y: -u.y }) : 0;
+        // (some of the bond always shows: a short one between wide labels is shared out)
+        const room = len - 0.3 * size;
+        if (tp + tq > room) {
+            const k = Math.max(0, room) / (tp + tq);
+            tp *= k;
+            tq *= k;
+        }
+        p = { x: p.x + u.x * tp, y: p.y + u.y * tp };
+        q = { x: q.x - u.x * tq, y: q.y - u.y * tq };
+        if (b.partial) {
+            line(p, q, { dashed: true });
+            if (distances)
+                out.captions.push(distanceLabel(doc, m, p, q, centre, b.d, size * 0.85, labelBoxes));
+            continue;
+        }
+        const off = 0.18 * bl;
+        if (b.order === 1) {
+            line(p, q);
+            continue;
+        }
+        if (b.order === 3) {
+            line(p, q);
+            for (const s of [1, -1])
+                line({ x: p.x + n.x * off * s, y: p.y + n.y * off * s }, { x: q.x + n.x * off * s, y: q.y + n.y * off * s });
+            continue;
+        }
+        // a double bond: its second line inside the ring, or on the side with more neighbours, or either side of the middle
+        const others = drawn.filter((o) => o !== b && !o.partial && (o.i === b.i || o.j === b.i || o.i === b.j || o.j === b.j))
+            .map((o) => at.get([o.i, o.j].find((k) => k !== b.i && k !== b.j)));
+        const side = others.reduce((s, o) => s + Math.sign((o.x - p.x) * n.x + (o.y - p.y) * n.y), 0);
+        if (side === 0 && (labelled.has(b.i) || labelled.has(b.j) || others.length === 0)) {
+            for (const s of [0.5, -0.5])
+                line({ x: p.x + n.x * off * s, y: p.y + n.y * off * s }, { x: q.x + n.x * off * s, y: q.y + n.y * off * s });
+            continue;
+        }
+        line(p, q);
+        const s = side >= 0 ? 1 : -1, cut = 0.14 * len;
+        line({ x: p.x + n.x * off * s + u.x * (labelled.has(b.i) ? 0 : cut), y: p.y + n.y * off * s + u.y * (labelled.has(b.i) ? 0 : cut) }, { x: q.x + n.x * off * s - u.x * (labelled.has(b.j) ? 0 : cut), y: q.y + n.y * off * s - u.y * (labelled.has(b.j) ? 0 : cut) });
+    }
+    return out;
+}
+/** The box a drawn structure takes (its atoms, with room for their labels, and any text with it). */
+export function contentsBox(c, L) {
+    const pts = [...c.atoms.map((a) => ({ x: a.x, y: a.y })), ...c.captions.map((t) => ({ x: t.x, y: t.y }))];
+    if (!pts.length)
+        return { x1: 0, y1: 0, x2: 0, y2: 0 };
+    const pad = 0.45 * L;
+    return {
+        x1: Math.min(...pts.map((p) => p.x)) - pad, y1: Math.min(...pts.map((p) => p.y)) - pad,
+        x2: Math.max(...pts.map((p) => p.x)) + pad, y2: Math.max(...pts.map((p) => p.y)) + pad,
+    };
+}
+/** Put a copy of a drawn structure (its atoms, bonds and text) in the drawing, moved by (dx, dy). Call inside an edit. */
+export function placeContents(doc, c, dx, dy, withShapes = false) {
+    const ids = new Map();
+    const out = { atoms: [], captions: [], shapes: [] };
+    // multicentre points after the atoms they stand for
+    for (const a of [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)]) {
+        const { id, ...rest } = structuredClone(a);
+        if (rest.multi) {
+            rest.multi = rest.multi.map((k) => ids.get(k)).filter((k) => k !== undefined);
+            if (rest.multi.length < 2)
+                continue;
+        }
+        delete rest.turnMorph;
+        const n = doc.addAtom(a.x + dx, a.y + dy, a.z, { ...rest, x: a.x + dx, y: a.y + dy });
+        ids.set(id, n.id);
+        out.atoms.push(n.id);
+    }
+    // a turn step's hand pairing names the copies of its atoms
+    for (const a of c.atoms) {
+        const to = ids.get(a.id), m = a.turnMorph && turnMorphFor(a.turnMorph, (x) => ids.get(x));
+        if (to !== undefined && m)
+            doc.updateAtom(to, { turnMorph: m });
+    }
+    for (const bd of c.bonds) {
+        const a1 = ids.get(bd.a1), a2 = ids.get(bd.a2);
+        if (a1 === undefined || a2 === undefined)
+            continue;
+        const { id: _id, ...rest } = structuredClone(bd);
+        doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 });
+    }
+    for (const t of c.captions) {
+        const { id: _id, attach: _at, ...rest } = structuredClone(t);
+        out.captions.push(doc.addCaption({ ...rest, x: t.x + dx, y: t.y + dy }).id);
+    }
+    // (`withShapes`: the signs and dots stuck to the atoms, a salt's circled charges, on the copies;
+    // one stuck to an atom not placed, or to none, is left out)
+    if (withShapes)
+        for (const sh of c.shapes) {
+            const { id: _id, ...rest } = structuredClone(sh);
+            if (!rest.pin)
+                continue;
+            const ref = rest.pin.ref.map((x) => ids.get(x));
+            if (ref.some((x) => x === undefined))
+                continue;
+            rest.pin = { ...rest.pin, ref: ref, ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
+            if (rest.poly)
+                rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+            out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
+        }
+    // (a copy's groups and orbitals are its own, as a paste's are: two items holding the same structure
+    // would otherwise share a group number and an orbital number, and read as one orbital)
+    if ([...out.atoms.map((id) => doc.atoms.get(id)), ...out.captions.map((id) => doc.captions.get(id)), ...out.shapes.map((id) => doc.shapes.get(id))].some((e) => e && ('orb' in e && e.orb ? true : e.grp !== undefined || ('bracketPair' in e && e.bracketPair !== undefined)))) {
+        freshGroups(doc, { atoms: new Set(out.atoms), bonds: new Set(), captions: new Set(out.captions), arrows: new Set(), shapes: new Set(out.shapes) });
+    }
+    return out;
+}
+/** A drawn structure's separate molecules (atoms joined by its bonds), each as its atoms. */
+export function drawnPieces(c) {
+    const up = new Map(c.atoms.map((a) => [a.id, a.id]));
+    const root = (x) => {
+        let r = x;
+        while (up.get(r) !== r)
+            r = up.get(r);
+        up.set(x, r);
+        return r;
+    };
+    for (const b of c.bonds)
+        if (up.has(b.a1) && up.has(b.a2))
+            up.set(root(b.a1), root(b.a2));
+    for (const a of c.atoms)
+        if (a.multi)
+            for (const m of a.multi)
+                if (up.has(m))
+                    up.set(root(a.id), root(m));
+    const pieces = new Map();
+    for (const a of c.atoms) {
+        const r = root(a.id);
+        const list = pieces.get(r);
+        if (list)
+            list.push(a);
+        else
+            pieces.set(r, [a]);
+    }
+    return [...pieces.values()];
+}
+/** The top left corner of the box round some atoms. */
+function cornerOf(atoms) {
+    let x = Infinity, y = Infinity;
+    for (const a of atoms) {
+        if (a.x < x)
+            x = a.x;
+        if (a.y < y)
+            y = a.y;
+    }
+    return { x, y };
+}
+/**
+ * Tells, point by point (`k` is the point's column: its place among all the pathway's points, shown or not), whether a point
+ * is the first of its species, kept for the pathways of one diagram. Points with the same column,
+ * energy and name are one species, unless both have a structure drawn and those differ (two pathways
+ * that drew a structure each for it). A structure drawn by hand always shows, wherever its pathway
+ * comes; a point with none drawn is the species another point drew (whichever pathway is first), or
+ * else the species an earlier point had a file geometry for, and not another copy of it.
+ */
+function speciesTracker(paths) {
+    const baseOf = (k, q) => `${k}|${q.g}|${q.label}`;
+    const hasDrawn = (q) => !!q.drawn?.atoms.length;
+    const drawnAt = new Set();
+    for (const p of paths)
+        p.points.forEach((q, k) => { if (q.g !== null && isFinite(q.g) && hasDrawn(q))
+            drawnAt.add(baseOf(k, q)); });
+    const seen = new Map();
+    return (k, q) => {
+        const base = baseOf(k, q);
+        const sig = hasDrawn(q) ? speciesSig(q.drawn) : '';
+        const had = seen.get(base);
+        if (!sig && drawnAt.has(base))
+            return false;
+        if (!had) {
+            seen.set(base, new Set([sig]));
+            return true;
+        }
+        // (no structure drawn here: the species an earlier point had geometry for; a drawn one that differs is another)
+        if (!sig || had.has(sig))
+            return false;
+        had.add(sig);
+        return true;
+    };
+}
+/** Bond looks whose two ends are not alike (a wedge's narrow end, a dative bond's donor); every other look reads the same from either end. */
+const DIRECTED = new Set(['wedge', 'hashWedge', 'hash', 'hollowWedge', 'wavyWedge', 'dative']);
+/**
+ * What makes one drawn structure another species than a second: its atoms (element, charge, isotope,
+ * radical, label) and where they sit from its corner, and its bonds (order and look, a wedge's
+ * direction), so ethane and ethene, or the two ways round a stereocenter, drawn on the same points
+ * differ. With `labels` false the labels are left out (finding a structure in a drawing again: a file
+ * may write OH for an oxygen left unlabeled).
+ */
+export function speciesSig(c, labels = true) {
+    if (!c.atoms.length)
+        return '';
+    const x0 = minOf(c.atoms.map((a) => a.x)), y0 = minOf(c.atoms.map((a) => a.y));
+    // (the label is written with its length, so a ',' or '|' in it can't run into the next field)
+    const key = (a) => `${a.z}:${a.charge ?? 0}:${a.isotope ?? 0}:${a.radical ?? ''}:${labels ? `${(a.label ?? '').length}=${a.label ?? ''}` : ''}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`;
+    const at = new Map(c.atoms.map((a) => [a.id, key(a)]));
+    const bonds = c.bonds.flatMap((b) => {
+        const p = at.get(b.a1), q = at.get(b.a2);
+        if (p === undefined || q === undefined)
+            return [];
+        const ends = !DIRECTED.has(b.display) && p > q ? `${q}>${p}` : `${p}>${q}`;
+        return [`${ends}:${b.order}:${b.display}`];
+    });
+    return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',');
+}
+/** How near (points) an atom must sit to where a structure's stored atom was drawn to be that atom. */
+const SAME_PLACE = 0.06;
+/** A structure of fewer atoms than this is found by most of its atoms only right where it was drawn (review of #1405). */
+const SMALL_SPECIES = 4;
+/** At most this many stored and diagram atom pairs are tried for a structure with no known place (a huge one stays as it is). */
+const MOST_PAIRS = 200000;
+/**
+ * The structures on the diagram (`frags`, of those not yet taken) that are a species' stored structure `c` with
+ * atoms changed by hand: the shift `off` from the stored atoms to the diagram that puts most of them (at least
+ * half) on an atom of the same element and at least two on an atom, at a place `near` accepts (`bb`: the stored
+ * structure's box; `far`: how far that is from where the species is drawn, in points; `L`: the bond length);
+ * the structures holding those atoms (and a piece of it moved whole a little by hand); and each of their atoms
+ * to the stored atom it is (by place and element; by place, an element changed; by its piece, one moved; or by
+ * the atoms it is bonded to, one moved), or to null (one added by hand). Null when none is.
+ * `spot`: the shift that puts the stored structure where the last drawing put it, when known: then only shifts
+ * within half a bond length of it count, whatever its size, so a structure put on by hand in its column (with
+ * more atoms of its elements than the edited species has left) stays as it is, and a species of two atoms with
+ * one of them moved or deleted is found by the other, right where it was drawn (outside review of #1287).
+ * A structure of one atom is never found so (any atom of its element would be it), and without `spot` a small one
+ * only within half a bond length of where it is drawn, so a structure put on by hand in its column stays (review of #1405).
+ */
+function byMostAtoms(doc, c, frags, bb, L, near, far, spot) {
+    const stored = c.atoms.filter((a) => !a.multi);
+    if (stored.length < 2 || !frags.length)
+        return null;
+    const small = stored.length < SMALL_SPECIES;
+    const live = frags.flatMap((g) => g.atoms.map((x) => ({ x, a: doc.atoms.get(x), g }))).filter((l) => l.a && !l.a.multi);
+    // (the atoms on the diagram by where they sit, to a grid of SAME_PLACE, for the count of each shift)
+    const cell = (x, y) => `${Math.round(x / SAME_PLACE)},${Math.round(y / SAME_PLACE)}`;
+    const grid = new Map();
+    for (const l of live)
+        for (const dx of [-1, 0, 1])
+            for (const dy of [-1, 0, 1]) {
+                const key = cell(l.a.x + dx * SAME_PLACE, l.a.y + dy * SAME_PLACE);
+                const list = grid.get(key);
+                if (list)
+                    list.push(l);
+                else
+                    grid.set(key, [l]);
+            }
+    const at = (x, y, z) => (grid.get(cell(x, y)) ?? []).find((l) => (z === undefined || l.a.z === z) && Math.abs(l.a.x - x) < SAME_PLACE && Math.abs(l.a.y - y) < SAME_PLACE);
+    const need = Math.ceil(stored.length / 2);
+    // (each shift that puts a stored atom on an atom of its element, at the species' place: those nearest where it
+    // is drawn counted first, at most 4000 of them. With `spot`, only the atoms near each stored atom's drawn place
+    // are looked at, from a grid of bond lengths, so a structure of thousands of atoms isn't tried pair by pair)
+    const reach = 0.5 * L;
+    const tried = new Set();
+    const shifts = [];
+    const consider = (s0, l) => {
+        if (l.a.z !== s0.z)
+            return;
+        const off = { x: l.a.x - s0.x, y: l.a.y - s0.y };
+        const f = spot ? Math.hypot(off.x - spot.x, off.y - spot.y) : far(off, bb);
+        if ((spot || small) && f > reach)
+            return;
+        if (!near(off, bb))
+            return;
+        const key = cell(off.x, off.y);
+        if (tried.has(key))
+            return;
+        tried.add(key);
+        shifts.push({ off, f });
+    };
+    if (spot) {
+        const coarse = new Map();
+        const box = (x, y) => `${Math.floor(x / L)},${Math.floor(y / L)}`;
+        for (const l of live) {
+            const key = box(l.a.x, l.a.y);
+            const list = coarse.get(key);
+            if (list)
+                list.push(l);
+            else
+                coarse.set(key, [l]);
+        }
+        for (const s0 of stored) {
+            const tx = s0.x + spot.x, ty = s0.y + spot.y;
+            for (const dx of [-1, 0, 1])
+                for (const dy of [-1, 0, 1])
+                    for (const l of coarse.get(box(tx + dx * L, ty + dy * L)) ?? [])
+                        consider(s0, l);
+        }
+    }
+    else {
+        let pairs = 0;
+        pairsLoop: for (const s0 of stored)
+            for (const l of live) {
+                if (++pairs > MOST_PAIRS)
+                    break pairsLoop;
+                consider(s0, l);
+            }
+    }
+    shifts.sort((p, q) => p.f - q.f);
+    let best = null;
+    for (const { off, f } of shifts.slice(0, 4000)) {
+        let n = 0, placed = 0;
+        for (const a of stored) {
+            if (at(a.x + off.x, a.y + off.y, a.z)) {
+                n++;
+                placed++;
+            }
+            else if (at(a.x + off.x, a.y + off.y))
+                placed++;
+        }
+        // (the most atoms in place; of shifts that place as many, the one nearest where the species was drawn. A species
+        // of two atoms with one moved or deleted: the other, right where it was drawn)
+        const enough = placed >= 2 || (stored.length === 2 && !!spot && f < SAME_PLACE);
+        if (n >= need && enough && (!best || n > best.n))
+            best = { off, n, far: f };
+    }
+    if (!best)
+        return null;
+    const { off } = best;
+    // the stored atoms matched: by place and element, then by place (an element changed)
+    const map = new Map(), taken = new Set();
+    const take = (a, l) => { if (l && !taken.has(l.x)) {
+        map.set(l.x, a.id);
+        taken.add(l.x);
+    } };
+    for (const a of stored)
+        take(a, at(a.x + off.x, a.y + off.y, a.z));
+    // (with the structures holding an atom at a stored atom's place whose element was changed: a separate ion or
+    // piece of it with every atom's element changed, Cl made Br beside Na, is the species' too; outside review of #1287)
+    const here = new Set(stored.flatMap((a) => { const l = at(a.x + off.x, a.y + off.y); return l ? [l.x] : []; }));
+    const found = frags.filter((g) => g.atoms.some((x) => taken.has(x) || here.has(x)));
+    const inFound = new Set(found.flatMap((g) => g.atoms));
+    const tookIds = new Set([...map.values()]);
+    for (const a of stored)
+        if (!tookIds.has(a.id)) {
+            const l = at(a.x + off.x, a.y + off.y);
+            if (l && inFound.has(l.x))
+                take(a, l);
+        }
+    // then a separate piece of it none of whose atoms is in place, moved whole by hand (up to 3 bond lengths): the
+    // structure left with its atoms where they sit from each other, nearest where it was (review of #1405)
+    const matchedIds = new Set([...map.values()]);
+    for (const piece of drawnPieces(c)) {
+        const own = piece.filter((a) => !a.multi);
+        if (!own.length || own.some((a) => matchedIds.has(a.id)))
+            continue;
+        // (its fingerprint with its multicentre points, as the diagram's structures' are: a piece holding one is found)
+        const sig = drawnSig(piece), corner = cornerOf(piece);
+        let pick = null;
+        for (const g of frags) {
+            if (found.includes(g) || g.sig !== sig)
+                continue;
+            const po = { x: g.corner.x - corner.x, y: g.corner.y - corner.y };
+            const d = Math.hypot(po.x - off.x, po.y - off.y);
+            if (d <= 3 * L && (!pick || d < pick.d))
+                pick = { g, d };
+        }
+        if (!pick)
+            continue;
+        const keyAt = new Map(piece.map((a) => [drawnKey(a, corner), a]));
+        for (const x of pick.g.atoms) {
+            const a = doc.atoms.get(x);
+            const s = a && keyAt.get(drawnKey(a, pick.g.corner));
+            if (s) {
+                map.set(x, s.id);
+                taken.add(x);
+                matchedIds.add(s.id);
+            }
+        }
+        found.push(pick.g);
+        for (const x of pick.g.atoms)
+            inFound.add(x);
+    }
+    // then by its bonds (an atom moved): the one atom not yet matched bonded to every matched atom the stored one is bonded to
+    // (each stored atom to its copy found so far, kept up to date, and each stored atom's bonded atoms: not worked out
+    // again for each atom, which a structure of thousands of atoms would take long over; outside review of #1287)
+    const toLive = () => new Map([...map].filter(([, id]) => id !== null).map(([x, id]) => [id, x]));
+    const back = toLive();
+    const bonded = new Map();
+    for (const b of c.bonds) {
+        for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) {
+            const list = bonded.get(p);
+            if (list)
+                list.push(q);
+            else
+                bonded.set(p, [q]);
+        }
+    }
+    for (const a of stored) {
+        if (back.has(a.id))
+            continue;
+        const nb = (bonded.get(a.id) ?? []).map((id) => back.get(id)).filter((x) => x !== undefined);
+        if (!nb.length)
+            continue;
+        const cands = [...inFound].filter((x) => !taken.has(x) && !doc.atoms.get(x)?.multi && nb.every((y) => [...(doc.adj.get(x) ?? [])].some((b) => { const bd = doc.bonds.get(b); return !!bd && (bd.a1 === y || bd.a2 === y); })));
+        if (cands.length === 1) {
+            take(a, live.find((l) => l.x === cands[0]));
+            if (taken.has(cands[0]))
+                back.set(a.id, cands[0]);
+        }
+    }
+    // (multicentre points by the atoms they stand for: matched with their stored ones where those name the same atoms)
+    for (const x of inFound) {
+        const m = doc.atoms.get(x);
+        if (!m?.multi || taken.has(x))
+            continue;
+        const ids = m.multi.map((y) => map.get(y)).filter((id) => id !== undefined && id !== null).sort((p, q) => p - q).join();
+        const own = c.atoms.find((a) => a.multi && !back.has(a.id) && [...a.multi].sort((p, q) => p - q).join() === ids);
+        if (own) {
+            map.set(x, own.id);
+            taken.add(x);
+            back.set(own.id, x);
+        }
+    }
+    // the rest, added by hand
+    for (const x of inFound)
+        if (!map.has(x))
+            map.set(x, null);
+    return { off, found, map, n: best.n, far: best.far };
+}
+/**
+ * The atoms of stored structure `c` as the diagram now has them (`toDrawn`: each atom there to its stored atom's
+ * number, a new number for one added; `off`: the shift from the stored structure to the diagram): a stored atom
+ * kept as it was where its copy is as drawn, else as its copy now is; an atom added there added; one deleted there gone.
+ */
+function atomsAsEdited(doc, c, toDrawn, off, grps) {
+    const was = new Map(c.atoms.map((a) => [a.id, a]));
+    const near = (p, q) => Math.abs(p - q) < 0.01;
+    const ids = (list) => list?.map((y) => toDrawn.get(y)).filter((y) => y !== undefined);
+    // (`grps`, filled here: each group number the canvas gave the atoms to the stored structure's own, by the stored
+    // atom each is, or a new one beside them; so an edited atom stays in its group with those kept as stored, not in
+    // a group of its own; outside review of #1287)
+    const used = new Set();
+    for (const [x, id] of toDrawn) {
+        const g = doc.atoms.get(x)?.grp, mine = was.get(id)?.grp;
+        if (g !== undefined && mine !== undefined && !grps.has(g) && !used.has(mine)) {
+            grps.set(g, mine);
+            used.add(mine);
+        }
+    }
+    let nextGrp = 1 + maxOf([0, ...c.atoms.map((a) => a.grp ?? 0), ...c.shapes.map((sh) => sh.grp ?? 0)]);
+    const grpOf = (g) => { let n = grps.get(g); if (n === undefined)
+        grps.set(g, (n = nextGrp++)); return n; };
+    return [...toDrawn].flatMap(([x, id]) => {
+        const live = doc.atoms.get(x);
+        if (!live)
+            return [];
+        const a = was.get(id);
+        if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && (a.label ?? '') === (live.label ?? '') && (a.charge ?? 0) === (live.charge ?? 0)
+            && !!a.hideCharge === !!live.hideCharge && (a.radical ?? '') === (live.radical ?? '') && (a.isotope ?? 0) === (live.isotope ?? 0))
+            return [a];
+        const { id: _id, turnMorph: _t, grp, ...rest } = structuredClone(live);
+        const multi = ids(rest.multi), ringOf = ids(rest.ringOf);
+        return [{ ...rest, id, x: live.x - off.x, y: live.y - off.y, ...(multi ? { multi } : {}), ...(ringOf ? { ringOf } : {}), ...(grp !== undefined ? { grp: grpOf(grp) } : {}), ...(a?.turnMorph ? { turnMorph: a.turnMorph } : {}) }];
+    });
+}
+/**
+ * An atom's part of a drawn structure's fingerprint: its element and where it sits from `from`. Not its
+ * charge: a circled charge put on by hand changes its atom's, and the structure is still the one drawn there.
+ */
+function drawnKey(a, from) {
+    return `${a.z}:${Math.round((a.x - from.x) * 10)}:${Math.round((a.y - from.y) * 10)}`;
+}
+/** A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner (so it is found again to be drawn anew). */
+export function drawnSig(atoms) {
+    if (!atoms.length)
+        return '';
+    const x0 = minOf(atoms.map((a) => a.x)), y0 = minOf(atoms.map((a) => a.y));
+    // (not labels: a file may write OH for an oxygen we leave unlabelled)
+    return atoms.map((a) => drawnKey(a, { x: x0, y: y0 })).sort().join(',');
+}

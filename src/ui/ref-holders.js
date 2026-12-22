@@ -1,0 +1,73 @@
+// The open files that keep references, as the References window sees them: a document (its
+// citations and bibliography use them) and a presentation or design (its slides' reference lines
+// and References slide use them). Each change goes through the file's own history (one undo step).
+import { citeCounts, citationWarning, citeSuper, fieldOrder, forgetShownText, withCitesRaised } from '../document/references';
+import { citeFormat } from '../document/cite-styles';
+const times = (n) => (n === 1 ? 'once' : `${n} times`);
+/** A document's references. `changed`: after each change (the unsaved mark). */
+export function docHolder(key, name, file, changed) {
+    return {
+        key, name, kind: 'Document',
+        refs: () => file.t.references ?? [],
+        // (a reference made another paper, or its details changed, no longer shows the manager's kept text of it: same undo step)
+        setRefs: (label, refs) => { file.ed.update({ ...forgetShownText(file.t, refs), references: refs }, label); changed(); },
+        citeStyle: () => file.t.citeStyle,
+        citeOptions: () => file.t.citeOptions,
+        // citations go up into superscript or down onto the line as the style has them
+        setStyle: (style, options) => {
+            // (in table cells, notes, text boxes, headers and footers too)
+            const t = withCitesRaised(file.t, citeSuper(citeFormat(style, options)));
+            file.ed.update({ ...t, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined }, 'Citation Style');
+            changed();
+        },
+        uses: () => citeCounts(file.t),
+        useText: (n) => (n ? `cited ${times(n)}` : 'not cited'),
+        deleteNote: (ids) => {
+            // (citations, not uses: one citation of two of them is 1)
+            const want = new Set(ids), t = file.t;
+            const n = fieldOrder(t).filter((o) => { const c = t.objects[o]; return c?.kind === 'cite' && (c.refs ?? []).some((id) => want.has(id)); }).length;
+            const it = ids.length === 1 ? 'it' : 'them';
+            return n ? `${n === 1 ? 'a citation' : `${n} citations`} of ${it} ${n === 1 ? 'shows [?] or is' : 'show [?] or are'} omitted, and the bibliography omits ${it}.` : '';
+        },
+        warning: () => citationWarning(file.t),
+        manager: {
+            get: () => file.t.citeManager,
+            set: (app) => { file.ed.update({ ...file.t, citeManager: app }, 'Citation Manager'); changed(); },
+        },
+    };
+}
+/** How many slides show each reference (a References slide doesn't count). */
+export function slideUses(deck) {
+    const out = new Map();
+    for (const s of deck.slides)
+        for (const id of new Set(s.refs ?? []))
+            out.set(id, (out.get(id) ?? 0) + 1);
+    return out;
+}
+/** A presentation's or design's references. */
+export function deckHolder(key, name, deck, design, changed) {
+    const cur = () => deck.settings.refs ?? { list: [] };
+    return {
+        key, name, kind: design ? 'Design' : 'Presentation',
+        refs: () => deck.references,
+        setRefs: (label, refs) => { deck.setRefs({ ...cur(), list: refs }, label); changed(); },
+        citeStyle: () => deck.settings.refs?.style,
+        citeOptions: () => deck.settings.refs?.options,
+        setStyle: (style, options) => {
+            const next = { ...cur(), style, ...(Object.keys(options).length ? { options } : {}) };
+            if (!Object.keys(options).length)
+                delete next.options;
+            deck.setRefs(next, 'Citation Style');
+            changed();
+        },
+        uses: () => slideUses(deck),
+        useText: (n) => (n ? `on ${n} slide${n === 1 ? '' : 's'}` : design ? 'not shown' : 'on no slide'),
+        deleteNote: (ids) => {
+            // (slides, not uses: two references on one slide are on 1 slide)
+            const want = new Set(ids);
+            const n = deck.slides.filter((s) => (s.refs ?? []).some((id) => want.has(id))).length;
+            const one = ids.length === 1;
+            return n ? `${one ? 'its' : 'their'} lines come off the ${n === 1 ? 'slide' : `${n} slides`} that ${n === 1 ? 'shows' : 'show'} ${one ? 'it' : 'them'}.` : '';
+        },
+    };
+}

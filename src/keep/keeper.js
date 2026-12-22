@@ -1,0 +1,1158 @@
+// Keeping work safe, for every kind of tab: recovery copies of unsaved work and the offer to
+// reopen them after a crash, AutoSave, Version History, and the shared-folder checks (a file
+// changed on disk or open somewhere else, OneDrive's conflict copies). The workspace calls in
+// before and after each save; a timer does the rest.
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { browserVersionKey } from './version-handles';
+import { samePath } from '../io/same-path';
+import { keepStore } from './store';
+import { Recovery, BEAT_MS } from './recovery';
+import { Versions, contentHash } from './versions';
+import { AutoSaveClock } from './autosave';
+import { parseKeepPrefs } from './prefs';
+import { sameStamp, savedOverCheck, lockPath, lockText, lockSession, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld } from './shared';
+import { notice, closeNotice, hasNotice, choose, recoverDialog, versionDialog, optionsDialog, when } from '../ui/keep-ui';
+const desktop = isTauri();
+/** How often the timer looks for work. */
+const TICK_MS = 2000;
+/** The "told" mark for a tab whose file has gone missing. */
+const MISSING = 'missing';
+/** The notice about tabs with no recovery copy. */
+const UNCOPIED = 'recovery-uncopied';
+/** How often files are checked for changes made elsewhere, and for lock files. */
+const DISK_MS = 5000;
+const LOCK_MS = 15000;
+/** The web version's browser lock for a running session is this plus the session's id. */
+const SESSION_LOCK = 'chemweave-session:';
+/** Where a file's versions are filed: its path, or in a browser its name. */
+/** When a kept version was saved, for the name of the tab that opens it ("Dec 4, 14.05"). Save As
+ *  suggests the tab name, so it holds no character a Windows file name can't (a dot, not a colon,
+ *  between hours and minutes). */
+export function versionStamp(at) {
+    const d = new Date(at), two = (n) => String(n).padStart(2, '0');
+    return `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}.${two(d.getMinutes())}`;
+}
+async function versionKey(ref, name, look = false) {
+    if (ref.kind === 'path')
+        return ref.path;
+    // (a browser file by a key of its own, not its name alone: two files of one name in different folders have one each;
+    // `look`, for Version History, claims none)
+    if (ref.kind === 'handle')
+        return browserVersionKey(ref.handle, name, undefined, look);
+    return null;
+}
+/**
+ * A modal window is open (one opened with showModal(); tool windows opened with show() stay open
+ * beside the work), or the system's Save Changes question, which no dialog element shows.
+ */
+function modalOpen() {
+    if (saveQuestionOpen())
+        return true;
+    for (const d of document.querySelectorAll('dialog[open]')) {
+        // (src/ui/modal-guard.ts marks every modal window; :modal where the browser knows it)
+        if (d.classList.contains('is-modal'))
+            return true;
+        try {
+            if (d.matches(':modal'))
+                return true;
+        }
+        catch { /* an older browser */ }
+    }
+    return false;
+}
+function sameRef(a, b) {
+    if (a.kind === 'path' && b.kind === 'path')
+        return a.path === b.path;
+    if (a.kind === 'handle' && b.kind === 'handle')
+        return a.handle === b.handle;
+    return false;
+}
+export class Keeper {
+    host;
+    recovery;
+    versions;
+    auto = new AutoSaveClock();
+    me = { user: '', host: '' };
+    meAsked = null;
+    /** Lock files this app wrote, by tab. */
+    locks = new Map();
+    /** Who else has each tab's file open, as last told. */
+    holders = new Map();
+    /** Whether each tab's OneDrive conflict copy was there when last checked. */
+    conflicts = new Map();
+    /** Tabs AutoSave leaves alone until they are saved by hand (a failed AutoSave, or changes on disk to settle). */
+    paused = new Set();
+    /** Changed-on-disk notices shown, by tab: the disk's stamp they were about. */
+    told = new Map();
+    /** Tabs AutoSave holds off only because their file went missing (a file coming back as it was lifts just these). */
+    missingPaused = new Set();
+    /**
+     * Writes of each tab's file under way now (an AutoSave and a Save can overlap): the file changes
+     * under the disk checks, so they leave it alone. Counted up in beforeWrite, down in written().
+     */
+    writing = new Map();
+    /** Writes started, by tab: a disk check that began before a write isn't trusted after it. */
+    writes = new Map();
+    saving = false;
+    pointerDown = false;
+    /** When the last key, wheel turn or pointer press came: a big drawing takes a moment to save, so not in the middle of typing or panning. */
+    lastInput = 0;
+    lastCopy = 0;
+    lastBeat = 0;
+    lastDisk = 0;
+    lastLocks = 0;
+    checking = false;
+    timer = 0;
+    ended = false;
+    constructor(host, store = keepStore()) {
+        this.host = host;
+        this.recovery = new Recovery(store);
+        // the desktop app runs one copy at a time (its single-instance plugin)
+        this.recovery.oneCopy = desktop;
+        this.versions = new Versions(store);
+        if (!desktop)
+            this.holdLock();
+    }
+    /**
+     * The web version holds a browser lock for as long as the page runs, so a start soon after a
+     * reload can tell at once that the page before it has stopped and offer its copies, instead of
+     * taking it for another window still running until its beat is two minutes old.
+     */
+    holdLock() {
+        const locks = typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null;
+        if (!locks?.request || !locks.query)
+            return;
+        void locks.request(SESSION_LOCK + this.recovery.session, () => {
+            this.recovery.holdsLock = true;
+            return new Promise(() => { }); // held until the page goes
+        }).catch(() => { });
+        this.recovery.heldNow = async () => {
+            const q = await locks.query();
+            return new Set((q.held ?? []).flatMap((l) => (l.name?.startsWith(SESSION_LOCK) ? [l.name.slice(SESSION_LOCK.length)] : [])));
+        };
+    }
+    /**
+     * Before the web version reloads itself for a new version: copy every tab with unsaved changes
+     * now, so the copies are offered as soon as the page is back. False when that can't be promised
+     * (recovery copies are switched off, or a copy failed): the browser's own "Leave site?" question
+     * then stays.
+     */
+    async keepForReload() {
+        if (!this.ws.anyDirty)
+            return true;
+        if (this.prefs.recoveryMinutes <= 0 || this.ended)
+            return false;
+        try {
+            await this.copyNow();
+        }
+        catch {
+            return false;
+        }
+        if (!this.workKept())
+            return false;
+        // (offered straight after the reload even where the browser has no locks)
+        await this.recovery.stop().catch(() => { });
+        return true;
+    }
+    /** Every tab with unsaved changes has a recovery copy of it as it is now. */
+    workKept() {
+        return !this.ended && this.ws.fileTabs.every((t) => !t.dirty || this.recovery.copied(t.id, this.ws.token(t)));
+    }
+    get ws() {
+        return this.host.ws;
+    }
+    get prefs() {
+        return this.host.prefs();
+    }
+    /**
+     * Who is using the app here (written in lock files), asked once: files can open before start()
+     * (the tabs reopened after an update), and their locks must say who has them.
+     */
+    whoAmI() {
+        this.meAsked ??= desktop ? invoke('who_am_i').then((m) => { this.me = m; }, () => { }) : Promise.resolve();
+        return this.meAsked;
+    }
+    /**
+     * Once settings are read (and after the tabs kept over an update are open again): start the
+     * timer, offer any left-over copies, tidy old versions. `restartMade`: the first start after an
+     * update, whose tabs were kept then. Copies left by the run that kept them (stopped after keeping
+     * them, before it could tidy up) are the same tabs, open again now: they are not offered at start
+     * (Recover Unsaved Work still has them).
+     */
+    async start(restartMade) {
+        for (const type of ['keydown', 'wheel', 'pointerdown'])
+            window.addEventListener(type, () => { this.lastInput = Date.now(); }, true);
+        window.addEventListener('pointerdown', () => { this.pointerDown = true; }, true);
+        window.addEventListener('pointerup', () => { this.pointerDown = false; }, true);
+        window.addEventListener('pointercancel', () => { this.pointerDown = false; }, true);
+        window.addEventListener('focus', () => { this.lastDisk = 0; this.lastLocks = 0; });
+        if (desktop) {
+            await this.whoAmI();
+            await this.clearStrayLocks().catch(() => { });
+        }
+        this.timer = window.setInterval(() => void this.tick(), TICK_MS);
+        // files opened before the timer started (a workspace, a file given when starting)
+        for (const t of this.ws.fileTabs)
+            if (t.ref.kind === 'path')
+                void this.checkLocks(t);
+        try {
+            let left = (await this.recovery.leftOver(this.prefs.recoveryDays)).filter((s) => !s.offered);
+            if (restartMade !== undefined) {
+                for (const s of left)
+                    if (s.started <= restartMade)
+                        await this.recovery.markOffered(s).catch(() => { });
+                left = left.filter((s) => s.started > restartMade);
+            }
+            if (left.length)
+                await this.offer(left, true);
+        }
+        catch { /* nothing to offer */ }
+        void this.versions.tidy({ keep: this.prefs.versionsKeep, days: this.prefs.versionsDays }).catch(() => { });
+    }
+    /** The app is closing normally (after the unsaved-changes questions): copies and locks go. */
+    async end() {
+        if (this.ended)
+            return;
+        this.ended = true;
+        clearInterval(this.timer);
+        await Promise.all([...new Set(this.locks.values())].map((p) => this.removeLock(p, this.recovery.session)));
+        this.locks.clear();
+        await this.recovery.end().catch(() => { });
+    }
+    // ---------------------------------------------------------------- the timer
+    /**
+     * Something is being dragged, or a modal window is open: not the moment to save. Tool windows
+     * (Symbol, a sheet's PivotTable fields) stay open beside the work, so they don't count.
+     */
+    busy() {
+        return this.pointerDown || Date.now() - this.lastInput < 400 || modalOpen();
+    }
+    async tick() {
+        if (this.ended)
+            return;
+        const now = Date.now();
+        const p = this.prefs;
+        // AutoSave, one tab at a time
+        if (!this.saving && !this.busy()) {
+            const due = this.auto.due(this.ws.fileTabs.map((t) => ({ id: t.id, token: this.ws.token(t), dirty: t.dirty, on: this.autoOn(t) })), now, p.autoSaveSeconds * 1000);
+            const tab = this.ws.tabs.find((t) => t.id === due[0]);
+            if (tab) {
+                this.saving = true;
+                try {
+                    await this.ws.save(tab, 'autosaved');
+                }
+                finally {
+                    this.saving = false;
+                    this.auto.done(tab.id);
+                }
+            }
+        }
+        // recovery copies, and saying the app is still running
+        if (p.recoveryMinutes > 0) {
+            if (now - this.lastCopy >= p.recoveryMinutes * 60_000 && !this.busy()) {
+                this.lastCopy = this.lastBeat = now;
+                await this.copyNow().catch(() => { });
+                if (this.workKept())
+                    this.host.allKept?.();
+            }
+            else if (now - this.lastBeat >= BEAT_MS) {
+                this.lastBeat = now;
+                await this.recovery.beat().catch(() => { });
+            }
+        }
+        else if (this.lastCopy) {
+            // switched off: the copies made so far go
+            this.lastCopy = 0;
+            await this.recovery.end().catch(() => { });
+        }
+        if (this.checking)
+            return;
+        this.checking = true;
+        try {
+            if (now - this.lastDisk >= DISK_MS) {
+                this.lastDisk = now;
+                for (const t of this.ws.fileTabs)
+                    if (this.ws.tabs.includes(t))
+                        await this.checkDisk(t);
+            }
+            if (desktop && now - this.lastLocks >= LOCK_MS) {
+                this.lastLocks = now;
+                for (const t of this.ws.fileTabs)
+                    if (t.ref.kind === 'path')
+                        await this.checkLocks(t);
+            }
+        }
+        finally {
+            this.checking = false;
+        }
+    }
+    /** A tab reopened after an update: the copy it opened from is its recovery copy (when it hasn't changed since). */
+    adopt(t, file, data, token = this.ws.token(t)) {
+        if (this.ended || !t.dirty)
+            return;
+        // (`token`: its edit count when it was opened from the copy, so a change since is copied again)
+        void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token, v3000: !!t.v3000, ketJson: !!t.ketJson }, file, data).catch(() => { });
+    }
+    /** Copy every tab with unsaved changes now (and delete copies no longer needed). */
+    copyNow() {
+        const ws = this.ws, host = this.host;
+        // (whether its drawing is lent out, and what it holds, are read when its turn comes to be
+        // copied: the copies wait for others being made first, and a structure may be drawn meanwhile)
+        // (its name, file and how the file is written are read together, when its turn comes, as its token is:
+        // a Save As meanwhile changes them all, never the format alone beside the old name)
+        const tabs = ws.fileTabs.map((t) => ({
+            id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
+            dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
+            get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; },
+        }));
+        return this.recovery.copy(tabs).finally(() => this.tellUncopied());
+    }
+    /** The tabs with no recovery copy of their latest changes, as last told. */
+    uncopied = new Set();
+    /**
+     * After a round of copies: tabs that couldn't be copied are said once, in one notice, and not
+     * again each time they are tried (until one is copied, saved or closed, and fails anew).
+     */
+    tellUncopied() {
+        if (this.ended)
+            return;
+        const failed = [...this.recovery.failed].filter(([id]) => this.ws.fileTabs.some((t) => t.id === id && t.dirty));
+        const fresh = failed.some(([id]) => !this.uncopied.has(id));
+        const fewer = failed.length < this.uncopied.size;
+        this.uncopied = new Set(failed.map(([id]) => id));
+        if (!failed.length) {
+            closeNotice(UNCOPIED);
+            return;
+        }
+        // (a notice still showing is made to name only the tabs it is still about)
+        if (!fresh && !(fewer && hasNotice(UNCOPIED)))
+            return;
+        console.warn('A recovery copy could not be made', failed[0][1]);
+        this.sayUncopied();
+    }
+    /** Say which tabs have no recovery copy of their latest changes. */
+    sayUncopied() {
+        const tabs = this.ws.fileTabs.filter((t) => this.uncopied.has(t.id));
+        if (!tabs.length) {
+            closeNotice(UNCOPIED);
+            return;
+        }
+        const names = tabs.length < 3 ? tabs.map((t) => t.name).join(' and ') : `${tabs.length} files`;
+        // (Save leaves the notice until the file is saved: a canceled Save As settles nothing)
+        notice(UNCOPIED, `Couldn’t make a recovery copy of ${names}`, `${tabs.length < 3 ? '' : `${tabs.map((t) => t.name).join(', ')}.\n`}Your work is still here, but the latest changes couldn’t be recovered after a crash: save ${tabs.length > 1 ? 'these files' : 'this file'} now.`, [
+            ...(tabs.length === 1 ? [{ label: 'Save', run: () => void this.ws.save(tabs[0]), main: true, stay: true }] : []),
+            { label: 'Dismiss', run: () => { } },
+        ]);
+    }
+    /** A tab saved or closed needs no recovery copy: a notice still showing names only the others, or goes. */
+    copyNotNeeded(tab) {
+        if (this.uncopied.delete(tab.id) && hasNotice(UNCOPIED))
+            this.sayUncopied();
+    }
+    // ---------------------------------------------------------------- AutoSave
+    /** Whether AutoSave is holding off a tab until it is saved by hand. */
+    isPaused(t) {
+        return this.paused.has(t.id);
+    }
+    /** Hold AutoSave off a tab until it is saved by hand (a tab reopened after an update whose file has moved, or that was held off before). */
+    pause(t) {
+        this.paused.add(t.id);
+        this.missingPaused.delete(t.id);
+    }
+    /** Whether AutoSave is on for a tab (its own switch, or the option), whatever else stops it. */
+    autoSaveWanted(t) {
+        return t.autoSave ?? this.prefs.autoSave;
+    }
+    autoOn(t) {
+        return this.autoSaveWanted(t) && this.ws.canAutoSave(t) && !this.paused.has(t.id);
+    }
+    /** File > AutoSave: switch it for the tab showing. A tab never saved is saved first. */
+    async toggleAutoSave(tab) {
+        const on = !this.autoSaveWanted(tab);
+        if (on && !this.ws.canAutoSave(tab)) {
+            const ext = extensionOf(tab.name);
+            if (tab.ref.kind !== 'none' && ['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext)) {
+                this.host.flash(`AutoSave is off for .${ext} files, which keep only one sheet's values. Save as .xlsx (File ▸ Save As) to use AutoSave.`, 8000);
+                return;
+            }
+            if (tab.ref.kind !== 'none' && ['rtf', 'odt'].includes(ext)) {
+                this.host.flash(`AutoSave is off for .${ext} files, which keep structures only as pictures. Save as .docx (File ▸ Save As) to use AutoSave.`, 8000);
+                return;
+            }
+            if (!desktop && tab.ref.kind === 'none' && !('showSaveFilePicker' in window)) {
+                this.host.flash('AutoSave needs a browser that can save back to a file (Chrome or Edge), or the desktop app.', 8000);
+                return;
+            }
+            this.host.flash('Choose where to save the file; AutoSave then keeps it saved.', 5000);
+            if (!(await this.ws.saveAs(tab)) || !this.ws.canAutoSave(tab))
+                return;
+        }
+        tab.autoSave = on;
+        this.paused.delete(tab.id);
+        this.host.flash(on ? `AutoSave on for ${tab.name}: it saves automatically ${this.prefs.autoSaveSeconds} seconds after the last change.` : `AutoSave off for ${tab.name}: press Ctrl+S to save.`, 5000);
+        this.host.refresh();
+    }
+    // ---------------------------------------------------------------- the workspace's save hooks
+    async beforeWrite(tab, ref, name, how) {
+        if (ref.kind === 'none')
+            return 'go';
+        const p = this.prefs;
+        // saving over a file someone or something else has changed since it was opened or saved here
+        if (sameRef(tab.ref, ref) && (tab.stamp || tab.stampUnknown) && p.changedOnDisk !== 'ignore' && !this.isWriting(tab)) {
+            const writes = this.writes.get(tab.id) ?? 0;
+            const disk = await stampOf(ref);
+            // (a path the browser can't look at is taken as gone, as before: AutoSave waits rather than writing a new file)
+            const missing = disk ? undefined : ref.kind === 'path' ? (desktop ? await fileMissing(ref.path) : true) : undefined;
+            // (another save of this tab started meanwhile: the stamp may be its half-written file)
+            const ours = this.isWriting(tab) || (this.writes.get(tab.id) ?? 0) !== writes;
+            const seen = ours ? null : savedOverCheck(tab.stamp, !!tab.stampUnknown, disk, missing);
+            // the file has gone missing (moved, or a sync or drive away for a moment): AutoSave waits
+            // rather than making a new file in its place; saving by hand recreates it
+            if (seen === 'missing') {
+                if (how === 'autosaved' && ref.kind === 'path') {
+                    this.missing(tab);
+                    return 'stop';
+                }
+            }
+            else if (seen) {
+                const unknown = seen === 'unknown';
+                if (how === 'autosaved') {
+                    if (disk) {
+                        this.paused.add(tab.id);
+                        await this.changedOnDisk(tab, disk, unknown);
+                    }
+                    else if (tab.stamp) {
+                        // (a file kept a stamp of that can't be looked at for now, as a network drive away a moment:
+                        // AutoSave waits, and goes on by itself once the file is seen again as it was, as for a missing one)
+                        if (this.told.get(tab.id) !== MISSING) {
+                            this.told.set(tab.id, MISSING);
+                            if (!this.paused.has(tab.id)) {
+                                this.paused.add(tab.id);
+                                this.missingPaused.add(tab.id);
+                            }
+                            notice(`disk-${tab.id}`, `AutoSave paused for ${tab.name}`, `${name} can’t be read just now, so it couldn’t be checked for changes made outside Chemweave. AutoSave goes on once it can be read again; Save saves it now.`, [
+                                { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+                                { label: 'Dismiss', run: () => { } },
+                            ]);
+                        }
+                    }
+                    else {
+                        this.paused.add(tab.id);
+                        this.missingPaused.delete(tab.id);
+                        notice(`disk-${tab.id}`, `AutoSave stopped for ${tab.name}`, `${name} couldn’t be checked for changes made outside Chemweave. AutoSave waits until you save it yourself (Ctrl+S).`, [
+                            { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+                            { label: 'Dismiss', run: () => { } },
+                        ]);
+                    }
+                    return 'stop';
+                }
+                const i = await choose('File Changed on Disk', unknown
+                    ? `${name} may have been changed by another program or person since it was opened or recovered here${disk ? ` (${when(disk.modified)})` : ''}. Saving now overwrites anything saved there.`
+                    : `${name} was changed by another program or person since you opened or saved it (${when(disk.modified)}). Saving now overwrites those changes.`, ['Cancel', 'Save As…', 'Save Anyway'], 1);
+                if (i === 1)
+                    return 'save-as';
+                if (i !== 2)
+                    return 'stop';
+            }
+        }
+        // the file as it was, before this session first writes over it
+        const key = await versionKey(ref, name);
+        if (key && this.versions.firstSave(key)) {
+            const was = p.versionsKeep > 0 ? await readRef(ref) : null;
+            // the file is there with something in it, but couldn't be read: no copy of it can be kept
+            let failed = null;
+            if (was && was.length) {
+                failed = await this.versions.add(key, was, 'before', { keep: p.versionsKeep, days: p.versionsDays, ext: extensionOf(name) })
+                    .then(() => null, (e) => (e instanceof Error ? e.message : String(e)) || 'it couldn’t be written');
+            }
+            else if (p.versionsKeep > 0 && !was) {
+                // (and when even its size can't be looked at, it may be there with something in it: asked too,
+                // unless it is plainly not there)
+                const st = await stampOf(ref);
+                if (st ? st.size > 0 : await this.mayBeThere(ref))
+                    failed = 'the file couldn’t be read';
+            }
+            if (failed !== null && !(await this.overwriteUnkept(tab, name, how, failed)))
+                return 'stop';
+            // (Save Anyway is the answer for this session: later saves, AutoSave's too, don't ask again,
+            // and a file too big to read for a copy is AutoSaved once it has been saved by hand)
+            if (failed !== null || !(was && was.length))
+                this.versions.saw(key);
+        }
+        // the file is being written from here until written(): not "changed on disk"
+        this.writing.set(tab.id, (this.writing.get(tab.id) ?? 0) + 1);
+        this.writes.set(tab.id, (this.writes.get(tab.id) ?? 0) + 1);
+        return 'go';
+    }
+    /** Whether a file that couldn't be looked at may be there all the same (true when that can't be told either). */
+    async mayBeThere(ref) {
+        if (ref.kind !== 'path')
+            return ref.kind === 'handle';
+        // (path_found, as fileMissing: a path whose details can't be read counts as there, never as missing)
+        return fileMissing(ref.path).then((missing) => !missing, () => true);
+    }
+    /**
+     * The file as it was before this session's first save couldn't be kept in Version History
+     * (`why`). AutoSave doesn't write over it: it waits, and says so. Saving by hand asks first.
+     * True: write over it anyway.
+     */
+    async overwriteUnkept(tab, name, how, why) {
+        const text = `${name} as it is on disk couldn’t be kept in Version History before saving over it (${why}).`;
+        if (how === 'autosaved') {
+            this.paused.add(tab.id);
+            this.missingPaused.delete(tab.id);
+            notice(`autosave-${tab.id}`, `AutoSave didn’t save ${tab.name}`, `${text}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here, and in the recovery copies.`, [
+                { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+                { label: 'Dismiss', run: () => { } },
+            ]);
+            return false;
+        }
+        return (await choose('Save Without a Copy?', `${text} Saving now writes over it with no earlier version kept.`, ['Cancel', 'Save Anyway'], 0)) === 1;
+    }
+    /** The write beforeWrite let go has ended, saved or not. */
+    written(tab) {
+        const n = (this.writing.get(tab.id) ?? 0) - 1;
+        if (n > 0)
+            this.writing.set(tab.id, n);
+        else
+            this.writing.delete(tab.id);
+    }
+    isWriting(t) {
+        return (this.writing.get(t.id) ?? 0) > 0;
+    }
+    saved(tab, data, how, was) {
+        const p = this.prefs;
+        tab.stampUnknown = false;
+        // (changed again while it was written, it still needs one)
+        if (!tab.dirty)
+            this.copyNotNeeded(tab);
+        // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
+        // until the file is seen back, or the tab is saved by hand)
+        if (how === 'saved' || this.told.get(tab.id) !== MISSING) {
+            if (how === 'saved') {
+                this.paused.delete(tab.id);
+                closeNotice(`autosave-${tab.id}`);
+            }
+            // a changed-on-disk notice this save has settled (the file is now what the tab holds): AutoSave goes on
+            else if (this.told.has(tab.id))
+                this.paused.delete(tab.id);
+            this.told.delete(tab.id);
+            this.missingPaused.delete(tab.id);
+            closeNotice(`disk-${tab.id}`);
+        }
+        void versionKey(tab.ref, tab.name).then((key) => { if (key)
+            void this.versions.add(key, data, how, { keep: p.versionsKeep, days: p.versionsDays, every: how === 'autosaved' ? p.versionMinutes : 0, ext: extensionOf(tab.name) }).catch(() => { }); });
+        // Save As somewhere else: the lock moves with it
+        // (and who had the old file open says nothing about the new one: no "no longer open" notice for it)
+        if (!sameRef(was, tab.ref)) {
+            this.holders.delete(tab.id);
+            closeNotice(`lock-${tab.id}`);
+            void this.unlock(tab, was).then(() => this.checkLocks(tab));
+            this.conflicts.delete(tab.id);
+        }
+    }
+    autoSaveFailed(tab, message) {
+        this.paused.add(tab.id);
+        this.missingPaused.delete(tab.id);
+        notice(`autosave-${tab.id}`, `AutoSave couldn’t save ${tab.name}`, `${message}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here, and in the recovery copies.`, [
+            { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+            { label: 'Dismiss', run: () => { } },
+        ]);
+    }
+    opened(tab) {
+        this.told.delete(tab.id);
+        if (tab.ref.kind === 'path')
+            void this.checkLocks(tab);
+    }
+    dropped(tab) {
+        this.copyNotNeeded(tab);
+        void this.unlock(tab, tab.ref);
+        this.locks.delete(tab.id);
+        this.holders.delete(tab.id);
+        this.conflicts.delete(tab.id);
+        this.paused.delete(tab.id);
+        this.missingPaused.delete(tab.id);
+        this.told.delete(tab.id);
+        this.auto.done(tab.id);
+        this.writing.delete(tab.id);
+        this.writes.delete(tab.id);
+        // (exact keys: closing tab 1 must not close tab 12's notices)
+        closeNotice(`disk-${tab.id}`);
+        closeNotice(`lock-${tab.id}`);
+        closeNotice(`onedrive-${tab.id}`);
+        closeNotice(`autosave-${tab.id}`);
+    }
+    // ---------------------------------------------------------------- changed on disk
+    async checkDisk(t) {
+        if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isWriting(t))
+            return;
+        const writes = this.writes.get(t.id) ?? 0;
+        const disk = await stampOf(t.ref);
+        // this app wrote the file meanwhile (or is writing it): the stamp read may be from half way through
+        if (this.isWriting(t) || (this.writes.get(t.id) ?? 0) !== writes)
+            return;
+        if (!this.ws.tabs.includes(t))
+            return;
+        if (sameStamp(disk, t.stamp)) {
+            // back as it was after being missing for a while (a sync putting it back): AutoSave goes on
+            // again, unless it was held off for another reason too (a failed AutoSave, say)
+            if (this.told.get(t.id) === MISSING) {
+                this.told.delete(t.id);
+                if (this.missingPaused.delete(t.id))
+                    this.paused.delete(t.id);
+                closeNotice(`disk-${t.id}`);
+            }
+            return;
+        }
+        if (!disk) {
+            if (t.ref.kind === 'path')
+                this.missing(t);
+            return;
+        }
+        if (!t.dirty && this.prefs.changedOnDisk === 'reload') {
+            if (await this.reload(t, true))
+                this.host.flash(`${t.name} was changed outside Chemweave, so it has been reloaded.`, 6000);
+            return;
+        }
+        await this.changedOnDisk(t, disk);
+    }
+    /**
+     * The tab's file is missing (moved, renamed or deleted): said once; saving by hand puts it back.
+     * The tab keeps the file's stamp, so a file that comes back changed (a sync, a copy put back) is
+     * still noticed, and AutoSave waits meanwhile rather than writing a file in its place.
+     */
+    missing(t) {
+        if (t.ref.kind !== 'path' || this.told.get(t.id) === MISSING)
+            return;
+        this.told.set(t.id, MISSING);
+        if (!this.paused.has(t.id)) {
+            this.paused.add(t.id);
+            this.missingPaused.add(t.id);
+        }
+        notice(`disk-${t.id}`, `${t.name} is no longer on disk`, `${t.ref.path} was moved, renamed or deleted, or its drive is offline. Your work is still in this tab: Save recreates the file, or Save As saves it elsewhere.`, [
+            { label: 'Save As…', run: () => void this.ws.saveAs(t), main: true },
+            { label: 'Dismiss', run: () => { } },
+        ]);
+    }
+    /** Ask what to do about a file changed elsewhere (once for each change). */
+    async changedOnDisk(t, disk, unknown = false) {
+        const mark = `${disk.modified}:${disk.size}`;
+        if (this.told.get(t.id) === mark)
+            return;
+        this.told.set(t.id, mark);
+        this.paused.add(t.id);
+        this.missingPaused.delete(t.id);
+        const wasDirty = t.dirty;
+        const keepMine = () => { t.stamp = disk; t.stampUnknown = false; this.paused.delete(t.id); this.told.delete(t.id); };
+        // Reload on a notice given while the tab had no unsaved changes, clicked after some were made:
+        // asked again, with the words for throwing them away
+        const reload = () => {
+            if (t.dirty && !wasDirty) {
+                this.told.delete(t.id);
+                this.host.flash(`You have changed ${t.name} since: reloading would discard your changes.`, 6000);
+                void this.changedOnDisk(t, disk);
+                return;
+            }
+            // (a reload cut short, the tab edited while the file was read: the notice comes back at the next
+            // look at the file, as AutoSave stays paused, so Reload, Keep My Version and Open Their Version are offered again)
+            void this.reload(t).then((ok) => { if (!ok && this.ws.tabs.includes(t) && this.told.get(t.id) === mark)
+                this.told.delete(t.id); });
+        };
+        notice(`disk-${t.id}`, `${t.name} changed on disk`, (unknown
+            ? `It may have been changed outside Chemweave (last changed ${when(disk.modified)}): by another program, someone else in a shared folder, or OneDrive bringing in changes.`
+            : `It was changed ${when(disk.modified)} outside Chemweave: by another program, someone else in a shared folder, or OneDrive bringing in changes.`) +
+            (t.dirty ? ' You also have unsaved changes. Reload discards them, Keep My Version overwrites theirs on the next save, and Open Their Version opens theirs in a new tab to compare.' : ' Reload shows their version; Keep My Version leaves the tab as it is.'), [
+            { label: t.dirty ? 'Reload and Discard Mine' : 'Reload', run: reload, main: !t.dirty },
+            { label: 'Keep My Version', run: keepMine, main: t.dirty },
+            // (AutoSave stays paused: their version is only opened beside, so the next save of this tab
+            // still asks before writing over it; the notice stays, to choose once they are compared)
+            { label: 'Open Their Version', run: () => void this.openDiskCopy(t), stay: true },
+        ]);
+    }
+    /**
+     * Read the tab's file again, in place of what the tab has. A tab with no unsaved changes when
+     * the reload starts (always so when the app reloads by itself, `auto`) is not replaced when it is
+     * changed meanwhile: those changes were never agreed to be thrown away.
+     */
+    async reload(t, auto = false) {
+        // (a structure for a figure or cell drawn while this canvas waits aside, beside the document or
+        // sheet: reloaded when it is next checked after Apply or Cancel; asked for, it says why not)
+        const busy = () => {
+            if (!this.ws.drawnOver?.(t))
+                return false;
+            if (!auto) {
+                this.host.flash(`${t.name} was not reloaded: finish the structure being drawn (Apply or Cancel) first. The change on disk is offered again then.`, 6000);
+                // (the notice that offered it is closed: offered again at the next check)
+                this.told.delete(t.id);
+            }
+            return true;
+        };
+        if (busy())
+            return false;
+        const ref = t.ref;
+        const wasDirty = t.dirty && !auto;
+        // what the tab held when the reload was asked for: only those changes were agreed to be thrown away
+        const asked = wasDirty ? this.ws.token(t) : 0;
+        // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
+        const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
+        // (the stamp is taken before the bytes are read: a change made between the two then shows as a
+        // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
+        const stamp = await stampOf(ref);
+        const bytes = await readRef(ref);
+        if (busy())
+            return false;
+        if (!still()) {
+            if (!auto && this.ws.tabs.includes(t) && t.dirty)
+                this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
+            return false;
+        }
+        if (!bytes) {
+            this.host.flash(`Couldn’t read ${t.name} again.`);
+            return false;
+        }
+        const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
+        // (refused because a structure was started while the file was read: said, and offered again, as above)
+        if (!n && busy()) {
+            this.told.delete(t.id);
+            return false;
+        }
+        // (refused because something was typed while the file was read, in another window of it say: said, and offered again)
+        if (!n && this.ws.tabs.includes(t) && t.dirty && !wasDirty) {
+            if (!auto)
+                this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
+            this.told.delete(t.id);
+            return false;
+        }
+        return !!n;
+    }
+    async openDiskCopy(t) {
+        const bytes = await readRef(t.ref);
+        if (!bytes)
+            return;
+        const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
+        await this.ws.openAs(bytes, t.name, { name: `${stem} (on disk)${ext}`, ref: { kind: 'none' }, dirty: false, stamp: null });
+    }
+    // ---------------------------------------------------------------- open elsewhere
+    /** Someone else holding the file: a lock file (ours or LibreOffice's) or an Office owner file. */
+    async holder(path) {
+        await this.whoAmI();
+        const lock = lockPath(path);
+        let read = null;
+        try {
+            read = await readPath(lock);
+        }
+        catch {
+            // (no lock file is no one; one that is there but can't be read, no permission or open in
+            // another program, is someone's, as the desktop shell takes it too: someone unknown. This
+            // app's own lock is known without reading it)
+            // (a file that can't be opened can still be seen to be there, as the shell's own check does)
+            if (!this.hasLock(lock) && !(await fileMissing(lock)))
+                return { user: '', host: '', since: '', by: 'unknown' };
+        }
+        if (read) {
+            const h = parseLock(new TextDecoder().decode(read));
+            if (h) {
+                const mine = h.by === 'app' && h.session === this.recovery.session;
+                // left behind by a copy of this app on this computer that has stopped: it goes
+                const stale = h.by === 'app' && h.user === this.me.user && h.host === this.me.host && !!h.session && !(await this.recovery.running(h.session));
+                if (stale && h.session && !this.hasLock(lock))
+                    await this.removeLock(lock, h.session);
+                if (!mine && !stale)
+                    return h;
+            }
+        }
+        const owners = officeOwnerPaths(path);
+        for (const p of owners) {
+            try {
+                const h = parseOfficeOwner(await readPath(p));
+                if (h)
+                    return h;
+            }
+            catch { /* none */ }
+        }
+        // Word editing a file in OneDrive with AutoSave on writes no owner file, but still holds the file
+        if (owners.length && (await invoke('file_held', { path }).catch(() => false)))
+            return { user: '', host: '', since: '', by: 'office' };
+        return null;
+    }
+    /** Put this app's lock file beside `path`. False: someone else's is there (it is left as it is). */
+    async writeLock(path) {
+        try {
+            await invoke('write_lock_file', { path: lockPath(path), contents: lockText(this.me, this.recovery.session) });
+            return true;
+        }
+        catch (e) {
+            const held = lockAlreadyHeld(e, this.recovery.session);
+            if (!held)
+                throw e;
+            return held.mine;
+        }
+    }
+    async checkLocks(t) {
+        if (!desktop || t.ref.kind !== 'path')
+            return;
+        const path = t.ref.path, p = this.prefs;
+        const h = await this.holder(path);
+        if (!this.ws.tabs.includes(t) || t.ref.kind !== 'path' || t.ref.path !== path)
+            return;
+        if (h) {
+            const text = holderText(h);
+            if (p.warnOpenElsewhere && this.holders.get(t.id) !== text) {
+                notice(`lock-${t.id}`, `${t.name} is open elsewhere`, `Open by ${text}. If you both save, the last save wins and the other changes are lost. Work on a copy, or agree who saves.`, [
+                    { label: 'Work on a Copy', run: () => this.workOnCopy(t) },
+                    { label: 'Dismiss', run: () => { }, main: true },
+                ]);
+            }
+            this.holders.set(t.id, text);
+        }
+        else {
+            if (this.holders.has(t.id)) {
+                this.holders.delete(t.id);
+                closeNotice(`lock-${t.id}`);
+                // a notice that stays until it is read (a flash could pass unseen while working in Word)
+                if (p.warnOpenElsewhere) {
+                    notice(`lock-${t.id}`, `${t.name} is no longer open elsewhere`, 'No one else has it open now, so saving won\'t overwrite their changes. If it was changed, you\'ll see a “changed on disk” notice offering to reload.', [
+                        { label: 'Dismiss', run: () => { }, main: true },
+                    ]);
+                }
+            }
+            if (p.lockFiles && this.locks.get(t.id) !== lockPath(path)) {
+                try {
+                    // (a lock file someone else made a moment ago stays theirs: the next check shows who)
+                    if (await this.writeLock(path)) {
+                        this.locks.set(t.id, lockPath(path));
+                        this.noteLocks();
+                        // closed (or saved somewhere else) while the lock was being written: it goes again
+                        if (this.ended || !this.ws.tabs.includes(t) || t.ref.kind !== 'path' || t.ref.path !== path)
+                            await this.unlock(t, { kind: 'path', path });
+                    }
+                }
+                catch { /* a read-only folder: no lock, nothing else changes */ }
+            }
+            else if (!p.lockFiles && this.locks.has(t.id))
+                await this.unlock(t, t.ref);
+        }
+        // OneDrive's copy with this computer's name, when a change here and one elsewhere collided
+        const copy = p.warnOpenElsewhere && inOneDrive(path) ? oneDriveConflictPath(path, this.me.host) : null;
+        if (copy) {
+            // (only a copy seen to be there counts: one that can't be looked at just now leaves what was known)
+            const found = await pathFound(copy);
+            const before = this.conflicts.get(t.id);
+            if (found !== null)
+                this.conflicts.set(t.id, found);
+            if (found === true && before === false) {
+                notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
+                    // (opened by its path, as File ▸ Open does: stamped before it is read, so a change OneDrive writes meanwhile is seen at a save)
+                    { label: 'Open a Copy', run: () => void this.ws.openPath(copy).catch((e) => this.host.flash(`Could not open ${baseName(copy)}: ${e instanceof Error ? e.message : String(e)}`)), main: true },
+                    { label: 'Dismiss', run: () => { } },
+                ]);
+            }
+        }
+    }
+    // ---------------------------------------------------------------- SI project files
+    // (.chemsi: their tabs aren't among the files this keeps, which are saved from what the tab
+    // holds; an SI project saves its own working copy, src/main.ts. They are locked the same way.)
+    /** Someone else holding the file at `path` (null: no one, or not known). */
+    heldBy(path) {
+        return desktop ? this.holder(path) : Promise.resolve(null);
+    }
+    /** Lock the file at `path` for tab `t` (a lock file beside it, as for the other files), when locks are on. */
+    async lockFor(t, path) {
+        if (!desktop || this.ended || !this.prefs.lockFiles || this.locks.get(t.id) === lockPath(path))
+            return;
+        await this.whoAmI();
+        try {
+            if (!(await this.writeLock(path)))
+                return;
+            this.locks.set(t.id, lockPath(path));
+            this.noteLocks();
+        }
+        catch { /* a read-only folder: no lock */ }
+    }
+    /** Take tab `t`'s lock off the file at `path` (saved somewhere else, or closed). */
+    unlockFor(t, path) {
+        return this.unlock(t, { kind: 'path', path });
+    }
+    /** Stop saving to a file someone else has open: the tab becomes an unsaved copy. */
+    workOnCopy(t) {
+        void this.unlock(t, t.ref);
+        const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
+        t.ref = { kind: 'none' };
+        t.name = `${stem} (copy)${ext}`;
+        t.stamp = null;
+        t.stampUnknown = false;
+        t.dirty = true;
+        if (t.deck || t.book || t.document)
+            t.savedEdits = -1;
+        this.holders.delete(t.id);
+        this.host.refresh();
+        this.host.flash(`Working on a copy: Save asks where to put ${t.name}.`, 6000);
+    }
+    /** Take this app's lock off a file, unless another tab still has the file open. */
+    async unlock(t, ref) {
+        const lock = this.locks.get(t.id);
+        // (the same file under another spelling is the same lock)
+        if (!lock || ref.kind !== 'path' || !samePath(lock, lockPath(ref.path)))
+            return;
+        this.locks.delete(t.id);
+        const other = this.ended ? undefined : this.ws.fileTabs.find((o) => o !== t && o.ref.kind === 'path' && samePath(o.ref.path, ref.path));
+        // the other tab takes the lock under its own spelling, as it will ask for it when it closes
+        if (other && other.ref.kind === 'path') {
+            this.locks.set(other.id, lockPath(other.ref.path));
+            return;
+        }
+        if (!this.hasLock(lock))
+            await this.removeLock(lock, this.recovery.session);
+        this.noteLocks();
+    }
+    /**
+     * Take a lock file away, only when it is still the one `session` wrote: a sync tool may have put a
+     * colleague's lock in its place meanwhile, which says the file is open on their computer. One that
+     * can't be read here is left to the desktop shell, which reads it again and removes it only when
+     * it is that session's.
+     */
+    async removeLock(path, session) {
+        let owner;
+        try {
+            owner = lockSession(new TextDecoder().decode(await readPath(path)));
+        }
+        catch {
+            owner = undefined;
+        }
+        if (owner !== undefined && owner !== session)
+            return;
+        await invoke('remove_lock_file', { path, session }).catch(() => { });
+    }
+    hasLock(path) {
+        return [...this.locks.values()].some((l) => samePath(l, path));
+    }
+    /** Write down the lock files there are now, for the start after a crash. */
+    noteLocks() {
+        if (!this.ended)
+            void this.recovery.setLocks([...this.locks.values()]).catch(() => { });
+    }
+    /** Take away the lock files a crashed copy of this app left beside files (only those it wrote itself). */
+    async clearStrayLocks() {
+        for (const s of await this.recovery.strayLocks()) {
+            for (const path of s.paths) {
+                try {
+                    if (lockSession(new TextDecoder().decode(await readPath(path))) === s.session)
+                        await invoke('remove_lock_file', { path, session: s.session });
+                }
+                catch { /* gone already */ }
+            }
+        }
+    }
+    // ---------------------------------------------------------------- Recover Unsaved Work
+    /** File > Versions and Recovery > Recover Unsaved Work…: copies left by sessions that stopped unexpectedly. */
+    async recoverCommand() {
+        let left = [];
+        try {
+            left = await this.recovery.leftOver(this.prefs.recoveryDays);
+        }
+        catch { /* none */ }
+        if (!left.length) {
+            const m = this.prefs.recoveryMinutes;
+            await choose('Recover Unsaved Work', `There is nothing to recover. ${m ? `While you work, each tab with unsaved changes is copied every ${m === 1 ? 'minute' : `${m} minutes`}; the copies are offered here if Chemweave closes before they are saved.` : 'Recovery copies are switched off (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).'}`, ['Close']);
+            return;
+        }
+        await this.offer(left, false);
+    }
+    async offer(left, atStart) {
+        const r = await recoverDialog(left, atStart);
+        if (!r || r.action === 'later') {
+            if (atStart)
+                for (const s of left)
+                    await this.recovery.markOffered(s).catch(() => { });
+            return;
+        }
+        if (r.action === 'discard') {
+            const n = r.picked.length;
+            if ((await choose('Delete Copies', `Delete ${n === 1 ? 'this copy' : `these ${n} copies`} of unsaved work? This can’t be undone.`, ['Cancel', 'Delete'], 0)) !== 1) {
+                if (atStart)
+                    for (const s of left)
+                        await this.recovery.markOffered(s).catch(() => { });
+                return;
+            }
+        }
+        let opened = 0, unread = 0;
+        for (const s of left) {
+            const mine = r.picked.filter((x) => x.session === s).map((x) => x.tab);
+            // only the copies that are open in a tab now go: one that couldn't be read or opened stays to be tried again
+            let done = mine, held = 0;
+            if (r.action === 'reopen') {
+                done = [];
+                for (const t of mine) {
+                    const bytes = await this.recovery.read(s.session, t.file);
+                    if (!bytes)
+                        continue;
+                    const taken = t.path && this.ws.fileTabs.some((o) => o.ref.kind === 'path' && samePath(o.ref.path, t.path));
+                    const ref = t.path && desktop && !taken ? { kind: 'path', path: t.path } : { kind: 'none' };
+                    const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
+                    const tab = await this.ws.openAs(bytes, t.file, { name: taken ? `${stem} (recovered)${ext}` : t.name, ref, dirty: true, stamp: ref.kind === 'path' ? t.stamp : null, stampUnknown: ref.kind === 'path' && !t.stamp });
+                    if (tab) {
+                        // written as its file was: a V3000 molfile, a Ketcher .json (the copy is a .cdxml, which can't say)
+                        if (t.v3000)
+                            tab.v3000 = true;
+                        if (t.ketJson)
+                            tab.ketJson = true;
+                        opened++;
+                        // the copy it opened from is its recovery copy until the next one is made, as a tab reopened
+                        // after an update has it (adopt): its old copy is deleted below, and the app may stop again first
+                        // (when the new copy couldn't be written, or the app is closing, the old one is kept: it is the only copy)
+                        const adopted = !tab.dirty || (!this.ended && await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson }, t.file, bytes).then(() => true, () => false));
+                        if (adopted)
+                            done.push(t);
+                        else
+                            held++;
+                    }
+                }
+                unread += mine.length - done.length - held;
+            }
+            if (done.length)
+                await this.recovery.forget(s, done.map((t) => t.file)).catch(() => { });
+            if (atStart && s.tabs.length && done.length < s.tabs.length)
+                await this.recovery.markOffered(s).catch(() => { });
+        }
+        const kept = unread ? ` ${unread === 1 ? 'One copy' : `${unread} copies`} couldn’t be opened; ${unread === 1 ? 'it is' : 'they are'} kept, and File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again.` : '';
+        if (r.action === 'reopen')
+            this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved are saved to their original location).` : 'The copies couldn’t be read.') + kept, 8000);
+        else
+            this.host.flash('Deleted the copies.');
+    }
+    // ---------------------------------------------------------------- Version History
+    /** File > Versions and Recovery > Version History…: the kept versions of the tab's file. */
+    async historyCommand(tab) {
+        tab = this.ws.mainOf?.(tab) ?? tab;
+        // (only looked up: a browser file just looked at claims no key, so the versions kept under its name before
+        // stay with the file that saves first; one with no key of its own yet has no versions listed)
+        const found = await versionKey(tab.ref, tab.name, true);
+        const key = found ?? (tab.ref.kind === 'handle' ? '' : null);
+        const p = this.prefs;
+        if (key === null) {
+            await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close'], 0, undefined, 'keep-choose-narrow');
+            return;
+        }
+        const list = key ? await this.versions.list(key).catch(() => []) : [];
+        const place = tab.ref.kind === 'path' ? tab.ref.path : tab.name;
+        const note = p.versionsKeep
+            ? `Up to ${p.versionsKeep} versions are kept${p.versionsDays ? `, for ${p.versionsDays} days` : ''} (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).`
+            : 'Version History is switched off: File ▸ Versions and Recovery ▸ AutoSave and Recovery Options switches it on. Versions kept before are still here.';
+        versionDialog(tab.name, place, list, note, {
+            open: (v) => void this.openVersion(tab, key, v),
+            restore: (v) => this.restoreVersion(tab, key, v),
+            // (a list that couldn't be read is left as it is: said, and the version stays listed)
+            remove: (v) => this.versions.remove(key, v).catch((e) => {
+                this.host.flash(`That version couldn’t be deleted: ${e instanceof Error ? e.message : String(e)}`, 8000);
+                throw e;
+            }),
+        });
+    }
+    async openVersion(tab, key, v) {
+        const bytes = await this.versions.read(key, v);
+        if (!bytes) {
+            this.host.flash('That version couldn’t be read.');
+            return;
+        }
+        const ext = '.' + (extensionOf(v.file) || extensionOf(tab.name));
+        const stem = tab.name.replace(/\.[^.]*$/, '');
+        await this.ws.openAs(bytes, withExtension(v.file, ext.slice(1)), { name: `${stem} (${versionStamp(v.at)})${ext}`, ref: { kind: 'none' }, dirty: false, stamp: null });
+    }
+    async restoreVersion(tab, key, v) {
+        tab = this.ws.mainOf?.(tab) ?? tab;
+        if (!this.ws.tabs.includes(tab))
+            return false;
+        if (this.ws.drawnOver?.(tab)) {
+            this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+            return false;
+        }
+        const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
+        if (i !== 1)
+            return false;
+        if (this.ws.drawnOver?.(tab)) {
+            this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+            return false;
+        }
+        const bytes = await this.versions.read(key, v);
+        if (!bytes) {
+            this.host.flash('That version couldn’t be read.');
+            return false;
+        }
+        const p = this.prefs;
+        // (what the tab had when it was kept: changed after that, the restore would throw the change away unkept)
+        let mark;
+        try {
+            // a tab with no changes since it was saved, whose file is kept as a version already, has
+            // nothing more to keep (a copy of it in the tab's own kind, below, would never match that
+            // version, and each restore would add one, pushing out the oldest real version)
+            const kept = await this.versions.list(key);
+            if (!this.ws.tabs.includes(tab))
+                return false;
+            if (this.ws.drawnOver?.(tab)) {
+                this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+                return false;
+            }
+            // (another window of the document, or a split screen canvas, may have uncommitted typing: put it
+            // into the document before checking dirty or taking the snapshot, so nothing misses the snapshot)
+            this.ws.flushTab?.(tab);
+            let disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+            // (typing put in while the file was read: the tab no longer matches it, so it is kept below)
+            if (disk) {
+                this.ws.flushTab?.(tab);
+                if (tab.dirty)
+                    disk = null;
+            }
+            const hash = disk ? contentHash(disk) : null;
+            mark = this.ws.token(tab);
+            if (!hash || !kept.some((k) => k.hash === hash)) {
+                // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
+                // only pictures of structures, so the tab's own file kind would lose part of what it has now)
+                // (the mark taken before the copy: a change made while it was encoded refuses the restore, as it isn't in the copy)
+                const now = await this.ws.copyOf(tab);
+                // Version History switched off: keep this one too, but leave every version kept before as it is
+                const limits = p.versionsKeep > 0
+                    ? { keep: p.versionsKeep, days: p.versionsDays }
+                    : { keep: Number.POSITIVE_INFINITY, days: 0 };
+                // (a structure started while the tab's contents were read: refused before keeping anything, so no version is pushed out)
+                if (this.ws.drawnOver?.(tab)) {
+                    this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+                    return false;
+                }
+                await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
+            }
+        }
+        catch (e) {
+            // what the tab has now couldn't be kept, so restoring would lose it: the tab stays as it is
+            this.host.flash(`The version wasn’t restored: what ${tab.name} has now couldn’t be kept as a version first (${e instanceof Error ? e.message : String(e)}). Save it, or save a copy with Save As, and try again.`, 10000);
+            return false;
+        }
+        // (`behind`: another tab brought to the front while the version was read and the tab's contents
+        // kept stays in front; the restored tab takes its place behind it, and the message names it)
+        const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => this.ws.token(tab) === mark });
+        if (!t && this.ws.drawnOver?.(tab))
+            this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+        else if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark)
+            this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
+        if (t)
+            this.host.flash(`Restored ${t === this.ws.active || (this.ws.active && this.ws.mainOf?.(this.ws.active) === t) ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
+        return !!t;
+    }
+    // ---------------------------------------------------------------- options
+    async optionsCommand() {
+        let where = 'the app’s data folder';
+        try {
+            where = await (desktop ? invoke('keep_folder') : Promise.resolve('this browser’s storage for the page'));
+        }
+        catch { /* the plain words */ }
+        const typed = await optionsDialog(this.prefs, where, desktop);
+        if (!typed)
+            return;
+        // held to the same limits as when the settings are read (2 s at least between AutoSaves, a day at least for copies)
+        const next = parseKeepPrefs(typed);
+        this.host.setPrefs(next);
+        this.lastCopy = next.recoveryMinutes ? Date.now() - next.recoveryMinutes * 60_000 : this.lastCopy;
+        this.lastLocks = 0;
+        this.host.flash(`Saved. ${next.autoSave ? 'AutoSave is on for saved files.' : 'AutoSave is off (File ▸ AutoSave switches it for one file).'} ${next.recoveryMinutes ? `Unsaved work is copied every ${next.recoveryMinutes === 1 ? 'minute' : `${next.recoveryMinutes} minutes`}.` : 'Recovery copies are off.'}`, 6000);
+    }
+}

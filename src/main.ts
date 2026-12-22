@@ -293,7 +293,7 @@ import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, isTypingField, leaveTypedBox } from './editor/field-keys';
+import { fieldKeepsUndo, fieldKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -1194,6 +1194,8 @@ function showToolStatus(): void {
   // (the first tool is picked before the tabs exist: its hint comes once they do)
   if (!statusReady) { queueMicrotask(() => { statusReady = true; showToolStatus(); }); return; }
   if (stepHintOn || (ws.active.mode === 'sheet' || ws.active.mode === 'document') && !splitDrawing) return;
+  // (an SI project's own line, its compounds, flags and warnings, unless a structure is being drawn for it)
+  if (ws.active.mode === 'si' && !splitDrawing && !cellEdit) return;
   // while text is typed: the keys that work in it
   if (typingKeys) {
     const keys = typingKeys.split(' · ').map((k): [string, string] => { const i = k.indexOf(': '); return [k.slice(0, i), k.slice(i + 2)]; });
@@ -15634,13 +15636,19 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
-// Undo and Redo in the SI Project tab, on the keys set for them (a text box keeps its own undo while typing)
-window.addEventListener('keydown', (e) => {
-  if (ws.active.mode !== 'si' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+// Undo and Redo in the SI Project tab, and in a document's Find box, on the keys set for them (a text box keeps its own undo while something typed in it can be undone)
+watchFieldTyping();
+historyKeys.of = (e) => {
   const chord = chordOf(e);
   const action = chord ? keymap.lookup('command', chord) : null;
   const verb = action ? parseAction(action).arg : '';
-  if (verb !== 'undo' && verb !== 'redo') return;
+  return verb === 'undo' || verb === 'redo' ? verb : null;
+};
+window.addEventListener('keydown', (e) => {
+  const t = e.target as HTMLElement | null;
+  if (e.defaultPrevented || !(ws.active.mode === 'si' || (docActive() && t?.closest?.('.doc-find'))) || t?.closest?.('dialog, .menu, #backstage')) return;
+  const verb = historyKeys.of(e);
+  if (!verb || (isTypingField(t) && fieldKeepsUndo(t, verb === 'redo'))) return;
   e.preventDefault();
   if (verb === 'undo') undo(); else redo();
 });

@@ -1,0 +1,494 @@
+// An index and a table of authorities, as in Word (References > Mark Entry and Insert Index,
+// Mark Citation and Insert Table of Authorities). Words and phrases are marked where they come
+// up: each mark is kept on its paragraph (ParaStyle.xe and .ta, Word's XE and TA fields), so it
+// moves with the text. The index lists the marked entries A to Z, with subentries under them
+// and the pages they are on; the table of authorities lists the marked citations (cases,
+// statutes, rules…) by category, each with its pages. Like the contents, both are worked out
+// again whenever the text changes, with page numbers from laying the document out.
+import * as rt from '../richtext';
+import { withStack, layoutText } from '../text/layout';
+import { fitParas, paraCount } from '../text/paragraphs';
+import { parseRev } from './revisions';
+import { notAfter } from '../regex-behind';
+/** Word's categories of authorities, numbered from 1 as in its Mark Citation window (Word's own 8 to 16 have no names). */
+export const TOA_CATEGORIES = ['Cases', 'Statutes', 'Other Authorities', 'Rules', 'Treatises', 'Regulations', 'Constitutional Provisions'];
+/** A category's name (its number, from 8 up). */
+export const categoryName = (cat) => TOA_CATEGORIES[cat - 1] ?? String(cat);
+/**
+ * The paragraphs `gone` text takes away whole, with their marks: those strictly inside one deletion. Its first and last are joined into
+ * one that keeps the marks of both, as accepting it does (revisions.ts joinCutParas).
+ */
+function goneParas(runs, gone) {
+    const out = new Set();
+    if (!gone)
+        return out;
+    let p = 0;
+    for (const r of runs) {
+        let n = 0;
+        if (r.obj === undefined)
+            for (const ch of r.text)
+                if (ch === '\n')
+                    n++;
+        if (n > 1 && gone(r))
+            for (let q = p + 1; q < p + n; q++)
+                out.add(q);
+        p += n;
+    }
+    return out;
+}
+/**
+ * The paragraphs with marks, in the order an index and a table of authorities read them: each body paragraph, then those of the table
+ * cells, text boxes and notes in it (also inside each other: a table in a text box), as Word's INDEX and TOA read an XE or TA field there.
+ * What `gone` leaves out is not read. Stops when `see` gives true.
+ */
+function eachMarked(t, gone, see) {
+    const doc = t;
+    const objects = t.objects ?? {};
+    const has = (ps) => !!ps && !!(ps.xe?.length || ps.ta?.length);
+    const swap = (paras, i, ps) => (paras ?? []).map((x, j) => (j === i ? ps : x));
+    const own = (text, at, put) => {
+        if (!text.paras?.some(has))
+            return false;
+        const out = goneParas(text.runs, gone);
+        return text.paras.some((ps, i) => has(ps) && !out.has(i) && !!see({ ...at, ps, put: (next) => put(swap(text.paras, i, next)) }));
+    };
+    // (each object once, however deep, and no deeper than the objects go: a damaged file's table that holds itself is met once)
+    const seen = new Set();
+    const inside = (id, at) => {
+        if (seen.has(id))
+            return false;
+        seen.add(id);
+        const o = objects[id];
+        if (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')
+            return false;
+        const set = (next) => ({ ...doc, objects: { ...doc.objects, [id]: next } });
+        const here = o.kind === 'note' && o.end ? { para: at.para, end: id } : at;
+        const texts = o.kind === 'table' ? o.table.rows.flat() : [o];
+        if (o.kind === 'table') {
+            if (o.table.rows.some((row, r) => row.some((cell, c) => own(cell, here, (paras) => set({ ...o, table: { ...o.table, rows: o.table.rows.map((x, ri) => (ri === r ? x.map((y, ci) => (ci === c ? { ...y, paras } : y)) : x)) } })))))
+                return true;
+        }
+        else if (own(o, here, (paras) => set({ ...o, paras })))
+            return true;
+        return texts.some((x) => x.runs.some((r) => r.obj !== undefined && !gone?.(r) && inside(r.obj, here)));
+    };
+    const out = goneParas(t.runs, gone);
+    const body = (p) => { const ps = t.paras[p]; return has(ps) && !out.has(p) && !!see({ para: p, ps, put: (next) => ({ ...doc, paras: swap(t.paras, p, next) }) }); };
+    let p = 0;
+    if (body(0))
+        return;
+    for (const r of t.runs) {
+        if (r.obj !== undefined) {
+            if (!gone?.(r) && inside(r.obj, { para: p }))
+                return;
+        }
+        else
+            for (const ch of r.text)
+                if (ch === '\n' && body(++p))
+                    return;
+    }
+}
+/** The paragraphs with marks for an index or table of authorities (those holding a table, text box or note with marks included): their pages are the ones listed. */
+export function markedParas(t, gone) {
+    const out = new Set();
+    eachMarked(t, gone, (m) => { out.add(m.para); });
+    return [...out];
+}
+const key = (s) => s.trim().toLocaleLowerCase();
+const collate = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+/** Pages in the order of the text, each once (a bold or italic mark makes its page so); endnotes, set after the text, last. */
+function pagesFor(marks, pageOf) {
+    const out = new Map();
+    for (const m of [...marks].sort((a, b) => Number(a.end !== undefined) - Number(b.end !== undefined) || a.para - b.para)) {
+        const label = pageOf(m.para, m.end);
+        if (!label)
+            continue;
+        const got = out.get(label) ?? { label };
+        if (m.bold)
+            got.bold = true;
+        if (m.italic)
+            got.italic = true;
+        out.set(label, got);
+    }
+    return [...out.values()];
+}
+/** The letter an entry is filed under (its first letter, or # for numbers and signs). */
+export function indexLetter(text) {
+    const ch = text.trim().charAt(0).toLocaleUpperCase();
+    return /\p{L}/u.test(ch) ? ch.normalize('NFD').charAt(0) : '#';
+}
+/**
+ * The index's lines: each entry A to Z (as the language sorts, ignoring case and accents), its
+ * pages, and under it its subentries with theirs; a letter heading over each letter's entries
+ * when `letters`.
+ */
+export function indexItems(t, pageOf, letters = false, gone) {
+    const mains = new Map();
+    eachMarked(t, gone, ({ para, end, ps }) => {
+        for (const m of ps.xe ?? []) {
+            if (!m.main.trim())
+                continue;
+            let e = mains.get(key(m.main));
+            if (!e) {
+                e = { text: m.main.trim(), marks: [], subs: new Map() };
+                mains.set(key(m.main), e);
+            }
+            if (m.sub?.trim()) {
+                let s = e.subs.get(key(m.sub));
+                if (!s) {
+                    s = { text: m.sub.trim(), marks: [], subs: new Map() };
+                    e.subs.set(key(m.sub), s);
+                }
+                e = s;
+            }
+            if (m.see?.trim())
+                e.see ??= m.see.trim();
+            else
+                e.marks.push({ para, end, bold: m.bold, italic: m.italic });
+        }
+    });
+    const sorted = (m) => [...m.values()].sort((a, b) => collate.compare(a.text, b.text));
+    const out = [];
+    let letter = '';
+    for (const e of sorted(mains)) {
+        const l = indexLetter(e.text);
+        if (letters && l !== letter) {
+            out.push({ level: 0, text: l === '#' ? 'Symbols' : l, pages: [], paras: [] });
+            letter = l;
+        }
+        out.push({ level: 1, text: e.text, pages: pagesFor(e.marks, pageOf), see: e.see, paras: e.marks.map((x) => x.para) });
+        for (const s of sorted(e.subs))
+            out.push({ level: 2, text: s.text, pages: pagesFor(s.marks, pageOf), see: s.see, paras: s.marks.map((x) => x.para) });
+    }
+    return out;
+}
+export function authorities(t, gone) {
+    const got = new Map();
+    eachMarked(t, gone, ({ para, end, ps }) => {
+        for (const m of ps.ta ?? []) {
+            const short = m.short.trim() || m.long?.trim() || '';
+            if (!short)
+                continue;
+            let a = got.get(key(short));
+            if (!a) {
+                a = { short, long: '', cat: 0, paras: [], ends: [] };
+                got.set(key(short), a);
+            }
+            if (m.long?.trim() && !a.long)
+                a.long = m.long.trim();
+            if (m.cat && !a.cat)
+                a.cat = m.cat;
+            a.paras.push(para);
+            a.ends.push(end);
+        }
+    });
+    for (const a of got.values()) {
+        if (!a.long)
+            a.long = a.short;
+        if (!a.cat)
+            a.cat = 1;
+    }
+    return [...got.values()];
+}
+/** How many pages make "passim" (Word's: five or more). */
+export const PASSIM = 5;
+/** The table of authorities' lines: each category asked for (all when 0) under its heading, its citations A to Z with their pages. */
+export function toaItems(t, cat, pageOf, passim = false, gone) {
+    const all = authorities(t, gone);
+    const cats = cat ? [cat] : [...new Set(all.map((a) => a.cat))].sort((a, b) => a - b);
+    const out = [];
+    for (const c of cats) {
+        const mine = all.filter((a) => a.cat === c).sort((a, b) => collate.compare(a.long, b.long));
+        if (!mine.length && !cat)
+            continue;
+        out.push({ level: 0, text: categoryName(c), pages: [], paras: [] });
+        for (const a of mine) {
+            const pages = pagesFor(a.paras.map((para, i) => ({ para, end: a.ends[i] })), pageOf);
+            out.push({ level: 1, text: a.long, pages: passim && pages.length >= PASSIM ? [{ label: 'passim', italic: true }] : pages, paras: a.paras });
+        }
+    }
+    return out;
+}
+/** What an index shows when nothing is marked yet (on screen and in the PDF only). */
+export const EMPTY_INDEX = 'Index: no entries marked yet. Select a word and choose References ▸ Mark Entry (Alt+Shift+X), and it appears here with its page numbers.';
+export function emptyToa(cat) {
+    return `Table of authorities: no ${cat ? `${categoryName(cat).toLowerCase()} ` : ''}citations marked yet. Select one and choose References ▸ Mark Citation (Alt+Shift+I), and it appears here with its pages.`;
+}
+/** How far each level is indented, and how far an entry's lines after its first hang in (as Word's Index 1 and 2). */
+export const INDEX_INDENT = 14;
+/**
+ * The lines laid out `wrap` wide: headings in bold with space above, entries and subentries
+ * indented by level with their later lines hanging in. The pages follow each entry after a
+ * comma ("Aldol reaction, 3, 7"), or, with `right` (the table of authorities always), at the
+ * right after a line of dots.
+ */
+export function listLines(items, st, line, wrap, measure, empty, right, defaultTab) {
+    const base = { font: st.font, size: st.size };
+    const family = withStack(st.font);
+    if (!items.length) {
+        return layoutText({ runs: [{ ...base, italic: true, color: '#8a8f98', text: empty }], paras: [{ line }], justify: 'left', wrap, boxes: true }, st.size, measure).lines;
+    }
+    const pageText = (it) => it.pages.map((p) => p.label).join(', ');
+    const labels = items.map((it) => (right && it.level ? [pageText(it), it.see ?? ''].filter(Boolean).join('; ') : ''));
+    const numW = right ? Math.max(0, ...labels.map((l) => measure(l, st.size, family, l === 'passim' ? 'italic ' : ''))) : 0;
+    const keep = right ? numW + 2 * st.size : 0;
+    const runs = [];
+    const paras = [];
+    items.forEach((it, i) => {
+        if (i)
+            runs.push({ ...base, text: '\n' });
+        if (it.level === 0) {
+            runs.push({ ...base, bold: true, text: it.text });
+            paras.push({ line, spaceBefore: i ? st.size : 0, spaceAfter: 0.25 * st.size, keepNext: true });
+            return;
+        }
+        runs.push({ ...base, text: it.text });
+        if (!right) {
+            it.pages.forEach((p) => runs.push({ ...base, text: ', ' }, { ...base, text: p.label, ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}) }));
+            if (it.see)
+                runs.push({ ...base, text: '. ' }, { ...base, italic: true, text: it.see.split(/\s+/)[0] }, { ...base, text: it.see.slice(it.see.split(/\s+/)[0].length) });
+        }
+        const indent = (it.level - 1) * INDEX_INDENT + INDEX_INDENT;
+        paras.push({ line, indent, firstLine: -INDEX_INDENT, indentRight: keep || undefined });
+    });
+    const lay = layoutText({ runs, paras, justify: 'left', wrap, boxes: true, ...(defaultTab ? { defaultTab } : {}) }, st.size, measure);
+    if (!right)
+        return lay.lines;
+    const unit = '. ';
+    const unitW = measure(unit, st.size, family, '');
+    const lines = lay.lines.map((l) => ({ ...l, pieces: [...l.pieces] }));
+    for (const l of lines) {
+        if (!l.last || !items[l.para]?.level)
+            continue;
+        const label = labels[l.para] ?? '';
+        const style = label === 'passim' ? 'italic ' : '';
+        const w = measure(label, st.size, family, style);
+        const numX = wrap - w;
+        const from = l.x + l.width + 0.4 * st.size;
+        const to = numX - 0.3 * st.size;
+        const n = unitW > 0 ? Math.floor((to - from) / unitW) : 0;
+        const piece = (text, x, pw, style = '') => ({ text, start: l.end, x, w: pw, dy: 0, size: st.size, family, style, decor: true });
+        if (n > 0) {
+            const dots = unit.repeat(n).trimEnd();
+            const dw = measure(dots, st.size, family, '');
+            l.pieces.push(piece(dots, to - dw, dw));
+        }
+        if (label)
+            l.pieces.push(piece(label, numX, w, style));
+        l.width = wrap - l.x;
+    }
+    return lines;
+}
+/** The lines as plain text ("Aldol reaction, 3, 7"), for finding text and the Word file's field. */
+export function itemText(it) {
+    return [it.text, ...it.pages.map((p) => p.label)].join(', ') + (it.see ? `. ${it.see}` : '');
+}
+// ---------------------------------------------------------------- marking
+/**
+ * Mark an entry in one paragraph, or (Mark All) in every paragraph where its text comes up as a
+ * whole word, once each (as Word does); a paragraph already marked with the same entry isn't
+ * marked again. Gives the text and how many paragraphs were marked.
+ */
+export function markIndex(t, para, m, all = false, find = m.main) {
+    const n = paraCount(rt.plainText(t.runs));
+    const paras = fitParas(t.paras, n);
+    const same = (x) => key(x.main) === key(m.main) && key(x.sub ?? '') === key(m.sub ?? '') && key(x.see ?? '') === key(m.see ?? '');
+    const targets = all ? paragraphsWith(t, find) : [para];
+    let count = 0;
+    for (const p of targets) {
+        const have = paras[p].xe ?? [];
+        if (have.some(same))
+            continue;
+        paras[p] = { ...paras[p], xe: [...have, clean(m)] };
+        count++;
+    }
+    return { t: { ...t, paras }, count };
+}
+/** Mark a citation for the table of authorities (Mark All: wherever its short form comes up). */
+export function markAuthority(t, para, m, all = false, find = m.short) {
+    const n = paraCount(rt.plainText(t.runs));
+    const paras = fitParas(t.paras, n);
+    // (one marked only in deleted text is as good as not marked: its long form goes with that text)
+    const first = !authorities(t, deleted).some((a) => key(a.short) === key(m.short));
+    const targets = all ? paragraphsWith(t, find) : [para];
+    if (!targets.includes(para) && !all)
+        targets.push(para);
+    let count = 0;
+    for (const p of targets) {
+        const have = paras[p].ta ?? [];
+        if (have.some((x) => key(x.short) === key(m.short)))
+            continue;
+        // the long form and category go on the first mark; the rest just name the short form, as Word does
+        const mark = count === 0 && first ? { short: m.short.trim(), ...(m.long?.trim() ? { long: m.long.trim() } : {}), cat: m.cat ?? 1 } : { short: m.short.trim() };
+        paras[p] = { ...paras[p], ta: [...have, mark] };
+        count++;
+    }
+    return { t: { ...t, paras }, count };
+}
+/** Text a tracked change deletes. */
+const deleted = (r) => parseRev(r.rev)?.kind === 'del';
+/**
+ * A citation's long form and category changed. They live on its first mark, the first the table of authorities reads (eachMarked: it can be
+ * in a table cell, a text box or a note); where that one is in deleted text, on the first that isn't too, so they stay when it goes.
+ */
+export function setAuthority(t, short, patch) {
+    const k = key(short);
+    const first = (d, gone) => {
+        let got = d;
+        eachMarked(d, gone, ({ ps, put }) => {
+            if (!ps.ta?.some((x) => key(x.short) === k))
+                return false;
+            got = put({ ...ps, ta: ps.ta.map((x) => (key(x.short) === k ? { ...x, ...patch } : x)) });
+            return true;
+        });
+        return got;
+    };
+    return first(first(t), deleted);
+}
+/** Take an index entry (by its text and subentry) or a citation (by its short form) off a paragraph, or off every paragraph when `para` is -1. */
+export function unmark(t, para, what) {
+    const paras = t.paras.map((p, i) => {
+        if (!p || (para >= 0 && i !== para))
+            return p;
+        const out = { ...p };
+        if (what.xe && p.xe) {
+            const xe = p.xe.filter((x) => !(key(x.main) === key(what.xe.main) && key(x.sub ?? '') === key(what.xe.sub ?? '')));
+            if (xe.length)
+                out.xe = xe;
+            else
+                delete out.xe;
+        }
+        if (what.ta && p.ta) {
+            const ta = p.ta.filter((x) => key(x.short) !== key(what.ta));
+            if (ta.length)
+                out.ta = ta;
+            else
+                delete out.ta;
+        }
+        return out;
+    });
+    return { ...t, paras };
+}
+function clean(m) {
+    return { main: m.main.trim(), ...(m.sub?.trim() ? { sub: m.sub.trim() } : {}), ...(m.see?.trim() ? { see: m.see.trim() } : {}), ...(m.bold ? { bold: true } : {}), ...(m.italic ? { italic: true } : {}) };
+}
+/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. */
+export function paragraphsWith(t, find) {
+    const f = find.trim();
+    if (!f)
+        return [];
+    const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+    return rt.plainText(t.runs).split('\n').flatMap((p, i) => (re.test(p) ? [i] : []));
+}
+// ---------------------------------------------------------------- Word's fields
+/** Text in a field's quotes: quotes and backslashes escaped (and, in an entry, colons, which split levels). */
+const quoted = (s, colons = false) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, colons ? '\\:' : ':')}"`;
+/** An index entry as Word's XE field instruction. */
+export function xeInstr(m) {
+    const entry = m.main.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') + (m.sub ? ':' + m.sub.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') : '');
+    return ` XE "${entry}"${m.see ? ` \\t ${quoted(m.see)}` : ''}${m.bold ? ' \\b' : ''}${m.italic ? ' \\i' : ''} `;
+}
+/** A citation as Word's TA field instruction. */
+export function taInstr(m) {
+    return ` TA${m.long ? ` \\l ${quoted(m.long)}` : ''} \\s ${quoted(m.short)}${m.cat ? ` \\c ${m.cat}` : ''} `;
+}
+/** An index as Word's INDEX field instruction (\c columns, \h letter headings, \e a tab before the page numbers). */
+export function indexInstr(o) {
+    return ` INDEX${o.letters ? ' \\h "A"' : ''}${o.right ? ' \\e "\t"' : ''} \\c "${Math.max(1, Math.min(4, o.cols ?? 1))}" \\z "1033" `;
+}
+/** A table of authorities of one category as Word's TOA field instruction (\h its heading, \p passim). */
+export function toaInstr(cat, passim = false) {
+    return ` TOA \\h \\c "${cat}"${passim ? ' \\p' : ''} `;
+}
+/** A field instruction's words: its name, then each argument (quoted text with its escapes undone) and switch. */
+export function fieldWords(instr) {
+    const out = [];
+    let i = 0;
+    const s = instr;
+    while (i < s.length) {
+        while (i < s.length && /\s/.test(s[i]))
+            i++;
+        if (i >= s.length)
+            break;
+        if (s[i] === '"') {
+            let text = '';
+            i++;
+            while (i < s.length && s[i] !== '"') {
+                if (s[i] === '\\' && i + 1 < s.length) {
+                    text += s[i] === '\\' && s[i + 1] === ':' ? '\\:' : s[i + 1];
+                    i += 2;
+                    continue;
+                }
+                text += s[i++];
+            }
+            i++;
+            out.push({ text, quoted: true });
+        }
+        else {
+            let text = '';
+            while (i < s.length && !/\s/.test(s[i]))
+                text += s[i++];
+            out.push({ text, quoted: false });
+        }
+    }
+    return out;
+}
+/** A switch's argument (\c "2"), or true for a switch with none, or undefined when it isn't there. */
+function switchArg(words, name) {
+    const i = words.findIndex((w) => !w.quoted && w.text.toLowerCase() === `\\${name}`);
+    if (i < 0)
+        return undefined;
+    const next = words[i + 1];
+    return next && (next.quoted || !next.text.startsWith('\\')) ? next.text : true;
+}
+/** An XE field's entry, or null when it isn't one. Levels past the second join the subentry. */
+export function parseXe(instr) {
+    const w = fieldWords(instr);
+    if (w[0]?.text.toUpperCase() !== 'XE' || !w[1])
+        return null;
+    // levels are split at colons not escaped (\:)
+    const levels = w[1].text.split(notAfter(/:/, /\\/)).map((x) => x.replace(/\\:/g, ':').trim());
+    if (!levels[0])
+        return null;
+    const see = switchArg(w, 't');
+    return {
+        main: levels[0],
+        ...(levels.length > 1 && levels.slice(1).join(', ') ? { sub: levels.slice(1).join(', ') } : {}),
+        ...(typeof see === 'string' && see ? { see } : {}),
+        ...(switchArg(w, 'b') ? { bold: true } : {}),
+        ...(switchArg(w, 'i') ? { italic: true } : {}),
+    };
+}
+/** A TA field's citation, or null. */
+export function parseTa(instr) {
+    const w = fieldWords(instr);
+    if (w[0]?.text.toUpperCase() !== 'TA')
+        return null;
+    const long = switchArg(w, 'l'), short = switchArg(w, 's'), cat = switchArg(w, 'c');
+    const s = typeof short === 'string' ? short : typeof long === 'string' ? long : '';
+    if (!s.trim())
+        return null;
+    const c = typeof cat === 'string' ? Number(cat) : NaN;
+    return { short: s.trim(), ...(typeof long === 'string' && long.trim() ? { long: long.trim() } : {}), ...(Number.isInteger(c) && c > 0 ? { cat: c } : {}) };
+}
+/** An INDEX field's settings, or null. */
+export function parseIndex(instr) {
+    const w = fieldWords(instr);
+    if (w[0]?.text.toUpperCase() !== 'INDEX')
+        return null;
+    const c = switchArg(w, 'c'), e = switchArg(w, 'e'), h = switchArg(w, 'h');
+    const cols = typeof c === 'string' ? Math.max(1, Math.min(4, Math.round(Number(c)) || 1)) : 1;
+    return { ...(cols > 1 ? { cols } : {}), ...(typeof e === 'string' && e.includes('\t') ? { right: true } : {}), ...(h !== undefined ? { letters: true } : {}) };
+}
+/** A TOA field's category and passim switch, or null. */
+export function parseToa(instr) {
+    const w = fieldWords(instr);
+    if (w[0]?.text.toUpperCase() !== 'TOA')
+        return null;
+    const c = switchArg(w, 'c');
+    const cat = typeof c === 'string' ? Math.max(1, Math.round(Number(c)) || 1) : 1;
+    return { cat, ...(switchArg(w, 'p') ? { passim: true } : {}) };
+}
+/** Is this run an index or a table of authorities? */
+export const isIndexLike = (t, r) => r.obj !== undefined && (t.objects[r.obj]?.kind === 'index' || t.objects[r.obj]?.kind === 'toa');

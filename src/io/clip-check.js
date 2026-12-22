@@ -1,0 +1,434 @@
+// The check of a drawing in our own whole-drawing clipboard format before it is pasted (review
+// F1b-R05, F1c-R05, F1d-R03, F1e-R01). One walk over every value, each compared with a specimen
+// of its kind: the fields an atom, bond, caption, arrow or shape can have (the lists below must
+// name every field of the model's types, or the type check fails), and for settings kept on a
+// frame (an energy diagram's, a plate's, a table's…) an object made the way the program makes a
+// new one. A value must have its specimen's type (a number a finite number within a million, a
+// list a list of what the specimen's list holds, an object an object whose known fields fit);
+// a few lengths must also be more than 0.01 (a dash spacing of 1e-12 would never finish drawing).
+// Fields the specimen doesn't know are kept, their numbers finite. References between objects are
+// lists of numbers; those that point at nothing in the copy are let go when it is pasted
+// (insertDrawing), and a bond to an atom that isn't there is left out here. Whatever the check
+// lets through and still fails to paste is undone and the CDXML pasted instead (pasteFallback).
+import { fileOrderShown } from '../model';
+import { emptyTable } from '../table';
+import { MAX_OBJECT_ID } from './xml';
+import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
+import { newPlate } from '../design/plates';
+import { soundPlateDSplit } from '../design/dsplit';
+import { cleanSmart } from '../chem/smart-scheme';
+import { sanitizeEcount } from '../chem/ecount-settings';
+import { newDiagram } from '../design/diagrams';
+import { newChartBox } from '../sheet/chart-box';
+/** How far from the origin (in points) a pasted drawing's places, and any length, may be: far beyond any page. */
+export const MAX_PLACE = 1e6;
+const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const num = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_PLACE;
+/** A length that must be more than nothing: a dash spacing, a text size, a bond length. */
+const length = (v) => num(v) && v >= 0.01;
+const str = (v) => typeof v === 'string';
+const oneOf = (...vals) => (v) => typeof v === 'string' && vals.includes(v);
+const orNull = (c) => (v) => v === null || c(v);
+/** Times in milliseconds (a video's trim) may run past a million. */
+const LONG = new Set(['trimStart', 'trimEnd', 'length']);
+/**
+ * Object ids and the lists that name objects by id: read from a ChemDraw file they are the file's
+ * own ids, which may be any 32-bit number (CDX format: each object's ID is a UINT32), so a whole
+ * number up to 2^32 - 1 (MAX_OBJECT_ID, as reading a CDXML file takes them) rather than a place within a million.
+ */
+// (a reaction step's atom pairs, 1,2-shifts and slides (MorphStep), and a text's object (TextRun.obj), too)
+const ID_KEYS = new Set(['id', 'a1', 'a2', 'reagentFor', 'shape', 'grp', 'grpPath', 'atoms', 'captions', 'arrows', 'shapes', 'ref', 'crossing', 'multi', 'ringOf', 'ring', 'bracketPair', 'pairs', 'shifts', 'slides', 'obj']);
+const MAX_ID = MAX_OBJECT_ID;
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** Any value whose numbers are finite (JSON's 1e400 reads as Infinity), nested no more than 40 deep. */
+function finite(v, depth) {
+    if (typeof v === 'number')
+        return Number.isFinite(v);
+    if (!v || typeof v !== 'object')
+        return true;
+    if (depth > 40)
+        return false;
+    if (Array.isArray(v)) {
+        for (const x of v)
+            if (!finite(x, depth + 1))
+                return false;
+        return true;
+    }
+    for (const k in v)
+        if (k === '__proto__' || !finite(v[k], depth + 1))
+            return false;
+    return true;
+}
+/** Does `v` fit specimen `s` (field `key`)? Undefined fits anything: a field left out. */
+function fits(v, s, key, depth) {
+    if (v === undefined)
+        return true;
+    if (depth > 40)
+        return false;
+    if (typeof s === 'function')
+        return s(v) && finite(v, depth);
+    if (s === null)
+        return finite(v, depth);
+    if (typeof s === 'number') {
+        if (typeof v !== 'number' || !Number.isFinite(v))
+            return false;
+        if (ID_KEYS.has(key) && Number.isInteger(v) && Math.abs(v) <= MAX_ID)
+            return true;
+        return Math.abs(v) <= (LONG.has(key) ? 1e9 : MAX_PLACE);
+    }
+    if (typeof s !== 'object')
+        return typeof v === typeof s;
+    if (Array.isArray(s)) {
+        if (!Array.isArray(v))
+            return false;
+        for (const x of v)
+            if (!(s.length ? fits(x, s[0], key, depth + 1) : finite(x, depth + 1)))
+                return false;
+        return true;
+    }
+    if (!obj(v))
+        return false;
+    for (const k in v) {
+        if (k === '__proto__')
+            return false;
+        if (!(own(s, k) ? fits(v[k], s[k], k, depth + 1) : finite(v[k], depth + 1)))
+            return false;
+    }
+    return true;
+}
+/**
+ * One specimen from several objects made the way the program makes them (a TLC plate, a gel, an
+ * MO diagram…): every field any of them has, a list's items merged into one.
+ */
+function specimenOf(...samples) {
+    const real = samples.filter((x) => x !== undefined && x !== null);
+    if (!real.length)
+        return null;
+    const first = real[0];
+    if (typeof first === 'number' || typeof first === 'string' || typeof first === 'boolean')
+        return first;
+    if (Array.isArray(first)) {
+        const items = real.flatMap((x) => (Array.isArray(x) ? x : []));
+        return items.length ? [specimenOf(...items)] : [];
+    }
+    if (!obj(first))
+        return null;
+    const out = {};
+    for (const x of real)
+        if (obj(x))
+            for (const k of Object.keys(x))
+                if (!own(out, k))
+                    out[k] = specimenOf(...real.map((y) => (obj(y) ? y[k] : undefined)));
+    return out;
+}
+const ids = [0];
+const pt = { x: 0, y: 0 };
+const run = { text: str, bold: true, italic: true, underline: true, sub: true, sup: true, formula: true, size: length, font: '', color: '',
+    highlight: '', obj: 0, strike: true, rev: '', fmt: '', hide: true, cmt: '', link: '', spacing: 0, field: '', cite: '', lang: '', smallCaps: true,
+    allCaps: true, cstyle: '', cc: '', noKern: true, kernAt: 0, noFill: true, transparency: 0, outline: '', outlineW: 0, shadow: true, wfx: '', noProof: true,
+    raise: 0, symbolFont: true, ukind: '', wrx: '', ucolor: '', dstrike: true, pfx: '' };
+const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true, wpx: '', align: oneOf('left', 'center', 'right', 'justify'),
+    spaceBefore: 0, spaceAfter: 0, indent: 0, style: '', ppx: '', pageBreak: true, colBreak: true, firstLine: 0, line: 0, keepNext: true,
+    keepLines: true, clear: true, frame: { w: 0, align: oneOf('left', 'center', 'right'), wrap: oneOf('square', 'topBottom'), gap: 0 }, noWidow: true, rtl: true, indentRight: 0, linePt: 0, lineRule: oneOf('exact', 'atLeast'), section: null, noLineNumbers: true,
+    noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0, restart: true,
+    border: null, shade: '', xe: [null], ta: [null], cc: '', leftOut: null };
+const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt };
+const frame = { atoms: ids, captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true };
+const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, typedOver: { text: '', fromFile: true } };
+const numberLabel = { dx: 0, dy: 0, size: length, color: '', face: 0 };
+const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft: true, smooth: true, centre: true, softAmount: 0, softSide: '',
+    transparency: 0, fill: '', colour2: '', gradAngle: 0, pattern: '', patternColour: '', patternSize: 0, line: '', lineColour: '', lineWidth: 0,
+    shadowColour: '', shadowOpacity: 0, shadowAngle: 0, shadowDistance: 0, shadowBlur: 0, glow: true, glowColour: '', glowSize: 0,
+    glowTransparency: 0 };
+const enh = { type: oneOf('abs', 'and', 'or'), group: 0 };
+const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
+    role: oneOf('label', 'caption', 'descriptors'), show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true };
+const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true };
+const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] };
+const textLook = { align: { above: '', below: '', results: '' }, guides: true };
+const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null };
+const table = { ...specimenOf(emptyTable(2, 2, 10)), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '' };
+const look = { line: 0, lineColor: '', round: 0, shadow: '' };
+// (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
+const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' };
+const background = { tol: 0, keep: [[0]], drop: [[0]] };
+const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '', shapeAdj: { prst: '', gd: '' } };
+const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
+    hide: true, across: true, narration: true, full: true, length: 0 };
+const orb = { kind: '', look: '', flip: true, colours: [''], part: 0, id: (v) => typeof v === 'number' && Number.isFinite(v) };
+// (an orbital number that is no id a file keeps is left off the tag, as reading a file does: soundOrbitalIds)
+const glow = { color: '', size: 0, transparency: 0 };
+const bevel = { kind: '', w: 0, h: 0 };
+const reflection = { size: 0, opacity: 0, dist: 0, blur: 0 };
+const picFill = { src: '', px: { w: 0, h: 0 }, transparency: 0 };
+const math = { tex: '', size: length, color: '', font: '' };
+const common = { piece: 0, ole: { id: 0, prog: '' }, id: 0, grp: 0, grpPath: ids, grpName: '', stack: 0 };
+const atom = {
+    ...common, x: 0, y: 0, z: (v) => num(v) && v >= 0 && v < 200, label: orNull(str), charge: 0, isotope: 0,
+    just: oneOf('auto', 'left', 'right'), fileLabel: true, hByRule: true, ringH: oneOf('circle', 'explicit'), color: '', s: 0, face: 0, font: '', marginWidth: 0, xyz: [0], depth: 0, group: '',
+    cdxInner: { label: '', type: '', nick: '', xml: '', charge: 0, x: 0, y: 0, isotope: 0, radical: oneOf('singlet', 'doublet', 'triplet') }, alt: '', showCarbon: true, asTyped: true, bare: true, hideCharge: true,
+    supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, fixedDir: true,
+    showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
+    attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
+    // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)
+    ecount: null, turnMorph: morph,
+};
+const bond = {
+    id: 0, a1: 0, a2: 0, order: 0, fileOrder: (v) => typeof v === 'string' && fileOrderShown(v) !== null,
+    display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
+    dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
+    circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
+    spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
+};
+const caption = {
+    ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,
+    wrap: 0, paras: [para], ph: oneOf('title', 'subtitle', 'body'), boxH: 0, refsBox: true, attach: attachment, ignoreWarnings: true, results: true,
+    chem: true, rot: 0, name: '', hidden: true, cols: 0, colGap: 0, fit: oneOf('shrink', 'fixed'), dir: oneOf('vert', 'vert270'), pbox: '',
+};
+const arrowHead = oneOf('none', 'full', 'halfLeft', 'halfRight');
+const arrow = {
+    ...common, ppt: true, tail: pt, head: pt, headStyle: arrowHead, tailStyle: arrowHead, headType: oneOf('solid', 'hollow', 'angle'),
+    line: oneOf('solid', 'dashed', 'bold', 'wavy'), noGo: true, noGoKind: oneOf('hash'), dipole: true, equilibrium: true, boldWidth: 0,
+    hashSpacing: length, shaftSpacing: length, sweep: 0, headLength: 0, headWidth: 0, headCenter: 0, color: '', lineWidth: 0, step, reagentFor: 0,
+    from: { shape: 0, port: 0 }, to: { shape: 0, port: 0 }, elbow: true, morph, bez: [pt], ellipse: { center: pt, major: pt, minor: pt, angular: 0 },
+    pin: { tail: pin, head: pin }, bent: true, textLook, kind: oneOf('reaction', 'mechanism', 'plain'), name: '',
+};
+const L = 14.4;
+/**
+ * An energy diagram's settings as the presets have them, with a species' energy also null (a
+ * pathway with nothing in that column: EnergyPoint.g), which no preset happens to hold.
+ */
+function energySpec() {
+    const s = specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data));
+    const path = s.paths[0];
+    const point = path.points[0];
+    // (a species' energy is a value, not a place: absolute energies in kJ/mol run past a million)
+    // (within 10^15 either way, so the difference of two is still a number the diagram can be scaled by)
+    const value = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e15;
+    return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, points: [{ ...point, g: orNull(value), eh: value, ehs: { G: value, H: value, E: value } }] }] };
+}
+const shape = {
+    ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
+    geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
+    textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'), lineWidth: 0, transparency: 0,
+    x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: oneOf('faded', 'shaded', 'gradient'),
+    fill2: '', gradAngle: 0, gradRadial: true, pattern: oneOf('hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'),
+    patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
+    shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
+    picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '',
+    repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
+    zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
+    hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie'), { chart: { series: [{ xLevels: '' }] } }), math, frame,
+    editedOutside: true, madeLabels: null, cdObject: { kind: '', xml: '', box: [0] },
+    embed: { prog: '', part: oneOf('ole', 'package'), ext: (v) => typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v), data: '', name: '', icon: true },
+    energy: energySpec(),
+    newman: null, torsion: null, smart: null,
+    plate: specimenOf(newPlate('tlc', L), newPlate('gel', L), newPlate('mo', L), newPlate('crystal', L)),
+    diagram: specimenOf(newDiagram('org', 'a\n\tb')), holder: { runs: [run] },
+};
+const KINDS = {
+    atoms: [atom, ['id', 'x', 'y', 'z']],
+    bonds: [bond, ['id', 'a1', 'a2', 'order']],
+    captions: [caption, ['id', 'x', 'y', 'runs']],
+    arrows: [arrow, ['id', 'tail', 'head']],
+    shapes: [shape, ['id', 'kind', 'x1', 'y1', 'x2', 'y2']],
+};
+const needs = (o, keys) => keys.every((k) => o[k] !== undefined);
+/**
+ * Whether a table's rows and columns make a table that can be drawn and saved: at least one row and
+ * one column, every row a list of one cell for each column, each cell with its runs, the heading
+ * rows from none to all of them, and each cell joined across or down no further than the table goes.
+ */
+function soundTableShape(t) {
+    const { rows, cols } = t;
+    if (!Array.isArray(rows) || !Array.isArray(cols) || !rows.length || !cols.length)
+        return false;
+    if (!rows.every((row) => Array.isArray(row) && row.length === cols.length && row.every((c) => obj(c) && runsSound(c.runs))))
+        return false;
+    if (!(typeof t.head === 'number' && Number.isInteger(t.head) && t.head >= 0 && t.head <= rows.length))
+        return false;
+    const within = (v, room) => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= room);
+    return rows.every((row, r) => row.every((c, k) => within(c.span, cols.length - k) && within(c.rowSpan, rows.length - r)));
+}
+/** Every run of a text an object with its text. */
+function runsSound(runs) {
+    return Array.isArray(runs) && runs.every((r) => obj(r) && typeof r.text === 'string');
+}
+/** A pin that holds nothing (null, or {}: an arrow whose ends were both let go is left with one): no pin. */
+const noPin = (p) => p === undefined || p === null || (obj(p) && !Object.keys(p).length);
+/** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
+function inner(o, kind) {
+    if (!runsSound(o.runs ?? []))
+        return false;
+    // an arrow's pins are on its ends (each a whole pin, and at least one of them); anything else's is one pin
+    const pins = noPin(o.pin) ? [] : kind === 'arrows' ? (obj(o.pin) ? [o.pin.tail, o.pin.head].filter((p) => p !== undefined) : [null]) : [o.pin];
+    if (!noPin(o.pin) && !pins.length)
+        return false;
+    for (const p of pins)
+        if (!obj(p) || !needs(p, ['on', 'ref', 'at', 'hand', 'was']))
+            return false;
+    // an arrow's ends, and the points of its curve, each a place
+    if (kind === 'arrows') {
+        const place = (p) => obj(p) && num(p.x) && num(p.y);
+        if (!place(o.tail) || !place(o.head))
+            return false;
+        if (o.bez !== undefined && !(Array.isArray(o.bez) && o.bez.every(place)))
+            return false;
+    }
+    if (o.frame !== undefined && !(obj(o.frame) && needs(o.frame, ['atoms', 'captions', 'arrows', 'shapes'])))
+        return false;
+    if (obj(o.text) && !(Array.isArray(o.text.runs) && runsSound(o.text.runs)))
+        return false;
+    if (obj(o.stereoLabel) && !needs(o.stereoLabel, ['text', 'dx', 'dy', 'size']))
+        return false;
+    if (obj(o.numberLabel) && !needs(o.numberLabel, ['dx', 'dy', 'size']))
+        return false;
+    if (obj(o.table) && !needs(o.table, ['cols', 'rows', 'head', 'lines']))
+        return false;
+    if (obj(o.table) && !soundTableShape(o.table))
+        return false;
+    if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below']))
+        return false;
+    if (obj(o.attach) && !needs(o.attach, ['atoms']))
+        return false;
+    // (an energy diagram's pathways each their species: one without them can't be drawn)
+    if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string'))))
+        return false;
+    return true;
+}
+/** Drawing settings with the type and range a fresh drawing's have (lengths and sizes more than 0.01). */
+export function soundStyle(style, fresh) {
+    const out = {};
+    for (const [k, v] of Object.entries(style)) {
+        if (k === '__proto__')
+            continue;
+        if (!own(fresh, k)) {
+            if (finite(v, 0))
+                out[k] = v;
+            continue;
+        }
+        const s = fresh[k];
+        if (typeof s === 'number') {
+            if (num(v) && (!/Size$|Spacing$|Length$|Width$/.test(k) || s <= 0 || v >= 0.01))
+                out[k] = v;
+            continue;
+        }
+        if (fits(v, specimenOf(s), k, 0))
+            out[k] = v;
+    }
+    return out;
+}
+/**
+ * The contents of a whole-drawing copy when every object in it is sound (see above), with bonds
+ * to atoms that aren't there left out; null when anything isn't, so the CDXML beside it is pasted.
+ */
+export function soundContents(c) {
+    if (!obj(c))
+        return null;
+    const got = {};
+    for (const [k, [spec, need]] of Object.entries(KINDS)) {
+        const v = c[k];
+        if (v === undefined) {
+            got[k] = [];
+            continue;
+        }
+        if (!Array.isArray(v))
+            return null;
+        const seen = new Set();
+        for (const o of v) {
+            // (each object once: two with one id would be one object pasted twice)
+            if (!obj(o) || !needs(o, need) || seen.has(o.id) || !fits(o, spec, k, 0) || !inner(o, k))
+                return null;
+            seen.add(o.id);
+        }
+        // (a pin that holds nothing is left off, as the app reads it: no pin)
+        got[k] = v.map((o) => {
+            if (o.pin === undefined || !noPin(o.pin))
+                return o;
+            const { pin: _, ...rest } = o;
+            return rest;
+        });
+    }
+    if (!got.atoms.length && !got.captions.length && !got.arrows.length && !got.shapes.length)
+        return null;
+    // a metal's electron count set by hand: only what is sound kept (whole numbers in range, type codes that read)
+    got.atoms = got.atoms.map((a) => {
+        if (a.ecount === undefined)
+            return a;
+        const { ecount, ...rest } = a;
+        const sound = sanitizeEcount(ecount);
+        return sound ? { ...rest, ecount: sound } : rest;
+    });
+    // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
+    got.shapes = got.shapes.map((s) => {
+        if (!obj(s.orb) || s.orb.id === undefined || (typeof s.orb.id === 'number' && Number.isInteger(s.orb.id) && s.orb.id > 0 && s.orb.id <= MAX_OBJECT_ID))
+            return s;
+        const { id: _id, ...orb } = s.orb;
+        return { ...s, orb: orb };
+    });
+    // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
+    got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));
+    // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
+    const clampSpan = (v) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
+    got.shapes = got.shapes.map((s) => {
+        if (!obj(s.energy))
+            return s;
+        const e = s.energy;
+        if (e.barrierX === undefined && e.overallX === undefined)
+            return s;
+        return {
+            ...s,
+            energy: {
+                ...e,
+                ...(e.barrierX !== undefined ? { barrierX: clampSpan(e.barrierX) } : {}),
+                ...(e.overallX !== undefined ? { overallX: clampSpan(e.overallX) } : {}),
+            },
+        };
+    });
+    // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
+    got.shapes = got.shapes.map((s) => {
+        if (s.smart === undefined)
+            return s;
+        const { smart, ...rest } = s;
+        const sound = cleanSmart(smart);
+        return sound ? { ...rest, smart: sound } : rest;
+    });
+    const have = new Set(got.atoms.map((a) => a.id));
+    // (a bond to an atom that isn't there is left out)
+    got.bonds = got.bonds.filter((b) => have.has(b.a1) && have.has(b.a2) && b.a1 !== b.a2);
+    return got;
+}
+/** The parts of a shape's effect fields that must be there to draw it (a glow without its colour would stop the drawing painting); the others may be left out, as the drawing code takes a missing size or opacity as none. */
+const SHAPE_FX_NEEDS = { glow: ['color'], bevel: [], reflection: [], picFill: ['src'], math: ['tex'] };
+/** A shape's colours, and the fields holding a colour of their own (`color` inside them): each drawn from #rrggbb, as a fill tag's are (fillExtras). */
+const SHAPE_COLOURS = new Set(['color', 'fill2', 'fillColor', 'patternColor', 'shadowColor']);
+const HOLDS_COLOUR = new Set(['glow', 'math', 'repeatLook']);
+const hexColour = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+/**
+ * Whether one field of a shape read from a file's tag is sound: of the type and range a new shape's is (the specimen
+ * the clipboard check uses), each colour #rrggbb ("red" would be drawn black: the drawing code reads the digits), and
+ * an effect's needed parts there (a hand-edited file could leave a glow without its colour). A field the specimen
+ * doesn't know is kept, as on a paste. `pattern` is kept whatever its word: one this program has no fill for (a
+ * PowerPoint preset carried in a Format Favorite) draws as no pattern, and is saved back as it was read.
+ */
+export function soundShapeField(key, v) {
+    if (!own(shape, key))
+        return true;
+    if (key === 'pattern')
+        return typeof v === 'string';
+    if (SHAPE_COLOURS.has(key) && !hexColour(v))
+        return false;
+    if (!fits(v, shape[key], key, 0))
+        return false;
+    if (HOLDS_COLOUR.has(key) && obj(v) && v.color !== undefined && !hexColour(v.color))
+        return false;
+    const need = SHAPE_FX_NEEDS[key];
+    return !need || (obj(v) && needs(v, need));
+}
+/**
+ * Whether a chart's box (a document picture's chart, ChartBox) is sound: its chart and its data
+ * sheet's cells there, and every value of the kind a new chart's is, as a canvas chart is checked.
+ */
+export function soundChart(v) {
+    return obj(v) && obj(v.chart) && Array.isArray(v.cells) && v.cells.every((r) => Array.isArray(r) && r.every(str)) && fits(v, shape.chart, 'chart', 0);
+}

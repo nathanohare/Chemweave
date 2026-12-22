@@ -1,0 +1,214 @@
+// Chemistry > Stoichiometry Table: the amounts for a reaction step, as a sheet to fill in at the
+// bench. Each starting material, reagent and product of the step is a row of its own (the first
+// column, Reagent, names it) with its formula and molecular weight: reagents written together over
+// the arrow ("NaBH4, MeOH, 0 °C") are a row each. The temperature, time and atmosphere are not
+// species: they go on one Conditions line under the table, outside its rows. The equivalents and the amount of the first starting material are typed in,
+// and the millimoles, masses and volumes follow by formulas, so the sheet works the numbers out
+// again as they are changed. A reagent less than pure (a purity or wt % typed in) is weighed out
+// as more mass; one bought as a solution (n-BuLi 2.5 M, a concentration typed in) is measured
+// by volume of the solution (mmol ÷ M), else a liquid's volume follows from its density.
+//
+// Under the table (after the conditions), the yield follows from the same numbers once the isolated mass is typed in.
+// There are no green metrics (E-factor, PMI, atom economy): the maintainer, 2026-11-03 and 2026-11-28, not
+// wanted. Tables made before keep the rows they were saved with.
+import { Workbook } from '../sheet/workbook';
+import { oneSpace } from '../text/space-runs';
+/** The column headings, in order (A to K). */
+export const STOICH_HEADINGS = ['Reagent', 'Role', 'Formula', 'MW (g/mol)', 'Equiv', 'mmol', 'Mass (mg)', 'Purity (%)', 'Density (g/mL)', 'Conc. (M)', 'Volume (µL)'];
+/**
+ * Where the lines under a table of this many species sit (sheet row indexes): the Conditions line
+ * (when there are conditions) after a blank row, then the yield after another.
+ */
+export function yieldRows(n, conditions = false) {
+    const at = conditions ? n + 4 : n + 2;
+    return { conditions: n + 2, isolated: at, yield: at + 1 };
+}
+/**
+ * Whether the comma at `i` joins locants inside one name: between digits (1,2-, 2,6-lutidine) or
+ * between single-letter locants (N,N-dimethylformamide, N,O-, N,N'-).
+ */
+function locantComma(text, i) {
+    const before = text.slice(0, i), after = text.slice(i + 1);
+    if (/\d$/.test(before) && /^\d/.test(after))
+        return true;
+    return /(?:^|[^A-Za-z])[A-Za-z][′']*$/.test(before) && /^[A-Za-z][′']*[,-]/.test(after);
+}
+/**
+ * The separate things a reagent text box over or under an arrow names: "NaBH4, MeOH, 0 °C" is
+ * NaBH4, MeOH and 0 °C. Commas (not those joining locants inside a name, as in 2,6-lutidine or
+ * N,N-dimethylformamide, nor those in brackets), semicolons, new lines, "then" and numbered steps
+ * ("1. NaH 2. MeI") part them; step labels ("1)", "(ii)", "a)") go. An amount in brackets after
+ * a name is read: equivalents ("1.2 equiv", "1.2 eq."), mol % (as equivalents) and a solution's
+ * molarity ("2.5 M in hexanes").
+ */
+export function reagentPieces(textIn) {
+    // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+    const text = oneSpace(textIn);
+    const parts = [];
+    let depth = 0, cur = '';
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '(' || ch === '[')
+            depth++;
+        if ((ch === ')' || ch === ']') && depth > 0)
+            depth--;
+        const cut = depth === 0 && (ch === ';' || ch === '\n' || ch === '\r' || (ch === ',' && !locantComma(text, i)));
+        if (cut) {
+            parts.push(cur);
+            cur = '';
+        }
+        else
+            cur += ch;
+    }
+    parts.push(cur);
+    const out = [];
+    // ("then", and a numbered or lettered step after something: "1. NaH 2. MeI", "(i) LDA (ii) MeI";
+    // letters in lowercase only, so "(S) " is not taken for a step)
+    const steps = parts.flatMap((x) => x.split(/(?:^|\s+)[Tt]hen\s+|\s+(?=\d+\.\s|\(?(?:\d+|[ivx]+|[a-z])\)\s)/));
+    for (const part of steps) {
+        let t = part.replace(/^\s*(?:\(?(?:\d+|[ivx]+|[a-z])\)|\d+\.(?=\s))\s*/, '').trim();
+        if (!t)
+            continue;
+        const piece = { name: t };
+        const amounts = /\s*\(([^()]*)\)\s*$/.exec(t);
+        if (amounts) {
+            let read = false;
+            for (const bit of amounts[1].split(/[,;]/)) {
+                const eq = /^\s*(\d*\.?\d+)\s*(?:equiv|eq)\.?\s*$/i.exec(bit);
+                const pc = /^\s*(\d*\.?\d+)\s*mol\s*%\s*$/i.exec(bit);
+                const molar = /^\s*(\d*\.?\d+)\s*M\b/.exec(bit);
+                if (eq) {
+                    piece.equiv = Number(eq[1]);
+                    read = true;
+                }
+                else if (pc) {
+                    piece.equiv = Number(pc[1]) / 100;
+                    read = true;
+                }
+                else if (molar) {
+                    piece.conc = Number(molar[1]);
+                    read = true;
+                }
+            }
+            if (read)
+                t = t.slice(0, amounts.index).trim();
+        }
+        piece.name = t;
+        if (t)
+            out.push(piece);
+    }
+    return out;
+}
+/** A number standing on its own (not a count inside a formula, as in N2H4 or CuSO4·5H2O) with a unit of temperature, time, pressure, power or wavelength. */
+const AMOUNT_WITH_UNIT = /(?:^|\s)[−–-]?\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|º\s*C|K|h|hr|hrs|hours?|min|mins|minutes?|s|sec|d|days?|atm|bar|psi|kPa|MPa|W|nm)(?![A-Za-z0-9])/;
+/**
+ * A piece of reagent text that is a condition of the step, not a species: a temperature, a time,
+ * a pressure or wavelength, light or heat, room temperature, reflux or overnight, or the
+ * atmosphere it is run under ("under N2", "Ar atmosphere"; a bare "N2" or "O2" is a species). A
+ * species with an amount or pressure in brackets after it ("H2 (1 atm)") is the species.
+ */
+export function isCondition(text) {
+    // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+    const whole = oneSpace(text).trim();
+    // (what is in brackets says how much of what is before them, when anything is)
+    const bare = whole.replace(/\s*\([^()]*\)/g, '').trim();
+    const t = bare || whole;
+    if (AMOUNT_WITH_UNIT.test(t))
+        return true;
+    if (/\d\s*°/.test(t))
+        return true;
+    if (/^(?:r\.?t\.?|room temp(?:erature)?|reflux|overnight|o\/n|heat|Δ|hν|hv|light|blue LEDs?|microwave|sonication|dark|in the dark)$/i.test(t))
+        return true;
+    return /^under\s+\S+/i.test(t) || /\s+atm(?:osphere)?$/i.test(t);
+}
+/**
+ * A workbook with one sheet, "Stoichiometry": a heading row, then a row for each species. The
+ * first starting material (or the first row with a weight) is the reference: 1 equivalent and
+ * `mmol` millimoles, typed in; every other row's millimoles are its equivalents times that.
+ * Rows given as Conditions are not species: their text goes on one Conditions line under the table.
+ */
+export function stoichiometryBook(given, mmol = 1) {
+    const rows = given.filter((r) => r.role !== 'Conditions');
+    const conditions = given.filter((r) => r.role === 'Conditions').map((r) => r.name.trim()).filter(Boolean).join(', ');
+    const wb = new Workbook(['Stoichiometry']);
+    const sh = wb.sheets[0];
+    wb.edit('Stoichiometry Table', () => {
+        STOICH_HEADINGS.forEach((h, c) => sh.setInput(0, c, h));
+        sh.patchStyle({ r1: 0, c1: 0, r2: 0, c2: STOICH_HEADINGS.length - 1 }, { bold: true });
+        // the reference row (sheet row index): the first starting material with a weight or drawn with an
+        // R group (its weight typed by hand), else the first row with a weight, else the first drawn with one
+        const sm = rows.findIndex((r) => r.role === 'Starting material' && (r.mw || r.generic));
+        const weighed = rows.findIndex((r) => r.mw);
+        const refRow = (sm >= 0 ? sm : weighed >= 0 ? weighed : rows.findIndex((r) => r.generic)) + 1;
+        rows.forEach((r, i) => {
+            const y = i + 1, n = y + 1;
+            sh.setInput(y, 0, r.name);
+            sh.setInput(y, 1, r.role);
+            if (r.formula)
+                sh.setInput(y, 2, r.formula);
+            if (r.conc)
+                sh.setInput(y, 9, String(r.conc));
+            const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
+            const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
+            // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
+            const volume = `IF(${solution},1000*F${n}/J${n},IF(NOT(AND(ISNUMBER(I${n}),ISNUMBER(G${n}))),"",IF(I${n}<=0,"",G${n}/I${n})))`;
+            if (!r.mw) {
+                // a species the engine couldn't read (Rh(acac)(CO)2, dioxane): its weight is typed in by
+                // hand, and the row works out as the others do once it is (and its equivalents, if not written)
+                if (y === refRow) {
+                    sh.setInput(y, 4, '1');
+                    sh.setInput(y, 5, String(mmol));
+                }
+                else {
+                    if (r.equiv !== undefined)
+                        sh.setInput(y, 4, String(r.equiv));
+                    sh.setInput(y, 5, `=IF(E${n}="","",E${n}*$F$${refRow + 1})`);
+                }
+                sh.setInput(y, 6, `=IF(OR(D${n}="",F${n}=""),"",${mass})`);
+                sh.setInput(y, 10, `=IF(F${n}="","",IF(AND(G${n}="",NOT(${solution})),"",${volume}))`);
+                return;
+            }
+            sh.setInput(y, 3, r.mw.toFixed(2));
+            if (y === refRow) {
+                sh.setInput(y, 4, '1');
+                sh.setInput(y, 5, String(mmol));
+            }
+            else {
+                sh.setInput(y, 4, String(r.equiv ?? 1));
+                sh.setInput(y, 5, `=E${n}*$F$${refRow + 1}`);
+            }
+            // mass weighed out: the compound's own mass over its purity. 98, 98% and 0.98 all mean 98%
+            // (a number of 1 or less is a fraction); empty, 0 or text: pure
+            sh.setInput(y, 6, `=${mass}`);
+            // volume: of the solution when a concentration is given (mmol ÷ mol/L = mL), else of the liquid
+            // from its density (a concentration of 0 or text, as "neat", counts as none given)
+            sh.setInput(y, 10, `=${volume}`);
+        });
+        const g = yieldRows(rows.length, !!conditions);
+        // the conditions, on a line of their own under the table (not a row of it: they have no amounts)
+        if (conditions) {
+            sh.setInput(g.conditions, 0, 'Conditions');
+            sh.setInput(g.conditions, 1, conditions);
+            sh.patchStyle({ r1: g.conditions, c1: 0, r2: g.conditions, c2: 0 }, { bold: true });
+        }
+        // the first product with a calculated or hand-entered weight supplies the yield
+        const p = rows.findIndex((r) => r.role === 'Product' && (r.mw || r.generic));
+        if (p >= 0) {
+            const pr = p + 2;
+            const iso = `D${g.isolated + 1}`;
+            sh.setInput(g.isolated, 0, 'Product isolated (mg)');
+            // (from the product's own theoretical mass, not column G: a purity typed on its row doesn't change the yield)
+            sh.setInput(g.yield, 0, 'Yield (%)');
+            // (blank, not #DIV/0! or #VALUE!, until the three are numbers and the theoretical mass isn't 0)
+            sh.setInput(g.yield, 3, `=IF(NOT(AND(ISNUMBER(${iso}),ISNUMBER(F${pr}),ISNUMBER(D${pr}))),"",IF(F${pr}*D${pr}<=0,"",100*${iso}/(F${pr}*D${pr})))`);
+            sh.patchStyle({ r1: g.yield, c1: 3, r2: g.yield, c2: 3 }, { numFmt: '0.0' });
+        }
+        sh.patchStyle({ r1: 1, c1: 3, r2: rows.length, c2: 3 }, { numFmt: '0.00' });
+        sh.patchStyle({ r1: 1, c1: 5, r2: rows.length, c2: 6 }, { numFmt: '0.00' });
+        sh.patchStyle({ r1: 1, c1: 10, r2: rows.length, c2: 10 }, { numFmt: '0.0' });
+        // the purity as it is read: 98, 98% and 0.98 all show as 98.0%
+        sh.patchStyle({ r1: 1, c1: 7, r2: rows.length, c2: 7 }, { numFmt: '[<=1]0.0%;0.0"%"' });
+        [200, 130, 110, 90, 60, 70, 80, 75, 100, 75, 90].forEach((w, c) => sh.setColWidth(c, w));
+    });
+    return wb;
+}

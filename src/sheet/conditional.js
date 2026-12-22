@@ -1,0 +1,385 @@
+// Conditional formatting, as in Excel: cells change their look by their values. Colour scales
+// shade from one colour to another across the values, data bars draw a bar as long as the value,
+// icon sets put an arrow or light by each value, and highlight rules fill or colour the cells
+// that pass a test (greater than, contains, top 10, above average, duplicates, blank, or any
+// formula). Rules apply in list order: where two rules set the same thing, the first one wins,
+// and a rule marked "stop" keeps the rules below it off the cells it matches.
+import { keyOf, inRange, MAX_ROWS, MAX_COLS } from './refs';
+import { isError, compareValues, sigFigs15 } from './values';
+let nextId = 1;
+export function newCondFormat(ranges, rule, stop) {
+    return { id: nextId++, ranges: ranges.map((r) => ({ ...r })), rule, ...(stop ? { stop } : {}) };
+}
+/** Keep new ids clear of ones read from a file. */
+export function seenCondFormatId(id) {
+    if (id >= nextId)
+        nextId = id + 1;
+}
+/** A new id for a rule (one read from a file whose id another rule has). */
+export function newCondFormatId() {
+    return nextId++;
+}
+// ---------------------------------------------------------------- colours
+const hex = (c) => {
+    const h = c.replace('#', '');
+    const full = h.length === 3 ? h.split('').map((x) => x + x).join('') : h;
+    return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
+};
+const toHex = (rgb) => '#' + rgb.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+/** A colour part-way between two (t from 0 to 1). */
+export function mixColour(a, b, t) {
+    const x = hex(a), y = hex(b);
+    return toHex(x.map((v, i) => v + (y[i] - v) * t));
+}
+// ---------------------------------------------------------------- numbers
+const numOf = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+/** The p-th percentile (0 to 100) of sorted numbers, as Excel's PERCENTILE.INC works it out. */
+export function percentile(sorted, p) {
+    if (!sorted.length)
+        return 0;
+    const pos = (Math.max(0, Math.min(100, p)) / 100) * (sorted.length - 1);
+    const lo = Math.floor(pos), hi = Math.ceil(pos);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+/** The number a scale end stands for, among the range's numbers. */
+export function cfPoint(v, sorted, fallback) {
+    const min = sorted[0] ?? 0, max = sorted[sorted.length - 1] ?? 0;
+    switch (v.type) {
+        case 'min': return min;
+        case 'max': return max;
+        case 'num': return v.value ?? 0;
+        case 'percent': return min + ((v.value ?? 0) / 100) * (max - min);
+        case 'percentile': return percentile(sorted, v.value ?? 0);
+        default:
+            // automatic: bars start at zero where the numbers are all positive (or all negative)
+            if (fallback === 'min')
+                return Math.min(0, min);
+            return Math.max(0, max);
+    }
+}
+/** The colour of a value on a scale of stops (already worked out as numbers). */
+export function scaleColour(x, stops) {
+    if (x <= stops[0].at)
+        return stops[0].color;
+    for (let i = 1; i < stops.length; i++) {
+        const a = stops[i - 1], b = stops[i];
+        if (x <= b.at)
+            return b.at === a.at ? b.color : mixColour(a.color, b.color, (x - a.at) / (b.at - a.at));
+    }
+    return stops[stops.length - 1].color;
+}
+/**
+ * Does a value pass a comparison? Text compares as text, ignoring capitals. An empty cell counts
+ * as 0, as Excel does in conditional formatting, so "not equal to 50" and "less than 20" mark it.
+ */
+export function passesOp(value, op, a, b) {
+    // a formula's empty string compares as text, which sorts after every number (Excel's order of
+    // text and numbers; still to be confirmed in real Excel for conditional formatting)
+    if (isError(value))
+        return false;
+    const v = value === null ? 0 : value;
+    const cmp = (x) => {
+        if (typeof x === 'number' && typeof v === 'number')
+            return sigFigs15(v) - sigFigs15(x);
+        if (typeof x === 'number' || typeof v === 'number')
+            return typeof v === 'number' ? -1 : 1; // numbers sort before text
+        return compareValues(v, x);
+    };
+    switch (op) {
+        case 'gt': return cmp(a) > 0;
+        case 'ge': return cmp(a) >= 0;
+        case 'lt': return cmp(a) < 0;
+        case 'le': return cmp(a) <= 0;
+        case 'eq': return cmp(a) === 0;
+        case 'ne': return cmp(a) !== 0;
+        case 'between':
+        case 'notBetween': {
+            const lo = b === undefined ? a : (typeof a === 'number' && typeof b === 'number' ? Math.min(a, b) : a);
+            const hi = b === undefined ? a : (typeof a === 'number' && typeof b === 'number' ? Math.max(a, b) : b);
+            const inside = cmp(lo) >= 0 && cmp(hi) <= 0;
+            return op === 'between' ? inside : !inside;
+        }
+    }
+}
+const textOf = (v) => (v === null || isError(v) ? '' : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v));
+const truthy = (v) => v === true || (typeof v === 'number' && v !== 0) || (typeof v === 'string' && /^true$/i.test(v));
+// ---------------------------------------------------------------- working it out
+/**
+ * The largest range given cell by cell whose empty cells past the ones in use a rule that can
+ * mark an empty cell looks at: Blanks, "does not contain" and Cell Value rules only read each
+ * cell's value, so they take large ranges (a Cell Value rule only when an empty cell passes it);
+ * a formula rule works its formula out for every cell (on every edit), so it takes small ones
+ * only, and a larger one stops at the cells in use as before.
+ */
+const EMPTY_CELLS_CHEAP = 200000;
+const EMPTY_CELLS_FORMULA = 10000;
+/** Whether workOutLooks cuts a range to the cells in use (see cellsOf). */
+const cutToUse = (r, empties) => !empties || r.r2 >= MAX_ROWS - 1 || r.c2 >= MAX_COLS - 1 || (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) > empties;
+/**
+ * The cells of a list of ranges, cut to the cells in use. With `empties` (the most cells, for a
+ * rule that can mark an empty cell), a range given cell by cell (A1:E10, not whole rows or
+ * columns) no larger than that is taken whole, so its empty cells past the last one in use count
+ * too. (The empty cells past the cut, on whole rows and columns, are emptyCellLook's.)
+ */
+function* cellsOf(ranges, lastRow, lastCol, empties = 0) {
+    const seen = new Set();
+    for (const r of ranges) {
+        const whole = cutToUse(r, empties);
+        const r2 = whole ? Math.min(r.r2, lastRow) : r.r2, c2 = whole ? Math.min(r.c2, lastCol) : r.c2;
+        for (let row = r.r1; row <= r2; row++) {
+            for (let col = r.c1; col <= c2; col++) {
+                const k = keyOf(row, col);
+                if (seen.has(k))
+                    continue;
+                seen.add(k);
+                yield [row, col];
+            }
+        }
+    }
+}
+/**
+ * The look a rule gives every empty cell alike, or null when it gives an empty cell none (or, for
+ * a formula rule, when that depends on the cell): Empty Cells, "does not contain" and a Cell Value
+ * rule an empty cell passes (an empty cell counts as 0).
+ */
+export function emptyCellLookOf(rule) {
+    switch (rule.kind) {
+        case 'blank': return rule.not ? null : rule.look;
+        case 'text': return rule.op === 'notContains' && rule.text !== '' ? rule.look : null;
+        case 'cells': return passesOp(null, rule.op, rule.value, rule.value2) ? rule.look : null;
+        default: return null;
+    }
+}
+/**
+ * Whether some rule can mark empty cells on a range workOutLooks cuts to the cells in use (whole
+ * rows and columns, and very large ranges): then the empty cells past them are emptyCellLook's.
+ */
+export function marksEmptyCellsPastUse(rules) {
+    return rules.some((cf) => (cf.rule.kind === 'formula' ? cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_FORMULA)) : emptyCellLookOf(cf.rule) && cf.ranges.some((r) => cutToUse(r, EMPTY_CELLS_CHEAP))));
+}
+/**
+ * What the rules do to an empty cell past the cells in use (its row past `lastRow` or its column
+ * past `lastCol`), as workOutLooks would if it went on to the end of the sheet: so a rule on whole
+ * columns shades the empty cells all the way down, as in Excel, while only the cells drawn are
+ * worked out (a formula rule's formula too, for each cell drawn).
+ */
+export function emptyCellLook(rules, host, row, col) {
+    let out;
+    for (const cf of rules) {
+        if (!cf.ranges.some((r) => inRange(r, row, col)))
+            continue;
+        const rule = cf.rule;
+        let look;
+        if (rule.kind === 'formula') {
+            const home = { row: Math.min(...cf.ranges.map((r) => r.r1)), col: Math.min(...cf.ranges.map((r) => r.c1)) };
+            look = truthy(host.formulaAt(rule.formula, home, row, col)) ? rule.look : null;
+        }
+        else
+            look = emptyCellLookOf(rule);
+        if (!look)
+            continue;
+        // earlier rules win where both set the same thing, as in workOutLooks
+        const merged = { ...look };
+        if (out)
+            for (const [name, v] of Object.entries(out))
+                if (v !== undefined)
+                    merged[name] = v;
+        out = merged;
+        if (cf.stop)
+            break;
+    }
+    return out;
+}
+/**
+ * What every rule does to every cell, worked out once for the sheet's values. Keyed by cell.
+ * `lastRow` and `lastCol` bound the cells in use (rules on whole columns stop there; the empty
+ * cells past them are emptyCellLook's).
+ */
+export function workOutLooks(rules, host, lastRow, lastCol) {
+    const out = new Map();
+    const stopped = new Set();
+    for (const cf of rules) {
+        const rule0 = cf.rule;
+        const empties = emptyCellLookOf(rule0) ? EMPTY_CELLS_CHEAP : rule0.kind === 'formula' ? EMPTY_CELLS_FORMULA : 0;
+        const cells = [...cellsOf(cf.ranges, lastRow, lastCol, empties)];
+        if (!cells.length)
+            continue;
+        const values = cells.map(([r, c]) => host.value(r, c));
+        const nums = values.map(numOf);
+        const sorted = nums.filter((x) => x !== null).sort((a, b) => a - b);
+        const home = { row: Math.min(...cf.ranges.map((r) => r.r1)), col: Math.min(...cf.ranges.map((r) => r.c1)) };
+        const rule = cf.rule;
+        // what the rule gives each cell (null: nothing)
+        let lookFor;
+        switch (rule.kind) {
+            case 'scale': {
+                const stops = rule.stops.map((s, i) => ({ at: cfPoint(s.at, sorted, i === 0 ? 'min' : 'max'), color: s.color }));
+                lookFor = (i) => (nums[i] === null ? null : { fill: scaleColour(nums[i], stops) });
+                break;
+            }
+            case 'bar': {
+                const lo = cfPoint(rule.min ?? { type: 'auto' }, sorted, 'min');
+                const hi = cfPoint(rule.max ?? { type: 'auto' }, sorted, 'max');
+                const span = hi - lo || 1;
+                // the axis: where zero falls when the bars reach both sides of it
+                const zero = lo < 0 && hi > 0 ? -lo / span : lo >= 0 ? 0 : 1;
+                lookFor = (i) => {
+                    const x = nums[i];
+                    if (x === null)
+                        return null;
+                    const at = Math.max(0, Math.min(1, (x - lo) / span));
+                    const from = Math.min(zero, at), to = Math.max(zero, at);
+                    return { bar: { from, to: Math.max(to, from + 0.02), color: rule.color, gradient: rule.gradient !== false, negative: x < 0 }, hideValue: rule.barOnly };
+                };
+                break;
+            }
+            case 'icons': {
+                const [a, b] = rule.limits ?? [{ type: 'percent', value: 33 }, { type: 'percent', value: 67 }];
+                const t1 = cfPoint(a, sorted, 'min'), t2 = cfPoint(b, sorted, 'max');
+                lookFor = (i) => {
+                    const x = nums[i];
+                    if (x === null)
+                        return null;
+                    let level = x >= t2 ? 2 : x >= t1 ? 1 : 0;
+                    if (rule.reverse)
+                        level = 2 - level;
+                    return { icon: { set: rule.set, level }, hideValue: rule.iconOnly };
+                };
+                break;
+            }
+            case 'cells':
+                lookFor = (i) => (passesOp(values[i], rule.op, rule.value, rule.value2) ? rule.look : null);
+                break;
+            case 'text': {
+                const t = rule.text.toLowerCase();
+                lookFor = (i) => {
+                    const s = textOf(values[i]).toLowerCase();
+                    const hit = rule.op === 'contains' ? s.includes(t) : rule.op === 'notContains' ? !s.includes(t) : rule.op === 'begins' ? s.startsWith(t) : s.endsWith(t);
+                    return hit ? rule.look : null;
+                };
+                break;
+            }
+            case 'top': {
+                const count = rule.percent ? Math.max(1, Math.floor((sorted.length * rule.n) / 100)) : Math.max(1, Math.floor(rule.n));
+                const cut = rule.bottom ? sorted[Math.min(count, sorted.length) - 1] : sorted[Math.max(0, sorted.length - count)];
+                lookFor = (i) => (nums[i] !== null && cut !== undefined && (rule.bottom ? nums[i] <= cut : nums[i] >= cut) ? rule.look : null);
+                break;
+            }
+            case 'average': {
+                const mean = sorted.reduce((s, x) => s + x, 0) / (sorted.length || 1);
+                lookFor = (i) => (nums[i] !== null && (rule.below ? nums[i] < mean : nums[i] > mean) ? rule.look : null);
+                break;
+            }
+            case 'duplicates': {
+                const counts = new Map();
+                const keyOfValue = (v) => (v === null || v === '' || isError(v) ? null : typeof v === 'string' ? 's' + v.toLowerCase() : typeof v + String(v));
+                for (const v of values) {
+                    const k = keyOfValue(v);
+                    if (k !== null)
+                        counts.set(k, (counts.get(k) ?? 0) + 1);
+                }
+                lookFor = (i) => {
+                    const k = keyOfValue(values[i]);
+                    if (k === null)
+                        return null;
+                    const dup = counts.get(k) > 1;
+                    return (rule.unique ? !dup : dup) ? rule.look : null;
+                };
+                break;
+            }
+            case 'blank':
+                lookFor = (i) => {
+                    const empty = values[i] === null || (typeof values[i] === 'string' && !values[i].trim());
+                    return (rule.not ? !empty : empty) ? rule.look : null;
+                };
+                break;
+            case 'formula':
+                lookFor = (i) => (truthy(host.formulaAt(rule.formula, home, cells[i][0], cells[i][1])) ? rule.look : null);
+                break;
+        }
+        cells.forEach(([r, c], i) => {
+            const k = keyOf(r, c);
+            if (stopped.has(k))
+                return;
+            const look = lookFor(i);
+            if (!look)
+                return;
+            const had = out.get(k);
+            // earlier rules win where both set the same thing (a thing an earlier rule left unset,
+            // such as a data bar's hideValue with Show Bar Only off, doesn't take a later rule's)
+            const merged = { ...look };
+            if (had)
+                for (const [name, v] of Object.entries(had))
+                    if (v !== undefined)
+                        merged[name] = v;
+            out.set(k, merged);
+            if (cf.stop)
+                stopped.add(k);
+        });
+    }
+    return out;
+}
+/** The rules that apply to a cell. */
+export function rulesAt(rules, row, col) {
+    return rules.filter((cf) => cf.ranges.some((r) => inRange(r, row, col)));
+}
+// ---------------------------------------------------------------- ready-made rules, as Excel offers them
+/** Excel's ready-made highlight formats, by Excel's names (a red border isn't one of the things a rule can set here). */
+export const PRESET_LOOKS = [
+    { name: 'Light Red Fill with Dark Red Text', look: { fill: '#ffc7ce', color: '#9c0006' } },
+    { name: 'Yellow Fill with Dark Yellow Text', look: { fill: '#ffeb9c', color: '#9c5700' } },
+    { name: 'Green Fill with Dark Green Text', look: { fill: '#c6efce', color: '#006100' } },
+    { name: 'Light Red Fill', look: { fill: '#ffc7ce' } },
+    { name: 'Red Text', look: { color: '#9c0006' } },
+];
+/** Excel's ready-made colour scales (low, middle, high). */
+export const PRESET_SCALES = [
+    { name: 'Green – yellow – red', colors: ['#63be7b', '#ffeb84', '#f8696b'] },
+    { name: 'Red – yellow – green', colors: ['#f8696b', '#ffeb84', '#63be7b'] },
+    { name: 'Green – white – red', colors: ['#63be7b', '#fcfcff', '#f8696b'] },
+    { name: 'Red – white – green', colors: ['#f8696b', '#fcfcff', '#63be7b'] },
+    { name: 'Blue – white – red', colors: ['#5a8ac6', '#fcfcff', '#f8696b'] },
+    { name: 'Red – white – blue', colors: ['#f8696b', '#fcfcff', '#5a8ac6'] },
+    { name: 'White – red', colors: ['#fcfcff', '#f8696b'] },
+    { name: 'White – green', colors: ['#fcfcff', '#63be7b'] },
+    { name: 'White – blue', colors: ['#fcfcff', '#5a8ac6'] },
+    { name: 'Yellow – green', colors: ['#ffef9c', '#63be7b'] },
+];
+/** Excel's ready-made data bar colours. */
+export const PRESET_BARS = [
+    { name: 'Blue', color: '#638ec6' },
+    { name: 'Green', color: '#63c384' },
+    { name: 'Red', color: '#ff555a' },
+    { name: 'Orange', color: '#ffb628' },
+    { name: 'Light blue', color: '#008aef' },
+    { name: 'Purple', color: '#d6007b' },
+];
+/** A colour scale rule from a list of two or three colours. */
+export function scaleRule(colors) {
+    const stops = colors.length >= 3
+        ? [{ at: { type: 'min' }, color: colors[0] }, { at: { type: 'percentile', value: 50 }, color: colors[1] }, { at: { type: 'max' }, color: colors[2] }]
+        : [{ at: { type: 'min' }, color: colors[0] }, { at: { type: 'max' }, color: colors[1] }];
+    return { kind: 'scale', stops };
+}
+/** A short description of a rule, for the rules list. */
+export function describeRule(rule) {
+    const OPS = { gt: 'greater than', ge: 'at least', lt: 'less than', le: 'at most', eq: 'equal to', ne: 'not equal to', between: 'between', notBetween: 'not between' };
+    switch (rule.kind) {
+        case 'scale': return `Color scale (${rule.stops.length} colors)`;
+        case 'bar': return 'Data bar';
+        case 'icons': return `Icons: ${rule.set}`;
+        case 'cells': return `Value ${OPS[rule.op]} ${rule.value}${rule.value2 !== undefined && (rule.op === 'between' || rule.op === 'notBetween') ? ` and ${rule.value2}` : ''}`;
+        case 'text': return `Text ${rule.op === 'contains' ? 'contains' : rule.op === 'notContains' ? 'does not contain' : rule.op === 'begins' ? 'begins with' : 'ends with'} "${rule.text}"`;
+        case 'top': return `${rule.bottom ? 'Bottom' : 'Top'} ${rule.n}${rule.percent ? '%' : ''}`;
+        case 'average': return `${rule.below ? 'Below' : 'Above'} average`;
+        case 'duplicates': return rule.unique ? 'Unique values' : 'Duplicate values';
+        case 'blank': return rule.not ? 'Non-blank cells' : 'Empty cells';
+        case 'formula': return `Formula: ${rule.formula}`;
+    }
+}
+/** Is this cell's value a number the rule is about? (For hiding values that aren't shown.) */
+export const lookHidesValue = (l) => !!l?.hideValue;
+// re-exported for the view's icon drawing
+export const ICON_SETS = {
+    arrows: '3 arrows', lights: '3 traffic lights', marks: '3 symbols (✓ ! ✗)', flags: '3 flags', stars: '3 stars',
+};

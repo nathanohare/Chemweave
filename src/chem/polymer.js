@@ -1,0 +1,560 @@
+// Polymer and repeat brackets: a pair of brackets round part of a structure, labeled n (a
+// polymer's structural repeat unit, ChemDraw's "SRU") or a number (a group repeated that many
+// times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
+// are worked out from where things are drawn, so moving atoms in or out changes the unit.
+import { Doc, isMetalAtom } from '../model';
+import { perp, norm, sub, add, mul } from '../geom';
+import { labelGraph } from './labels';
+import { ENGINE_SKIPPED } from './client';
+/**
+ * A ligand's donor atom, an end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
+ * element or a label with it first, or last after no carbon (NH, PPh2, HN, Ph2P; not CH2OH), or
+ * a carbon that isn't saturated (an aryl or alkenyl C, or a carbene C between two N, O or S). A
+ * bracketed unit closed through one metal is a chelating ligand when either end is a donor
+ * (Pt–CH2CH2CH2–NMe2), and a metallacycle, one bigger ring, when neither is ((CH2)n on Sn, a
+ * silacycle's CH2SiMe2).
+ */
+function donor(doc, id) {
+    const a = doc.atoms.get(id);
+    if (!a)
+        return false;
+    if (a.label && a.z !== 6)
+        return /^(?:N|O|P|S|As|Se)(?![a-z])/.test(a.label) || (!/^C(?![a-z])/.test(a.label) && /(?:N|O|P|S|As|Se)(?:H\d*)?$/.test(a.label));
+    if (a.z !== 6)
+        return [7, 8, 15, 16, 33, 34].includes(a.z);
+    const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid));
+    return bonds.some((b) => b.order !== 1) || bonds.filter((b) => [7, 8, 16].includes(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.z ?? 0)).length >= 2;
+}
+/** A repeat count read from a label: "3" is 3, "n" or "x" is null. */
+export function repeatCount(text) {
+    const t = text.trim();
+    return /^\d+$/.test(t) && Number(t) > 0 ? Number(t) : null;
+}
+const spineOf = (s) => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
+/** The direction a bracket's lips point (to the right of its spine's direction, as ChemDraw stores them). */
+export function lipDirection(s) {
+    const d = norm(sub({ x: s.x2, y: s.y2 }, { x: s.x1, y: s.y1 }));
+    return { x: -d.y, y: d.x };
+}
+/** The bracket facing this one: the nearest bracket on its lips' side whose lips face back. */
+function partner(doc, s) {
+    const [p, q] = spineOf(s);
+    if (s.pair) {
+        const l = Math.hypot(q.x - p.x, q.y - p.y);
+        const n = perp(norm(sub(q, p)));
+        return { other: s, spine: [add(q, mul(n, l * 0.6)), add(p, mul(n, l * 0.6))] };
+    }
+    const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    const lip = lipDirection(s);
+    // Brackets facing each other along this one's line, as candidates, and the others in that line
+    // that open or close a group between: the partner is the nearest facing bracket with as many
+    // opening as closing between it and this one, as brackets pair in a formula. In a group drawn
+    // inside another, the outer bracket faces the inner group's bracket first, and skips it
+    const span = Math.hypot(q.x - p.x, q.y - p.y) / 2;
+    const across = (m) => Math.abs((m.x - mid.x) * lip.y - (m.y - mid.y) * lip.x);
+    const inLine = [];
+    const facing = [];
+    for (const o of doc.shapes.values()) {
+        if (o.kind !== 'bracket' || o.id === s.id)
+            continue;
+        const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
+        const back = lipDirection(o);
+        const turn = back.x * lip.x + back.y * lip.y;
+        const at = (om.x - mid.x) * lip.x + (om.y - mid.y) * lip.y;
+        if (at > 0 && turn <= -0.7)
+            facing.push({ o, at: Math.hypot(om.x - mid.x, om.y - mid.y) });
+        if (!o.pair && Math.abs(turn) >= 0.7 && across(om) <= span)
+            inLine.push({ o, at, opens: turn < 0 });
+    }
+    // (the in-line brackets ahead, in order, with a running count of those that open: how many open
+    // and close between this one and a candidate is then one search, not a pass over them all, so
+    // a drawing with many brackets in one line isn't cubic)
+    const lineOf = new Map(inLine.map((t) => [t.o, t]));
+    const ahead = inLine.filter((t) => t.at > 0).sort((u, v) => u.at - v.at);
+    const opensBefore = [0];
+    for (const t of ahead)
+        opensBefore.push(opensBefore[opensBefore.length - 1] + (t.opens ? 1 : 0));
+    /** How many of `ahead` lie strictly nearer than `at`. */
+    const nearer = (at) => {
+        let lo = 0, hi = ahead.length;
+        while (lo < hi) {
+            const m = (lo + hi) >> 1;
+            if (ahead[m].at < at)
+                lo = m + 1;
+            else
+                hi = m;
+        }
+        return lo;
+    };
+    let best = null, near = null;
+    for (const c of facing) {
+        if (!near || c.at < near.d)
+            near = { other: c.o, d: c.at };
+        const line = lineOf.get(c.o);
+        if (!line)
+            continue;
+        // (the brackets between: ahead of this one and nearer than the candidate, the candidate itself not)
+        const k = line.at > 0 ? nearer(line.at) : 0;
+        if (opensBefore[k] !== k - opensBefore[k])
+            continue;
+        if (!best || c.at < best.d)
+            best = { other: c.o, d: c.at };
+    }
+    best = best ?? near;
+    return best ? { other: best.other, spine: spineOf(best.other) } : null;
+}
+function inside(p, poly) {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+            c = !c;
+    }
+    return c;
+}
+function crosses(a, b, c, d) {
+    const cr = (o, p, q) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+    return cr(c, d, a) * cr(c, d, b) < 0 && cr(a, b, c) * cr(a, b, d) < 0;
+}
+/** Every labeled repeat group in the drawing. */
+export function repeatGroups(doc) {
+    const out = [];
+    for (const s of doc.shapes.values()) {
+        if (s.kind !== 'bracket' || !s.repeat)
+            continue;
+        const pr = partner(doc, s);
+        if (!pr)
+            continue;
+        const a = spineOf(s), b = pr.spine;
+        // the four ends in order round the region (the spines run opposite ways when facing)
+        const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
+        const poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
+        const inner = [...doc.atoms.values()].filter((at) => inside(at, poly)).map((at) => at.id);
+        const inSet = new Set(inner);
+        const crossing = [];
+        const seen = new Set();
+        for (const id of inner) {
+            for (const bid of doc.adj.get(id) ?? []) {
+                if (seen.has(bid))
+                    continue;
+                seen.add(bid);
+                const bond = doc.bonds.get(bid);
+                const outer = bond.a1 === id ? bond.a2 : bond.a1;
+                if (inSet.has(outer))
+                    continue;
+                const p = doc.atoms.get(id), q = doc.atoms.get(outer);
+                const spine = crosses(p, q, a[0], a[1]) ? 0 : crosses(p, q, b[0], b[1]) ? 1 : 0;
+                crossing.push({ bond: bid, inner: id, spine });
+            }
+        }
+        out.push({ label: s, other: pr.other, text: s.repeat, count: repeatCount(s.repeat), poly, spines: [a, b], inner, crossing });
+    }
+    return out;
+}
+/** Where a bracket's label goes: by its lower end, outside the brackets. Returns the text's left baseline point. */
+export function repeatLabelPlace(s, size, width) {
+    const lip = lipDirection(s);
+    let low = s.y2 >= s.y1 ? { x: s.x2, y: s.y2 } : { x: s.x1, y: s.y1 };
+    // outward is away from the lips; the text hangs just below the end
+    let out = { x: -lip.x, y: -lip.y };
+    // a pair drawn as one shape, its own half opening to the right (drawn from the bottom up, at any slant: its
+    // lips have any rightward part): the label goes by the other half, 0.6 of the spine's length along the lips,
+    // which closes to the left, as ChemDraw puts it on the closing bracket (setRepeatGroup), not on the opening one
+    if (s.pair && lip.x > 1e-9) {
+        const gap = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.6;
+        low = { x: low.x + lip.x * gap, y: low.y + lip.y * gap };
+        out = lip;
+    }
+    const x = low.x + out.x * size * 0.3 - (out.x < -0.5 ? width : 0);
+    return { x, y: low.y + size * 0.31 };
+}
+/**
+ * The largest repeat count weighed unit by unit: above it a formula's counts would no longer be
+ * plain whole numbers (2e+25), and no molecule is that long.
+ */
+export const REPEAT_COUNT_MAX = 1_000_000;
+/** The most atoms a structure with numbered repeat groups is drawn out to (a bracket labeled 5000 is weighed by counting instead). */
+export const REPEAT_ATOM_CAP = 2000;
+/** The most atoms a whole file's numbered repeat groups add when drawn out, over all its structures (docToScene). */
+export const REPEAT_FILE_CAP = 20_000;
+/** Said when a structure with a numbered repeat group too large to draw out is asked for its SMILES. */
+export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it), so it has no one SMILES (one unit\'s would be another compound).';
+/** Said when a structure with a numbered repeat group too large to draw out is asked for its name. */
+export const REPEAT_LEFT_NAME = 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it), so it has no one name (one unit\'s would be another compound).';
+/**
+ * Whether a structure has a numbered repeat group that can't be drawn out (a count too big, or a
+ * group with no one way to repeat): its molfile is then one unit of it, so no formula or weight
+ * is given for it rather than a wrong one. (A polymer's n is a repeat unit, kept as it is.)
+ */
+export function numberedLeft(doc, atoms) {
+    const groups = repeatGroups(doc);
+    if (!groups.length)
+        return false;
+    const x = expandNumbered(doc, atoms, groups);
+    const ids = new Set(atoms);
+    const left = x ? x.left : groups.filter((g) => g.inner.some((id) => ids.has(id)));
+    return left.some((g) => g.count !== null && g.count !== 1);
+}
+/**
+ * A structure with each numbered repeat group (a Multiple Group, labeled 3) drawn out in full, so
+ * that the molecule is the one the label says and every property of it (formula, mass, SMILES,
+ * name, CAS number, NMR) is of that one molecule. A group with two bonds crossing its brackets is
+ * a chain, the units joined end to end with the structure's two outside bonds at the ends (unless
+ * both go to the same atom, a chelating ligand's to its metal: then each copy is bonded to it the
+ * same way); one
+ * with one crossing bond is that many copies on the same outside atom (the CH3 of C(CH3)3). A
+ * group with any other number of crossing bonds, a unit with a hapto point in it, or too many
+ * atoms is left as it is (listed in "left"), as is a polymer (a letter). Null when no group was
+ * drawn out. The drawing itself is not changed. A chain's copies go toward its far bracket, and
+ * the rest of the structure beyond it moves along with them (farSideAlong), so the stereo there
+ * reads as drawn.
+ */
+export function expandNumbered(doc, atomIds, groups, budget) {
+    const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
+    // (each atom by the atoms it is written as: a label such as (CH2)19CH3 is twenty atoms in the
+    // file, so the cap counts what is written, never the drawn atoms alone; outside review of #1285)
+    const labelAtoms = new Map();
+    const weight = (id) => {
+        const label = doc.atoms.get(id)?.label;
+        if (!label)
+            return 1;
+        let n = labelAtoms.get(label);
+        if (n === undefined)
+            labelAtoms.set(label, (n = Math.max(1, labelGraph(label)?.atoms.length ?? 1)));
+        return n;
+    };
+    const weigh = (list) => { let t = 0; for (const id of list)
+        t += weight(id); return t; };
+    const mine = groups.filter((g) => g.inner.some((id) => ids.has(id)));
+    const todo = [];
+    const left = mine.filter((g) => g.count === null);
+    const used = new Set();
+    // (each atom's group drawn out so far, and the atoms a group holds once the groups inside it
+    // are drawn out: its own and the copies made of theirs)
+    const takenBy = new Map();
+    const unitSize = new Map();
+    let size = weigh(ids);
+    // Innermost first (fewest atoms), so a group inside another is drawn out before the outer one
+    // copies it: outer ×3 round inner ×2 gives six inner units, not four
+    // (each group's atoms as a set, made once: a test of every atom against a list would be quadratic)
+    const innerSets = new Map();
+    const innerOf = (q) => { let s = innerSets.get(q); if (!s)
+        innerSets.set(q, (s = new Set(q.inner))); return s; };
+    const within = (p, q) => p !== q && p.inner.every((id) => innerOf(q).has(id));
+    for (const g of mine.filter((x) => x.count !== null).sort((p, q) => p.inner.length - q.inner.length)) {
+        // (a count of 1 is the structure as drawn)
+        if (g.count === 1)
+            continue;
+        const n = g.count;
+        const nested = todo.filter((h) => within(h, g));
+        const unit = weigh(g.inner) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h) - weigh(h.inner)), 0);
+        const ok = (g.crossing.length === 1 || g.crossing.length === 2)
+            && g.inner.every((id) => ids.has(id) && !doc.atoms.get(id).multi && (!takenBy.has(id) || within(takenBy.get(id), g)))
+            && g.crossing.every((c) => !used.has(c.bond) && ids.has(doc.bonds.get(c.bond).a1) && ids.has(doc.bonds.get(c.bond).a2))
+            && size + (n - 1) * unit <= REPEAT_ATOM_CAP
+            // (and what a whole file draws out, over all its structures, given a budget: many structures
+            // each just under the cap would still make millions of atoms)
+            && (!budget || (n - 1) * unit <= budget.left);
+        if (!ok) {
+            left.push(g);
+            continue;
+        }
+        size += (n - 1) * unit;
+        if (budget)
+            budget.left -= (n - 1) * unit;
+        unitSize.set(g, unit * n);
+        g.inner.forEach((id) => takenBy.set(id, g));
+        g.crossing.forEach((c) => used.add(c.bond));
+        todo.push(g);
+    }
+    if (!todo.length)
+        return null;
+    const tmp = new Doc();
+    tmp.style = doc.style;
+    const copies = new Set();
+    const moved = new Map();
+    const movedBond = new Map();
+    const drawn = [];
+    // what ties an atom to one place in the drawing is not carried to a copy of it
+    const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'];
+    tmp.edit('expand', () => {
+        const order = [...ids].sort((p, q) => Number(!!doc.atoms.get(p).multi) - Number(!!doc.atoms.get(q).multi));
+        for (const id of order) {
+            const { x, y, z, ...rest } = doc.atoms.get(id);
+            tmp.addAtom(x, y, z, { ...rest, id });
+        }
+        const seen = new Set();
+        for (const id of ids)
+            for (const bid of doc.adj.get(id) ?? []) {
+                if (seen.has(bid))
+                    continue;
+                seen.add(bid);
+                const b = doc.bonds.get(bid);
+                if (!ids.has(b.a1) || !ids.has(b.a2))
+                    continue;
+                const { a1, a2, order: o, display, ...rest } = b;
+                tmp.addBond(a1, a2, o, display, rest);
+            }
+        // the copies each group drawn out made, for an outer group to copy with its own atoms
+        const madeBy = new Map();
+        const nestedIn = (g) => todo.some((h) => within(h, g) || within(g, h));
+        for (const g of todo) {
+            // (the unit as it is now: its atoms, with the copies of the groups inside it drawn out, and
+            // the bonds among them)
+            const members = [...new Set([...g.inner, ...todo.filter((h) => madeBy.has(h) && within(h, g)).flatMap((h) => madeBy.get(h))])];
+            const inner = new Set(members);
+            const internal = [...new Set(members.flatMap((id) => [...(tmp.adj.get(id) ?? [])]))].map((bid) => tmp.bonds.get(bid)).filter((b) => inner.has(b.a1) && inner.has(b.a2));
+            const made = [];
+            // the units are laid out one period apart (the way between the brackets), so none sit on another
+            const mid = (s) => ({ x: (s[0].x + s[1].x) / 2, y: (s[0].y + s[1].y) / 2 });
+            const m0 = mid(g.spines[0]), m1 = mid(g.spines[1]);
+            // (a pair drawn as one shape has two spines too, its own and its other half's: never no step,
+            // which would put every copy on the first unit; outside review of #1285)
+            const step = { x: m1.x - m0.x, y: m1.y - m0.y };
+            const chain = g.crossing.length === 2;
+            // the end that joins the one before (on the first bracket's side) and the end that joins the next
+            const [left0, right0] = chain ? (g.crossing[0].spine <= g.crossing[1].spine ? [g.crossing[0], g.crossing[1]] : [g.crossing[1], g.crossing[0]]) : [g.crossing[0], g.crossing[0]];
+            const bondOf = (c) => doc.bonds.get(c.bond);
+            const outer = (c) => { const b = bondOf(c); return b.a1 === c.inner ? b.a2 : b.a1; };
+            const chelate = chain && outer(left0) === outer(right0) && isMetalAtom(doc.atoms.get(outer(left0))) && (donor(doc, left0.inner) || donor(doc, right0.inner));
+            if (chain && !chelate) {
+                // (a unit made longer by a group inside it drawn out first, whose far side moved along: the
+                // units one such unit apart, not on top of each other)
+                const shift = (id) => { const a = tmp.atoms.get(id), d = doc.atoms.get(id); return { x: a.x - d.x, y: a.y - d.y }; };
+                const r = shift(right0.inner), l = shift(left0.inner);
+                step.x += r.x - l.x;
+                step.y += r.y - l.y;
+            }
+            const unit = [new Map(members.map((id) => [id, id]))];
+            for (let k = 1; k < g.count; k++) {
+                const map = new Map();
+                for (const id of members) {
+                    const { x, y, z, id: _id, ...rest } = tmp.atoms.get(id);
+                    for (const f of OWN)
+                        delete rest[f];
+                    const a = tmp.addAtom(x + step.x * k, y + step.y * k, z, rest);
+                    map.set(id, a.id);
+                    copies.add(a.id);
+                    made.push(a.id);
+                }
+                for (const b of internal) {
+                    const { id: _id, a1, a2, order: o, display, ...rest } = b;
+                    tmp.addBond(map.get(a1), map.get(a2), o, display, rest);
+                }
+                unit.push(map);
+            }
+            // the same bond as drawn, from an atom of the unit to the atom outside (or the next unit): the inner end where it was
+            // (`toUnit`: `to` is the next unit's end of the other crossing bond, met where that bond meets it, not where this one meets the atom outside)
+            const join = (c, from, to, toUnit) => {
+                const { id: _id, a1, a2: _a2, order: o, display, ...rest } = bondOf(c);
+                if (toUnit) {
+                    const t = bondOf(toUnit), meets = t.a1 === toUnit.inner ? t.beginAttach : t.endAttach, key = a1 === c.inner ? 'endAttach' : 'beginAttach';
+                    if (meets === undefined)
+                        delete rest[key];
+                    else
+                        rest[key] = meets;
+                }
+                return a1 === c.inner ? tmp.addBond(from, to, o, display, rest) : tmp.addBond(to, from, o, display, rest);
+            };
+            if (chelate) {
+                // (both bonds go to the same metal outside (an element or a label for one: M, [Pd], L2PdCl2),
+                // and either end is a donor (see donor): a chelating ligand's two. Each copy
+                // is bonded to it the same way, not joined to the next copy as a chain. A ring closed through
+                // one carbon with a bracketed (CH2)n is still a chain, a bigger ring, and so is a
+                // metallacycle's (CH2)n on Sn or Pt)
+                for (let k = 1; k < unit.length; k++)
+                    for (const c of [left0, right0])
+                        join(c, unit[k].get(c.inner), outer(c));
+            }
+            else if (chain) {
+                // the outside bond at the far end moves to the last unit, and each unit joins the next
+                tmp.removeBond(right0.bond);
+                movedBond.set(right0.bond, join(right0, unit[unit.length - 1].get(right0.inner), outer(right0)).id);
+                moved.set(right0.bond, [unit[unit.length - 1].get(right0.inner), outer(right0)]);
+                for (let k = 1; k < unit.length; k++)
+                    join(right0, unit[k - 1].get(right0.inner), unit[k].get(left0.inner), left0);
+                // the rest of the structure beyond the far bracket moves along with the last unit, so the far
+                // bond is the one drawn, moved: a double bond or a stereocentre there keeps its sense
+                // (CH3-CH=CH-[CH2]4-CH3 drawn trans stays (E), never (Z) from a bond drawn back across it).
+                // Not when the far side joins the group again (the group in a ring): then nothing moves
+                if (unit.length > 1)
+                    farSideAlong(tmp, outer(right0), new Set(unit.flatMap((u) => [...u.values()])), { x: step.x * (unit.length - 1), y: step.y * (unit.length - 1) });
+            }
+            else {
+                for (let k = 1; k < unit.length; k++)
+                    join(g.crossing[0], unit[k].get(g.crossing[0].inner), outer(g.crossing[0]));
+            }
+            madeBy.set(g, [...members.filter((id) => !g.inner.includes(id)), ...made]);
+            drawn.push({ group: g, units: unit, nested: nestedIn(g) });
+        }
+    });
+    return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved, movedBond, drawn };
+}
+/**
+ * The pairs `fragments` is asked to break for each bond the drawing-out moved (`moved`), by the
+ * drawing's bond id: where the bond standing for it is in the molfile `raw` written from the
+ * drawn-out structure (fragmentCuts), for weighLeftUnits to cut there.
+ */
+export function movedCuts(x, raw) {
+    const out = new Map();
+    if (!x?.movedBond.size)
+        return out;
+    const index = new Map();
+    raw.map.forEach((id, k) => { if (id >= 0)
+        index.set(id, k); });
+    for (const [bond, now] of x.movedBond) {
+        const cuts = fragmentCuts([x.doc.bonds.get(now)], index, raw.bondAt);
+        if (cuts.length)
+            out.set(bond, cuts);
+    }
+    return out;
+}
+/**
+ * The pairs `fragments` is asked to break for these drawn bonds, by the molfile atoms each was
+ * written on (`ends`, molfile.ts bondAt; a bond to a label meets the label's atom named by its
+ * BeginAttach or EndAttach). A bond with both atoms in the molfile (`index`, by drawn atom id) that
+ * the molfile leaves out (a dative bond) is given as each atom with itself: nothing to break there,
+ * only where a piece starts.
+ */
+export function fragmentCuts(bonds, index, ends) {
+    return bonds.flatMap((b) => {
+        const i = index.get(b.a1), j = index.get(b.a2);
+        if (i === undefined || j === undefined)
+            return [];
+        const at = ends.get(b.id);
+        return at ? [at] : [[i, i], [j, j]];
+    });
+}
+/**
+ * Moves the atoms on the far side of a chain group drawn out (`from`, the outside atom of its far
+ * crossing bond, and all joined to it not through the group's units `units`) by `by`, unless they
+ * join the units again by another bond (the group in a ring). shownUnits (io/chem-formats.ts) moves
+ * them back when a kept molfile is read back as drawn, by the same rule.
+ */
+function farSideAlong(tmp, from, units, by) {
+    const seen = new Set([from]);
+    const todo = [from];
+    let touches = 0;
+    while (todo.length) {
+        const id = todo.pop();
+        for (const bid of tmp.adj.get(id) ?? []) {
+            const b = tmp.bonds.get(bid);
+            const o = b.a1 === id ? b.a2 : b.a1;
+            if (units.has(o)) {
+                touches++;
+                continue;
+            }
+            if (!seen.has(o)) {
+                seen.add(o);
+                todo.push(o);
+            }
+        }
+    }
+    // (the far bond itself, from the last unit, is the one bond to the units allowed)
+    if (touches !== 1)
+        return;
+    tmp.moveAtoms(seen, by.x, by.y);
+}
+/** The sentence the Analysis panel and the command line give for a repeat group whose unit wasn't weighed (`numbered`: a count, not a polymer's n). */
+export function unitMissText(miss, numbered) {
+    const group = `a ${numbered ? 'numbered ' : ''}repeat group`;
+    const tail = 'so its formula, mass and SMILES aren\'t given.';
+    if (miss === 'noCrossing')
+        return `This structure has ${group} with no bond crossing its brackets: its unit can't be cut out and weighed on its own, ${tail}`;
+    if (miss === 'hapto')
+        return `This structure has ${group} whose brackets cross a hapto bond (a metal bonded to a ring or π bond): its unit can't be cut out and weighed on its own, ${tail}`;
+    if (miss === 'engine')
+        return `The chemistry engine didn't weigh the unit of this structure's ${numbered ? 'numbered ' : ''}repeat group, ${tail} Try again.`;
+    // (an answer the engine gives again each time: asking again won't help)
+    if (miss === 'engineError')
+        return `The chemistry engine couldn't cut out the unit of this structure's ${numbered ? 'numbered ' : ''}repeat group, ${tail}`;
+    return `This structure has ${group} whose unit can't be cut out at its brackets, ${tail}`;
+}
+/**
+ * The unit of each repeat group `expandNumbered` left (a polymer's n, a numbered group that can't
+ * be drawn out), for counting by arithmetic: the molfile is cut at the group's crossing bonds (where
+ * `ex.bondAt` says each was written) and the piece holding the group's first atom is weighed by `fragments` (the chemistry engine's
+ * "fragments" request). `ex.map` gives each molfile atom's drawn atom id (-1 for one made for a
+ * drawn-out unit) and `ex.moved` the cuts of a crossing bond the drawing-out moved (movedCuts). One
+ * entry per group of `left`, in order: null for a group with no crossing bond or no piece found.
+ * The Analysis panel and the command line both count with it. Null when `stale` says another run
+ * came up while the engine worked. `misses` gets, one per group, why its unit wasn't weighed (null where it was).
+ */
+export async function weighLeftUnits(doc, ex, left, fragments, stale = () => false, misses = []) {
+    const index = new Map();
+    ex.map.forEach((id, k) => { if (id >= 0)
+        index.set(id, k); });
+    const units = [];
+    for (const g of left) {
+        const cuts = g.crossing.flatMap((c) => {
+            const m = ex.moved?.get(c.bond), b = doc.bonds.get(c.bond);
+            return m ?? (b ? fragmentCuts([b], index, ex.bondAt) : []);
+        });
+        // (what holds a hapto complex together, molfile.ts haptoJoins: brackets across one, a ring in
+        // the unit and its metal outside it or the other way round, can't cut the unit out, as a hapto
+        // bond isn't broken; the unit would take the metal and all beyond it, or be the engine's ionic
+        // Cp⁻, so it isn't weighed)
+        const inside = new Set(g.inner.map((id) => index.get(id)).filter((k) => k !== undefined));
+        const joins = ex.joins ?? [];
+        if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) {
+            units.push(null);
+            misses.push('hapto');
+            continue;
+        }
+        // (a request the engine stopped on before is skipped each time it is asked again: an answer, not a miss to try again)
+        const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch((e) => (e instanceof Error && e.message === ENGINE_SKIPPED ? { error: e.message } : null)) : null;
+        // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
+        if (stale())
+            return null;
+        const at = index.get(g.inner[0]);
+        const piece = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
+        // (a piece that holds an atom drawn outside the brackets is not the unit: no numbers rather than wrong ones)
+        const unit = piece && !piece.atoms.some((k) => ex.map[k] >= 0 && !inside.has(k)) ? piece : null;
+        units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
+        // (a group whose crossing bonds were all lost from the molfile, as a bond with a variable attachment is, has bonds
+        // crossing its brackets: its unit can't be cut out at them)
+        misses.push(unit ? null : !g.crossing.length ? 'noCrossing' : !cuts.length ? 'noPiece' : !pieces ? 'engine' : 'error' in pieces ? 'engineError' : 'noPiece');
+    }
+    return units;
+}
+/**
+ * Why the repeat groups `expandNumbered` left in a structure (`ids`, its atoms in the drawing: a
+ * polymer's n, a numbered group that can't be drawn out) can't be counted unit by unit, as the
+ * sentence to show; null when they can. Counting adds each numbered unit's numbers count - 1 more
+ * times, and takes each polymer unit's off the end groups, which is right only for a group on its
+ * own: one inside a group that is repeated (drawn out or counted) is in every copy of that one, not
+ * once, and one round another would be weighed with only one copy of it (CH3-[O-[CH2]3000]5000-CH3
+ * would come out with 5000 + 2999 CH2, not 5000 × 3000, and the CH2 of CH3-[O-[CH2]m]n-CH3 would be
+ * taken off its end groups twice). A count over REPEAT_COUNT_MAX would give a formula such as
+ * C2e+25, or Infinity; and with no element counts from the engine (`hasCounts` false) one unit's
+ * numbers would be all there is. The Analysis panel and the command line both check with it, so
+ * neither gives a wrong formula.
+ */
+export function leftUnitsProblem(groups, left, ids, hasCounts) {
+    const mine = (g) => g.count !== 1 && g.inner.some((id) => ids.has(id));
+    const counted = left.filter(mine);
+    if (!counted.length)
+        return null;
+    const numbered = counted.filter((g) => g.count !== null);
+    const why = (s, isNumbered) => `This structure has a ${isNumbered ? 'numbered ' : ''}repeat group ${s}, so its formula, mass and SMILES aren't given.`;
+    const huge = numbered.find((g) => !Number.isSafeInteger(g.count) || g.count > REPEAT_COUNT_MAX);
+    if (huge) {
+        const t = huge.text.trim();
+        return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`, true);
+    }
+    const sets = new Map(groups.map((g) => [g, new Set(g.inner)]));
+    const overlap = (g, h) => g.inner.some((id) => sets.get(h).has(id));
+    // (a group drawn out inside one left is weighed with its copies, so that one is right)
+    const drawn = groups.filter((g) => g.count !== null && mine(g) && !left.includes(g));
+    const inDrawn = counted.find((g) => drawn.some((h) => overlap(g, h) && !h.inner.every((id) => sets.get(g).has(id))));
+    if (inDrawn)
+        return why('inside or overlapping another one that is drawn out', inDrawn.count !== null);
+    // (two groups left, one in or across the other: neither is weighed with the other's copies)
+    if (numbered.some((g) => counted.some((h) => h !== g && overlap(g, h))))
+        return why('inside or overlapping another one that can\'t be drawn out', true);
+    if (counted.some((g, k) => counted.some((h, i) => i > k && overlap(g, h))))
+        return why('inside or overlapping another one', false);
+    if (!hasCounts)
+        return why('and its element counts couldn\'t be calculated', numbered.length > 0);
+    return null;
+}

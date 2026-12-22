@@ -1,0 +1,162 @@
+// Dragging icons about a packed grid, as on a phone's home screen being rearranged (Customize
+// Toolboxes, Customize the Ribbon): a press that moves lifts the icon to follow the pointer and
+// the grid makes room where it would go, the others sliding aside. Let go over the grid to put it
+// there, over an icon that takes things to put it inside, over another target (a ribbon tab) to
+// send it there, or away from the grid to take it out. A press that doesn't move is a click.
+import { dragPress } from './drag-press';
+import { slotAt } from './toolboxes';
+import { EASE_OUT, motionMs } from './motion';
+/** Change a grid, its icons sliding from where they were to where they go (no slide with animations Off). */
+export function flip(grid, change) {
+    const tiles = [...grid.querySelectorAll('.tbe-tile')];
+    const was = new Map(tiles.map((t) => [t, t.getBoundingClientRect()]));
+    change();
+    const ms = motionMs('std');
+    if (!ms)
+        return;
+    for (const t of grid.querySelectorAll('.tbe-tile')) {
+        const a = was.get(t);
+        if (!a || t.hidden)
+            continue;
+        const b = t.getBoundingClientRect();
+        const dx = a.left - b.left, dy = a.top - b.top;
+        if (!dx && !dy)
+            continue;
+        t.style.transition = 'none';
+        t.style.transform = `translate(${dx}px, ${dy}px)`;
+        void t.offsetWidth;
+        t.style.transition = `transform ${ms}ms ${EASE_OUT}`;
+        t.style.transform = '';
+    }
+}
+/** Whether a point is inside an element's middle (`inset` of its size in from each side). */
+export function inside(el, x, y, inset = 0) {
+    const r = el.getBoundingClientRect();
+    const ix = r.width * inset, iy = r.height * inset;
+    return x > r.left + ix && x < r.right - ix && y > r.top + iy && y < r.bottom - iy;
+}
+/** Follow a press on an icon or a list row until it is let go. */
+export function dragTile(e, o) {
+    // (the main button only: Control-click on a Mac is its right-click)
+    if (!dragPress(e))
+        return;
+    const { grid, layer, from } = o;
+    const x0 = e.clientX, y0 = e.clientY;
+    // (where the icon pressed sat, to put it back if the press is taken away)
+    const home = { parent: o.el.parentNode, next: o.el.nextSibling };
+    let ghost = null;
+    /** The icon making room in the grid: the one dragged, or a stand-in for one from the list. */
+    let hole = from !== null ? o.el : null;
+    let into = null;
+    let target = null;
+    let out = false;
+    let refused = false;
+    const tiles = () => [...grid.querySelectorAll('.tbe-tile')];
+    const mark = (el, on) => el?.classList.toggle('drop-in', on);
+    const move = (m) => {
+        if (!ghost) {
+            if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5)
+                return;
+            if (o.canStart && !o.canStart()) {
+                refused = true;
+                up();
+                return;
+            }
+            ghost = document.createElement('div');
+            ghost.className = 'tbe-ghost';
+            ghost.append(o.ghost());
+            layer.append(ghost);
+            layer.classList.add('dragging');
+            hole?.classList.add('hole');
+        }
+        m.preventDefault();
+        ghost.style.left = `${m.clientX}px`;
+        ghost.style.top = `${m.clientY}px`;
+        const g = grid.getBoundingClientRect();
+        const over = m.clientX > g.left - 16 && m.clientX < g.right + 16 && m.clientY > g.top - 16 && m.clientY < g.bottom + 16;
+        mark(into, false);
+        mark(target, false);
+        into = over && o.into ? o.into(tiles().filter((t) => t !== hole), m.clientX, m.clientY) : null;
+        target = !over && o.target ? o.target(m.clientX, m.clientY) : null;
+        mark(into, true);
+        mark(target, true);
+        out = !over;
+        ghost.classList.toggle('removing', out && !target && from !== null);
+        if (into)
+            return;
+        if (out) {
+            if (hole && from === null) {
+                const h = hole;
+                flip(grid, () => h.remove());
+                hole = null;
+            }
+            else if (hole && !hole.hidden) {
+                const h = hole;
+                flip(grid, () => { h.hidden = true; });
+            }
+            return;
+        }
+        if (o.hold?.(tiles().filter((t) => t !== hole), m.clientX, m.clientY))
+            return;
+        if (!hole) {
+            hole = o.stand();
+            hole.classList.add('hole');
+            hole.hidden = true;
+            grid.querySelector('.tbe-empty')?.remove();
+        }
+        const h = hole;
+        // where it would go, among the icons showing (the hole too, so it holds still over itself)
+        const others = tiles().filter((t) => t !== h && !t.hidden);
+        const showing = h.isConnected && !h.hidden;
+        const all = showing ? tiles().filter((t) => !t.hidden) : others;
+        let at = slotAt(all.map((t) => t.getBoundingClientRect()), m.clientX, m.clientY);
+        if (showing && at > all.indexOf(h))
+            at--;
+        const before = others[at] ?? null;
+        let next = h.nextElementSibling;
+        while (next && (next.hidden || !next.classList.contains('tbe-tile')))
+            next = next.nextElementSibling;
+        if (showing && next === before)
+            return;
+        flip(grid, () => { h.hidden = false; grid.insertBefore(h, before); });
+    };
+    const up = (ev) => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        layer.classList.remove('dragging');
+        mark(into, false);
+        mark(target, false);
+        // a press taken away is neither a click nor a drop (it could take a command off the ribbon)
+        if (ev?.type === 'pointercancel') {
+            ghost?.remove();
+            if (hole && from === null)
+                hole.remove();
+            else if (from !== null) {
+                o.el.hidden = false;
+                o.el.classList.remove('hole');
+                if (home.parent && (!home.next || home.next.parentNode === home.parent))
+                    home.parent.insertBefore(o.el, home.next);
+            }
+            o.cancel?.();
+            return;
+        }
+        if (!ghost) {
+            if (!refused)
+                o.click?.();
+            return;
+        }
+        ghost.remove();
+        if (into)
+            o.drop({ kind: 'into', el: into });
+        else if (target)
+            o.drop({ kind: 'target', el: target });
+        else if (out || !hole)
+            o.drop({ kind: 'out' });
+        else
+            o.drop({ kind: 'at', at: tiles().indexOf(hole) });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+}

@@ -1,0 +1,172 @@
+// Home > Paragraph's Borders, Shading and Sort in Document mode: the Borders menu (Word's
+// choices), the Borders and Shading window, a background colour for paragraphs, and sorting
+// paragraphs or a table's rows.
+import { fitParas, paraCount } from '../text/paragraphs';
+import * as rt from '../richtext';
+import { BORDER_CHOICES, DEFAULT_LINE, chooseBorder, cleanBorders, hasChoice } from '../document/para-borders';
+import { sortParagraphs, sortTableRows } from '../document/sort';
+import { ask } from './ask';
+import { popupMenu } from './sheet-view';
+const LINE_STYLES = [['single', 'Single'], ['double', 'Double'], ['dotted', 'Dotted'], ['dashed', 'Dashed']];
+const LINE_WIDTHS = ['0.25', '0.5', '0.75', '1', '1.5', '2.25', '3', '4.5', '6'];
+export class DocParagraphUI {
+    host;
+    /** The line the Borders menu draws (set in Borders and Shading), as Word's last-used border. */
+    line = { ...DEFAULT_LINE };
+    /** The choice the Borders button's main half puts on (the last one picked from its menu, as in Word). */
+    last = 'bottom';
+    constructor(host) {
+        this.host = host;
+    }
+    /** The selected paragraphs' borders (the first one's). */
+    current() {
+        const ed = this.host.ed();
+        return ed.currentPara().border;
+    }
+    /** Every selected paragraph has this choice already (the menu then takes it off). */
+    allHave(choice) {
+        const ed = this.host.ed();
+        const [a, b] = ed.selectedParas();
+        const paras = fitParas(ed.result().paras ?? [], paraCount(ed.text));
+        for (let i = a; i <= b; i++)
+            if (!hasChoice(paras[i]?.border, choice))
+                return false;
+        return true;
+    }
+    /** Home > Borders: a choice from the menu, for each selected paragraph. */
+    border(choice) {
+        if (!this.host.file())
+            return;
+        if (choice !== 'none')
+            this.last = choice;
+        const ed = this.host.ed();
+        const [a, b] = ed.selectedParas();
+        const paras = fitParas(ed.result().paras ?? [], paraCount(ed.text));
+        const all = choice !== 'none' && choice !== 'horizontal' && this.allHave(choice);
+        // each paragraph keeps its other sides
+        ed.setEachPara(a, b, (_p, i) => ({ border: chooseBorder(paras[i]?.border, choice, this.line, all) }), 'Borders');
+        this.host.focus();
+    }
+    /** The Borders menu, under its button. */
+    bordersMenu(x, y) {
+        const cur = this.current();
+        popupMenu(x, y, [
+            ...BORDER_CHOICES.map(([c, label]) => [`${hasChoice(cur, c) && c !== 'none' ? '✓ ' : ''}${label}`, () => this.border(c)]),
+            null,
+            ['Borders and Shading…', () => void this.bordersDialog()],
+        ]);
+    }
+    /** Home > Shading: a background colour behind the selected paragraphs (or none). */
+    shade(fill) {
+        if (!this.host.file())
+            return;
+        this.host.ed().setSelectedParas({ shade: fill && fill.toLowerCase() !== '#ffffff' ? fill : undefined }, 'Shading');
+        this.host.focus();
+    }
+    /** Borders and Shading: each side on or off, the line's kind, width and colour, and the shading. */
+    async bordersDialog() {
+        const f = this.host.file();
+        if (!f)
+            return;
+        const ed = this.host.ed();
+        const cur = cleanBorders(ed.currentPara().border) ?? {};
+        const shade = ed.currentPara().shade;
+        const any = cur.top ?? cur.bottom ?? cur.left ?? cur.right ?? cur.between ?? this.line;
+        const side = (k, label) => ({ name: k, label, value: String(!!cur[k]), type: 'checkbox' });
+        const preview = document.createElement('div');
+        preview.className = 'para-border-preview';
+        preview.setAttribute('role', 'group');
+        preview.setAttribute('aria-label', 'Border preview');
+        const edges = [
+            ['top', 'Top border'], ['bottom', 'Bottom border'], ['left', 'Left border'], ['right', 'Right border'], ['between', 'Border between paragraphs'],
+        ];
+        for (const [key, label] of edges) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `para-border-edge para-border-${key}`;
+            button.setAttribute('aria-label', label);
+            button.setAttribute('aria-pressed', String(!!cur[key]));
+            button.title = label;
+            button.addEventListener('click', () => {
+                preview.closest('form')?.querySelector(`[data-field="${key}"] input`)?.click();
+            });
+            preview.append(button);
+        }
+        const updatePreview = (values) => {
+            for (const [key] of edges)
+                preview.querySelector(`.para-border-${key}`)?.setAttribute('aria-pressed', values[key]);
+        };
+        const got = await ask('Borders and Shading', [
+            side('top', 'Top'), side('bottom', 'Bottom'), side('left', 'Left'), side('right', 'Right'), side('between', 'Between paragraphs'),
+            { name: 'style', label: 'Line', value: any.style === 'none' ? 'single' : any.style, options: LINE_STYLES.map(([v, label]) => ({ value: v, label })) },
+            { name: 'w', label: 'Width', value: String(any.w), unit: 'pt', options: LINE_WIDTHS.map((v) => ({ value: v, label: `${v} pt` })) },
+            { name: 'color', label: 'Color', value: any.color || '#000000', type: 'color' },
+            { name: 'shaded', label: 'Shade the paragraphs', value: String(!!shade), type: 'checkbox' },
+            { name: 'fill', label: 'Shading color', value: shade ?? '#d9e2f3', type: 'color', disabledWhen: (values) => values.shaded !== 'true' },
+        ], { ok: 'Apply', body: preview, onInput: updatePreview, note: 'For the selected paragraphs. Paragraphs one after another with the same borders share one box. Saved as Word\'s paragraph borders and shading.' });
+        this.host.focus();
+        if (!got || this.host.file() !== f)
+            return;
+        const line = { style: got.style, w: Number(got.w) || 0.5, color: got.color || '#000000' };
+        this.line = line;
+        const b = {};
+        for (const k of ['top', 'bottom', 'left', 'right', 'between'])
+            if (got[k] === 'true')
+                b[k] = { ...line };
+        ed.setSelectedParas({ border: cleanBorders(b), shade: got.shaded === 'true' ? got.fill : undefined }, 'Borders and Shading');
+    }
+    // ---------------------------------------------------------------- sort
+    /** Home > Sort: the selected paragraphs, or the rows of the table the caret is in. */
+    async sortDialog() {
+        const f = this.host.file();
+        if (!f)
+            return;
+        const tb = this.host.table();
+        const ed = f.ed;
+        const [a, b] = ed.selectedParas();
+        if (!tb && a === b) {
+            this.host.flash('Select the paragraphs to sort (or click in a table to sort its rows).');
+            return;
+        }
+        const cols = tb ? tb.t.cols.length : 0;
+        const fieldOptions = tb
+            ? Array.from({ length: cols }, (_, i) => ({ value: String(i), label: `Column ${i + 1}${tb.t.head ? `: ${rt.plainText(tb.t.rows[0]?.[i]?.runs ?? []).slice(0, 24)}` : ''}` }))
+            : [{ value: '', label: 'Paragraphs (all of each)' }, ...[0, 1, 2, 3].map((i) => ({ value: String(i), label: `Field ${i + 1}` }))];
+        const types = [{ value: 'text', label: 'Text' }, { value: 'number', label: 'Number' }, { value: 'date', label: 'Date' }];
+        const orders = [{ value: 'asc', label: 'Ascending (A to Z, 1 to 9)' }, { value: 'desc', label: 'Descending' }];
+        const got = await ask(tb ? 'Sort Table' : 'Sort Text', [
+            { name: 'k1', label: 'Sort by', value: tb ? '0' : '', options: fieldOptions },
+            { name: 't1', label: 'Type', value: 'text', options: types },
+            { name: 'o1', label: 'Order', value: 'asc', options: orders },
+            { name: 'k2', label: 'Then by', value: 'none', options: [{ value: 'none', label: '(none)' }, ...fieldOptions.filter((o) => o.value !== '')] },
+            { name: 't2', label: 'Type', value: 'text', options: types },
+            { name: 'o2', label: 'Order', value: 'asc', options: orders },
+            ...(tb ? [] : [{ name: 'sep', label: 'Separate fields at', value: 'tab', options: [{ value: 'tab', label: 'Tabs' }, { value: 'comma', label: 'Commas' }] }]),
+            { name: 'header', label: tb ? 'The first row is a heading (keep it at the top)' : 'The first paragraph is a heading (keep it at the top)', value: String(!!tb?.t.head), type: 'checkbox' },
+            { name: 'case', label: 'Case sensitive (capitals first)', value: 'false', type: 'checkbox' },
+        ], { ok: 'Sort', note: tb ? 'The table\'s rows go in order by the column chosen; rows that tie keep their order.' : 'The selected paragraphs go in order, each keeping its formatting; paragraphs that tie keep their order.' });
+        this.host.focus();
+        if (!got || this.host.file() !== f)
+            return;
+        const key = (k, t, o) => ({ ...(k !== '' ? { field: Number(k) } : {}), type: t, ...(o === 'desc' ? { descending: true } : {}) });
+        const keys = [key(got.k1, got.t1, got.o1)];
+        if (got.k2 !== 'none')
+            keys.push(key(got.k2, got.t2, got.o2));
+        const opts = { keys, header: got.header === 'true', caseSensitive: got.case === 'true', sep: got.sep === 'comma' ? ',' : '\t' };
+        if (tb) {
+            const sorted = sortTableRows(tb.t, opts);
+            if (sorted === tb.t) {
+                this.host.flash('A table with cells merged down across rows can\'t be sorted.');
+                return;
+            }
+            this.host.setTable(tb.id, sorted, 'Sort');
+            return;
+        }
+        if (keys.some((k) => k.field !== undefined) && !ed.text.split('\n').slice(a, b + 1).some((s) => s.includes(opts.sep))) {
+            this.host.flash(`None of the paragraphs has ${opts.sep === ',' ? 'commas' : 'tabs'} to cut into fields: sorting by the whole paragraph instead.`);
+            for (const k of keys)
+                delete k.field;
+        }
+        ed.update(sortParagraphs(f.t, a, b, opts), 'Sort');
+    }
+}

@@ -1,0 +1,413 @@
+// Newman and sawhorse projections of a single bond, worked out from a 3-D conformer (built by the
+// 3-D worker from the drawing, so wedges, hashes and double bonds fix where the groups go): the
+// groups on the front and back atoms as angles seen down the bond, the label each one is written
+// with, and how big each group is (its A-value, the cyclohexane axial-equatorial free energy
+// difference), which ranks the groups on each atom largest, middle and smallest.
+// No OpenChemLib here, so the drawing code and the window can use it cheaply.
+import { elementNumber, SYMBOLS } from './elements';
+// (every element by its symbol, from the shared table: a short list of its own printed * for Li, Al, Fe, Pd
+// and the like; coordinators #796, from #523)
+export const elementSymbol = (z) => (Number.isInteger(z) && z > 0 && SYMBOLS[z]) || '*';
+const sub3 = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+const dot3 = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const cross3 = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+const norm3 = (p) => { const l = Math.hypot(...p) || 1; return [p[0] / l, p[1] / l, p[2] / l]; };
+const at = (xyz, i) => [xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]];
+/** Each atom's neighbours (by bond), with the bond order. */
+export function neighbours(mol) {
+    const out = mol.atoms.map(() => []);
+    for (const b of mol.bonds) {
+        out[b.a].push({ atom: b.b, order: b.aromatic ? 1.5 : b.order });
+        out[b.b].push({ atom: b.a, order: b.aromatic ? 1.5 : b.order });
+    }
+    return out;
+}
+/** The atoms on `from`'s side of the bond from–block (from included, block left out), or null when a ring joins them. */
+export function sideOf(mol, from, block, nb = neighbours(mol)) {
+    const seen = new Set([from]);
+    const stack = [from];
+    while (stack.length) {
+        const a = stack.pop();
+        for (const { atom } of nb[a]) {
+            if (a === from && atom === block)
+                continue;
+            if (atom === block)
+                return null;
+            if (!seen.has(atom)) {
+                seen.add(atom);
+                stack.push(atom);
+            }
+        }
+    }
+    return [...seen];
+}
+/** The ring (shortest path back round) through the bond a–b, as atoms from a's side to b's side, or null when the bond is in no ring. */
+export function ringThrough(mol, a, b, nb = neighbours(mol)) {
+    const prev = new Map([[a, -1]]);
+    const queue = [a];
+    while (queue.length) {
+        const x = queue.shift();
+        for (const { atom } of nb[x]) {
+            if (x === a && atom === b)
+                continue;
+            if (prev.has(atom))
+                continue;
+            prev.set(atom, x);
+            if (atom === b) {
+                const path = [b];
+                for (let p = x; p !== -1; p = prev.get(p))
+                    path.push(p);
+                return path.reverse();
+            }
+            queue.push(atom);
+        }
+    }
+    return null;
+}
+/**
+ * Whether a 3-D model numbers its atoms as the molfile it was built from does (the molfile's atoms
+ * first, in order, then added hydrogens): each of the molfile's atoms has the same element in the
+ * model. A projection labels its groups through that numbering, so when it doesn't hold the labels
+ * would land on the wrong groups (an H written CH3): better no projection than a wrong one.
+ */
+export function sameAtomOrder(mol, molblock) {
+    const lines = molblock.split(/\r?\n/);
+    const n = parseInt((lines[3] ?? '').slice(0, 3), 10);
+    if (!Number.isFinite(n) || (lines[3] ?? '').includes('V3000'))
+        return true;
+    if (mol.atoms.length < n)
+        return false;
+    for (let i = 0; i < n; i++) {
+        const z = elementNumber((lines[4 + i] ?? '').slice(31, 34).trim());
+        // (an R group or unknown label is a dummy atom, which the model doesn't have)
+        if (z !== undefined && mol.atoms[i].z !== z)
+            return false;
+    }
+    return true;
+}
+/**
+ * The molecule of a drawn pose, for naming the groups on it: the pose's elements and bonds, with
+ * each bond's order and each atom's charge from the molfile it was made from (the pose keeps the
+ * molfile's atoms first, in order), so a charged group keeps its + or - in its label (and its
+ * isotope, in its SMILES).
+ */
+export function poseMol(z, bonds, from) {
+    const orderOf = (a, b) => from?.bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))?.order ?? 1;
+    return { atoms: z.map((n, i) => ({ z: n, charge: from?.atoms[i]?.charge ?? 0, mass: from?.atoms[i]?.iso })), bonds: bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
+}
+/**
+ * The bond's Newman projection in conformer `xyz` (Å, 3 numbers an atom): seen from `front`'s
+ * side, with the largest front group straight up (or turned by `turn` degrees). `drawn` gives the
+ * label written on the drawing for a 3-D atom, when there is one (an abbreviation like OTBS).
+ */
+export function newmanView(mol, xyz, front, back, opts = {}) {
+    const nb = neighbours(mol);
+    const pf = at(xyz, front), pb = at(xyz, back);
+    const k = norm3(sub3(pb, pf));
+    const ring = ringThrough(mol, front, back, nb);
+    const labelled = (drawn, a, centre) => {
+        if (drawn !== null)
+            return { label: drawn };
+        const group = chargedGroupSmiles(mol, a, centre, nb);
+        return { label: groupLabel(mol, a, centre, nb), ...(group ? { group } : {}) };
+    };
+    const groups = (centre, other) => nb[centre].filter((n) => n.atom !== other).map((n) => ({
+        atom: n.atom, angle: 0, ...labelled(opts.drawn?.(n.atom) ?? null, n.atom, centre),
+        size: groupSize(mol, n.atom, centre, nb), ...(ring && ring.includes(n.atom) ? { ring: ring.indexOf(n.atom) } : {}),
+        ...(n.order !== 1 ? { order: n.order } : {}),
+    }));
+    const fg = groups(front, back), bg = groups(back, front);
+    // up: square to the bond, towards the largest front group (or any group)
+    const big = [...fg].sort((p, q) => q.size - p.size || p.atom - q.atom)[0] ?? [...bg].sort((p, q) => q.size - p.size)[0];
+    let ref = big ? sub3(at(xyz, big.atom), pf) : [0, 1, 0];
+    ref = sub3(ref, k.map((v) => v * dot3(ref, k)));
+    if (Math.hypot(...ref) < 1e-6)
+        ref = Math.abs(k[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const up = norm3(sub3(ref, k.map((v) => v * dot3(ref, k))));
+    // looking along k from the front: right = forward × up
+    const right = cross3(k, up);
+    const turn = opts.turn ?? 0;
+    const angleOf = (p, c) => {
+        const v = sub3(p, c);
+        return norm360((Math.atan2(dot3(v, right), dot3(v, up)) * 180) / Math.PI + turn);
+    };
+    for (const g of fg)
+        g.angle = angleOf(at(xyz, g.atom), pf);
+    for (const g of bg)
+        g.angle = angleOf(at(xyz, g.atom), pb);
+    fg.sort((p, q) => p.angle - q.angle);
+    bg.sort((p, q) => p.angle - q.angle);
+    const bf = largest(fg), bb = largest(bg);
+    const dihedral = bf && bb ? norm180(bb.angle - bf.angle) : 0;
+    return { front: fg, back: bg, frontAtom: front, backAtom: back, dihedral };
+}
+const largest = (gs) => [...gs].sort((p, q) => q.size - p.size || p.angle - q.angle)[0];
+export const norm360 = (a) => ((a % 360) + 360) % 360;
+export const norm180 = (a) => { const x = norm360(a); return x > 180 ? x - 360 : x; };
+/**
+ * One atom's groups as a textbook draws them, `ref` kept where it is: three groups 120° apart (in
+ * the order they really are), two a multiple of 60° apart, four or more left as they are. `shift`
+ * is how far the real groups sit, on average, from where the ideal ones were put.
+ */
+export function spreadGroups(gs, ref) {
+    if (!ref || gs.length > 3)
+        return { gs: gs.map((g) => ({ ...g })), shift: 0 };
+    const rest = gs.filter((g) => g !== ref).sort((p, q) => norm360(p.angle - ref.angle) - norm360(q.angle - ref.angle));
+    const step = (g) => (gs.length === 3 ? (rest.indexOf(g) + 1) * 120 : Math.max(60, Math.min(300, Math.round(norm360(g.angle - ref.angle) / 60) * 60)));
+    const out = gs.map((g) => ({ ...g, angle: g === ref ? ref.angle : norm360(ref.angle + step(g)) }));
+    const shift = gs.reduce((sum, g, i) => sum + norm180(g.angle - out[i].angle), 0) / gs.length;
+    return { gs: out, shift };
+}
+/** Where the front atom's reference group is drawn: the whole atom's real place (its groups' average shift added) on the nearest 30°. */
+export const uprightAngle = (ref, shift) => Math.round((ref.angle + shift) / 30) * 30;
+/**
+ * The groups as a textbook draws them: the bonds on an atom with three groups 120° apart (in the
+ * order they really are), and the back atom turned to the nearest staggered or eclipsed position
+ * (a gauche conformer at 53° is drawn at 60°). An atom with two groups keeps them a multiple of
+ * 60° apart; one with four or more is left as it is.
+ */
+export function idealGroups(front, back) {
+    const spread = (gs) => { const ref = largest(gs); return { ...spreadGroups(gs, ref), ref }; };
+    const f = spread(front), b = spread(back);
+    const turnAll = (x, by) => x.gs.map((g) => ({ ...g, angle: norm360(g.angle + by) }));
+    if (!f.ref)
+        return { front: f.gs, back: b.gs };
+    const fRef = uprightAngle(f.ref, f.shift);
+    const fOut = turnAll(f, fRef - f.ref.angle);
+    if (!b.ref)
+        return { front: fOut, back: b.gs };
+    const unit = front.length === 3 && back.length === 3 ? 60 : 30;
+    const rel = Math.round(norm180(b.ref.angle + b.shift - (f.ref.angle + f.shift)) / unit) * unit;
+    return { front: fOut, back: turnAll(b, fRef + rel - b.ref.angle) };
+}
+/** Rank of each group on its atom by size: 0 the largest, 2 the smallest, 1 between (equal sizes share a rank). */
+export function sizeRanks(gs) {
+    const sizes = [...new Set(gs.map((g) => Math.round(g.size * 100)))].sort((p, q) => q - p);
+    return gs.map((g) => {
+        const s = Math.round(g.size * 100);
+        if (sizes.length === 1)
+            return 2;
+        if (s === sizes[0])
+            return 0;
+        if (s === sizes[sizes.length - 1])
+            return 2;
+        return 1;
+    });
+}
+/** The torsion (dihedral) angle a–b–c–d in degrees, −180 to 180, by IUPAC's sign rule. */
+export function torsion(xyz, a, b, c, d) {
+    const b1 = sub3(at(xyz, b), at(xyz, a)), b2 = sub3(at(xyz, c), at(xyz, b)), b3 = sub3(at(xyz, d), at(xyz, c));
+    const n1 = cross3(b1, b2), n2 = cross3(b2, b3);
+    // m1 = b2̂ × n1 (not n1 × b2̂, which gives the opposite sign): positive is clockwise from the
+    // front bond to the back bond, looking from b to c, as newmanView measures its angles
+    const m1 = cross3(norm3(b2), n1);
+    return (Math.atan2(dot3(m1, n2), dot3(n1, n2)) * 180) / Math.PI;
+}
+/** The name of a conformation by the torsion between the two groups compared (Klyne–Prelog). */
+export function conformationName(phi) {
+    const a = Math.abs(norm180(phi));
+    if (a < 30)
+        return 'synperiplanar';
+    if (a < 90)
+        return 'synclinal';
+    if (a < 150)
+        return 'anticlinal';
+    return 'antiperiplanar';
+}
+/** The everyday name: eclipsed, gauche or anti (staggered and eclipsed told apart by the angle). */
+export function commonName(phi) {
+    // relaxed conformers sit well off the ideal 60° steps, so each name covers a band round its angle
+    const a = Math.abs(norm180(phi));
+    if (a < 20)
+        return 'eclipsed';
+    if (a >= 30 && a <= 90)
+        return 'gauche';
+    if (Math.abs(a - 120) < 20)
+        return 'eclipsed';
+    if (a >= 150)
+        return 'anti';
+    return '';
+}
+// ------------------------------------------------------------------ labels
+/** The group's heavy atoms (from `start`, not crossing back to `from`), or null when it reaches round to `from` (a ring). */
+function groupAtoms(mol, start, from, nb) {
+    return sideOf(mol, start, from, nb);
+}
+const hCount = (mol, a, nb) => nb[a].filter((n) => mol.atoms[n.atom].z === 1).length;
+const heavy = (mol, a, nb, not) => nb[a].filter((n) => n.atom !== not && mol.atoms[n.atom].z !== 1);
+/** A key for a small group: each heavy atom with its hydrogens and the bond to it, depth first. */
+function shapeKey(mol, a, from, nb, depth = 0) {
+    const el = elementSymbol(mol.atoms[a].z);
+    const h = hCount(mol, a, nb);
+    // a benzene ring on the group is written c, as in the keys for OBz and Bn
+    const kids = heavy(mol, a, nb, from).map((n) => (n.order === 2 ? '=' : n.order === 3 ? '#' : n.order === 1.5 ? ':' : '')
+        + (isPhenyl(mol, n.atom, a, nb) ? 'c' : depth > 5 ? '…' : shapeKey(mol, n.atom, a, nb, depth + 1))).sort();
+    const q = mol.atoms[a].charge ? (mol.atoms[a].charge > 0 ? '+' : '-') : '';
+    return el + (h ? 'H' + (h > 1 ? h : '') : '') + q + (kids.length ? '(' + kids.join(',') + ')' : '');
+}
+/** Common groups by their shape key: how they are written and their A-value (kcal/mol). */
+const KNOWN = {
+    H: ['H', 0], F: ['F', 0.25], Cl: ['Cl', 0.43], Br: ['Br', 0.38], I: ['I', 0.43],
+    OH: ['OH', 0.87], 'O(CH3)': ['OMe', 0.6], 'O(C(=O,CH3))': ['OAc', 0.7], 'O(C(=O,c))': ['OBz', 0.7], NH2: ['NH2', 1.4], 'NH(CH3)': ['NHMe', 1.3], 'N(CH3,CH3)': ['NMe2', 2.1],
+    'N+(=O,O-)': ['NO2', 1.1], 'N(=O,O)': ['NO2', 1.1], SH: ['SH', 1.2], 'S(CH3)': ['SMe', 1.0],
+    CH3: ['CH3', 1.74], 'CH2(CH3)': ['CH2CH3', 1.79], 'CH(CH3,CH3)': ['iPr', 2.21], 'C(CH3,CH3,CH3)': ['tBu', 4.9],
+    'CH2(OH)': ['CH2OH', 1.76], 'CH2(CH2(CH3))': ['CH2CH2CH3', 1.8], 'CH2(Br)': ['CH2Br', 1.79], 'CH2(Cl)': ['CH2Cl', 1.79],
+    'C(F,F,F)': ['CF3', 2.4], 'C(#N)': ['CN', 0.2], 'C(#CH)': ['C≡CH', 0.41], 'CH(=CH2)': ['CH=CH2', 1.68],
+    'CH(=O)': ['CHO', 0.7], 'C(=O,CH3)': ['Ac', 1.17], 'C(=O,OH)': ['CO2H', 1.35], 'C(=O,O(CH3))': ['CO2Me', 1.27], 'C(=O,O(CH2(CH3)))': ['CO2Et', 1.2],
+    'C(=O,NH2)': ['CONH2', 1.6], 'C(=O,O-)': ['CO2−', 2.0], 'Si(CH3,CH3,CH3)': ['SiMe3', 2.5], 'CH2(c)': ['Bn', 1.8],
+};
+/** Is the group a benzene ring (C6H5)? */
+function isPhenyl(mol, a, from, nb) {
+    const atoms = groupAtoms(mol, a, from, nb);
+    if (!atoms)
+        return false;
+    const hv = atoms.filter((x) => mol.atoms[x].z !== 1);
+    return hv.length === 6 && hv.every((x) => mol.atoms[x].z === 6 && heavy(mol, x, nb, -1).length === (x === a ? 3 : 2) && nb[x].some((n) => n.order === 1.5 || n.order === 2));
+}
+/** How a group is written on the projection: CH3, OH, Ph, CO2Me; a larger one by a condensed formula, R when even that is long. */
+export function groupLabel(mol, a, from, nb = neighbours(mol)) {
+    if (mol.atoms[a].z === 1)
+        return 'H';
+    if (isPhenyl(mol, a, from, nb))
+        return 'Ph';
+    const atoms = groupAtoms(mol, a, from, nb);
+    const key = shapeKey(mol, a, from, nb);
+    const known = KNOWN[key] ?? (atoms ? KNOWN[benzylKey(mol, a, from, nb)] : undefined);
+    if (known && atoms)
+        return known[0];
+    // in a ring through the bond, or anything else: the atom and its hydrogens (CH2), then the rest if it is a short unbranched chain
+    // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
+    // (a charge of two or more written with raised digits, NH3²⁺ not NH32+, so the number isn't read as the H count)
+    const q = (x) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]) : '') + (c > 0 ? '+' : '−') : ''; };
+    const el = elementSymbol(mol.atoms[a].z), h = hCount(mol, a, nb);
+    const head = el + (h ? 'H' + (h > 1 ? h : '') : '') + q(a);
+    if (!atoms)
+        return head;
+    let text = head, prev = from, cur = a;
+    for (let i = 0; i < 3; i++) {
+        const next = heavy(mol, cur, nb, prev);
+        if (!next.length)
+            return text;
+        if (next.length > 1 || next[0].order !== 1)
+            break;
+        prev = cur;
+        cur = next[0].atom;
+        const hh = hCount(mol, cur, nb);
+        text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '') + q(cur);
+    }
+    return heavy(mol, cur, nb, prev).length ? text + 'R' : text;
+}
+/**
+ * A charged group that groupLabel writes as a condensed formula (NH2+CH3, NH3²⁺, N+R), as SMILES from
+ * the atom where it joins ([NH2+][CH3]): a label reads a charge only at its end and only as a sign
+ * after the H count, so a charge inside the label, of two or more or behind an R is kept by the
+ * SMILES instead (as Contract Label keeps a group). Undefined for a group without a charge, one
+ * written by its known name, or one with a ring in it, which stays the generic group it was.
+ */
+export function chargedGroupSmiles(mol, a, from, nb = neighbours(mol)) {
+    if (mol.atoms[a].z === 1 || isPhenyl(mol, a, from, nb))
+        return undefined;
+    const atoms = groupAtoms(mol, a, from, nb);
+    if (!atoms || KNOWN[shapeKey(mol, a, from, nb)] || KNOWN[benzylKey(mol, a, from, nb)])
+        return undefined;
+    const hv = atoms.filter((x) => mol.atoms[x].z !== 1);
+    if (!hv.some((x) => mol.atoms[x].charge) || hv.length > 40)
+        return undefined;
+    // (a branched group too, NMe3+ as [N+]([CH3])([CH3])[CH3], with its double and triple bonds, CH=NH2+; one
+    // with a ring or an aromatic bond in it is left to the label, R)
+    const inside = new Set(hv);
+    let edges = 0;
+    for (const x of hv)
+        for (const n of heavy(mol, x, nb, -1))
+            if (inside.has(n.atom) && x < n.atom) {
+                if (n.order !== 1 && n.order !== 2 && n.order !== 3)
+                    return undefined;
+                edges++;
+            }
+    if (edges !== hv.length - 1)
+        return undefined;
+    const one = (x) => {
+        const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb), el = elementSymbol(mol.atoms[x].z);
+        if (!/^[A-Z][a-z]?$/.test(el))
+            return null;
+        const m = mol.atoms[x].mass;
+        return '[' + (m !== undefined && Number.isInteger(m) && m > 0 ? String(m) : '') + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
+    };
+    const walk = (x, prev) => {
+        const me = one(x);
+        if (me === null)
+            return null;
+        const kids = [];
+        for (const n of heavy(mol, x, nb, prev)) {
+            if (!inside.has(n.atom))
+                continue;
+            const k = walk(n.atom, x);
+            if (k === null)
+                return null;
+            kids.push((n.order === 2 ? '=' : n.order === 3 ? '#' : '') + k);
+        }
+        return me + kids.slice(0, -1).map((k) => '(' + k + ')').join('') + (kids.length ? kids[kids.length - 1] : '');
+    };
+    return walk(a, from) ?? undefined;
+}
+/** CH2 joined to a benzene ring: written Bn. */
+function benzylKey(mol, a, from, nb) {
+    const next = heavy(mol, a, nb, from);
+    if (mol.atoms[a].z === 6 && hCount(mol, a, nb) === 2 && next.length === 1 && isPhenyl(mol, next[0].atom, a, nb))
+        return 'CH2(c)';
+    return '';
+}
+/**
+ * How big a group is, as its A-value (kcal/mol, from the cyclohexane conformational free
+ * energies tabulated by Eliel, Wilen and Mander, Stereochemistry of Organic Compounds, 1994):
+ * known groups by value, others by their first atom and how branched it is.
+ */
+export function groupSize(mol, a, from, nb = neighbours(mol)) {
+    const z = mol.atoms[a].z;
+    if (z === 1)
+        return 0;
+    if (isPhenyl(mol, a, from, nb))
+        return 2.8;
+    const key = shapeKey(mol, a, from, nb);
+    const known = KNOWN[key] ?? KNOWN[benzylKey(mol, a, from, nb)];
+    if (known)
+        return known[1];
+    const branches = heavy(mol, a, nb, from).length;
+    if (z === 6)
+        return [1.74, 1.8, 2.2, 4.9][Math.min(3, branches)];
+    if (z === 7)
+        return 1.4 + 0.3 * branches;
+    if (z === 8)
+        return 0.6 + 0.1 * branches;
+    if (z === 16)
+        return 1.0 + 0.1 * branches;
+    if (z === 14)
+        return 2.5;
+    return 0.5 + 0.2 * branches;
+}
+/**
+ * The model's conformers as they look down the bond `front`→`back`: conformers that differ only
+ * away from the bond (a far-off rotamer) give the same picture and are kept once, lowest energy
+ * first, their populations added. A picture is the same when every front–back pair of groups
+ * (by label) sits at the same angle, to 30°, so a methyl turned by 120° is no new picture.
+ */
+export function newmanConformers(mol, conformers, front, back, opts = {}) {
+    const seen = new Map();
+    const order = conformers.map((c, i) => ({ c, i })).sort((p, q) => (p.c.energy ?? 0) - (q.c.energy ?? 0));
+    for (const { c, i } of order) {
+        const view = newmanView(mol, c.xyz, front, back, opts);
+        const key = view.front.flatMap((f) => view.back.map((b) => `${f.label}|${b.label}|${Math.round(norm360(b.angle - f.angle) / 30) % 12}`)).sort().join(';');
+        const had = seen.get(key);
+        if (had) {
+            if (had.population !== undefined && c.population !== undefined)
+                had.population += c.population;
+            continue;
+        }
+        seen.set(key, { view, energy: c.energy, ...(c.population !== undefined ? { population: c.population } : {}), index: i });
+    }
+    const out = [...seen.values()];
+    const e0 = out.find((x) => x.energy !== null)?.energy ?? null;
+    for (const x of out)
+        x.energy = x.energy !== null && e0 !== null ? x.energy - e0 : null;
+    return out;
+}

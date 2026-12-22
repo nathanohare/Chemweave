@@ -1,0 +1,485 @@
+// Review > Proofing in Document mode, as Word's: the Spelling and Grammar pane (F7) that goes
+// through the document's misspelled words, grammar slips and chemistry formatting slips one by
+// one (Ignore, Ignore All, Add to Dictionary, Change, Change All); the Thesaurus (Shift+F7), which
+// looks a word up online (Datamuse, a free word-finding service; nothing else is sent); and Word
+// Count (Ctrl+Shift+G) with pages, words, characters, paragraphs and lines.
+import * as rt from '../richtext';
+import { countDocument, countText } from '../document/word-count';
+import { keepDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
+import { grammarIssues } from '../text/grammar';
+import { matchCase } from '../text/spelling';
+import { FloatBox } from './float-box';
+import { addInfo } from './info-tip';
+/** The text between two places as it reads: without the text tracked as deleted (or ink's anchors). */
+function readsAs(f, start, end) {
+    return rt.plainText(proofedRuns(rt.sliceRuns(f.t.runs, start, end), f.ed.isAnchor).runs);
+}
+/** Every problem in the document's text, in order: spelling, grammar and chemistry formatting. */
+export function proofProblems(text, spell, issues, speller, grammar = true) {
+    const out = [];
+    for (const [a, b] of spell) {
+        const w = text.slice(a, b);
+        // (looking for a word's suggestions is slow for one the dictionary knows nothing like: only for the one being shown)
+        let got = null;
+        out.push({ kind: 'spelling', start: a, end: b, message: 'Not in the dictionary', get choices() { return got ??= speller?.suggestions(w) ?? []; } });
+    }
+    for (const i of issues)
+        out.push({ kind: 'chemistry', start: i.start, end: i.end, message: i.message, choices: [i.fixed], issue: i });
+    if (grammar)
+        out.push(...(Array.isArray(grammar) ? grammar : grammarProblems(text)));
+    // a grammar slip inside a misspelled word is left for the spelling
+    out.sort((a, b) => a.start - b.start || (a.kind === 'spelling' ? -1 : 1));
+    // (sorted by start, every problem before one starts no later: so the farthest end so far says whether one covers it)
+    let covered = -1;
+    return out.filter((p) => {
+        const inside = p.kind === 'grammar' && covered >= p.end;
+        if (p.kind !== 'grammar')
+            covered = Math.max(covered, p.end);
+        return !inside;
+    });
+}
+/** The grammar slips in a text, paragraph by paragraph. */
+export function grammarProblems(text) {
+    const out = [];
+    let at = 0;
+    for (const para of text.split('\n')) {
+        for (const g of grammarIssues(para))
+            out.push({ kind: 'grammar', start: g.start + at, end: g.end + at, message: g.message, choices: g.fix !== undefined ? [g.fix] : [] });
+        at += para.length + 1;
+    }
+    return out;
+}
+/** The words a thesaurus gives for a word (Datamuse: same meaning, then related). */
+export async function lookUpWord(word, fetcher = fetch) {
+    const q = encodeURIComponent(word.trim().toLowerCase());
+    if (!q)
+        return null;
+    try {
+        const get = async (rel) => {
+            const r = await fetcher(`https://api.datamuse.com/words?${rel}=${q}&max=30`);
+            if (!r.ok)
+                throw new Error(String(r.status));
+            return (await r.json()).map((x) => x.word).filter((w) => typeof w === 'string');
+        };
+        const [synonyms, related] = await Promise.all([get('rel_syn'), get('ml')]);
+        const seen = new Set(synonyms);
+        return { synonyms: synonyms.map((w) => matchCase(w, word)), related: related.filter((w) => !seen.has(w) && w !== word.toLowerCase()).slice(0, 20).map((w) => matchCase(w, word)) };
+    }
+    catch {
+        return null;
+    }
+}
+/** A ribbon button to open a box under, if it is showing (else the box opens at the right). */
+const shown = (el) => (el && el.offsetParent !== null ? el : null);
+export class DocProofingUI {
+    host;
+    pane = null;
+    countBox = null;
+    thesaurus = null;
+    /** Where the pane looks from next, and where it started (to know when it has gone all the way round). */
+    pos = 0;
+    startedAt = 0;
+    wrapped = false;
+    current = null;
+    /** Grammar checked as well as spelling (Word's "Check grammar with spelling"). */
+    grammar = true;
+    skipped = new Set();
+    /** The text the places in `skipped`, `startedAt` and `pos` are in: when it has been changed another way (typing, Undo, Replace All), they are moved with it. */
+    keyedIn = null;
+    /** The grammar slips of the text last checked (they depend only on the text: kept while it is the same). */
+    grammarOf = null;
+    /** The document and the words the pane is showing a problem in: to leave it alone when the text has moved on. */
+    shownIn = null;
+    constructor(host) {
+        this.host = host;
+    }
+    // ---------------------------------------------------------------- word count
+    /** Review > Word Count: the document's counts, or the selection's. */
+    wordCount(pages, lines, near) {
+        const f = this.host.file();
+        if (!f)
+            return;
+        if (!this.countBox) {
+            this.countBox = new FloatBox('Word Count', () => { });
+            this.countBox.el.classList.add('word-count');
+            this.countBox.el.querySelector('.fb-pin')?.style.setProperty('display', 'none');
+        }
+        const box = this.countBox;
+        const extras = box.body.querySelector('input[name="extras"]')?.checked ?? true;
+        // a selection in a text box, a note or a table cell counts as one in the body does (one in a header or footer, the document)
+        const ed = f.textEd;
+        const sel = !f.box?.hf && !ed.collapsed ? [ed.start, ed.end] : undefined;
+        const wide = this.host.pickedText?.() ?? null;
+        const picked = !!sel || wide !== null;
+        const c = wide !== null ? countText(wide) : countDocument(sel && f.box ? { runs: ed.t.runs, objects: f.t.objects } : f.t, extras, sel, f.review);
+        const row = (label, v) => `<tr><th scope="row">${label}</th><td>${typeof v === 'number' ? v.toLocaleString() : v}</td></tr>`;
+        box.title = picked ? 'Word Count (selection)' : 'Word Count';
+        box.body.innerHTML = `<table class="wc-table">
+      ${picked ? '' : row('Pages', pages)}
+      ${row('Words', c.words)}
+      ${row('Characters (no spaces)', c.chars)}
+      ${row('Characters (with spaces)', c.charsWithSpaces)}
+      ${row('Paragraphs', c.paras)}
+      ${picked ? '' : row('Lines', lines)}
+    </table>
+    <label class="wc-extras"><input type="checkbox" name="extras" ${extras ? 'checked' : ''} ${picked ? 'disabled' : ''}/> Include text boxes, footnotes and endnotes</label>
+    <div class="wc-buttons"><button type="button" class="wc-close">Close</button></div>`;
+        box.body.querySelector('input[name="extras"]').addEventListener('change', () => this.wordCount(pages, lines));
+        box.body.querySelector('.wc-close').addEventListener('click', () => { box.close(); this.host.focus(); });
+        if (!box.open)
+            box.show(shown(near));
+    }
+    // ---------------------------------------------------------------- spelling and grammar
+    /** The problems found in the document as it is, kept while the text, the checks and the settings stay as they were (a step on is then not a new check of everything). */
+    found = null;
+    proofed() {
+        const f = this.host.file();
+        if (!f)
+            return { text: '', list: [] };
+        const c = this.host.checks();
+        const speller = this.host.speller();
+        if (this.grammar && this.grammarOf?.t !== f.t) {
+            // (without the text tracked as deleted, so a word replaced reads as the new word)
+            const read = proofedRuns(f.t.runs, f.ed.isAnchor);
+            const plain = rt.plainText(f.t.runs);
+            this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : plain).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
+        }
+        const grammar = this.grammar && this.grammarOf ? this.grammarOf.list : false;
+        const k = this.found;
+        if (k && k.t === f.t && k.spell === c.spell && k.issues === c.issues && k.speller === speller && k.grammar === grammar)
+            return k;
+        const text = rt.plainText(f.t.runs);
+        this.found = { t: f.t, spell: c.spell, issues: c.issues, speller, grammar, text, list: proofProblems(text, c.spell, c.issues, speller, grammar) };
+        return this.found;
+    }
+    /** The document's text: the one already worked out for these problems when it is the same text. */
+    textOf(f) { return this.found?.t === f.t ? this.found.text : rt.plainText(f.t.runs); }
+    skippedKey(p, text) { return `${p.kind}:${p.start}:${text.slice(p.start, p.end)}`; }
+    problems() {
+        this.follow();
+        const { text, list } = this.proofed();
+        return list.filter((p) => !this.skipped.has(this.skippedKey(p, text)));
+    }
+    /**
+     * Whether the problem shown is still where it was: the same document and text, with the same words at
+     * its place. When it isn't (the text was typed in, undone, or another document came up since),
+     * the pane looks again from where it was, and nothing is changed at the old place.
+     */
+    stillThere(p) {
+        const f = this.host.file();
+        const here = this.shownIn;
+        // (the text is replaced by every edit, so the same text is the same offsets: the same words by chance, one character of a slip, do not do)
+        if (f && here && here.file === f && here.t === f.t && this.textOf(f).slice(p.start, p.end) === here.text)
+            return true;
+        this.host.flash('The text has changed since it was found: looking again.');
+        this.next();
+        return false;
+    }
+    /** Review > Spelling & Grammar (F7): the pane, starting at the caret. */
+    spelling(near) {
+        const f = this.host.file();
+        if (!f)
+            return;
+        if (!this.host.speller())
+            this.host.flash('Word lists are still loading (or spelling is off in Edit ▸ Typing and Spelling), so only grammar and chemistry formatting are checked.', 4000);
+        if (!this.pane) {
+            this.pane = new FloatBox('Editor', () => { });
+            this.pane.el.classList.add('proof-pane');
+            this.pane.el.querySelector('.fb-pin')?.style.setProperty('display', 'none');
+        }
+        this.skipped.clear();
+        this.keyedIn = null;
+        this.pos = this.startedAt = f.box ? 0 : f.ed.start;
+        this.wrapped = this.pos === 0;
+        this.next();
+        if (!this.pane.open)
+            this.pane.show(shown(near));
+    }
+    /** On to the next problem from where the pane is. */
+    next() {
+        this.follow();
+        const { text, list } = this.proofed();
+        // (the list is in order of where each starts: the first at or after a place is found by halving, and those left out are stepped over)
+        const firstFrom = (from, before) => {
+            let lo = 0, hi = list.length;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (list[mid].start < from)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            for (let i = lo; i < list.length && list[i].start < before; i++)
+                if (!this.skipped.has(this.skippedKey(list[i], text)))
+                    return list[i];
+            return undefined;
+        };
+        const limit = this.wrapped && this.startedAt > 0 ? this.startedAt : Infinity;
+        let p = firstFrom(this.pos, limit);
+        if (!p && !this.wrapped) {
+            // on from the start of the document, up to where the check began
+            this.wrapped = true;
+            this.pos = 0;
+            p = firstFrom(0, this.startedAt);
+        }
+        this.current = p ?? null;
+        const f = this.host.file();
+        this.shownIn = p && f ? { file: f, t: f.t, text: text.slice(p.start, p.end) } : null;
+        this.render();
+        if (p)
+            this.host.show(p.start, p.end);
+    }
+    render() {
+        const pane = this.pane;
+        const f = this.host.file();
+        if (!pane || !f)
+            return;
+        const p = this.current;
+        pane.body.innerHTML = '';
+        const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined)
+            e.textContent = text; return e; };
+        const button = (label, title, on, disabled = false) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.title = title;
+            b.disabled = disabled;
+            b.addEventListener('mousedown', (e) => e.preventDefault());
+            b.addEventListener('click', on);
+            return b;
+        };
+        if (!p) {
+            pane.body.append(el('p', 'pp-done', 'The check is done: nothing more to look at.'));
+            const row = el('div', 'pp-buttons');
+            row.append(button('Close', 'Close the pane', () => { pane.close(); this.host.focus(); }));
+            pane.body.append(row);
+            return;
+        }
+        const text = this.textOf(f);
+        const kindName = p.kind === 'spelling' ? 'Spelling' : p.kind === 'grammar' ? 'Grammar' : 'Chemistry formatting';
+        pane.body.append(el('div', `pp-kind pp-${p.kind}`, kindName), el('div', 'pp-message', p.message));
+        // the words round it, the problem marked
+        const ctx = el('div', 'pp-context');
+        const ps = text.lastIndexOf('\n', p.start - 1) + 1, pe = text.indexOf('\n', p.end);
+        const from = Math.max(ps, p.start - 60), to = Math.min(pe < 0 ? text.length : pe, p.end + 60);
+        const mark = el('mark', '', text.slice(p.start, p.end) || '·');
+        ctx.append(`${from > ps ? '…' : ''}${text.slice(from, p.start)}`, mark, `${text.slice(p.end, to)}${to < (pe < 0 ? text.length : pe) ? '…' : ''}`);
+        pane.body.append(ctx);
+        const list = el('div', 'pp-choices');
+        list.setAttribute('role', 'listbox');
+        let pick = 0;
+        const items = [];
+        p.choices.forEach((c, i) => {
+            const b = button(c === '' ? '(remove)' : c, p.kind === 'chemistry' ? 'Fix it like this' : 'Change it to this', () => { pick = i; this.change(p, c); });
+            b.setAttribute('role', 'option');
+            b.addEventListener('focus', () => { pick = i; });
+            items.push(b);
+            list.append(b);
+        });
+        if (!p.choices.length)
+            list.append(el('div', 'pp-none', p.kind === 'spelling' ? 'No suggestions' : 'Edit manually in the document'));
+        pane.body.append(list);
+        const row = el('div', 'pp-buttons');
+        const word = text.slice(p.start, p.end);
+        row.append(button('Ignore Once', 'Leave it this time', () => { this.skipped.add(`${p.kind}:${p.start}:${word}`); this.pos = p.start + 1; this.next(); }), button('Ignore All', p.kind === 'spelling' ? 'Accept this word everywhere until Chemweave is closed' : 'Leave every one like this', () => {
+            if (p.kind === 'spelling')
+                this.host.ignoreWord(word);
+            else
+                for (const q of this.problems())
+                    if (q.kind === p.kind && q.message === p.message && text.slice(q.start, q.end) === word)
+                        this.skipped.add(`${q.kind}:${q.start}:${word}`);
+            this.pos = p.start;
+            this.next();
+        }));
+        if (p.kind === 'spelling')
+            row.append(button('Add to Dictionary', 'Accept this word from now on', () => { this.host.addWord(word); this.pos = p.start; this.next(); }));
+        row.append(button('Change', 'Change it to the choice selected', () => this.change(p, p.choices[pick]), !p.choices.length), button('Change All', 'Change it everywhere it is in the document', () => this.changeAll(p, p.choices[pick]), !p.choices.length || p.kind === 'chemistry'));
+        pane.body.append(row);
+        const opts = el('label', 'pp-opts');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = this.grammar;
+        cb.addEventListener('change', () => { this.grammar = cb.checked; this.pos = p.start; this.next(); });
+        opts.append(cb, ' Check grammar as well');
+        pane.body.append(opts);
+        items[0]?.focus();
+    }
+    /**
+     * Where each place in the text is after `edits` are made: moved by what each edit before it adds
+     * or takes away (with changes tracked, the words replaced stay as deleted text before the new
+     * ones, unless they were typed while tracking).
+     */
+    shiftFor(f, edits) {
+        const tracked = !!f.ed.track?.();
+        const runs = f.t.runs;
+        const insertedIn = (a, b) => {
+            let n = 0, at = 0;
+            for (const r of runs) {
+                const s = Math.max(a, at), e = Math.min(b, at + r.text.length);
+                if (e > s && parseRev(r.rev)?.kind === 'ins')
+                    n += e - s;
+                at += r.text.length;
+            }
+            return n;
+        };
+        const moves = edits.filter((e) => e.text !== undefined).map((e) => ({ end: e.end, by: e.text.length - (tracked ? insertedIn(e.start, e.end) : e.end - e.start) }));
+        return (at) => moves.reduce((x, m) => (m.end <= at ? x + m.by : x), at);
+    }
+    /** After a change: the problems left as they are (Ignore Once, Ignore All) and where the check began, moved with the text (a place `shift` gives as null, in text that was changed, is forgotten). */
+    moveSkipped(shift) {
+        const moved = new Set();
+        for (const key of this.skipped) {
+            const a = key.indexOf(':'), b = key.indexOf(':', a + 1);
+            const at = shift(Number(key.slice(a + 1, b)));
+            if (at !== null)
+                moved.add(`${key.slice(0, a)}:${at}${key.slice(b)}`);
+        }
+        this.skipped = moved;
+        this.startedAt = shift(this.startedAt) ?? this.startedAt;
+        const f = this.host.file();
+        this.keyedIn = f ? { t: f.t, text: this.textOf(f) } : null;
+    }
+    /**
+     * The text changed since the pane last looked, other than by its own Change (typed in, undone,
+     * Replace All): the places it keeps moved by what was put in or taken out. Places inside the
+     * stretch that changed are forgotten (a problem left there shows again), and the place it looks
+     * from goes to that stretch's start.
+     */
+    follow() {
+        const f = this.host.file();
+        if (!f)
+            return;
+        const was = this.keyedIn;
+        if (was?.t === f.t)
+            return;
+        const text = this.textOf(f);
+        if (was && was.text !== text) {
+            const a = was.text, b = text, most = Math.min(a.length, b.length);
+            let pre = 0;
+            while (pre < most && a.charCodeAt(pre) === b.charCodeAt(pre))
+                pre++;
+            let suf = 0;
+            while (suf < most - pre && a.charCodeAt(a.length - 1 - suf) === b.charCodeAt(b.length - 1 - suf))
+                suf++;
+            const oldEnd = a.length - suf, by = b.length - a.length;
+            const shift = (at) => (at < pre ? at : at >= oldEnd ? at + by : null);
+            this.pos = shift(this.pos) ?? pre;
+            this.moveSkipped(shift);
+        }
+        this.keyedIn = { t: f.t, text };
+    }
+    change(p, to) {
+        const f = this.host.file();
+        if (!f || to === undefined || !this.stillThere(p))
+            return;
+        const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f, p.start, p.end)) : to }]);
+        const shift = this.shiftFor(f, edits);
+        f.ed.fix(edits, p.issue ? 'fix' : 'spell');
+        this.moveSkipped(shift);
+        // (on from after the new words: with changes tracked, they follow the words they replace)
+        this.pos = p.issue ? shift(p.start) + 1 : shift(p.end);
+        this.next();
+    }
+    changeAll(p, to) {
+        const f = this.host.file();
+        if (!f || to === undefined || !this.stillThere(p))
+            return;
+        // (the words as they read, without letters deleted with Track Changes)
+        const word = readsAs(f, p.start, p.end);
+        const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f, q.start, q.end) === word && q.message === p.message);
+        const edits = keepDeleted(f.t.runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
+        const shift = this.shiftFor(f, edits);
+        f.ed.fix(edits, 'spell');
+        this.moveSkipped(shift);
+        this.host.flash(`${same.length} changed.`);
+        this.pos = shift(p.end);
+        this.next();
+    }
+    // ---------------------------------------------------------------- thesaurus
+    /** Review > Thesaurus (Shift+F7): words for the word at the caret (or selected), to put in its place. */
+    async lookUp(near) {
+        const f = this.host.file();
+        if (!f)
+            return;
+        // the text being typed in (a table cell, a text box or a note too), not the document's own
+        const ed = f.textEd;
+        const text = ed.text;
+        let a = ed.start, b = ed.end;
+        if (a === b) {
+            while (a > 0 && /[\p{L}'’-]/u.test(text[a - 1]))
+                a--;
+            while (b < text.length && /[\p{L}'’-]/u.test(text[b]))
+                b++;
+        }
+        else {
+            // a selection with a space at either end: the word is what is between, and that is what is replaced (the spaces stay)
+            while (a < b && /\s/.test(text[a]))
+                a++;
+            while (b > a && /\s/.test(text[b - 1]))
+                b--;
+        }
+        const word = text.slice(a, b).trim();
+        if (!word || word.includes('\n')) {
+            this.host.flash('Put the cursor in a word (or select one) to look it up.');
+            return;
+        }
+        // (the word is what goes to the thesaurus's server: never a selected sentence)
+        if (/\s/.test(word) || word.length > 40) {
+            this.host.flash('Select one word to look up: only that word is sent to the thesaurus.');
+            return;
+        }
+        if (!this.thesaurus) {
+            this.thesaurus = new FloatBox('Thesaurus', () => { });
+            this.thesaurus.el.classList.add('thesaurus');
+            this.thesaurus.el.querySelector('.fb-pin')?.style.setProperty('display', 'none');
+            addInfo(this.thesaurus.el.querySelector('.fb-title'), 'Words from Datamuse (datamuse.com); only the word looked up is sent.');
+        }
+        const box = this.thesaurus;
+        box.body.innerHTML = '';
+        const head = document.createElement('div');
+        head.className = 'th-word';
+        head.textContent = `${word}: looking it up…`;
+        box.body.append(head);
+        if (!box.open)
+            box.show(shown(near));
+        const got = await lookUpWord(word);
+        if (box.body.firstChild !== head)
+            return;
+        if (!got) {
+            head.textContent = `${word}: the thesaurus couldn't be reached (it needs the internet).`;
+            return;
+        }
+        head.textContent = word;
+        const section = (title, words) => {
+            if (!words.length)
+                return;
+            const h = document.createElement('div');
+            h.className = 'th-head';
+            h.textContent = title;
+            const list = document.createElement('div');
+            list.className = 'th-list';
+            for (const w of words) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = w;
+                btn.title = `Put “${w}” in place of “${word}”`;
+                btn.addEventListener('mousedown', (e) => e.preventDefault());
+                btn.addEventListener('click', () => {
+                    if (this.host.file() !== f || f.textEd !== ed || ed.text.slice(a, b).trim() !== word) {
+                        this.host.flash('The text has changed: look the word up again.');
+                        return;
+                    }
+                    ed.fix([{ start: a, end: b, text: w }], 'Thesaurus');
+                    box.close();
+                    this.host.focus();
+                });
+                list.append(btn);
+            }
+            box.body.append(h, list);
+        };
+        section('Same meaning', got.synonyms);
+        section('Related', got.related);
+        if (!got.synonyms.length && !got.related.length)
+            head.textContent = `${word}: no words found.`;
+    }
+}

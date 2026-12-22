@@ -1,0 +1,4759 @@
+// The grid of Sheet mode, drawn on one canvas so it scrolls smoothly with thousands of rows and
+// pictures of structures in them. It works as Excel's does: click and drag to select, type to
+// fill a cell, Enter and Tab to move on, F2 or a double-click to change a cell, the small
+// square at the corner of the selection to fill, column and row borders to resize, frozen
+// header rows that stay put, and a filter button on each header of a filtered table.
+//
+// Structures are drawn as pictures that shrink to fit their cell; rows grow to fit the
+// structures and wrapped text in them unless their height has been set by hand.
+import { clipboardChemistryText } from '../chem/text-molfile';
+import { growToMerges, countOn } from '../sheet/workbook';
+import { MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
+import { formatValue, generalFitting } from '../sheet/numfmt';
+import { readTyped, isError, percentEntry } from '../sheet/values';
+import { chemPieces, showsChem } from '../sheet/cell-text';
+import { looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
+import { RichInput } from './rich-input';
+/** Keys that format the selected text while typing in a cell. */
+const TYPING_KEYS = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
+import { clearOfChartsOn, DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
+import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
+import { chartData } from '../sheet/chart';
+import { drawChart, hitPart } from '../render/chart-draw';
+import { DashboardView } from './dashboard-view';
+import { newDashboard } from '../sheet/dashboard';
+import { passes, invalidCells } from '../sheet/validation';
+import { followLink, linkTip } from './links-ui';
+import { linkOfFormula } from '../links';
+import { typingPrefs } from '../text/typing';
+import { isSheetInk, sheetInkLine, sheetInkPath, turnedInk } from '../sheet/sheet-ink';
+import { lineNear } from '../design/ink';
+import { objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
+import { traceShape } from '../render/picture-fx';
+import { sheetPages, sheetSizes } from '../sheet/print-range';
+import { breakLines, withSetup, toggleBreak } from '../sheet/page-setup';
+import { defaultPaper } from '../print-layout';
+import { BRUSH } from '../editor/cursors';
+import { outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
+import { sparkShape, sparkSource, sparkValues, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
+import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
+import { themeOf } from '../sheet/themes';
+import { MAX_CELLS, lastLine } from './sheet-lines';
+/** The row numbers' width and the column letters' height (when shown). */
+const HEAD_W = 44;
+const HEAD_H = 22;
+/** One level of the outline's buttons beside the row numbers or above the column letters. */
+const OUTLINE_STEP = 16;
+/** The bar between split panes. */
+const SPLIT_BAR = 5;
+/** Calibri, as Excel uses, with stand-ins that have the same widths elsewhere. */
+export const CELL_FONT = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
+export const CELL_SIZE = 11;
+/** The most cells one copy takes, and one paste repeated over a larger selection fills (the sheet's and the Chart Pane's). */
+export const MAX_BLOCK_CELLS = 2e6;
+const PAD = STRUCTURE_PAD;
+/**
+ * Sizes of rows or columns, with the position of each worked out once. In Page Layout view some
+ * have a gap before them (the space between pages, and the margins).
+ */
+class Axis {
+    n;
+    def;
+    tops;
+    sizes;
+    constructor(n, size, def, gap) {
+        this.n = n;
+        this.def = def;
+        this.tops = new Float64Array(n + 1);
+        this.sizes = new Float64Array(n);
+        let p = gap?.(0) ?? 0;
+        for (let i = 0; i < n; i++) {
+            this.tops[i] = p;
+            const s = size(i);
+            this.sizes[i] = s;
+            p += s;
+            if (gap && i + 1 < n)
+                p += gap(i + 1);
+        }
+        this.tops[n] = p;
+    }
+    pos(i) {
+        return i <= this.n ? this.tops[i] : this.tops[this.n] + (i - this.n) * this.def;
+    }
+    size(i) {
+        return i < this.n ? this.sizes[i] : this.def;
+    }
+    /** The row or column at a position. */
+    at(p) {
+        if (p < 0)
+            return 0;
+        const end = this.tops[this.n];
+        if (p >= end)
+            return Math.min(this.n + Math.floor((p - end) / this.def), this.limit - 1);
+        let lo = 0, hi = this.n;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (this.tops[mid] <= p)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        // hidden ones (no size) are skipped
+        while (lo < this.n && this.sizes[lo] === 0)
+            lo++;
+        return lo;
+    }
+    limit = MAX_ROWS;
+    get total() { return this.tops[this.n]; }
+}
+/** The space between pages in Page Layout view, in pixels. */
+const PAGE_GAP = 18;
+/**
+ * The boxes that make up `outer` without `hole` (up to four, none empty), so a selection's tint can
+ * be drawn round the active cell and leave it untinted. A hole that is not inside `outer` is
+ * clipped to it; one that misses it leaves `outer` whole.
+ */
+export function tintPieces(outer, hole) {
+    const hx1 = Math.max(outer.x, hole.x), hy1 = Math.max(outer.y, hole.y);
+    const hx2 = Math.min(outer.x + outer.w, hole.x + hole.w), hy2 = Math.min(outer.y + outer.h, hole.y + hole.h);
+    if (hx2 <= hx1 || hy2 <= hy1)
+        return outer.w > 0 && outer.h > 0 ? [outer] : [];
+    const out = [
+        { x: outer.x, y: outer.y, w: outer.w, h: hy1 - outer.y }, // above the hole
+        { x: outer.x, y: hy2, w: outer.w, h: outer.y + outer.h - hy2 }, // below it
+        { x: outer.x, y: hy1, w: hx1 - outer.x, h: hy2 - hy1 }, // left of it
+        { x: hx2, y: hy1, w: outer.x + outer.w - hx2, h: hy2 - hy1 }, // right of it
+    ];
+    return out.filter((b) => b.w > 0 && b.h > 0);
+}
+const HANDLE = 7;
+/** How far down and across a selection reaches, for how much of the sheet is laid out: a whole column or row counts by its active cell. */
+function selReach(sel) {
+    return { r: sel.range.r2 >= MAX_ROWS - 1 ? sel.active.r : sel.range.r2, c: sel.range.c2 >= MAX_COLS - 1 ? sel.active.c : sel.range.c2 };
+}
+export class SheetView {
+    host;
+    wb = null;
+    zoom = 1;
+    /** The cell being typed in, if any. 'enter': arrows finish typing (Excel's Enter mode); 'edit': arrows move in the text. */
+    editing = null;
+    /** Format Painter, while the brush is held (set by the app): called when a click or drag has picked the cells to paint. */
+    painter = null;
+    /** Cells copied (shown with a dashed border until Esc or the next edit). */
+    copied = null;
+    /** Called with the reference to put in a formula being typed (pointing at cells). */
+    el;
+    input;
+    scroller;
+    spacer;
+    canvas;
+    ctx;
+    tabsEl;
+    /** The sheet tabs themselves, the tablist (the + beside them is not a tab). */
+    tabListEl;
+    sels = new Map();
+    scrolls = new Map();
+    rows;
+    cols;
+    metricsKey = '';
+    extentRows = 200;
+    /** The cell last scrolled to, which the layout makes room for (until the selection changes). */
+    revealed = { r: 0, c: 0 };
+    extentCols = 40;
+    queued = false;
+    drag = null;
+    hoverTip = '';
+    measureCtx;
+    /** Pictures still to be made: drawn in the next frames, a few at a time. */
+    pendingPictures = false;
+    /** Point mode: a reference put in a formula by clicking, replaced as the pointer moves. */
+    pointRef = null;
+    /** The chart picked (by its id), on the sheet showing. */
+    chartSel = null;
+    /** A chart being dragged, drawn in place of the saved one until the drag ends. */
+    chartPreview = null;
+    /** The picture, shape or text box picked (by its id). */
+    objSel = null;
+    objPreview = null;
+    /** The pictures of each workbook's objects, decoded once; a closed workbook's go with it. */
+    objImages = new WeakMap();
+    looseImages = new Map();
+    /** Page Layout > Page Breaks: the lines where pages end, drawn on the grid. */
+    showPageBreaks = false;
+    /** Draw the cells and charts only (a template's picture): no selection, pane lines, prompts or drop-down buttons. */
+    bare = false;
+    breakCache = null;
+    /** Shows a dashboard sheet in place of the grid. */
+    dash;
+    chartCache = new Map();
+    /** The input message of the selected cell's data validation rule. */
+    promptBox;
+    /** Notes shown all the time sit in this layer over the cells. */
+    noteLayer;
+    /** Data > Circle Invalid Data: red rings round cells that break their rules, until cleared. */
+    circleInvalid = false;
+    circles = null;
+    /** The cell with a note the pointer is over. */
+    hovered = null;
+    /** An alert about typing that broke a rule is showing. */
+    alerting = false;
+    /** How far the upper and left panes of a split window are scrolled (pixels on the sheet), by sheet. */
+    paneScroll = new WeakMap();
+    /** Each sheet's frozen panes when last laid out, and where on the sheet they started (see layout). */
+    frozenSeen = new WeakMap();
+    /** The width of the row numbers and the height of the column letters, with the outline's buttons beside them (0 when hidden). */
+    HW = HEAD_W;
+    HH = HEAD_H;
+    /** The outline's buttons: their width beside the row numbers and height above the column letters. */
+    OW = 0;
+    OH = 0;
+    rowOutline = [];
+    colOutline = [];
+    /** Page Layout view: the pages (null in the other views). */
+    pageGrid = null;
+    /** Page Break Preview: a page break being dragged. */
+    breakPreview = null;
+    sparkCache = null;
+    constructor(root, host) {
+        this.host = host;
+        this.el = root;
+        root.classList.add('sheet-host');
+        this.scroller = document.createElement('div');
+        this.scroller.className = 'sh-scroll';
+        this.scroller.tabIndex = 0;
+        this.scroller.setAttribute('role', 'grid');
+        this.scroller.setAttribute('aria-label', 'Sheet');
+        this.spacer = document.createElement('div');
+        this.spacer.className = 'sh-spacer';
+        this.canvas = document.createElement('canvas');
+        this.canvas.className = 'sh-canvas';
+        this.ctx = this.canvas.getContext('2d');
+        this.input = new RichInput();
+        this.input.className = 'sh-input';
+        this.input.spellcheck = false;
+        this.input.hidden = true;
+        this.input.setAttribute('aria-label', 'Cell contents');
+        this.promptBox = document.createElement('div');
+        this.promptBox.className = 'sh-prompt';
+        this.promptBox.hidden = true;
+        this.promptBox.setAttribute('role', 'tooltip');
+        this.noteLayer = document.createElement('div');
+        this.noteLayer.className = 'sh-note-layer';
+        this.scroller.append(this.canvas, this.spacer, this.noteLayer, this.input.el, this.promptBox);
+        this.tabsEl = document.createElement('div');
+        this.tabsEl.className = 'sh-tabs';
+        this.tabListEl = document.createElement('div');
+        this.tabListEl.className = 'sh-tab-list';
+        this.tabListEl.setAttribute('role', 'tablist');
+        this.tabListEl.setAttribute('aria-label', 'Sheets');
+        root.append(this.scroller, this.tabsEl);
+        this.measureCtx = document.createElement('canvas').getContext('2d');
+        this.rows = new Axis(0, () => DEFAULT_ROW_H, DEFAULT_ROW_H);
+        this.cols = new Axis(0, () => DEFAULT_COL_W, DEFAULT_COL_W);
+        this.cols.limit = MAX_COLS;
+        this.scroller.addEventListener('scroll', () => {
+            this.growExtent();
+            this.render();
+        });
+        this.scroller.addEventListener('pointerdown', (e) => this.onDown(e));
+        this.scroller.addEventListener('pointermove', (e) => this.onMove(e));
+        this.scroller.addEventListener('pointerleave', () => this.setHovered(null));
+        this.scroller.addEventListener('pointerup', (e) => this.onUp(e));
+        this.scroller.addEventListener('pointercancel', (e) => this.onCancel(e));
+        this.scroller.addEventListener('dblclick', (e) => this.onDouble(e));
+        this.scroller.addEventListener('contextmenu', (e) => this.onContext(e));
+        this.scroller.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+        this.scroller.addEventListener('keydown', (e) => this.onKey(e));
+        this.input.addEventListener('keydown', (e) => this.onInputKey(e));
+        this.input.addEventListener('input', () => { this.pointRef = null; this.fitInput(); this.host.typing(this.input.value); });
+        this.input.addEventListener('pointerdown', (e) => e.stopPropagation());
+        new ResizeObserver(() => this.render()).observe(this.scroller);
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const view = this;
+        this.dash = new DashboardView(root, {
+            get wb() { return view.wb; },
+            get zoom() { return view.zoom; },
+            structureBox: (st) => host.structureBox(st),
+            structureBitmap: (st, scale) => host.structureBitmap(st, scale),
+            setDashboard: (d, label) => {
+                const sh = this.sheet;
+                this.wb.edit(label, () => sh.setDashboard(d), this.place());
+            },
+            picked: () => host.changed(),
+            open: (t) => host.openTile?.(t),
+            contextMenu: (x, y) => host.contextMenu(x, y, 'tile'),
+            flash: (m, ms) => host.flash(m, ms),
+            key: (e) => host.key(e),
+        });
+    }
+    // ---------------------------------------------------------------- the workbook shown
+    /** Show a workbook (a sheet tab came to the front), with its selection and scroll if kept. */
+    show(wb, state) {
+        this.cancelEdit();
+        this.chartSel = null;
+        this.objSel = null;
+        this.chartCache.clear();
+        this.wb = wb;
+        this.copied = null;
+        if (state) {
+            this.sels = new Map(state.sels);
+            this.scrolls = new Map(state.scroll);
+            this.zoom = state.zoom;
+            if (wb)
+                wb.active = Math.min(state.sheet, wb.sheets.length - 1);
+        }
+        else {
+            this.sels = new Map();
+            this.scrolls = new Map();
+            this.zoom = 1;
+        }
+        this.metricsKey = '';
+        // (what an earlier workbook's selection made room for isn't kept)
+        this.extentRows = 200;
+        this.extentCols = 40;
+        this.revealed = { r: 0, c: 0 };
+        this.autoDrag = null;
+        this.renderTabs();
+        this.restoreScroll();
+        this.render();
+    }
+    /** The selection and scroll of every sheet, kept while another tab shows. */
+    state() {
+        this.saveScroll();
+        return { sheet: this.wb?.active ?? 0, sels: new Map(this.sels), scroll: new Map(this.scrolls), zoom: this.zoom };
+    }
+    get sheet() {
+        return this.wb ? this.wb.sheet : null;
+    }
+    get sel() {
+        const s = this.sheet;
+        let sel = this.sels.get(s);
+        if (!sel) {
+            sel = { active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } };
+            this.sels.set(s, sel);
+        }
+        return sel;
+    }
+    /** Where the selection is, for the undo history. */
+    place() {
+        return this.sheet ? { sheet: this.sheet, sel: { ...this.sel.range } } : undefined;
+    }
+    /** Go to another sheet of the workbook. */
+    goSheet(i) {
+        const wb = this.wb;
+        if (!wb || i < 0 || i >= wb.sheets.length || i === wb.active)
+            return;
+        this.commitEdit();
+        // typing that broke its cell's rule stays until its alert is answered
+        if (this.editing)
+            return;
+        this.chartSel = null;
+        this.saveScroll();
+        wb.active = i;
+        this.copied = null;
+        this.metricsKey = '';
+        this.renderTabs();
+        this.restoreScroll();
+        this.render();
+        this.host.changed();
+    }
+    /**
+     * Do `fn` as if sheet `i` were showing (its rows measured as the grid would draw them, for
+     * printing the whole workbook), then have the sheet showing back: nothing is drawn or changed.
+     */
+    asSheet(i, fn) {
+        const wb = this.wb;
+        if (!wb || !wb.sheets[i] || i === wb.active)
+            return fn();
+        const was = wb.active;
+        wb.active = i;
+        this.metricsKey = '';
+        try {
+            return fn();
+        }
+        finally {
+            wb.active = was;
+            this.metricsKey = '';
+        }
+    }
+    saveScroll() {
+        if (this.sheet)
+            this.scrolls.set(this.sheet, { x: this.scroller.scrollLeft, y: this.scroller.scrollTop });
+    }
+    restoreScroll() {
+        const p = this.sheet ? this.scrolls.get(this.sheet) : null;
+        // room for the place scrolled to (rows are at least as tall as the standard row, so this is enough)
+        // (and for the rows and columns above and left of panes frozen further in, out of sight)
+        if (p) {
+            const f = this.sheet.frozen;
+            this.extentRows = Math.min(MAX_ROWS, Math.max(this.extentRows, Math.ceil(p.y / (DEFAULT_ROW_H * this.zoom)) + (f.rows ? f.top ?? 0 : 0) + 60));
+            this.extentCols = Math.min(MAX_COLS, Math.max(this.extentCols, Math.ceil(p.x / (DEFAULT_COL_W * this.zoom)) + (f.cols ? f.left ?? 0 : 0) + 12));
+        }
+        this.layout();
+        this.scroller.scrollLeft = p?.x ?? 0;
+        this.scroller.scrollTop = p?.y ?? 0;
+    }
+    /** After the workbook changed (an edit, undo or redo): lay out and draw again. */
+    refresh() {
+        this.metricsKey = '';
+        this.renderTabs();
+        this.render();
+    }
+    // ---------------------------------------------------------------- sizes and positions
+    /**
+     * While a column's or row's border is dragged, the heights the other columns' cells need don't
+     * change: they are worked out once (`base`), and only the dragged column's cells are measured
+     * again for each step.
+     */
+    autoDrag = null;
+    /** The height one cell needs (0 when the standard height does). */
+    cellAutoHeight(s, row, col, c) {
+        const style = s.styleAt(row, col);
+        let h = 0;
+        if (c.structure) {
+            // a structure in a column narrower than it shrinks, and needs less height
+            h = structureHeight(this.boxAway ? this.boxAway(c.structure) : this.host.structureBox(c.structure), s.colWidths.get(col) ?? DEFAULT_COL_W);
+        }
+        else if (style?.wrap && c.input) {
+            // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
+            if (s.mergeAt(row, col))
+                return 0;
+            const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * PAD;
+            const lines = this.wrapLines(s.shownText(row, col), this.font(style, 1), w).length;
+            h = lines * this.lineHeight(style) + 6;
+        }
+        else if (style?.rotate && c.input) {
+            if (s.mergeAt(row, col))
+                return 0;
+            // turned text: as tall as it reaches
+            const text = s.shownText(row, col);
+            const lh = this.lineHeight(style);
+            if (style.rotate === 255)
+                h = [...text].length * lh + 6;
+            else {
+                const a = (style.rotate * Math.PI) / 180;
+                h = Math.abs(this.textWidth(text, this.font(style, 1)) * Math.sin(a)) + Math.abs(lh * Math.cos(a)) + 6;
+            }
+        }
+        else if (style?.size && style.size > CELL_SIZE) {
+            h = this.lineHeight(style) + 6;
+        }
+        return h;
+    }
+    /** The height a row needs for its structures and wrapped text (null: the standard height). */
+    autoHeights(s) {
+        const out = new Map();
+        const add = (row, h) => { if (h > DEFAULT_ROW_H)
+            out.set(row, Math.min(MAX_AUTO_ROW, Math.max(out.get(row) ?? 0, Math.ceil(h)))); };
+        const d = this.autoDrag;
+        if (d && d.sheet === s && d.edits === this.wb.edits) {
+            for (const [r, h] of d.base)
+                out.set(r, h);
+            for (const k of d.keys) {
+                const c = s.cells.get(k);
+                if (c)
+                    add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c));
+            }
+        }
+        else {
+            for (const [k, c] of s.cells)
+                add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c));
+        }
+        // rows Excel fitted itself, where nothing here fits them
+        for (const [r, px] of s.fittedRows)
+            if (!out.has(r))
+                out.set(r, px);
+        return out;
+    }
+    /** How autoHeightsIn measures structures while it works. */
+    boxAway = null;
+    /**
+     * autoHeights for a sheet of any workbook, also one whose tab isn't showing (its file is written
+     * for a recovery copy while the person works in another tab): with that workbook's theme font, and
+     * its structures measured by `box`, never in the drawing style of the workbook showing, if any does.
+     */
+    autoHeightsIn(book, s, box) {
+        const was = this.wb, wasBox = this.boxAway;
+        this.wb = book;
+        this.boxAway = box;
+        try {
+            return this.autoHeights(s);
+        }
+        finally {
+            this.wb = was;
+            this.boxAway = wasBox;
+        }
+    }
+    /** A border is being dragged (`col`: the column whose width changes, or -1 for a row, which changes nothing here): remember what the other cells need. */
+    startAutoDrag(s, col) {
+        const base = new Map();
+        const keys = [];
+        for (const [k, c] of s.cells) {
+            if (colOf(k) === col) {
+                keys.push(k);
+                continue;
+            }
+            const h = this.cellAutoHeight(s, rowOf(k), colOf(k), c);
+            if (h > DEFAULT_ROW_H)
+                base.set(rowOf(k), Math.min(MAX_AUTO_ROW, Math.max(base.get(rowOf(k)) ?? 0, Math.ceil(h))));
+        }
+        this.autoDrag = { sheet: s, edits: this.wb.edits, col, base, keys };
+    }
+    lineHeight(style) {
+        return Math.round(((style?.size ?? CELL_SIZE) * 96) / 72 * 1.22);
+    }
+    /** Lay out rows and columns (again, when the sheet, the zoom or the size changed). */
+    layout() {
+        const s = this.sheet;
+        if (!s)
+            return;
+        const key = `${s.uid}|${this.wb.edits}|${this.zoom}|${this.extentRows}|${this.extentCols}`;
+        if (key === this.metricsKey)
+            return;
+        this.metricsKey = key;
+        const z = this.zoom;
+        // room for what is in use, selected, scrolled to or in view; what an earlier trip far down or across made room for goes again
+        const need = this.needed(s);
+        this.extentRows = this.extentRows > need.r + 5000 ? need.r : Math.max(this.extentRows, need.r);
+        this.extentCols = this.extentCols > need.c + 200 ? need.c : Math.max(this.extentCols, need.c);
+        const auto = this.autoHeights(s);
+        // the row numbers and column letters (unless hidden), and the outline's buttons beside them
+        const heads = s.viewOpts?.headings !== false;
+        const symbols = s.viewOpts?.outlineSymbols !== false;
+        const lr = symbols ? maxLevel(s, 'row') : 0, lc = symbols ? maxLevel(s, 'col') : 0;
+        this.OW = lr ? (lr + 1) * OUTLINE_STEP + 4 : 0;
+        this.OH = lc ? (lc + 1) * OUTLINE_STEP + 4 : 0;
+        this.HW = this.OW + (heads ? HEAD_W : this.OH ? OUTLINE_STEP + 4 : 0);
+        this.HH = this.OH + (heads ? HEAD_H : this.OW ? OUTLINE_STEP + 4 : 0);
+        this.rowOutline = lr ? outlineGroups(s, 'row') : [];
+        this.colOutline = lc ? outlineGroups(s, 'col') : [];
+        const nr = Math.min(this.extentRows, MAX_ROWS), nc = Math.min(this.extentCols, MAX_COLS);
+        const rowSize = (r) => (s.hiddenRows.has(r) ? 0 : (s.rowHeights.get(r) ?? auto.get(r) ?? DEFAULT_ROW_H) * z);
+        const colSize = (c) => (s.hiddenCols.has(c) ? 0 : (s.colWidths.get(c) ?? DEFAULT_COL_W) * z);
+        this.pageGrid = s.viewOpts?.layout === 'pageLayout' ? this.pagesFor(s, nr, nc, rowSize, colSize) : null;
+        const pg = this.pageGrid;
+        const gaps = (starts, size, paper, before, after) => {
+            const out = new Map([[0, PAGE_GAP + before]]);
+            let band = 0, k = 1;
+            for (let i = 0; i < starts[starts.length - 1]; i++) {
+                band += size(i);
+                if (i + 1 === starts[k]) {
+                    out.set(i + 1, Math.max(PAGE_GAP + before + after, paper + PAGE_GAP - band));
+                    band = 0;
+                    k++;
+                }
+            }
+            return (i) => out.get(i) ?? 0;
+        };
+        this.rows = new Axis(nr, rowSize, DEFAULT_ROW_H * z, pg ? gaps(pg.rowStarts, rowSize, pg.paperH, pg.margins.top, pg.margins.bottom) : undefined);
+        this.cols = new Axis(nc, colSize, DEFAULT_COL_W * z, pg ? gaps(pg.colStarts, colSize, pg.paperW, pg.margins.left, pg.margins.right) : undefined);
+        this.cols.limit = MAX_COLS;
+        // a split window's lower pane is shorter, so it scrolls that much further
+        // (frozen from a row further down: the rows above it are out of sight, so the window scrolls that much less)
+        const { x0, y0, FX, FY } = this.frozen();
+        this.spacer.style.width = `${x0 + this.cols.total - FX}px`;
+        this.spacer.style.height = `${y0 + this.rows.total - FY}px`;
+        // panes frozen from another row or column (Freeze Panes, Unfreeze Panes, their Undo and Redo):
+        // scrolled by the difference, so the cells below and right of the frozen part stay where they were
+        const seen = this.frozenSeen.get(s);
+        if (seen && seen.frozen !== s.frozen && !this.pageGrid) {
+            const sc = this.scroller;
+            if (seen.FY !== FY)
+                sc.scrollTop = Math.max(0, sc.scrollTop + seen.FY - FY);
+            if (seen.FX !== FX)
+                sc.scrollLeft = Math.max(0, sc.scrollLeft + seen.FX - FX);
+        }
+        this.frozenSeen.set(s, { frozen: s.frozen, FY, FX });
+    }
+    /** Page Layout view: pages cut from the paper size, margins and page breaks (at 100%, as the cells show). */
+    pagesFor(s, nr, nc, rowSize, colSize) {
+        const ps = s.pageSetup;
+        const paper = paperSize(ps, defaultPaper(navigator.language));
+        const m = ps?.margins ?? DEFAULT_MARGINS;
+        const z = this.zoom, px = (inch) => inch * 96 * z;
+        const paperW = (paper.w / 0.75) * z, paperH = (paper.h / 0.75) * z;
+        const margins = { left: px(m.left), right: px(m.right), top: px(m.top), bottom: px(m.bottom), header: px(m.header), footer: px(m.footer) };
+        const cut = (n, size, room, manual) => {
+            const breaks = new Set(ps?.fit ? [] : manual ?? []);
+            const starts = [0];
+            let used = 0;
+            for (let i = 0; i < n; i++) {
+                const sz = size(i);
+                if (i > 0 && (breaks.has(i) || (used + sz > room + 0.01 && used > 0))) {
+                    starts.push(i);
+                    used = 0;
+                }
+                used += sz;
+            }
+            starts.push(n);
+            return starts;
+        };
+        return {
+            rowStarts: cut(nr, rowSize, Math.max(20, paperH - margins.top - margins.bottom), ps?.rowBreaks),
+            colStarts: cut(nc, colSize, Math.max(20, paperW - margins.left - margins.right), ps?.colBreaks),
+            paperW, paperH, margins,
+        };
+    }
+    /**
+     * How many rows and columns the grid needs now: those in use, those the selection reaches (a
+     * whole column, row or sheet counts by its active cell: the million rows beyond aren't laid
+     * out), the cell last scrolled to and the place in view.
+     */
+    needed(s) {
+        const reach = selReach(this.sel), sc = this.scroller;
+        // (panes frozen from a row further down: the window shows that much further down)
+        const { FY, FX } = this.frozen();
+        return {
+            r: Math.min(MAX_ROWS, Math.max(s.lastRow + 60, reach.r + 30, this.revealed.r + 30, this.rows.at(sc.scrollTop + FY + sc.clientHeight) + 60)),
+            c: Math.min(MAX_COLS, Math.max(s.lastCol + 12, reach.c + 8, this.revealed.c + 8, this.cols.at(sc.scrollLeft + FX + sc.clientWidth) + 12)),
+        };
+    }
+    /** Scrolling near the end makes more rows and columns; back near the start, a trip far down or across is let go. */
+    growExtent() {
+        const sc = this.scroller;
+        let grew = false;
+        const { FY, FX } = this.sheet ? this.frozen() : { FY: 0, FX: 0 };
+        if (sc.scrollTop + FY + sc.clientHeight > this.rows.total - 200 && this.extentRows < MAX_ROWS) {
+            this.extentRows += 500;
+            grew = true;
+        }
+        if (sc.scrollLeft + FX + sc.clientWidth > this.cols.total - 200 && this.extentCols < MAX_COLS) {
+            this.extentCols += 20;
+            grew = true;
+        }
+        if (!grew && this.sheet) {
+            const need = this.needed(this.sheet);
+            grew = this.extentRows > need.r + 5000 || this.extentCols > need.c + 200;
+        }
+        if (grew) {
+            this.metricsKey = '';
+            this.layout();
+        }
+    }
+    /** The height of a row in pixels at 100% (as the grid shows it). */
+    rowHeight(r) {
+        this.layout();
+        return this.rows.size(r) / this.zoom;
+    }
+    colWidth(c) {
+        this.layout();
+        return this.cols.size(c) / this.zoom;
+    }
+    /**
+     * Where the panes are. Frozen rows and columns (ft to fr − 1 and fl to fc − 1; FH, FW pixels)
+     * don't scroll; FY and FX are where on the sheet they start (the rows and columns before them
+     * are out of sight, as when Excel freezes panes on a sheet scrolled down). A split window's upper
+     * and left panes (SH, SW pixels) scroll on their own. x0 and y0 are where the part that scrolls
+     * with the scroll bars starts on the screen, before frozen rows and columns.
+     */
+    frozen() {
+        const s = this.sheet;
+        // Page Layout view has no frozen or split panes (as in Excel)
+        const paged = s.viewOpts?.layout === 'pageLayout';
+        const fr = paged ? 0 : s.frozen.rows, fc = paged ? 0 : s.frozen.cols;
+        const ft = fr ? Math.min(s.frozen.top ?? 0, fr - 1) : 0, fl = fc ? Math.min(s.frozen.left ?? 0, fc - 1) : 0;
+        const FY = this.rows.pos(ft), FX = this.cols.pos(fl);
+        const sp = !fr && !fc && !paged ? s.split : null;
+        const vw = this.scroller.clientWidth || 800, vh = this.scroller.clientHeight || 600;
+        // a split pane takes the height of its rows, but leaves room for the pane below it
+        const SH = sp?.rows ? Math.max(8, Math.min(this.rows.pos(sp.rows), vh - this.HH - 60)) : 0;
+        const SW = sp?.cols ? Math.max(8, Math.min(this.cols.pos(sp.cols), vw - this.HW - 60)) : 0;
+        return { fr, fc, ft, fl, FH: this.rows.pos(fr) - FY, FW: this.cols.pos(fc) - FX, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
+    }
+    /** How far a split window's upper and left panes are scrolled. */
+    panes() {
+        const s = this.sheet;
+        let p = this.paneScroll.get(s);
+        if (!p) {
+            p = { top: 0, left: 0 };
+            this.paneScroll.set(s, p);
+        }
+        return p;
+    }
+    /** The parts of the grid: frozen corner, frozen rows, frozen columns and the part that scrolls; or the two or four panes of a split window. */
+    regions() {
+        const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
+        const sx = this.scroller.scrollLeft, sy = this.scroller.scrollTop;
+        const { fr, fc, ft, fl, FH, FW, FY, FX, SH, SW, x0, y0 } = this.frozen();
+        const make = (x, y, w, h, ox, oy, rowsFrom, rowsTo, colsFrom, colsTo) => {
+            const r1 = rowsTo === null ? this.rows.at(oy) : rowsFrom;
+            const r2 = rowsTo === null ? this.rows.at(oy + h) : rowsTo;
+            const c1 = colsTo === null ? this.cols.at(ox) : colsFrom;
+            const c2 = colsTo === null ? this.cols.at(ox + w) : colsTo;
+            return { x, y, w, h, ox, oy, r1: Math.max(r1, rowsFrom), r2, c1: Math.max(c1, colsFrom), c2, rlo: rowsFrom, rhi: rowsTo ?? Infinity, clo: colsFrom, chi: colsTo ?? Infinity };
+        };
+        const out = [];
+        const mainW = Math.max(0, vw - x0 - FW), mainH = Math.max(0, vh - y0 - FH);
+        out.push(make(x0 + FW, y0 + FH, mainW, mainH, FX + FW + sx, FY + FH + sy, fr, null, fc, null));
+        if (fr)
+            out.push(make(x0 + FW, y0, mainW, FH, FX + FW + sx, FY, ft, fr - 1, fc, null));
+        if (fc)
+            out.push(make(x0, y0 + FH, FW, mainH, FX, FY + FH + sy, fr, null, fl, fc - 1));
+        if (fr && fc)
+            out.push(make(x0, y0, FW, FH, FX, FY, ft, fr - 1, fl, fc - 1));
+        // a split: panes in a row scroll up and down together, panes in a column across together
+        if (SH || SW) {
+            const p = this.panes();
+            if (SH)
+                out.push(make(x0, this.HH, mainW, SH, sx, p.top, 0, null, 0, null));
+            if (SW)
+                out.push(make(this.HW, y0, SW, mainH, p.left, sy, 0, null, 0, null));
+            if (SH && SW)
+                out.push(make(this.HW, this.HH, SW, SH, p.left, p.top, 0, null, 0, null));
+        }
+        return out;
+    }
+    /** The part of the grid under a point (by its column alone over the column letters, by its row alone over the row numbers). */
+    regionAt(x, y, regions = this.regions()) {
+        const inX = (g) => x >= g.x && x < g.x + g.w, inY = (g) => y >= g.y && y < g.y + g.h;
+        if (y < this.HH && x >= this.HW)
+            return regions.find(inX) ?? regions[0];
+        if (x < this.HW && y >= this.HH)
+            return regions.find(inY) ?? regions[0];
+        return regions.find((g) => inX(g) && inY(g))
+            // on a split bar or past the edge: the pane nearest
+            ?? regions.find((g) => inX(g) && y >= g.y + g.h - SPLIT_BAR - 1) ?? regions.find((g) => inY(g) && x >= g.x + g.w - SPLIT_BAR - 1) ?? regions[0];
+    }
+    /** The cell at a point in the grid (view coordinates), and whether it's on a header. */
+    hit(x, y) {
+        const g = this.regionAt(x, y);
+        const sheetX = x - g.x + g.ox, sheetY = y - g.y + g.oy;
+        const c = this.cols.at(Math.max(0, sheetX)), r = this.rows.at(Math.max(0, sheetY));
+        const where = x < this.HW && y < this.HH ? 'corner' : y < this.HH ? 'col' : x < this.HW ? 'row' : 'cell';
+        return { r, c, where };
+    }
+    /** The split bar under a point (to drag), if any. */
+    splitBarAt(x, y) {
+        const { SH, SW, x0, y0 } = this.frozen();
+        if (SH && y >= y0 - SPLIT_BAR - 1 && y <= y0 + 1 && x >= this.HW)
+            return 'row';
+        if (SW && x >= x0 - SPLIT_BAR - 1 && x <= x0 + 1 && y >= this.HH)
+            return 'col';
+        return null;
+    }
+    /** Where a cell is on the screen (view coordinates); null when it's scrolled out of sight. */
+    cellRect(r, c) {
+        this.layout();
+        const m = this.sheet?.mergeAt(r, c);
+        const w = m ? this.cols.pos(m.c2 + 1) - this.cols.pos(m.c1) : this.cols.size(c);
+        const h = m ? this.rows.pos(m.r2 + 1) - this.rows.pos(m.r1) : this.rows.size(r);
+        // the pane it belongs in (the one that scrolls first), unless it is scrolled out of sight there
+        for (const g of this.regions()) {
+            if (r < g.rlo || r > g.rhi || c < g.clo || c > g.chi)
+                continue;
+            const x = g.x + this.cols.pos(c) - g.ox, y = g.y + this.rows.pos(r) - g.oy;
+            if (x + w <= g.x || y + h <= g.y || x >= g.x + g.w || y >= g.y + g.h)
+                continue;
+            return { x, y, w, h };
+        }
+        return null;
+    }
+    /** Scroll so a cell can be seen. */
+    reveal(r, c) {
+        // (room for the place scrolled to: a selection run to the end of the sheet still scrolls there)
+        this.revealed = { r: Math.max(this.revealed.r, r), c: Math.max(this.revealed.c, c) };
+        if (r + 30 > this.extentRows || c + 8 > this.extentCols)
+            this.metricsKey = '';
+        this.layout();
+        const { fr, fc, FH, FW, FY, FX, x0, y0 } = this.frozen();
+        const sc = this.scroller;
+        const vw = sc.clientWidth - x0 - FW, vh = sc.clientHeight - y0 - FH;
+        if (r >= fr) {
+            const top = this.rows.pos(r) - FH - FY, bottom = this.rows.pos(r + 1) - FH - FY;
+            if (top < sc.scrollTop)
+                sc.scrollTop = top;
+            else if (bottom > sc.scrollTop + vh)
+                sc.scrollTop = Math.min(top, bottom - vh);
+        }
+        if (c >= fc) {
+            const left = this.cols.pos(c) - FW - FX, right = this.cols.pos(c + 1) - FW - FX;
+            if (left < sc.scrollLeft)
+                sc.scrollLeft = left;
+            else if (right > sc.scrollLeft + vw)
+                sc.scrollLeft = Math.min(left, right - vw);
+        }
+    }
+    // ---------------------------------------------------------------- drawing
+    render() {
+        // a dashboard sheet shows its tiles in place of the grid
+        const dashSheet = this.sheet?.dashboard ? this.sheet : null;
+        if (this.scroller.hidden !== !!dashSheet)
+            this.scroller.hidden = !!dashSheet;
+        this.dash.show(dashSheet);
+        if (dashSheet)
+            return;
+        if (this.queued)
+            return;
+        this.queued = true;
+        requestAnimationFrame(() => {
+            this.queued = false;
+            this.draw();
+        });
+    }
+    /** The grid's canvas as last drawn (a template's picture is copied from it). */
+    get picture() {
+        return this.canvas;
+    }
+    /** Draw now (tests and screenshots). */
+    draw() {
+        const s = this.sheet;
+        const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
+        if (!s || !vw || !vh)
+            return;
+        this.layout();
+        const dpr = window.devicePixelRatio || 1;
+        const cv = this.canvas;
+        if (cv.width !== Math.round(vw * dpr) || cv.height !== Math.round(vh * dpr)) {
+            cv.width = Math.round(vw * dpr);
+            cv.height = Math.round(vh * dpr);
+            cv.style.width = `${vw}px`;
+            cv.style.height = `${vh}px`;
+        }
+        const ctx = this.ctx;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, vw, vh);
+        this.pendingPictures = false;
+        let budget = { n: 6 };
+        const regions = this.regions();
+        for (const g of regions) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(g.x, g.y, g.w, g.h);
+            ctx.clip();
+            this.drawRegion(g, budget);
+            if (!this.bare)
+                this.drawSelection(g);
+            ctx.restore();
+        }
+        if (s.viewOpts?.layout === 'pageBreakPreview')
+            for (const g of regions)
+                this.drawBreakPreview(g);
+        else if (this.showPageBreaks)
+            for (const g of regions)
+                this.drawPageBreaks(g);
+        this.drawCharts(vw, vh);
+        this.drawObjects(vw, vh);
+        this.drawHeaders(regions);
+        if (this.bare) {
+            this.host.drawn?.();
+            return;
+        }
+        const { FH, FW, SH, SW, x0, y0 } = this.frozen();
+        ctx.strokeStyle = '#9aa3b5';
+        ctx.lineWidth = 1;
+        if (FH) {
+            ctx.beginPath();
+            ctx.moveTo(0, y0 + FH + 0.5);
+            ctx.lineTo(vw, y0 + FH + 0.5);
+            ctx.stroke();
+        }
+        if (FW) {
+            ctx.beginPath();
+            ctx.moveTo(x0 + FW + 0.5, 0);
+            ctx.lineTo(x0 + FW + 0.5, vh);
+            ctx.stroke();
+        }
+        // a split window's bars, which can be dragged (or double-clicked to take the split away)
+        ctx.fillStyle = '#c9ced8';
+        if (SH)
+            ctx.fillRect(0, y0 - SPLIT_BAR, vw, SPLIT_BAR);
+        if (SW)
+            ctx.fillRect(x0 - SPLIT_BAR, 0, SPLIT_BAR, vh);
+        const bp = this.breakPreview;
+        if (bp) {
+            ctx.fillStyle = 'rgba(47, 91, 211, 0.7)';
+            if (bp.axis === 'row')
+                ctx.fillRect(0, bp.at - 1.5, vw, 3);
+            else
+                ctx.fillRect(bp.at - 1.5, 0, 3, vh);
+        }
+        const sp = this.splitPreview;
+        if (sp) {
+            ctx.fillStyle = 'rgba(80, 90, 110, 0.5)';
+            if (sp.axis === 'row')
+                ctx.fillRect(0, sp.at - 2, vw, SPLIT_BAR);
+            else
+                ctx.fillRect(sp.at - 2, 0, SPLIT_BAR, vh);
+        }
+        this.drawCircles(regions);
+        this.drawDropButton();
+        this.placePrompt();
+        if (this.editing)
+            this.placeInput();
+        this.host.drawn?.();
+        if (this.pendingPictures)
+            this.render();
+        budget = { n: 0 };
+    }
+    // ---------------------------------------------------------------- charts
+    /** The charts of the sheet showing, with one being dragged in its new place. */
+    chartsShown() {
+        const list = this.sheet?.charts ?? [];
+        const p = this.chartPreview;
+        return p ? list.map((c) => (c.id === p.id ? p : c)) : list;
+    }
+    /** The chart picked, if it is still there. */
+    get selectedChart() {
+        if (this.chartSel === null)
+            return null;
+        return this.sheet?.charts.find((c) => c.id === this.chartSel) ?? null;
+    }
+    /** Pick a chart (null: back to the cells). */
+    pickChart(id) {
+        if (id === this.chartSel)
+            return;
+        this.chartSel = id;
+        if (id !== null)
+            this.objSel = null;
+        this.render();
+        this.host.changed();
+    }
+    /** Where a chart (or a picture, shape or text box) is on the screen (view coordinates). */
+    chartBox(c) {
+        this.layout();
+        const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+        const z = this.zoom;
+        // (in a split window, charts show in the lower right pane)
+        const x = (c.at.col < fc ? this.HW : x0 - this.scroller.scrollLeft) - FX + this.cols.pos(c.at.col) + c.at.dx * z;
+        const y = (c.at.row < fr ? this.HH : y0 - this.scroller.scrollTop) - FY + this.rows.pos(c.at.row) + c.at.dy * z;
+        return { x, y, w: c.w * z, h: c.h * z };
+    }
+    /** The cell and offset (pixels at 100%) of a point on the sheet, for placing a chart. */
+    anchorAt(sheetX, sheetY) {
+        const col = this.cols.at(Math.max(0, sheetX)), row = this.rows.at(Math.max(0, sheetY));
+        return { row, col, dx: Math.max(0, (sheetX - this.cols.pos(col)) / this.zoom), dy: Math.max(0, (sheetY - this.rows.pos(row)) / this.zoom) };
+    }
+    /** A new chart moved down below any chart it would cover. */
+    clearOfCharts(c, sheet = this.sheet, widths) {
+        // (another sheet than the one showing: by its own columns and rows, not this one's; with the
+        // column widths the command is about to set, by those)
+        if (sheet !== this.sheet || widths?.size)
+            return clearOfChartsOn(c, sheet, this.autoHeights(sheet), widths);
+        let cur = c;
+        const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        for (let k = 0; k < 50; k++) {
+            const b = this.chartBox(cur);
+            const hit = sheet.charts.find((o) => o.id !== cur.id && overlap(b, this.chartBox(o)));
+            if (!hit)
+                break;
+            const ob = this.chartBox(hit);
+            const sheetX = this.cols.pos(cur.at.col) + cur.at.dx * this.zoom;
+            const sheetY = ob.y + ob.h - b.y + this.rows.pos(cur.at.row) + cur.at.dy * this.zoom + 12 * this.zoom;
+            cur = { ...cur, at: this.anchorAt(sheetX, sheetY) };
+        }
+        return cur;
+    }
+    /** A chart drawn at the screen's resolution, kept until its data or settings change. */
+    chartPicture(c) {
+        const s = this.sheet;
+        const dpr = window.devicePixelRatio || 1;
+        const scale = this.zoom * dpr;
+        // (the values of every sheet, as worked out: chemistry answers arriving change them without an edit)
+        const key = `${this.wb.edits}|${scale}|${this.wb.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
+        const got = this.chartCache.get(c.id);
+        if (got && got.chart === c && got.key === key && got.hits)
+            return got;
+        const canvas = got?.canvas ?? document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(c.w * scale));
+        canvas.height = Math.max(1, Math.round(c.h * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        ctx.clearRect(0, 0, c.w, c.h);
+        const hits = drawChart(ctx, c, chartData(this.wb, s, c), c.w, c.h);
+        const entry = { key, chart: c, canvas, hits };
+        this.chartCache.set(c.id, entry);
+        return entry;
+    }
+    /** The fitted lines and plot area of a chart as last drawn (for the side panel). */
+    chartHits(id) {
+        return this.chartCache.get(id)?.hits ?? null;
+    }
+    drawCharts(vw, vh) {
+        const charts = this.chartsShown();
+        if (!charts.length)
+            return;
+        const ctx = this.ctx;
+        const { x0, y0, SH, SW } = this.frozen();
+        const left = SW ? x0 : this.HW, top = SH ? y0 : this.HH;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(left, top, vw - left, vh - top);
+        ctx.clip();
+        for (const c of charts) {
+            const b = this.chartBox(c);
+            if (b.x > vw || b.y > vh || b.x + b.w < left || b.y + b.h < top)
+                continue;
+            const pic = this.chartPicture(c);
+            ctx.drawImage(pic.canvas, b.x, b.y, b.w, b.h);
+            if (c.id === this.chartSel) {
+                const acc = this.accent();
+                ctx.strokeStyle = acc;
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([]);
+                ctx.strokeRect(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5, Math.round(b.w) - 1, Math.round(b.h) - 1);
+                ctx.fillStyle = '#ffffff';
+                for (const [hx, hy] of this.handlePoints(b)) {
+                    ctx.fillRect(hx - HANDLE / 2, hy - HANDLE / 2, HANDLE, HANDLE);
+                    ctx.strokeRect(hx - HANDLE / 2 + 0.5, hy - HANDLE / 2 + 0.5, HANDLE - 1, HANDLE - 1);
+                }
+            }
+        }
+        ctx.restore();
+    }
+    handlePoints(b) {
+        const { x, y, w, h } = b;
+        return [[x, y, 'nw'], [x + w / 2, y, 'n'], [x + w, y, 'ne'], [x + w, y + h / 2, 'e'], [x + w, y + h, 'se'], [x + w / 2, y + h, 's'], [x, y + h, 'sw'], [x, y + h / 2, 'w']];
+    }
+    /** The chart under a point (the top one), and which part of it. */
+    chartAt(x, y) {
+        if (x < this.HW || y < this.HH)
+            return null;
+        const charts = this.chartsShown();
+        for (let i = charts.length - 1; i >= 0; i--) {
+            const c = charts[i];
+            const b = this.chartBox(c);
+            if (c.id === this.chartSel) {
+                for (const [hx, hy, how] of this.handlePoints(b)) {
+                    if (Math.abs(x - hx) <= HANDLE && Math.abs(y - hy) <= HANDLE)
+                        return { chart: c, how: how };
+                }
+            }
+            if (x < b.x || y < b.y || x > b.x + b.w || y > b.y + b.h)
+                continue;
+            const hits = this.chartCache.get(c.id)?.hits;
+            if (hits && c.id === this.chartSel) {
+                const lx = (x - b.x) / this.zoom, ly = (y - b.y) / this.zoom;
+                for (const l of hits.fitLabels) {
+                    if (lx >= l.box.x && lx <= l.box.x + l.box.w && ly >= l.box.y && ly <= l.box.y + l.box.h)
+                        return { chart: c, how: 'label', series: l.series };
+                }
+            }
+            return { chart: c, how: 'move' };
+        }
+        return null;
+    }
+    /** A click on a selected treemap or decomposition tree: drill or expand to where the part clicked leads. */
+    openChartPart(c, x, y) {
+        const drawn = this.chartCache.get(c.id);
+        const box = this.chartBox(c);
+        const to = drawn ? hitPart(drawn.hits, (x - box.x) / this.zoom, (y - box.y) / this.zoom)?.drill : undefined;
+        if (!to)
+            return;
+        const { path: _from, ...closed } = c;
+        const label = c.kind === 'decomp' ? (to.length ? 'Expand Tree' : 'Collapse Tree') : to.length > (c.path?.length ?? 0) ? 'Drill Down' : 'Drill Up';
+        this.replaceChart(to.length ? { ...closed, path: to } : closed, label);
+    }
+    dragChart(d, x, y) {
+        const z = this.zoom, o = d.orig;
+        const dx = (x - d.x0) / z, dy = (y - d.y0) / z;
+        if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3)
+            return;
+        d.moved = true;
+        const box = this.chartBox(o);
+        const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+        const toSheet = (vx, vy) => ({
+            x: FX + (o.at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft),
+            y: FY + (o.at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop),
+        });
+        let next;
+        if (d.how === 'label') {
+            const hits = this.chartCache.get(o.id)?.hits;
+            const lab = hits?.fitLabels.find((l) => l.series === d.series);
+            if (!hits || !lab)
+                return;
+            const s = o.series[d.series];
+            const fx = (lab.box.x + 2 + dx - hits.plot.x) / hits.plot.w, fy = (lab.box.y + 2 + dy - hits.plot.y) / hits.plot.h;
+            next = { ...o, series: o.series.map((x2, i) => (i === d.series ? { ...s, fit: { ...s.fit, labelAt: { x: fx, y: fy } } } : x2)) };
+        }
+        else if (d.how === 'move') {
+            const p = toSheet(box.x + dx * z, box.y + dy * z);
+            next = { ...o, at: this.anchorAt(p.x, p.y) };
+        }
+        else {
+            let { x: bx, y: by, w, h } = { x: box.x, y: box.y, w: o.w, h: o.h };
+            const min = 80;
+            if (d.how.includes('e'))
+                w = Math.max(min, o.w + dx);
+            if (d.how.includes('s'))
+                h = Math.max(min, o.h + dy);
+            if (d.how.includes('w')) {
+                const nw = Math.max(min, o.w - dx);
+                bx += (o.w - nw) * z;
+                w = nw;
+            }
+            if (d.how.includes('n')) {
+                const nh = Math.max(min, o.h - dy);
+                by += (o.h - nh) * z;
+                h = nh;
+            }
+            const p = toSheet(bx, by);
+            next = { ...o, at: this.anchorAt(p.x, p.y), w: Math.round(w), h: Math.round(h) };
+            this.host.flash(`${Math.round(w)} × ${Math.round(h)} pixels`, 800);
+        }
+        this.chartPreview = next;
+        this.render();
+    }
+    /** Put a changed chart in the sheet (one undo step). */
+    replaceChart(c, label = 'Change Chart') {
+        const s = this.sheet;
+        this.wb.edit(label, () => s.setCharts(s.charts.map((x) => (x.id === c.id ? c : x))), this.place());
+        this.render();
+    }
+    deleteChart(id = this.chartSel) {
+        const s = this.sheet;
+        if (id === null || !s)
+            return;
+        this.wb.edit('Delete Chart', () => s.setCharts(s.charts.filter((c) => c.id !== id)), this.place());
+        if (this.chartSel === id)
+            this.chartSel = null;
+        this.render();
+        this.host.changed();
+    }
+    /** Keys while a chart is picked: Delete removes it, arrows nudge it, Esc goes back to the cells. */
+    chartKey(e) {
+        const c = this.selectedChart;
+        if (!c) {
+            this.chartSel = null;
+            return false;
+        }
+        const k = e.key;
+        if (k === 'Delete' || k === 'Backspace') {
+            e.preventDefault();
+            this.deleteChart();
+            return true;
+        }
+        if (k === 'Escape') {
+            e.preventDefault();
+            this.pickChart(null);
+            return true;
+        }
+        const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+        if (arrows[k]) {
+            e.preventDefault();
+            const step = e.shiftKey ? 10 : 1;
+            const b = this.chartBox(c);
+            const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+            const sx = FX + (c.at.col < fc ? b.x - this.HW : b.x - x0 + this.scroller.scrollLeft) + arrows[k][0] * step * this.zoom;
+            const sy = FY + (c.at.row < fr ? b.y - this.HH : b.y - y0 + this.scroller.scrollTop) + arrows[k][1] * step * this.zoom;
+            this.replaceChart({ ...c, at: this.anchorAt(sx, sy) }, 'Move Chart');
+            return true;
+        }
+        if (k === 'Enter' && this.host.editChart) {
+            e.preventDefault();
+            this.host.editChart(c.id);
+            return true;
+        }
+        if (this.host.key(e)) {
+            e.preventDefault();
+            return true;
+        }
+        if (k.length === 1 && !e.ctrlKey && !e.metaKey)
+            e.preventDefault();
+        return true;
+    }
+    // ---------------------------------------------------------------- pictures, shapes and text boxes
+    objectsShown() {
+        const list = this.sheet?.objects ?? [];
+        const p = this.objPreview;
+        return p ? list.map((o) => (o.id === p.id ? p : o)) : list;
+    }
+    get selectedObject() {
+        if (this.objSel === null)
+            return null;
+        return this.sheet?.objects.find((o) => o.id === this.objSel) ?? null;
+    }
+    /** Pick a picture, shape or text box (null: back to the cells). */
+    pickObject(id) {
+        if (id === this.objSel)
+            return;
+        this.objSel = id;
+        if (id !== null)
+            this.chartSel = null;
+        this.render();
+        this.host.changed();
+    }
+    /** Where a new object goes: by the active cell, in sight. */
+    newObjectPlace() {
+        const { r, c } = this.sel.active;
+        return { row: r, col: c, dx: 8, dy: 4 };
+    }
+    objectImage(src) {
+        // (a view with no workbook yet, such as a picture drawn on its own, keeps them on the view)
+        const wb = this.wb;
+        let mine = wb ? this.objImages.get(wb) : this.looseImages;
+        if (!mine)
+            this.objImages.set(wb, mine = new Map());
+        let img = mine.get(src);
+        if (!img) {
+            img = new Image();
+            img.onload = () => this.render();
+            // (an EMF as its SVG; a kind no page shows isn't asked for, and stays a gray box)
+            const shown = pictureShown(src);
+            if (shown)
+                img.src = shown;
+            mine.set(src, img);
+        }
+        return img.complete && img.naturalWidth ? img : null;
+    }
+    drawObjects(vw, vh) {
+        const list = this.objectsShown();
+        if (!list.length)
+            return;
+        const ctx = this.ctx, z = this.zoom;
+        // (in a split window, like charts, only in the lower right pane)
+        const { x0, y0, SH, SW } = this.frozen();
+        const left = SW ? x0 : this.HW, top = SH ? y0 : this.HH;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(left, top, vw - left, vh - top);
+        ctx.clip();
+        const ink = this.inkPreview;
+        for (const o of list) {
+            const b = this.chartBox(o);
+            // ink being dragged, or rubbed out
+            if (ink?.ids.has(o.id)) {
+                if (ink.hide)
+                    continue;
+                b.x += (ink.dx / 0.75) * z;
+                b.y += (ink.dy / 0.75) * z;
+            }
+            if (b.x > vw + 50 || b.y > vh + 50 || b.x + b.w < left - 50 || b.y + b.h < top - 50)
+                continue;
+            ctx.save();
+            ctx.translate(b.x, b.y);
+            if (o.rot) {
+                ctx.translate(b.w / 2, b.h / 2);
+                ctx.rotate((o.rot * Math.PI) / 180);
+                ctx.translate(-b.w / 2, -b.h / 2);
+            }
+            this.paintObject(ctx, o, z);
+            ctx.restore();
+            if (o.id === this.objSel)
+                this.drawObjectHandles(o, b);
+        }
+        ctx.restore();
+    }
+    /** One object drawn at the origin, `z` pixels to each pixel at 100%. */
+    paintObject(ctx, o, z) {
+        const look = objectLook(o);
+        const w = o.w * z, h = o.h * z;
+        const lw = Math.max(0.5, (look.lineW * 4) / 3 * z);
+        if (o.kind === 'picture') {
+            const img = o.src ? this.objectImage(o.src) : null;
+            const c = pictureCrop(o);
+            const clip = pictureClip(o);
+            // (a flipped picture is mirrored whole, its clip shape too: a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6)
+            const flipped = !!(o.flipH || o.flipV);
+            if (flipped) {
+                ctx.save();
+                ctx.translate(o.flipH ? w : 0, o.flipV ? h : 0);
+                ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
+            }
+            if (clip) {
+                ctx.save();
+                ctx.beginPath();
+                traceShape(ctx, clip, 0, 0, w, h);
+                ctx.clip();
+            }
+            if (img && c && img.naturalWidth && img.naturalHeight) {
+                // only the part the crop keeps, stretched over the box (or, for an inset side, short of it)
+                const r = cropDrawRect(c, img.naturalWidth, img.naturalHeight, w, h);
+                ctx.drawImage(img, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+            }
+            else if (img)
+                ctx.drawImage(img, 0, 0, w, h);
+            else {
+                ctx.fillStyle = NO_PICTURE;
+                ctx.fillRect(0, 0, w, h);
+            }
+            if (clip)
+                ctx.restore();
+            if (look.line !== 'none') {
+                ctx.strokeStyle = look.line;
+                ctx.lineWidth = lw;
+                if (clip) {
+                    ctx.beginPath();
+                    traceShape(ctx, clip, 0, 0, w, h);
+                    ctx.stroke();
+                }
+                else
+                    ctx.strokeRect(0, 0, w, h);
+            }
+            if (flipped)
+                ctx.restore();
+            return;
+        }
+        if (isLine(o)) {
+            const [x1, y1, x2, y2] = lineEnds(o, w, h);
+            ctx.strokeStyle = look.line;
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+            const head = arrowHead(o, w, h, lw);
+            if (head) {
+                ctx.fillStyle = look.line;
+                ctx.fill(new Path2D(head));
+            }
+            return;
+        }
+        if (isSheetInk(o)) {
+            ctx.globalAlpha *= 1 - (o.clear ?? 0);
+            ctx.strokeStyle = look.line;
+            ctx.lineWidth = (look.lineW * 4) / 3 * z;
+            ctx.lineCap = ctx.lineJoin = 'round';
+            ctx.stroke(new Path2D(sheetInkPath(o, z)));
+            return;
+        }
+        const path = new Path2D(shapePath(o.shape ?? 'rect', w, h));
+        if (look.fill !== 'none') {
+            ctx.fillStyle = look.fill;
+            ctx.fill(path);
+        }
+        if (look.line !== 'none') {
+            ctx.strokeStyle = look.line;
+            ctx.lineWidth = lw;
+            ctx.stroke(path);
+        }
+        if (o.text) {
+            const size = ((o.size ?? 11) * 96) / 72 * z;
+            const font = `${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${size.toFixed(2)}px ${o.font ? `"${o.font}", ` : ''}${CELL_FONT}`;
+            const pad = 7 * z;
+            const lines = this.wrapLines(o.text, font, Math.max(4, w - 2 * pad));
+            const lh = size * 1.2;
+            const align = o.align ?? (o.kind === 'text' ? 'left' : 'center');
+            const valign = o.valign ?? (o.kind === 'text' ? 'top' : 'middle');
+            const total = lines.length * lh;
+            let y = valign === 'top' ? pad * 0.6 : valign === 'bottom' ? h - pad * 0.6 - total : (h - total) / 2;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, w, h);
+            ctx.clip();
+            ctx.font = font;
+            ctx.fillStyle = look.color;
+            ctx.textBaseline = 'top';
+            ctx.textAlign = align === 'center' ? 'center' : align === 'right' ? 'right' : 'left';
+            const x = align === 'center' ? w / 2 : align === 'right' ? w - pad : pad;
+            for (const line of lines) {
+                ctx.fillText(line, x, y + size * 0.1);
+                y += lh;
+            }
+            ctx.restore();
+        }
+    }
+    objectHandles(o, b) {
+        if (isLine(o)) {
+            const [x1, y1, x2, y2] = lineEnds(o, b.w, b.h);
+            return [[b.x + x1, b.y + y1, 'start'], [b.x + x2, b.y + y2, 'end']];
+        }
+        return this.handlePoints(b);
+    }
+    drawObjectHandles(o, b) {
+        const ctx = this.ctx;
+        ctx.strokeStyle = this.accent();
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(isLine(o) ? [] : [4, 3]);
+        if (!isLine(o))
+            ctx.strokeRect(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5, Math.round(b.w) - 1, Math.round(b.h) - 1);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#ffffff';
+        for (const [hx, hy] of this.objectHandles(o, b)) {
+            ctx.beginPath();
+            ctx.arc(hx, hy, HANDLE / 2 + 0.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        }
+    }
+    /** The object under a point (the top one), and which handle. */
+    objectAt(x, y) {
+        if (x < this.HW || y < this.HH)
+            return null;
+        const list = this.objectsShown();
+        const sel = list.find((o) => o.id === this.objSel);
+        if (sel) {
+            for (const [hx, hy, how] of this.objectHandles(sel, this.chartBox(sel)))
+                if (Math.abs(x - hx) <= HANDLE && Math.abs(y - hy) <= HANDLE)
+                    return { o: sel, how };
+        }
+        for (let i = list.length - 1; i >= 0; i--) {
+            const o = list[i], b = this.chartBox(o);
+            if (isLine(o)) {
+                const [x1, y1, x2, y2] = lineEnds(o, b.w, b.h);
+                const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
+                const t = Math.max(0, Math.min(1, ((x - b.x - x1) * dx + (y - b.y - y1) * dy) / len2));
+                if (Math.hypot(b.x + x1 + t * dx - x, b.y + y1 + t * dy - y) <= 5)
+                    return { o, how: 'move' };
+                continue;
+            }
+            // (ink is clicked on its line, so the cells under its box can still be clicked)
+            if (isSheetInk(o)) {
+                const k = 0.75 / this.zoom, at = { x: (x - b.x) * k, y: (y - b.y) * k };
+                if (lineNear(turnedInk(o), sheetInkLine(o).width, at, 4 * k))
+                    return { o, how: 'move' };
+                continue;
+            }
+            // a point turned back by the object's turn, to test against its box
+            let px = x, py = y;
+            if (o.rot) {
+                const cx = b.x + b.w / 2, cy = b.y + b.h / 2, a = (-o.rot * Math.PI) / 180;
+                px = cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a);
+                py = cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a);
+            }
+            if (px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h)
+                return { o, how: 'move' };
+        }
+        return null;
+    }
+    /** A view point as a point on the sheet (pixels at this zoom), for an object at `at`. */
+    toSheet(at, vx, vy) {
+        const { fr, fc, FX, FY, x0, y0 } = this.frozen();
+        return { x: FX + (at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft), y: FY + (at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop) };
+    }
+    /** Lines of ink shown moved, or not at all, while the Draw tab's tools drag or rub them out. */
+    inkPreview = null;
+    /** Whether a point in the window is on the cells (not on the headers). */
+    onCells(clientX, clientY) {
+        const b = this.scroller.getBoundingClientRect();
+        return clientX - b.left > this.HW && clientY - b.top > this.HH;
+    }
+    /** A cell of the pane a point in the window is in: what `sheetPoint` measures by. */
+    paneCell(clientX, clientY) {
+        const b = this.scroller.getBoundingClientRect(), { fr, fc, FH, FW } = this.frozen();
+        return { row: clientY - b.top < this.HH + FH ? 0 : fr, col: clientX - b.left < this.HW + FW ? 0 : fc };
+    }
+    /** The pane a point in the window is in, by name; null where objects aren't drawn (a split window draws them only in its lower right pane). */
+    objectPane(clientX, clientY) {
+        const b = this.scroller.getBoundingClientRect(), { SH, SW, x0, y0 } = this.frozen();
+        if ((SH && clientY - b.top < y0) || (SW && clientX - b.left < x0))
+            return null;
+        const p = this.paneCell(clientX, clientY);
+        return `${p.row},${p.col}`;
+    }
+    /** A point in the window as a point on the sheet (pixels at 100%), measured in the pane it is in, or in `pane`. */
+    sheetPoint(clientX, clientY, pane = this.paneCell(clientX, clientY)) {
+        const b = this.scroller.getBoundingClientRect();
+        const p = this.toSheet({ ...pane, dx: 0, dy: 0 }, clientX - b.left, clientY - b.top);
+        return { x: p.x / this.zoom, y: p.y / this.zoom };
+    }
+    /** A point on the sheet (pixels at 100%) in the window. */
+    windowPoint(x, y) {
+        const b = this.scroller.getBoundingClientRect(), at = this.chartBox({ at: this.anchorAt(x * this.zoom, y * this.zoom), w: 0, h: 0 });
+        return { x: b.left + at.x, y: b.top + at.y };
+    }
+    /** Where an object's top left corner is on the sheet (pixels at 100%). */
+    placeOf(o) {
+        return { x: this.cols.pos(o.at.col) / this.zoom + o.at.dx, y: this.rows.pos(o.at.row) / this.zoom + o.at.dy };
+    }
+    /** The cell an object's top left corner is in once it has moved so far (pixels at 100%). */
+    anchorMoved(o, dx, dy) {
+        const p = this.placeOf(o);
+        return this.anchorAt((p.x + dx) * this.zoom, (p.y + dy) * this.zoom);
+    }
+    /** Every object on the sheet changed as one step of Undo. */
+    setObjects(label, change) {
+        const s = this.sheet;
+        if (!s)
+            return;
+        this.wb.edit(label, () => s.setObjects(change(s.objects)), this.place());
+        this.render();
+    }
+    dragObject(d, x, y, shift) {
+        const z = this.zoom, o = d.orig;
+        const dx = (x - d.x0) / z, dy = (y - d.y0) / z;
+        if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3)
+            return;
+        d.moved = true;
+        const box = this.chartBox(o);
+        let next;
+        if (d.how === 'move') {
+            const p = this.toSheet(o.at, box.x + dx * z, box.y + dy * z);
+            next = { ...o, at: this.anchorAt(p.x, p.y) };
+        }
+        else if (d.how === 'start' || d.how === 'end') {
+            // a line's end moves; the box is made again round both ends
+            const [x1, y1, x2, y2] = lineEnds(o, o.w, o.h);
+            let a = { x: x1, y: y1 }, b = { x: x2, y: y2 };
+            if (d.how === 'start')
+                a = { x: x1 + dx, y: y1 + dy };
+            else
+                b = { x: x2 + dx, y: y2 + dy };
+            const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
+            const p = this.toSheet(o.at, box.x + left * z, box.y + top * z);
+            const flipH = a.x > b.x, flipV = a.y > b.y;
+            next = { ...o, at: this.anchorAt(p.x, p.y), w: Math.max(1, Math.round(Math.abs(b.x - a.x))), h: Math.max(1, Math.round(Math.abs(b.y - a.y))), flipH: flipH || undefined, flipV: flipV || undefined };
+        }
+        else {
+            let bx = box.x, by = box.y, w = o.w, h = o.h;
+            const min = 8;
+            if (d.how.includes('e'))
+                w = Math.max(min, o.w + dx);
+            if (d.how.includes('s'))
+                h = Math.max(min, o.h + dy);
+            if (d.how.includes('w'))
+                w = Math.max(min, o.w - dx);
+            if (d.how.includes('n'))
+                h = Math.max(min, o.h - dy);
+            // pictures keep their shape from a corner (Shift does it for shapes)
+            if (d.how.length === 2 && (o.kind === 'picture') !== shift) {
+                const k = Math.max(w / o.w, h / o.h);
+                w = Math.max(min, o.w * k);
+                h = Math.max(min, o.h * k);
+            }
+            if (d.how.includes('w'))
+                bx += (o.w - w) * z;
+            if (d.how.includes('n'))
+                by += (o.h - h) * z;
+            const p = this.toSheet(o.at, bx, by);
+            next = { ...o, at: this.anchorAt(p.x, p.y), w: Math.round(w), h: Math.round(h) };
+            this.host.flash(`${Math.round(w)} × ${Math.round(h)} pixels`, 800);
+        }
+        this.objPreview = next;
+        this.render();
+    }
+    /** Put a changed object in the sheet (one undo step). */
+    replaceObject(o, label = 'Change Shape') {
+        const s = this.sheet;
+        this.wb.edit(label, () => s.setObjects(s.objects.map((x) => (x.id === o.id ? o : x))), this.place());
+        this.render();
+        this.host.changed();
+    }
+    deleteObject(id = this.objSel) {
+        const s = this.sheet;
+        if (id === null || !s)
+            return;
+        const o = s.objects.find((x) => x.id === id);
+        this.wb.edit(`Delete ${o?.kind === 'picture' ? 'Picture' : o?.kind === 'text' ? 'Text Box' : isSheetInk(o) ? 'Ink' : 'Shape'}`, () => s.setObjects(s.objects.filter((x) => x.id !== id)), this.place());
+        if (this.objSel === id)
+            this.objSel = null;
+        this.render();
+        this.host.changed();
+    }
+    /** Keys while an object is picked: Delete, arrows to nudge, Esc back to the cells, Enter or F2 to change its text. */
+    objectKey(e) {
+        const o = this.selectedObject;
+        if (!o) {
+            this.objSel = null;
+            return false;
+        }
+        const k = e.key;
+        if (k === 'Delete' || k === 'Backspace') {
+            e.preventDefault();
+            this.deleteObject();
+            return true;
+        }
+        if (k === 'Escape') {
+            e.preventDefault();
+            this.pickObject(null);
+            return true;
+        }
+        const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+        if (arrows[k]) {
+            e.preventDefault();
+            const step = (e.shiftKey ? 10 : 1) * this.zoom;
+            const b = this.chartBox(o);
+            const p = this.toSheet(o.at, b.x + arrows[k][0] * step, b.y + arrows[k][1] * step);
+            this.replaceObject({ ...o, at: this.anchorAt(p.x, p.y) }, 'Move');
+            return true;
+        }
+        if ((k === 'Enter' || k === 'F2') && o.kind !== 'picture' && !isLine(o) && !isSheetInk(o)) {
+            e.preventDefault();
+            this.host.editObject?.(o.id);
+            return true;
+        }
+        if (this.host.key(e)) {
+            e.preventDefault();
+            return true;
+        }
+        if (k.length === 1 && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            this.host.typeInObject?.(o.id, k);
+        }
+        return true;
+    }
+    // ---------------------------------------------------------------- page breaks
+    pageBreaks() {
+        const s = this.sheet;
+        const key = `${s.uid}|${this.wb.edits}`;
+        if (this.breakCache?.key === key)
+            return this.breakCache;
+        const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language));
+        const { rows, cols, innerRows, innerCols } = breakLines(p);
+        this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
+        return this.breakCache;
+    }
+    /**
+     * Page Break Preview: what doesn't print greyed, each page's number over it, and the breaks as
+     * blue lines (dashed where Excel put them, solid where put by hand or at the edge of what prints).
+     */
+    drawBreakPreview(g) {
+        const b = this.pageBreaks();
+        const ctx = this.ctx;
+        const X = (c) => g.x + this.cols.pos(c) - g.ox;
+        const Y = (r) => g.y + this.rows.pos(r) - g.oy;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(g.x, g.y, g.w, g.h);
+        ctx.clip();
+        const box = (p) => ({ x: X(p.cols[0]), y: Y(p.rows[0]), w: X(p.cols[1] + 1) - X(p.cols[0]), h: Y(p.rows[1] + 1) - Y(p.rows[0]) });
+        ctx.beginPath();
+        ctx.rect(g.x, g.y, g.w, g.h);
+        for (const p of b.pages) {
+            const r = box(p);
+            ctx.rect(r.x, r.y, r.w, r.h);
+        }
+        ctx.fillStyle = 'rgba(110, 116, 128, 0.32)';
+        ctx.fill('evenodd');
+        ctx.font = `bold ${Math.round(44 * this.zoom)}px ${CELL_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(120, 130, 150, 0.3)';
+        for (const p of b.pages) {
+            const r = box(p);
+            if (r.x > g.x + g.w || r.y > g.y + g.h || r.x + r.w < g.x || r.y + r.h < g.y)
+                continue;
+            ctx.fillText(`Page ${p.index}`, r.x + r.w / 2, r.y + r.h / 2);
+        }
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.strokeStyle = '#2f5bd3';
+        ctx.lineWidth = 2.5;
+        for (const p of b.pages) {
+            const r = box(p);
+            const edge = (x1, y1, x2, y2, dashed) => {
+                ctx.setLineDash(dashed ? [6, 4] : []);
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            };
+            // the left and top edges of a page that follows another are its breaks
+            edge(r.x, r.y, r.x + r.w, r.y, b.innerRows.has(p.rows[0]) && !b.manualRows.has(p.rows[0]));
+            edge(r.x, r.y, r.x, r.y + r.h, b.innerCols.has(p.cols[0]) && !b.manualCols.has(p.cols[0]));
+            edge(r.x + r.w, r.y, r.x + r.w, r.y + r.h, false);
+            edge(r.x, r.y + r.h, r.x + r.w, r.y + r.h, false);
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+    }
+    /** Page Break Preview: the break between two pages under a point, to drag. */
+    breakAt(x, y) {
+        if (this.sheet?.viewOpts?.layout !== 'pageBreakPreview' || x < this.HW || y < this.HH)
+            return null;
+        const b = this.pageBreaks();
+        const g = this.regionAt(x, y);
+        const sx = x - g.x + g.ox, sy = y - g.y + g.oy;
+        for (const r of b.innerRows)
+            if (Math.abs(this.rows.pos(r) - sy) <= 3)
+                return { axis: 'row', at: r };
+        for (const c of b.innerCols)
+            if (Math.abs(this.cols.pos(c) - sx) <= 3)
+                return { axis: 'col', at: c };
+        return null;
+    }
+    /** Page Layout > Page Breaks: dashed lines where Excel would start new pages, solid ones for breaks put in by hand. */
+    drawPageBreaks(g) {
+        const b = this.pageBreaks();
+        const ctx = this.ctx;
+        const X = (c) => Math.round(g.x + this.cols.pos(c) - g.ox) - 0.5;
+        const Y = (r) => Math.round(g.y + this.rows.pos(r) - g.oy) - 0.5;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(g.x, g.y, g.w, g.h);
+        ctx.clip();
+        ctx.lineWidth = 1.5;
+        for (const manual of [false, true]) {
+            ctx.strokeStyle = manual ? '#2f5bd3' : '#4a4f5a';
+            ctx.setLineDash(manual ? [] : [5, 4]);
+            ctx.beginPath();
+            for (let c = g.c1; c <= g.c2 + 1; c++)
+                if (b.cols.has(c) && b.manualCols.has(c) === manual) {
+                    ctx.moveTo(X(c), g.y);
+                    ctx.lineTo(X(c), g.y + g.h);
+                }
+            for (let r = g.r1; r <= g.r2 + 1; r++)
+                if (b.rows.has(r) && b.manualRows.has(r) === manual) {
+                    ctx.moveTo(g.x, Y(r));
+                    ctx.lineTo(g.x + g.w, Y(r));
+                }
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+    }
+    font(style, z = this.zoom, pos = 'base', italic = false) {
+        const size = ((style?.size ?? CELL_SIZE) * 96) / 72 * z * (pos === 'base' ? 1 : 0.7);
+        // cells with no font of their own are in the theme's body font
+        const family = style?.font ?? (this.wb?.theme ? themeOf(this.wb.theme).minor : undefined);
+        return `${style?.italic || italic ? 'italic ' : ''}${style?.bold ? 'bold ' : ''}${size.toFixed(2)}px ${family ? `"${family}", ` : ''}${CELL_FONT}`;
+    }
+    textWidth(text, font) {
+        const m = this.measureCtx;
+        m.font = font;
+        return m.measureText(text).width;
+    }
+    /** Text broken into lines that fit a width. */
+    wrapLines(text, font, width) {
+        const out = [];
+        for (const para of text.split('\n')) {
+            let line = '';
+            for (const word of (para.match(/\S*\s|\S+$/g) ?? [para])) {
+                if (line && this.textWidth(line + word, font) > width) {
+                    out.push(line.trimEnd());
+                    line = word;
+                }
+                else
+                    line += word;
+            }
+            out.push(line.trimEnd());
+        }
+        return out;
+    }
+    drawRegion(g, budget) {
+        const s = this.sheet;
+        const ctx = this.ctx;
+        const z = this.zoom;
+        const X = (c) => g.x + this.cols.pos(c) - g.ox;
+        const Y = (r) => g.y + this.rows.pos(r) - g.oy;
+        // Page Layout view: sheets of paper on grey, the cells only on the paper inside the margins
+        const pg = this.pageGrid;
+        if (pg)
+            this.drawPaper(g, pg, X, Y);
+        // grid lines (unless hidden: View > Gridlines)
+        if (s.viewOpts?.gridlines !== false) {
+            ctx.strokeStyle = '#e1e4e8';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let c = g.c1; c <= g.c2 + 1; c++) {
+                const x = Math.round(X(c)) - 0.5;
+                ctx.moveTo(x, g.y);
+                ctx.lineTo(x, g.y + g.h);
+                // pages have gaps between them: each column's right edge too
+                if (pg) {
+                    const x2 = Math.round(X(c) + this.cols.size(c)) - 0.5;
+                    ctx.moveTo(x2, g.y);
+                    ctx.lineTo(x2, g.y + g.h);
+                }
+            }
+            for (let r = g.r1; r <= g.r2 + 1; r++) {
+                const y = Math.round(Y(r)) - 0.5;
+                ctx.moveTo(g.x, y);
+                ctx.lineTo(g.x + g.w, y);
+                if (pg) {
+                    const y2 = Math.round(Y(r) + this.rows.size(r)) - 0.5;
+                    ctx.moveTo(g.x, y2);
+                    ctx.lineTo(g.x + g.w, y2);
+                }
+            }
+            ctx.stroke();
+        }
+        // merged blocks in view
+        const merges = s.merges.filter((m) => m.r2 >= g.r1 && m.r1 <= g.r2 && m.c2 >= g.c1 && m.c1 <= g.c2);
+        const inMerge = (r, c) => merges.find((m) => inRange(m, r, c));
+        // cells: fills, then contents (text that runs over empty cells shows over their fills), then borders on top
+        const filter = s.filter;
+        const filterRow = filter ? filter.range.r1 : -1;
+        const drawn = new Set();
+        const borders = [];
+        const contents = [];
+        for (let r = g.r1; r <= g.r2; r++) {
+            if (s.hiddenRows.has(r))
+                continue;
+            let spillUntil = -1;
+            // text that runs on from a cell left of this part (scrolled out of view, or in the frozen columns beside it) into the empty cells in it
+            const reach = g.c1 === g.clo && g.clo > 0 && this.scroller.scrollLeft === 0 ? 0 : g.clo;
+            for (let c0 = g.c1 - 1; c0 >= Math.max(reach, g.c1 - 60); c0--) {
+                if (s.hiddenCols.has(c0))
+                    continue;
+                const nv = s.values.get(keyOf(r, c0));
+                const here = s.cell(r, c0);
+                if ((nv === undefined || nv === null || nv === '') && !here?.structure && !s.mergeAt(r, c0))
+                    continue;
+                if (typeof nv === 'string' && !here?.structure && !s.mergeAt(r, c0) && !s.condLook(r, c0)?.hideValue) {
+                    const x0 = X(c0), y0 = Y(r), w0 = this.cols.size(c0), h0 = this.rows.size(r);
+                    contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), g, X));
+                }
+                break;
+            }
+            for (let c = g.c1; c <= g.c2; c++) {
+                if (s.hiddenCols.has(c))
+                    continue;
+                const m = inMerge(r, c);
+                let rr = r, cc = c, x = X(c), y = Y(r), w = this.cols.size(c), h = this.rows.size(r);
+                if (m) {
+                    if (drawn.has(m))
+                        continue;
+                    drawn.add(m);
+                    rr = m.r1;
+                    cc = m.c1;
+                    x = X(m.c1);
+                    y = Y(m.r1);
+                    w = this.cols.pos(m.c2 + 1) - this.cols.pos(m.c1);
+                    h = this.rows.pos(m.r2 + 1) - this.rows.pos(m.r1);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(x, y, w - 1, h - 1);
+                }
+                const cell = s.cell(rr, cc);
+                const style = s.shownStyleAt(rr, cc);
+                const look = s.condLook(rr, cc);
+                const v = s.values.get(keyOf(rr, cc));
+                if (style?.fill) {
+                    ctx.fillStyle = style.fill;
+                    ctx.fillRect(x - 1, y - 1, w + 1, h + 1);
+                }
+                if (look?.bar)
+                    this.drawDataBar(look.bar, x, y, w, h);
+                if (look?.icon) {
+                    const sz = Math.min(14 * z, h - 4);
+                    if (sz > 0)
+                        this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, sz);
+                }
+                if (s.sparklines.length) {
+                    const sp = sparklineAt(s.sparklines, rr, cc);
+                    if (sp)
+                        this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
+                }
+                contents.push(() => {
+                    if (cell?.structure)
+                        this.drawStructure(cell.structure, x, y, w, h, style, budget);
+                    else if (look?.hideValue) { /* only the bar or icon shows */ }
+                    else if (v !== undefined && v !== null && v !== '' && c > spillUntil) {
+                        // a compound (Data > Data Types): its mark before the name, as Excel marks its data types
+                        const mark = cell?.compound ? this.drawCompoundMark(x, y, h) : 0;
+                        const last = this.drawText(rr, cc, x + mark, y, w - mark, h, style, g, X);
+                        if (last > c)
+                            spillUntil = last;
+                    }
+                    if (style?.borders)
+                        borders.push(() => this.drawBorders(style.borders, x, y, w, h));
+                    // a value typed over a property column's own: a small mark in the corner
+                    if (s.isOverride(rr, cc)) {
+                        ctx.fillStyle = '#d07a00';
+                        ctx.beginPath();
+                        ctx.moveTo(x, y);
+                        ctx.lineTo(x + 6 * z, y);
+                        ctx.lineTo(x, y + 6 * z);
+                        ctx.fill();
+                    }
+                    const note = s.notes.size ? s.noteAt(rr, cc) : undefined;
+                    if (isError(v) && v.code !== '#BUSY!') {
+                        // (at the bottom when a note's mark has the top corner)
+                        const top = note ? y + h - 1 : y, edge = note ? y + h - 1 - 6 * z : y + 6 * z;
+                        ctx.fillStyle = '#18794e';
+                        ctx.beginPath();
+                        ctx.moveTo(x + w - 7 * z, top);
+                        ctx.lineTo(x + w - 1, top);
+                        ctx.lineTo(x + w - 1, edge);
+                        ctx.fill();
+                    }
+                    // a note: a red triangle in the top right corner; a comment: purple, as in Excel
+                    if (note) {
+                        ctx.fillStyle = note.kind === 'comment' ? (note.done ? '#a59bb8' : '#7b3fbf') : '#e02020';
+                        ctx.beginPath();
+                        ctx.moveTo(x + w - 7 * z, y);
+                        ctx.lineTo(x + w - 1, y);
+                        ctx.lineTo(x + w - 1, y + 6 * z);
+                        ctx.fill();
+                    }
+                    if (rr === filterRow && filter && cc >= filter.range.c1 && cc <= filter.range.c2)
+                        this.drawFilterButton(x, y, w, h, cc in filter.conditions);
+                });
+            }
+        }
+        for (const f of contents)
+            f();
+        for (const b of borders)
+            b();
+        if (pg)
+            ctx.restore();
+        // the copied cells
+        const cp = this.copied;
+        if (cp && cp.sheet === s) {
+            const x1 = X(cp.range.c1), y1 = Y(cp.range.r1), x2 = X(cp.range.c2 + 1), y2 = Y(cp.range.r2 + 1);
+            ctx.save();
+            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = this.accent();
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1 - 2, y2 - y1 - 2);
+            ctx.restore();
+        }
+        // the array the active cell spilled into (or would, dashed, when something is in the way)
+        const sp = s.spillAt(this.sel.active.r, this.sel.active.c);
+        if (sp) {
+            const x1 = X(sp.range.c1), y1 = Y(sp.range.r1), x2 = X(sp.range.c2 + 1), y2 = Y(sp.range.r2 + 1);
+            ctx.save();
+            if (sp.blocked)
+                ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = '#4a7fd6';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x1 + 1.5, y1 + 1.5, x2 - x1 - 3, y2 - y1 - 3);
+            ctx.restore();
+        }
+    }
+    /**
+     * Page Layout view: grey round the pages, each page white with its header and footer, and the
+     * cells clipped to the part inside the margins (the clip is undone at the end of drawRegion).
+     */
+    drawPaper(g, pg, X, Y) {
+        const s = this.sheet, ctx = this.ctx, m = pg.margins;
+        ctx.fillStyle = '#dfe2e7';
+        ctx.fillRect(g.x, g.y, g.w, g.h);
+        const bands = (starts, lo, hi) => {
+            const out = [];
+            for (let k = 0; k + 1 < starts.length; k++)
+                if (starts[k + 1] - 1 >= lo && starts[k] <= hi)
+                    out.push([starts[k], starts[k + 1] - 1]);
+            return out;
+        };
+        const rowBands = bands(pg.rowStarts, g.r1, g.r2), colBands = bands(pg.colStarts, g.c1, g.c2);
+        // pages of the cells in use get their header, footer and number
+        const used = s.usedRange();
+        const usedRows = used ? pg.rowStarts.filter((r, k) => k + 1 < pg.rowStarts.length && r <= used.r2).length : 0;
+        const usedCols = used ? pg.colStarts.filter((c, k) => k + 1 < pg.colStarts.length && c <= used.c2).length : 0;
+        const pages = usedRows * usedCols;
+        const content = [];
+        for (const [r1] of rowBands) {
+            for (const [c1] of colBands) {
+                const px = X(c1) - m.left, py = Y(r1) - m.top;
+                ctx.fillStyle = 'rgba(0,0,0,0.12)';
+                ctx.fillRect(px + 2, py + 2, pg.paperW, pg.paperH);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(px, py, pg.paperW, pg.paperH);
+                content.push({ x: X(c1), y: Y(r1), w: pg.paperW - m.left - m.right, h: pg.paperH - m.top - m.bottom });
+                const rb = pg.rowStarts.indexOf(r1), cb = pg.colStarts.indexOf(c1);
+                if (rb < usedRows && cb < usedCols) {
+                    const index = (s.pageSetup?.order === 'over' ? rb * usedCols + cb : cb * usedRows + rb) + (s.pageSetup?.firstPage ?? 1);
+                    this.drawHeaderFooter(s, px, py, pg, index, pages);
+                }
+            }
+        }
+        ctx.save();
+        ctx.beginPath();
+        for (const b of content)
+            ctx.rect(b.x, b.y, b.w, b.h);
+        ctx.clip();
+    }
+    /** A page's header and footer in Page Layout view (double-click them to change them). */
+    drawHeaderFooter(s, px, py, pg, page, pages) {
+        const ps = s.pageSetup, ctx = this.ctx, m = pg.margins;
+        const first = ps?.differentFirst && page === (ps.firstPage ?? 1);
+        const head = first ? ps?.firstHeader : ps?.header, foot = first ? ps?.firstFooter : ps?.footer;
+        const hf = { page, pages, sheet: s.name, file: '', date: new Date() };
+        ctx.save();
+        ctx.font = `${(11 * 96) / 72 * this.zoom}px ${CELL_FONT}`;
+        ctx.fillStyle = '#3a414d';
+        const put = (h, base) => {
+            for (const k of ['left', 'center', 'right']) {
+                const t = headerRuns(h?.[k], hf).map((r) => r.text).join('');
+                if (!t)
+                    continue;
+                ctx.textAlign = k === 'center' ? 'center' : k;
+                ctx.fillText(t, k === 'left' ? px + m.left : k === 'right' ? px + pg.paperW - m.right : px + pg.paperW / 2, base);
+            }
+        };
+        put(head, py + m.header + 12 * this.zoom);
+        put(foot, py + pg.paperH - m.footer);
+        // an empty header shows where to click
+        if (!head?.left && !head?.center && !head?.right) {
+            ctx.fillStyle = '#a3a9b4';
+            ctx.textAlign = 'center';
+            ctx.fillText('Double-click to add header', px + pg.paperW / 2, py + m.header + 12 * this.zoom);
+        }
+        ctx.restore();
+    }
+    /** Is a point in the header or footer of a page in Page Layout view? */
+    headerFooterAt(x, y) {
+        const pg = this.pageGrid;
+        if (!pg)
+            return false;
+        const g = this.regionAt(x, y);
+        const sy = y - g.y + g.oy;
+        const r = this.rows.at(sy), k = pg.rowStarts.findIndex((st, i) => i + 1 < pg.rowStarts.length && r >= st && r < pg.rowStarts[i + 1]);
+        if (k < 0)
+            return false;
+        const top = this.rows.pos(pg.rowStarts[k]) - pg.margins.top, bottom = top + pg.paperH;
+        return sy >= top && sy < top + pg.margins.top || sy >= bottom - pg.margins.bottom && sy < bottom;
+    }
+    /** The values a sparkline charts (null for empty cells; hidden rows and columns left out unless the group shows them). */
+    sparkValues(s, g) {
+        const wb = this.wb;
+        // (every sheet's values: a sparkline may chart cells of another sheet, whose answers can arrive on their own)
+        const key = `${wb.edits}|${wb.sheets.map((x) => x.valuesGen).join(',')}|${s.uid}`;
+        if (this.sparkCache?.key !== key)
+            this.sparkCache = { key, values: new Map(), limits: new Map() };
+        const c = this.sparkCache;
+        let values = c.values.get(g);
+        if (!values) {
+            values = g.items.map((it) => {
+                const src = sparkSource(it.data);
+                const sh = src?.sheet ? wb.sheetNamed(src.sheet) : s;
+                if (!src || !sh)
+                    return [];
+                return sparkValues(sh, src.range, !!g.hidden);
+            });
+            c.values.set(g, values);
+            const all = values.flat().filter((v) => v !== null);
+            c.limits.set(g, groupLimits(g, all));
+        }
+        return { values, ...c.limits.get(g) };
+    }
+    /** A sparkline in its cell. */
+    drawSparkline(s, g, it, x, y, w, h) {
+        const { values, min, max } = this.sparkValues(s, g);
+        const vals = values[g.items.findIndex((i) => i.row === it.row && i.col === it.col)] ?? [];
+        const nums = vals.filter((v) => v !== null);
+        const lim = sparkLimits(g, nums, { min, max });
+        const shape = sparkShape(g, vals, w - 2, h - 2, lim);
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w - 1, h - 1);
+        ctx.clip();
+        ctx.translate(x + 1, y + 1);
+        if (shape.axis !== undefined) {
+            ctx.strokeStyle = g.axisColor ?? '#000000';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(0, Math.round(shape.axis) + 0.5);
+            ctx.lineTo(w - 2, Math.round(shape.axis) + 0.5);
+            ctx.stroke();
+        }
+        for (const b of shape.bars ?? []) {
+            ctx.fillStyle = b.color;
+            ctx.fillRect(b.x, b.y, b.w, b.h);
+        }
+        if (shape.line) {
+            ctx.strokeStyle = g.color;
+            ctx.lineWidth = Math.max(0.75, ((g.weight ?? 0.75) * 96) / 72 * this.zoom);
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            let pen = false;
+            for (const p of shape.line) {
+                if (!p) {
+                    pen = false;
+                    continue;
+                }
+                if (pen)
+                    ctx.lineTo(p.x, p.y);
+                else
+                    ctx.moveTo(p.x, p.y);
+                pen = true;
+            }
+            ctx.stroke();
+            for (const d of shape.dots ?? []) {
+                ctx.fillStyle = d.color;
+                ctx.beginPath();
+                ctx.arc(d.x, d.y, Math.max(1.5, 2 * this.zoom), 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+    }
+    /** A data bar across a cell (conditional formatting). */
+    drawDataBar(bar, x, y, w, h) {
+        const ctx = this.ctx;
+        const colour = bar.negative ? '#ff0000' : bar.color;
+        const inner = w - 4;
+        const bx = x + 2 + bar.from * inner, bw = Math.max(1, (bar.to - bar.from) * inner);
+        const by = y + 2, bh = Math.max(2, h - 5);
+        if (bar.gradient) {
+            const g = bar.negative ? ctx.createLinearGradient(bx + bw, 0, bx, 0) : ctx.createLinearGradient(bx, 0, bx + bw, 0);
+            g.addColorStop(0, colour);
+            g.addColorStop(1, '#ffffff');
+            ctx.fillStyle = g;
+        }
+        else
+            ctx.fillStyle = colour;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(bx) + 0.5, Math.round(by) + 0.5, Math.max(0, Math.round(bw) - 1), Math.max(0, Math.round(bh) - 1));
+    }
+    /** An icon of an icon set at the left of a cell: level 0 the lowest, 2 the highest. */
+    drawIcon(set, level, x, cy, size) {
+        if (size <= 0)
+            return;
+        const ctx = this.ctx;
+        const colours = ['#e0453a', '#f2b81b', '#3a9b4a'];
+        const col = colours[level];
+        const s = size, r = s / 2, cx = x + r;
+        ctx.save();
+        ctx.fillStyle = col;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.max(1, s / 7);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (set === 'arrows') {
+            const a = level === 2 ? -Math.PI / 2 : level === 1 ? 0 : Math.PI / 2;
+            ctx.translate(cx, cy);
+            ctx.rotate(a);
+            ctx.moveTo(r * 0.9, 0);
+            ctx.lineTo(0, -r * 0.8);
+            ctx.lineTo(0, -r * 0.3);
+            ctx.lineTo(-r * 0.9, -r * 0.3);
+            ctx.lineTo(-r * 0.9, r * 0.3);
+            ctx.lineTo(0, r * 0.3);
+            ctx.lineTo(0, r * 0.8);
+            ctx.closePath();
+            ctx.fill();
+        }
+        else if (set === 'lights') {
+            ctx.arc(cx, cy, r * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        }
+        else if (set === 'marks') {
+            ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.beginPath();
+            if (level === 2) {
+                ctx.moveTo(cx - r * 0.45, cy);
+                ctx.lineTo(cx - r * 0.1, cy + r * 0.35);
+                ctx.lineTo(cx + r * 0.45, cy - r * 0.35);
+            }
+            else if (level === 1) {
+                ctx.moveTo(cx, cy - r * 0.45);
+                ctx.lineTo(cx, cy + r * 0.1);
+                ctx.moveTo(cx, cy + r * 0.42);
+                ctx.lineTo(cx, cy + r * 0.44);
+            }
+            else {
+                ctx.moveTo(cx - r * 0.35, cy - r * 0.35);
+                ctx.lineTo(cx + r * 0.35, cy + r * 0.35);
+                ctx.moveTo(cx + r * 0.35, cy - r * 0.35);
+                ctx.lineTo(cx - r * 0.35, cy + r * 0.35);
+            }
+            ctx.stroke();
+        }
+        else if (set === 'flags') {
+            ctx.lineWidth = Math.max(1, s / 10);
+            ctx.strokeStyle = '#555555';
+            ctx.moveTo(x + s * 0.2, cy + r * 0.9);
+            ctx.lineTo(x + s * 0.2, cy - r * 0.9);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x + s * 0.22, cy - r * 0.9);
+            ctx.lineTo(x + s * 0.95, cy - r * 0.5);
+            ctx.lineTo(x + s * 0.22, cy - r * 0.05);
+            ctx.closePath();
+            ctx.fill();
+        }
+        else {
+            // stars: empty, half and full
+            const star = () => {
+                ctx.beginPath();
+                for (let i = 0; i < 10; i++) {
+                    const rr = i % 2 ? r * 0.42 : r * 0.95, a = -Math.PI / 2 + (i * Math.PI) / 5;
+                    ctx[i ? 'lineTo' : 'moveTo'](cx + rr * Math.cos(a), cy + rr * Math.sin(a));
+                }
+                ctx.closePath();
+            };
+            ctx.fillStyle = '#f2b81b';
+            ctx.strokeStyle = '#c99200';
+            ctx.lineWidth = 1;
+            star();
+            if (level === 2)
+                ctx.fill();
+            else if (level === 1) {
+                ctx.save();
+                ctx.clip();
+                ctx.fillRect(cx - r, cy - r, r, s);
+                ctx.restore();
+                star();
+            }
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+    /**
+     * The mode's colour for the grid. The grid stays white in a dark window, as Excel's does, so it
+     * takes the colours made for a light window (the dark window's are pale on dark, and vanish here).
+     */
+    accent() {
+        const css = getComputedStyle(this.el);
+        return css.getPropertyValue('--mode-accent').trim() || css.getPropertyValue('--accent').trim() || '#1e8a50';
+    }
+    /** The pale tint of the mode's colour under selected headings (for a light grid, as accent()). */
+    accentSoft() {
+        return getComputedStyle(this.el).getPropertyValue('--mode-soft').trim() || '#d8eee2';
+    }
+    drawBorders(b, x, y, w, h) {
+        const ctx = this.ctx;
+        const line = (side, x1, y1, x2, y2) => {
+            const bd = b[side];
+            if (!bd)
+                return;
+            const width = bd.style === 'thick' ? 3 : bd.style === 'medium' ? 2 : 1;
+            ctx.save();
+            ctx.strokeStyle = bd.color ?? '#000000';
+            ctx.lineWidth = width;
+            if (bd.style === 'dashed')
+                ctx.setLineDash([4, 2]);
+            if (bd.style === 'dotted')
+                ctx.setLineDash([1, 2]);
+            const off = width % 2 ? 0.5 : 0;
+            ctx.beginPath();
+            if (bd.style === 'double') {
+                const dx = y1 === y2 ? 0 : 1.5, dy = y1 === y2 ? 1.5 : 0;
+                ctx.moveTo(x1 - dx + off, y1 - dy + off);
+                ctx.lineTo(x2 - dx + off, y2 - dy + off);
+                ctx.moveTo(x1 + dx + off, y1 + dy + off);
+                ctx.lineTo(x2 + dx + off, y2 + dy + off);
+            }
+            else {
+                ctx.moveTo(x1 + off, y1 + off);
+                ctx.lineTo(x2 + off, y2 + off);
+            }
+            ctx.stroke();
+            ctx.restore();
+        };
+        const L = Math.round(x) - 1, T = Math.round(y) - 1, R = Math.round(x + w) - 1, B = Math.round(y + h) - 1;
+        line('top', L, T, R, T);
+        line('bottom', L, B, R, B);
+        line('left', L, T, L, B);
+        line('right', R, T, R, B);
+    }
+    drawFilterButton(x, y, w, h, on) {
+        const ctx = this.ctx;
+        const s = Math.min(16, h - 4);
+        const bx = x + w - s - 3, by = y + h - s - 2;
+        ctx.fillStyle = on ? this.accent() : '#f3f4f6';
+        ctx.strokeStyle = '#9aa3b5';
+        ctx.lineWidth = 1;
+        ctx.fillRect(bx, by, s, s);
+        ctx.strokeRect(bx + 0.5, by + 0.5, s - 1, s - 1);
+        ctx.fillStyle = on ? '#ffffff' : '#3a414d';
+        ctx.beginPath();
+        if (on) {
+            // a funnel: this column is filtered
+            ctx.moveTo(bx + s * 0.22, by + s * 0.28);
+            ctx.lineTo(bx + s * 0.78, by + s * 0.28);
+            ctx.lineTo(bx + s * 0.56, by + s * 0.52);
+            ctx.lineTo(bx + s * 0.56, by + s * 0.78);
+            ctx.lineTo(bx + s * 0.44, by + s * 0.72);
+            ctx.lineTo(bx + s * 0.44, by + s * 0.52);
+        }
+        else {
+            ctx.moveTo(bx + s * 0.28, by + s * 0.4);
+            ctx.lineTo(bx + s * 0.72, by + s * 0.4);
+            ctx.lineTo(bx + s * 0.5, by + s * 0.66);
+        }
+        ctx.fill();
+    }
+    /** The filter button's box in a header cell (for clicks). */
+    filterButtonAt(x, y) {
+        const s = this.sheet;
+        const f = s.filter;
+        if (!f)
+            return null;
+        const h = this.hit(x, y);
+        if (h.where !== 'cell' || h.r !== f.range.r1 || h.c < f.range.c1 || h.c > f.range.c2)
+            return null;
+        const rect = this.cellRect(h.r, h.c);
+        if (!rect)
+            return null;
+        const size = Math.min(16, rect.h - 4);
+        return x >= rect.x + rect.w - size - 3 && y >= rect.y + rect.h - size - 2 ? h.c : null;
+    }
+    drawStructure(st, x, y, w, h, style, budget) {
+        const p = structurePlace(this.host.structureBox(st), { x, y, w, h }, style?.align, style?.valign, this.zoom);
+        if (p.k <= 0)
+            return;
+        const { x: dx, y: dy, w: dw, h: dh } = p;
+        const scale = p.k * (window.devicePixelRatio || 1);
+        let pic = this.host.structureBitmap(st, scale);
+        let tried = false;
+        if (!pic && budget.n > 0) {
+            budget.n--;
+            tried = true;
+            pic = this.host.structureBitmap(st, -scale); // negative: make it now
+        }
+        if (pic)
+            this.ctx.drawImage(pic, dx, dy, dw, dh);
+        else {
+            // left for a later frame only when this frame's budget ran out: one that can't be made isn't
+            // tried again every frame, and gives its turn back (failing costs nothing) so it can't keep
+            // the pictures after it from being made
+            if (tried)
+                budget.n++;
+            else
+                this.pendingPictures = true;
+            this.ctx.fillStyle = '#f3f4f6';
+            this.ctx.fillRect(dx, dy, dw, dh);
+        }
+    }
+    /** Draw a cell's text; returns the last column its text spills into. */
+    /** A compound cell's mark: a small ring at the left of the cell. Returns the room it takes. */
+    drawCompoundMark(x, y, h) {
+        const ctx = this.ctx, z = this.zoom;
+        const r = 4.2 * z, cx = x + 3 * z + r, cy = y + h - Math.min(h, 20 * z) / 2 - 0.5;
+        ctx.save();
+        ctx.strokeStyle = '#2b6cb0';
+        ctx.lineWidth = Math.max(1, 1.1 * z);
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+            const a = Math.PI / 6 + (i * Math.PI) / 3;
+            const px = cx + r * Math.cos(a), py = cy + r * Math.sin(a);
+            if (i)
+                ctx.lineTo(px, py);
+            else
+                ctx.moveTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        return 2 * r + 4 * z;
+    }
+    drawText(r, c, x, y, w, h, style, g, X) {
+        const s = this.sheet;
+        const ctx = this.ctx;
+        const v = s.values.get(keyOf(r, c)) ?? null;
+        // part of the text bold, italic… (typed text only, shown as typed)
+        const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined;
+        style = this.chemLook(style, v, runs);
+        const shown = formatValue(v, style?.numFmt);
+        let text = shown.text;
+        let looks = runs && runs.map((x) => x.text).join('') === text ? looksOf(text, runs) : undefined;
+        // the whole cell struck through, lowered or raised (the Font group, G5-26): drawn as runs, which
+        // take those from the cell's look
+        const wholeLook = !!(style?.strike || style?.pos);
+        if (!looks && wholeLook)
+            looks = looksOf(text, undefined);
+        const align = style?.align ?? shown.align;
+        const font = this.font(style);
+        ctx.font = font;
+        ctx.fillStyle = shown.color ?? style?.color ?? (isError(v) ? '#b4232a' : '#000000');
+        // an indent moves the text in from the side it is aligned to (about three characters a level)
+        const pad = (3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0))) * this.zoom;
+        const lineH = this.lineHeight(style) * this.zoom;
+        const valign = style?.valign ?? 'bottom';
+        let last = c;
+        if (style?.rotate) {
+            this.drawTurned(text, style, x, y, w, h, pad, align, valign, font);
+            return c;
+        }
+        if (style?.wrap) {
+            const lines = this.wrapLines(text, font, w - 2 * pad);
+            const total = lines.length * lineH;
+            let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - 2;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x, y, w - 1, h - 1);
+            ctx.clip();
+            let at = 0;
+            for (const line of lines) {
+                // where the line is in the text, for its runs' looks
+                const from = looks ? Math.max(at, text.indexOf(line, at)) : 0;
+                this.drawLine(line, style, x, w, pad, ty + lineH * 0.78, align, looks?.slice(from, from + line.length));
+                at = from + line.length;
+                ty += lineH;
+            }
+            ctx.restore();
+            return c;
+        }
+        text = text.replace(/\n/g, ' ');
+        const widthOf = (t) => (looks && t.length === looks.length ? this.richWidth(t, style, looks) : style?.chem ? this.piecesWidth(t, style) : this.textWidth(t, font));
+        let tw = widthOf(text);
+        // a number too wide for its column: fewer decimals (General), else ### as in Excel
+        if (typeof v === 'number' && tw > w - 2 * pad) {
+            const general = !style?.numFmt || /^general$/i.test(style.numFmt);
+            text = (general ? generalFitting(v, (t) => widthOf(t) <= w - 2 * pad) : null) ?? '#'.repeat(Math.max(1, Math.floor((w - 2 * pad) / Math.max(1, this.textWidth('#', font)))));
+            looks = wholeLook ? looksOf(text, undefined) : undefined;
+            tw = widthOf(text);
+        }
+        let clipW = w;
+        // text too long for its cell runs on over empty cells beside it (as in Excel)
+        if (tw > w - 2 * pad && typeof v === 'string' && align === 'left') {
+            let cc = c + 1;
+            while (cc <= Math.min(g.c2 + 20, c + 60) && clipW < tw + 2 * pad) {
+                const nv = s.values.get(keyOf(r, cc));
+                if ((nv !== undefined && nv !== null && nv !== '') || s.cell(r, cc)?.structure || s.mergeAt(r, cc))
+                    break;
+                clipW = X(cc + 1) - x;
+                last = cc;
+                cc++;
+            }
+            if (last > c) {
+                // hide the grid lines under the text (the cells it runs over keep their own fills)
+                for (let k = c + 1; k <= last; k++) {
+                    if (s.hiddenCols.has(k) || s.shownStyleAt(r, k)?.fill)
+                        continue;
+                    // a sparkline, bar or icon in an empty cell was drawn before the text: keep it
+                    if ((s.sparklines.length && sparklineAt(s.sparklines, r, k)) || s.condLook(r, k)?.bar || s.condLook(r, k)?.icon)
+                        continue;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(X(k) - 1, y, X(k + 1) - X(k), h - 1);
+                }
+                ctx.fillStyle = shown.color ?? style?.color ?? '#000000';
+            }
+        }
+        const baseline = valign === 'top' ? y + lineH * 0.8 + 1 : valign === 'middle' ? y + h / 2 + lineH * 0.3 : y + h - 4 * this.zoom;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, clipW - 1, h - 1);
+        ctx.clip();
+        this.drawLine(text, style, x, clipW, pad, baseline, align, looks);
+        ctx.restore();
+        if (style?.underline && !looks) {
+            const lw = Math.min(tw, clipW - 2 * pad);
+            const lx = align === 'right' ? x + clipW - pad - lw : align === 'center' ? x + (clipW - lw) / 2 : x + pad;
+            ctx.fillRect(lx, baseline + 2, lw, Math.max(1, this.zoom));
+        }
+        return last;
+    }
+    /**
+     * Text turned in its cell (Format Cells > Orientation): at an angle, up or down the cell, or
+     * stacked a letter to a line. Turned text stays in its cell (it doesn't run on over the next).
+     */
+    drawTurned(text, style, x, y, w, h, pad, align, valign, font) {
+        const ctx = this.ctx;
+        const lineH = this.lineHeight(style) * this.zoom;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w - 1, h - 1);
+        ctx.clip();
+        text = text.replace(/\n/g, ' ');
+        if (style.rotate === 255) {
+            // stacked: one letter under another, centred across the cell
+            const chars = [...text];
+            const total = chars.length * lineH;
+            let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - 2;
+            ctx.textAlign = 'center';
+            const cx = align === 'left' ? x + pad + lineH / 2 : align === 'right' ? x + w - pad - lineH / 2 : x + w / 2;
+            for (const ch of chars) {
+                ctx.fillText(ch, cx, ty + lineH * 0.78);
+                ty += lineH;
+            }
+            ctx.textAlign = 'left';
+            ctx.restore();
+            return;
+        }
+        const a = (style.rotate * Math.PI) / 180;
+        const tw = this.textWidth(text, font);
+        // the turned text's box, to place it in the cell as aligned
+        const bw = Math.abs(tw * Math.cos(a)) + Math.abs(lineH * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(lineH * Math.cos(a));
+        const cx = align === 'left' ? x + pad + bw / 2 : align === 'center' ? x + w / 2 : x + w - pad - bw / 2;
+        const cy = valign === 'top' ? y + 2 + bh / 2 : valign === 'middle' ? y + h / 2 : y + h - 2 - bh / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate(-a);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        ctx.font = font;
+        ctx.fillText(text, 0, 0);
+        if (style.underline)
+            ctx.fillRect(-tw / 2, lineH * 0.35, tw, Math.max(1, this.zoom));
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+        ctx.restore();
+    }
+    /** The cell's look with chemistry on where its text has a formula in it (see showsChem). */
+    chemLook(style, v, runs) {
+        return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem, runs) ? { ...style, chem: true } : style;
+    }
+    piecesWidth(text, style) {
+        let w = 0;
+        for (const p of chemPieces(text))
+            w += this.textWidth(p.text, this.font(style, this.zoom, p.pos, p.italic));
+        return w;
+    }
+    richWidth(text, style, looks) {
+        let w = 0;
+        for (const p of lookPieces(text, style, looks))
+            w += this.textWidth(p.text, this.font(p.look, this.zoom, p.look.pos ?? 'base'));
+        return w;
+    }
+    drawLine(text, style, x, w, pad, baseline, align, looks) {
+        const ctx = this.ctx;
+        if (looks && looks.length === text.length) {
+            const pieces = lookPieces(text, style, looks);
+            const tw = this.richWidth(text, style, looks);
+            let tx = align === 'right' ? x + w - pad - tw : align === 'center' ? x + (w - tw) / 2 : x + pad;
+            const ink = ctx.fillStyle;
+            for (const p of pieces) {
+                const l = p.look;
+                ctx.font = this.font(l, this.zoom, l.pos ?? 'base');
+                const pw = this.textWidth(p.text, ctx.font);
+                const size = ((l.size ?? CELL_SIZE) * 96) / 72 * this.zoom;
+                const dy = l.pos === 'sub' ? size * 0.25 : l.pos === 'sup' ? -size * 0.38 : 0;
+                ctx.fillStyle = l.color && l.color !== style?.color ? l.color : ink;
+                ctx.fillText(p.text, tx, baseline + dy);
+                if (l.underline)
+                    ctx.fillRect(tx, baseline + dy + 2, pw, Math.max(1, this.zoom));
+                if (l.strike)
+                    ctx.fillRect(tx, baseline + dy - size * 0.28, pw, Math.max(1, this.zoom));
+                tx += pw;
+            }
+            ctx.fillStyle = ink;
+            return;
+        }
+        if (!style?.chem) {
+            ctx.font = this.font(style);
+            const tw = this.textWidth(text, ctx.font);
+            const tx = align === 'right' ? x + w - pad - tw : align === 'center' ? x + (w - tw) / 2 : x + pad;
+            ctx.fillText(text, tx, baseline);
+            return;
+        }
+        const pieces = chemPieces(text);
+        const tw = this.piecesWidth(text, style);
+        let tx = align === 'right' ? x + w - pad - tw : align === 'center' ? x + (w - tw) / 2 : x + pad;
+        const size = ((style.size ?? CELL_SIZE) * 96) / 72 * this.zoom;
+        for (const p of pieces) {
+            ctx.font = this.font(style, this.zoom, p.pos, p.italic);
+            const dy = p.pos === 'sub' ? size * 0.25 : p.pos === 'sup' ? -size * 0.38 : 0;
+            ctx.fillText(p.text, tx, baseline + dy);
+            tx += this.textWidth(p.text, ctx.font);
+        }
+    }
+    drawSelection(g) {
+        const s = this.sheet;
+        const sel = this.sel;
+        const ctx = this.ctx;
+        const X = (c) => g.x + this.cols.pos(c) - g.ox;
+        const Y = (r) => g.y + this.rows.pos(r) - g.oy;
+        const range = growToMerges(s, sel.range);
+        const x1 = X(range.c1), y1 = Y(range.r1), x2 = X(range.c2 + 1), y2 = Y(range.r2 + 1);
+        const accent = this.accent();
+        // the other blocks selected: shaded, with a thin edge
+        for (const m of sel.more ?? []) {
+            const a = growToMerges(s, m);
+            const mx = X(a.c1), my = Y(a.r1), mw = X(a.c2 + 1) - mx, mh = Y(a.r2 + 1) - my;
+            if (mx > g.x + g.w || my > g.y + g.h || mx + mw < g.x || my + mh < g.y)
+                continue;
+            ctx.save();
+            ctx.globalAlpha = 0.16;
+            ctx.fillStyle = accent;
+            ctx.fillRect(mx, my, mw, mh);
+            ctx.restore();
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(mx + 0.5, my + 0.5, mw - 1, mh - 1);
+        }
+        const one = !sel.more?.length && (range.r1 === range.r2 && range.c1 === range.c2 || !!(s.mergeAt(sel.active.r, sel.active.c) && sameRange(s.mergeAt(sel.active.r, sel.active.c), range)));
+        if (!one) {
+            // the active cell (or its merged cell) is left out of the tint, as Excel leaves it white
+            const m = s.mergeAt(sel.active.r, sel.active.c);
+            const ar = m ?? { r1: sel.active.r, c1: sel.active.c, r2: sel.active.r, c2: sel.active.c };
+            ctx.save();
+            ctx.globalAlpha = 0.12;
+            ctx.fillStyle = accent;
+            for (const t of tintPieces({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, { x: X(ar.c1), y: Y(ar.r1), w: X(ar.c2 + 1) - X(ar.c1), h: Y(ar.r2 + 1) - Y(ar.r1) }))
+                ctx.fillRect(t.x, t.y, t.w, t.h);
+            ctx.restore();
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(X(ar.c1) + 0.5, Y(ar.r1) + 0.5, X(ar.c2 + 1) - X(ar.c1) - 2, Y(ar.r2 + 1) - Y(ar.r1) - 2);
+        }
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x1 - 0.5, y1 - 0.5, x2 - x1 - 0.5, y2 - y1 - 0.5);
+        // the fill handle
+        if (!this.editing) {
+            ctx.fillStyle = accent;
+            ctx.fillRect(x2 - 4, y2 - 4, 6, 6);
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x2 - 4.5, y2 - 4.5, 7, 7);
+        }
+        if (this.drag?.kind === 'fill') {
+            const t = this.drag.to;
+            ctx.save();
+            ctx.setLineDash([3, 2]);
+            ctx.strokeStyle = '#3a414d';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(X(t.c1) + 0.5, Y(t.r1) + 0.5, X(t.c2 + 1) - X(t.c1) - 1, Y(t.r2 + 1) - Y(t.r1) - 1);
+            ctx.restore();
+        }
+    }
+    drawHeaders(regions) {
+        const s = this.sheet;
+        const ctx = this.ctx;
+        const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
+        const HW = this.HW, HH = this.HH, OW = this.OW, OH = this.OH;
+        if (!HW && !HH)
+            return;
+        const sel = growToMerges(s, this.sel.range);
+        const accent = this.accent();
+        const css = getComputedStyle(this.el);
+        const headBg = css.getPropertyValue('--sh-head').trim() || '#f3f4f6';
+        const headText = css.getPropertyValue('--sh-head-text').trim() || '#3a414d';
+        const soft = this.accentSoft();
+        ctx.fillStyle = headBg;
+        ctx.fillRect(0, 0, vw, HH);
+        ctx.fillRect(0, 0, HW, vh);
+        const filtered = s.filterRows();
+        ctx.font = `${12 * Math.min(1.2, Math.max(0.8, this.zoom))}px ${CELL_FONT}`;
+        ctx.textBaseline = 'middle';
+        const allRows = sel.r1 === 0 && sel.r2 >= MAX_ROWS - 1, allCols = sel.c1 === 0 && sel.c2 >= MAX_COLS - 1;
+        const heads = s.viewOpts?.headings !== false;
+        // column letters (below the outline's buttons)
+        const doneCols = new Set();
+        if (heads)
+            for (const g of regions) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(g.x, OH, g.w, HH - OH);
+                ctx.clip();
+                for (let c = g.c1; c <= g.c2; c++) {
+                    const id = `${g.x}|${c}`;
+                    if (doneCols.has(id))
+                        continue;
+                    doneCols.add(id);
+                    const x = g.x + this.cols.pos(c) - g.ox, w = this.cols.size(c);
+                    if (!w)
+                        continue;
+                    const on = c >= sel.c1 && c <= sel.c2;
+                    if (on) {
+                        ctx.fillStyle = soft;
+                        ctx.fillRect(x, OH, w, HH - OH);
+                        ctx.fillStyle = accent;
+                        ctx.fillRect(x, HH - 2, w, 2);
+                    }
+                    ctx.fillStyle = on && allRows ? accent : headText;
+                    ctx.textAlign = 'center';
+                    ctx.fillText(colName(c), x + w / 2, OH + (HH - OH) / 2 + 1);
+                    ctx.fillStyle = '#d6dae1';
+                    ctx.fillRect(Math.round(x + w) - 1, OH, 1, HH - OH);
+                }
+                ctx.restore();
+            }
+        // row numbers (right of the outline's buttons)
+        const doneRows = new Set();
+        if (heads)
+            for (const g of regions) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(OW, g.y, HW - OW, g.h);
+                ctx.clip();
+                for (let r = g.r1; r <= g.r2; r++) {
+                    const id = `${g.y}|${r}`;
+                    if (doneRows.has(id))
+                        continue;
+                    doneRows.add(id);
+                    const y = g.y + this.rows.pos(r) - g.oy, h = this.rows.size(r);
+                    if (!h)
+                        continue;
+                    const on = r >= sel.r1 && r <= sel.r2;
+                    if (on) {
+                        ctx.fillStyle = soft;
+                        ctx.fillRect(OW, y, HW - OW, h);
+                        ctx.fillStyle = accent;
+                        ctx.fillRect(HW - 2, y, 2, h);
+                    }
+                    // rows of a filtered table show their numbers in the accent colour, as in Excel
+                    const inFilter = filtered && r >= filtered.r1 && r <= filtered.r2 && Object.keys(s.filter.conditions).length > 0;
+                    ctx.fillStyle = (on && allCols) || inFilter ? accent : headText;
+                    ctx.textAlign = 'right';
+                    ctx.fillText(String(r + 1), HW - 6, y + Math.min(h, 20 * this.zoom) / 2 + 1);
+                    ctx.fillStyle = '#d6dae1';
+                    ctx.fillRect(OW, Math.round(y + h) - 1, HW - OW, 1);
+                }
+                ctx.restore();
+            }
+        if (OW || OH)
+            this.drawOutline(regions, headBg, headText);
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+        // the corner (select all)
+        ctx.fillStyle = headBg;
+        ctx.fillRect(OW, OH, HW - OW, HH - OH);
+        if (heads) {
+            ctx.fillStyle = '#b8bec9';
+            ctx.beginPath();
+            ctx.moveTo(HW - 4, OH + 6);
+            ctx.lineTo(HW - 4, HH - 4);
+            ctx.lineTo(HW - 4 - (HH - OH - 10), HH - 4);
+            ctx.fill();
+        }
+        // the level buttons (1 2 3) of the row outline sit beside the corner, the columns' above it
+        const levelButtons = (n, across) => {
+            ctx.font = `${10 * Math.min(1.2, Math.max(0.8, this.zoom))}px ${CELL_FONT}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            for (let i = 0; i <= n; i++) {
+                const bx = across ? i * OUTLINE_STEP + 3 : HW - OUTLINE_STEP - 1, by = across ? HH - OUTLINE_STEP - 1 : i * OUTLINE_STEP + 3;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(bx, by, OUTLINE_STEP - 3, OUTLINE_STEP - 3);
+                ctx.strokeStyle = '#8a93a3';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(bx + 0.5, by + 0.5, OUTLINE_STEP - 4, OUTLINE_STEP - 4);
+                ctx.fillStyle = headText;
+                ctx.fillText(String(i + 1), bx + (OUTLINE_STEP - 3) / 2, by + (OUTLINE_STEP - 3) / 2 + 0.5);
+            }
+            ctx.textBaseline = 'alphabetic';
+            ctx.textAlign = 'left';
+        };
+        if (OW) {
+            ctx.fillStyle = headBg;
+            ctx.fillRect(0, 0, OW, HH);
+            levelButtons(maxLevel(s, 'row'), true);
+        }
+        if (OH) {
+            ctx.fillStyle = headBg;
+            ctx.fillRect(0, 0, HW, OH);
+            levelButtons(maxLevel(s, 'col'), false);
+        }
+        ctx.fillStyle = '#c5cad3';
+        ctx.fillRect(0, HH - 1, vw, 1);
+        ctx.fillRect(HW - 1, 0, 1, vh);
+    }
+    /** The outline beside the row numbers and above the column letters: a bracket for each group, and its − or + button. */
+    drawOutline(regions, bg, ink) {
+        const ctx = this.ctx;
+        const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
+        const box = OUTLINE_STEP - 5;
+        const button = (cx, cy, plus) => {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(cx - box / 2, cy - box / 2, box, box);
+            ctx.strokeStyle = '#7b8494';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(Math.round(cx - box / 2) + 0.5, Math.round(cy - box / 2) + 0.5, box - 1, box - 1);
+            ctx.fillStyle = ink;
+            ctx.fillRect(Math.round(cx - box / 2 + 2), Math.round(cy) - 0.5, box - 4, 1.2);
+            if (plus)
+                ctx.fillRect(Math.round(cx) - 0.5, Math.round(cy - box / 2 + 2), 1.2, box - 4);
+        };
+        if (this.OW) {
+            ctx.fillStyle = bg;
+            ctx.fillRect(0, this.HH, this.OW, vh);
+            const done = new Set();
+            for (const g of regions) {
+                if (done.has(g.y))
+                    continue;
+                done.add(g.y);
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(0, g.y, this.OW, g.h);
+                ctx.clip();
+                const Y = (r) => g.y + this.rows.pos(r) - g.oy;
+                for (const o of this.rowOutline) {
+                    if (o.to < g.r1 - 1 && o.button < g.r1)
+                        continue;
+                    if (o.from > g.r2 + 1 && o.button > g.r2)
+                        continue;
+                    const cx = (o.level - 1) * OUTLINE_STEP + OUTLINE_STEP / 2 + 2;
+                    const by = Y(o.button) + Math.min(this.rows.size(o.button) || DEFAULT_ROW_H * this.zoom, 20 * this.zoom) / 2;
+                    if (!o.collapsed) {
+                        const y1 = Y(o.from) + 2, y2 = Y(o.to + 1) - 1;
+                        ctx.strokeStyle = '#7b8494';
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(cx + 0.5, Math.min(y1, by));
+                        ctx.lineTo(cx + 0.5, Math.max(y2, by));
+                        // a tick at the far end from the button
+                        const tip = o.button > o.to ? y1 : y2;
+                        ctx.moveTo(cx + 0.5, tip + 0.5);
+                        ctx.lineTo(cx + 5.5, tip + 0.5);
+                        ctx.stroke();
+                    }
+                    button(cx + 0.5, by, o.collapsed);
+                }
+                ctx.restore();
+            }
+        }
+        if (this.OH) {
+            ctx.fillStyle = bg;
+            ctx.fillRect(this.HW, 0, vw, this.OH);
+            const done = new Set();
+            for (const g of regions) {
+                if (done.has(g.x))
+                    continue;
+                done.add(g.x);
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(g.x, 0, g.w, this.OH);
+                ctx.clip();
+                const X = (c) => g.x + this.cols.pos(c) - g.ox;
+                for (const o of this.colOutline) {
+                    if (o.to < g.c1 - 1 && o.button < g.c1)
+                        continue;
+                    if (o.from > g.c2 + 1 && o.button > g.c2)
+                        continue;
+                    const cy = (o.level - 1) * OUTLINE_STEP + OUTLINE_STEP / 2 + 2;
+                    const bx = X(o.button) + (this.cols.size(o.button) || DEFAULT_COL_W * this.zoom) / 2;
+                    if (!o.collapsed) {
+                        const x1 = X(o.from) + 2, x2 = X(o.to + 1) - 1;
+                        ctx.strokeStyle = '#7b8494';
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(Math.min(x1, bx), cy + 0.5);
+                        ctx.lineTo(Math.max(x2, bx), cy + 0.5);
+                        const tip = o.button > o.to ? x1 : x2;
+                        ctx.moveTo(tip + 0.5, cy + 0.5);
+                        ctx.lineTo(tip + 0.5, cy + 5.5);
+                        ctx.stroke();
+                    }
+                    button(bx, cy + 0.5, o.collapsed);
+                }
+                ctx.restore();
+            }
+        }
+    }
+    /**
+     * A click on the outline: a group's − or + (hide or show its details), or a level button.
+     * True when it was one.
+     */
+    outlineClick(x, y) {
+        const s = this.sheet, wb = this.wb;
+        if (!s || !wb || (!this.OW && !this.OH))
+            return false;
+        const act = (label, fn) => { this.commitEdit(); if (this.editing)
+            return; wb.edit(label, fn, this.place()); this.refresh(); this.host.changed(); };
+        // level buttons
+        if (this.OW && x < this.OW && y >= this.HH - OUTLINE_STEP - 1 && y < this.HH) {
+            const n = Math.floor((x - 3) / OUTLINE_STEP) + 1;
+            if (n >= 1 && n <= maxLevel(s, 'row') + 1)
+                act(`Show row level ${n}`, () => showLevel(s, 'row', n));
+            return true;
+        }
+        if (this.OH && y < this.OH && x >= this.HW - OUTLINE_STEP - 1 && x < this.HW) {
+            const n = Math.floor((y - 3) / OUTLINE_STEP) + 1;
+            if (n >= 1 && n <= maxLevel(s, 'col') + 1)
+                act(`Show column level ${n}`, () => showLevel(s, 'col', n));
+            return true;
+        }
+        // a group's button
+        if (this.OW && x < this.OW && y >= this.HH) {
+            const level = Math.floor((x - 2) / OUTLINE_STEP) + 1;
+            const r = this.hit(this.HW, y).r;
+            const g = this.rowOutline.find((o) => o.level === level && o.button === r);
+            if (g)
+                act(g.collapsed ? 'Show Detail' : 'Hide Detail', () => setCollapsed(s, 'row', g, !g.collapsed));
+            return true;
+        }
+        if (this.OH && y < this.OH && x >= this.HW) {
+            const level = Math.floor((y - 2) / OUTLINE_STEP) + 1;
+            const c = this.hit(x, this.HH).c;
+            const g = this.colOutline.find((o) => o.level === level && o.button === c);
+            if (g)
+                act(g.collapsed ? 'Show Detail' : 'Hide Detail', () => setCollapsed(s, 'col', g, !g.collapsed));
+            return true;
+        }
+        return false;
+    }
+    // ---------------------------------------------------------------- sheet tabs
+    renderTabs() {
+        const wb = this.wb;
+        if (!wb) {
+            this.tabsEl.replaceChildren();
+            return;
+        }
+        const items = wb.sheets.map((s, i) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = `sh-tab${i === wb.active ? ' active' : ''}${s.dashboard ? ' dash-tab' : ''}`;
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', String(i === wb.active));
+            b.textContent = s.name;
+            b.title = `${s.name}: double-click to rename, right-click for more`;
+            b.addEventListener('click', () => this.goSheet(i));
+            b.addEventListener('dblclick', () => this.renameSheet(i));
+            b.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                this.goSheet(i);
+                this.sheetMenu(e.clientX, e.clientY);
+            });
+            return b;
+        });
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'sh-tab-add';
+        add.textContent = '+';
+        add.title = 'New sheet';
+        add.addEventListener('click', () => this.addSheet());
+        this.tabListEl.replaceChildren(...items);
+        this.tabsEl.replaceChildren(this.tabListEl, add);
+    }
+    addSheet() {
+        const wb = this.wb;
+        if (!wb)
+            return;
+        this.commitEdit();
+        if (this.editing)
+            return;
+        const s = wb.edit('New Sheet', () => wb.addSheet(undefined, wb.active + 1), this.place());
+        this.goSheet(wb.sheets.indexOf(s));
+    }
+    /** A new dashboard sheet after the one showing. */
+    addDashboard() {
+        const wb = this.wb;
+        if (!wb)
+            return;
+        this.commitEdit();
+        if (this.editing)
+            return;
+        let n = 1;
+        while (wb.sheetNamed(`Dashboard${n === 1 ? '' : n}`))
+            n++;
+        const s = wb.edit('New Dashboard', () => {
+            const sh = wb.addSheet(`Dashboard${n === 1 ? '' : n}`, wb.active + 1);
+            sh.setDashboard(newDashboard());
+            return sh;
+        }, this.place());
+        this.goSheet(wb.sheets.indexOf(s));
+    }
+    renameSheet(i) {
+        const wb = this.wb;
+        if (!wb)
+            return;
+        const btn = this.tabListEl.children[i];
+        if (!btn)
+            return;
+        const s = wb.sheets[i];
+        const box = document.createElement('input');
+        box.className = 'sh-tab-name';
+        box.value = s.name;
+        box.setAttribute('aria-label', 'Sheet name');
+        btn.replaceWith(box);
+        box.focus();
+        box.select();
+        let done = false;
+        const finish = (keep) => {
+            if (done)
+                return;
+            done = true;
+            const name = box.value.trim().replace(/[\\/?*[\]:]/g, '').slice(0, 31);
+            if (keep && name && name !== s.name) {
+                const problem = sheetNameProblem(name, wb.sheets.filter((x) => x !== s).map((x) => x.name));
+                if (problem)
+                    this.host.flash(problem);
+                else
+                    wb.edit('Rename Sheet', () => s.rename(name), this.place());
+            }
+            this.renderTabs();
+            this.focus();
+        };
+        box.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter')
+                finish(true);
+            else if (e.key === 'Escape')
+                finish(false);
+        });
+        box.addEventListener('blur', () => finish(true));
+    }
+    sheetMenu(x, y) {
+        const wb = this.wb;
+        const i = wb.active;
+        popupMenu(x, y, [
+            ['Insert Sheet', () => this.addSheet()],
+            ['Insert Dashboard', () => this.addDashboard()],
+            ['Rename…', () => this.renameSheet(i)],
+            ['Delete Sheet', () => this.deleteSheet(), wb.sheets.length > 1],
+            null,
+            ['Move Left', () => this.moveSheet(-1), i > 0],
+            ['Move Right', () => this.moveSheet(1), i < wb.sheets.length - 1],
+        ]);
+    }
+    deleteSheet() {
+        const wb = this.wb;
+        if (!wb)
+            return;
+        const s = wb.sheet;
+        if (wb.sheets.length < 2) {
+            this.host.flash('A workbook needs at least one sheet.');
+            return;
+        }
+        // what was being typed on the sheet goes with it, and so does what was picked on it
+        this.cancelEdit();
+        this.chartSel = null;
+        this.objSel = null;
+        wb.edit('Delete Sheet', () => wb.removeSheet(s), this.place());
+        this.metricsKey = '';
+        this.renderTabs();
+        this.restoreScroll();
+        this.render();
+        this.host.changed();
+    }
+    moveSheet(step) {
+        const wb = this.wb;
+        const i = wb.active, j = i + step;
+        if (j < 0 || j >= wb.sheets.length)
+            return;
+        const list = wb.sheets.slice();
+        [list[i], list[j]] = [list[j], list[i]];
+        wb.edit('Move Sheet', () => wb.setSheets(list), this.place());
+        wb.active = j;
+        this.renderTabs();
+    }
+    // ---------------------------------------------------------------- selecting
+    /** Select a block (the active cell at `active`). */
+    select(range, active = { r: range.r1, c: range.c1 }, anchor = active, reveal = true, more) {
+        const s = this.sheet;
+        if (!s)
+            return;
+        const r = normRange({ r1: clampR(range.r1), c1: clampC(range.c1), r2: clampR(range.r2), c2: clampC(range.c2) });
+        this.sels.set(s, { active: { r: clampR(active.r), c: clampC(active.c) }, anchor: { r: clampR(anchor.r), c: clampC(anchor.c) }, range: r, ...(more?.length ? { more } : {}) });
+        const reach = selReach({ range: r, active: { r: clampR(active.r), c: clampC(active.c) } });
+        this.revealed = { r: 0, c: 0 };
+        if (reach.r + 30 > this.extentRows || reach.c + 8 > this.extentCols) {
+            this.metricsKey = '';
+        }
+        if (reveal)
+            this.reveal(active.r, active.c);
+        this.render();
+        this.host.changed();
+    }
+    selectCell(r, c) {
+        const s = this.sheet;
+        const m = s.mergeAt(r, c);
+        this.select(m ?? { r1: r, c1: c, r2: r, c2: c }, { r: m?.r1 ?? r, c: m?.c1 ?? c });
+    }
+    /** Grow the selection from its anchor to a cell (the last block, when several are selected). */
+    extendTo(r, c, reveal = true) {
+        const sel = this.sel;
+        const range = growToMerges(this.sheet, { r1: sel.anchor.r, c1: sel.anchor.c, r2: r, c2: c });
+        this.select(range, sel.active, sel.anchor, false, sel.more);
+        if (reveal)
+            this.reveal(r, c);
+    }
+    /** Every block selected: the one being worked in first. */
+    areas() {
+        const sel = this.sel;
+        return [sel.range, ...(sel.more ?? [])];
+    }
+    /** Select several blocks (Go To Special, Find All); the active cell is the first block's corner unless given. */
+    selectAreas(areas, active) {
+        if (!areas.length)
+            return;
+        const i = active ? Math.max(0, areas.findIndex((a) => inRange(a, active.r, active.c))) : 0;
+        const first = areas[i];
+        const at = active && inRange(first, active.r, active.c) ? active : { r: first.r1, c: first.c1 };
+        this.select(first, at, at, true, areas.filter((_, j) => j !== i));
+    }
+    /** Ctrl+A: the table around the active cell, then the whole sheet. */
+    selectAll() {
+        const s = this.sheet;
+        const sel = this.sel;
+        const region = s.currentRegion(sel.active.r, sel.active.c);
+        const isOne = region.r1 === region.r2 && region.c1 === region.c2;
+        if (!isOne && !sameRange(region, sel.range))
+            this.select(region, sel.active, sel.active, false);
+        else
+            this.select({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 }, sel.active, sel.active, false);
+    }
+    selectRows() {
+        const sel = this.sel;
+        this.select({ r1: sel.range.r1, c1: 0, r2: sel.range.r2, c2: MAX_COLS - 1 }, sel.active, sel.active, false);
+    }
+    selectCols() {
+        const sel = this.sel;
+        this.select({ r1: 0, c1: sel.range.c1, r2: MAX_ROWS - 1, c2: sel.range.c2 }, sel.active, sel.active, false);
+    }
+    /** Move the active cell (arrows, Enter, Tab); with `extend`, grow the selection instead. */
+    move(dr, dc, extend = false, jump = false) {
+        const s = this.sheet;
+        const sel = this.sel;
+        if (extend) {
+            // the moving corner is the one away from the anchor
+            const cur = { r: sel.anchor.r === sel.range.r1 ? sel.range.r2 : sel.range.r1, c: sel.anchor.c === sel.range.c1 ? sel.range.c2 : sel.range.c1 };
+            const to = jump ? this.edge(cur, dr, dc) : this.step(cur, dr, dc);
+            this.extendTo(to.r, to.c);
+            return;
+        }
+        const from = sel.active;
+        const to = jump ? this.edge(from, dr, dc) : this.step(from, dr, dc);
+        const m = s.mergeAt(to.r, to.c);
+        this.select(m ?? { r1: to.r, c1: to.c, r2: to.r, c2: to.c }, { r: m?.r1 ?? to.r, c: m?.c1 ?? to.c });
+    }
+    /** One cell on, skipping hidden rows and columns and the rest of a merged block. */
+    step(from, dr, dc) {
+        const s = this.sheet;
+        let { r, c } = from;
+        const m = s.mergeAt(r, c);
+        if (m) {
+            if (dr > 0)
+                r = m.r2;
+            if (dc > 0)
+                c = m.c2;
+            if (dr < 0)
+                r = m.r1;
+            if (dc < 0)
+                c = m.c1;
+        }
+        do {
+            r += dr;
+            c += dc;
+        } while ((dr && s.hiddenRows.has(r)) || (dc && s.hiddenCols.has(c)));
+        // nothing but hidden rows (columns) above (to the left): stay, rather than land on a hidden one
+        if (r < 0 || c < 0)
+            return { r: from.r, c: from.c };
+        return { r: clampR(r), c: clampC(c) };
+    }
+    /**
+     * Page Down and Page Up: the active cell goes down (up) by the rows that fill the window, as
+     * tall as they really are, and the window scrolls by the same distance, so the cell stays
+     * where it was on the screen.
+     */
+    pageMove(dir, extend) {
+        this.layout();
+        const sc = this.scroller;
+        const { FH, y0 } = this.frozen();
+        const room = Math.max(this.rows.def, sc.clientHeight - y0 - FH - 40);
+        const sel = this.sel;
+        const from = extend ? (sel.anchor.r === sel.range.r1 ? sel.range.r2 : sel.range.r1) : sel.active.r;
+        const startPos = this.rows.pos(from);
+        let to = dir > 0 ? this.rows.at(startPos + room) : this.rows.at(Math.max(0, startPos - room));
+        // at least one row (the window may be shorter than the row)
+        if (dir > 0 && to <= from)
+            to = from + 1;
+        if (dir < 0 && to >= from)
+            to = from - 1;
+        to = Math.max(0, Math.min(MAX_ROWS - 1, to));
+        const top = sc.scrollTop;
+        this.move(to - from, 0, extend);
+        sc.scrollTop = Math.max(0, top + this.rows.pos(to) - startPos);
+    }
+    /** Ctrl+arrow: to the edge of the block of filled cells, or the next filled cell. */
+    edge(from, dr, dc) {
+        const s = this.sheet;
+        const filled = (r, c) => {
+            // (the guarded reader: a column past the last one is empty, not the next row's first cell)
+            const v = s.value(r, c);
+            return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
+        };
+        let { r, c } = from;
+        const limitR = dr > 0 ? Math.max(s.lastRow, r) + 1 : 0, limitC = dc > 0 ? Math.max(s.lastCol, c) + 1 : 0;
+        const next = () => { r += dr; c += dc; };
+        const inside = () => r >= 0 && c >= 0 && (dr <= 0 || r <= limitR) && (dc <= 0 || c <= limitC) && r < MAX_ROWS && c < MAX_COLS;
+        const startFilled = filled(r, c);
+        next();
+        if (startFilled && inside() && filled(r, c)) {
+            while (inside() && filled(r + dr, c + dc))
+                next();
+            return { r: clampR(r), c: clampC(c) };
+        }
+        while (inside() && !filled(r, c))
+            next();
+        if (!inside())
+            return dr > 0 || dc > 0 ? { r: dr > 0 ? (s.lastRow < from.r ? MAX_ROWS - 1 : clampR(limitR)) : from.r, c: dc > 0 ? (s.lastCol < from.c ? MAX_COLS - 1 : clampC(limitC)) : from.c } : { r: Math.max(0, r), c: Math.max(0, c) };
+        return { r, c };
+    }
+    // ---------------------------------------------------------------- typing in a cell
+    /** Insert > Symbol: type text at the caret in the cell being typed in, or start typing in the active cell (keeping what is there). */
+    typeText(text) {
+        if (!this.sheet)
+            return false;
+        if (!this.editing)
+            this.editCell();
+        if (!this.editing)
+            return false;
+        const inp = this.input;
+        inp.setRangeText(text, inp.selectionStart ?? inp.value.length, inp.selectionEnd ?? inp.value.length, 'end');
+        this.host.typing(inp.value);
+        this.fitInput();
+        return true;
+    }
+    /** Start typing in the active cell: `text` replaces it (typing), or undefined keeps it (F2, double-click). */
+    editCell(text) {
+        const s = this.sheet;
+        if (!s)
+            return;
+        const active = this.sel.active;
+        const m = s.mergeAt(active.r, active.c);
+        const r = m?.r1 ?? active.r, c = m?.c1 ?? active.c;
+        const cell = s.cell(r, c);
+        if (cell?.structure && text === undefined) {
+            this.host.editStructure(r, c);
+            return;
+        }
+        const original = s.effectiveInput(r, c) ?? '';
+        const runs = runsOf(cell);
+        this.editing = { r, c, mode: text === undefined ? 'edit' : 'enter', original, runs, sheet: s };
+        this.input.setText(text ?? original, text === undefined ? looksForInput(original, runs) : undefined);
+        this.input.hidden = false;
+        this.pointRef = null;
+        this.placeInput();
+        this.input.focus();
+        const end = this.input.value.length;
+        this.input.setSelectionRange(end, end);
+        this.host.typing(this.input.value);
+        this.render();
+    }
+    /** Type in the formula bar: the same as typing in the cell. */
+    beginFromBar() {
+        if (!this.editing) {
+            const s = this.sheet;
+            const active = this.sel.active;
+            const m = s.mergeAt(active.r, active.c);
+            const r = m?.r1 ?? active.r, c = m?.c1 ?? active.c;
+            if (s.cell(r, c)?.structure)
+                return;
+            const runs = runsOf(s.cell(r, c));
+            this.editing = { r, c, mode: 'edit', original: s.effectiveInput(r, c) ?? '', runs, sheet: s };
+            this.input.setText(this.editing.original, looksForInput(this.editing.original, runs));
+            this.input.hidden = false;
+            this.placeInput();
+            this.render();
+        }
+    }
+    /** The formula bar's text changed. */
+    setTyping(text, start = text.length, end = start) {
+        if (!this.editing)
+            this.beginFromBar();
+        this.pointRef = null;
+        this.input.setTypedValue(text, end);
+        this.input.setSelectionRange(start, end);
+        this.fitInput();
+    }
+    /** The formula bar's cursor or selection moved without changing text. */
+    setTypingSelection(start, end = start) {
+        if (!this.editing)
+            return;
+        this.pointRef = null;
+        this.input.setSelectionRange(start, end);
+    }
+    placeInput() {
+        const e = this.editing;
+        if (!e)
+            return;
+        const rect = this.cellRect(e.r, e.c);
+        const inp = this.input;
+        if (!rect) {
+            inp.style.left = '-9999px';
+            return;
+        }
+        const style = this.sheet.styleAt(e.r, e.c);
+        inp.style.font = this.font(style);
+        inp.style.left = `${rect.x + this.scroller.scrollLeft}px`;
+        inp.style.top = `${rect.y + this.scroller.scrollTop}px`;
+        inp.style.minWidth = `${rect.w + 1}px`;
+        inp.style.minHeight = `${rect.h + 1}px`;
+        inp.style.textAlign = style?.align ?? 'left';
+        this.fitInput();
+    }
+    /** The typing box grows to the right as text is typed, like Excel's. */
+    fitInput() {
+        const inp = this.input;
+        const lines = inp.value.split('\n');
+        const w = Math.max(...lines.map((l) => this.textWidth(l + 'MM', inp.style.font || this.font(undefined))));
+        inp.style.width = `${Math.min(w + 8, this.scroller.clientWidth * 0.8)}px`;
+        inp.style.height = 'auto';
+        inp.style.height = `${inp.scrollHeight}px`;
+    }
+    /** Typing a data validation alert holds out of the cell while it asks (not put in yet). */
+    get typingHeld() {
+        return this.alerting && !!this.editing;
+    }
+    /**
+     * Put what was typed into the cell. False when nothing was being typed. Typing that breaks the
+     * cell's data validation rule stays in the cell while its alert asks what to do (`force` puts
+     * it in anyway).
+     */
+    commitEdit(dr = 0, dc = 0, allSelected = false, force = false) {
+        const e = this.editing;
+        const wb = this.wb;
+        if (!e || !wb)
+            return false;
+        const s = e.sheet;
+        const text = this.input.value;
+        // part of the text bold, italic… (only typed text holds it)
+        const runs = runsForInput(text, this.input.charLooks);
+        if (this.alerting)
+            return true;
+        const rule = !force && text !== e.original && this.host.invalid ? s.validationAt(e.r, e.c) : undefined;
+        if (rule && !rule.noAlert && !this.typedPasses(s, rule, e.r, e.c, text)) {
+            this.alerting = true;
+            void this.host.invalid(rule, text).then((what) => {
+                this.alerting = false;
+                if (this.editing !== e)
+                    return;
+                if (what === 'keep')
+                    this.commitEdit(dr, dc, allSelected, true);
+                else if (what === 'cancel')
+                    this.cancelEdit();
+                else {
+                    this.input.focus();
+                    this.input.select();
+                }
+            });
+            return true;
+        }
+        const areas = this.areas();
+        // Ctrl+Enter: every cell of each block (a whole column or row: as far as the cells in use go, and one more)
+        const filled = areas.map((sel) => ({
+            sel,
+            lastR: sel.r2 >= MAX_ROWS - 1 ? Math.min(sel.r2, Math.max(s.lastRow, e.r, sel.r1) + 1) : sel.r2,
+            lastC: sel.c2 >= MAX_COLS - 1 ? Math.min(sel.c2, Math.max(s.lastCol, e.c, sel.c1) + 1) : sel.c2,
+        }));
+        const changed = text !== e.original || !sameRuns(runs, e.runs);
+        // (a selection that is one merged block is one cell, as when moving within it)
+        const one = filled[0].sel, oneMerge = areas.length === 1 ? s.mergeAt(one.r1, one.c1) : null;
+        const single = !!oneMerge && oneMerge.r1 === one.r1 && oneMerge.c1 === one.c1 && oneMerge.r2 === one.r2 && oneMerge.c2 === one.c2;
+        const fillCells = allSelected && (changed || (!single && (areas.length > 1 || filled[0].lastR > one.r1 || filled[0].lastC > one.c1)));
+        if (fillCells
+            && filled.reduce((n, f) => n + (f.lastR - f.sel.r1 + 1) * (f.lastC - f.sel.c1 + 1), 0) > MAX_CELLS) {
+            this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
+            return true; // the typing stays open
+        }
+        this.editing = null;
+        this.pointRef = null;
+        this.input.hidden = true;
+        this.copied = null;
+        this.host.cancelCopy?.(true);
+        if (changed || fillCells) {
+            wb.edit('Typing', () => {
+                if (allSelected) {
+                    // the same typing in every selected cell, in every block (formulas move with each cell)
+                    const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
+                    for (const { sel, lastR, lastC } of filled) {
+                        // (only the merged blocks that reach this block are looked at, not every merge for every cell)
+                        const merges = s.merges.filter((m) => m.r1 <= lastR && m.r2 >= sel.r1 && m.c1 <= lastC && m.c2 >= sel.c1);
+                        for (let r = sel.r1; r <= lastR; r++)
+                            for (let c = sel.c1; c <= lastC; c++) {
+                                // (unchanged typing leaves the cell it was typed in as it is: retyping it would rebuild it,
+                                // losing a Data Types card or turning 1.2 in a percent cell into 1.2%)
+                                if (!changed && r === e.r && c === e.c)
+                                    continue;
+                                // (the hidden cells inside a merged block are left alone, as in Excel)
+                                if (merges.some((m) => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2 && (m.r1 !== r || m.c1 !== c)))
+                                    continue;
+                                // (unchanged typing taken from a calculated column leaves the cells that already calculate it as they are)
+                                const def = changed ? null : s.defAt(r, c);
+                                if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0)))
+                                    continue;
+                                if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@')
+                                    s.paste({ row: r, col: c }, block, 'values');
+                                else
+                                    s.typeInput(r, c, text, runs);
+                            }
+                    }
+                }
+                else {
+                    this.typeInto(s, e.r, e.c, text, runs);
+                    this.widenForDate(s, e.r, e.c, text);
+                }
+            }, this.place());
+            this.metricsKey = '';
+            // (a molfile keeps its first lines, a blank title line included: only its end is trimmed)
+            if (!allSelected && text.trim() && !text.startsWith('='))
+                this.host.typed?.(e.r, e.c, clipboardChemistryText(text));
+        }
+        this.host.typing(null);
+        this.scroller.focus({ preventScroll: true });
+        if (dr || dc)
+            this.moveWithin(dr, dc);
+        else
+            this.render();
+        this.host.changed();
+        return true;
+    }
+    /** Excel widens a column still at its first width to fit a date or time typed in it, rather than show ####. */
+    widenForDate(s, r, c, text) {
+        if (s.colWidths.has(c) || !text.trim())
+            return;
+        const typed = readTyped(text);
+        const style = s.styleAt(r, c);
+        const fmt = style?.numFmt ?? typed.format;
+        if (!fmt || !/[dmyh]/i.test(fmt.replace(/"[^"]*"|\[[^\]]*\]/g, '')) || /[0#?]/.test(fmt))
+            return;
+        const v = typed.formula ? this.wb.formulaAt(s, text, { row: r, col: c }, r, c) : typed.value;
+        if (typeof v !== 'number')
+            return;
+        const w = this.textWidth(formatValue(v, fmt).text, this.font(style, 1)) + 10;
+        if (w > DEFAULT_COL_W)
+            s.setColWidth(c, Math.min(600, Math.ceil(w)));
+    }
+    /** Would typing this into a cell pass its rule? (A formula's answer isn't known yet, so it passes, and Circle Invalid Data finds it.) */
+    typedPasses(s, rule, r, c, text) {
+        const typed = readTyped(text);
+        // in a cell formatted as Text what is typed stays text: a formula is its own letters, 00123 is five characters long
+        const asText = s.styleAt(r, c)?.numFmt === '@';
+        if (typed.formula && !asText)
+            return true;
+        // a custom rule's formula reads the workbook: with the typing in the cell, not what it held before
+        if (rule.kind === 'custom') {
+            const host = this.wb.validationHost(s);
+            return this.wb.trial(() => s.typeInput(r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
+        }
+        if (asText) {
+            const own = text.startsWith("'") ? text.slice(1) : text;
+            return passes(rule, own === '' ? null : own, own, s, this.wb.validationHost(s), r, c);
+        }
+        // what the cell would hold, not the raw typing: percent entry (95 in a percent cell is 0.95) and a
+        // unit converted to the cell's (outside review of #976)
+        const host = this.wb.validationHost(s);
+        // (tried in the cell, as the commit itself types it (typeInto), only where the cell would hold
+        // something else than the typing reads as: a trial recalculates what depends on the cell twice;
+        // outside review of #1078)
+        const fmt = s.styleAt(r, c)?.numFmt;
+        if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || s.unitEntryAt(r, c, text, fmt).input !== text) {
+            return this.wb.trial(() => this.typeInto(s, r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
+        }
+        return passes(rule, typed.value, formatValue(typed.value, fmt ?? typed.format).text, s, host, r, c);
+    }
+    /** Typing into a property column puts back its own formula when the typing is that formula, or nothing at all. */
+    typeInto(s, r, c, text, runs) {
+        const def = s.colDefs.get(c);
+        const cell = s.cell(r, c);
+        if (def && r >= def.firstRow && !text) {
+            // emptying a typed-over value brings the calculated one back
+            s.setCell(r, c, { style: cell?.style });
+            return;
+        }
+        s.typeInput(r, c, text, runs);
+    }
+    /**
+     * Bold, Italic or Underline pressed while typing in a cell: on the selected text, or on what
+     * is typed next (as in Excel). False when not typing, or typing a formula (whose answer has
+     * one look).
+     */
+    styleTyping(key) {
+        const e = this.editing;
+        if (!e || !this.sheet)
+            return false;
+        if (this.input.value.startsWith('='))
+            return true;
+        const base = this.sheet.styleAt(e.r, e.c);
+        this.input.toggle(key, !!base?.[key]);
+        this.input.focus();
+        this.host.changed();
+        return true;
+    }
+    /** Whether the text being typed has a look where the caret is (the ribbon's Bold shows pressed). */
+    typingHas(key) {
+        const e = this.editing;
+        if (!e || !this.sheet || this.input.value.startsWith('='))
+            return null;
+        return this.input.has(key, !!this.sheet.styleAt(e.r, e.c)?.[key]);
+    }
+    cancelEdit() {
+        if (!this.editing)
+            return;
+        this.editing = null;
+        this.pointRef = null;
+        this.input.hidden = true;
+        this.host.typing(null);
+        if (document.activeElement === this.input.el)
+            this.scroller.focus({ preventScroll: true });
+        this.render();
+    }
+    /** Enter and Tab move within a selected block, as in Excel; otherwise one cell on. */
+    moveWithin(dr, dc) {
+        const sel = this.sel;
+        const R = sel.range;
+        if (sel.more?.length) {
+            this.moveAcrossAreas(dr || dc);
+            return;
+        }
+        if (R.r1 === R.r2 && R.c1 === R.c2 || this.sheet.mergeAt(sel.active.r, sel.active.c) && sameRange(this.sheet.mergeAt(sel.active.r, sel.active.c), R)) {
+            // as in Excel, Enter after typing across a row with Tab goes to the next row's first cell
+            const a = sel.active, t = this.tabStart;
+            const carry = t && t.sheet === this.sheet && t.at.r === a.r && t.at.c === a.c;
+            this.tabStart = null;
+            if (dc && !dr) {
+                const start = carry ? t.c : a.c;
+                this.move(0, dc);
+                this.tabStart = { sheet: this.sheet, c: start, at: { ...this.sel.active } };
+            }
+            else if (dr === 1 && carry)
+                this.selectCell(a.r + 1, t.c);
+            else
+                this.move(dr, dc);
+            return;
+        }
+        let { r, c } = sel.active;
+        // (hidden rows and columns and merge interiors are passed over, as in Excel: it moves among the cells shown)
+        const s = this.sheet;
+        const skip = (rr, cc) => {
+            if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc))
+                return true;
+            const m = s.mergeAt(rr, cc);
+            return !!m && (m.r1 !== rr || m.c1 !== cc);
+        };
+        for (let guard = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1); guard > 0; guard--) {
+            if (dr) {
+                r += dr;
+                if (r > R.r2) {
+                    r = R.r1;
+                    c = c + 1 > R.c2 ? R.c1 : c + 1;
+                }
+                if (r < R.r1) {
+                    r = R.r2;
+                    c = c - 1 < R.c1 ? R.c2 : c - 1;
+                }
+            }
+            else {
+                c += dc;
+                if (c > R.c2) {
+                    c = R.c1;
+                    r = r + 1 > R.r2 ? R.r1 : r + 1;
+                }
+                if (c < R.c1) {
+                    c = R.c2;
+                    r = r - 1 < R.r1 ? R.r2 : r - 1;
+                }
+            }
+            if (!skip(r, c))
+                break;
+        }
+        const m = s.mergeAt(r, c);
+        if (m) {
+            r = m.r1;
+            c = m.c1;
+        }
+        this.sels.set(this.sheet, { ...sel, active: { r, c } });
+        this.reveal(r, c);
+        this.render();
+        this.host.changed();
+    }
+    /** Enter and Tab with several blocks selected: on through each block, then into the next (as in Excel). */
+    moveAcrossAreas(dir) {
+        const sel = this.sel;
+        const R = sel.range, { r, c } = sel.active;
+        const width = R.c2 - R.c1 + 1, size = width * (R.r2 - R.r1 + 1);
+        let i = (r - R.r1) * width + (c - R.c1) + dir;
+        // (past the hidden rows and columns and merge interiors)
+        const s = this.sheet;
+        const skipAt = (box, w, k) => {
+            const rr = box.r1 + Math.floor(k / w), cc = box.c1 + (k % w);
+            if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc))
+                return true;
+            const m = s.mergeAt(rr, cc);
+            return !!m && (m.r1 !== rr || m.c1 !== cc);
+        };
+        while (i >= 0 && i < size && skipAt(R, width, i))
+            i += dir;
+        if (i >= 0 && i < size) {
+            this.sels.set(this.sheet, { ...sel, active: { r: R.r1 + Math.floor(i / width), c: R.c1 + (i % width) } });
+        }
+        else {
+            // the next block becomes the one worked in, starting at its first cell (or its last, going back)
+            const all = [R, ...sel.more];
+            const next = all[(dir > 0 ? 1 : all.length - 1) % all.length];
+            const rest = dir > 0 ? [...all.slice(2), R] : [R, ...all.slice(1, -1)];
+            const width2 = next.c2 - next.c1 + 1, size2 = width2 * (next.r2 - next.r1 + 1);
+            let j = dir > 0 ? 0 : size2 - 1;
+            while (j >= 0 && j < size2 && skipAt(next, width2, j))
+                j += dir;
+            if (j < 0 || j >= size2)
+                j = dir > 0 ? 0 : size2 - 1; // (a block with nothing shown: its corner)
+            const rr = next.r1 + Math.floor(j / width2), cc = next.c1 + (j % width2);
+            const m = s.mergeAt(rr, cc);
+            const at = m ? { r: m.r1, c: m.c1 } : { r: rr, c: cc };
+            this.sels.set(this.sheet, { active: at, anchor: at, range: next, more: rest });
+        }
+        this.reveal(this.sel.active.r, this.sel.active.c);
+        this.render();
+        this.host.changed();
+    }
+    /** Where typing across a row with Tab started (Enter goes back to that column on the next row). */
+    tabStart = null;
+    /** Is the typing at a place where clicking a cell should put its address in (a formula, after an operator)? */
+    pointing() {
+        if (!this.editing)
+            return false;
+        const v = this.input.value;
+        if (!v.startsWith('='))
+            return false;
+        if (this.pointRef)
+            return true;
+        const before = v.slice(0, this.input.selectionStart ?? v.length).trimEnd();
+        return /[=(,+\-*/^&<>:]$/.test(before);
+    }
+    /** Put a reference in the formula being typed, replacing the one put in by the last click. */
+    putRef(range) {
+        const inp = this.input;
+        const text = rangeName(range);
+        const at = this.pointRef ?? { start: inp.selectionStart ?? inp.value.length, end: inp.selectionEnd ?? inp.value.length };
+        inp.value = inp.value.slice(0, at.start) + text + inp.value.slice(at.end);
+        this.pointRef = { start: at.start, end: at.start + text.length };
+        inp.setSelectionRange(this.pointRef.end, this.pointRef.end);
+        this.fitInput();
+        this.host.typing(inp.value);
+    }
+    // ---------------------------------------------------------------- keys
+    onInputKey(e) {
+        e.stopPropagation();
+        const ed = this.editing;
+        if (!ed)
+            return;
+        const k = e.key;
+        if (k === 'Enter' && e.altKey) {
+            // a new line in the cell
+            e.preventDefault();
+            const inp = this.input;
+            const p = inp.selectionStart ?? inp.value.length;
+            inp.value = inp.value.slice(0, p) + '\n' + inp.value.slice(inp.selectionEnd ?? p);
+            inp.setSelectionRange(p + 1, p + 1);
+            this.fitInput();
+            this.host.typing(inp.value);
+            return;
+        }
+        if (k === 'Enter') {
+            e.preventDefault();
+            this.commitEdit(e.ctrlKey || e.metaKey ? 0 : e.shiftKey ? -1 : 1, 0, e.ctrlKey || e.metaKey);
+            return;
+        }
+        if (k === 'Tab') {
+            e.preventDefault();
+            this.commitEdit(0, e.shiftKey ? -1 : 1);
+            return;
+        }
+        if (k === 'Escape') {
+            e.preventDefault();
+            this.cancelEdit();
+            return;
+        }
+        if (k === 'F2') {
+            e.preventDefault();
+            ed.mode = ed.mode === 'enter' ? 'edit' : 'enter';
+            return;
+        }
+        if (k === 'F3' && this.host.f3) {
+            e.preventDefault();
+            this.host.f3(e);
+            return;
+        }
+        // Ctrl+B, I, U (and Excel's Ctrl+2, 3, 4) on the selected text
+        const look = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey ? TYPING_KEYS[k.toLowerCase()] : undefined;
+        if (look) {
+            e.preventDefault();
+            this.styleTyping(look);
+            return;
+        }
+        if (ed.mode === 'enter' && /^Arrow/.test(k) && !this.pointing()) {
+            e.preventDefault();
+            const [dr, dc] = k === 'ArrowUp' ? [-1, 0] : k === 'ArrowDown' ? [1, 0] : k === 'ArrowLeft' ? [0, -1] : [0, 1];
+            this.commitEdit(dr, dc);
+            return;
+        }
+        this.pointRef = null;
+    }
+    onKey(e) {
+        if (!this.wb || e.defaultPrevented)
+            return;
+        if (e.target !== this.scroller)
+            return;
+        if (this.chartSel !== null && this.chartKey(e))
+            return;
+        if (this.objSel !== null && this.objectKey(e))
+            return;
+        const k = e.key;
+        const ctrl = e.ctrlKey || e.metaKey;
+        const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+        // Alt+Down: the cell's drop-down list, as in Excel
+        if (k === 'ArrowDown' && e.altKey && !ctrl) {
+            e.preventDefault();
+            this.openDropDown();
+            return;
+        }
+        if (arrows[k] && !e.altKey) {
+            e.preventDefault();
+            this.move(arrows[k][0], arrows[k][1], e.shiftKey, ctrl);
+            return;
+        }
+        if (k === 'Enter' && !ctrl && !e.altKey) {
+            e.preventDefault();
+            this.moveWithin(e.shiftKey ? -1 : 1, 0);
+            return;
+        }
+        if (k === 'Tab' && !ctrl && !e.altKey) {
+            e.preventDefault();
+            this.moveWithin(0, e.shiftKey ? -1 : 1);
+            return;
+        }
+        if (k === 'Home' && !e.altKey) {
+            e.preventDefault();
+            const { fr, fc } = this.frozen();
+            if (ctrl)
+                this.selectCell(fr, fc);
+            else if (e.shiftKey)
+                this.extendTo(this.sel.active.r, 0);
+            else
+                this.selectCell(this.sel.active.r, 0);
+            return;
+        }
+        if (k === 'End' && ctrl) {
+            e.preventDefault();
+            const s = this.sheet;
+            this.selectCell(Math.max(0, s.lastRow), Math.max(0, s.lastCol));
+            return;
+        }
+        if ((k === 'PageDown' || k === 'PageUp') && !e.altKey) {
+            e.preventDefault();
+            if (ctrl) {
+                this.goSheet(this.wb.active + (k === 'PageDown' ? 1 : -1));
+                return;
+            }
+            this.pageMove(k === 'PageDown' ? 1 : -1, e.shiftKey);
+            return;
+        }
+        if (k === 'F2' && !e.shiftKey && !ctrl) {
+            e.preventDefault();
+            this.editCell();
+            return;
+        }
+        if (k === 'F3' && this.host.f3) {
+            e.preventDefault();
+            this.host.f3(e);
+            return;
+        }
+        if (k === 'Escape') {
+            if (this.copied) {
+                this.copied = null;
+                this.render();
+            }
+            this.host.cancelCopy?.(true);
+            return;
+        }
+        if (k === ' ' && ctrl && !e.shiftKey) {
+            e.preventDefault();
+            this.selectCols();
+            return;
+        }
+        if (k === ' ' && e.shiftKey && !ctrl) {
+            e.preventDefault();
+            this.selectRows();
+            return;
+        }
+        if (k === 'Backspace' && !ctrl && !e.altKey) {
+            e.preventDefault();
+            const { r, c } = this.sel.active;
+            if (this.sheet.cell(r, c)?.structure) {
+                this.clearSelection();
+                return;
+            }
+            this.editCell('');
+            return;
+        }
+        if (k === 'Delete' && !ctrl && !e.altKey) {
+            e.preventDefault();
+            this.clearSelection();
+            return;
+        }
+        // menu commands and hotkeys (Ctrl+C, Ctrl+B, Ctrl+D…)
+        if (this.host.key(e)) {
+            e.preventDefault();
+            return;
+        }
+        // a character starts typing in the cell
+        if (k.length === 1 && !ctrl && !e.altKey) {
+            e.preventDefault();
+            const { r, c } = this.sel.active;
+            if (this.sheet.cell(r, c)?.structure) {
+                this.host.flash('This cell holds a structure: double-click to change it, or press Delete first to type here.');
+                return;
+            }
+            this.editCell(k);
+        }
+    }
+    /** Delete: empty the selected cells (keeping their formatting). */
+    clearSelection() {
+        const wb = this.wb;
+        const s = wb.sheet;
+        const areas = this.areas();
+        wb.edit('Clear', () => { for (const r of areas)
+            s.clear(r, 'contents'); }, this.place());
+        this.copied = null;
+        this.host.cancelCopy?.(true);
+        this.metricsKey = '';
+        this.render();
+    }
+    // ---------------------------------------------------------------- the mouse
+    viewPoint(e) {
+        const b = this.scroller.getBoundingClientRect();
+        return { x: e.clientX - b.left, y: e.clientY - b.top };
+    }
+    /** Near a column or row border on the headers (for resizing): which one. */
+    borderAt(x, y) {
+        if (y < this.HH && x > this.HW) {
+            const g = this.regionAt(x, y);
+            const sheetX = x - g.x + g.ox;
+            const c = this.cols.at(sheetX);
+            const left = this.cols.pos(c), right = left + this.cols.size(c);
+            if (right - sheetX <= 4)
+                return { kind: 'col', index: c };
+            if (sheetX - left <= 3 && c > 0) {
+                let p = c - 1;
+                while (p > 0 && this.cols.size(p) === 0)
+                    p--;
+                if (this.cols.size(p) > 0)
+                    return { kind: 'col', index: p };
+            }
+        }
+        if (x < this.HW && y > this.HH) {
+            const g = this.regionAt(x, y);
+            const sheetY = y - g.y + g.oy;
+            const r = this.rows.at(sheetY);
+            const top = this.rows.pos(r), bottom = top + this.rows.size(r);
+            if (bottom - sheetY <= 3)
+                return { kind: 'row', index: r };
+            if (sheetY - top <= 2 && r > 0) {
+                // (the border under a hidden row is the visible row's above it)
+                let p = r - 1;
+                while (p > 0 && this.rows.size(p) === 0)
+                    p--;
+                if (this.rows.size(p) > 0)
+                    return { kind: 'row', index: p };
+            }
+        }
+        return null;
+    }
+    /** On the fill handle (the small square at the selection's corner)? */
+    onFillHandle(x, y) {
+        const R = growToMerges(this.sheet, this.sel.range);
+        const rect = this.cellRect(R.r2, R.c2);
+        if (!rect)
+            return false;
+        const hx = rect.x + rect.w, hy = rect.y + rect.h;
+        const m = this.sheet.mergeAt(R.r2, R.c2);
+        if (m)
+            return false;
+        return Math.abs(x - hx) <= 5 && Math.abs(y - hy) <= 5 && R.r2 < MAX_ROWS - 1;
+    }
+    onDown(e) {
+        if (!this.wb || !dragPress(e))
+            return;
+        if (this.input.el.contains(e.target))
+            return;
+        const { x, y } = this.viewPoint(e);
+        if (x > this.scroller.clientWidth || y > this.scroller.clientHeight)
+            return; // the scroll bars
+        e.preventDefault();
+        if (this.overDrop(x, y)) {
+            this.commitEdit();
+            if (!this.editing)
+                this.openDropDown();
+            return;
+        }
+        if (this.outlineClick(x, y))
+            return;
+        if (this.pageGrid && this.headerFooterAt(x, y) && e.detail >= 2) {
+            this.commitEdit();
+            this.host.headerFooter?.();
+            return;
+        }
+        const pb = this.breakAt(x, y);
+        if (pb) {
+            this.commitEdit();
+            this.scroller.setPointerCapture(e.pointerId);
+            this.drag = { kind: 'break', pointer: e.pointerId, axis: pb.axis, from: pb.at };
+            this.breakPreview = { axis: pb.axis, at: pb.axis === 'row' ? y : x };
+            return;
+        }
+        const fb = this.filterButtonAt(x, y);
+        if (fb !== null) {
+            this.commitEdit();
+            const rect = this.cellRect(this.sheet.filter.range.r1, fb);
+            if (!rect)
+                return;
+            const b = this.scroller.getBoundingClientRect();
+            this.host.filterMenu(fb, { x: b.left + rect.x + rect.w - 16, y: b.top + rect.y + rect.h });
+            return;
+        }
+        const onObj = this.pointing() ? null : this.objectAt(x, y);
+        if (onObj) {
+            this.commitEdit();
+            this.scroller.focus({ preventScroll: true });
+            this.scroller.setPointerCapture(e.pointerId);
+            this.pickObject(onObj.o.id);
+            this.drag = { kind: 'object', pointer: e.pointerId, id: onObj.o.id, how: onObj.how, x0: x, y0: y, orig: onObj.o, moved: false };
+            return;
+        }
+        if (this.objSel !== null)
+            this.pickObject(null);
+        const onChart = this.pointing() ? null : this.chartAt(x, y);
+        if (onChart) {
+            this.commitEdit();
+            this.scroller.focus({ preventScroll: true });
+            this.scroller.setPointerCapture(e.pointerId);
+            // the second click on a treemap or decomposition tree opens it up (openChartPart)
+            const wasSelected = this.chartSel === onChart.chart.id;
+            this.pickChart(onChart.chart.id);
+            this.drag = { kind: 'chart', pointer: e.pointerId, id: onChart.chart.id, how: onChart.how, series: onChart.series, x0: x, y0: y, orig: onChart.chart, moved: false, wasSelected };
+            return;
+        }
+        if (this.chartSel !== null)
+            this.pickChart(null);
+        const bar = this.splitBarAt(x, y);
+        if (bar) {
+            this.commitEdit();
+            this.scroller.setPointerCapture(e.pointerId);
+            this.drag = { kind: 'split', pointer: e.pointerId, axis: bar };
+            return;
+        }
+        const border = this.borderAt(x, y);
+        if (border) {
+            this.commitEdit();
+            this.scroller.setPointerCapture(e.pointerId);
+            const s = this.sheet;
+            if (border.kind === 'col')
+                this.drag = { kind: 'resize-col', col: border.index, start: x, size: this.colWidth(border.index), orig: s.colWidths.get(border.index), pointer: e.pointerId };
+            else
+                this.drag = { kind: 'resize-row', row: border.index, start: y, size: this.rowHeight(border.index), orig: s.rowHeights.get(border.index), pointer: e.pointerId };
+            return;
+        }
+        const h = this.hit(x, y);
+        if (this.pointing() && h.where === 'cell') {
+            this.scroller.setPointerCapture(e.pointerId);
+            this.drag = { kind: 'point', pointer: e.pointerId, start: { r: h.r, c: h.c } };
+            this.putRef({ r1: h.r, c1: h.c, r2: h.r, c2: h.c });
+            this.input.focus();
+            return;
+        }
+        if (!this.editing)
+            this.scroller.focus({ preventScroll: true });
+        if (h.where === 'cell' && !this.editing && this.onFillHandle(x, y)) {
+            this.scroller.setPointerCapture(e.pointerId);
+            const src = growToMerges(this.sheet, this.sel.range);
+            this.drag = { kind: 'fill', src, to: src, pointer: e.pointerId, ctrl: e.ctrlKey || e.altKey };
+            return;
+        }
+        this.commitEdit();
+        // typing that broke its cell's rule stays until its alert is answered
+        if (this.editing)
+            return;
+        // a cell's link: Ctrl+click follows it (or a plain click, if Edit > Typing and Spelling says so)
+        if (h.where === 'cell' && !e.shiftKey && !e.altKey) {
+            const link = this.linkOf(h.r, h.c);
+            if (link && (e.ctrlKey || e.metaKey || !typingPrefs.linkCtrlClick)) {
+                this.selectCell(h.r, h.c);
+                void followLink(link);
+                return;
+            }
+        }
+        this.scroller.setPointerCapture(e.pointerId);
+        if (h.where === 'corner') {
+            this.select({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 }, this.sel.active, this.sel.active, false);
+            return;
+        }
+        if (h.where === 'col') {
+            if (e.shiftKey)
+                this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false);
+            else
+                this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c }, { r: 0, c: h.c }, false);
+            this.drag = { kind: 'cols', pointer: e.pointerId };
+            return;
+        }
+        if (h.where === 'row') {
+            if (e.shiftKey)
+                this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false);
+            else
+                this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: this.firstVisibleCol() }, { r: h.r, c: 0 }, false);
+            this.drag = { kind: 'rows', pointer: e.pointerId };
+            return;
+        }
+        if (e.shiftKey)
+            this.extendTo(h.r, h.c, false);
+        else if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+            // Ctrl+click: another block, keeping those selected (as in Excel)
+            const sel = this.sel, m = this.sheet.mergeAt(h.r, h.c);
+            this.select(m ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c }, { r: m?.r1 ?? h.r, c: m?.c1 ?? h.c }, undefined, false, [...(sel.more ?? []), sel.range]);
+        }
+        else
+            this.selectCell(h.r, h.c);
+        this.drag = { kind: 'select', pointer: e.pointerId };
+    }
+    /** How many rows (columns) of the standard size fit in the window. */
+    visibleRows() {
+        return Math.floor((this.scroller.clientHeight - this.HH) / (DEFAULT_ROW_H * this.zoom));
+    }
+    visibleCols() {
+        return Math.floor((this.scroller.clientWidth - this.HW) / (DEFAULT_COL_W * this.zoom));
+    }
+    firstVisibleRow() {
+        const f = this.frozen();
+        return this.rows.at(this.scroller.scrollTop + f.FH + f.FY);
+    }
+    firstVisibleCol() {
+        const f = this.frozen();
+        return this.cols.at(this.scroller.scrollLeft + f.FW + f.FX);
+    }
+    onMove(e) {
+        if (!this.wb)
+            return;
+        const { x, y } = this.viewPoint(e);
+        const d = this.drag;
+        if (!d) {
+            // cursors and tips
+            const ob = this.objectAt(x, y);
+            if (ob) {
+                const cur = { move: 'move', start: 'crosshair', end: 'crosshair', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' };
+                this.scroller.style.cursor = this.objSel === ob.o.id ? cur[ob.how] : 'pointer';
+                if (this.hoverTip !== (ob.o.descr ?? '')) {
+                    this.hoverTip = ob.o.descr ?? '';
+                    this.scroller.title = this.hoverTip;
+                }
+                this.setHovered(null);
+                return;
+            }
+            const ch = this.chartAt(x, y);
+            if (ch) {
+                const cur = { move: 'move', label: 'move', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' };
+                this.scroller.style.cursor = this.chartSel === ch.chart.id ? cur[ch.how] : 'pointer';
+                if (this.hoverTip) {
+                    this.hoverTip = '';
+                    this.scroller.title = '';
+                }
+                this.setHovered(null);
+                return;
+            }
+            const brk = this.breakAt(x, y);
+            if (brk) {
+                this.scroller.style.cursor = brk.axis === 'row' ? 'row-resize' : 'col-resize';
+                return;
+            }
+            if ((this.OW && x < this.OW) || (this.OH && y < this.OH)) {
+                this.scroller.style.cursor = 'pointer';
+                return;
+            }
+            const border = this.borderAt(x, y);
+            const h = this.hit(x, y);
+            const bar = this.splitBarAt(x, y);
+            this.setHovered(h.where === 'cell' && this.sheet?.noteAt(h.r, h.c) ? { r: h.r, c: h.c } : null);
+            this.scroller.style.cursor = bar ? (bar === 'row' ? 'row-resize' : 'col-resize') : border ? (border.kind === 'col' ? 'col-resize' : 'row-resize')
+                : this.filterButtonAt(x, y) !== null ? 'pointer'
+                    : !this.editing && h.where === 'cell' && this.onFillHandle(x, y) ? 'crosshair'
+                        : h.where === 'col' ? 's-resize' : h.where === 'row' ? 'e-resize'
+                            // a structure: a hand, since a double-click opens it for drawing
+                            : h.where === 'cell' && this.painter ? BRUSH
+                                : h.where === 'cell' && this.sheet?.cell(h.r, h.c)?.structure ? 'pointer' : 'cell';
+            const overDrop = this.overDrop(x, y);
+            if (overDrop)
+                this.scroller.style.cursor = 'pointer';
+            // a note's card says what a tip would (and the drop-down's button what it is)
+            const tip = overDrop ? 'Choose from the list (Alt+Down)' : h.where === 'cell' && !this.sheet?.noteAt(h.r, h.c) ? this.tipFor(h.r, h.c) : '';
+            if (tip !== this.hoverTip) {
+                this.hoverTip = tip;
+                this.scroller.title = tip;
+            }
+            return;
+        }
+        if (e.pointerId !== d.pointer)
+            return;
+        if (d.kind === 'chart') {
+            this.dragChart(d, x, y);
+            return;
+        }
+        if (d.kind === 'split') {
+            this.splitPreview = { axis: d.axis, at: d.axis === 'row' ? y : x };
+            this.render();
+            return;
+        }
+        if (d.kind === 'break') {
+            this.breakPreview = { axis: d.axis, at: d.axis === 'row' ? y : x };
+            this.render();
+            return;
+        }
+        if (d.kind === 'object') {
+            this.dragObject(d, x, y, e.shiftKey);
+            return;
+        }
+        this.autoScroll(x, y);
+        const h = this.hit(Math.max(this.HW + 1, x), Math.max(this.HH + 1, y));
+        switch (d.kind) {
+            case 'select':
+                this.extendTo(h.r, h.c, false);
+                break;
+            case 'cols':
+                this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false);
+                break;
+            case 'rows':
+                this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false);
+                break;
+            case 'resize-col': {
+                const w = Math.max(0, d.size + (x - d.start) / this.zoom);
+                this.previewSize('col', d.col, w);
+                break;
+            }
+            case 'resize-row': {
+                const hh = Math.max(0, d.size + (y - d.start) / this.zoom);
+                this.previewSize('row', d.row, hh);
+                break;
+            }
+            case 'fill': {
+                // fill goes one way: down, up, right or left, whichever the pointer has gone furthest
+                const s = d.src;
+                const downBy = h.r - s.r2, upBy = s.r1 - h.r, rightBy = h.c - s.c2, leftBy = s.c1 - h.c;
+                const best = Math.max(downBy, upBy, rightBy, leftBy);
+                let to = s;
+                if (best > 0) {
+                    if (best === downBy)
+                        to = { ...s, r2: h.r };
+                    else if (best === upBy)
+                        to = { ...s, r1: h.r };
+                    else if (best === rightBy)
+                        to = { ...s, c2: h.c };
+                    else
+                        to = { ...s, c1: h.c };
+                }
+                d.to = to;
+                d.ctrl = e.ctrlKey || e.altKey;
+                this.render();
+                break;
+            }
+            case 'point': {
+                this.putRef(normRange({ r1: d.start.r, c1: d.start.c, r2: h.r, c2: h.c }));
+                break;
+            }
+        }
+    }
+    sizePreview = null;
+    /** A split bar being dragged: where it would go. */
+    splitPreview = null;
+    previewSize(kind, index, size) {
+        this.sizePreview = { kind, index, size };
+        const s = this.sheet;
+        if (!this.autoDrag || this.autoDrag.sheet !== s)
+            this.startAutoDrag(s, kind === 'col' ? index : -1);
+        // show it at once, without recording each step
+        const map = kind === 'col' ? s.colWidths : s.rowHeights;
+        map.set(index, Math.round(size));
+        this.metricsKey = '';
+        this.render();
+        this.host.flash(kind === 'col' ? `Width: ${Math.round(size)} pixels` : `Height: ${Math.round(size)} pixels`, 800);
+    }
+    onUp(e) {
+        const d = this.drag;
+        if (!d || e.pointerId !== d.pointer)
+            return;
+        this.drag = null;
+        if (this.scroller.hasPointerCapture(e.pointerId))
+            this.scroller.releasePointerCapture(e.pointerId);
+        const wb = this.wb;
+        const s = wb.sheet;
+        if (d.kind === 'split') {
+            const p = this.splitPreview;
+            this.splitPreview = null;
+            if (p)
+                this.dropSplitBar(p.axis, p.at);
+            this.render();
+            return;
+        }
+        if (d.kind === 'break') {
+            const p = this.breakPreview;
+            this.breakPreview = null;
+            if (p) {
+                // the nearest edge between rows (or columns) to where it was let go
+                const { x, y } = this.viewPoint(e);
+                const g = this.regionAt(x, y);
+                const axis = d.axis === 'row' ? this.rows : this.cols;
+                const at = d.axis === 'row' ? y - g.y + g.oy : x - g.x + g.ox;
+                let i = axis.at(at);
+                if (at - axis.pos(i) > axis.size(i) / 2)
+                    i++;
+                const ps = s.pageSetup;
+                if (i > 0 && i !== d.from) {
+                    const key = d.axis === 'row' ? 'rowBreaks' : 'colBreaks';
+                    // fitting to pages ignores breaks put in by hand, so dragging one turns fitting off (as Excel does)
+                    wb.edit('Move Page Break', () => s.setPageSetup(withSetup(ps, { [key]: toggleBreak(toggleBreak(ps?.[key], d.from, false), i, true), fit: undefined })), this.place());
+                    this.host.changed();
+                }
+            }
+            this.render();
+            return;
+        }
+        if (d.kind === 'object') {
+            const p = this.objPreview;
+            this.objPreview = null;
+            if (p && d.moved)
+                this.replaceObject(p, d.how === 'move' ? 'Move' : 'Resize');
+            this.render();
+            return;
+        }
+        if (d.kind === 'chart') {
+            const p = this.chartPreview;
+            this.chartPreview = null;
+            if (p && d.moved)
+                this.replaceChart(p, d.how === 'move' ? 'Move Chart' : d.how === 'label' ? 'Move Equation' : 'Resize Chart');
+            else if (!d.moved && d.wasSelected && d.how === 'move' && ['treemap', 'decomp'].includes(d.orig.kind))
+                this.openChartPart(d.orig, d.x0, d.y0);
+            this.render();
+            return;
+        }
+        if ((d.kind === 'resize-col' || d.kind === 'resize-row') && this.sizePreview) {
+            const p = this.sizePreview;
+            this.sizePreview = null;
+            this.autoDrag = null;
+            const map = p.kind === 'col' ? s.colWidths : s.rowHeights;
+            // put the old size back so the change is recorded (and undoable)
+            if (d.orig === undefined)
+                map.delete(p.index);
+            else
+                map.set(p.index, d.orig);
+            const sel = this.sel.range;
+            const whole = p.kind === 'col' ? sel.r1 === 0 && sel.r2 >= MAX_ROWS - 1 && p.index >= sel.c1 && p.index <= sel.c2 : sel.c1 === 0 && sel.c2 >= MAX_COLS - 1 && p.index >= sel.r1 && p.index <= sel.r2;
+            wb.edit(p.kind === 'col' ? 'Column Width' : 'Row Height', () => {
+                // with several whole columns (or rows) selected, they all get the new size
+                // (as far as the cells in use go, and always as far as the one dragged)
+                const from = whole ? (p.kind === 'col' ? sel.c1 : sel.r1) : p.index, to = whole ? lastLine(sel, p.kind === 'col' ? 'col' : 'row', p.kind === 'col' ? s.lastCol : s.lastRow) : p.index;
+                for (let i = from; i <= Math.max(from, to, p.index); i++) {
+                    if (p.kind === 'col')
+                        s.setColWidth(i, p.size);
+                    else
+                        s.setRowHeight(i, p.size);
+                }
+            }, this.place());
+            this.metricsKey = '';
+            this.render();
+        }
+        else if (d.kind === 'fill' && !sameRange(d.src, d.to) && this.fillFits(d.to)) {
+            const src = d.src;
+            const series = this.fillSeries(s, src, d.ctrl);
+            wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
+            this.select(d.to, this.sel.active, this.sel.anchor, false);
+        }
+        else if (d.kind === 'point') {
+            this.input.focus();
+        }
+        else if ((d.kind === 'select' || d.kind === 'rows' || d.kind === 'cols') && this.painter) {
+            this.painter();
+        }
+        this.render();
+    }
+    /** The browser took the pointer over (a touch pan): end the drag as if it had never been, without changing anything. */
+    onCancel(e) {
+        const d = this.drag;
+        if (!d || e.pointerId !== d.pointer)
+            return;
+        this.drag = null;
+        if (this.scroller.hasPointerCapture?.(e.pointerId))
+            this.scroller.releasePointerCapture(e.pointerId);
+        // a size shown while dragging goes back to what it was (nothing was recorded for it)
+        const p = this.sizePreview;
+        if (p && (d.kind === 'resize-col' || d.kind === 'resize-row')) {
+            const map = p.kind === 'col' ? this.sheet.colWidths : this.sheet.rowHeights;
+            if (d.orig === undefined)
+                map.delete(p.index);
+            else
+                map.set(p.index, d.orig);
+        }
+        this.sizePreview = null;
+        this.autoDrag = null;
+        this.chartPreview = null;
+        this.objPreview = null;
+        this.breakPreview = null;
+        this.splitPreview = null;
+        this.metricsKey = '';
+        this.render();
+    }
+    autoScroll(x, y) {
+        const sc = this.scroller;
+        const step = 18;
+        if (y > sc.clientHeight - 10)
+            sc.scrollTop += step;
+        else if (y < this.HH + 4 && sc.scrollTop > 0)
+            sc.scrollTop -= step;
+        if (x > sc.clientWidth - 10)
+            sc.scrollLeft += step;
+        else if (x < this.HW + 4 && sc.scrollLeft > 0)
+            sc.scrollLeft -= step;
+    }
+    onDouble(e) {
+        if (!this.wb)
+            return;
+        const { x, y } = this.viewPoint(e);
+        const bar = this.splitBarAt(x, y);
+        if (bar) {
+            this.dropSplitBar(bar, 0);
+            return;
+        }
+        const onObj = this.objectAt(x, y);
+        if (onObj) {
+            this.host.editObject?.(onObj.o.id);
+            return;
+        }
+        const onChart = this.chartAt(x, y);
+        if (onChart) {
+            this.host.editChart?.(onChart.chart.id);
+            return;
+        }
+        const border = this.borderAt(x, y);
+        if (border) {
+            this.autoFit(border.kind, border.index);
+            return;
+        }
+        const h = this.hit(x, y);
+        if (h.where !== 'cell')
+            return;
+        if (this.onFillHandle(x, y)) {
+            this.fillToEnd();
+            return;
+        }
+        this.selectCell(h.r, h.c);
+        const s = this.sheet;
+        const m = s.mergeAt(h.r, h.c);
+        if (s.cell(m?.r1 ?? h.r, m?.c1 ?? h.c)?.structure)
+            this.host.editStructure(m?.r1 ?? h.r, m?.c1 ?? h.c);
+        else
+            this.editCell();
+    }
+    /** Does a fill from these cells count on (1, 2 → 3; S1 → S2) or copy? As in Excel: a single number is copied (Ctrl counts on), anything else counts on (Ctrl copies). */
+    fillSeries(s, src, ctrl) {
+        // (only one cell can be a single number: the cells of a larger block aren't read at all)
+        const single = src.r1 === src.r2 && src.c1 === src.c2 && typeof readTyped(s.effectiveInput(src.r1, src.c1) ?? '').value === 'number';
+        return single ? ctrl : !ctrl;
+    }
+    /** Whether a fill over these cells is small enough to make (as Fill Down's, the typing's): if not, says so. */
+    fillFits(to) {
+        if ((to.r2 - to.r1 + 1) * (to.c2 - to.c1 + 1) <= MAX_CELLS)
+            return true;
+        this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
+        return false;
+    }
+    /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
+    fillToEnd() {
+        const wb = this.wb;
+        const s = wb.sheet;
+        const src = growToMerges(s, this.sel.range);
+        const filled = (r, c) => {
+            // (the guarded reader: a column past the last one is empty, not the next row's first cell)
+            const v = s.value(r, c);
+            return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
+        };
+        let end = src.r2;
+        for (const c of [src.c1 - 1, src.c2 + 1]) {
+            if (c < 0)
+                continue;
+            let r = src.r2;
+            while (r + 1 <= s.lastRow + 1 && filled(r + 1, c))
+                r++;
+            end = Math.max(end, r);
+        }
+        if (end === src.r2)
+            return;
+        const to = { ...src, r2: end };
+        if (!this.fillFits(to))
+            return;
+        // as dragging the handle does: numbers and compound numbers count on, a single number is copied
+        const series = this.fillSeries(s, src, false);
+        wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));
+        this.select(to, this.sel.active, this.sel.anchor, false);
+    }
+    /** Make a column as wide (or a row as tall) as its contents need. */
+    autoFit(kind, index) {
+        this.autoFitLines(kind, index, index);
+    }
+    /** Make columns (or rows) `from` to `to` as wide (tall) as their contents need: one step to undo, one drawing. */
+    autoFitLines(kind, from, to) {
+        const wb = this.wb;
+        const s = wb.sheet;
+        this.commitEdit();
+        wb.edit(kind === 'row' ? 'Row Height' : 'Column Width', () => {
+            for (let i = from; i <= to; i++) {
+                if (kind === 'row')
+                    s.setRowHeight(i, undefined);
+                else
+                    s.setColWidth(i, Math.max(24, Math.min(600, this.fittedWidth(s, i) || DEFAULT_COL_W)));
+            }
+        }, this.place());
+        this.metricsKey = '';
+        this.render();
+    }
+    /** How wide a column needs to be for what is in it (0 when it holds nothing). */
+    fittedWidth(s, index) {
+        let w = 0;
+        for (const k of s.keysIn({ r1: 0, c1: index, r2: Math.max(0, s.lastRow), c2: index })) {
+            const r = rowOf(k);
+            const c = s.cells.get(k);
+            const style = s.styleAt(r, index);
+            if (c.structure)
+                w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * PAD);
+            const value = s.values.get(k) ?? null;
+            const look = this.chemLook(style, value, typeof value === 'string' ? runsOf(c) : undefined);
+            if (c.structure)
+                continue;
+            w = Math.max(w, (look?.chem ? this.piecesWidth(s.shownText(r, index), look) / this.zoom : this.textWidth(s.shownText(r, index), this.font(style, 1))) + 10);
+        }
+        // property columns: their worked-out values count too
+        if (s.colDefs.has(index))
+            for (let r = 0; r <= s.lastDataRow; r++) {
+                const style = s.styleAt(r, index);
+                w = Math.max(w, this.textWidth(s.shownText(r, index), this.font(style, 1)) + 10);
+            }
+        return w;
+    }
+    onContext(e) {
+        e.preventDefault();
+        if (!this.wb)
+            return;
+        const { x, y } = this.viewPoint(e);
+        const onObj = this.objectAt(x, y);
+        if (onObj) {
+            this.commitEdit();
+            this.pickObject(onObj.o.id);
+            this.host.contextMenu(e.clientX, e.clientY, 'object');
+            return;
+        }
+        const onChart = this.chartAt(x, y);
+        if (onChart) {
+            this.commitEdit();
+            this.pickChart(onChart.chart.id);
+            this.host.contextMenu(e.clientX, e.clientY, 'chart');
+            return;
+        }
+        const h = this.hit(x, y);
+        this.commitEdit();
+        const R = this.sel.range;
+        if (h.where === 'cell' && !inRange(R, h.r, h.c))
+            this.selectCell(h.r, h.c);
+        if (h.where === 'col' && !(h.c >= R.c1 && h.c <= R.c2 && R.r1 === 0 && R.r2 >= MAX_ROWS - 1))
+            this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: 0, c: h.c });
+        if (h.where === 'row' && !(h.r >= R.r1 && h.r <= R.r2 && R.c1 === 0 && R.c2 >= MAX_COLS - 1))
+            this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: 0 });
+        this.host.contextMenu(e.clientX, e.clientY, h.where === 'col' ? 'col' : h.where === 'row' ? 'row' : 'cell');
+    }
+    onWheel(e) {
+        if (!(e.ctrlKey || e.metaKey)) {
+            this.wheelPane(e);
+            return;
+        }
+        e.preventDefault();
+        this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    }
+    /** The wheel over a split window's upper or left pane scrolls that pane. */
+    wheelPane(e) {
+        if (!this.sheet)
+            return;
+        const { SH, SW, x0, y0 } = this.frozen();
+        if (!SH && !SW)
+            return;
+        const { x, y } = this.viewPoint(e);
+        const inTop = !!SH && y >= this.HH && y < y0, inLeft = !!SW && x >= this.HW && x < x0;
+        if (!inTop && !inLeft)
+            return;
+        e.preventDefault();
+        const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+        let dx = e.deltaX * k, dy = e.deltaY * k;
+        if (e.shiftKey && !dx) {
+            dx = dy;
+            dy = 0;
+        }
+        const p = this.panes();
+        if (inTop)
+            p.top = Math.max(0, Math.min(this.rows.total, p.top + dy));
+        else
+            this.scroller.scrollTop += dy;
+        if (inLeft)
+            p.left = Math.max(0, Math.min(this.cols.total, p.left + dx));
+        else
+            this.scroller.scrollLeft += dx;
+        this.growExtent();
+        this.render();
+    }
+    /** A split bar let go at a point: the split moves to the nearest row or column edge (or goes, at the edge of the grid). */
+    dropSplitBar(axis, at) {
+        const s = this.sheet, wb = this.wb;
+        const cur = s.split ?? { rows: 0, cols: 0 };
+        // the upper pane is as tall as the rows above the split (the left pane as wide as the columns left of it)
+        let n = 0;
+        if (axis === 'row' && at > this.HH + 4)
+            n = Math.max(1, this.rows.at(at - this.HH + this.rows.size(0) / 2));
+        if (axis === 'col' && at > this.HW + 4)
+            n = Math.max(1, this.cols.at(at - this.HW + this.cols.size(0) / 2));
+        // a pane can't push the other off the screen
+        if (axis === 'row' && at > this.scroller.clientHeight - 40)
+            n = 0;
+        if (axis === 'col' && at > this.scroller.clientWidth - 40)
+            n = 0;
+        const next = axis === 'row' ? { rows: n, cols: cur.cols } : { rows: cur.rows, cols: n };
+        wb.edit(next.rows || next.cols ? 'Move Split' : 'Remove Split', () => s.setSplit(next), this.place());
+        this.metricsKey = '';
+    }
+    /** View > Sheet > Split: split the window above and left of a cell (the top left cell: no split), each pane scrolled to go on from the one before. */
+    splitAt(rows, cols) {
+        const s = this.sheet, wb = this.wb;
+        if (!s || !wb)
+            return;
+        this.layout();
+        // (with panes frozen from a row further down, the window showed from there)
+        const f = this.frozen();
+        const keepTop = this.scroller.scrollTop + f.FY, keepLeft = this.scroller.scrollLeft + f.FX;
+        // (frozen panes and a split don't go together: freezing is undone in the same step)
+        wb.edit(rows || cols ? 'Split' : 'Remove Split', () => { if (rows || cols)
+            s.setFrozen(0, 0); s.setSplit(rows || cols ? { rows, cols } : null); }, this.place());
+        this.metricsKey = '';
+        this.layout();
+        // the upper and left panes show what showed there; the others go on from them
+        this.paneScroll.set(s, { top: rows ? keepTop : 0, left: cols ? keepLeft : 0 });
+        if (rows)
+            this.scroller.scrollTop = keepTop + this.rows.pos(rows);
+        if (cols)
+            this.scroller.scrollLeft = keepLeft + this.cols.pos(cols);
+        this.render();
+    }
+    /**
+     * Where Freeze Panes freezes from, as Excel does: the top left cell in view (of a split window's
+     * upper and left panes, or of the frozen part when panes are frozen already). Rows and columns
+     * from there to the active cell (or a split's bars) stay in view. A cell at the top (left) edge
+     * of the window freezes no rows (columns); one out of view above or left of it freezes from row 1
+     * or column A instead.
+     */
+    freezePlace() {
+        const s = this.sheet;
+        this.layout();
+        const f = this.frozen();
+        const sp = !f.fr && !f.fc ? s.split : null;
+        if (sp) {
+            // the rows and columns showing in the upper and left panes
+            const p = this.panes();
+            const top = sp.rows ? this.rows.at(p.top) : 0, left = sp.cols ? this.cols.at(p.left) : 0;
+            return {
+                rows: sp.rows ? Math.max(top + 1, this.rows.at(p.top + f.SH)) : 0,
+                cols: sp.cols ? Math.max(left + 1, this.cols.at(p.left + f.SW)) : 0,
+                top, left,
+            };
+        }
+        const vt = f.fr ? f.ft : this.firstVisibleRow(), vl = f.fc ? f.fl : this.firstVisibleCol();
+        const { r, c } = this.sel.active;
+        // (a cell at the top edge of the window, with rows above it out of view: no rows frozen; likewise columns)
+        return { rows: r === vt ? 0 : r, cols: c === vl ? 0 : c, top: r > vt ? vt : 0, left: c > vl ? vl : 0 };
+    }
+    /** The first row and column of the part that scrolls, as in view now (to freeze from). */
+    viewTopLeft() {
+        this.layout();
+        const f = this.frozen();
+        return { r: f.fr ? f.ft : this.firstVisibleRow(), c: f.fc ? f.fl : this.firstVisibleCol() };
+    }
+    /** Whether this many frozen rows and columns, from row `top` and column `left`, leave room in the window for the part that scrolls. */
+    roomToFreeze(rows, cols, top = 0, left = 0) {
+        const vh = this.scroller.clientHeight, vw = this.scroller.clientWidth;
+        // (a window with no size yet, as before it is shown, has no limit)
+        if (!vh || !vw)
+            return true;
+        this.layout();
+        const t = rows ? Math.min(top, rows - 1) : 0, l = cols ? Math.min(left, cols - 1) : 0;
+        return this.rows.pos(rows) - this.rows.pos(t) <= vh - this.HH - 60 && this.cols.pos(cols) - this.cols.pos(l) <= vw - this.HW - 60;
+    }
+    /**
+     * Before panes are frozen (up to row `rows` and column `cols`, see freezePlace) or unfrozen: what
+     * keeps the cells below and right of the frozen part where they were on the screen. Call what it
+     * returns once the panes are changed.
+     */
+    keepPlaceForFreeze(rows = 0, cols = 0) {
+        const s = this.sheet;
+        if (!s)
+            return () => undefined;
+        this.layout();
+        const f = this.frozen();
+        const sp = !f.fr && !f.fc ? s.split : null;
+        const sc = this.scroller;
+        // a split window's lower and right panes go on from where the frozen part ends (without a split,
+        // layout scrolls by the change in where the frozen part starts, Undo and Redo included)
+        const y = sp?.rows ? Math.max(0, sc.scrollTop - this.rows.pos(rows || sp.rows)) : null;
+        const x = sp?.cols ? Math.max(0, sc.scrollLeft - this.cols.pos(cols || sp.cols)) : null;
+        return () => {
+            this.metricsKey = '';
+            this.layout();
+            if (y !== null)
+                sc.scrollTop = y;
+            if (x !== null)
+                sc.scrollLeft = x;
+            this.render();
+        };
+    }
+    /** Told when the zoom changes (the status bar's slider and percent). */
+    onZoom;
+    setZoom(z) {
+        const was = this.zoom, sc = this.scroller;
+        this.zoom = Math.max(0.25, Math.min(4, Math.round(z * 100) / 100));
+        this.metricsKey = '';
+        // the same cells stay at the top left: the scroll is in pixels, and they are bigger or smaller now
+        if (this.sheet && this.zoom !== was) {
+            const top = sc.scrollTop / was, left = sc.scrollLeft / was;
+            this.layout();
+            sc.scrollTop = top * this.zoom;
+            sc.scrollLeft = left * this.zoom;
+        }
+        this.render();
+        this.onZoom?.();
+        this.host.flash(`Zoom ${Math.round(this.zoom * 100)}%`, 900);
+    }
+    // ---------------------------------------------------------------- notes, drop-downs and input messages
+    setHovered(cell) {
+        const was = this.hovered;
+        if (was === cell || (was && cell && was.r === cell.r && was.c === cell.c))
+            return;
+        this.hovered = cell;
+        this.host.hoverNote?.(cell, cell ? this.screenRect(cell.r, cell.c) : null);
+    }
+    /** A cell's box on the screen (for cards and menus beside it), or null when out of sight. */
+    screenRect(r, c) {
+        const rect = this.cellRect(r, c);
+        if (!rect)
+            return null;
+        const b = this.scroller.getBoundingClientRect();
+        return new DOMRect(b.left + rect.x, b.top + rect.y, rect.w, rect.h);
+    }
+    /** A cell's box within the scrolling area (for boxes laid over the cells there). */
+    layerRect(r, c) {
+        const rect = this.cellRect(r, c);
+        return rect ? { x: rect.x + this.scroller.scrollLeft, y: rect.y + this.scroller.scrollTop, w: rect.w, h: rect.h } : null;
+    }
+    /** The list rule of the active cell, when it shows a drop-down. */
+    dropRule() {
+        const s = this.sheet;
+        if (!s || s.dashboard || !s.validations.length)
+            return undefined;
+        const v = s.validationAt(this.sel.active.r, this.sel.active.c);
+        return v?.kind === 'list' && !v.noDropDown ? v : undefined;
+    }
+    /** The drop-down button beside the active cell (view coordinates), when it has one. */
+    dropBtn = null;
+    overDrop(x, y) {
+        const b = this.dropBtn;
+        return !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+    }
+    drawDropButton() {
+        this.dropBtn = null;
+        if (!this.dropRule() || this.chartSel !== null)
+            return;
+        const { r, c } = this.sel.active;
+        const rect = this.cellRect(r, c);
+        if (!rect)
+            return;
+        const size = Math.max(12, Math.min(17, rect.h - 1));
+        // just right of the cell, as Excel puts it
+        const x = rect.x + rect.w + 1, y = rect.y + rect.h - size;
+        if (x < this.HW || y < this.HH)
+            return;
+        const ctx = this.ctx;
+        ctx.fillStyle = '#f3f4f6';
+        ctx.strokeStyle = '#9aa3b5';
+        ctx.lineWidth = 1;
+        ctx.fillRect(x, y, size, size);
+        ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+        ctx.fillStyle = '#3a414d';
+        ctx.beginPath();
+        ctx.moveTo(x + size * 0.28, y + size * 0.4);
+        ctx.lineTo(x + size * 0.72, y + size * 0.4);
+        ctx.lineTo(x + size * 0.5, y + size * 0.66);
+        ctx.fill();
+        this.dropBtn = { x, y, w: size, h: size };
+    }
+    /** Open the active cell's drop-down (its list, or the column's entries, as Excel's Pick From Drop-down List). */
+    openDropDown() {
+        const s = this.sheet;
+        if (!s || this.editing)
+            return;
+        const { r, c } = this.sel.active;
+        const rect = this.screenRect(r, c);
+        if (!rect)
+            return;
+        this.host.dropDown?.(r, c, { x: rect.left, y: rect.bottom });
+    }
+    placePrompt() {
+        const box = this.promptBox;
+        const s = this.sheet;
+        const v = s && !s.dashboard && s.validations.length && this.chartSel === null ? s.validationAt(this.sel.active.r, this.sel.active.c) : undefined;
+        const text = v && !v.hidePrompt ? (v.prompt ?? '') : '';
+        const title = v && !v.hidePrompt ? (v.promptTitle ?? '') : '';
+        const rect = text || title ? this.cellRect(this.sel.active.r, this.sel.active.c) : null;
+        if (!rect) {
+            box.hidden = true;
+            return;
+        }
+        const key = `${title}\n${text}`;
+        if (box.dataset.key !== key) {
+            box.dataset.key = key;
+            box.replaceChildren();
+            if (title) {
+                const b = document.createElement('b');
+                b.textContent = title;
+                box.append(b);
+            }
+            if (text) {
+                const p = document.createElement('div');
+                p.textContent = text;
+                box.append(p);
+            }
+        }
+        box.hidden = false;
+        // under the cell and a little to its right, as Excel shows it
+        box.style.left = `${rect.x + Math.min(rect.w / 2, 40) + this.scroller.scrollLeft}px`;
+        box.style.top = `${rect.y + rect.h + 6 + this.scroller.scrollTop}px`;
+    }
+    /** Red rings round the cells that break their rules (Data > Circle Invalid Data). */
+    drawCircles(regions) {
+        const s = this.sheet;
+        if (!this.circleInvalid || !s.validations.length || !regions.length)
+            return;
+        if (!this.circles || this.circles.gen !== s.valuesGen || this.circles.sheet !== s || this.circles.rules !== s.validations) {
+            this.circles = { gen: s.valuesGen, sheet: s, rules: s.validations, cells: invalidCells(s, this.wb.validationHost(s)) };
+        }
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(this.HW, this.HH, this.scroller.clientWidth, this.scroller.clientHeight);
+        ctx.clip();
+        ctx.strokeStyle = '#e02020';
+        ctx.lineWidth = 1.6;
+        for (const { row, col } of this.circles.cells) {
+            if (s.hiddenRows.has(row) || s.hiddenCols.has(col))
+                continue;
+            const rect = this.cellRect(row, col);
+            if (!rect)
+                continue;
+            ctx.beginPath();
+            ctx.ellipse(rect.x + rect.w / 2, rect.y + rect.h / 2, rect.w / 2 + 4, rect.h / 2 + 3, 0, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+    /** How many cells break their rules on the sheet showing. */
+    invalidCount() {
+        const s = this.sheet;
+        return s && this.wb ? invalidCells(s, this.wb.validationHost(s)).length : 0;
+    }
+    /** A tip for a cell: an error's reason, or that a value was typed over a calculated one. */
+    /** Where a cell links to: its own link, or the address in its HYPERLINK formula. */
+    linkOf(r, c) {
+        const s = this.sheet;
+        if (!s)
+            return null;
+        return s.cell(r, c)?.link ?? linkOfFormula(s.formulas.get(keyOf(r, c)), (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
+    }
+    tipFor(r, c) {
+        const s = this.sheet;
+        const link = this.linkOf(r, c);
+        if (link)
+            return linkTip(link, typingPrefs.linkCtrlClick);
+        const v = s.values.get(keyOf(r, c));
+        if (isError(v)) {
+            const f = s.formulas.get(keyOf(r, c));
+            const problem = f ? this.wb.formulaProblem(f) : null;
+            return `${v.code}: ${problem ?? v.detail}`;
+        }
+        if (s.isOverride(r, c))
+            return 'A value typed over the calculated one (right-click ▸ Reset to Calculated restores it)';
+        if (s.cell(r, c)?.structure)
+            return 'Double-click to change the structure';
+        return '';
+    }
+    focus() {
+        if (this.sheet?.dashboard)
+            this.dash.el.focus({ preventScroll: true });
+        else if (this.editing)
+            this.input.focus();
+        else
+            this.scroller.focus({ preventScroll: true });
+    }
+    get hasFocus() {
+        return this.el.contains(document.activeElement);
+    }
+}
+const clampR = (r) => Math.max(0, Math.min(MAX_ROWS - 1, r));
+const clampC = (c) => Math.max(0, Math.min(MAX_COLS - 1, c));
+const sameRange = (a, b) => a.r1 === b.r1 && a.c1 === b.c1 && a.r2 === b.r2 && a.c2 === b.c2;
+import { popupMenu } from './popup-menu';
+import { dragPress } from './drag-press';
+export { popupMenu };
+/** The text a reference for the selection reads as in the name box (B3, or A1:C5). */
+export function selectionName(range) {
+    if (range.r1 === 0 && range.r2 >= MAX_ROWS - 1 && range.c1 === 0 && range.c2 >= MAX_COLS - 1)
+        return 'All';
+    if (range.r1 === 0 && range.r2 >= MAX_ROWS - 1)
+        return `${colName(range.c1)}:${colName(range.c2)}`;
+    if (range.c1 === 0 && range.c2 >= MAX_COLS - 1)
+        return `${range.r1 + 1}:${range.r2 + 1}`;
+    return rangeName(range);
+}
+export { cellName, normalizeFormula, formulaRefs, countOn };

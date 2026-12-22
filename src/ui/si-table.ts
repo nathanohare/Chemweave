@@ -108,7 +108,22 @@ export class SiTableEditor {
     this.el.append(this.grid, this.bottom());
     this.grid.addEventListener('paste', (e) => this.pasteEvent(e), true);
     this.grid.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.host.painter()) { e.preventDefault(); e.stopPropagation(); this.host.stopPainting(); } });
+    this.grid.addEventListener('keydown', (e) => this.tab(e));
     this.paint();
+  }
+
+  /**
+   * Tab and Shift+Tab go to the next cell and the one before with its text selected, as in Word:
+   * typing replaces it. From the last cell (or the first) the key goes on out of the table.
+   */
+  private tab(e: KeyboardEvent): void {
+    if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.isComposing) return;
+    const i = this.boxes.findIndex((b) => b.el === e.target);
+    const next = i < 0 ? undefined : this.boxes[i + (e.shiftKey ? -1 : 1)];
+    if (!next) return;
+    e.preventDefault();
+    next.el.focus();
+    getSelection()?.selectAllChildren(next.el);
   }
 
   /** Save what is being typed; done when every save of this table has been written. */

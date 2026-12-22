@@ -1,0 +1,47 @@
+// Group numbers for things grouped together (Atom.grp and the like). A file keeps one for each group
+// as a whole number from 1 up to GROUP_LIMIT, and a PowerPoint file drops one outside that when it is
+// read again (io/pptx-read.ts), so every place that hands a group a new number takes it from here: the
+// next number after the highest in use, and, once that would reach GROUP_LIMIT, the lowest free one.
+/** Group numbers are 1 up to, not including, this. */
+export const GROUP_LIMIT = 2 ** 30;
+/**
+ * A source of group numbers that are not in `used` and not given before: each the next above the
+ * highest `used` while that is below GROUP_LIMIT, else the lowest free number from 1.
+ */
+export function groupNumberSource(used) {
+    const taken = new Set();
+    let top = 0;
+    for (const n of used) {
+        taken.add(n);
+        if (Number.isInteger(n) && n > top && n < GROUP_LIMIT)
+            top = n;
+    }
+    let low = 0;
+    return () => {
+        let n;
+        if (top + 1 < GROUP_LIMIT)
+            n = ++top;
+        else {
+            do
+                low++;
+            while (taken.has(low) && low < GROUP_LIMIT);
+            n = low;
+        }
+        taken.add(n);
+        return n;
+    };
+}
+/** The group numbers in a drawing, except those of things `skip` names (`a` + id for an atom, `c` caption, `r` arrow, `s` shape). */
+export function groupsInUse(doc, skip) {
+    const out = [];
+    const lists = [['a', doc.atoms], ['c', doc.captions], ['r', doc.arrows], ['s', doc.shapes]];
+    for (const [k, m] of lists)
+        for (const e of m.values())
+            if (e.grp !== undefined && !skip?.(k + e.id))
+                out.push(e.grp);
+    return out;
+}
+/** A group number no one in the drawing has yet. */
+export function newGroupNumber(doc) {
+    return groupNumberSource(groupsInUse(doc))();
+}

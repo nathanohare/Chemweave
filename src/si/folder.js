@@ -1,0 +1,327 @@
+// Where an SI project's files are: a folder on this computer (the desktop app), or, for the
+// tests, a folder kept in memory. Paths inside it are relative and use "/".
+import { decodeUnmarked } from '../text/code-page';
+/**
+ * Where, at the project folder's top, Chemweave's own files for its special folder `name` (`build`,
+ * `snapshots`) land when there is no folder by that very name: a folder by it in other (ASCII)
+ * letter case (Build/) that the folder finds by the lower-case name too. That is a disk that
+ * doesn't tell case apart (Windows, macOS as set up out of the box), where Chemweave writes build/
+ * into the person's Build/. Chemweave never makes a Build/ itself, so that folder is the person's
+ * own and stays in the project's copies; only what Chemweave put in it is left out (ownInSpecial).
+ * On a disk that tells case apart, and in the web's folder in memory, null. Null when there is a
+ * folder by that very name, which is the one left out whole (build/ from every copy, snapshots/
+ * from snapshots; a project file keeps snapshots/).
+ */
+export async function sharedSpecialFolder(folder, top, name) {
+    let other = null;
+    for (const e of top) {
+        if (e.name === name)
+            return null;
+        // (ASCII letters only, tested before lower-casing: "\u212a" (KELVIN SIGN) lower-cases to "k")
+        if (other === null && e.folder && /^[a-z]+$/i.test(e.name) && e.name.toLowerCase() === name)
+            other = e.name;
+    }
+    // (asked only when there is one: a disk that tells case apart has no `name` beside it, nor does
+    // memory, which keeps every name as written)
+    return other !== null && (await folder.exists(name).catch(() => false)) ? other : null;
+}
+/**
+ * What Chemweave itself puts in its special folder, by the name inside it: in build/, the undo
+ * holding folder (UNDO_HOLDING); in snapshots/, the snapshots, by the very names Save Snapshot
+ * gives them (snapshot.ts saveSnapshot: date, time to the second, the label as a slug, a number
+ * in brackets for a second one), so a zip of the person's own named by a date is kept. Left out
+ * of the project's copies from a shared folder (sharedSpecialFolder).
+ */
+export function ownInSpecial(name, entry, folder) {
+    return name === 'build' ? folder && entry === 'chemweave-undo' : !folder && OWN_SNAPSHOT.test(entry);
+}
+const OWN_SNAPSHOT = /^\d{4}-\d{2}-\d{2}_\d{6}(?:_[a-z0-9_-]{1,48})?(?: \(\d+\))?\.zip$/;
+/** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
+const unguarded = (rel) => /^(\.lock$|build(\/|$))/.test(rel);
+/** Where Chemweave keeps files that Undo took away, until Redo puts them back (build/ is never part of the project). */
+export const UNDO_HOLDING = 'build/chemweave-undo';
+/** Whether `rel` is the project's trash folder or one entry directly inside it (or the same of the undo holding folder). */
+export function isTrashPath(rel) {
+    try {
+        return /^(trash|build\/chemweave-undo)(\/[^/]+)?$/.test(norm(rel));
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * Project text is UTF-8, but a file saved by another editor (Notepad's "ANSI", Windows-1252)
+ * is still read rather than failing (decodeUnmarked, as an instrument's report is read).
+ */
+export function decodeText(bytes) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe)
+        return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+    if (bytes[0] === 0xfe && bytes[1] === 0xff)
+        return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+    const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+    return decodeUnmarked(bytes.subarray(start));
+}
+/** A text file as the program works with it: line ends are "\n" whatever editor saved it (as SI Assistant reads them). */
+export function decodeTextFile(bytes) {
+    return decodeText(bytes).replace(/\r\n/g, '\n');
+}
+/** Something outside the project folder was asked for (a path with ".." in a project file). */
+export class SiPathError extends Error {
+}
+/** A path from the project folder, tidied; one that would leave the folder ("..") is refused. */
+/** For reading: a path outside the project is simply not there. */
+function inside(rel) {
+    try {
+        return norm(rel);
+    }
+    catch {
+        return null;
+    }
+}
+function norm(rel) {
+    const r = rel.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
+    if (r.split('/').some((x) => x === '..' || x === '.'))
+        throw new SiPathError(`“${rel}” is not a file of this project (a path in a project file points outside the project folder), so it was left alone.`);
+    return r;
+}
+const extOf = (p) => (/\.([^./]+)$/.exec(p)?.[1] ?? '').toLowerCase();
+/** SI project files Chemweave writes itself, so leftover `<base>.<pid>-<n>.saving` temp files from earlier versions are still ignored while user files like `x.1-2.saving` are kept. */
+const LEGACY_SI_TEMP_BASES = new Set([
+    'project.json', 'references.json', 'section.json', 'compound.json', 'scheme.json',
+    'front.json', 'entry.json', 'check.json', 'dismissed.json',
+    'chemweave-custom-text.json', 'chemweave-flags.json', 'chemweave-preview-format.json',
+    'chemweave-styles.json', 'dictionary.txt', 'source.json',
+]);
+/** A file the app or the system makes in a project folder for itself, never part of the project (matches src-tauri/src/si_file.rs app_file and ai.rs is_key_file_name). */
+export function isAppFile(name) {
+    if (name.toLowerCase().startsWith('ai-keys.json'))
+        return true;
+    if (name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || (name.startsWith('.~hidden-kept.') && name.endsWith('.writing')) || name.startsWith('.~lock.') || name.startsWith('.~sweep.'))
+        return true;
+    if (name.startsWith('.') && name.includes('.saving-'))
+        return true;
+    const m = /^(.+)\.\d+-\d+\.saving$/.exec(name);
+    if (!m)
+        return false;
+    const base = m[1];
+    return (base.startsWith('.~saving.') && base.length > '.~saving.'.length) || LEGACY_SI_TEMP_BASES.has(base.toLowerCase());
+}
+/** A folder kept in memory (for the tests, and for trying the SI Project tab without files). */
+export class MemoryFolder {
+    where;
+    files = new Map();
+    beforeChange = null;
+    /** The hidden files the project file it was opened from held (not the app's own): saving keeps these, and no other hidden file (as the desktop app's KEPT_HIDDEN, si_file.rs). */
+    keptHidden = new Set();
+    /** Files given another name when a project file was unpacked ("sections/aux.cdxml → sections/_aux.cdxml"). */
+    renamed = [];
+    /** The project's own folder in that file ("" at its top, or the one folder there): the paths in `renamed` start above it. */
+    renamedRoot = '';
+    constructor(where = 'memory') {
+        this.where = where;
+    }
+    async ask(rel) { if (this.beforeChange && !unguarded(rel))
+        await this.beforeChange(rel); }
+    async readText(rel) {
+        const b = this.files.get(inside(rel) ?? '\0');
+        return b ? decodeTextFile(b) : null;
+    }
+    async readBytes(rel) { return this.files.get(inside(rel) ?? '\0') ?? null; }
+    async writeText(rel, text) { const r = norm(rel); await this.ask(r); this.files.set(r, new TextEncoder().encode(text)); }
+    async writeBytes(rel, bytes) { const r = norm(rel); await this.ask(r); this.files.set(r, bytes); }
+    async exists(rel) {
+        const r = inside(rel);
+        if (r === null)
+            return false;
+        return this.files.has(r) || [...this.files.keys()].some((k) => k.startsWith(r + '/'));
+    }
+    async list(rel, extensions) {
+        const r = inside(rel);
+        if (r === null)
+            return [];
+        const want = new Set(extensions.map((e) => e.toLowerCase()));
+        // hidden and Office owner files are left out, as the desktop listing leaves them out
+        return [...this.files.keys()].filter((k) => {
+            if (r && !k.startsWith(r + '/'))
+                return false;
+            if (!want.has(extOf(k)))
+                return false;
+            const rest = r ? k.slice(r.length + 1) : k;
+            return !rest.split('/').some((s) => s.startsWith('.') || s.startsWith('~$'));
+        }).sort();
+    }
+    async move(from, to) {
+        const f = norm(from), t = norm(to);
+        if (!(unguarded(f) && unguarded(t)))
+            await this.ask(unguarded(f) ? t : f);
+        if (!(await this.exists(f)))
+            throw new Error(`${f} is not there (it may have been moved or deleted).`);
+        if (await this.exists(t))
+            throw new Error(`${t} is already there.`);
+        for (const k of [...this.files.keys()]) {
+            if (k === f || k.startsWith(f + '/')) {
+                this.files.set(t + k.slice(f.length), this.files.get(k));
+                this.files.delete(k);
+            }
+        }
+        for (const k of [...this.keptHidden]) {
+            if (k === f || k.startsWith(f + '/')) {
+                this.keptHidden.delete(k);
+                this.keptHidden.add(t + k.slice(f.length));
+            }
+        }
+    }
+    /** Only the lock is ever deleted, as on disk (anything else goes to the Trash, or is set aside). */
+    async remove(rel) {
+        const r = norm(rel);
+        if (r !== '.lock')
+            throw new Error(`not an SI project's lock: ${rel}`);
+        this.files.delete(r);
+    }
+    async entries(rel, opts) {
+        const r = inside(rel);
+        if (r === null)
+            return [];
+        const out = new Map();
+        for (const k of this.files.keys()) {
+            if (r && !k.startsWith(r + '/'))
+                continue;
+            const rest = r ? k.slice(r.length + 1) : k;
+            const [first, ...more] = rest.split('/');
+            if (!opts?.hidden && first.startsWith('.'))
+                continue;
+            out.set(first, (out.get(first) ?? false) || more.length > 0);
+        }
+        return [...out].map(([name, folder]) => (folder ? { name, folder } : { name, folder, size: this.files.get(r ? `${r}/${name}` : name)?.length ?? 0 }))
+            .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    }
+    async removeTrash(rel) {
+        if (!isTrashPath(rel))
+            throw new Error(`Only the project's Trash can be emptied this way (not ${rel}).`);
+        const r = norm(rel);
+        await this.ask(r);
+        for (const k of [...this.files.keys()])
+            if (k === r || k.startsWith(r + '/'))
+                this.files.delete(k);
+        for (const k of [...this.keptHidden])
+            if (k === r || k.startsWith(r + '/'))
+                this.keptHidden.delete(k);
+    }
+    async keepHiddenCopy(from, to) {
+        const f = norm(from), t = norm(to);
+        for (const k of [...this.keptHidden]) {
+            if (k === f || k.startsWith(f + '/'))
+                this.keptHidden.add(t + k.slice(f.length));
+        }
+    }
+    /** Text of a file (tests). */
+    text(rel) {
+        const b = this.files.get(norm(rel));
+        return b && decodeTextFile(b);
+    }
+}
+/** A folder on this computer (the desktop app). */
+export class DiskFolder {
+    where;
+    invoke;
+    sep;
+    beforeChange = null;
+    async ask(rel) { const r = norm(rel); if (this.beforeChange && !unguarded(r))
+        await this.beforeChange(r); }
+    constructor(where, invoke) {
+        this.where = where;
+        this.invoke = invoke;
+        this.sep = where.includes('\\') && !where.includes('/') ? '\\' : '/';
+    }
+    abs(rel) {
+        const r = norm(rel);
+        return r ? this.where.replace(/[\\/]+$/, '') + this.sep + r.split('/').join(this.sep) : this.where;
+    }
+    relOf(abs) {
+        const base = this.where.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+        const a = abs.replace(/\\/g, '/');
+        return a.startsWith(base + '/') ? a.slice(base.length + 1) : a;
+    }
+    async readBytes(rel) {
+        const got = await this.readOrLink(rel);
+        return got === 'link' ? null : got;
+    }
+    async readOrLink(rel) {
+        if (inside(rel) === null)
+            return null;
+        // (one call for a file that is there; whether it is there is only asked when reading fails)
+        const path = this.abs(rel);
+        try {
+            // (never through a link below the project folder, to a file or folder elsewhere: not the
+            // project's own, and read as if it weren't there; coordinators #808)
+            return new Uint8Array(await this.invoke('si_read_file', { root: this.where, path }));
+        }
+        catch (e) {
+            if (/\(through a link\)/.test(String(e instanceof Error ? e.message : e)))
+                return 'link';
+            // "no such file" (os error 2; Windows' "no such folder" is 3) is not a failure
+            if (/\(os error [23]\)/.test(String(e instanceof Error ? e.message : e)))
+                return null;
+            if (!(await this.exists(rel).catch(() => true)))
+                return null;
+            throw e;
+        }
+    }
+    async readText(rel) {
+        const b = await this.readBytes(rel);
+        return b && decodeTextFile(b);
+    }
+    async parentOf(rel) {
+        const r = norm(rel);
+        const cut = r.lastIndexOf('/');
+        if (cut > 0)
+            await this.invoke('make_folder', { path: this.abs(r.slice(0, cut)) });
+    }
+    async writeText(rel, text) {
+        await this.ask(rel);
+        await this.parentOf(rel);
+        await this.invoke('write_text_file', { path: this.abs(rel), contents: text });
+    }
+    async writeBytes(rel, bytes) {
+        await this.ask(rel);
+        await this.parentOf(rel);
+        await this.invoke('write_binary_file', bytes, { headers: { path: encodeURIComponent(this.abs(rel)) } });
+    }
+    async exists(rel) { return inside(rel) !== null && this.invoke('path_exists', { path: this.abs(rel) }); }
+    async list(rel, extensions) {
+        if (!(await this.exists(rel)))
+            return [];
+        const got = await this.invoke('list_folder', { path: this.abs(rel), extensions: [...extensions], sub: true });
+        return got.files.map((f) => this.relOf(f.path)).sort();
+    }
+    async move(from, to) {
+        const f = norm(from), t = norm(to);
+        if (!(unguarded(f) && unguarded(t)))
+            await this.ask(unguarded(f) ? t : f);
+        await this.parentOf(to);
+        await this.invoke('si_move', { from: this.abs(from), to: this.abs(to), root: this.where });
+    }
+    async remove(rel) {
+        await this.invoke('si_remove_lock', { path: this.abs(rel) });
+    }
+    async entries(rel, opts) {
+        if (!(await this.exists(rel)))
+            return [];
+        const got = await this.invoke('si_list_dir', { path: this.abs(rel) });
+        // (every entry, links too: whether a folder is empty and which names are taken go by all of
+        // them; reading goes through readBytes, which never reads through a link; coordinators #808)
+        return (opts?.hidden ? got : got.filter((e) => !e.name.startsWith('.'))).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    }
+    async removeTrash(rel) {
+        if (!isTrashPath(rel))
+            throw new Error(`Only the project's Trash can be emptied this way (not ${rel}).`);
+        await this.ask(rel);
+        await this.invoke('si_remove_trash', { path: this.abs(rel) });
+    }
+    async keepHiddenCopy(from, to) {
+        const f = norm(from), t = norm(to);
+        if (!f.split('/').some((s) => s.startsWith('.')) && !t.split('/').some((s) => s.startsWith('.')))
+            return;
+        await this.invoke('si_copy_kept_hidden', { from: this.abs(f), to: this.abs(t), root: this.where });
+    }
+}

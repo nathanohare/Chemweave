@@ -1,0 +1,1366 @@
+// Excel's tools for cleaning and arranging data, on a sheet: Find and Replace, Go To Special,
+// the Series window, Paste Special, Text to Columns, Remove Duplicates and Advanced Filter.
+// Flash Fill has a file of its own (flash-fill.ts). Each change here is made inside the caller's
+// Workbook.edit, so it is one step to undo.
+import { valueInput } from './workbook';
+import { keyOf, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
+import { shiftFormula, transposeFormula, formulaRefs, mapRefs } from './formula';
+import { isError, readTyped, compareValues, sigFigs15, CellError } from './values';
+import { serialParts, dateSerial, daysInMonth } from './dates';
+import { copyNote } from './notes';
+import { structurePrint } from './structure-doc';
+import { elementNumber } from '../chem/elements';
+import { wildcardFinder, wildcardSource } from './fn-criteria';
+import { newValidation } from './validation';
+// ---------------------------------------------------------------- areas
+/** Cells (by key) as few blocks as is quick to find: runs along each row, joined down when they line up. */
+export function cellsToAreas(keys) {
+    const sorted = [...new Set(keys)].sort((a, b) => a - b);
+    const runs = [];
+    for (const k of sorted) {
+        const r = rowOf(k), c = colOf(k);
+        const last = runs[runs.length - 1];
+        if (last && last.r1 === r && last.c2 === c - 1)
+            last.c2 = c;
+        else
+            runs.push({ r1: r, c1: c, r2: r, c2: c });
+    }
+    // a run under one of the same width in the row above joins it
+    const open = new Map();
+    const out = [];
+    for (const run of runs) {
+        const id = `${run.c1}:${run.c2}`;
+        const above = open.get(id);
+        if (above && above.r2 === run.r1 - 1) {
+            above.r2 = run.r1;
+            continue;
+        }
+        open.set(id, run);
+        out.push(run);
+    }
+    return out;
+}
+/** Every cell of some blocks, in reading order, without repeats. */
+export function* areaCells(areas) {
+    const seen = new Set();
+    for (const a of areas) {
+        for (let r = a.r1; r <= a.r2; r++) {
+            for (let c = a.c1; c <= a.c2; c++) {
+                const k = keyOf(r, c);
+                if (seen.has(k))
+                    continue;
+                seen.add(k);
+                yield { r, c };
+            }
+        }
+    }
+}
+const isSingle = (R) => R.r1 === R.r2 && R.c1 === R.c2;
+/** Where a search or Go To Special looks: the selection, or the sheet's used cells when one cell is selected. */
+export function searchArea(s, sel) {
+    if (!isSingle(sel))
+        return s.clip(sel);
+    const last = Math.max(s.lastRow, s.lastDataRow);
+    return last < 0 ? null : { r1: 0, c1: 0, r2: last, c2: Math.max(0, s.lastCol) };
+}
+/**
+ * The words looked for as a pattern, with Excel's wildcards: ? any one character, * any run of
+ * them, and ~ before either (or before ~) for the character itself.
+ */
+export function findPattern(o, global = false) {
+    // Replace takes * greedily, so it replaces the rest of the run as Excel does ("Pd*" on Pd(OAc)2 is the whole text)
+    return new RegExp(wildcardSource(o.text, !!o.whole, global), `${o.matchCase ? '' : 'i'}${global ? 'g' : ''}u`);
+}
+/** The words looked for as a FindMatcher, its patterns built once. */
+export function findMatcher(o) {
+    if (o.whole) {
+        const re = findPattern(o);
+        return { test: (text) => re.test(text), replace: (text, by) => (re.test(text) ? by : text) };
+    }
+    // anywhere: without trying every starting place in a long text (see wildcardFinder). Each *
+    // takes as much as it can, as Replace wants; whether there is a match doesn't depend on that.
+    const f = wildcardFinder(o.text, { matchCase: o.matchCase, unicode: true, greedy: true });
+    let all = null;
+    return {
+        test: (text) => f.find(text) !== null,
+        replace: (text, by) => {
+            // with a *, the first match runs to the last place the piece after the last * occurs (or to
+            // the end), so there is no second one: it is found once, without the regex engine trying
+            // every later starting place, which takes time about the square of a long text's length
+            if (f.stars) {
+                const hit = f.find(text);
+                // an empty match (a lone * on an empty text aside) is not a hit
+                return !hit || (hit.end === hit.index && text !== '') ? text : text.slice(0, hit.index) + by + text.slice(hit.end);
+            }
+            // the replacement is taken as it is ($ has no special meaning); an empty match is not a hit
+            all ??= findPattern(o, true);
+            return text.replace(all, (m) => (m === '' && text !== '' ? m : by));
+        },
+    };
+}
+/** The text a cell is searched in, by Look In. */
+export function searchedText(s, r, c, lookIn = 'formulas') {
+    if (lookIn === 'notes') {
+        const n = s.noteAt(r, c);
+        if (!n)
+            return null;
+        return [n.text, ...(n.replies ?? []).map((x) => x.text)].join('\n');
+    }
+    const cell = s.cell(r, c);
+    const input = s.effectiveInput(r, c);
+    const v = s.values.get(keyOf(r, c));
+    if (!input && !cell?.structure && (v === undefined || v === null))
+        return null;
+    if (lookIn === 'formulas' && input)
+        return input;
+    return s.shownText(r, c);
+}
+/** The cells that hold the words looked for, in the order Find Next visits them. */
+export function findCells(s, o, within = null) {
+    if (!o.text)
+        return [];
+    const test = findMatcher(o).test;
+    const keys = new Set(o.lookIn === 'notes' ? s.notes.keys() : [...s.cells.keys(), ...s.values.keys()]);
+    // property columns' cells that are worked out are in values; a filter or chart doesn't matter here
+    const hits = [];
+    for (const k of keys) {
+        const r = rowOf(k), c = colOf(k);
+        if (within && !inRange(within, r, c))
+            continue;
+        const m = s.mergeAt(r, c);
+        if (m && (m.r1 !== r || m.c1 !== c))
+            continue;
+        const text = searchedText(s, r, c, o.lookIn);
+        if (text !== null && test(text))
+            hits.push({ r, c });
+    }
+    return hits.sort(o.byColumns ? (a, b) => a.c - b.c || a.r - b.r : (a, b) => a.r - b.r || a.c - b.c);
+}
+/** Text with the words looked for replaced (all of them, or the whole text with Match Entire Cell Contents). */
+export function replaceIn(text, o, by) {
+    return findMatcher(o).replace(text, by);
+}
+/**
+ * Replace in one cell: what was typed (a formula's text, or a constant) changes, as Excel's
+ * Replace does. Structures and cells worked out by a property column are left alone. True when
+ * the cell changed.
+ */
+export function replaceCell(s, r, c, o, by, m = findMatcher(o)) {
+    const cell = s.cell(r, c);
+    if (!cell?.input || cell.structure)
+        return false;
+    if (!m.test(cell.input))
+        return false;
+    const next = m.replace(cell.input, by);
+    if (next === cell.input)
+        return false;
+    s.setInput(r, c, next);
+    return true;
+}
+const ofType = (v, t) => v instanceof CellError ? !!t.errors : typeof v === 'number' ? !!t.numbers : typeof v === 'boolean' ? !!t.logicals : typeof v === 'string' ? !!t.text : false;
+/** The block a reference covers on a sheet (whole columns reach down to the last row in use). */
+function refRange(ref, s) {
+    if (ref.kind === 'cols')
+        return { r1: 0, c1: Math.min(ref.a.col, ref.b.col), r2: Math.max(0, s.lastRow, s.lastDataRow), c2: Math.max(ref.a.col, ref.b.col) };
+    const b = ref.b ?? ref.a;
+    return { r1: Math.min(ref.a.row, b.row), c1: Math.min(ref.a.col, b.col), r2: Math.max(ref.a.row, b.row), c2: Math.max(ref.a.col, b.col) };
+}
+/** The references of a cell's formula that point at this sheet (its own sheet, or named by it). */
+function sameSheetRefs(s, r, c) {
+    const f = s.formulas.get(keyOf(r, c)) ?? s.effectiveInput(r, c);
+    if (!f?.startsWith('='))
+        return [];
+    return formulaRefs(f).filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
+}
+/**
+ * Go To Special: the cells of a kind, as blocks. It looks within the selection, or the whole
+ * sheet when one cell is selected. Null when there are none.
+ */
+export function goToSpecial(s, sel, active, o) {
+    const area = searchArea(s, sel);
+    const keys = [];
+    const each = (fn) => {
+        if (!area)
+            return;
+        // only the cells in use, unless the area is small enough to walk
+        const span = (area.r2 - area.r1 + 1) * (area.c2 - area.c1 + 1);
+        if (span <= 200000) {
+            for (let r = area.r1; r <= area.r2; r++)
+                for (let c = area.c1; c <= area.c2; c++)
+                    if (fn(r, c))
+                        keys.push(keyOf(r, c));
+        }
+        else {
+            for (const k of new Set([...s.cells.keys(), ...s.values.keys()]))
+                if (inRange(area, rowOf(k), colOf(k)) && fn(rowOf(k), colOf(k)))
+                    keys.push(k);
+        }
+    };
+    const types = o.types ?? { numbers: true, text: true, logicals: true, errors: true };
+    switch (o.kind) {
+        case 'notes':
+            // every note when one cell is selected; otherwise the notes inside the selection itself
+            // (a note can sit on an empty cell past the last one in use)
+            for (const k of s.notes.keys())
+                if (isSingle(sel) || inRange(sel, rowOf(k), colOf(k)))
+                    keys.push(k);
+            break;
+        case 'constants':
+            each((r, c) => { const cell = s.cell(r, c); return !!cell?.input && !cell.input.startsWith('=') && !s.defAt(r, c) && ofType(s.values.get(keyOf(r, c)), types); });
+            break;
+        case 'formulas':
+            each((r, c) => s.formulas.has(keyOf(r, c)) && ofType(s.values.get(keyOf(r, c)), types));
+            break;
+        case 'structures':
+            each((r, c) => !!s.cell(r, c)?.structure);
+            break;
+        case 'blanks': {
+            // as Excel: empty cells up to the last cell in use (not the endless rows below)
+            const R = isSingle(sel) ? area : s.clip(sel);
+            if (R)
+                for (let r = R.r1; r <= R.r2; r++)
+                    for (let c = R.c1; c <= R.c2; c++) {
+                        const v = s.values.get(keyOf(r, c));
+                        const m = s.mergeAt(r, c);
+                        if (m && (m.r1 !== r || m.c1 !== c))
+                            continue;
+                        if ((v === undefined || v === null || v === '') && !s.cell(r, c)?.structure && !s.cell(r, c)?.input)
+                            keys.push(keyOf(r, c));
+                    }
+            break;
+        }
+        case 'region':
+            return [s.currentRegion(active.r, active.c)];
+        case 'lastcell': {
+            const r = Math.max(s.lastRow, s.lastDataRow), c = s.lastCol;
+            return r < 0 || c < 0 ? null : [{ r1: r, c1: c, r2: r, c2: c }];
+        }
+        case 'visible': {
+            const R = isSingle(sel) ? area : sel;
+            if (!R)
+                return null;
+            const out = [];
+            // runs of shown rows, each split at hidden columns
+            const colRuns = [];
+            for (let c = R.c1; c <= Math.min(R.c2, Math.max(s.lastCol + 1, R.c1 + 200)); c++) {
+                if (s.hiddenCols.has(c))
+                    continue;
+                const last = colRuns[colRuns.length - 1];
+                if (last && last[1] === c - 1)
+                    last[1] = c;
+                else
+                    colRuns.push([c, c]);
+            }
+            if (R.c2 > s.lastCol + 1 && R.c2 - R.c1 > 200 && colRuns.length)
+                colRuns[colRuns.length - 1][1] = R.c2;
+            let r = R.r1;
+            const rEnd = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow) + 1, MAX_ROWS - 1);
+            while (r <= rEnd) {
+                while (r <= rEnd && s.hiddenRows.has(r))
+                    r++;
+                if (r > rEnd)
+                    break;
+                const start = r;
+                while (r + 1 <= rEnd && !s.hiddenRows.has(r + 1))
+                    r++;
+                const end = r === rEnd && R.r2 > rEnd ? R.r2 : r;
+                for (const [c1, c2] of colRuns)
+                    out.push({ r1: start, c1, r2: end, c2 });
+                r++;
+            }
+            return out.length ? out : null;
+        }
+        case 'rowdiff':
+        case 'coldiff': {
+            // each row (column) compared with the cell in the active cell's column (row)
+            // (a block past the cells in use, on a blank sheet everything selected say, has nothing to
+            // compare: no cells found, as Excel says, rather than a walk over every cell of the sheet)
+            const R = s.clip(sel) ?? (isSingle(sel) ? sel : null);
+            if (!R)
+                return null;
+            const byRow = o.kind === 'rowdiff';
+            const comparison = (r, c) => (byRow ? [r, active.c] : [active.r, c]);
+            const look = (r, c) => {
+                const v = s.values.get(keyOf(r, c));
+                return s.cell(r, c)?.structure ? 's' + String(v) : 'v' + (v === undefined || v === null ? '' : typeof v === 'string' ? v.toLowerCase() : String(v));
+            };
+            const broken = (f) => formulaRefs(f).filter((x) => x.broken).length;
+            // formulas compare by what they work out relative to their cell (=A2*2 and =A3*2 are alike):
+            // each is moved to the comparison cell, where it must read as that cell's own formula (moving
+            // both to A1 would turn every reference left of or above them into #REF!)
+            const differs = (r, c, cr, cc) => {
+                const a = s.effectiveInput(r, c), b = s.effectiveInput(cr, cc);
+                const af = !!a?.startsWith('='), bf = !!b?.startsWith('=');
+                if (!af && !bf)
+                    return look(r, c) !== look(cr, cc);
+                if (!af || !bf)
+                    return true;
+                const moved = shiftFormula(a, cr - r, cc - c);
+                if (broken(moved) !== broken(a))
+                    return true;
+                return moved !== mapRefs(b, (x) => x);
+            };
+            for (let r = R.r1; r <= R.r2; r++)
+                for (let c = R.c1; c <= R.c2; c++) {
+                    const [cr, cc] = comparison(r, c);
+                    if ((r !== cr || c !== cc) && differs(r, c, cr, cc))
+                        keys.push(keyOf(r, c));
+                }
+            break;
+        }
+        case 'precedents': {
+            // every block a formula reads is selected whole (=SUM(A1:A25000) selects all of A1:A25000);
+            // for every level, the formulas inside those blocks are followed in turn
+            // (a block past the cells in use has no formulas to follow)
+            const R = s.clip(sel) ?? (isSingle(sel) ? sel : null);
+            if (!R)
+                return null;
+            const blocks = [];
+            const named = new Set();
+            const visited = new Set();
+            let frontier = [];
+            for (let r = R.r1; r <= R.r2; r++)
+                for (let c = R.c1; c <= R.c2; c++)
+                    frontier.push(keyOf(r, c));
+            while (frontier.length) {
+                const next = [];
+                for (const k of frontier) {
+                    if (visited.has(k))
+                        continue;
+                    visited.add(k);
+                    for (const ref of sameSheetRefs(s, rowOf(k), colOf(k))) {
+                        const clip = s.clip(ref) ?? ref;
+                        const id = `${clip.r1}:${clip.c1}:${clip.r2}:${clip.c2}`;
+                        if (named.has(id))
+                            continue;
+                        named.add(id);
+                        blocks.push(clip);
+                        if (!o.allLevels)
+                            continue;
+                        // the cells in it that could hold a formula of their own
+                        if ((clip.r2 - clip.r1 + 1) * (clip.c2 - clip.c1 + 1) <= 200000) {
+                            for (let r = clip.r1; r <= clip.r2; r++)
+                                for (let c = clip.c1; c <= clip.c2; c++)
+                                    next.push(keyOf(r, c));
+                        }
+                        else {
+                            for (const kk of new Set([...s.formulas.keys(), ...s.cells.keys()]))
+                                if (inRange(clip, rowOf(kk), colOf(kk)))
+                                    next.push(kk);
+                        }
+                    }
+                }
+                frontier = next;
+            }
+            // overlapping blocks (=SUM(A1:A10)+A5) as blocks that don't overlap, so no cell counts twice
+            const apart = [];
+            for (const b of blocks) {
+                let pieces = [b];
+                for (const o of apart)
+                    pieces = pieces.flatMap((p) => cut(p, o));
+                apart.push(...pieces);
+            }
+            return apart.length ? apart : null;
+        }
+        case 'dependents': {
+            // formulas on this sheet that read the selected cells (and, for every level, those reading them)
+            // (a reference to a few cells is looked up by cell, so a chain of running totals is followed
+            // one formula at a time rather than by reading every formula again at each level)
+            const SMALL = 64;
+            const byCell = new Map();
+            const wide = [];
+            const all = [];
+            for (const k of s.formulas.keys()) {
+                const refs = sameSheetRefs(s, rowOf(k), colOf(k));
+                all.push({ k, refs });
+                const big = refs.filter((x) => (x.r2 - x.r1 + 1) * (x.c2 - x.c1 + 1) > SMALL);
+                if (big.length)
+                    wide.push({ k, refs: big });
+                for (const x of refs) {
+                    if ((x.r2 - x.r1 + 1) * (x.c2 - x.c1 + 1) > SMALL)
+                        continue;
+                    for (let r = x.r1; r <= x.r2; r++)
+                        for (let c = x.c1; c <= x.c2; c++) {
+                            const at = keyOf(r, c);
+                            const list = byCell.get(at);
+                            if (list)
+                                list.push(k);
+                            else
+                                byCell.set(at, [k]);
+                        }
+                }
+            }
+            // (the selection itself: a formula may read empty cells past the ones in use)
+            const R = sel;
+            const overlaps = (x, t) => x.r1 <= t.r2 && t.r1 <= x.r2 && x.c1 <= t.c2 && t.c1 <= x.c2;
+            const seen = new Set();
+            // the first level: every formula reading the selection
+            let found = [];
+            for (const f of all)
+                if (f.refs.some((x) => overlaps(x, R))) {
+                    seen.add(f.k);
+                    found.push(f.k);
+                }
+            while (o.allLevels && found.length) {
+                const next = [];
+                const add = (k) => { if (!seen.has(k)) {
+                    seen.add(k);
+                    next.push(k);
+                } };
+                for (const t of found)
+                    for (const k of byCell.get(t) ?? [])
+                        add(k);
+                if (wide.length) {
+                    const cells = found.map((k) => ({ r1: rowOf(k), c1: colOf(k), r2: rowOf(k), c2: colOf(k) }));
+                    for (const f of wide)
+                        if (!seen.has(f.k) && f.refs.some((x) => cells.some((t) => overlaps(x, t))))
+                            add(f.k);
+                }
+                found = next;
+            }
+            for (const k of seen)
+                keys.push(k);
+            break;
+        }
+        case 'condformats':
+        case 'validation': {
+            const ranges = [];
+            if (o.kind === 'condformats') {
+                const here = s.condFormats.filter((cf) => cf.ranges.some((x) => inRange(x, active.r, active.c)));
+                for (const cf of s.condFormats)
+                    if (!o.same || here.includes(cf))
+                        ranges.push(...cf.ranges);
+                if (o.same && !here.length)
+                    return null;
+            }
+            else {
+                const here = s.validationAt(active.r, active.c);
+                if (o.same && !here)
+                    return null;
+                for (const v of s.validations)
+                    if (!o.same || v === here)
+                        ranges.push(...v.ranges);
+            }
+            return ranges.length ? ranges.map((x) => ({ ...x })) : null;
+        }
+    }
+    if (!keys.length)
+        return null;
+    return cellsToAreas(keys);
+}
+/** A date number moved on by some days, weekdays, months or years (the time of day kept). */
+export function addDate(serial, n, unit = 'day') {
+    const whole = Math.floor(serial), time = serial - whole;
+    const { y, m, d: day } = serialParts(whole);
+    if (unit === 'month' || unit === 'year') {
+        const months = (m - 1) + (unit === 'year' ? n * 12 : n);
+        const ty = y + Math.floor(months / 12), tm = ((months % 12) + 12) % 12 + 1;
+        // the 31st becomes the last day of a shorter month, as Excel's EDATE
+        return (dateSerial(ty, tm, Math.min(day, daysInMonth(ty, tm))) ?? whole) + time;
+    }
+    if (unit === 'weekday') {
+        // counted in whole weeks, not day by day (a long series asks for every item from the start):
+        // a weekend start moves as if from the Friday before when going on, the Monday after going back
+        const steps = Math.abs(Math.round(n)), dir = Math.sign(n);
+        if (!steps)
+            return whole + time;
+        const sinceMonday = (serialParts(whole).weekday + 6) % 7;
+        const weekend = sinceMonday >= 5;
+        const monday = whole - sinceMonday + (weekend && dir < 0 ? 7 : 0);
+        const at = (weekend ? (dir < 0 ? 0 : 4) : sinceMonday) + dir * steps;
+        return monday + 7 * Math.floor(at / 5) + (((at % 5) + 5) % 5) + time;
+    }
+    return serial + n;
+}
+/** Least squares through points (x = 0, 1, 2…): the line's start and step. */
+function fitLine(ys) {
+    const n = ys.length;
+    const mx = (n - 1) / 2, my = ys.reduce((p, q) => p + q, 0) / n;
+    let sxy = 0, sxx = 0;
+    ys.forEach((y, x) => { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; });
+    const b = sxx ? sxy / sxx : 0;
+    return { a: my - b * mx, b };
+}
+/**
+ * Fill each row (or column) of the selection from its first cell, or the cells filled at its
+ * start: linear steps, growth (times the step), dates, or AutoFill. With a stop value the
+ * series ends before passing it (and goes on past a one-cell selection as far as it needs).
+ * Returns how many cells were filled.
+ */
+export function fillSeries(s, R, o) {
+    const along = o.by === 'rows';
+    const lineCount = along ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
+    let len = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
+    // a single cell with a stop value: the series runs on until it passes it
+    const openEnded = len === 1 && o.stop !== undefined && o.type !== 'auto';
+    if (openEnded)
+        len = Math.min(along ? MAX_COLS - R.c1 : MAX_ROWS - R.r1, 10000);
+    let filled = 0;
+    for (let l = 0; l < lineCount; l++) {
+        const at = (i) => (along ? [R.r1 + l, R.c1 + i] : [R.r1 + i, R.c1 + l]);
+        const num = (i) => {
+            const [r, c] = at(i);
+            const v = s.values.get(keyOf(r, c));
+            return typeof v === 'number' ? v : null;
+        };
+        // the values at the start (Trend fits through all of them; otherwise the first is the start)
+        let known = 0;
+        while (known < len && num(known) !== null)
+            known++;
+        if (!known)
+            continue;
+        const [r0, c0] = at(0);
+        const style = s.cell(r0, c0)?.style;
+        if (o.type === 'auto') {
+            const src = along ? { r1: R.r1 + l, c1: R.c1, r2: R.r1 + l, c2: R.c1 + known - 1 } : { r1: R.r1, c1: R.c1 + l, r2: R.r1 + known - 1, c2: R.c1 + l };
+            const dst = along ? { ...src, c2: R.c2 } : { ...src, r2: R.r2 };
+            if ((along ? dst.c2 : dst.r2) > (along ? src.c2 : src.r2)) {
+                s.fill(src, dst, true);
+                filled += (along ? dst.c2 - src.c2 : dst.r2 - src.r2);
+            }
+            continue;
+        }
+        const ys = Array.from({ length: known }, (_, i) => num(i));
+        let value;
+        let from = 1;
+        if (o.trend && known > 1 && o.type !== 'date') {
+            // as in Excel, the values there are replaced by the trend's too
+            from = 0;
+            if (o.type === 'growth' && ys.every((y) => y > 0)) {
+                const f = fitLine(ys.map(Math.log));
+                value = (i) => Math.exp(f.a + f.b * i);
+            }
+            else {
+                const f = fitLine(ys);
+                value = (i) => f.a + f.b * i;
+            }
+        }
+        else {
+            const start = ys[0];
+            value = o.type === 'growth' ? (i) => start * o.step ** i : o.type === 'date' ? (i) => addDate(start, o.step * i, o.unit) : (i) => start + o.step * i;
+        }
+        // an open-ended series whose step never moves away from the start would otherwise repeat 10,000 identical cells
+        if (openEnded && (o.type === 'growth' ? (o.step === 1 || o.step === 0 || ys[0] === 0) : o.step === 0))
+            continue;
+        const up = o.type === 'growth' ? (o.step >= 1) === (ys[0] >= 0) : o.step >= 0;
+        for (let i = from; i < len; i++) {
+            const v = sigFigs15(value(i));
+            if (!Number.isFinite(v))
+                break;
+            if (o.stop !== undefined && (up ? v > o.stop + 1e-12 : v < o.stop - 1e-12))
+                break;
+            const [r, c] = at(i);
+            if (r >= MAX_ROWS || c >= MAX_COLS)
+                break;
+            const old = s.cell(r, c);
+            s.setCell(r, c, { ...old, input: String(v), structure: undefined, style: old?.style ?? style });
+            filled++;
+        }
+    }
+    return filled;
+}
+const OPS = { add: '+', subtract: '-', multiply: '*', divide: '/' };
+/** A value combined with another by an operation (empty counts as 0, as in Excel). */
+function combine(a, b, op) {
+    const x = a === null ? 0 : a, y = b === null ? 0 : b;
+    if (typeof x !== 'number' || typeof y !== 'number')
+        return null;
+    switch (op) {
+        case 'add': return x + y;
+        case 'subtract': return x - y;
+        case 'multiply': return x * y;
+        case 'divide': return y === 0 ? new CellError('#DIV/0!') : x / y;
+    }
+}
+/**
+ * The places (row and column in the target) Paste Special visits: every one for a small block;
+ * for a large one (a long column, whole rows copied: 16,384 columns each) only those the copied
+ * block holds something for and those of the target that hold something, since an empty place
+ * given an empty one stays as it is (with an operation too: empty added to empty is left empty).
+ */
+function* pastePlaces(s, block, transpose, target, rows, cols) {
+    if (rows * cols <= 50_000) {
+        for (let i = 0; i < rows; i++)
+            for (let j = 0; j < cols; j++)
+                yield [i, j];
+        return;
+    }
+    const seen = new Set();
+    const put = (i, j) => { if (i < rows && j < cols)
+        seen.add(i * cols + j); };
+    block.cells.forEach((line, si) => line?.forEach((cell, sj) => { if (cell)
+        put(transpose ? sj : si, transpose ? si : sj); }));
+    // (a value shown with no cell of its own, a spilled one: forEach skips the holes of a line)
+    block.shown?.forEach((line, si) => line?.forEach((v, sj) => { if (v != null)
+        put(transpose ? sj : si, transpose ? si : sj); }));
+    block.notes?.forEach((line, si) => line?.forEach((n, sj) => { if (n)
+        put(transpose ? sj : si, transpose ? si : sj); }));
+    for (const k of s.keysIn(target))
+        put(rowOf(k) - target.r1, colOf(k) - target.c1);
+    for (const x of [...seen].sort((a, b) => a - b))
+        yield [Math.floor(x / cols), x % cols];
+}
+/**
+ * Paste Special: some part of the copied cells (values, formats, formulas, notes, validation,
+ * column widths…), maybe combined with what is there by an operation, skipping blanks, or
+ * turned rows to columns. Returns the block pasted into.
+ */
+export function pasteSpecial(s, at, block, o, src = null) {
+    const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
+    const target = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
+    const op = o.op && o.op !== 'none' ? o.op : null;
+    // where each row and column of the block came from, as the distance from the copied range's corner (a block of only the rows and columns shown, or of several areas, skips some)
+    const rowAt = (i) => block.rowFrom?.[i] ?? i, colAt = (j) => block.colFrom?.[j] ?? j;
+    if (o.what === 'widths') {
+        if (src)
+            for (let j = 0; j < cols; j++) {
+                const from = o.transpose ? null : src.range.c1 + colAt(j);
+                const w = from === null ? undefined : src.sheet.colWidths.get(from);
+                if (from !== null)
+                    s.setColWidth(at.col + j, w);
+            }
+        return target;
+    }
+    if (o.what === 'validation') {
+        if (src) {
+            const rules = src.sheet.validations.filter((v) => v.ranges.some((x) => x.r1 <= src.range.r2 && src.range.r1 <= x.r2 && x.c1 <= src.range.c2 && src.range.c1 <= x.c2));
+            // formulas in validation rules are relative to the first cell of the rule's first range
+            const rebase = (text, always, orig, next, turn) => {
+                if (!text)
+                    return text;
+                const t = text.trim();
+                if (!t)
+                    return text;
+                const isFormula = t.startsWith('=');
+                if (!isFormula && !always)
+                    return text;
+                const f = isFormula ? t : `=${t}`;
+                let out;
+                if (turn) {
+                    const from = { row: src.range.r1 + rowAt(next.col - at.col), col: src.range.c1 + colAt(next.row - at.row) };
+                    out = transposeFormula(shiftFormula(f, from.row - orig.row, from.col - orig.col), from, next);
+                }
+                else {
+                    out = shiftFormula(f, next.row - orig.row, next.col - orig.col);
+                }
+                return isFormula ? out : out.slice(1);
+            };
+            const rest = s.validations.flatMap((v) => {
+                const ranges = v.ranges.flatMap((x) => cut(x, target));
+                if (!ranges.length)
+                    return [];
+                const orig = { row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 };
+                const next = { row: ranges[0].r1, col: ranges[0].c1 };
+                if (orig.row === next.row && orig.col === next.col)
+                    return [{ ...v, ranges }];
+                return [{ ...v, ranges, value1: rebase(v.value1, v.kind === 'custom', orig, next, false), value2: rebase(v.value2, false, orig, next, false) }];
+            });
+            // each rule goes where its own cells go (a list over column A and a number rule over
+            // column B land over the first and second pasted columns), turned with Transpose
+            const place = (x) => {
+                const r1 = Math.max(x.r1, src.range.r1), r2 = Math.min(x.r2, src.range.r2), c1 = Math.max(x.c1, src.range.c1), c2 = Math.min(x.c2, src.range.c2);
+                if (r1 > r2 || c1 > c2)
+                    return [];
+                // the block's rows (and columns) holding the rule's cells, in runs: those left out of the copy are not there
+                const runs = (from, to, count, at) => {
+                    const out = [];
+                    for (let k = 0; k < count; k++) {
+                        if (at(k) < from || at(k) > to)
+                            continue;
+                        const last = out[out.length - 1];
+                        if (last && last[1] === k - 1)
+                            last[1] = k;
+                        else
+                            out.push([k, k]);
+                    }
+                    return out;
+                };
+                const rowRuns = runs(r1 - src.range.r1, r2 - src.range.r1, block.rows, rowAt), colRuns = runs(c1 - src.range.c1, c2 - src.range.c1, block.cols, colAt);
+                return rowRuns.flatMap(([a, b]) => colRuns.flatMap(([c, d]) => {
+                    const p = o.transpose ? { r1: at.row + c, r2: at.row + d, c1: at.col + a, c2: at.col + b } : { r1: at.row + a, r2: at.row + b, c1: at.col + c, c2: at.col + d };
+                    const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
+                    return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
+                }));
+            };
+            const moved = rules.flatMap((v) => {
+                const ranges = v.ranges.flatMap(place);
+                if (!ranges.length)
+                    return [];
+                const orig = { row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 };
+                const next = { row: ranges[0].r1, col: ranges[0].c1 };
+                const { id: _id, ranges: _ranges, ...rule } = v;
+                return [newValidation(ranges, {
+                        ...rule,
+                        value1: rebase(v.value1, v.kind === 'custom', orig, next, !!o.transpose),
+                        value2: rebase(v.value2, false, orig, next, !!o.transpose),
+                    })];
+            });
+            s.setValidations([...rest, ...moved]);
+        }
+        return target;
+    }
+    for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols)) {
+        {
+            const si = o.transpose ? j : i, sj = o.transpose ? i : j;
+            const from = block.cells[si]?.[sj];
+            const r = at.row + i, c = at.col + j;
+            if (r >= MAX_ROWS || c >= MAX_COLS)
+                continue;
+            // (a cell an array spilled into has no input but shows a value: not blank for Paste Values)
+            const spilled = from?.input === undefined && block.shown?.[si]?.[sj] !== undefined;
+            // (a cell holding only a picture placed in it is not blank while the picture is pasted with it: see `asIs` below)
+            const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
+            const richGoes = !!from?.rich && !op && !block.foreign && block.from === s.wb && (o.what === 'all' || o.what === 'no-borders' || valuesOnly);
+            const blank = !from?.input && !from?.structure && !richGoes && !spilled;
+            if (o.skipBlanks && blank)
+                continue;
+            const old = s.cell(r, c);
+            if (o.what === 'notes') {
+                const n = block.notes?.[si]?.[sj];
+                if (n)
+                    s.setNote(r, c, copyNote(n));
+                continue;
+            }
+            if (o.what === 'formats') {
+                s.setCell(r, c, { ...old, style: from?.style });
+                continue;
+            }
+            // what goes in: a formula moved to its new cell, or what it showed when copied
+            let input = from?.input;
+            const shown = block.shown?.[si]?.[sj];
+            if (valuesOnly && input === undefined && shown !== undefined)
+                input = shown;
+            else if (input?.startsWith('=')) {
+                if (valuesOnly && shown !== undefined)
+                    input = shown;
+                else if (block.origin && o.transpose)
+                    input = transposeFormula(input, { row: block.origin.row + rowAt(si), col: block.origin.col + colAt(sj) }, { row: r, col: c });
+                else if (block.origin)
+                    input = shiftFormula(input, r - (block.origin.row + rowAt(si)), c - (block.origin.col + colAt(sj)));
+            }
+            // text from another program is typing: kept as text in a cell formatted as Text, and a number with a
+            // unit converted to the cell's unit, as a plain paste does (its own look stays on the cell)
+            let foreignStyle;
+            let foreignLook = false;
+            if (block.foreign && input && !op) {
+                const e = s.foreignEntry(r, c, input, old?.style);
+                input = e.input;
+                foreignStyle = e.style;
+                foreignLook = true;
+            }
+            // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
+            // is passed over, so the destination keeps what it held, #378)
+            if (op && (from?.structure || old?.structure))
+                continue;
+            if (op) {
+                // (empty over empty stays empty, however big the block)
+                if (!input && !s.effectiveInput(r, c))
+                    input = undefined;
+                else {
+                    const combined = combineInputs(s, r, c, input, op);
+                    if (combined === null)
+                        continue;
+                    input = combined;
+                }
+            }
+            let style;
+            switch (o.what) {
+                case 'all':
+                    style = from?.style;
+                    break;
+                case 'no-borders':
+                    style = from?.style ? { ...from.style, borders: undefined } : undefined;
+                    break;
+                case 'formulas-numfmt':
+                case 'values-numfmt':
+                    style = { ...old?.style, numFmt: from?.style?.numFmt };
+                    break;
+                default: style = old?.style;
+            }
+            if (op && (o.what === 'formulas' || o.what === 'values'))
+                style = old?.style;
+            // (text from another program has no look of its own: the cell keeps its own, with the format a unit suggests)
+            if (foreignLook && o.what !== 'formulas-numfmt' && o.what !== 'values-numfmt')
+                style = foreignStyle;
+            const keepStructure = from?.structure && !op ? from.structure : undefined;
+            const link = o.what === 'all' || o.what === 'no-borders' ? from?.link : old?.link;
+            // Paste Special ▸ All keeps what a cell is: its rich text and Compound card when its text is
+            // pasted as it was, and a legacy array formula (not turned on its side)
+            const everything = (o.what === 'all' || o.what === 'no-borders') && !op;
+            const same = everything && !!from?.input && input === from.input;
+            // (and a picture placed in the cell, as a plain paste keeps it: with All, and with Values as it is the cell's value,
+            // within the workbook that holds the picture; not a formula's, whose value is pasted in its place)
+            const asIs = !op && !block.foreign && input === from?.input && (everything || (valuesOnly && !input?.startsWith('=')));
+            const kept = {
+                ...(asIs && from?.rich && block.from === s.wb ? { rich: { ...from.rich } } : {}),
+                ...(same && from?.runs ? { runs: from.runs } : {}),
+                ...(same && from?.compound ? { compound: from.compound } : {}),
+                ...(everything && !o.transpose && from?.array && input?.startsWith('=') ? { array: { ...from.array } } : {}),
+            };
+            s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
+            const n = block.notes?.[si]?.[sj];
+            if ((o.what === 'all' || o.what === 'no-borders') && n)
+                s.setNote(r, c, copyNote(n));
+        }
+    }
+    return target;
+}
+/** What a cell holds after an operation with a pasted input: a number, or a formula joining the two. */
+function combineInputs(s, r, c, pasted, op) {
+    const mine = s.effectiveInput(r, c);
+    const mineFormula = mine?.startsWith('='), pastedFormula = pasted?.startsWith('=');
+    if (mineFormula || pastedFormula) {
+        const left = mineFormula ? `(${mine.slice(1)})` : mine ? numberOrNull(mine) : '0';
+        const right = pastedFormula ? `(${pasted.slice(1)})` : pasted ? numberOrNull(pasted) : '0';
+        if (left === null || right === null)
+            return null;
+        return `=${left}${OPS[op]}${right}`;
+    }
+    const a = mine ? readTyped(mine).value : null, b = pasted ? readTyped(pasted).value : null;
+    const v = combine(a, b, op);
+    if (v === null)
+        return mine === undefined && b !== null ? pasted ?? null : null;
+    return valueInput(v);
+}
+const numberOrNull = (t) => {
+    const v = readTyped(t).value;
+    return typeof v === 'number' ? String(v) : null;
+};
+/** A block with another cut out of it, as up to four blocks. */
+function cut(a, b) {
+    if (a.r2 < b.r1 || b.r2 < a.r1 || a.c2 < b.c1 || b.c2 < a.c1)
+        return [a];
+    const out = [];
+    if (a.r1 < b.r1)
+        out.push({ ...a, r2: b.r1 - 1 });
+    if (a.r2 > b.r2)
+        out.push({ ...a, r1: b.r2 + 1 });
+    const r1 = Math.max(a.r1, b.r1), r2 = Math.min(a.r2, b.r2);
+    if (a.c1 < b.c1)
+        out.push({ r1, r2, c1: a.c1, c2: b.c1 - 1 });
+    if (a.c2 > b.c2)
+        out.push({ r1, r2, c1: b.c2 + 1, c2: a.c2 });
+    return out;
+}
+/** One text cut into pieces. */
+export function splitText(text, o) {
+    if (o.mode === 'fixed') {
+        const cuts = [...new Set((o.breaks ?? []).filter((b) => b > 0))].sort((a, b) => a - b);
+        const out = [];
+        let from = 0;
+        for (const b of cuts) {
+            if (b >= text.length)
+                break;
+            out.push(text.slice(from, b).trim());
+            from = b;
+        }
+        out.push(text.slice(from).trim());
+        return out;
+    }
+    const seps = o.delimiters ?? '\t';
+    const q = o.qualifier ?? '';
+    const out = [];
+    let cur = '', inQuote = false, quoted = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (q && ch === q) {
+            if (inQuote) {
+                if (text[i + 1] === q) {
+                    cur += q;
+                    i++;
+                    continue;
+                }
+                inQuote = false;
+                continue;
+            }
+            // as Excel: the qualifier opens a quoted piece only at the start of a field; elsewhere
+            // (5" pipe) it is an ordinary character
+            if (cur === '' && !quoted) {
+                inQuote = true;
+                quoted = true;
+                continue;
+            }
+        }
+        if (!inQuote && seps.includes(ch)) {
+            if (o.consecutive && cur === '' && !quoted && out.length && i > 0 && seps.includes(text[i - 1]))
+                continue;
+            out.push(cur);
+            cur = '';
+            quoted = false;
+            continue;
+        }
+        cur += ch;
+    }
+    out.push(cur);
+    // a separator at the very start counts once even with Treat Consecutive as One
+    return o.consecutive && out.length > 1 && out[0] === '' && seps.includes(text[0]) ? out.slice(1) : out;
+}
+/**
+ * Text to Columns: each cell of one column cut into pieces, put in the cells to its right (or
+ * from `dest`). Returns how many columns the pieces took.
+ */
+export function textToColumns(s, R, o, dest = { row: R.r1, col: R.c1 }) {
+    let widest = 0;
+    for (const { r, parts } of splitLines(s, R, o)) {
+        let col = dest.col;
+        parts.forEach((p, i) => {
+            const f = o.formats?.[i] ?? 'general';
+            if (f === 'skip')
+                return;
+            const row = dest.row + (r - R.r1);
+            if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS)
+                return;
+            const old = s.cell(row, col);
+            const input = f === 'text' ? (p ? `'${p}` : '') : p;
+            // a General piece is read as typing is: 5% or 10/22/2026 gets the format typing gives
+            if (input && f !== 'text')
+                s.setInput(row, col, input);
+            else if (input)
+                s.setCell(row, col, { input, style: { ...old?.style, numFmt: '@' }, link: old?.link });
+            else
+                s.setCell(row, col, { style: old?.style });
+            col++;
+        });
+        widest = Math.max(widest, col - dest.col);
+    }
+    return widest;
+}
+/** The block of cells Text to Columns would write to (null when nothing is split). */
+export function textToColumnsRange(s, R, o, dest = { row: R.r1, col: R.c1 }) {
+    const lines = splitLines(s, R, o);
+    if (!lines.length)
+        return null;
+    let maxRow = dest.row, widest = 0;
+    for (const { r, parts } of lines) {
+        maxRow = Math.max(maxRow, dest.row + (r - R.r1));
+        let cols = 0;
+        parts.forEach((_, i) => { if ((o.formats?.[i] ?? 'general') !== 'skip')
+            cols++; });
+        widest = Math.max(widest, cols);
+    }
+    if (!widest)
+        return null;
+    return { r1: dest.row, c1: dest.col, r2: maxRow, c2: dest.col + widest - 1 };
+}
+/** The cells of a Text to Columns that are split, and their pieces (formulas and structures stay as they are). */
+function splitLines(s, R, o) {
+    const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
+    const lines = [];
+    for (let r = R.r1; r <= end; r++) {
+        const cell = s.cell(r, R.c1);
+        if (cell?.structure || cell?.input?.startsWith('='))
+            continue;
+        const v = s.values.get(keyOf(r, R.c1));
+        if (v === undefined || v === null || v === '')
+            continue;
+        const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
+        lines.push({ r, parts: splitText(text, o) });
+    }
+    return lines;
+}
+/**
+ * How many cells a Text to Columns would write over that hold something (a value, a formula or a
+ * structure), other than the cells being split: Excel asks before replacing them.
+ */
+export function textToColumnsOverwrites(s, R, o, dest = { row: R.r1, col: R.c1 }) {
+    let n = 0;
+    for (const { r, parts } of splitLines(s, R, o)) {
+        const row = dest.row + (r - R.r1);
+        let col = dest.col;
+        parts.forEach((_, i) => {
+            if ((o.formats?.[i] ?? 'general') === 'skip')
+                return;
+            if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS)
+                return;
+            const c = s.cell(row, col);
+            if (!(row === r && col === R.c1) && (c?.input || c?.structure))
+                n++;
+            col++;
+        });
+    }
+    return n;
+}
+// ---------------------------------------------------------------- Remove Duplicates
+/**
+ * Common words spelled with element symbols ("No" is nobelium, "OK" oxygen and potassium): read
+ * as words, so "No" and "no" are still a repeat. Under an explicit chemistry heading, an
+ * all-capitals formula made of separate element symbols (NO) keeps its own spelling.
+ */
+const WORDS = new Set(['no', 'in', 'as', 'be', 'he', 'at', 'am', 'i', 'on', 'of', 'if', 'is', 'so', 'us', 'ok', 'hi', 'ho', 'now', 'sun']);
+/** The longest text Remove Duplicates and Advanced Filter read as a formula. */
+const FORMULA_MAX = 256;
+/** One piece of a chemical formula: element symbols, counts, (), [], isotope tags and an optional charge suffix. */
+function formulaPart(part, allowLeadCount) {
+    let body = part.replace(/(?:\s+[1-9]\d*[+\-−]|\^?(?:[1-9]\d*)?[+\-−]|[\u00b9\u00b2\u00b3\u2074-\u2079][\u2070\u00b9\u00b2\u00b3\u2074-\u2079]*[⁺⁻]|[⁺⁻])$/, '');
+    if (allowLeadCount)
+        body = body.replace(/^\d+(?:\.\d+)?/, '');
+    if (!/^[A-Z([]/.test(body))
+        return false;
+    const stack = [];
+    let hasAtom = false;
+    for (const m of body.matchAll(/(\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)|([([])|([)\]])(\d*)|(.)/g)) {
+        if (m[6] !== undefined)
+            return false;
+        if (m[1] !== undefined) {
+            const el = m[1].startsWith('[') ? m[1].replace(/^\[\d+|\]$/g, '') : m[1];
+            if (elementNumber(el) === undefined)
+                return false;
+            if (m[2] === '' || Number(m[2]) > 0)
+                hasAtom = true;
+        }
+        else if (m[3] !== undefined) {
+            stack.push(m[3] === '(' ? ')' : ']');
+        }
+        else if (stack.pop() !== m[4]) {
+            return false;
+        }
+    }
+    return stack.length === 0 && hasAtom;
+}
+/** Does this read as a formula: element symbols, counts, brackets, ion charges and hydrate dots (CO, Co+, CoCl2·6H2O, [Co(NH3)6]3+, D2O)? */
+function readsAsFormula(t) {
+    // (no formula is this long; longer text, such as a long run of spaces, is compared as text, without
+    // the charge and hydrate patterns below taking time that grows with the square of its length)
+    if (t.length > FORMULA_MAX || !/^[A-Z([]/.test(t) || WORDS.has(t.toLowerCase()))
+        return false;
+    const parts = t.split(/(?:\s*[·•]\s*|\.(?=\d*[A-Z([]))/);
+    if (parts.some((p) => !p))
+        return false;
+    return parts.every((p, i) => formulaPart(p, i > 0));
+}
+/**
+ * SMILES atoms and the other pieces of a SMILES string: a bracket atom, the organic subset
+ * (aliphatic and aromatic), bonds, branches, ring closures, the dot.
+ */
+const SMILES_PIECE = /\[[^\][]+\]|Cl|Br|[BCNOPSFI]|[bcnops]|[-=#$:/\\.()]|%\d\d|\d/g;
+/** Is the whole text made of SMILES pieces, with branches and ring closures that pair up? */
+function smilesPieces(t) {
+    const pieces = t.match(SMILES_PIECE);
+    if (!pieces || pieces.join('') !== t)
+        return null;
+    let depth = 0;
+    const open = new Set();
+    for (const p of pieces) {
+        if (p === '(')
+            depth++;
+        else if (p === ')' && --depth < 0)
+            return null;
+        else if (/^(?:\d|%\d\d)$/.test(p)) {
+            if (open.has(p))
+                open.delete(p);
+            else
+                open.add(p);
+        }
+    }
+    return depth === 0 && !open.size ? pieces : null;
+}
+/**
+ * Does this text carry a sign only SMILES has: a bracket atom, a double, triple or stereo mark,
+ * or a ring-closure digit right after an atom (c1ccccc1, C1CCCCC1, C=O, [Na+])?
+ */
+function smilesSignal(t) {
+    const pieces = smilesPieces(cxPlain(t) ?? t);
+    if (!pieces)
+        return false;
+    return pieces.some((p, i) => p.startsWith('[') || p === '=' || p === '#' || p.includes('@')
+        || (/^(?:\d|%\d\d)$/.test(p) && i > 0 && /^(?:\[|[A-Za-z])/.test(pieces[i - 1]) && /[A-Za-z\]]$/.test(pieces[i - 1])));
+}
+/** Not-available marks that say nothing about what a column holds. */
+const PLACEHOLDERS = new Set(['n/a', 'na', 'none', '-', '--', '\u2014', '\u2013', '?', 'nd', 'n.d.', 'tbd']);
+/** The SMILES of a CXSMILES (SMILES, a space, then |…|: ChemAxon CXSMILES), or null for other text. */
+function cxPlain(t) {
+    return /^(\S+) \|[^|]*\|$/.exec(t)?.[1] ?? null;
+}
+/**
+ * Could this entry be a molecule if its column holds molecules: SMILES (CCO, c1ccccc1) or a
+ * formula (CO, Co, CoCl2, Ca(OH)2)? Never a single letter, a word in capitals (BOOK), a common
+ * word spelled with element symbols (No, OK), or an ID or address (Sample1, jd1-045, Lot3,
+ * an email): those compare as Excel compares text.
+ */
+function moleculeLike(t) {
+    // a CXSMILES (a racemate's SMILES as a structure cell gives it: C[C@H](N)C(=O)O |&1:1|; ChemAxon
+    // CXSMILES) is a molecule if its SMILES is, so c1ccc… |&1:4| isn't matched to C1CCC… |&1:4|
+    const cx = cxPlain(t);
+    if (cx !== null)
+        return cx.length >= 2 && !!smilesPieces(cx);
+    if (t.length < 2 || WORDS.has(t.toLowerCase()))
+        return false;
+    if (!/\s/.test(t) && smilesPieces(t))
+        return true;
+    return readsAsFormula(t) && !/^[A-Z]{4,}$/.test(t);
+}
+/** Does a heading name a column of molecules? */
+const CHEMICAL_HEADING = /smiles|structure|formula/i;
+/**
+ * How rows are told apart in these columns: by what the cells show, ignoring capitals as Excel
+ * does, except where there is strong evidence that capitals mean something (c is aromatic
+ * carbon, C aliphatic; Co is cobalt, CO carbon monoxide). A drawn structure always matches only
+ * itself exactly. Typed text does so only in a column of molecules (its heading names SMILES,
+ * structures or formulas, or most of its entries read as SMILES or formulas and at least one
+ * carries a sign only SMILES has) and only when the entry itself reads as a molecule; single
+ * letters, words and IDs never do.
+ */
+function rowKey(s, cols, head, first, last) {
+    const chemical = new Map();
+    const explicit = new Set();
+    for (const c of cols) {
+        if (head !== null && CHEMICAL_HEADING.test(s.shownText(head, c))) {
+            chemical.set(c, true);
+            explicit.add(c);
+            continue;
+        }
+        let n = 0, like = 0, signal = false;
+        for (let r = first; r <= last; r++) {
+            if (s.cell(r, c)?.structure) {
+                n++;
+                like++;
+                signal = true;
+                continue;
+            }
+            const t = s.shownText(r, c).trim();
+            if (!t || PLACEHOLDERS.has(t.toLowerCase()))
+                continue;
+            n++;
+            if (moleculeLike(t)) {
+                like++;
+                if (!signal && smilesSignal(t))
+                    signal = true;
+            }
+        }
+        chemical.set(c, signal && like * 2 > n);
+    }
+    const exact = (r, c) => {
+        if (s.cell(r, c)?.structure)
+            return true;
+        if (!chemical.get(c))
+            return false;
+        const t = s.shownText(r, c).trim();
+        if (explicit.has(c) && /^[A-Z]{2}$/.test(t) && WORDS.has(t.toLowerCase())) {
+            return formulaPart(t, false) && formulaPart(t[0] + t[1].toLowerCase(), false);
+        }
+        return moleculeLike(t);
+    };
+    // a drawing with no molecule worked out (still calculating, which shows as …, an error, or no
+    // SMILES: a diagram, or no chemistry engine) is matched by the drawing itself, never by what it
+    // shows: two different drawings both showing … are not duplicates (review: Remove Duplicates
+    // deleted them while they calculated)
+    const one = (r, c) => {
+        const v = s.value(r, c);
+        // anything still being worked out (a drawing, =MW(…), a property column) matches nothing yet
+        if (isError(v) && v.code === '#BUSY!')
+            return `\u0002${r}:${c}`;
+        const st = s.cell(r, c)?.structure;
+        if (st && (typeof v !== 'string' || v === ''))
+            return '#' + structurePrint(st.contents);
+        return exact(r, c) ? '=' + s.shownText(r, c) : '~' + s.shownText(r, c).toLowerCase();
+    };
+    return (r) => cols.map((c) => one(r, c)).join('\u0001');
+}
+/**
+ * Remove Duplicates: rows of a block that repeat an earlier row in the chosen columns (by what
+ * the cells show, ignoring capitals, as in Excel; but a molecule matches only itself exactly, so
+ * drawn benzene is not cyclohexane and c1ccccc1 is not C1CCCCC1) are taken out, and the rows
+ * below move up within the block. Returns how many went and how many stay.
+ */
+export function removeDuplicates(s, R, cols, header) {
+    const first = header ? R.r1 + 1 : R.r1;
+    const last = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
+    const seen = new Set();
+    const keep = [];
+    const key = rowKey(s, cols, header ? R.r1 : null, first, last);
+    let busy = 0;
+    for (let r = first; r <= last; r++) {
+        const id = key(r);
+        if (cols.some((c) => { const v = s.value(r, c); return isError(v) && v.code === '#BUSY!'; }))
+            busy++;
+        if (seen.has(id))
+            continue;
+        seen.add(id);
+        keep.push(r);
+    }
+    const total = Math.max(0, last - first + 1);
+    if (keep.length === total)
+        return { removed: 0, kept: total, ...(busy ? { busy } : {}) };
+    moveRowsUp(s, { ...R, r1: first, r2: last }, keep);
+    return { removed: total - keep.length, kept: keep.length, ...(busy ? { busy } : {}) };
+}
+/** The given rows of a block, in order, moved to its top (formulas and notes with them); the rest of the block emptied. */
+function moveRowsUp(s, R, keep) {
+    const width = R.c2 - R.c1 + 1;
+    const lines = keep.map((row) => ({
+        row,
+        cells: Array.from({ length: width }, (_, j) => s.cell(row, R.c1 + j)),
+        notes: Array.from({ length: width }, (_, j) => s.noteAt(row, R.c1 + j)),
+    }));
+    for (let r = R.r1; r <= R.r2; r++) {
+        const i = r - R.r1;
+        const line = lines[i];
+        for (let j = 0; j < width; j++) {
+            const col = R.c1 + j;
+            if (!line) {
+                // a property column's cells stay worked out; everything else empties
+                s.setCell(r, col, undefined);
+                s.setNote(r, col, undefined);
+                continue;
+            }
+            const c = line.cells[j];
+            const input = c?.input?.startsWith('=') ? shiftFormula(c.input, r - line.row, 0) : c?.input;
+            s.setCell(r, col, c ? { ...c, input } : undefined);
+            s.setNote(r, col, line.notes[j]);
+        }
+    }
+}
+// ---------------------------------------------------------------- Advanced Filter
+/** One test from a criteria cell: ">5", "<>done", "=", "Pd*", or plain text (begins with). */
+export function criterionTest(crit) {
+    if (typeof crit === 'number' || typeof crit === 'boolean')
+        return (v) => v !== null && !isError(v) && compareValues(v, crit) === 0;
+    const m = /^(<=|>=|<>|<|>|=)?(.*)$/s.exec(crit);
+    const op = m[1] ?? '';
+    const rest = m[2];
+    const num = rest.trim() !== '' && Number.isFinite(Number(rest)) ? Number(rest) : null;
+    if (!op) {
+        // plain text: cells beginning with it (with wildcards); a number: equal to it
+        if (num !== null)
+            return (v) => typeof v === 'number' && sigFigs15(v) === sigFigs15(num);
+        const re = findPattern({ text: rest + '*', whole: true });
+        return (_v, shown) => re.test(shown);
+    }
+    if (op === '=' && rest === '')
+        return (v, shown) => v === null || shown === '';
+    if (op === '<>' && rest === '')
+        return (v, shown) => v !== null && shown !== '';
+    const want = num ?? rest;
+    const textEq = typeof want === 'string' && (op === '=' || op === '<>') ? findPattern({ text: rest, whole: true }) : null;
+    return (v, shown) => {
+        if (textEq) {
+            const eq = textEq.test(shown);
+            return op === '=' ? eq : !eq;
+        }
+        if (v === null || isError(v))
+            return op === '<>';
+        if (typeof want === 'number' && typeof v !== 'number')
+            return op === '<>';
+        if (typeof want === 'string' && typeof v !== 'string')
+            return op === '<>';
+        const c = compareValues(v, want);
+        switch (op) {
+            case '<': return c < 0;
+            case '<=': return c <= 0;
+            case '>': return c > 0;
+            case '>=': return c >= 0;
+            case '=': return c === 0;
+            default: return c !== 0;
+        }
+    };
+}
+/** Which rows of the list pass the criteria (and, with Unique, aren't a repeat). */
+export function advancedRows(s, f) {
+    const L = f.list;
+    const heads = new Map();
+    for (let c = L.c1; c <= L.c2; c++)
+        heads.set(s.shownText(L.r1, c).trim().toLowerCase(), c);
+    const ways = [];
+    const C = f.criteria;
+    if (C) {
+        for (let cr = C.r1 + 1; cr <= C.r2; cr++) {
+            const tests = [];
+            let blank = true;
+            for (let cc = C.c1; cc <= C.c2; cc++) {
+                const input = s.effectiveInput(cr, cc);
+                const spilled = input === undefined && s.spillOwner.has(keyOf(cr, cc));
+                if (!input && !spilled)
+                    continue;
+                blank = false;
+                const head = s.shownText(C.r1, cc).trim().toLowerCase();
+                const col = heads.get(head);
+                if (input?.startsWith('=') && col === undefined) {
+                    // a computed criterion: a formula about the list's first row of data, TRUE for rows to show
+                    const home = { row: L.r1 + 1, col: L.c1 };
+                    tests.push((r) => s.wb.formulaAt(s, input, home, r, L.c1) === true);
+                    continue;
+                }
+                if (col === undefined)
+                    continue;
+                const v = s.values.get(keyOf(cr, cc));
+                const crit = input?.startsWith('=') || spilled ? (v === null || v === undefined || isError(v) ? '' : typeof v === 'string' ? v : v) : input.startsWith("'") ? input.slice(1) : readTyped(input).value ?? '';
+                const t = criterionTest(crit);
+                tests.push((r) => t(s.value(r, col), s.shownText(r, col)));
+            }
+            // a blank criteria row matches every record, as in Excel (an empty list of tests is always met)
+            if (tests.length || blank)
+                ways.push(tests);
+        }
+    }
+    const out = [];
+    const seen = new Set();
+    const last = Math.min(L.r2, Math.max(s.lastRow, s.lastDataRow));
+    // (repeats as Remove Duplicates finds them: capitals count in a column of molecules)
+    const key = f.unique ? rowKey(s, Array.from({ length: L.c2 - L.c1 + 1 }, (_, j) => L.c1 + j), L.r1, L.r1 + 1, last) : null;
+    for (let r = L.r1 + 1; r <= last; r++) {
+        if (ways.length && !ways.some((w) => w.every((t) => t(r))))
+            continue;
+        if (key) {
+            const id = key(r);
+            if (seen.has(id))
+                continue;
+            seen.add(id);
+        }
+        out.push(r);
+    }
+    return out;
+}
+/** Advanced Filter: hide the rows that fail (in place) or copy the header and the rows that pass. Returns how many passed of how many. */
+export function applyAdvancedFilter(s, f) {
+    const L = f.list;
+    const pass = advancedRows(s, f);
+    const last = Math.min(L.r2, Math.max(s.lastRow, s.lastDataRow));
+    const total = Math.max(0, last - L.r1);
+    if (!f.copyTo) {
+        const ok = new Set(pass);
+        for (let r = L.r1 + 1; r <= last; r++)
+            s.setRowHidden(r, !ok.has(r));
+        return { shown: pass.length, total };
+    }
+    const to = f.copyTo;
+    const width = L.c2 - L.c1 + 1;
+    // the header and the rows that pass are read first, as they show (formulas are worked out once,
+    // as Excel's copy does), with their formats, before writing over the destination
+    const readRow = (from) => {
+        const line = [];
+        for (let j = 0; j < width; j++) {
+            const col = L.c1 + j;
+            const c = s.cell(from, col);
+            const input = s.effectiveInput(from, col);
+            const value = input?.startsWith('=') || (input === undefined && s.spillOwner.has(keyOf(from, col))) ? valueInput(s.value(from, col)) : input;
+            line.push({ input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link, ...(c?.rich && input === c.input ? { rich: { ...c.rich } } : {}) });
+        }
+        return line;
+    };
+    const lines = [readRow(L.r1), ...pass.map(readRow)];
+    // what an earlier copy to the same place put there goes (the block it wrote, remembered), so a
+    // shorter result leaves none of a longer one below it; nothing else is cleared (cells under or
+    // beside the copy are someone's own, however close)
+    // (but never the list or the criteria: they may since have been typed into cells the earlier copy covered)
+    const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
+    const kept = (r, c) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
+    if (earlier)
+        for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++)
+            for (let c = earlier.c1; c <= earlier.c2; c++)
+                if (s.cell(r, c) && !kept(r, c))
+                    s.setCell(r, c, undefined);
+    lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
+    const block = { r1: to.row, c1: to.col, r2: to.row + lines.length - 1, c2: to.col + width - 1 };
+    s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), block]);
+    return { shown: pass.length, total };
+}
+/** Show the rows of a block again (Data > Clear after an Advanced Filter in place). */
+export function showAllRows(s, R) {
+    let n = 0;
+    for (const r of [...s.hiddenRows.keys()])
+        if (r >= R.r1 && r <= R.r2) {
+            s.setRowHidden(r, false);
+            n++;
+        }
+    return n;
+}

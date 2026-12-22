@@ -1,0 +1,1836 @@
+// HRMS report files: reading their m/z values, and picking the found m/z, as Chem SI Assistant
+// does (its core/ms_reports.py, SPEC §13n.3). A compound's HRMS field keeps the instrument's
+// report files in the compound folder (hrms/); these are read, with no vendor software:
+//
+// - open data formats: mzML (indexed or not; base64 arrays, zlib or none, 32/64-bit), mzXML,
+//   mzData, MGF, JCAMP-DX (peak tables, and XYDATA in AFFN or ASDF compression), netCDF/ANDI-MS;
+// - exports: CSV/TSV/TXT peak lists, Excel .xlsx (its XML), and the text of PDF reports;
+// - pictures and vendor raw data (Thermo .raw, Agilent/Bruker .d, Waters .raw, SCIEX .wiff…)
+//   are kept but not read, with a note on how to get a readable copy.
+//
+// Profile spectra are centroided (each local maximum: the top of a Gaussian through its three
+// highest points), and the peaks of every MS1 scan merged (within 3 ppm). In text reports a
+// table header or a nearby "calcd"/"found" says which numbers are measured and which
+// calculated; calculated values are never used as the found m/z.
+//
+// The found m/z (chooseMatch): of every value within the HRMS tolerance of a calculated
+// isotope peak, one from the sample's own sheets beats one from a sheet of calibration or
+// calculated values, then one marked measured beats an unmarked one, then the monoisotopic peak
+// beats the others, then the nearest wins. The Found box is filled from the reports while it is
+// empty or still holds the value filled before (hrms.found_from = {file, mz}); a value typed
+// by hand is never changed, and a warning says when it differs from the reports'.
+import { odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
+import { charOfNumber } from '../text/char-number';
+import { unzipSync, Inflate } from 'fflate';
+import { guarded, notAfter } from '../regex-behind';
+import { withoutBom } from '../text/bom';
+import { decodeUnmarked } from '../text/code-page';
+export const HRMS_DIR = 'hrms';
+export const REPORTS_KEY = 'reports';
+export const FOUND_FROM_KEY = 'found_from';
+export const PRINT_KEY = 'print_reports';
+const MZ_RANGE = [40, 6000];
+const MERGE_PPM = 3;
+const MIN_REL_INTENSITY = 0.001;
+const MAX_PEAKS_PER_SCAN = 3000;
+const MAX_PEAKS = 50000;
+export const MAX_FILE_BYTES = 400 * 1024 * 1024;
+const MAX_ARRAY_BYTES = 256 * 1024 * 1024;
+/** The most all of one file's packed data arrays may unpack to together (each is also at most MAX_ARRAY_BYTES). */
+export const MAX_UNPACKED_BYTES = 4 * 1024 * 1024 * 1024;
+/** A sheet's XML (or the shared strings) unpacked, at most (a damaged or "zip bomb" workbook is not unpacked). */
+const XLSX_MAX_PART_BYTES = 200 * 1024 * 1024;
+/** All the sheets and the shared strings unpacked together, at most (as for an Office file: src/io/ooxml.ts). */
+const XLSX_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
+const MAX_POINTS = 20_000_000;
+const PICTURE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.gif', '.svg'];
+const JCAMP_EXTENSIONS = ['.jdx', '.dx', '.jcamp', '.jcm'];
+const CDF_EXTENSIONS = ['.cdf', '.nc'];
+const XLSX_EXTENSIONS = ['.xlsx', '.xlsm'];
+export class ReportReadError extends Error {
+}
+export const r6 = (v) => Math.round(v * 1e6) / 1e6;
+/** The largest finite value (-Infinity for none): a loop, as Math.max(...a) overflows the stack beyond about 100 000 values. */
+export function maxOf(a) {
+    let top = -Infinity;
+    for (let i = 0; i < a.length; i++)
+        if (a[i] > top && Number.isFinite(a[i]))
+            top = a[i];
+    return top;
+}
+/** Append every value of `from` to `to` (push(...from) overflows the stack for a long list). */
+function append(to, from) {
+    for (let i = 0; i < from.length; i++)
+        to.push(from[i]);
+}
+function data(kind, over = {}) {
+    return { name: '', kind, mz: [], intensity: [], measured: new Set(), calculated: [], message: '', readable: true, profile: false, scans: 0, ...over };
+}
+export const isMeasured = (d, mz) => d.measured.has(r6(mz));
+// ---------------------------------------------------------------- what a file is
+const VENDOR_FILES = {
+    '.raw': 'Thermo .raw data', '.wiff': 'SCIEX .wiff data', '.wiff2': 'SCIEX .wiff2 data', '.lcd': 'Shimadzu .lcd data', '.qgd': 'Shimadzu .qgd data',
+    '.baf': 'Bruker raw data (analysis.baf)', '.tdf': 'Bruker raw data (.tdf)', '.tdf_bin': 'Bruker raw data (.tdf_bin)', '.yep': 'Bruker raw data (.yep)',
+    '.fid': 'Bruker raw data (fid)', '.ms': 'Agilent ChemStation .ms data', '.rec': 'raw instrument data',
+};
+const VENDOR_DIR_FILES = ['msscan.bin', 'msprofile.bin', 'mspeak.bin', 'analysis.baf', 'analysis.tdf', '_func001.dat', '_extern.inf'];
+const extOf = (name) => { const n = name.toLowerCase(); const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i) : ''; };
+/** What kind of instrument raw data a file is ("Thermo .raw data"…), or null. */
+export function vendorRawKind(name) {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.wiff.scan'))
+        return 'SCIEX .wiff.scan data';
+    if (VENDOR_DIR_FILES.includes(lower))
+        return 'a file of instrument raw data';
+    return VENDOR_FILES[extOf(name)] ?? null;
+}
+export const rawDataMessage = (name, kind) => `${name} is ${kind}: the instrument's own format, which Chemweave can't read. It is kept with the compound. To fill in the found m/z automatically, also add a report exported from the instrument software (PDF or CSV), or convert the data to mzML with ProteoWizard MSConvert (free) and add that.`;
+export const pictureMessage = (name) => `${name} is a picture: it is kept (and can be printed), but numbers can't be read from pictures. Type the found m/z yourself.`;
+function kindName(name) {
+    const ext = extOf(name);
+    return { '.pdf': 'PDF report', '.mzml': 'mzML', '.mzxml': 'mzXML', '.mgf': 'MGF', '.xlsx': 'Excel file', '.cdf': 'netCDF (ANDI-MS)', '.zip': 'zip archive' }[ext] ?? (ext.slice(1) || 'file');
+}
+/** One line on what was read: "PDF report: 3 m/z values (1 marked measured)." */
+export function summary(d) {
+    if (!d.readable)
+        return d.message;
+    const n = d.mz.length;
+    // (spectra that gave no peak: every intensity in them is 0 or below, or they are too short or otherwise have no top to pick)
+    if (!n && d.scans && d.noIntensity)
+        return `${d.kind}: ${d.scans === 1 ? 'its spectrum has' : `its ${d.scans} spectra have`} no peak with any intensity, so no m/z values could be read from it.`;
+    if (!n && d.scans)
+        return `${d.kind}: no peaks could be found in its ${d.scans === 1 ? 'spectrum' : `${d.scans} spectra`}, so no m/z values could be read from it.`;
+    if (!n)
+        return `${d.kind}: no m/z values found in it.`;
+    let what = `${n} m/z value${n !== 1 ? 's' : ''}`;
+    if (d.scans) {
+        what = `${n} peak${n !== 1 ? 's' : ''} from ${d.scans} spectr${d.scans !== 1 ? 'a' : 'um'}`;
+        if (d.profile)
+            what += ' (profile data, centroided)';
+    }
+    if (d.measured.size)
+        what += ` (${d.measured.size} marked measured)`;
+    return `${d.kind}: ${what}.`;
+}
+/** What can be read from one report file. Never throws: a file that can't be read gives `readable: false` and a message saying why. `background` reads a file that isn't a PDF (off the page's thread); without it, it is read here. */
+export async function readReport(bytes, name, pdfText, background) {
+    if (!bytes)
+        return data('missing', { name, readable: false, message: `${name} is missing from the compound's folder.` });
+    const known = reportWithoutReading(name, { size: bytes.length });
+    if (known)
+        return known;
+    if (!isPdf(bytes, name))
+        return background ? background(bytes, name) : readReportBytes(bytes, name);
+    let d;
+    try {
+        let text;
+        try {
+            text = pdfText ? await pdfText(bytes) : '';
+        }
+        catch {
+            throw new ReportReadError(`${name} could not be opened as a PDF (it may be damaged).`);
+        }
+        if (!pdfText)
+            throw new ReportReadError(`${name} is a PDF; its text can't be read here.`);
+        if (!text.trim())
+            throw new ReportReadError('This PDF has no text in it (probably a scanned picture), so no m/z can be read from it. Type the found m/z yourself.');
+        d = parseReportText(text, 'PDF report');
+    }
+    catch (e) {
+        return failed(name, e);
+    }
+    d.name = name;
+    if (!d.message)
+        d.message = summary(d);
+    return d;
+}
+/** What a failure to read a report says (as SI Assistant says it). */
+function failed(name, e) {
+    if (e instanceof ReportReadError)
+        return data(kindName(name), { name, readable: false, message: e.message });
+    return data(kindName(name), { name, readable: false, message: `${name} could not be read (it may be damaged, or a variant Chemweave doesn't know): ${e instanceof Error ? e.name : 'Error'}.` });
+}
+/**
+ * A report that isn't a PDF, read from its bytes (in a background worker, or here). Never
+ * throws: a file that can't be read gives `readable: false` and a message saying why.
+ */
+export function readReportBytes(bytes, name) {
+    const known = reportWithoutReading(name, { size: bytes.length });
+    if (known)
+        return known;
+    let d;
+    try {
+        d = readBytes(bytes, name);
+    }
+    catch (e) {
+        return failed(name, e);
+    }
+    d.name = name;
+    if (!d.message)
+        d.message = summary(d);
+    return d;
+}
+/**
+ * A report that needn't (or can't) be read, from its name, size and whether it is a folder
+ * alone, as SI Assistant decides before opening a file: instrument raw data (a file or a
+ * folder), a folder, a picture, an old Excel file, a document, a file too large to read.
+ * Null when its bytes are to be read.
+ */
+export function reportWithoutReading(name, info = {}) {
+    const fail = (kind, message) => data(kind, { name, readable: false, message });
+    if (info.folder) {
+        const ext = extOf(name);
+        const inside = new Set((info.children ?? []).map((n) => n.toLowerCase()));
+        let raw = null;
+        if (ext === '.d') {
+            raw = ['analysis.baf', 'analysis.tdf', 'analysis.yep'].some((n) => inside.has(n)) ? 'Bruker .d data folder'
+                : inside.has('acqdata') || inside.has('msscan.bin') || inside.has('msprofile.bin') ? 'Agilent .d data folder' : 'Agilent or Bruker .d data folder';
+        }
+        else if (ext === '.raw')
+            raw = 'Waters .raw data folder';
+        else if (VENDOR_DIR_FILES.some((n) => inside.has(n)))
+            raw = 'a folder of instrument raw data';
+        if (raw)
+            return fail(raw, rawDataMessage(name, raw));
+        return fail('folder', `${name} is a folder: it is kept, but not read.`);
+    }
+    const raw = vendorRawKind(name);
+    if (raw)
+        return fail(raw, rawDataMessage(name, raw));
+    const ext = extOf(name);
+    if (PICTURE_EXTENSIONS.includes(ext))
+        return fail('picture', pictureMessage(name));
+    if (ext === '.xls')
+        return fail('old Excel file', `${name} is an old Excel file (.xls), which can't be read. Save it as .xlsx or CSV in Excel and add that.`);
+    if (['.doc', '.docx', '.rtf', '.odt'].includes(ext))
+        return fail('document', `${name} can't be read. Save it as PDF and add that.`);
+    const size = info.size ?? null;
+    if (size !== null && size > MAX_FILE_BYTES)
+        return fail('large file', `${name} is too large to read here (${Math.round(size / 1e6)} MB). Export a peak list or a PDF report of the spectrum and add that.`);
+    return null;
+}
+/** A report file that is there but can't be opened just now (an online-only OneDrive file while offline, or one locked by another program): not remembered, so it is tried again next time. */
+export function notOpened(name, why = 'Error') {
+    return data(kindName(name), { name, readable: false, message: notOpenedMessage(name, why) });
+}
+/** The message for a report that exists but can't be opened just now (it is tried again next time). */
+export const notOpenedMessage = (name, why = 'Error') => `${name} could not be opened just now (${why}): it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again next time.`;
+/**
+ * A PDF: "%PDF-" at its start, or, for a file named .pdf that is not a zip, in its first 1024 bytes (readers allow bytes
+ * before it, such as a byte order mark or a mail header; a CSV or zip that only mentions "%PDF-" is not a PDF).
+ */
+const isPdf = (b, name = '') => {
+    const at = (i) => b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46 && b[i + 4] === 0x2d;
+    if (at(0))
+        return true;
+    if (extOf(name) !== '.pdf' || isZip(b))
+        return false;
+    for (let i = 1; i + 5 <= Math.min(b.length, 1024); i++)
+        if (at(i))
+            return true;
+    return false;
+};
+const isZip = (b) => b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
+/** What is said of a report file saved with a password to open. */
+export const passwordMessage = (shown) => `${shown} can't be read: it is protected with a password. Open it in the program that made it, take the password off, save it again and add it again.`;
+/** A report from its bytes, by its name's extension (and its first bytes). Throws ReportReadError (or anything, for a damaged file). */
+export function readBytes(content, name = '') {
+    const lower = name.toLowerCase();
+    const ext = extOf(name);
+    // (an Excel or OpenDocument file saved with a password, under any name: said so, not called damaged or read as text)
+    if (passwordKind(content) !== null || (isZip(content) && odfWithPassword(content)))
+        throw new ReportReadError(passwordMessage(name || 'This file'));
+    if ((content[0] === 0x43 && content[1] === 0x44 && content[2] === 0x46) || CDF_EXTENSIONS.includes(ext))
+        return readNetcdf(content);
+    if (XLSX_EXTENSIONS.includes(ext))
+        return readXlsx(content);
+    if (isZip(content))
+        return readZip(content, name);
+    const text = decode(content);
+    const head = text.slice(0, 2048).trimStart();
+    if (['.mzml', '.mzxml', '.mzdata'].includes(ext) || lower.endsWith('.mzdata.xml') || head.startsWith('<')) {
+        const root = xmlRootName(text);
+        // a file cut short (or not XML at all) is damaged, as an XML reader finds it
+        if (['mzML', 'indexedmzML', 'mzXML', 'msRun', 'mzData'].includes(root) && !new RegExp(`</(?:[\\w.-]+:)?${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*>\\s*$`).test(text))
+            throw new XmlParseError(`${root} is not closed`);
+        if (root === 'mzML' || root === 'indexedmzML')
+            return readMzml(text);
+        if (root === 'mzXML' || root === 'msRun')
+            return readMzxml(text);
+        if (root === 'mzData')
+            return readMzdata(text);
+        if (['.mzml', '.mzxml', '.mzdata'].includes(ext))
+            throw new ReportReadError(`${name} is not a readable ${ext.slice(1)} file.`);
+    }
+    if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text))
+        return readMgf(text);
+    if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text))
+        return readJcamp(text);
+    return readTableText(text);
+}
+function readZip(content, name) {
+    // (the names only: no entry is unpacked)
+    let names = [];
+    try {
+        unzipSync(content, { filter: (f) => { names.push(f.name); return false; } });
+    }
+    catch {
+        names = [];
+    }
+    if (names.includes('xl/workbook.xml') || names.some((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)))
+        return readXlsx(content);
+    const shown = name || 'This file';
+    for (const n of names) {
+        const parts = n.replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
+        const last = parts[parts.length - 1] ?? '';
+        if (parts.slice(0, -1).some((p) => p.endsWith('.d') || p.endsWith('.raw')) || VENDOR_DIR_FILES.includes(last) || last.endsWith('.wiff.scan') || extOf(last) in VENDOR_FILES) {
+            return data('zip archive', { name, readable: false, message: rawDataMessage(shown, 'a zip archive of instrument raw data') });
+        }
+    }
+    const message = ['', '.zip'].includes(extOf(name))
+        ? `${shown} is a zip archive: it is kept, but not read. To fill in the found m/z automatically, unzip it and add the report inside (PDF, CSV or mzML).`
+        : `${shown} can't be read. Save it as PDF, CSV or .xlsx and add that.`;
+    return data('zip archive', { name, readable: false, message });
+}
+export function decode(content) {
+    if (content[0] === 0xff && content[1] === 0xfe)
+        return new TextDecoder('utf-16le').decode(content.subarray(2));
+    if (content[0] === 0xfe && content[1] === 0xff)
+        return new TextDecoder('utf-16be').decode(content.subarray(2));
+    return withoutBom(decodeUnmarked(content));
+}
+/** A file that isn't well-formed XML (named as Python's XML reader names it, for the message). */
+class XmlParseError extends Error {
+    name = 'ParseError';
+}
+const localName = (tag) => tag.slice(tag.lastIndexOf(':') + 1);
+function xmlRootName(text) {
+    const re = /<([A-Za-z_][\w:.-]*)/g;
+    let m;
+    while ((m = re.exec(text))) {
+        const before = text[m.index + 1];
+        if (before === '?' || before === '!')
+            continue;
+        return localName(m[1]);
+    }
+    return '';
+}
+// ---------------------------------------------------------------- peaks
+function argsort(a) { return Array.from(a, (_, i) => i).sort((i, j) => a[i] - a[j]); }
+function median(a) { if (!a.length)
+    return 0; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+/** Whether a spectrum is profile data (many closely spaced points per peak), not a list of centroids. */
+export function looksProfile(mz, intensity) {
+    const n = mz.length;
+    if (n < 30)
+        return false;
+    const order = argsort(mz);
+    const x = order.map((i) => mz[i]), y = order.map((i) => intensity[i]);
+    const ratios = [];
+    for (let i = 1; i < n; i++) {
+        const d = x[i] - x[i - 1];
+        if (d > 0 && x[i] > 0)
+            ratios.push(d / x[i]);
+    }
+    if (!ratios.length)
+        return false;
+    const spacingPpm = median(ratios) * 1e6;
+    let maxima = 0;
+    for (let i = 1; i < n - 1; i++)
+        if (y[i] > y[i - 1] && y[i] >= y[i + 1])
+            maxima++;
+    return spacingPpm < 150 && maxima < 0.3 * n;
+}
+/** Profile data as peaks: each local maximum (above `minRel` of the largest) is one peak, at the top of a Gaussian through its three highest points. */
+export function centroid(mz, intensity, minRel = MIN_REL_INTENSITY) {
+    const order = argsort(mz);
+    const x = order.map((i) => mz[i]), y = order.map((i) => intensity[i]);
+    const n = x.length;
+    const top = maxOf(y);
+    if (n < 3 || !(top > 0))
+        return [[], []];
+    let inner = [];
+    for (let i = 1; i < n - 1; i++)
+        if (y[i] > y[i - 1] && y[i] >= y[i + 1] && y[i] >= minRel * top)
+            inner.push(i);
+    if (inner.length > MAX_PEAKS_PER_SCAN)
+        inner = inner.sort((a, b) => y[a] - y[b]).slice(-MAX_PEAKS_PER_SCAN).sort((a, b) => a - b);
+    const spacing = [];
+    for (let i = 1; i < n; i++)
+        spacing.push(x[i] - x[i - 1]);
+    const gap = spacing.length ? 8 * median(spacing) : 0;
+    const ox = [], oy = [];
+    for (const i of inner) {
+        const half = y[i] / 2;
+        let lo = i, hi = i;
+        while (lo > 0 && y[lo - 1] >= half && y[lo - 1] <= y[lo] && x[lo] - x[lo - 1] <= gap)
+            lo--;
+        while (hi < n - 1 && y[hi + 1] >= half && y[hi + 1] <= y[hi] && x[hi + 1] - x[hi] <= gap)
+            hi++;
+        let sw = 0, sxw = 0;
+        for (let k = lo; k <= hi; k++) {
+            sw += y[k];
+            sxw += x[k] * y[k];
+        }
+        let centre = sxw / sw;
+        if (i > 0 && i < n - 1 && y[i - 1] > 0 && y[i + 1] > 0 && x[i] - x[i - 1] <= gap && x[i + 1] - x[i] <= gap) {
+            const a = Math.log(y[i - 1]), b = Math.log(y[i]), c = Math.log(y[i + 1]);
+            const h1 = x[i] - x[i - 1], h2 = x[i + 1] - x[i];
+            const denom = h2 * (a - b) + h1 * (c - b);
+            if (denom < 0) {
+                const t = (h2 * h2 * (a - b) - h1 * h1 * (c - b)) / (2 * denom);
+                if (t >= -h1 && t <= h2)
+                    centre = x[i] + t;
+            }
+        }
+        ox.push(centre);
+        oy.push(y[i]);
+    }
+    return [ox, oy];
+}
+/** The m/z values scanPeaks gives for a spectrum whose every intensity is 0 or below (told from one that only gave no peak). */
+const NO_INTENSITY = [];
+/** One spectrum's peaks: centroided when it is profile data (null: decided by looking), small ones dropped. */
+function scanPeaks(mzIn, intIn, profile) {
+    const n = Math.min(mzIn.length, intIn.length);
+    let some = false;
+    for (let i = 0; i < n && !some; i++)
+        some = !(intIn[i] <= 0);
+    if (n && !some)
+        return [NO_INTENSITY, [], profile === true];
+    let mz = [], inten = [];
+    for (let i = 0; i < n; i++)
+        if (Number.isFinite(mzIn[i]) && Number.isFinite(intIn[i]) && mzIn[i] > 0) {
+            mz.push(mzIn[i]);
+            inten.push(intIn[i]);
+        }
+    if (!mz.length)
+        return [mz, inten, false];
+    const isProfile = profile === null ? looksProfile(mz, inten) : profile;
+    if (isProfile)
+        [mz, inten] = centroid(mz, inten);
+    else {
+        const top = maxOf(inten);
+        if (top > 0) {
+            // (a peak of no intensity is no peak, whatever the others')
+            const keep = inten.map((v, i) => [v, i]).filter(([v]) => v > 0 && v >= MIN_REL_INTENSITY * top).map(([, i]) => i);
+            mz = keep.map((i) => mz[i]);
+            inten = keep.map((i) => inten[i]);
+            if (mz.length > MAX_PEAKS_PER_SCAN) {
+                const topIdx = argsort(inten).slice(-MAX_PEAKS_PER_SCAN);
+                mz = topIdx.map((i) => mz[i]);
+                inten = topIdx.map((i) => inten[i]);
+            }
+        }
+        else {
+            mz = [];
+            inten = [];
+        }
+    }
+    return [mz, inten, isProfile];
+}
+/** The peaks of several scans as one list: peaks within `ppm` of their neighbor are one, at their intensity-weighted m/z, with the summed intensity. */
+export function mergePeaks(scans, ppm = MERGE_PPM) {
+    const list = scans.filter(([m]) => m.length);
+    if (!list.length)
+        return [[], []];
+    const mz = list.flatMap(([m]) => m), inten = list.flatMap(([, i]) => i);
+    const order = argsort(mz);
+    if (list.length === 1)
+        return [order.map((i) => mz[i]), order.map((i) => inten[i])];
+    const outM = [], outI = [];
+    let w = 0, wx = 0, sum = 0, prev = -Infinity;
+    const flush = () => { if (w > 0) {
+        outM.push(wx / w);
+        outI.push(sum);
+    } w = wx = sum = 0; };
+    for (const i of order) {
+        const m = mz[i];
+        if (outM.length + (w > 0 ? 1 : 0) > 0 && m - prev > m * ppm * 1e-6)
+            flush();
+        const weight = inten[i] > 0 ? inten[i] : 1e-12;
+        w += weight;
+        wx += m * weight;
+        sum += inten[i];
+        prev = m;
+    }
+    flush();
+    if (outM.length > MAX_PEAKS) {
+        const keep = argsort(outI).slice(-MAX_PEAKS).sort((a, b) => a - b);
+        return [keep.map((i) => outM[i]), keep.map((i) => outI[i])];
+    }
+    return [outM, outI];
+}
+function spectraResult(kind, scans, profiles) {
+    const [mz, inten] = mergePeaks(scans);
+    return data(kind, { mz, intensity: inten, scans: scans.length, profile: profiles.some(Boolean), ...(scans.length && scans.every(([m]) => m === NO_INTENSITY) ? { noIntensity: true } : {}) });
+}
+function base64Bytes(text) {
+    const clean = text.replace(/\s+/g, '');
+    if (!clean)
+        return new Uint8Array(0);
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++)
+        out[i] = bin.charCodeAt(i);
+    return out;
+}
+/**
+ * zlib-unpacked data, at most MAX_ARRAY_BYTES, and no more than what is left of the file's
+ * `budget` (taken from it): unpacking stops as soon as it would be larger (ReportReadError).
+ */
+export function inflate(raw, most = MAX_ARRAY_BYTES, budget) {
+    const body = raw.subarray(2); // (zlib: a 2-byte header before the deflate data)
+    const chunks = [];
+    let total = 0;
+    const cap = budget ? Math.min(most, budget.left) : most;
+    const inf = new Inflate((chunk) => {
+        total += chunk.length;
+        if (total > cap) {
+            throw new ReportReadError(total > most ? 'A data array in this file is too large to read here.' : "This file's data arrays are too large to read here together. Export the spectrum you need on its own, or a peak list, and add that.");
+        }
+        chunks.push(chunk);
+    });
+    // (in small pieces, so that a piece that unpacks to far too much is stopped early)
+    const STEP = 64 * 1024;
+    if (!body.length)
+        inf.push(body, true);
+    for (let i = 0; i < body.length; i += STEP)
+        inf.push(body.subarray(i, i + STEP), i + STEP >= body.length);
+    if (budget)
+        budget.left -= total;
+    if (chunks.length === 1)
+        return chunks[0];
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) {
+        out.set(c, at);
+        at += c.length;
+    }
+    return out;
+}
+function floats(raw, size, little) {
+    const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const n = Math.floor(raw.length / size);
+    const out = new Array(n);
+    for (let i = 0; i < n; i++)
+        out[i] = size === 4 ? v.getFloat32(i * size, little) : v.getFloat64(i * size, little);
+    return out;
+}
+/** Every element `<tag …>…</tag>` (or `<tag …/>`) in `text`: its attributes and inner text. */
+function* elements(text, tag) {
+    const re = new RegExp(`<(?:[\\w.-]+:)?${tag}(\\s[^>]*?)?(/?)>`, 'g');
+    let m;
+    while ((m = re.exec(text))) {
+        if (m[2] === '/') {
+            yield { attrs: m[1] ?? '', inner: '' };
+            continue;
+        }
+        const close = new RegExp(`</(?:[\\w.-]+:)?${tag}\\s*>`, 'g');
+        close.lastIndex = re.lastIndex;
+        const end = close.exec(text);
+        if (!end)
+            return;
+        yield { attrs: m[1] ?? '', inner: text.slice(re.lastIndex, end.index) };
+        re.lastIndex = close.lastIndex;
+    }
+}
+const attr = (attrs, name) => {
+    const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(attrs);
+    return m ? (m[2] ?? m[3] ?? '') : null;
+};
+const accessions = (text) => new Set([...text.matchAll(/accession\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
+// ---------------------------------------------------------------- mzML
+const MZML = { f32: 'MS:1000521', f64: 'MS:1000523', zlib: 'MS:1000574', mz: 'MS:1000514', inten: 'MS:1000515', level: 'MS:1000511', centroid: 'MS:1000127', profile: 'MS:1000128' };
+const NUMPRESS = ['MS:1002312', 'MS:1002313', 'MS:1002314', 'MS:1002746', 'MS:1002747', 'MS:1002748'];
+/** An mzML file's MS1 spectra; `most` is what all its packed arrays may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
+export function readMzml(text, most = MAX_UNPACKED_BYTES) {
+    const scans = [], flags = [], levels = [];
+    // (parameters kept once in a group at the top and named by the spectra and arrays that have them: MSConvert and others write the usual ones so)
+    const groups = new Map();
+    for (const g of elements(text, 'referenceableParamGroup')) {
+        const id = attr(g.attrs, 'id');
+        if (id)
+            groups.set(id, g.inner);
+    }
+    // (every array of the file unpacks out of one budget: a file of many arrays can't each take the most)
+    const budget = { left: most };
+    const withGroups = (part) => part + [...part.matchAll(/<(?:[\w.-]+:)?referenceableParamGroupRef\s[^>]*?\bref\s*=\s*["']([^"']+)["']/g)].map((m) => groups.get(m[1]) ?? '').join('');
+    for (const sp of elements(text, 'spectrum')) {
+        const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
+        const own = listAt >= 0 ? sp.inner.slice(0, listAt) : sp.inner;
+        let level = null, profile = null;
+        for (const p of elements(withGroups(own), 'cvParam')) {
+            const acc = attr(p.attrs, 'accession');
+            if (acc === MZML.level)
+                level = Math.trunc(Number(attr(p.attrs, 'value') || 1));
+            else if (acc === MZML.centroid)
+                profile = false;
+            else if (acc === MZML.profile)
+                profile = true;
+        }
+        levels.push(level);
+        if (level !== null && level !== 1)
+            continue;
+        const arrays = {};
+        for (const bda of elements(sp.inner, 'binaryDataArray')) {
+            const accs = accessions(withGroups(bda.inner));
+            if (NUMPRESS.some((a) => accs.has(a)))
+                throw new ReportReadError("This mzML file is compressed with MS-Numpress, which Chemweave can't read. Convert it again with MSConvert with Numpress switched off.");
+            const bin = /<(?:[\w.-]+:)?binary(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?binary>/.exec(bda.inner);
+            let raw = base64Bytes(bin ? bin[1] : '');
+            if (accs.has(MZML.zlib) && raw.length)
+                raw = inflate(raw, MAX_ARRAY_BYTES, budget);
+            const values = floats(raw, accs.has(MZML.f32) ? 4 : 8, true);
+            if (accs.has(MZML.mz))
+                arrays.mz = values;
+            else if (accs.has(MZML.inten))
+                arrays.i = values;
+        }
+        if (arrays.mz && arrays.i) {
+            const [m, i, prof] = scanPeaks(arrays.mz, arrays.i, profile);
+            scans.push([m, i]);
+            flags.push(prof);
+        }
+    }
+    if (!scans.length && levels.some((l) => l !== null && l !== 1))
+        throw new ReportReadError('This mzML file has no MS1 spectra (only MS/MS), so no found m/z can be read from it.');
+    return spectraResult('mzML', scans, flags);
+}
+// ---------------------------------------------------------------- mzXML
+/** An mzXML file's MS1 spectra; `most` is what all its packed peak lists may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
+export function readMzxml(text, most = MAX_UNPACKED_BYTES) {
+    const scans = [], flags = [];
+    let levels = 0;
+    // each <scan …> start and the <peaks> that follows it (a nested MS/MS scan has its own); an empty
+    // scan's <peaks … /> closes itself
+    const re = /<(?:[\w.-]+:)?scan(\s[^>]*)?>|<(?:[\w.-]+:)?peaks(?:\s[^>]*?)?\/>|<(?:[\w.-]+:)?peaks(\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?peaks>/g;
+    let scan = '';
+    let m;
+    const budget = { left: most };
+    while ((m = re.exec(text))) {
+        if (m[3] === undefined && /^<(?:[\w.-]+:)?peaks/.test(m[0])) {
+            levels++;
+            continue;
+        } // (a scan with no peaks)
+        if (m[3] === undefined) {
+            scan = m[1] ?? '';
+            continue;
+        }
+        const pAttrs = m[2] ?? '';
+        const level = Math.trunc(Number(attr(scan, 'msLevel') || 1)) || 1;
+        levels++;
+        if (level !== 1)
+            continue;
+        let raw = base64Bytes(m[3]);
+        if ((attr(pAttrs, 'compressionType') || 'none').toLowerCase() === 'zlib' && raw.length)
+            raw = inflate(raw, MAX_ARRAY_BYTES, budget);
+        const precision = attr(pAttrs, 'precision') ?? '32';
+        const order = (attr(pAttrs, 'byteOrder') || 'network').toLowerCase();
+        const values = floats(raw, precision === '64' ? 8 : 4, !(order === 'network' || order === 'big'));
+        const mz = values.filter((_, k) => k % 2 === 0), inten = values.filter((_, k) => k % 2 === 1);
+        const cen = attr(scan, 'centroided');
+        const [pm, pi, prof] = scanPeaks(mz, inten, cen === null ? null : !(cen === '1' || cen === 'true'));
+        scans.push([pm, pi]);
+        flags.push(prof);
+    }
+    if (!scans.length && levels)
+        throw new ReportReadError('This mzXML file has no MS1 scans, so no found m/z can be read from it.');
+    return spectraResult('mzXML', scans, flags);
+}
+// ---------------------------------------------------------------- mzData
+export function readMzdata(text) {
+    const scans = [], flags = [];
+    for (const sp of elements(text, 'spectrum')) {
+        let level = 1;
+        for (const inst of elements(sp.inner, 'spectrumInstrument')) {
+            const l = attr(inst.attrs, 'msLevel');
+            if (l)
+                level = Math.trunc(Number(l));
+        }
+        const arrays = {};
+        for (const name of ['mzArrayBinary', 'intenArrayBinary']) {
+            for (const holder of elements(sp.inner, name)) {
+                const d = /<(?:[\w.-]+:)?data(\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?data>/.exec(holder.inner);
+                if (!d)
+                    continue;
+                const a = d[1] ?? '';
+                arrays[name] = floats(base64Bytes(d[2]), attr(a, 'precision') === '64' ? 8 : 4, (attr(a, 'endian') || 'little').toLowerCase() === 'little');
+            }
+        }
+        if (level === 1 && arrays.mzArrayBinary && arrays.intenArrayBinary) {
+            const [m, i, prof] = scanPeaks(arrays.mzArrayBinary, arrays.intenArrayBinary, null);
+            scans.push([m, i]);
+            flags.push(prof);
+        }
+    }
+    return spectraResult('mzData', scans, flags);
+}
+// ---------------------------------------------------------------- MGF
+const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
+const numbersIn = (s) => (s.match(NUMBER) ?? []).map(Number);
+// (the proton's mass, CODATA 2018: 1.007276 u)
+const PROTON = 1.007276;
+/** A precursor's charge as an MGF or JCAMP-DX file writes it ("2+", "1-", "2+ and 3+": the highest), signed; 0 when not given. */
+function chargeOf(text) {
+    const all = [...(text ?? '').matchAll(/([+-]?)(\d+)([+-]?)/g)].map((m) => Number(m[2]) * ((m[3] || m[1]) === '-' ? -1 : 1));
+    return all.reduce((best, z) => (Math.abs(z) > Math.abs(best) ? z : best), 0);
+}
+/**
+ * Whether a spectrum's peaks are a full scan, so its peaks can be the molecular ion: MS level 1, or
+ * no precursor given, or a peak well above the precursor's singly charged m/z (an adduct, as a full
+ * scan has: the fragments of an MS/MS spectrum all lie below it). An MS/MS spectrum's peaks
+ * (MS level 2 or more, or none above its precursor) are fragments, never the molecular ion.
+ */
+function fullScan(level, precursor, charge, mz) {
+    if (level)
+        return level === 1;
+    if (precursor === null)
+        return true;
+    const z = Math.max(1, Math.abs(charge));
+    // ([M+zH]z+ as [M+H]+, or [M−zH]z− as [M−H]−)
+    const single = precursor * z + (charge < 0 ? 1 : -1) * (z - 1) * PROTON;
+    return mz.some((m) => m > single + 2.5);
+}
+/**
+ * The m/z values of an MGF file: each block's precursor (PEPMASS), and the peaks of a block only
+ * when they are a full scan (fullScan: MSLEVEL, PEPMASS and CHARGE say).
+ */
+export function readMgf(text) {
+    const scans = [], flags = [], extra = [];
+    let block = null, precursor = null, level = 0, charge = 0;
+    for (const line of text.split(/\r\n?|\n/)) {
+        const s = line.trim(), upper = s.toUpperCase();
+        const value = () => s.slice(s.indexOf('=') + 1);
+        if (upper === 'BEGIN IONS') {
+            block = [];
+            precursor = null;
+            level = 0;
+            charge = 0;
+        }
+        else if (upper === 'END IONS') {
+            if (block?.length && fullScan(level, precursor, charge, block.map((b) => b[0]))) {
+                const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null);
+                scans.push([m, i]);
+                flags.push(prof);
+            }
+            block = null;
+        }
+        else if (block && upper.startsWith('PEPMASS=')) {
+            const n = numbersIn(value());
+            if (n.length) {
+                extra.push(n[0]);
+                precursor = n[0];
+            }
+        }
+        else if (block && upper.startsWith('MSLEVEL=')) {
+            level = Math.trunc(numbersIn(value())[0] ?? 0);
+        }
+        else if (block && upper.startsWith('CHARGE=')) {
+            charge = chargeOf(value());
+        }
+        else if (block && s && (/\d/.test(s[0]) || s[0] === '.')) {
+            const n = numbersIn(s);
+            if (n.length >= 2)
+                block.push([n[0], n[1]]);
+        }
+    }
+    const d = spectraResult('MGF', scans, flags);
+    append(d.mz, extra);
+    append(d.intensity, extra.map(() => NaN));
+    return d;
+}
+// ---------------------------------------------------------------- JCAMP-DX
+const SQZ = {}, DIF = {}, DUP = {};
+'@ABCDEFGHI'.split('').forEach((c, i) => { SQZ[c] = i; });
+'abcdefghi'.split('').forEach((c, i) => { SQZ[c] = -(i + 1); });
+'%JKLMNOPQR'.split('').forEach((c, i) => { DIF[c] = i; });
+'jklmnopqr'.split('').forEach((c, i) => { DIF[c] = -(i + 1); });
+'STUVWXYZs'.split('').forEach((c, i) => { DUP[c] = i + 1; });
+const ASDF_TOKEN = /[@A-Ia-i%J-Rj-rS-Zs]\d*|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
+const ASDF_CHARS = /[@A-DF-Ia-df-i%J-Rj-rS-Zs]/;
+const signed = (first, digits) => Number(`${Math.abs(first)}${digits}`) * (first < 0 ? -1 : 1);
+/** A JCAMP-DX line up to its "$$" comment (indexOf, not split: a line of many "$$" makes no list of them). */
+function beforeComment(line) {
+    const at = line.indexOf('$$');
+    return at < 0 ? line : line.slice(0, at);
+}
+/** One line of JCAMP-DX XYDATA in AFFN or ASDF form: its numbers (X first), and whether it ended in DIF form (the next line's first Y is then a check value). */
+export function decodeAsdfLine(line) {
+    const values = [];
+    let lastKind = '', lastDelta = 0;
+    for (const tok of line.match(ASDF_TOKEN) ?? []) {
+        const c = tok[0];
+        if (c in SQZ) {
+            values.push(signed(SQZ[c], tok.slice(1)));
+            lastKind = 'sqz';
+        }
+        else if (c in DIF) {
+            const d = signed(DIF[c], tok.slice(1));
+            values.push((values.length ? values[values.length - 1] : 0) + d);
+            lastKind = 'dif';
+            lastDelta = d;
+        }
+        else if (c in DUP) {
+            const count = Number(`${DUP[c]}${tok.slice(1)}`);
+            if (count > MAX_POINTS || values.length + count > MAX_POINTS)
+                throw new ReportReadError('This JCAMP-DX file is damaged (a repeat count is far too large).');
+            for (let k = 0; k < count - 1; k++) {
+                if (lastKind === 'dif')
+                    values.push(values[values.length - 1] + lastDelta);
+                else if (values.length)
+                    values.push(values[values.length - 1]);
+            }
+        }
+        else {
+            values.push(Number(tok));
+            lastKind = 'affn';
+        }
+    }
+    return [values, lastKind === 'dif'];
+}
+const firstNumber = (text, fallback = null) => { const m = (text ?? '').match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/); return m ? Number(m[0]) : fallback; };
+export function readJcamp(text) {
+    const scans = [], flags = [], extra = [];
+    let labels = {};
+    let mode = '', rows = [], xy = [], xsFirst = [], checkNext = false, fragmentsOnly = false;
+    // the block's MS/MS labels, however they are written ("##.MS LEVEL", "##$PRECURSOR M/Z"…), kept by their letters
+    let ms = {};
+    // an MS/MS spectrum gives its precursor; its peaks only when they are a full scan (fullScan)
+    const keep = (m, i, prof) => {
+        const precursor = firstNumber(ms.PRECURSORMZ ?? ms.PRECURSORMASS ?? ms.PEPMASS);
+        if (precursor !== null && !extra.includes(precursor))
+            extra.push(precursor);
+        if (!fullScan(Math.trunc(firstNumber(ms.MSLEVEL, 0) ?? 0), precursor, chargeOf(ms.PRECURSORCHARGE ?? ms.CHARGE), m)) {
+            fragmentsOnly = true;
+            return;
+        }
+        scans.push([m, i]);
+        flags.push(prof);
+    };
+    const finish = () => {
+        let xf = firstNumber(labels.XFACTOR, 1) || 1, yf = firstNumber(labels.YFACTOR, 1) || 1;
+        const factors = numbersIn(labels.FACTOR ?? '');
+        if (mode === 'pairs' && rows.length) {
+            if (factors.length >= 2 && !('XFACTOR' in labels))
+                [xf, yf] = factors;
+            const n = Math.floor(rows.length / 2);
+            const [m, i, prof] = scanPeaks(Array.from({ length: n }, (_, k) => rows[2 * k] * xf), Array.from({ length: n }, (_, k) => rows[2 * k + 1] * yf), null);
+            keep(m, i, prof);
+        }
+        else if (mode === 'xydata' && xy.length) {
+            const first = firstNumber(labels.FIRSTX), last = firstNumber(labels.LASTX), np = firstNumber(labels.NPOINTS);
+            const n = xy.length;
+            let x;
+            if (first !== null && last !== null && n > 1) {
+                const count = np && Math.trunc(np) === n ? Math.trunc(np) : n;
+                x = Array.from({ length: count }, (_, k) => first + ((last - first) * k) / (count - 1));
+            }
+            else if (xsFirst.length) {
+                const delta = firstNumber(labels.DELTAX, 1) ?? 1;
+                x = Array.from({ length: n }, (_, k) => xsFirst[0] * xf + k * delta);
+            }
+            else
+                x = Array.from({ length: n }, (_, k) => k);
+            const [m, i, prof] = scanPeaks(x.slice(0, n), xy.map((v) => v * yf), true);
+            keep(m, i, prof);
+        }
+        mode = '';
+        rows = [];
+        xy = [];
+        xsFirst = [];
+    };
+    for (const line of text.split(/\r\n?|\n/)) {
+        const s = line.trim();
+        if (s.startsWith('$$'))
+            continue;
+        if (s.startsWith('##')) {
+            const eq = s.indexOf('=');
+            const label = (eq >= 0 ? s.slice(2, eq) : s.slice(2)).trim().toUpperCase();
+            const value = beforeComment(eq >= 0 ? s.slice(eq + 1) : '').trim();
+            if (['PEAK TABLE', 'XYPOINTS', 'DATA TABLE', 'XYDATA', 'END', 'PAGE', 'TITLE'].includes(label))
+                finish();
+            const compact = value.toUpperCase().replace(/ /g, '');
+            if (label === 'PEAK TABLE' || label === 'XYPOINTS' || (label === 'DATA TABLE' && compact.includes('XY..XY')))
+                mode = 'pairs';
+            else if ((label === 'XYDATA' || label === 'DATA TABLE') && compact.includes('Y..Y')) {
+                mode = 'xydata';
+                checkNext = false;
+            }
+            else if (label === 'TITLE' || label === 'END') {
+                labels = {};
+                ms = {};
+            } // (a block starts afresh)
+            labels[label] = value;
+            const letters = label.replace(/[^A-Z]/g, '');
+            if (['MSLEVEL', 'PRECURSORMZ', 'PRECURSORMASS', 'PEPMASS', 'PRECURSORCHARGE', 'CHARGE'].includes(letters))
+                ms[letters] = value;
+            continue;
+        }
+        // (a comment after the data on a line, "$$ …", is not data)
+        const data = beforeComment(s).trim();
+        if (mode === 'pairs')
+            append(rows, numbersIn(data));
+        else if (mode === 'xydata' && data) {
+            const [values, endsDif] = ASDF_CHARS.test(data) ? decodeAsdfLine(data) : [numbersIn(data), false];
+            if (!values.length)
+                continue;
+            xsFirst.push(values[0]);
+            let ys = values.slice(1);
+            if (checkNext && ys.length)
+                ys = ys.slice(1);
+            append(xy, ys);
+            if (xy.length > MAX_POINTS)
+                throw new ReportReadError('This JCAMP-DX file has too many points to read here.');
+            checkNext = endsDif;
+        }
+    }
+    finish();
+    if (!scans.length && !extra.length)
+        throw new ReportReadError(fragmentsOnly ? 'This JCAMP-DX file holds only MS/MS spectra (fragment peaks), with no precursor m/z to read.' : 'No mass spectrum (peak table or XYDATA) was found in this JCAMP-DX file.');
+    const d = spectraResult('JCAMP-DX', scans, flags);
+    append(d.mz, extra);
+    append(d.intensity, extra.map(() => NaN));
+    return d;
+}
+// ---------------------------------------------------------------- netCDF (ANDI-MS)
+const NC_TYPES = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 4, 6: 8 };
+const STREAMING = 0xffffffff;
+/** A classic (or 64-bit offset) netCDF file's global attributes and numeric variables (just what ANDI-MS files need). */
+export function readNetcdfVariables(content) {
+    if (!(content[0] === 0x43 && content[1] === 0x44 && content[2] === 0x46) || ![1, 2].includes(content[3])) {
+        throw new ReportReadError('This .cdf file is not a classic netCDF file (netCDF-4/HDF5 files can’t be read). Export it again as ANDI-MS (netCDF 3).');
+    }
+    const v = new DataView(content.buffer, content.byteOffset, content.byteLength);
+    const offset64 = content[3] === 2;
+    let pos = 4;
+    const u32 = () => { const x = v.getUint32(pos, false); pos += 4; return x; };
+    const off = () => { if (offset64) {
+        const hi = v.getUint32(pos, false), lo = v.getUint32(pos + 4, false);
+        pos += 8;
+        return hi * 2 ** 32 + lo;
+    } return u32(); };
+    const name = () => { const n = u32(); const t = new TextDecoder().decode(content.subarray(pos, pos + n)); pos += Math.ceil(n / 4) * 4; return t; };
+    const read = (type, n, at) => {
+        const out = [];
+        const size = NC_TYPES[type];
+        for (let k = 0; k < n; k++) {
+            const p = at + k * size;
+            out.push(type === 1 ? v.getInt8(p) : type === 3 ? v.getInt16(p, false) : type === 4 ? v.getInt32(p, false) : type === 5 ? v.getFloat32(p, false) : v.getFloat64(p, false));
+        }
+        return out;
+    };
+    const values = (type, n) => {
+        const size = NC_TYPES[type];
+        if (!size)
+            throw new ReportReadError('This netCDF file is damaged (an attribute has an unknown type).');
+        let got;
+        if (type === 2)
+            got = new TextDecoder().decode(content.subarray(pos, pos + n)).replace(/\0+$/, '');
+        else
+            got = read(type, n, pos);
+        pos += Math.ceil((n * size) / 4) * 4;
+        return got;
+    };
+    const attributes = () => {
+        const tag = u32(), n = u32();
+        const out = {};
+        if (tag === 0 && n === 0)
+            return out;
+        for (let k = 0; k < n; k++) {
+            const nm = name();
+            const type = u32(), count = u32();
+            out[nm] = values(type, count);
+        }
+        return out;
+    };
+    let numrecs = u32();
+    let tag = u32(), n = u32();
+    const dims = [];
+    for (let k = 0; k < (tag ? n : 0); k++)
+        dims.push([name(), u32()]);
+    const gatts = attributes();
+    tag = u32();
+    n = u32();
+    const specs = [];
+    for (let k = 0; k < (tag ? n : 0); k++) {
+        const nm = name();
+        const nd = u32();
+        const dimids = Array.from({ length: nd }, () => u32());
+        const atts = attributes();
+        const type = u32(), vsize = u32(), begin = off();
+        specs.push({ name: nm, dimids, atts, type, vsize, begin });
+    }
+    for (const s of specs)
+        if (!NC_TYPES[s.type] || s.dimids.some((d) => d < 0 || d >= dims.length))
+            throw new ReportReadError('This netCDF file is damaged (a variable has an unknown type or dimension).');
+    const recordVars = specs.filter((s) => s.dimids.length && dims[s.dimids[0]][1] === 0);
+    let recsize = recordVars.reduce((a, s) => a + s.vsize, 0);
+    if (recordVars.length === 1)
+        recsize = NC_TYPES[recordVars[0].type] * recordVars[0].dimids.slice(1).reduce((a, d) => a * dims[d][1], 1);
+    if (recordVars.length) {
+        const first = recordVars.reduce((a, s) => Math.min(a, s.begin), Infinity);
+        const fit = recsize > 0 && first < content.length ? Math.floor((content.length - first) / recsize) : 0;
+        numrecs = numrecs === STREAMING ? fit : Math.min(numrecs, Math.max(0, fit));
+    }
+    const out = new Map();
+    for (const s of specs) {
+        if (s.type === 2)
+            continue;
+        const size = NC_TYPES[s.type];
+        const shape = s.dimids.map((d) => dims[d][1]);
+        let arr;
+        if (shape.length && shape[0] === 0) {
+            const per = shape.slice(1).reduce((a, b) => a * b, 1);
+            if (numrecs && (per * size > recsize || s.begin + (numrecs - 1) * recsize + per * size > content.length))
+                throw new ReportReadError('This netCDF file is damaged (its records don’t fit).');
+            arr = [];
+            for (let k = 0; k < numrecs; k++)
+                append(arr, read(s.type, per, s.begin + k * recsize));
+        }
+        else {
+            const count = shape.reduce((a, b) => a * b, 1);
+            if (s.begin + count * size > content.length)
+                throw new ReportReadError('This netCDF file is damaged (a variable is cut off).');
+            arr = read(s.type, count, s.begin);
+        }
+        out.set(s.name, [arr, s.atts]);
+    }
+    return [gatts, out];
+}
+export function readNetcdf(content) {
+    const [gatts, vars] = readNetcdfVariables(content);
+    for (const key of ['mass_values', 'intensity_values', 'scan_index'])
+        if (!vars.has(key))
+            throw new ReportReadError(`This netCDF file is not an ANDI-MS mass spectrum (it has no ${key}).`);
+    const scaled = (key) => {
+        const [arr, atts] = vars.get(key);
+        const sf = atts.scale_factor;
+        const f = Array.isArray(sf) && sf.length ? Number(sf[0]) : null;
+        return f !== null ? arr.map((x) => x * f) : arr;
+    };
+    const mz = scaled('mass_values'), inten = scaled('intensity_values');
+    const index = vars.get('scan_index')[0].map(Math.trunc);
+    const counts = vars.has('point_count') ? vars.get('point_count')[0].map(Math.trunc) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s);
+    const kind = String(gatts.experiment_type ?? '').toLowerCase();
+    const profile = kind.includes('continuum') || kind.includes('profile') ? true : kind.includes('centroid') ? false : null;
+    const scans = [], flags = [];
+    index.forEach((start, k) => {
+        const [m, i, prof] = scanPeaks(mz.slice(start, start + counts[k]), inten.slice(start, start + counts[k]), profile);
+        scans.push([m, i]);
+        flags.push(prof);
+    });
+    return spectraResult('netCDF (ANDI-MS)', scans, flags);
+}
+// ---------------------------------------------------------------- text reports
+const MZ_TEXT = notAfter(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, /[\w.,:/+-]/);
+const CALC_WORDS = String.raw `(?:calc(?:ulated|d)?\.?|theor(?:etical|\.)?|theo\.?|expected|exact\s+mass|required|requires|target)(?![A-Za-z])`;
+const FOUND_WORDS = String.raw `(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|detected|accurate\s+mass)(?![A-Za-z])`;
+// (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
+const KEYWORD = notAfter(new RegExp(`(?<calc>${CALC_WORDS})|(?<found>${FOUND_WORDS})`, 'gi'), /[A-Za-z]/);
+const HEADER_MASS = guarded(new RegExp(`(?<calc>${CALC_WORDS}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
+    String.raw `(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, 'gi'), (m, s) => m.index === 0 || !(m.groups.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1]));
+const COLUMN_WORDS = /abund|intens|\bint\.?\b|formula|ppm|mda|\bdiff|error|\berr\b|\bdbe\b|\brdb|score|composition|\bion\b|height|area|delta|i-fit|relative|\brel\b|%|\bres\b|charge|adduct|species|\bz\b/i;
+const inRange = (v) => v >= MZ_RANGE[0] && v <= MZ_RANGE[1];
+const groupOf = (m) => Object.entries(m.groups ?? {}).find(([, x]) => x !== undefined)?.[0] ?? '';
+// a table's intensity column (and, with scores and signals, the columns of other values a text table's header names)
+const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
+// INTENSITY_HEADER's words plus score and signal; keep the two in step.
+const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
+/**
+ * The mass column names in a header or a header cell, in order: [start, end, "calc" | "meas" | "plain"].
+ * "m/z (found)" or "Mass [calc.]" is one column, of the kind its word in brackets says.
+ */
+function massNames(text) {
+    const ms = [...text.matchAll(HEADER_MASS)];
+    const out = [];
+    for (let i = 0; i < ms.length; i++) {
+        const m = ms[i], next = ms[i + 1], start = m.index ?? 0;
+        const kind = groupOf(m), end = start + m[0].length;
+        if (kind === 'plain' && next && groupOf(next) !== 'plain' && /^\s*[([]\s*$/.test(text.slice(end, next.index ?? 0))) {
+            out.push([start, (next.index ?? 0) + next[0].length, groupOf(next)]);
+            i++;
+        }
+        else
+            out.push([start, end, kind]);
+    }
+    return out;
+}
+/** The mass columns of a table header, in order ("calc" or "meas"); null when `line` is not a header. */
+export function headerColumns(line) {
+    MZ_TEXT.lastIndex = 0;
+    if (MZ_TEXT.test(line)) {
+        MZ_TEXT.lastIndex = 0;
+        return null;
+    }
+    MZ_TEXT.lastIndex = 0;
+    const found = massNames(line).map(([, , k]) => k);
+    if (!found.length)
+        return null;
+    const rest = line.replace(HEADER_MASS, ' ');
+    if (!COLUMN_WORDS.test(rest) && found.length < 2)
+        return null;
+    const hasMeas = found.includes('meas');
+    return found.map((k) => (k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k));
+}
+/**
+ * The kind of each column of a table header: "calc" or "meas" for its m/z columns (as headerColumns
+ * says, in the same order), null for the others. Its columns are set apart by tabs or two or more
+ * spaces; else (text pasted from a PDF) told by its words: each run of words of other values
+ * (intensity, area, score…) before, between or after the m/z names is one column. Null when its
+ * columns can't be told (and for an axis title, "Counts vs. m/z").
+ */
+function headerKinds(line, mass) {
+    const cells = line.trim().split(/\t|\s{2,}/);
+    if (cells.length >= 2) {
+        const found = cells.map((c) => massNames(c).length);
+        if (found.some((n) => n > 1) || found.filter((n) => n === 1).length !== mass.length)
+            return null;
+        let k = 0;
+        return found.map((n) => (n ? mass[k++] : null));
+    }
+    if (/\bvs\b|\bversus\b/i.test(line))
+        return null;
+    const names = massNames(line);
+    if (names.length !== mass.length)
+        return null;
+    const marks = names.map(([start], k) => [start, mass[k]]);
+    for (const m of line.matchAll(VALUE_WORDS)) {
+        const at = m.index ?? 0;
+        if (!names.some(([start, end]) => at >= start && at < end))
+            marks.push([at, null]);
+    }
+    marks.sort((x, y) => x[0] - y[0]);
+    const kinds = [];
+    for (const [, k] of marks)
+        if (k !== null || kinds[kinds.length - 1] !== null || !kinds.length)
+            kinds.push(k);
+    return kinds.length > mass.length ? kinds : null;
+}
+/** A row's cells, when it has `n` of them (set apart by tabs or two or more spaces, or by single spaces); else null. */
+function rowCells(line, n) {
+    const wide = line.trim().split(/\t|\s{2,}/);
+    if (wide.length === n)
+        return wide;
+    const narrow = line.trim().split(/\s+/);
+    return narrow.length === n ? narrow : null;
+}
+/** For each number of a line of running text: "calc" or "found" after the nearest such word before it, else "". */
+function labeled(line, numbers) {
+    const words = [...line.matchAll(KEYWORD)];
+    return numbers.map(([pos]) => { const before = words.filter((w) => (w.index ?? 0) + w[0].length <= pos); return before.length ? groupOf(before[before.length - 1]) : ''; });
+}
+function textResult(kind, measured, calculated, plain, intensity) {
+    const calcKeys = new Set(calculated.map((v) => Math.round(v * 1e4)));
+    const values = [...new Set([...measured, ...plain.filter((v) => !calcKeys.has(Math.round(v * 1e4)))])];
+    return data(kind, { mz: values, intensity: values.map((v) => intensity?.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)] });
+}
+/**
+ * "calc" or "meas" for a line that is only one mass heading ("Calculated m/z", "Found mass:",
+ * "Calculated m/z (Da)", "Calcd for C8H9O2+"), else null.
+ */
+function loneHeading(line) {
+    let t = line.trim().replace(/\s*:$/, '');
+    // (a unit after it in brackets, and the ion a calculated value is for, say nothing of the kind; a number
+    // in brackets after the ion, "Calcd for C8H9O2 (137.0597)", is the value itself: no lone heading then)
+    t = t.replace(/\s*[([]\s*(?:Da|amu|u|Th|m\/z)\s*[)\]]$/i, '');
+    t = t.replace(/\s+for\s+(?:\[[^\]]*\][+\-−⁺⁻]?•?\s*)?(?:[A-Z][a-z]?\d*)+(?:[+\-−⁺⁻]•?|•[+\-−⁺⁻]?)?(?:\s*\([^)\d]*\))?$/, '').replace(/\s*:$/, '');
+    if (!t)
+        return null;
+    const ms = massNames(t);
+    if (ms.length !== 1 || ms[0][0] !== 0 || ms[0][1] !== t.length)
+        return null;
+    return ms[0][2] === 'calc' || ms[0][2] === 'meas' ? ms[0][2] : null;
+}
+/** Whether a line holds only numbers (m/z values, with a unit or separators between them). */
+function onlyNumbers(line) {
+    let rest = '', at = 0;
+    for (const m of line.matchAll(MZ_TEXT)) {
+        rest += line.slice(at, m.index) + ' ';
+        at = (m.index ?? 0) + m[0].length;
+    }
+    rest += line.slice(at);
+    return !rest.replace(/(?:m\/z|\bDa\b|\bamu\b|\bTh\b)|[\s,;:()[\]]/gi, '');
+}
+/** The m/z values in a report's text: table rows by their header's columns, labeled numbers in running text, and other plausible m/z values. */
+export function parseReportText(text, kind = 'text report') {
+    const measured = [], calculated = [], plain = [];
+    let columns = null;
+    let kinds = null;
+    let idle = 0;
+    let under = null;
+    for (const line of text.split(/\r\n?|\n/)) {
+        const head = headerColumns(line);
+        if (head) {
+            columns = head;
+            kinds = headerKinds(line, head);
+            idle = 0;
+            under = null;
+            continue;
+        }
+        // (a line that is only a heading, "Calculated m/z" or "Found m/z", over the values under it: the
+        // numbers below are of its kind, so a calculated value is never taken for a found m/z)
+        // (only the lines of nothing but numbers right under it: a blank line after them, or any other line,
+        // ends it, so a peak list further down is not all taken as calculated)
+        const lone = loneHeading(line);
+        if (lone) {
+            under = { kind: lone, got: false };
+            continue;
+        }
+        const numbers = [...line.matchAll(MZ_TEXT)].map((m) => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
+        if (under) {
+            if (!line.trim()) {
+                if (under.got)
+                    under = null;
+                continue;
+            }
+            if (numbers.length && onlyNumbers(line)) {
+                // (the first number of a row only: another beside it, an intensity or a second column, is no value of the heading's)
+                (under.kind === 'calc' ? calculated : measured).push(numbers[0][1]);
+                plain.push(...numbers.slice(1).map(([, v]) => v));
+                under.got = true;
+                continue;
+            }
+            under = null;
+        }
+        if (!numbers.length) {
+            if (line.trim() && ++idle > 3) {
+                columns = null;
+                kinds = null;
+            }
+            continue;
+        }
+        idle = 0;
+        const labels = labeled(line, numbers);
+        // a row with a cell for each of the header's columns: each m/z by its column, the other columns' numbers (intensities, areas…) left out
+        // (a row that fits, with its m/z cells empty, gives nothing: never its intensity)
+        const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
+        if (kinds && cells) {
+            kinds.forEach((k, c) => {
+                const v = k ? [...cells[c].matchAll(MZ_TEXT)].map((m) => Number(m[1])).find(inRange) : undefined;
+                if (v !== undefined)
+                    (k === 'calc' ? calculated : measured).push(v);
+            });
+            continue;
+        }
+        if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {
+            numbers.slice(0, columns.length).forEach(([, v], k) => (columns[k] === 'calc' ? calculated : measured).push(v));
+            plain.push(...numbers.slice(columns.length).map(([, v]) => v));
+            continue;
+        }
+        if (columns && numbers.length === 1 && columns.every((c) => c === 'meas') && !labels[0]) {
+            measured.push(numbers[0][1]);
+            continue;
+        }
+        numbers.forEach(([, v], k) => (labels[k] === 'calc' ? calculated : labels[k] === 'found' ? measured : plain).push(v));
+    }
+    return textResult(kind, measured, calculated, plain);
+}
+// ---------------------------------------------------------------- tables (CSV, XLSX)
+function cellNumber(text, comma) {
+    let s = String(text).trim().replace(/^"|"$/g, '').replace(/−/g, '-');
+    if (!s)
+        return null;
+    if (comma) {
+        if ((s.match(/,/g) ?? []).length === 1)
+            s = s.replace(/\./g, '').replace(',', '.');
+    }
+    else if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s))
+        s = s.replace(/,/g, '');
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) && !/^[+-]?(inf|infinity|nan)$/i.test(s))
+        return null;
+    const v = Number(s);
+    return Number.isFinite(v) ? v : null;
+}
+const decimals = (text) => { const m = /[.,](\d+)\s*$/.exec(String(text).trim()); return m ? m[1].length : 0; };
+/** Rows of a delimited text, whether it uses decimal commas, and whether it has a delimiter (tab, semicolon, comma) rather than spaces. */
+export function splitRows(text) {
+    const lines = text.split(/\r\n?|\n/).filter((l) => l.trim());
+    const sample = lines.slice(0, 200);
+    let best = null, bestScore = 0;
+    for (const d of ['\t', ';', ',']) {
+        const counts = sample.map((l) => l.split(d).length - 1);
+        const tally = new Map();
+        for (const c of counts)
+            tally.set(c, (tally.get(c) ?? 0) + 1);
+        let common = 0, most = -1;
+        for (const [c, k] of tally)
+            if (k > most || (k === most && c > common)) {
+                common = c;
+                most = k;
+            }
+        const score = counts.filter((c) => c === common && c > 0).length;
+        if (common && score > bestScore) {
+            best = d;
+            bestScore = score;
+        }
+    }
+    let rows;
+    if (best === null || bestScore < Math.max(2, Math.floor(sample.length / 3))) {
+        rows = lines.map((l) => l.trim().split(/\s+/));
+        best = null;
+    }
+    else
+        rows = lines.map((l) => l.split(best).map((c) => c.trim()));
+    const head = rows.slice(0, 200).flat();
+    const comma = (best === '\t' || best === ';' || best === null) && head.filter((c) => /^\s*[+-]?\d+,\d+\s*$/.test(c)).length > head.filter((c) => /^\s*[+-]?\d+\.\d+\s*$/.test(c)).length;
+    return [rows, comma, best !== null];
+}
+/** m/z values from a table: its header says which columns are m/z (measured or calculated) and intensity; without one, the shape of the numbers. Null when it is no table of m/z values. */
+export function tableValues(rows, comma = false, kind = 'peak list') {
+    let headerAt = null, massCols = [], intenCol = null;
+    /** The columns whose header says they are measured ("Measured m/z", "Found"), not only "m/z". */
+    let namedMeasured = new Set();
+    for (let r = 0; r < Math.min(50, rows.length); r++) {
+        const row = rows[r];
+        const kinds = row.map((cell) => {
+            if (cellNumber(cell, comma) !== null)
+                return null;
+            const found = massNames(String(cell)).map(([, , k]) => k);
+            return found.length === 1 ? found[0] : null;
+        });
+        if (kinds.some(Boolean)) {
+            const hasMeas = kinds.includes('meas');
+            namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
+            massCols = kinds.map((k, c) => [c, k]).filter((x) => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
+            const ic = row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)));
+            intenCol = ic >= 0 ? ic : null;
+            headerAt = r;
+            break;
+        }
+    }
+    const measured = [], calculated = [], plain = [];
+    const intensity = new Map();
+    const paired = massCols.some(([, k]) => k === 'calc');
+    if (headerAt !== null) {
+        for (const row of rows.slice(headerAt + 1)) {
+            const inten = intenCol !== null && intenCol < row.length ? cellNumber(row[intenCol], comma) : null;
+            for (const [c, k] of massCols) {
+                if (c >= row.length)
+                    continue;
+                const v = cellNumber(row[c], comma);
+                if (v === null || v <= 0)
+                    continue;
+                if (k === 'calc')
+                    calculated.push(v);
+                else {
+                    (paired || namedMeasured.has(c) ? measured : plain).push(v);
+                    if (inten !== null)
+                        intensity.set(v, inten);
+                }
+            }
+        }
+        return measured.length || calculated.length || plain.length ? tableResult(kind, measured, calculated, plain, intensity) : null;
+    }
+    const numeric = [];
+    for (const row of rows) {
+        const nums = row.map((c) => [cellNumber(c, comma), decimals(c)]);
+        if (nums.length && nums.every(([n]) => n !== null))
+            numeric.push(nums);
+    }
+    if (numeric.length < 3)
+        return null;
+    const widths = new Map();
+    for (const r of numeric)
+        widths.set(r.length, (widths.get(r.length) ?? 0) + 1);
+    const width = [...widths].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
+    const same = numeric.filter((r) => r.length === width);
+    let mzCol = null;
+    for (let c = 0; c < width; c++)
+        if (same.filter((r) => inRange(r[c][0]) && r[c][1] >= 3).length >= 0.8 * same.length) {
+            mzCol = c;
+            break;
+        }
+    if (mzCol === null)
+        return null;
+    const ic = mzCol + 1 < width ? mzCol + 1 : null;
+    for (const r of same) {
+        const v = r[mzCol][0];
+        plain.push(v);
+        if (ic !== null)
+            intensity.set(v, r[ic][0]);
+    }
+    return tableResult(kind, [], [], plain, intensity);
+}
+/** Does a table have a header row naming an m/z column (as tableValues finds one)? */
+function hasMassHeader(rows) {
+    return rows.slice(0, 50).some((row) => row.some((cell) => cellNumber(cell, false) === null && massNames(String(cell)).length === 1));
+}
+function tableResult(kind, measured, calculated, plain, intensity) {
+    const values = [...measured, ...plain];
+    const inten = values.map((v) => intensity.get(v) ?? NaN);
+    if (values.length >= 30 && inten.every(Number.isFinite)) {
+        const [mz, i, prof] = scanPeaks(values, inten, null);
+        if (prof) {
+            const d = textResult(kind, [], calculated, mz, new Map(mz.map((m, k) => [m, i[k]])));
+            d.profile = true;
+            d.scans = 1;
+            return d;
+        }
+    }
+    return textResult(kind, measured, calculated, plain, intensity);
+}
+/** A CSV/TSV/TXT file: a peak list (a table), or else a text report. */
+export function readTableText(text) {
+    const [rows, comma, delimited] = splitRows(text);
+    const numeric = rows.filter((r) => r.length && r.every((c) => cellNumber(c, comma) !== null)).length;
+    if (delimited || (numeric >= 3 && numeric >= 0.5 * rows.length)) {
+        const d = tableValues(rows, comma, 'peak list');
+        if (d && d.mz.length)
+            return d;
+        // (a table of calculated values only stays one, as readXlsx keeps it, unless the text gives a found m/z
+        // elsewhere, such as a "Found m/z: …" line under it)
+        if (d && d.calculated.length)
+            return withCalculated(parseReportText(text, 'text report'), d);
+    }
+    else {
+        // (and one too short to be taken for a table: a line that is only a calculated heading, "Calculated m/z",
+        // over lines that are each one number; never a labeled line of running text, "calcd for C8H9O2 137.0597")
+        const lines = text.split(/\r\n?|\n/).map((l) => l.trim()).filter(Boolean);
+        const heading = lines.length >= 2 && /^calc(?:ulated|d)?\.?(?:\s*(?:m\/z|mass|exact\s+mass))?\s*:?$/i.test(lines[0]);
+        if (heading && lines.slice(1).every((l) => cellNumber(l, comma) !== null)) {
+            const d = tableValues(rows, comma, 'peak list');
+            if (d && !d.mz.length && d.calculated.length)
+                return withCalculated(parseReportText(text, 'text report'), d);
+        }
+    }
+    return parseReportText(text, 'text report');
+}
+/** Reports read as running text (one an Excel sheet), taken together as one. */
+function mergedText(reports, kind) {
+    const measured = [], calculated = [], plain = [];
+    const intensity = new Map();
+    for (const r of reports) {
+        for (const [i, v] of r.mz.entries()) {
+            (r.measured.has(r6(v)) ? measured : plain).push(v);
+            if (Number.isFinite(r.intensity[i]) && !intensity.has(v))
+                intensity.set(v, r.intensity[i]);
+        }
+        for (const v of r.calculated)
+            calculated.push(v);
+    }
+    // (each report already left out its own calculated values: one sheet's calculated mass says nothing of another sheet's peaks)
+    const values = [...new Set([...measured, ...plain])];
+    return data(kind, { mz: values, intensity: values.map((v) => intensity.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)] });
+}
+/**
+ * A report read as running text, beside a table of calculated values only (`calc`): as running text the
+ * table's lone header would not count as one, so its calculated values would be taken for found ones.
+ * Only the values the text itself marks as found are kept ("Found m/z: 137.0597", even when it is the
+ * calculated value); with none, the table of calculated values.
+ */
+function withCalculated(prose, calc) {
+    // (only values the text marks as found: any other number there, a calculated value or another column of the
+    // table such as a neutral mass, would be taken for a found m/z)
+    const keep = prose.mz.map((v, i) => (prose.measured.has(r6(v)) ? i : -1)).filter((i) => i >= 0);
+    if (!keep.length)
+        return calc;
+    return { ...prose, mz: keep.map((i) => prose.mz[i]), intensity: keep.map((i) => prose.intensity[i] ?? NaN), calculated: [...new Set([...prose.calculated, ...calc.calculated])] };
+}
+// ---------------------------------------------------------------- Excel .xlsx
+const XLSX_MAX_COLUMN = 16384, XLSX_MAX_COLUMNS = 256, XLSX_MAX_CELLS = 1_000_000;
+/** A character written by its number, or the entity as written when the number has no character (past U+10FFFF, NUL or a surrogate half). */
+const entityChar = (m, n) => charOfNumber(n) ?? m;
+const xmlText = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, n) => entityChar(m, Number(n))).replace(/&#x([0-9a-f]+);/gi, (m, n) => entityChar(m, parseInt(n, 16))).replace(/&amp;/g, '&');
+function columnIndex(ref) {
+    const m = /^[A-Z]{1,8}/.exec(ref.toUpperCase());
+    if (!m)
+        return -1;
+    let n = 0;
+    for (const ch of m[0])
+        n = n * 26 + ch.charCodeAt(0) - 64;
+    return n - 1;
+}
+function excelNumber(text) {
+    const v = Number(text);
+    if (!Number.isFinite(v))
+        return text;
+    return v !== Math.trunc(v) || text.includes('.') ? v.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : String(Math.trunc(v));
+}
+function xlsxPartWanted(name) {
+    return name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name);
+}
+const sheetNumber = (part) => Number(/(\d+)\.xml$/.exec(part)[1]);
+/** The numbers of the sheets' parts, in the order xlsxRows gives the sheets. */
+function xlsxSheetNumbers(content) {
+    const out = [];
+    unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name) && f.name.startsWith('xl/worksheets/'))
+            out.push(sheetNumber(f.name)); return false; } });
+    return out.sort((a, b) => a - b);
+}
+/** Every sheet of an .xlsx workbook as rows of cell texts (shared and inline strings resolved). */
+export function xlsxRows(content, maxRows = 100000, rowCounts) {
+    // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are checked, each
+    // and added up, before anything is unpacked, and a file stating too much is refused)
+    let total = 0, largest = 0;
+    unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name)) {
+            const n = zipEntryBytes(f);
+            total += n;
+            largest = Math.max(largest, n);
+        } return false; } });
+    const tooLarge = () => new ReportReadError('This Excel file is too large to read here. Save the peak list as CSV and add that.');
+    if (total > XLSX_MAX_TOTAL_BYTES || largest > XLSX_MAX_PART_BYTES)
+        throw tooLarge();
+    const files = unzipSync(content, {
+        filter: (f) => {
+            const wanted = xlsxPartWanted(f.name);
+            if (wanted && zipEntryBytes(f) > XLSX_MAX_PART_BYTES)
+                throw tooLarge();
+            return wanted;
+        },
+    });
+    const dec = new TextDecoder();
+    const shared = [];
+    if (files['xl/sharedStrings.xml']) {
+        for (const si of elements(dec.decode(files['xl/sharedStrings.xml']), 'si'))
+            shared.push([...si.inner.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map((m) => xmlText(m[1])).join(''));
+    }
+    const sheets = Object.keys(files).filter((n) => n.startsWith('xl/worksheets/')).sort((a, b) => sheetNumber(a) - sheetNumber(b));
+    const out = [];
+    let budget = XLSX_MAX_CELLS;
+    for (const name of sheets) {
+        const sparse = [];
+        let read = 0, rowsThere = 0;
+        for (const row of elements(dec.decode(files[name]), 'row')) {
+            if (sparse.length >= maxRows || read >= budget) {
+                // (past the rows read: only counted, for how many are left out)
+                if (!rowCounts)
+                    break;
+                if (/<(?:\w+:)?c[\s/>]/.test(row.inner))
+                    rowsThere++;
+                continue;
+            }
+            const cells = new Map();
+            for (const c of elements(row.inner, 'c')) {
+                const ref = attr(c.attrs, 'r') ?? '';
+                const col = ref ? columnIndex(ref) : cells.size ? maxOf([...cells.keys()]) + 1 : 0;
+                if (col < 0 || col >= XLSX_MAX_COLUMN)
+                    continue;
+                const t = attr(c.attrs, 't') ?? '';
+                const vm = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(c.inner);
+                let text;
+                if (t === 's' && vm) {
+                    const k = Number(vm[1].trim());
+                    text = Number.isInteger(k) && k >= 0 && k < shared.length ? shared[k] : '';
+                }
+                else if (t === 'inlineStr')
+                    text = [...c.inner.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map((m) => xmlText(m[1])).join('');
+                else {
+                    text = vm ? xmlText(vm[1]) : '';
+                    if (!['str', 'b', 'e'].includes(t) && text)
+                        text = excelNumber(text);
+                }
+                cells.set(col, text);
+            }
+            if (!cells.size)
+                continue;
+            sparse.push(cells);
+            rowsThere++;
+            read += cells.size;
+        }
+        rowCounts?.push(rowsThere);
+        const used = [...new Set(sparse.flatMap((c) => [...c.keys()]))].sort((a, b) => a - b).slice(0, XLSX_MAX_COLUMNS);
+        const keep = used.length ? sparse.slice(0, Math.max(1, Math.floor(budget / used.length))) : sparse;
+        const rows = keep.map((c) => used.map((col) => c.get(col) ?? ''));
+        budget = Math.max(0, budget - rows.length * used.length);
+        out.push(rows);
+    }
+    return out;
+}
+/** The names of a workbook's sheets by the number of their part (xl/worksheets/sheet2.xml: 2), as xl/workbook.xml and its relations give them; none that can't be read. */
+function xlsxSheetNames(content) {
+    const out = new Map();
+    const wanted = (name) => name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels';
+    // (a list of names is small: one stating more than this isn't read)
+    const files = unzipSync(content, { filter: (f) => wanted(f.name) && zipEntryBytes(f) <= 4_000_000 });
+    if (!files['xl/workbook.xml'] || !files['xl/_rels/workbook.xml.rels'])
+        return out;
+    const dec = new TextDecoder();
+    const parts = new Map();
+    for (const m of dec.decode(files['xl/_rels/workbook.xml.rels']).matchAll(/<(?:\w+:)?Relationship\s([^<>]*)>/g)) {
+        const n = /(?:^|\/)worksheets\/sheet(\d+)\.xml$/.exec(attr(m[1], 'Target') ?? '');
+        if (n)
+            parts.set(attr(m[1], 'Id') ?? '', Number(n[1]));
+    }
+    for (const m of dec.decode(files['xl/workbook.xml']).matchAll(/<(?:\w+:)?sheet\s([^<>]*)>/g)) {
+        const n = parts.get(/(?:^|\s)\w+:id\s*=\s*["']([^"']*)["']/.exec(m[1])?.[1] ?? '');
+        if (n !== undefined)
+            out.set(n, xmlText(attr(m[1], 'name') ?? ''));
+    }
+    return out;
+}
+const PATTERN_WORD = /\b(?:isotop\w{0,6}|patterns?|distributions?|envelopes?)\b/;
+/**
+ * What a sheet's name or title says of its m/z values: 'simulated' for a simulated or calculated isotope pattern, which is
+ * never what was observed; 'aside' for a calibration, a lock mass or calculated values, which may still hold the sample's own
+ * (so they are only passed over when another sheet has a value as good: chooseMatch); '' for the sample's, as for any name
+ * that says they were measured ("Obs vs Calc", "Calibrated peaks", "Lock mass corrected").
+ */
+export function sheetSays(said) {
+    // ("SIM" in capitals is selected ion monitoring)
+    const t = said.slice(0, 200).replace(/\bSIM\b/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase()
+        .replace(/\bnot\s(?:measured|observed|found|experimental)\b/g, ' ');
+    if (/\b(?:obsd?|observed|exp|exptl?|expt|experiment(?:al)?|found|measured|acquired|raw|vs|versus|(?:re)?calibrated|corrected|post[\s-]?calibration|after calibration)\b/.test(t))
+        return '';
+    const calculated = /\b(?:theor(?:y|etical)?|theo|calc(?:d|ulated|ulation|ulations)?|predicted|expected|computed)\b/.test(t);
+    if (/\bsimulat(?:ed|ions?)\d{0,3}\b/.test(t) || (calculated && PATTERN_WORD.test(t)))
+        return 'simulated';
+    if (calculated || /\bsim\b/.test(t) || /\bisotop\w{0,6} (?:pattern|distribution|envelope)s?\b/.test(t))
+        return 'aside';
+    return /\b(?:calibrations?|calibrants?|lock\s?-?\s?mass(?:es)?)\b/.test(t) && !/\b(?:peaks?|data|scans?|runs?|samples?|reports?|results?)\b/.test(t) ? 'aside' : '';
+}
+/** What a sheet says of its m/z values, by its name or else its title, the text alone in its first row; never one whose header says they were measured. */
+function sheetKind(name, rows, d) {
+    if (d.measured.size)
+        return '';
+    const first = rows.find((r) => r.some((c) => c.trim()))?.filter((c) => c.trim());
+    const title = first?.length === 1 ? first[0].trim() : '';
+    // (a title is read when it starts with what the values are, or has it in brackets: "Peaks matched to theoretical masses" and the
+    // setting "Calibration: internal" say nothing of them, but "Simulated: C12H14NO" does)
+    const titled = /^\W{0,3}(?:sim|theo|calc|calib|predict|comput|lock|isotop)/i.test(title) || /\((?:simulat|theoretic|calculat)[^()]*\)/i.test(title);
+    const setting = /^\W{0,3}(?:calib\w*|lock[\s-]?mass|theoretical|calc\w*)\s?[:=]/i.test(title) || /[:=]\s?(?:no|none|off|false|yes|on|true)\b/i.test(title);
+    const byName = sheetSays(name), byTitle = titled && !setting ? sheetSays(title) : '';
+    return byName === 'simulated' || byTitle === 'simulated' ? 'simulated' : byName || byTitle;
+}
+export function readXlsx(content) {
+    let sheets;
+    try {
+        sheets = xlsxRows(content);
+    }
+    catch (e) {
+        if (e instanceof ReportReadError)
+            throw e;
+        throw new ReportReadError('This Excel file could not be read (it may be damaged).');
+    }
+    const tables = [];
+    const calcSheets = [];
+    /** The sheets whose m/z are under a header naming them (a sheet of numbers alone, such as a calibration list, is read only when no sheet has one). */
+    const headed = new Set();
+    /** The sheets that say they hold a simulated pattern: left out beside a sheet that has peaks. */
+    const simulated = new Set();
+    /** The sheets whose values may not be the sample's (a calibration): theirs are only the found m/z when no other sheet has one as good. */
+    const aside = new Set();
+    let names = new Map();
+    if (sheets.length > 1)
+        try {
+            names = xlsxSheetNames(content);
+        }
+        catch { /* (read without their names) */ }
+    const numbers = names.size ? xlsxSheetNumbers(content) : [];
+    for (const [i, rows] of sheets.entries()) {
+        const d = tableValues(rows, false, 'Excel file');
+        const says = d && d.mz.length && sheets.length > 1 ? sheetKind(names.get(numbers[i]) ?? '', rows, d) : '';
+        if (d && says)
+            (says === 'simulated' ? simulated : aside).add(d);
+        if (d && d.mz.length) {
+            tables.push(d);
+            if (hasMassHeader(rows))
+                headed.add(d);
+        }
+        // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
+        else if (d && !d.mz.length && d.calculated.length)
+            calcSheets.push(d);
+    }
+    const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
+    // (a simulated pattern's m/z is nearer the calculated mass than what was observed, so it would be taken for the found one)
+    if (simulated.size && simulated.size < tables.length)
+        tables.splice(0, tables.length, ...tables.filter((d) => !simulated.has(d)));
+    // (the m/z of every sheet with a table of them, each sheet's found values kept as found; a list with no header only when no
+    // sheet of the sample's has one)
+    const own = tables.filter((d) => headed.has(d) && !aside.has(d));
+    if (own.length)
+        tables.splice(0, tables.length, ...tables.filter((d) => headed.has(d)));
+    // (only a calibration or calculated sheet has one: numbers with no header are no better than its own)
+    else if (tables.some((d) => headed.has(d)))
+        aside.clear();
+    if (tables.length === 1)
+        return tables[0];
+    if (tables.length) {
+        const merged = mergedText(tables, 'Excel file');
+        const mine = new Set(tables.filter((d) => !aside.has(d)).flatMap((d) => d.mz.map(r6)));
+        const doubtful = mine.size ? tables.filter((d) => aside.has(d)).flatMap((d) => d.mz.map(r6)).filter((v) => !mine.has(v)) : [];
+        if (doubtful.length)
+            merged.aside = new Set(doubtful);
+        if (tables.some((d) => d.profile)) {
+            merged.profile = true;
+            merged.scans = tables.reduce((n, d) => n + d.scans, 0);
+        }
+        return merged;
+    }
+    // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
+    const each = sheets.map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
+    const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
+    // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
+    // lone header would not count as one, so the calculated value would be taken for a found one: the table
+    // is kept unless the text marks a value as found, by a label beside it: withCalculated)
+    return calcOnly ? withCalculated(prose, calcOnly) : prose;
+}
+// ---------------------------------------------------------------- picking the found m/z
+/** The report value used as the found m/z (see the top of this file); null when none is close enough. */
+export function chooseMatch(reports, peaks, tolerance) {
+    let bestKey = null, best = null;
+    for (const rep of reports) {
+        if (!rep.readable || !rep.mz.length)
+            continue;
+        for (const peak of peaks) {
+            const window = peak.mz * tolerance * 1e-6;
+            for (const value of rep.mz) {
+                if (Math.abs(value - peak.mz) > window + 1e-12)
+                    continue;
+                const ppm = ((value - peak.mz) / peak.mz) * 1e6;
+                const measured = isMeasured(rep, value);
+                const key = [rep.aside?.has(r6(value)) ? 1 : 0, measured ? 0 : 1, peak.mono ? 0 : 1, Math.abs(ppm)];
+                const first = bestKey ? key.findIndex((k, i) => k !== bestKey[i]) : 0;
+                if (!bestKey || (first >= 0 && key[first] < bestKey[first])) {
+                    bestKey = key;
+                    best = { mz: value, file: rep.name, peak, ppm, measured };
+                }
+            }
+        }
+    }
+    return best;
+}
+/** How a found m/z from a report is written in the Found box (four decimals). */
+export const formatMz = (mz) => mz.toFixed(4);
+/** Whether the Found box still holds the value filled from a report. */
+export function foundIsFromReport(value) {
+    const source = value[FOUND_FROM_KEY];
+    const found = String(value.found ?? '').trim();
+    if (!source || typeof source !== 'object' || Array.isArray(source) || !found)
+        return false;
+    const mz = Number(source.mz);
+    // (the m/z is kept to 6 decimals and the box shows 4 from the unrounded value: 100.0937499 is kept as
+    // 100.09375 and shown as 100.0937, so either side of the kept value's rounding counts)
+    return Number.isFinite(mz) && [mz, mz - 5e-7, mz + 5e-7].some((m) => found === formatMz(m));
+}
+/**
+ * Fill the Found box from the reports' match (in `value`; nothing saved) when it is empty or
+ * still holds the value filled from a report before. A typed value is never changed (its
+ * found_from goes). "filled", "cleared" (the report value no longer fits) or "".
+ */
+export function updateFound(value, match) {
+    const fromReport = foundIsFromReport(value);
+    const found = String(value.found ?? '').trim();
+    if (!fromReport) {
+        delete value[FOUND_FROM_KEY];
+        if (found)
+            return '';
+    }
+    if (!match) {
+        if (fromReport) {
+            value.found = '';
+            delete value[FOUND_FROM_KEY];
+            return 'cleared';
+        }
+        return '';
+    }
+    const next = formatMz(match.mz);
+    const source = { file: match.file, mz: r6(match.mz) };
+    const old = value[FOUND_FROM_KEY];
+    if (fromReport && found === next && old && old.file === source.file && Number(old.mz) === source.mz)
+        return '';
+    value.found = next;
+    value[FOUND_FROM_KEY] = source;
+    return 'filled';
+}
+/** When the found m/z was typed and differs from the reports' value by more than the tolerance: the warning ('' otherwise). */
+export function differsMessage(value, match, tolerance) {
+    if (foundIsFromReport(value) || !match)
+        return '';
+    const found = Number(String(value.found ?? '').trim().replace(',', '.'));
+    if (!Number.isFinite(found) || found <= 0 || !String(value.found ?? '').trim())
+        return '';
+    const ppm = ((found - match.mz) / match.mz) * 1e6;
+    if (Math.abs(ppm) <= tolerance)
+        return '';
+    return `The found m/z you typed (${found.toFixed(4)}) is ${ppm >= 0 ? '+' : '-'}${Math.abs(ppm).toFixed(1)} ppm from the report's value (${match.mz.toFixed(4)} in ${match.file}). Check which is right.`;
+}
+/** The largest peaks of a data file near the expected m/z (from `below` under to `above` over it; all without one): [m/z, % of the largest], by m/z. */
+export function peaksNear(d, centre, below = 2, above = 6, count = 10) {
+    let idx = d.mz.map((_, i) => i);
+    if (centre !== null)
+        idx = idx.filter((i) => d.mz[i] >= centre - below && d.mz[i] <= centre + above);
+    if (!idx.length)
+        return [];
+    const inten = (i) => (Number.isFinite(d.intensity[i]) ? d.intensity[i] : 0);
+    const top = [...idx].sort((a, b) => inten(a) - inten(b)).slice(-count);
+    const base = maxOf(idx.map(inten)) || 1;
+    return top.map((i) => [d.mz[i], (inten(i) / base) * 100]).sort((a, b) => a[0] - b[0]);
+}
+// ---------------------------------------------------------------- printed listings
+const LISTING_LINES = 150, LISTING_WIDTH = 110;
+/** Table rows as lines in aligned columns (cells cut at `cellMax`); a row with one filled cell (a title) as it is. */
+export function aligned(rows, cellMax = 18) {
+    const widths = new Map();
+    for (const row of rows.slice(0, 2000)) {
+        if (row.filter((c) => String(c).trim()).length < 2)
+            continue;
+        row.forEach((c, i) => widths.set(i, Math.min(cellMax, Math.max(widths.get(i) ?? 0, String(c).trim().length))));
+    }
+    return rows.map((row) => {
+        const filled = row.map((c) => String(c).trim()).filter(Boolean);
+        if (filled.length < 2)
+            return filled[0] ?? '';
+        return row.map((cell, i) => {
+            let c = String(cell).trim();
+            if (c.length > cellMax)
+                c = c.slice(0, cellMax - 1) + '…';
+            return c.padEnd(widths.get(i) ?? 0);
+        }).join('  ').trimEnd();
+    });
+}
+const trimmed = (lines) => { const out = [...lines]; while (out.length && !out[out.length - 1].trim())
+    out.pop(); return out; };
+/**
+ * A text-like report as lines to print in a monospaced listing: delimited tables and Excel
+ * sheets in aligned columns, other text as it is (tabs expanded); long lines cut at `width`.
+ * [lines, how many were left out]. Never throws: a file that can't be read gives one line saying so.
+ */
+export function reportListing(bytes, name, most = LISTING_LINES, width = LISTING_WIDTH) {
+    const ext = extOf(name);
+    try {
+        let lines, total;
+        // (an Excel or OpenDocument file saved with a password, under any name, as readBytes says: not printed as its zip's bytes)
+        if (passwordKind(bytes) !== null || (isZip(bytes) && odfWithPassword(bytes)))
+            throw new ReportReadError(LISTING_PASSWORD);
+        if (ext === '.xlsx' || ext === '.xlsm') {
+            const counts = [];
+            const sheets = xlsxRows(bytes, most + 1000, counts);
+            lines = trimmed(aligned(sheets.flatMap((s) => [...s, []])));
+            // (the rows of each sheet past those read count too)
+            total = lines.length + sheets.reduce((n, s, i) => n + Math.max(0, (counts[i] ?? s.length) - s.length), 0);
+        }
+        else {
+            if (bytes.length > MAX_FILE_BYTES)
+                throw new ReportReadError(`this file is too large to read here (${Math.round(bytes.length / 1e6)} MB): export a peak list or a PDF report and add that`);
+            const text = decode(bytes);
+            if (['.csv', '.tsv', '.tab'].includes(ext)) {
+                lines = trimmed(aligned(splitRows(text)[0]));
+                total = lines.length;
+            }
+            else {
+                const raw = text.split(/\r\n?|\n/);
+                total = raw.length;
+                while (total && !raw[total - 1].trim())
+                    total--;
+                lines = raw.slice(0, Math.min(total, most)).map((l) => {
+                    let out = '';
+                    for (const ch of l)
+                        out += ch === '\t' ? ' '.repeat(8 - (out.length % 8)) : ch;
+                    return out.trimEnd();
+                });
+            }
+        }
+        return [lines.slice(0, most).map((l) => (l.length <= width ? l : l.slice(0, width - 1) + '…')), Math.max(0, total - most)];
+    }
+    catch (e) {
+        // (a file that is simply too large says so; anything else is taken to be damaged)
+        if (e instanceof ReportReadError)
+            return [[`(could not be read: ${e.message.replace(/^This/, 'this').replace(/\.$/, '')})`], 0];
+        return [[`(could not be read: this ${ext === '.xlsx' || ext === '.xlsm' ? 'Excel file' : 'file'} may be damaged)`], 0];
+    }
+}
+/** Why reportListing could not print a file saved with a password (its line reads "(could not be read: …)"). */
+export const LISTING_PASSWORD = 'this file is protected with a password: open it in the program that made it, take the password off, save it again and add it again';
+/** True for the one line reportListing gives for a file it could not read. */
+export const listingFailed = (lines) => lines.length === 1 && lines[0].startsWith('(could not be read');

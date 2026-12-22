@@ -1,0 +1,210 @@
+// A figure in an SI project's Custom section (SPEC §13k.5): a picture in the section's images/
+// folder, listed in section.json's "figures" with its label and printed width, and placed in the
+// text as a `!figure{f-…} Caption` paragraph. Shown under the text with its picture at about
+// printed size and its label; the ribbon's Figure tab changes its picture (a file, the
+// clipboard, the drawing tools or a compound), its width, or removes it.
+import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
+import { SiPictures } from './si-picture';
+import { addInfo } from './info-tip';
+import { SiRichBox } from './si-rich';
+import { CAPTION_KEY } from '../si/object-captions';
+import { captionPart, goToTextButton } from './si-object-parts';
+import { scrollToItem } from './motion';
+const el = (tag, cls = '', text = '') => {
+    const e = document.createElement(tag);
+    if (cls)
+        e.className = cls;
+    if (text)
+        e.textContent = text;
+    return e;
+};
+export class SiFigureEditor {
+    host;
+    id;
+    el;
+    pic = el('div', 'si-fig-pic');
+    title = el('span');
+    labelBox = el('input', 'si-label-input');
+    captionBox = null;
+    urls = [];
+    pics;
+    constructor(host, id, title) {
+        this.host = host;
+        this.id = id;
+        this.pics = new SiPictures(host);
+        this.el = el('div', 'si-card si-figure-card');
+        this.el.tabIndex = 0;
+        this.el.dataset.figure = id;
+        const h = el('h3', 'si-sub');
+        h.append(this.title);
+        this.title.textContent = title;
+        addInfo(h, `The figure as it prints, about its printed size${host.caption ? '' : '; its caption is the line under it in the text'}. Double-click it to draw it again; click it for the Picture Format tab on the ribbon to change the picture or set its width.`);
+        if (host.goToText)
+            h.append(goToTextButton('figure', () => host.goToText(id)));
+        const lab = el('label', 'si-part');
+        this.labelBox.placeholder = 'Automatic';
+        this.labelBox.addEventListener('change', () => void this.save({ label: this.labelBox.value.trim() }).then((ok) => { if (ok)
+            this.host.labelChanged?.(); }));
+        lab.append('Label', this.labelBox);
+        lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
+        const row = el('div', 'si-objrow');
+        row.append(lab);
+        if (host.caption && host.captionChanged) {
+            this.captionBox = new SiRichBox(host.caption(id), {
+                label: (ref) => host.label?.(ref) ?? ref,
+                mentionable: () => host.mentionable?.() ?? [],
+                refused: (m) => host.flash(m),
+                changed: (v) => {
+                    if (host.project.readOnly) {
+                        host.flash('This SI project is open read-only.');
+                        return;
+                    }
+                    if (!host.captionStep) {
+                        void this.save({ [CAPTION_KEY]: v });
+                        return;
+                    }
+                    void host.captionStep(() => this.save({ [CAPTION_KEY]: v }).then(() => { })).catch((err) => {
+                        host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
+                        this.captionBox?.unsaved();
+                    });
+                },
+            }, false, 'Caption of the figure');
+            if (host.captionSrc)
+                this.captionBox.el.dataset.src = host.captionSrc(id);
+            row.append(captionPart(this.captionBox, 'figure'));
+        }
+        this.el.append(h, this.pic, row);
+        this.el.addEventListener('focusin', () => this.host.chosen(this));
+        this.el.addEventListener('mousedown', () => this.host.chosen(this));
+        // (not a double-click on the Label box, to select a word in it, or on the heading's buttons)
+        this.el.addEventListener('dblclick', (e) => { if (!e.target?.closest?.('input, label, button, textarea, select, .si-rich, .info-icon, .info-pop'))
+            void this.command('draw-structure'); });
+        this.paint();
+    }
+    get entry() {
+        const s = this.host.section;
+        const figs = s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : {};
+        const e = Object.hasOwn(figs, this.id) ? figs[this.id] : null;
+        return e && typeof e === 'object' && !Array.isArray(e) ? e : {};
+    }
+    /** The figure's file and printed width in cm (0: its own size). */
+    get state() {
+        const e = this.entry;
+        const file = typeof e.file === 'string' ? e.file : '';
+        const was = pictureEditOf(e);
+        // (edited: cropped or turned, or an older project's edited copy shown)
+        return { file, width: Math.max(0, Number(e.width ?? e.width_cm ?? 0) || 0), edited: !!was && (!isPlain(was) || showsCopy(e)) };
+    }
+    /** The figure's label as the compiled SI gives it; `auto`: the numbered one it gets without a typed label (the Label box's placeholder). */
+    setTitle(label, auto = '') {
+        if (label)
+            this.title.textContent = label;
+        this.labelBox.placeholder = auto ? `${auto} (automatic)` : 'Automatic';
+    }
+    /** Done when every save of this figure so far has been written. */
+    settled() {
+        this.captionBox?.commit();
+        // (a label typed and not left yet)
+        if (!this.gone && this.labelBox.value.trim() !== String(this.entry.label ?? ''))
+            void this.save({ label: this.labelBox.value.trim() });
+        return this.pending;
+    }
+    /** The figure's saves, one after another (never rejected). */
+    pending = Promise.resolve();
+    /** The editor is leaving the page: its picture's object URL is given back. */
+    dispose() {
+        for (const u of this.urls)
+            URL.revokeObjectURL(u);
+        // (frozen: a picture still being read makes no URL for a list nobody keeps)
+        Object.freeze(this.urls);
+        this.urls = [];
+        this.gone = true;
+    }
+    gone = false;
+    focus() { scrollToItem(this.el); this.el.focus(); }
+    /** Mentions in the caption show their compounds' IDs (and labels) as they are now. */
+    relabel() { this.captionBox?.relabel(); }
+    /** Its picture changed outside the editor (Crop, Rotate): painted again. */
+    refresh() { this.paint(); }
+    paint() {
+        for (const u of this.urls)
+            URL.revokeObjectURL(u);
+        Object.freeze(this.urls);
+        this.urls = [];
+        if (this.gone)
+            return;
+        const st = this.state;
+        this.labelBox.value = String(this.entry.label ?? '');
+        this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width, shownEdit(this.entry)) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Picture Format tab’s Change Picture or Paste Picture.'));
+    }
+    /** Change the figure's entry in section.json (a value of undefined takes it out). */
+    // (whether it was saved: a failed save has said so in a flash already)
+    save(change) {
+        const done = this.pending.then(() => this.saveNow(change));
+        this.pending = done.then(() => { }, () => { });
+        return done.catch(() => false);
+    }
+    async saveNow(change) {
+        const s = this.host.section;
+        const caption = change[CAPTION_KEY];
+        try {
+            await this.host.project.setFigureEntry(s, this.id, (current) => {
+                const entry = current ?? {};
+                const file = entry.file;
+                // An explicitly cleared caption is saved as an empty string.
+                for (const [k, v] of Object.entries(change)) {
+                    if (v === undefined || ((v === '' || v === 0) && k !== CAPTION_KEY))
+                        delete entry[k];
+                    else
+                        entry[k] = v;
+                }
+                if (!entry.file && typeof file === 'string')
+                    entry.file = file;
+                return entry;
+            });
+        }
+        catch (err) {
+            this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
+            if (typeof caption === 'string')
+                this.captionBox?.unsaved();
+            return false;
+        }
+        if (typeof caption === 'string') {
+            this.host.captionChanged?.(this.id, caption);
+            return true;
+        }
+        this.paint();
+        this.host.chosen(this);
+        return true;
+    }
+    /** A width typed in cm; 0 clears it (the picture's own size), also an older project's "width_cm", which the figure falls back to. */
+    setWidth(cm) { return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }).then(() => { }); }
+    async command(cmd) {
+        let rel = null;
+        if (cmd === 'picture')
+            rel = await this.pics.fromFile('Picture for the figure');
+        else if (cmd === 'paste-picture')
+            rel = await this.pics.fromClipboard();
+        // (a cropped or turned picture is drawn again from its original: the new drawing replaces both)
+        else if (cmd === 'draw-structure')
+            rel = await this.pics.draw(pictureEditOf(this.entry)?.original ?? this.state.file, 'Figure');
+        else if (cmd === 'compound')
+            rel = (await this.pics.fromCompound())?.rel ?? null;
+        else if (cmd === 'remove-figure') {
+            await this.host.remove(this);
+            return;
+        }
+        // (a new picture: the old one's crop and rotation go with it, and an older project's edited copy to the Trash)
+        if (!rel)
+            return;
+        const was = pictureEditOf(this.entry);
+        // (only once the new picture is saved: a failed save leaves the entry pointing at that copy)
+        const saved = await this.save({ file: rel, [EDIT_KEY]: undefined });
+        if (saved && was?.copy && rel !== was.copy) {
+            try {
+                await this.host.project.removeEditedCopy(this.host.section, this.id, was.copy, was.original);
+            }
+            catch { /* left where it is */ }
+        }
+    }
+}

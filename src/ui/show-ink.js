@@ -1,0 +1,384 @@
+// Pointer tools in the slide show and presenter view, as in PowerPoint: the laser pointer (a red
+// dot that follows the mouse), the pen and the highlighter (drawing on the slide), the eraser
+// (a stroke at a time) and Erase All Ink on Slide. A small bar at the bottom left picks them,
+// with the pen's colour; the keys are PowerPoint's: Ctrl+L laser, Ctrl+P pen, Ctrl+I
+// highlighter, Ctrl+E eraser, Ctrl+A arrow, E erases the slide's ink. Esc puts the pen down
+// (the arrow) before it ends the show.
+//
+// Ink is kept per slide in the slide's own points, so it stays put when the window changes size.
+// At the end of the show the presenter is asked whether to keep it; kept ink becomes shapes on
+// the slides (inkShape), which go to PowerPoint as freeforms.
+import { HIGHLIGHT_COLORS, PEN_COLORS, inkShape, strokeNear } from '../design/ink';
+import { dragPress } from './drag-press';
+export { inkShape, strokeNear };
+export const PEN_COLOURS = PEN_COLORS;
+export const HIGHLIGHT_COLOURS = HIGHLIGHT_COLORS;
+const PEN_WIDTH = 2.5, HIGHLIGHT_WIDTH = 14;
+/** Points closer together than this (in points) aren't kept, so a line isn't heavier than it need be. */
+const STEP = 0.75;
+export class ShowInk {
+    root;
+    canvas;
+    hooks;
+    tool = 'arrow';
+    penColour = PEN_COLOURS[0];
+    highlightColour = HIGHLIGHT_COLOURS[0];
+    ink = new Map();
+    drawing = null;
+    /** The eraser is pressed on the slide (from its own press: a press that began as the pen erases nothing). */
+    erasing = false;
+    /** The slide the stroke being drawn began on (a slide that comes by itself meanwhile doesn't take it). */
+    drawingOn = -1;
+    /** The pointer drawing or erasing (a second finger meanwhile neither starts a stroke nor ends this one). */
+    pressedBy = null;
+    /** What that pointer is: 'touch', 'pen' or 'mouse'. */
+    pressedType = '';
+    /** Ends the listeners put on the show's own elements. */
+    listening = new AbortController();
+    laserAt = null;
+    overlay = document.createElement('canvas');
+    bar = null;
+    buttons = new Map();
+    swatches = null;
+    /** `canvas` is the show's canvas, inside `root`; `controls`: show the tool bar (not in the audience's window). */
+    constructor(root, canvas, hooks, controls = true) {
+        this.root = root;
+        this.canvas = canvas;
+        this.hooks = hooks;
+        const o = this.overlay;
+        o.className = 'show-ink';
+        o.style.position = 'absolute';
+        o.style.pointerEvents = 'none';
+        o.style.touchAction = 'none';
+        canvas.parentElement?.append(o);
+        o.addEventListener('pointerdown', (e) => this.down(e));
+        o.addEventListener('pointermove', (e) => this.move(e));
+        o.addEventListener('pointerup', (e) => this.up(e));
+        o.addEventListener('pointercancel', (e) => this.up(e));
+        // a click that drew doesn't go on through the show
+        o.addEventListener('click', (e) => e.stopPropagation());
+        o.addEventListener('pointerleave', () => { if (this.tool === 'laser')
+            this.setLaser(null); });
+        // the laser follows the mouse over the slide even when clicks go through to the show (and goes when the
+        // mouse leaves: with the laser on the overlay takes no pointer events, so it can't tell), until this is removed
+        const { signal } = this.listening;
+        canvas.parentElement?.addEventListener('pointermove', (e) => { if (this.tool === 'laser')
+            this.setLaser(this.toSlide(e)); }, { signal });
+        canvas.parentElement?.addEventListener('pointerleave', () => { if (this.tool === 'laser')
+            this.setLaser(null); }, { signal });
+        if (controls)
+            this.makeBar();
+    }
+    /** Whether any slide has ink. */
+    get any() { return [...this.ink.values()].some((l) => l.length); }
+    /** The ink on every slide, by slide number. */
+    all() { return new Map([...this.ink].filter(([, l]) => l.length)); }
+    /** A slide's ink, as sent from the presenter's window. */
+    setSlideInk(i, strokes) {
+        this.ink.set(i, strokes);
+        this.paint();
+    }
+    /** The laser where the presenter's is (audience window). */
+    showLaser(p) { this.laserAt = p; this.paint(); }
+    covered = false;
+    /**
+     * A black or white screen, or the end of the show, is over the slide: its ink hides with it, and
+     * the pen takes no clicks there (they go to the show, which takes the screen off).
+     */
+    cover(on) {
+        if (on === this.covered)
+            return;
+        this.covered = on;
+        // (a stroke being drawn is kept, as it would be on letting go)
+        this.commit();
+        this.overlay.style.visibility = on ? 'hidden' : '';
+        this.use(this.tool);
+    }
+    /** Pick a tool (as the bar or the keys do). */
+    use(tool) {
+        this.tool = tool;
+        this.commit();
+        if (tool !== 'laser')
+            this.setLaser(null);
+        const drawing = tool === 'pen' || tool === 'highlighter' || tool === 'eraser';
+        this.overlay.style.pointerEvents = drawing && !this.covered ? 'auto' : 'none';
+        this.overlay.style.cursor = tool === 'eraser' ? 'cell' : drawing ? 'crosshair' : '';
+        this.root.classList.toggle('laser-on', tool === 'laser');
+        for (const [k, b] of this.buttons)
+            b.setAttribute('aria-pressed', String(k === tool));
+        this.showSwatches();
+        this.paint();
+    }
+    /** Erase All Ink on Slide (E). */
+    eraseSlide() {
+        // (not the ink hidden behind a black or white screen: unseen, as the eraser leaves it)
+        if (this.covered)
+            return;
+        const i = this.hooks.slide();
+        if (!this.ink.get(i)?.length)
+            return;
+        this.ink.set(i, []);
+        this.hooks.changed?.(i, []);
+        this.paint();
+    }
+    /** A key in the show: true when it was one of the ink tools' keys. */
+    key(e) {
+        const ctrl = e.ctrlKey || e.metaKey;
+        const k = e.key.toLowerCase();
+        if (ctrl && k === 'l') {
+            this.use(this.tool === 'laser' ? 'arrow' : 'laser');
+            return true;
+        }
+        if (ctrl && k === 'p') {
+            this.use('pen');
+            return true;
+        }
+        if (ctrl && k === 'i') {
+            this.use('highlighter');
+            return true;
+        }
+        if (ctrl && k === 'e') {
+            this.use('eraser');
+            return true;
+        }
+        if (ctrl && k === 'a') {
+            this.use('arrow');
+            return true;
+        }
+        if (!ctrl && k === 'e') {
+            this.eraseSlide();
+            return true;
+        }
+        if (e.key === 'Escape' && this.tool !== 'arrow') {
+            this.use('arrow');
+            return true;
+        }
+        return false;
+    }
+    /** Follow the show canvas's size and position, and draw the slide's ink (after a change of slide or size). */
+    paint() {
+        const o = this.overlay, c = this.canvas;
+        const dpr = window.devicePixelRatio || 1;
+        const w = c.clientWidth || c.width / dpr, h = c.clientHeight || c.height / dpr;
+        o.style.left = `${c.offsetLeft}px`;
+        o.style.top = `${c.offsetTop}px`;
+        o.style.width = `${w}px`;
+        o.style.height = `${h}px`;
+        const pw = Math.max(1, Math.round(w * dpr)), ph = Math.max(1, Math.round(h * dpr));
+        if (o.width !== pw)
+            o.width = pw;
+        if (o.height !== ph)
+            o.height = ph;
+        const g = o.getContext('2d');
+        if (!g)
+            return;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, pw, ph);
+        const { x, y, k } = this.hooks.place();
+        g.setTransform(k * dpr, 0, 0, k * dpr, x * dpr, y * dpr);
+        const lines = [...(this.ink.get(this.hooks.slide()) ?? []), ...(this.drawing && this.drawingOn === this.hooks.slide() ? [this.drawing] : [])];
+        for (const s of lines) {
+            g.save();
+            g.lineCap = 'round';
+            g.lineJoin = 'round';
+            g.strokeStyle = s.color;
+            g.fillStyle = s.color;
+            g.lineWidth = s.width;
+            if (s.tool === 'highlighter')
+                g.globalAlpha = 0.5;
+            g.beginPath();
+            if (s.pts.length === 1) {
+                g.arc(s.pts[0].x, s.pts[0].y, s.width / 2, 0, Math.PI * 2);
+                g.fill();
+            }
+            else {
+                g.moveTo(s.pts[0].x, s.pts[0].y);
+                for (const p of s.pts.slice(1))
+                    g.lineTo(p.x, p.y);
+                g.stroke();
+            }
+            g.restore();
+        }
+        const l = this.laserAt;
+        if (l) {
+            // a red dot with a glow, the same size whatever the slide's scale
+            g.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const px = x + l.x * k, py = y + l.y * k;
+            const glow = g.createRadialGradient(px, py, 0, px, py, 14);
+            glow.addColorStop(0, 'rgba(255,40,40,0.95)');
+            glow.addColorStop(0.35, 'rgba(255,40,40,0.8)');
+            glow.addColorStop(1, 'rgba(255,40,40,0)');
+            g.fillStyle = glow;
+            g.beginPath();
+            g.arc(px, py, 14, 0, Math.PI * 2);
+            g.fill();
+        }
+    }
+    /** Take the ink off the show (a stroke still being drawn is kept, as on letting go: the show asks about it as it ends). */
+    remove() {
+        this.commit();
+        this.listening.abort();
+        this.overlay.remove();
+        this.bar?.remove();
+        this.root.classList.remove('laser-on');
+    }
+    // ---------------------------------------------------------------- drawing
+    toSlide(e) {
+        const r = this.canvas.getBoundingClientRect();
+        const { x, y, k } = this.hooks.place();
+        return { x: (e.clientX - r.left - x) / k, y: (e.clientY - r.top - y) / k };
+    }
+    setLaser(p) {
+        if (!p && !this.laserAt)
+            return;
+        this.laserAt = p;
+        this.hooks.laser?.(p);
+        this.paint();
+    }
+    down(e) {
+        // (the main button only, and not Control-click on a Mac, that system's right-click)
+        if (!dragPress(e))
+            return;
+        // (a covered screen takes no ink: the press goes to the show)
+        if (this.covered)
+            return;
+        e.preventDefault();
+        e.stopPropagation();
+        // (another finger while one draws or erases: left alone, so it doesn't take the stroke over; but a pen
+        // put down while a touch draws takes over, the touch being the hand resting on the screen, whose mark goes)
+        if ((this.drawing || this.erasing) && this.pressedBy !== null && e.pointerId !== this.pressedBy) {
+            if (e.pointerType !== 'pen' || this.pressedType !== 'touch')
+                return;
+            this.drawing = null;
+            this.erasing = false;
+        }
+        this.pressedBy = e.pointerId ?? null;
+        this.pressedType = e.pointerType ?? '';
+        this.overlay.setPointerCapture?.(e.pointerId);
+        const p = this.toSlide(e);
+        if (this.tool === 'eraser') {
+            this.erasing = true;
+            this.erase(p);
+            return;
+        }
+        if (this.tool !== 'pen' && this.tool !== 'highlighter')
+            return;
+        const hl = this.tool === 'highlighter';
+        this.drawing = { tool: this.tool, color: hl ? this.highlightColour : this.penColour, width: hl ? HIGHLIGHT_WIDTH : PEN_WIDTH, pts: [p] };
+        this.drawingOn = this.hooks.slide();
+        this.paint();
+    }
+    move(e) {
+        // (the pointer can stay captured after the screen is covered: its hidden ink isn't erased or drawn on)
+        if (this.covered)
+            return;
+        if (this.pressedBy !== null && e.pointerId !== this.pressedBy)
+            return;
+        if (this.tool === 'eraser' && this.erasing && e.buttons & 1) {
+            this.erase(this.toSlide(e));
+            return;
+        }
+        const d = this.drawing;
+        if (!d)
+            return;
+        const p = this.toSlide(e), last = d.pts[d.pts.length - 1];
+        if (Math.hypot(p.x - last.x, p.y - last.y) < STEP)
+            return;
+        d.pts.push(p);
+        this.paint();
+    }
+    up(e) {
+        e.stopPropagation();
+        if (this.pressedBy !== null && e.pointerId !== this.pressedBy)
+            return;
+        this.commit();
+    }
+    /** Keep the stroke being drawn on its slide, and stop drawing or erasing. */
+    commit() {
+        this.erasing = false;
+        this.pressedBy = null;
+        const d = this.drawing;
+        this.drawing = null;
+        if (!d)
+            return;
+        const i = this.drawingOn;
+        const list = [...(this.ink.get(i) ?? []), d];
+        this.ink.set(i, list);
+        this.hooks.changed?.(i, list);
+        this.paint();
+    }
+    erase(p) {
+        const i = this.hooks.slide();
+        const list = this.ink.get(i) ?? [];
+        const k = this.hooks.place().k || 1;
+        const left = list.filter((s) => !strokeNear(s, p, 6 / k));
+        if (left.length === list.length)
+            return;
+        this.ink.set(i, left);
+        this.hooks.changed?.(i, left);
+        this.paint();
+    }
+    // ---------------------------------------------------------------- the bar
+    makeBar() {
+        const bar = (this.bar = document.createElement('div'));
+        bar.className = 'show-tools';
+        bar.setAttribute('role', 'toolbar');
+        bar.setAttribute('aria-label', 'Pointer tools');
+        const tools = [
+            ['arrow', '➚', 'Arrow: clicks advance through the show (Ctrl+A)'],
+            ['laser', '◉', 'Laser pointer: a red dot that follows the mouse (Ctrl+L)'],
+            ['pen', '✎', 'Pen: draw on the slide (Ctrl+P)'],
+            ['highlighter', '▮', 'Highlighter: mark the slide (Ctrl+I)'],
+            ['eraser', '⌫', 'Eraser: click or drag over ink to remove it (Ctrl+E)'],
+            ['erase-all', '✕', 'Erase All Ink on Slide (E)'],
+        ];
+        for (const [id, icon, tip] of tools) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = icon;
+            b.title = tip;
+            b.setAttribute('aria-label', tip);
+            if (id !== 'erase-all')
+                b.setAttribute('aria-pressed', String(id === this.tool));
+            b.addEventListener('click', (e) => { e.stopPropagation(); if (id === 'erase-all')
+                this.eraseSlide();
+            else
+                this.use(id); });
+            b.addEventListener('pointerdown', (e) => e.stopPropagation());
+            if (id !== 'erase-all')
+                this.buttons.set(id, b);
+            bar.append(b);
+        }
+        this.swatches = document.createElement('div');
+        this.swatches.className = 'show-swatches';
+        bar.append(this.swatches);
+        bar.addEventListener('click', (e) => e.stopPropagation());
+        bar.addEventListener('contextmenu', (e) => e.stopPropagation());
+        this.root.append(bar);
+        this.showSwatches();
+    }
+    showSwatches() {
+        const box = this.swatches;
+        if (!box)
+            return;
+        const hl = this.tool === 'highlighter';
+        box.hidden = !(this.tool === 'pen' || hl);
+        if (box.hidden)
+            return;
+        const cur = hl ? this.highlightColour : this.penColour;
+        box.replaceChildren(...(hl ? HIGHLIGHT_COLOURS : PEN_COLOURS).map((c) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'show-swatch';
+            b.style.background = c;
+            b.title = `Ink color ${c}`;
+            b.setAttribute('aria-label', `Ink color ${c}`);
+            b.setAttribute('aria-pressed', String(c === cur));
+            b.addEventListener('click', (e) => { e.stopPropagation(); if (hl)
+                this.highlightColour = c;
+            else
+                this.penColour = c; this.showSwatches(); });
+            return b;
+        }));
+    }
+}

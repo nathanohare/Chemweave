@@ -1,0 +1,1212 @@
+// Data > Get Data and the Query Editor (Power Query lite). Get Data reads a CSV or text file, a
+// JSON file, a web page's tables or another workbook, and opens the Query Editor on it: a
+// preview of the data, buttons that each add a step (remove or keep columns, rename, change
+// type, filter, split, replace, sort, remove duplicates, unpivot…), and the list of Applied
+// Steps, any of which can be looked at or taken away. Close & Load writes the results into a
+// table; Refresh (or Refresh All) reads the source again and runs the same steps.
+//
+// The desktop app reads files by their path and web pages through the app itself (pages can't
+// fetch from other sites). In a browser a file is read again from the copy picked this session,
+// or asked for again; web pages can be read only where the site allows it.
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { answeredWithError, webHost } from '../web-error';
+import { popupMenu } from './sheet-view';
+import { ToolWindow } from './tool-window';
+import { addInfo } from './info-tip';
+import { ask } from './ask';
+import { cellName, parseCellRef, parseRange } from '../sheet/refs';
+import { formatValue } from '../sheet/numfmt';
+import { isError } from '../sheet/values';
+import { tokenize } from '../sheet/formula';
+import { TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables, rawTable, firstSteps, runSteps, stepName, splitCount, sourceText, } from '../sheet/query';
+import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, wouldTrimAdded, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
+import { openBytesDialog, readPath } from '../io/files';
+import { baseName, windowsPath } from '../io/path-name';
+import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
+import { readXlsx } from '../io/xlsx';
+import { readXls, isXls } from '../io/xls';
+import { readOds, isOds } from '../io/ods';
+const desktop = isTauri();
+const TEXT_TYPES = [
+    { description: 'CSV (comma-separated values)', extension: 'csv', mime: 'text/csv' },
+    { description: 'Tab-separated values', extension: 'tsv', mime: 'text/tab-separated-values' },
+    { description: 'Text', extension: 'txt', mime: 'text/plain' },
+    { description: 'Data file', extension: 'dat', mime: 'text/plain' },
+];
+const JSON_TYPES = [{ description: 'JSON', extension: 'json', mime: 'application/json' }];
+const BOOK_TYPES = [
+    { description: 'Excel workbook', extension: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    { description: 'Excel macro-enabled workbook', extension: 'xlsm', mime: 'application/vnd.ms-excel.sheet.macroEnabled.12' },
+    { description: 'Excel 97-2003 workbook', extension: 'xls', mime: 'application/vnd.ms-excel' },
+    { description: 'OpenDocument spreadsheet', extension: 'ods', mime: 'application/vnd.oasis.opendocument.spreadsheet' },
+];
+const isUrl = (s) => /^https?:\/\//i.test(s.trim());
+/**
+ * Files picked this session in a browser, by name, for each workbook (a browser can't open a file
+ * again by its path; and a file of the same name that another workbook's query picked is not this one).
+ */
+const picked = new WeakMap();
+/** A picked file's place in the cache: for its query, by name (two queries may read different files of the same name). */
+const pickKey = (queryId, name) => `${queryId}|${name}`;
+/** Keep the file picked for a query of a workbook (a browser reads it again from this, not from its path). */
+export const rememberFile = (wb, queryId, name, bytes) => { pickedIn(wb).set(pickKey(queryId, name), bytes); };
+const pickedIn = (wb) => {
+    let m = picked.get(wb);
+    if (!m)
+        picked.set(wb, (m = new Map()));
+    return m;
+};
+/**
+ * A web address read (in the desktop app, by the app; in a browser, where the site allows it).
+ * A message names only the site, never the whole address: its query can hold a key.
+ */
+export async function fetchWebSource(url) {
+    if (desktop) {
+        try {
+            return new Uint8Array(await invoke('web_get', { url }));
+        }
+        catch (e) {
+            throw new Error(String(e));
+        }
+    }
+    let res;
+    try {
+        res = await fetch(url);
+    }
+    catch {
+        throw new Error(`Could not read ${webHost(url) || 'the address'}. In a browser only sites that allow it can be read; the desktop app can read any page.`);
+    }
+    if (!res.ok)
+        throw new Error(answeredWithError(url, res.status));
+    return new Uint8Array(await res.arrayBuffer());
+}
+/** A source file read again: by its path (desktop), from this session's copy, or asked for. */
+async function readFile(file, types, wb, queryId) {
+    if (isUrl(file))
+        return fetchWebSource(file);
+    if (desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file)) {
+        try {
+            return await readPath(file);
+        }
+        catch {
+            throw new Error(`Could not read ${file}: has it been moved or renamed? Change Source in the Query Editor points the query at it again.`);
+        }
+    }
+    const name = baseName(file);
+    const have = pickedIn(wb).get(pickKey(queryId, name));
+    if (have)
+        return have;
+    const ok = await ask('Find the File', [], { ok: 'Choose…', note: `This query reads ${name}. A browser can't reopen files automatically: choose the file again.` });
+    if (!ok)
+        throw new Error(`${name} wasn't chosen.`);
+    const got = await openBytesDialog('Data files', types);
+    if (!got)
+        throw new Error(`${name} wasn't chosen.`);
+    pickedIn(wb).set(pickKey(queryId, name), got.bytes);
+    return got.bytes;
+}
+/**
+ * A workbook from its bytes. Its formulas and structures are worked out by the chemistry engine of
+ * the workbook asking (`owner`), waiting for its answers, so a structure comes as its SMILES and a
+ * property worked out from one (=MW(A2)) as its value; one still not worked out comes blank.
+ */
+async function readBook(bytes, name, owner, item) {
+    const ext = name.replace(/^.*\./, '').toLowerCase();
+    const book = ext === 'ods' || isOds(bytes) ? readOds(bytes).book
+        : ext === 'xls' || isXls(bytes) ? readXls(bytes).book : (await readXlsx(bytes)).book;
+    // (without the item read, as for the Navigator's list, nothing is worked out: that waits for every structure of the file)
+    const chem = item ? owner.chem : undefined;
+    if (!chem)
+        return book;
+    // only the sheets the item's values can come from: the structures of the others would be worked out for nothing
+    const keep = sheetsRead(book, item);
+    if (keep && keep.length < book.sheets.length) {
+        // (the Query Editor still lists every table and sheet of the file)
+        everyItem.set(book, bookItems(book));
+        book.build(() => book.setSheets(keep));
+        book.active = 0;
+    }
+    book.chem = chem;
+    book.recalc();
+    // (a property of a structure worked out from another can ask the engine again once the first
+    // answers come: a few rounds, as far as the engine has answers)
+    for (let pass = 0; pass < 8 && chem.settled && chem.busy !== false; pass++) {
+        await chem.settled();
+        book.recalc();
+    }
+    return book;
+}
+/**
+ * The sheets whose cells the values of a workbook's table or sheet (`item`, as bookItems gives it)
+ * can come from: its own and those its formulas point at, and theirs, in the workbook's order.
+ * Null when the formulas can't tell (INDIRECT, a defined name or a table's name, a PivotTable, a
+ * formula that can't be read), and every sheet may be needed.
+ */
+export function sheetsRead(book, item) {
+    const [kind, ...rest] = item.split(':');
+    const name = rest.join(':').toLowerCase();
+    const start = kind === 'table' ? book.sheets.find((s) => s.tables.some((t) => t.name.toLowerCase() === name)) : book.sheets.find((s) => s.name.toLowerCase() === name);
+    if (!start)
+        return null;
+    const named = new Set([...book.names.map((n) => n.name.toUpperCase()), ...book.sheets.flatMap((s) => s.tables.map((t) => t.name.toUpperCase()))]);
+    const byName = new Map(book.sheets.map((s) => [s.name.toLowerCase(), s]));
+    const need = new Set([start]);
+    const todo = [start];
+    while (todo.length) {
+        const s = todo.pop();
+        if (s.pivots.length)
+            return null;
+        const texts = [...[...s.cells.values()].flatMap((c) => (c.input?.startsWith('=') ? [c.input] : [])), ...[...s.colDefs.values()].map((d) => d.formula)];
+        for (const text of texts) {
+            let tokens;
+            try {
+                tokens = tokenize(text.slice(1));
+            }
+            catch {
+                return null;
+            }
+            for (const t of tokens) {
+                if (t.t === 'fn' && (t.v.toUpperCase() === 'INDIRECT' || named.has(t.v.toUpperCase())))
+                    return null;
+                if (t.t === 'name' && named.has(t.v.toUpperCase()))
+                    return null;
+                if (t.t !== 'ref' || t.v.sheet === undefined)
+                    continue;
+                const o = byName.get(t.v.sheet.toLowerCase());
+                if (o && !need.has(o)) {
+                    need.add(o);
+                    todo.push(o);
+                }
+            }
+        }
+    }
+    return book.sheets.filter((s) => need.has(s));
+}
+/** The tables and sheets of a source workbook as it was in its file, for one read with only the sheets an item needs (readBook). */
+const everyItem = new WeakMap();
+/** The tables and sheets of a workbook that a query can read: "table:Name" and "sheet:Name". */
+function bookItems(wb) {
+    return [
+        ...wb.sheets.flatMap((s) => s.tables.map((t) => ({ item: `table:${t.name}`, label: `Table ${t.name} (${s.name})` }))),
+        ...wb.sheets.filter((s) => !s.dashboard).map((s) => ({ item: `sheet:${s.name}`, label: `Sheet ${s.name}` })),
+    ];
+}
+/** A workbook's table or sheet as a table of values (a sheet's first row not yet taken as headers). */
+export function bookTable(wb, item, maxRows, maxCols) {
+    const [kind, ...rest] = item.split(':');
+    const name = rest.join(':');
+    const values = (s, r1, c1, r2, c2) => {
+        const rows = [];
+        for (let r = r1; r <= r2; r++) {
+            const line = [];
+            for (let c = c1; c <= c2; c++) {
+                const v = s.value(r, c);
+                line.push(isError(v) && v.code === '#BUSY!' ? null : v);
+            }
+            rows.push(line);
+        }
+        return rows;
+    };
+    if (kind === 'table') {
+        for (const s of wb.sheets) {
+            const t = s.tables.find((x) => x.name.toLowerCase() === name.toLowerCase());
+            if (!t)
+                continue;
+            const R = t.range;
+            const endR = t.totals ? R.r2 - 1 : R.r2;
+            const r2 = maxRows !== undefined ? Math.min(endR, R.r1 + maxRows) : endR;
+            const c2 = maxCols !== undefined ? Math.min(R.c2, R.c1 + maxCols - 1) : R.c2;
+            const rows = values(s, R.r1, R.c1, r2, c2);
+            const heads = rows.shift().map((v, i) => (v === null ? `Column${i + 1}` : String(v)));
+            return { table: { cols: heads, types: heads.map(() => 'any'), rows }, headed: true };
+        }
+        throw new Error(`The workbook has no table called ${name}.`);
+    }
+    const s = wb.sheetNamed(name);
+    if (!s)
+        throw new Error(`The workbook has no sheet called ${name}.`);
+    if (s.lastRow < 0)
+        return { table: rawTable([]), headed: false };
+    const lastR = Math.max(s.lastRow, s.lastDataRow);
+    const r2 = maxRows !== undefined ? Math.min(lastR, maxRows - 1) : lastR;
+    const c2 = maxCols !== undefined ? Math.min(s.lastCol, maxCols - 1) : s.lastCol;
+    return { table: rawTable(values(s, 0, 0, r2, c2)), headed: false };
+}
+/** The source read and turned into a table (throws a message to show when it can't be). */
+function sourceTable(src, got) {
+    switch (src.kind) {
+        case 'text': return { table: textTable(decodeCsvText(got.bytes, src.encoding), src.delimiter), headed: false };
+        case 'json': {
+            const text = decodeText(got.bytes);
+            try {
+                return { table: jsonTable(text, src.path ?? ''), headed: true };
+            }
+            catch (e) {
+                throw new Error(e instanceof SyntaxError ? 'The file isn\'t JSON that can be read.' : e.message);
+            }
+        }
+        case 'web': {
+            const tables = htmlTables(decodeText(got.bytes));
+            const t = tables[src.table];
+            if (!t)
+                throw new Error(tables.length ? `The page has ${tables.length} table${tables.length > 1 ? 's' : ''} now, not ${src.table + 1}.` : 'The page has no tables.');
+            return { table: t.table, headed: true };
+        }
+        case 'workbook': return bookTable(got.book, src.item);
+    }
+}
+async function fetchSource(src, wb, queryId) {
+    switch (src.kind) {
+        case 'text': return { bytes: await readFile(src.file, TEXT_TYPES, wb, queryId) };
+        case 'json': return { bytes: src.url ? await fetchWebSource(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb, queryId) };
+        case 'web': return { bytes: await fetchWebSource(src.url) };
+        case 'workbook': {
+            const bytes = await readFile(src.file, BOOK_TYPES, wb, queryId);
+            return { bytes, book: await readBook(bytes, src.file, wb, src.item) };
+        }
+    }
+}
+/** A query's results now: the source read again and every step run. */
+export async function runQuery(q, wb) {
+    const got = sourceTable(q.source, await fetchSource(q.source, wb, q.id));
+    const res = runSteps(got.table, q.steps);
+    if ('error' in res)
+        throw new Error(`Step ${res.step + 1} (${stepName(q.steps[res.step])}): ${res.error}`);
+    return res.table;
+}
+const TYPE_BADGE = { any: 'ABC 123', text: 'ABC', number: '1.2', whole: '123', percent: '%', date: 'Date', datetime: 'Date/Time', logical: 'T/F' };
+const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls)
+        e.className = cls;
+    if (text !== undefined)
+        e.textContent = text;
+    return e;
+};
+/** A value as the preview shows it (dates as dates, errors as Error). */
+function shown(v, type) {
+    if (v === null)
+        return '';
+    if (isError(v))
+        return 'Error';
+    if (type === 'date' && typeof v === 'number')
+        return formatValue(v, DATE_FORMAT).text;
+    if (type === 'datetime' && typeof v === 'number')
+        return formatValue(v, DATETIME_FORMAT).text;
+    if (type === 'percent' && typeof v === 'number')
+        return formatValue(v, '0.00%').text;
+    return formatValue(v, undefined).text;
+}
+export class SheetQueries {
+    host;
+    paneWin = null;
+    constructor(host) {
+        this.host = host;
+    }
+    get wb() {
+        return this.host.view.wb;
+    }
+    // ---------------------------------------------------------------- Get Data
+    getDataMenu(x, y) {
+        popupMenu(x, y, [
+            ['From Text/CSV…', () => void this.fromText()],
+            ['From JSON…', () => void this.fromJson()],
+            ['From Web…', () => void this.fromWeb()],
+            ['From Workbook…', () => void this.fromWorkbook()],
+            null,
+            ['Queries & Connections', () => this.queriesPane()],
+        ]);
+    }
+    async fromText() {
+        const wb = this.wb;
+        const got = await openBytesDialog('Text and CSV files', TEXT_TYPES);
+        if (!got)
+            return;
+        const file = got.ref.kind === 'path' ? got.ref.path : got.name;
+        const ext = got.name.replace(/^.*\./, '').toLowerCase();
+        this.start({ kind: 'text', file, delimiter: ext === 'tsv' ? '\t' : 'auto' }, { bytes: got.bytes }, got.name, wb);
+    }
+    async fromJson() {
+        const wb = this.wb;
+        const got = await openBytesDialog('JSON files', JSON_TYPES);
+        if (!got)
+            return;
+        let path = '';
+        try {
+            path = jsonPaths(JSON.parse(decodeText(got.bytes)))[0] ?? '';
+        }
+        catch {
+            this.host.flash(`${got.name} isn't JSON that can be read.`, 6000);
+            return;
+        }
+        this.start({ kind: 'json', file: got.ref.kind === 'path' ? got.ref.path : got.name, path }, { bytes: got.bytes }, got.name, wb);
+    }
+    async fromWeb() {
+        const wb = this.wb;
+        const ans = await ask('From Web', [{ name: 'url', label: 'URL', value: 'https://', placeholder: 'https://example.org/data' }], {
+            ok: 'Connect', note: 'A web page\'s tables, or a CSV or JSON file on the web. Only the address is sent; the page is read as it is now each time the query refreshes.',
+        });
+        const url = ans?.url.trim();
+        if (!url || url === 'https://')
+            return;
+        if (!isUrl(url)) {
+            this.host.flash('Give an address starting with http:// or https://.', 5000);
+            return;
+        }
+        this.host.flash(`Reading ${url}…`, 30000);
+        let bytes;
+        try {
+            bytes = await fetchWebSource(url);
+        }
+        catch (e) {
+            this.host.flash(e.message, 9000);
+            return;
+        }
+        this.host.flash('', 1);
+        const text = decodeText(bytes).trimStart();
+        const name = url.replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+        if (text.startsWith('{') || text.startsWith('[')) {
+            try {
+                const path = jsonPaths(JSON.parse(text))[0] ?? '';
+                this.start({ kind: 'json', url, path }, { bytes }, name, wb);
+                return;
+            }
+            catch { /* not JSON after all */ }
+        }
+        if (!text.startsWith('<')) {
+            // a CSV or text file
+            this.start({ kind: 'text', file: url, delimiter: 'auto' }, { bytes }, name, wb);
+            return;
+        }
+        const tables = htmlTables(text);
+        if (!tables.length) {
+            this.host.flash('The page has no tables to read.', 6000);
+            return;
+        }
+        const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${t.table.rows.length} rows)`, table: () => t.table })));
+        if (pick === null)
+            return;
+        const i = Number(pick);
+        this.start({ kind: 'web', url, table: i }, { bytes }, tables[i].name.startsWith('Table ') ? name : tables[i].name, wb);
+    }
+    async fromWorkbook() {
+        const wb = this.wb;
+        const got = await openBytesDialog('Workbooks', BOOK_TYPES);
+        if (!got)
+            return;
+        let book;
+        try {
+            book = await readBook(got.bytes, got.name, wb);
+        }
+        catch (e) {
+            this.host.flash(`${got.name} could not be read: ${e.message}`, 8000);
+            return;
+        }
+        const items = bookItems(book);
+        if (!items.length) {
+            this.host.flash('The workbook has nothing to read.', 5000);
+            return;
+        }
+        const pick = await this.navigator(`Navigator: ${got.name}`, items.map((x) => ({ id: x.item, label: x.label, table: () => bookTable(book, x.item, 20, 100).table })));
+        if (pick === null)
+            return;
+        const label = pick.replace(/^[a-z]+:/, '');
+        // (the item picked, with its structures and the properties worked out from them)
+        if (wb.chem) {
+            try {
+                book = await readBook(got.bytes, got.name, wb, pick);
+            }
+            catch (e) {
+                this.host.flash(`${got.name} could not be read: ${e.message}`, 8000);
+                return;
+            }
+        }
+        this.start({ kind: 'workbook', file: got.ref.kind === 'path' ? got.ref.path : got.name, item: pick }, { bytes: got.bytes, book }, label, wb);
+    }
+    /** Excel's Navigator: pick one of several tables, each previewed. Null when cancelled. */
+    navigator(title, items) {
+        return new Promise((resolve) => {
+            const w = new ToolWindow(title, 'query-nav');
+            let done = false;
+            const list = el('div', 'qn-list');
+            const preview = el('div', 'qn-preview');
+            const cache = new Map();
+            let chosen = items[0].id;
+            const show = (id) => {
+                chosen = id;
+                for (const b of list.querySelectorAll('button'))
+                    b.classList.toggle('on', b.dataset.id === id);
+                let t = cache.get(id);
+                if (!t) {
+                    t = items.find((x) => x.id === id).table();
+                    cache.set(id, t);
+                }
+                preview.replaceChildren(this.grid(t, 20));
+            };
+            for (const it of items) {
+                const b = el('button', undefined, it.label);
+                b.type = 'button';
+                b.dataset.id = it.id;
+                b.addEventListener('click', () => show(it.id));
+                b.addEventListener('dblclick', () => { done = true; w.close(); resolve(it.id); });
+                list.append(b);
+            }
+            const box = el('div', 'qn-box');
+            box.append(list, preview);
+            w.body.append(box);
+            w.onClose = () => { if (!done)
+                resolve(null); };
+            w.actions('Transform Data', () => { done = true; resolve(chosen); });
+            show(chosen);
+            w.show();
+        });
+    }
+    /** A new query on a source just read: its first steps (headers, types), then the editor. It is for `wb`, the workbook showing when Get Data was chosen. */
+    start(source, got, name, wb) {
+        // (the file or page took time to read: with another workbook showing now, the query is not made in that one)
+        if (this.wb !== wb) {
+            this.host.flash('The query was not made: another workbook is showing now.', 6000);
+            return;
+        }
+        let raw;
+        try {
+            raw = sourceTable(source, got);
+        }
+        catch (e) {
+            this.host.flash(e.message, 8000);
+            return;
+        }
+        const q = { id: newQueryId(), name: newQueryName(name, this.wb.queries.map((x) => x.name)), source, steps: firstSteps(raw.table, raw.headed), table: null };
+        this.editor(q, got, true);
+    }
+    // ---------------------------------------------------------------- the Query Editor
+    /** The Query Editor on a query (`fresh`: not yet in the workbook). */
+    editor(query, got, fresh) {
+        const wb = this.wb;
+        let q = { ...query, steps: query.steps.slice() };
+        let fetched = got;
+        // browser session bytes are staged and committed only when Close & Load succeeds, so Cancel leaves the previous source untouched
+        let stagedFile = fresh && 'file' in q.source && q.source.file && got?.bytes && !isUrl(q.source.file)
+            ? { name: baseName(q.source.file), bytes: got.bytes } : null;
+        let raw = null;
+        let problem = null;
+        /** The step shown: the result after it (the last, unless one is picked). */
+        let at = q.steps.length - 1;
+        let sel = [];
+        const w = new ToolWindow(`Query Editor: ${q.name}`, 'query-editor');
+        w.bind(() => this.wb, this.wb);
+        const top = el('div', 'qe-top');
+        const name = el('input');
+        name.value = q.name;
+        name.setAttribute('aria-label', 'Query name');
+        const nameRow = el('label', 'qe-name');
+        nameRow.append(el('span', undefined, 'Name'), name);
+        const srcLine = el('span', 'qe-source muted');
+        const settings = el('span', 'qe-settings');
+        top.append(nameRow, srcLine, settings);
+        const tools = el('div', 'qe-tools');
+        const main = el('div', 'qe-main');
+        const gridBox = el('div', 'qe-grid');
+        const side = el('div', 'qe-steps');
+        main.append(gridBox, side);
+        const status = el('p', 'qe-status muted');
+        w.body.append(top, tools, main, status);
+        // the steps run over the whole source, so their result is kept until the source, the steps or the step shown change
+        let ran = null;
+        const current = () => {
+            if (!raw)
+                return { table: rawTable([]), error: problem ?? 'Reading…' };
+            const key = `${at}|${JSON.stringify(q.steps)}`;
+            if (ran && ran.raw === raw && ran.key === key)
+                return ran.value;
+            const res = runSteps(raw, q.steps, at + 1);
+            const value = 'error' in res ? { table: res.table, error: res.error, step: res.step } : { table: res.table };
+            ran = { raw, key, value };
+            return value;
+        };
+        const reparse = () => {
+            if (!fetched)
+                return;
+            try {
+                raw = sourceTable(q.source, fetched).table;
+                problem = null;
+            }
+            catch (e) {
+                raw = null;
+                problem = e.message;
+            }
+        };
+        const addStep = (s) => {
+            q.steps.splice(at + 1, 0, s);
+            at++;
+            render();
+        };
+        const need = (n = 1) => {
+            if (sel.length >= n)
+                return sel;
+            this.host.flash(n > 1 ? 'Click the headers of the columns first (Ctrl or Shift for more).' : 'Click a column\'s header first.', 4000);
+            return null;
+        };
+        const tool = (label, title, fn) => {
+            const b = el('button', undefined, label);
+            b.type = 'button';
+            b.title = title;
+            b.addEventListener('click', () => void fn());
+            tools.append(b);
+            return b;
+        };
+        const t = () => current().table;
+        tool('Use First Row as Headers', 'Promote Headers: the first row names the columns', () => addStep({ op: 'promoteHeaders' }));
+        tool('Remove Columns', 'Remove the columns selected', () => { const c = need(); if (c) {
+            addStep({ op: 'removeColumns', cols: c.slice() });
+            sel = [];
+            render();
+        } });
+        tool('Keep Only', 'Remove Other Columns: keep only the columns selected, in the order selected', () => { const c = need(); if (c)
+            addStep({ op: 'keepColumns', cols: c.slice() }); });
+        tool('Rename…', 'Rename the selected column', async () => {
+            const c = need();
+            if (!c)
+                return;
+            const a = await ask('Rename Column', [{ name: 'to', label: 'New name', value: c[0] }]);
+            if (a?.to.trim() && a.to.trim() !== c[0]) {
+                addStep({ op: 'rename', from: c[0], to: a.to.trim() });
+                sel = [a.to.trim()];
+                render();
+            }
+        });
+        tool('Data Type ▾', 'Change Type: what the columns selected hold (text, numbers, dates…)', () => {
+            const c = need();
+            if (!c)
+                return;
+            const b = tools.querySelector('[data-qe=type]').getBoundingClientRect();
+            popupMenu(b.left, b.bottom + 2, Object.keys(TYPE_NAMES).map((k) => [TYPE_NAMES[k], () => addStep({ op: 'changeType', types: Object.fromEntries(c.map((x) => [x, k])) })]));
+        }).dataset.qe = 'type';
+        tool('Filter…', 'Filter Rows: keep the rows whose value in the column selected passes a test', async () => {
+            const c = need();
+            if (!c)
+                return;
+            const a = await ask(`Filter Rows: ${c[0]}`, [
+                { name: 'test', label: 'Keep rows where the value', value: 'equals', options: Object.keys(FILTER_NAMES).map((k) => ({ value: k, label: FILTER_NAMES[k] })) },
+                { name: 'value', label: 'Value', value: '' },
+            ]);
+            if (a)
+                addStep({ op: 'filter', col: c[0], test: a.test, value: a.value });
+        });
+        tool('Split Column…', 'Split Column by Delimiter: the column selected into several at a character', async () => {
+            const c = need();
+            if (!c)
+                return;
+            const a = await ask(`Split Column: ${c[0]}`, [
+                { name: 'by', label: 'Delimiter', value: ',', help: 'Type \\t for a tab.' },
+                { name: 'mode', label: 'Split at', value: 'each', options: [{ value: 'each', label: 'Each occurrence of the delimiter' }, { value: 'left', label: 'Left-most delimiter' }, { value: 'right', label: 'Right-most delimiter' }] },
+            ]);
+            if (!a || !a.by)
+                return;
+            const by = a.by.replace(/\\t/g, '\t');
+            const mode = a.mode;
+            addStep({ op: 'split', col: c[0], by, mode, ...(mode === 'each' ? { n: splitCount(t(), c[0], by) } : {}) });
+        });
+        tool('Replace Values…', 'Replace text (or a whole value) in the column selected', async () => {
+            const c = need();
+            if (!c)
+                return;
+            const a = await ask(`Replace Values: ${c[0]}`, [{ name: 'find', label: 'Value To Find', value: '' }, { name: 'with', label: 'Replace With', value: '' }]);
+            if (a)
+                addStep({ op: 'replace', col: c[0], find: a.find, with: a.with });
+        });
+        tool('Trim', 'Remove leading, trailing, and extra internal spaces from text in the selected columns', () => { const c = need(); if (c)
+            addStep({ op: 'trim', cols: c.slice() }); });
+        tool('Sort ↑', 'Sort the rows by the column selected, smallest first', () => { const c = need(); if (c)
+            addStep({ op: 'sort', col: c[0] }); });
+        tool('Sort ↓', 'Sort the rows by the column selected, largest first', () => { const c = need(); if (c)
+            addStep({ op: 'sort', col: c[0], desc: true }); });
+        tool('Remove Duplicates', 'Rows that repeat an earlier row in the columns selected (or in every column, when none are selected)', () => addStep({ op: 'removeDuplicates', cols: sel.slice() }));
+        tool('Remove Blank Rows', 'Remove empty rows', () => addStep({ op: 'removeBlankRows' }));
+        tool('Remove Top Rows…', 'Remove a number of rows at the top', async () => {
+            const a = await ask('Remove Top Rows', [{ name: 'n', label: 'Number of rows', value: '1', type: 'number' }]);
+            const n = Math.floor(Number(a?.n));
+            if (n > 0)
+                addStep({ op: 'removeTopRows', n });
+        });
+        tool('Unpivot Columns', 'The columns selected become rows: one for each value, with the column\'s name beside it (Attribute, Value)', () => {
+            const c = need();
+            if (c) {
+                addStep({ op: 'unpivot', cols: c.slice(), attr: 'Attribute', value: 'Value' });
+                sel = [];
+                render();
+            }
+        });
+        tool('Unpivot Other Columns', 'Every column but those selected becomes rows (Attribute, Value)', () => {
+            const c = need();
+            if (c) {
+                addStep({ op: 'unpivot', cols: c.slice(), other: true, attr: 'Attribute', value: 'Value' });
+                sel = [];
+                render();
+            }
+        });
+        const renderSettings = () => {
+            srcLine.textContent = sourceText(q.source);
+            settings.replaceChildren();
+            const src = q.source;
+            const select = (label, options, value, on) => {
+                const s = el('select');
+                for (const [v, l] of options)
+                    s.add(new Option(l, v, false, v === value));
+                s.setAttribute('aria-label', label);
+                s.addEventListener('change', () => on(s.value));
+                const lab = el('label');
+                lab.append(el('span', undefined, label), s);
+                settings.append(lab);
+            };
+            if (src.kind === 'text') {
+                const opts = DELIMITERS.slice();
+                if (!opts.some(([v]) => v === src.delimiter))
+                    opts.push([src.delimiter, `"${src.delimiter}"`]);
+                // (the first steps made for the file as first read, while they are still those alone, are
+                // made again for the file read the new way: its headers and types are other ones now)
+                const reread = (source) => {
+                    const auto = !!raw && JSON.stringify(q.steps) === JSON.stringify(firstSteps(raw, false));
+                    q.source = source;
+                    reparse();
+                    if (auto && raw) {
+                        q.steps = firstSteps(raw, false);
+                        at = q.steps.length - 1;
+                    }
+                    render();
+                };
+                // (Excel's File Origin shows the code page it takes the file to be in until one is chosen)
+                // (each from the source as it is now, not as it was when these lists were drawn: reread does
+                // not draw them again, so the other list's choice since then is kept)
+                const now = () => (q.source.kind === 'text' ? q.source : src);
+                select('File Origin', FILE_ORIGINS, src.encoding ?? (fetched ? detectFileOrigin(fetched.bytes) : 'utf-8'), (v) => reread({ ...now(), encoding: v }));
+                select('Delimiter', opts, src.delimiter, (v) => reread({ ...now(), delimiter: v }));
+            }
+            else if (src.kind === 'json' && fetched) {
+                let paths = [];
+                try {
+                    paths = jsonPaths(JSON.parse(decodeText(fetched.bytes)));
+                }
+                catch { /* shown as the problem */ }
+                if (paths.length > 1)
+                    select('Records', paths.map((p) => [p, p || '(top level)']), src.path ?? '', (v) => { q.source = { ...src, path: v }; reparse(); render(); });
+            }
+            else if (src.kind === 'web' && fetched) {
+                const tables = htmlTables(decodeText(fetched.bytes));
+                if (tables.length > 1)
+                    select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { q.source = { ...src, table: Number(v) }; reparse(); render(); });
+            }
+            else if (src.kind === 'workbook' && fetched?.book) {
+                const was = fetched;
+                select('Item', (everyItem.get(was.book) ?? bookItems(was.book)).map((x) => [x.item, x.label]), src.item, (v) => {
+                    q.source = { ...src, item: v };
+                    // (read again for the item now chosen: the book read holds only the sheets the last one needed)
+                    if (!wb.chem) {
+                        reparse();
+                        render();
+                        return;
+                    }
+                    void readBook(was.bytes, src.file, wb, v).then((book) => {
+                        if (fetched !== was || q.source.kind !== 'workbook' || q.source.item !== v)
+                            return;
+                        fetched = { bytes: was.bytes, book };
+                        reparse();
+                        render();
+                    }, (e) => { problem = e.message; render(); });
+                });
+            }
+            if (src.kind !== 'web' && !(src.kind === 'json' && src.url) && !(src.kind === 'text' && isUrl(src.file))) {
+                const b = el('button', undefined, 'Change Source…');
+                b.type = 'button';
+                b.title = 'Read another file with the same steps (a file that has moved, or the next batch of results)';
+                b.addEventListener('click', async () => {
+                    const types = src.kind === 'text' ? TEXT_TYPES : src.kind === 'json' ? JSON_TYPES : BOOK_TYPES;
+                    const g = await openBytesDialog('Data files', types);
+                    if (!g)
+                        return;
+                    const file = g.ref.kind === 'path' ? g.ref.path : g.name;
+                    // a workbook is read before anything is changed: one that can't be read leaves the editor as it was
+                    let book;
+                    if (src.kind === 'workbook') {
+                        try {
+                            book = await readBook(g.bytes, g.name, wb, q.source.kind === 'workbook' ? q.source.item : undefined);
+                        }
+                        catch (e) {
+                            this.host.flash(e.message, 6000);
+                            return;
+                        }
+                    }
+                    stagedFile = { name: baseName(file), bytes: g.bytes };
+                    fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
+                    // (the settings as they are now, not as they were when this button was drawn)
+                    q.source = { ...q.source, file };
+                    reparse();
+                    renderSettings();
+                    render();
+                });
+                settings.append(b);
+            }
+        };
+        const render = () => {
+            at = Math.min(at, q.steps.length - 1);
+            const cur = current();
+            // the steps
+            side.replaceChildren(el('h3', undefined, 'Applied Steps'));
+            const list = el('ol', 'qe-step-list');
+            const srcItem = el('li', at === -1 ? 'on' : '');
+            const srcBtn = el('button', 'qe-step', 'Source');
+            srcBtn.type = 'button';
+            srcBtn.title = sourceText(q.source);
+            srcBtn.addEventListener('click', () => { at = -1; render(); });
+            srcItem.append(srcBtn);
+            list.append(srcItem);
+            q.steps.forEach((s, i) => {
+                const li = el('li', `${i === at ? 'on' : ''}${cur.step === i ? ' bad' : ''}`.trim());
+                const b = el('button', 'qe-step', stepName(s));
+                b.type = 'button';
+                b.title = stepName(s);
+                b.addEventListener('click', () => { at = i; render(); });
+                const x = el('button', 'qe-x', '×');
+                x.type = 'button';
+                x.title = 'Delete this step';
+                x.setAttribute('aria-label', `Delete ${stepName(s)}`);
+                x.addEventListener('click', () => { q.steps.splice(i, 1); if (at >= i)
+                    at--; render(); });
+                li.append(b, x);
+                list.append(li);
+            });
+            side.append(list);
+            // the data
+            if (cur.error) {
+                gridBox.replaceChildren(el('p', 'qe-error', cur.step !== undefined ? `${stepName(q.steps[cur.step])}: ${cur.error}` : cur.error));
+                status.textContent = cur.step !== undefined ? 'Delete the step, or change the steps before it.' : '';
+            }
+            else {
+                sel = sel.filter((c) => cur.table.cols.includes(c));
+                gridBox.replaceChildren(this.grid(cur.table, 200, sel, (col, e) => {
+                    if (e.ctrlKey || e.metaKey)
+                        sel = sel.includes(col) ? sel.filter((c) => c !== col) : [...sel, col];
+                    else if (e.shiftKey && sel.length) {
+                        const cols = cur.table.cols;
+                        const a = cols.indexOf(sel[sel.length - 1]), b = cols.indexOf(col);
+                        sel = cols.slice(Math.min(a, b), Math.max(a, b) + 1);
+                    }
+                    else
+                        sel = sel.length === 1 && sel[0] === col ? [] : [col];
+                    render();
+                }));
+                const n = cur.table.rows.length;
+                status.textContent = `${cur.table.cols.length} column${cur.table.cols.length === 1 ? '' : 's'}, ${n} row${n === 1 ? '' : 's'}${n > 200 ? ' (the first 200 shown)' : ''}.${at < q.steps.length - 1 ? ' Showing the data after the step selected: new steps go in after it.' : ''}`;
+            }
+        };
+        const finish = async (where) => {
+            const away = w.guard?.();
+            if (away)
+                return away;
+            const nm = name.value.trim();
+            if (!nm)
+                return 'Give the query a name.';
+            if (this.wb.queries.some((x) => x.id !== q.id && x.name.toLowerCase() === nm.toLowerCase()))
+                return `There is a query called ${nm} already.`;
+            q.name = nm;
+            if (!raw)
+                return problem ?? 'The source hasn\'t been read.';
+            const res = runSteps(raw, q.steps);
+            if ('error' in res)
+                return `Step ${res.step + 1} (${stepName(q.steps[res.step])}): ${res.error}`;
+            const out = await this.load(q, res.table, fresh, where);
+            if (out === null) {
+                // a refresh still reading the source as it was (a file since replaced under the same name) gives way to these results
+                this.beginRefresh(wb, q);
+                if (stagedFile)
+                    rememberFile(wb, q.id, stagedFile.name, stagedFile.bytes);
+            }
+            return out;
+        };
+        w.actions('Close & Load', () => finish('default'), [['Close & Load To…', async () => { const p = await finish('ask'); if (typeof p === 'string')
+                    w.error(p);
+                else if (p !== false)
+                    w.close(); }]]);
+        renderSettings();
+        reparse();
+        render();
+        w.show();
+        name.blur();
+        if (!fetched) {
+            // an existing query: read its source again to show it
+            void fetchSource(q.source, this.wb, q.id).then((g) => { fetched = g; reparse(); renderSettings(); render(); }, (e) => { problem = e.message; render(); });
+        }
+    }
+    /** A table of values for the editor and the Navigator; `onHead` makes the headers pickable. */
+    grid(t, max, sel = [], onHead) {
+        const box = el('div', 'qe-table-box');
+        const table = el('table', 'qe-table');
+        const head = el('tr');
+        head.append(el('th', 'qe-rn', ''));
+        t.cols.forEach((c, i) => {
+            const th = el('th', sel.includes(c) ? 'on' : '');
+            const badge = el('span', 'qe-type', TYPE_BADGE[t.types[i]]);
+            badge.title = TYPE_NAMES[t.types[i]];
+            th.append(badge, document.createTextNode(c));
+            if (onHead) {
+                th.tabIndex = 0;
+                th.addEventListener('click', (e) => onHead(c, e));
+                th.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onHead(c, e);
+                } });
+            }
+            head.append(th);
+        });
+        const thead = el('thead');
+        thead.append(head);
+        const body = el('tbody');
+        t.rows.slice(0, max).forEach((r, ri) => {
+            const tr = el('tr');
+            tr.append(el('td', 'qe-rn', String(ri + 1)));
+            t.cols.forEach((c, i) => {
+                const v = r[i] ?? null;
+                const td = el('td', `${isError(v) ? 'err' : v === null ? 'null' : typeof v === 'number' ? 'num' : ''}${sel.includes(c) ? ' on' : ''}`.trim(), v === null ? 'null' : shown(v, t.types[i]));
+                if (isError(v))
+                    td.title = v.detail ?? v.code;
+                tr.append(td);
+            });
+            body.append(tr);
+        });
+        table.append(thead, body);
+        box.append(table);
+        return box;
+    }
+    // ---------------------------------------------------------------- loading
+    /**
+     * Put a query's results in the workbook. A query already loaded writes over its table; a new
+     * one goes on a new sheet (or, with 'ask', where Close & Load To… says, or nowhere).
+     */
+    async load(q, t, fresh, where) {
+        // (the questions below may be open while the person goes to another workbook: nothing is written into that one)
+        const wb = this.wb;
+        const moved = `${q.name} was not loaded: another workbook is showing now.`;
+        const v = this.host.view;
+        const old = fresh ? null : wb.queries.find((x) => x.id === q.id) ?? null;
+        let place = old ? queryTable(wb, old) : null;
+        // a new query goes on a new sheet; one that was loaded only as a connection stays one
+        let target = place ? { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } } : old && !old.table ? { kind: 'none' } : { kind: 'new' };
+        if (where === 'ask') {
+            const s = v.sheet;
+            const a = await ask('Import Data', [
+                { name: 'where', label: 'Where do you want to put the data?', value: place ? 'here' : old && !old.table ? 'none' : 'new', options: [{ value: 'new', label: 'New worksheet' }, { value: 'here', label: 'Existing worksheet' }, { value: 'none', label: 'Only Create Connection' }] },
+                { name: 'cell', label: 'Existing worksheet: top left cell', value: place ? `${place.sheet.name}!${cellName(place.table.range.r1, place.table.range.c1)}` : `${s.name}!${cellName(v.sel.active.r, v.sel.active.c)}` },
+            ], { ok: 'Load', note: 'The data is loaded as a table that updates when you click Refresh.' });
+            if (!a)
+                return false;
+            if (this.wb !== wb)
+                return moved;
+            if (a.where === 'none')
+                target = { kind: 'none' };
+            else if (a.where === 'new')
+                target = { kind: 'new' };
+            else {
+                const text = a.cell.trim();
+                const bang = text.lastIndexOf('!');
+                const sheet = bang >= 0 ? wb.sheetNamed(text.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'")) : s;
+                const refText = text.slice(bang + 1);
+                const block = parseRange(refText);
+                const ref = parseCellRef(refText) ?? (block ? { row: block.r1, col: block.c1 } : null);
+                if (!sheet || !ref)
+                    return 'Give the cell the table starts at, such as Sheet1!A1.';
+                target = { kind: 'here', sheet, at: ref };
+                // moved somewhere else: the old table stays as it is, a range of values
+                if (place && (place.sheet !== sheet || place.table.range.r1 !== ref.row || place.table.range.c1 !== ref.col))
+                    place = null;
+            }
+        }
+        // (typing still open goes in first: what the results would cover or remove is judged with it)
+        v.commitEdit();
+        if (target.kind === 'new') {
+            const p = sizeProblem(resultRange({ row: 0, col: 0 }, t, 0, false));
+            if (p)
+                return p;
+        }
+        else if (target.kind === 'here') {
+            const own = place && place.sheet === target.sheet ? place.table : null;
+            const R = resultRange(target.at, t, own ? addedColumns(target.sheet, own, t, old ?? q).length : 0, !!own?.totals);
+            const p = loadProblem(target.sheet, R, own);
+            if (p)
+                return p;
+            const cover = wouldCover(target.sheet, R, own);
+            const trim = wouldTrimAdded(target.sheet, own, t, old ?? q);
+            if (cover || trim) {
+                const note = cover && trim
+                    ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}) and remove rows from columns added to this table by hand. Replace it?`
+                    : cover
+                        ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace it?`
+                        : 'The shorter results would remove data in columns added to this table by hand. Continue?';
+                const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Continue', note });
+                if (!ok)
+                    return false;
+                if (this.wb !== wb)
+                    return moved;
+            }
+        }
+        const connectionOnly = target.kind === 'none';
+        let errors = 0;
+        let shownSheet = null;
+        wb.edit(fresh ? 'Get Data' : 'Edit Query', () => {
+            let next = { ...q, refreshed: new Date().toISOString() };
+            if (target.kind === 'none') {
+                // only a connection: a table it loaded before stays, a range of values
+                next = { ...next, table: null };
+            }
+            else {
+                let sheet, at, own = null;
+                if (target.kind === 'new') {
+                    sheet = wb.addSheet(this.sheetName(q.name), wb.sheets.indexOf(v.sheet) + 1);
+                    at = { row: 0, col: 0 };
+                }
+                else {
+                    sheet = target.sheet;
+                    at = target.at;
+                    own = place && place.sheet === sheet ? place : null;
+                }
+                // the columns it loaded before the edit tell the ones added by hand, which stay
+                const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: old?.loaded ?? next.loaded, formats: old?.formats ?? next.formats });
+                if (!own)
+                    fitWidths(sheet, at, t);
+                errors = got.errors;
+                next = { ...next, table: got.table.name, loaded: got.cols, formats: got.formats };
+                shownSheet = sheet;
+            }
+            wb.setQueries(fresh ? [...wb.queries, next] : wb.queries.map((x) => (x.id === q.id ? next : x)));
+        }, v.place());
+        if (shownSheet) {
+            const i = wb.sheets.indexOf(shownSheet);
+            if (i >= 0 && wb.sheets[wb.active] !== shownSheet)
+                v.goSheet(i);
+        }
+        v.refresh();
+        // a connection only writes nothing to the workbook, so no rows were loaded
+        this.host.flash(connectionOnly ? `${q.name} is a connection only.` : `${q.name}: ${t.rows.length} row${t.rows.length === 1 ? '' : 's'} loaded${errors ? `, ${errors} error${errors > 1 ? 's' : ''} (left blank)` : ''}.`, errors ? 8000 : 3000);
+        if (this.paneWin && ToolWindow.open === this.paneWin)
+            this.queriesPane();
+        return null;
+    }
+    /** A sheet name for a query's results: its name, made allowed and not yet used. */
+    sheetName(name) {
+        const b = name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Query';
+        if (!this.wb.sheetNamed(b))
+            return b;
+        for (let n = 2;; n++) {
+            const t = `${b.slice(0, 31 - String(n).length - 3)} (${n})`;
+            if (!this.wb.sheetNamed(t))
+                return t;
+        }
+    }
+    // ---------------------------------------------------------------- refreshing
+    /** Each workbook's latest refresh of each query (by its number): an earlier one still reading gives way to it. */
+    refreshing = new WeakMap();
+    beginRefresh(wb, q) {
+        const token = Symbol(q.name);
+        let mine = this.refreshing.get(wb);
+        if (!mine)
+            this.refreshing.set(wb, (mine = new Map()));
+        mine.set(q.id, token);
+        return token;
+    }
+    /** Whether results read for `q` with `token` may still be written: no later refresh of it began, and its source and steps are the same. */
+    stillCurrent(wb, q, token) {
+        const cur = wb.queries.find((x) => x.id === q.id);
+        return !!cur && this.refreshing.get(wb)?.get(q.id) === token && JSON.stringify([cur.source, cur.steps]) === JSON.stringify([q.source, q.steps]);
+    }
+    /**
+     * What refreshing a query with its results `t` would do: a problem to report, or the writing
+     * (to run inside an edit) and whether it would cover cells that have something in them. Null
+     * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
+     * which may not be the one showing now.
+     */
+    refreshPlan(wb, q, t, token) {
+        const cur = wb.queries.find((x) => x.id === q.id);
+        if (!cur)
+            return null;
+        // (results read for steps since changed, or overtaken by a later refresh, would put back what that one wrote)
+        if (!this.stillCurrent(wb, q, token))
+            return { problem: `${q.name} was not refreshed: it was changed or refreshed again while its source was read.` };
+        const place = queryTable(wb, cur);
+        if (!place) {
+            return { label: 'Refresh', cover: false, trim: false, write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
+        }
+        const at = { row: place.table.range.r1, col: place.table.range.c1 };
+        const R = resultRange(at, t, addedColumns(place.sheet, place.table, t, cur).length, !!place.table.totals);
+        const p = loadProblem(place.sheet, R, place.table);
+        if (p)
+            return { problem: `${q.name}: ${p}` };
+        return {
+            label: `Refresh ${q.name}`, cover: wouldCover(place.sheet, R, place.table), trim: wouldTrimAdded(place.sheet, place.table, t, cur),
+            write: () => {
+                const got = writeResult(place.sheet, at, t, place.table, cur);
+                wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString(), loaded: got.cols, formats: got.formats } : x)));
+                return got.errors ? `${q.name}: ${got.errors} error${got.errors > 1 ? 's' : ''} (left blank).` : null;
+            },
+        };
+    }
+    /**
+     * Refresh one query: read its source again and run its steps, writing over its table. Returns
+     * what went wrong (or that the person said no to covering cells), or null when it is done.
+     */
+    async refresh(q, quiet = false) {
+        // (the source takes time to read, and another workbook may be showing when it is back: query
+        // numbers repeat from file to file, so its results must not go into that one)
+        const wb = this.wb;
+        const token = this.beginRefresh(wb, q);
+        const moved = `${q.name} was not refreshed: another workbook is showing now.`;
+        let t;
+        try {
+            t = await runQuery(q, wb);
+        }
+        catch (e) {
+            return `${q.name}: ${e.message}`;
+        }
+        if (this.wb !== wb)
+            return moved;
+        // typing still open (begun while the source was read) goes in first: what the refresh would
+        // cover or remove is judged with it
+        const v = this.host.view;
+        v.commitEdit();
+        const plan = this.refreshPlan(wb, q, t, token);
+        if (!plan)
+            return null;
+        if ('problem' in plan)
+            return plan.problem;
+        if (plan.cover || plan.trim) {
+            if (quiet) {
+                return plan.cover
+                    ? `${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`
+                    : `${q.name}: the shorter results would remove data in columns added by hand. Refresh it individually to continue.`;
+            }
+            const note = plan.cover && plan.trim
+                ? `${q.name} would overwrite existing cell data and remove rows from columns added by hand. Refresh anyway?`
+                : plan.cover
+                    ? `${q.name} has grown and would overwrite existing cell data. Replace it?`
+                    : `${q.name} returned fewer rows and would remove data in columns added by hand. Refresh anyway?`;
+            const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Refresh', note });
+            if (!ok)
+                return `${q.name} was not refreshed.`;
+            // (the question may have been open while the person went to another workbook, or refreshed or changed the query)
+            if (this.wb !== wb)
+                return moved;
+            if (!this.stillCurrent(wb, q, token))
+                return `${q.name} was not refreshed: it was changed or refreshed again while this question was open.`;
+        }
+        let said = null;
+        wb.edit(plan.label, () => { said = plan.write(); }, v.place());
+        v.refresh();
+        return said;
+    }
+    /** The query whose table holds the active cell. */
+    here() {
+        const s = this.host.view.sheet;
+        const t = s?.tableAt(this.host.view.sel.active.r, this.host.view.sel.active.c);
+        return t ? queryOfTable(this.wb, t) : undefined;
+    }
+    /**
+     * Read every query's source, one after another, changing nothing yet. What went wrong in the
+     * reading comes back, and the writing, which a caller runs inside its own edit (so Refresh All
+     * is one step to undo) and which returns what went wrong in the writing.
+     */
+    async readQueries() {
+        const problems = [];
+        const read = [];
+        // (the workbook the sources were read for: the writing goes into it, whichever one is showing later)
+        const wb = this.wb;
+        const requests = wb.queries.map((q) => ({ q, token: this.beginRefresh(wb, q) }));
+        for (const { q, token } of requests) {
+            try {
+                read.push({ q, token, t: await runQuery(q, wb) });
+            }
+            catch (e) {
+                problems.push(`${q.name}: ${e.message}`);
+            }
+        }
+        const write = () => {
+            const out = [];
+            for (const { q, t, token } of read) {
+                const plan = this.refreshPlan(wb, q, t, token);
+                if (!plan)
+                    continue;
+                if ('problem' in plan) {
+                    out.push(plan.problem);
+                    continue;
+                }
+                if (plan.cover) {
+                    out.push(`${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`);
+                    continue;
+                }
+                if (plan.trim) {
+                    out.push(`${q.name}: the shorter results would remove data in columns added by hand. Refresh it individually to continue.`);
+                    continue;
+                }
+                const said = plan.write();
+                if (said)
+                    out.push(said);
+            }
+            return out;
+        };
+        return { problems, write };
+    }
+    /** The Queries & Connections window, drawn again when it is open. */
+    refreshPane() {
+        if (this.paneWin && ToolWindow.open === this.paneWin)
+            this.queriesPane();
+    }
+    // ---------------------------------------------------------------- Queries & Connections
+    /** The Queries & Connections window: each query, with Edit, Refresh, Load To and Delete. */
+    queriesPane() {
+        const w = new ToolWindow('Queries & Connections', 'query-pane');
+        w.bind(() => this.wb, this.wb);
+        this.paneWin = w;
+        w.onClose = () => { if (this.paneWin === w)
+            this.paneWin = null; };
+        const list = el('div', 'qp-list');
+        const qs = this.wb.queries;
+        if (!qs.length) {
+            list.append(el('p', 'muted', 'No queries yet.'));
+            addInfo(w.d.querySelector('h2'), 'Data ▸ Get Data creates a query from a CSV, JSON, web page or workbook.');
+        }
+        for (const q of qs) {
+            const item = el('div', 'qp-item');
+            const place = queryTable(this.wb, q);
+            item.append(el('strong', undefined, q.name));
+            item.append(el('div', 'muted', sourceText(q.source)));
+            item.append(el('div', 'muted', `${q.steps.length} step${q.steps.length === 1 ? '' : 's'}; ${place ? `loaded to ${place.table.name} on ${place.sheet.name} (${place.table.range.r2 - place.table.range.r1} rows)` : 'Connection only'}${q.refreshed ? `; refreshed ${new Date(q.refreshed).toLocaleString()}` : ''}`));
+            const row = el('div', 'cp-buttons');
+            const btn = (label, fn, title = '') => { const b = el('button', undefined, label); b.type = 'button'; if (title)
+                b.title = title; b.addEventListener('click', () => { const away = w.guard?.(); if (away)
+                this.host.flash(away, 6000);
+            else
+                fn(); }); row.append(b); };
+            btn('Edit', () => this.editor(q, null, false), 'Open the Query Editor on it');
+            btn('Refresh', () => void this.refresh(q).then((p) => { this.host.flash(p ?? `Refreshed ${q.name}.`, p ? 8000 : 2500); if (ToolWindow.open === w)
+                this.queriesPane(); }), 'Read the source again and run the steps');
+            if (place)
+                btn('Go to', () => { const i = this.wb.sheets.indexOf(place.sheet); this.host.view.goSheet(i); this.host.view.select(place.table.range); }, 'Select its table');
+            btn('Delete', async () => {
+                // (query numbers repeat from file to file: the one in the workbook showing after the question may not be this one)
+                const wb = this.wb;
+                const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} will be deleted; its table data will remain as values.` });
+                if (!ok)
+                    return;
+                if (this.wb !== wb) {
+                    this.host.flash(`${q.name} was not deleted: another workbook is showing now.`, 6000);
+                    return;
+                }
+                wb.edit('Delete Query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
+                this.queriesPane();
+            });
+            item.append(row);
+            list.append(item);
+        }
+        w.body.append(list);
+        w.button('Get Data ▾', () => { const b = w.d.querySelector('.ask-buttons button').getBoundingClientRect(); this.getDataMenu(b.left, b.bottom + 2); });
+        w.button('Close', () => w.close(), 'primary');
+        w.show();
+    }
+}

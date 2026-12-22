@@ -1,0 +1,580 @@
+// Editing a scheme page's reaction scheme (SI Assistant's scheme editor, SPEC §13n.4), in the
+// same scheme.json SI Assistant reads and writes:
+//
+//   "editor": {"starting": [box…], "steps": [{"id", "top", "bottom", "top_align"?, "bottom_align"?,
+//              "products": [box…]}], "inline": {"s-…": {"structure": "editor/s-….mol", …}},
+//              "layout": {…its own settings, only those that differ from the project's}}
+//   box = {"id": "b-…", "compound"?: "c-…" (a compound page of the scheme: its structure is the
+//          compound's), "structure"?: "editor/b-….mol", "picture"?: …, "label"?: "S1" or "@{c-…}",
+//          "label_dx"/"label_dy" (pt), "yield"?: typed (absent = the compound's)}
+//
+// A box's structure drawn here is kept as a MOL file (SI Assistant draws it the same way); a
+// picture pasted in SI Assistant is left as it is until a structure is drawn over it, when it
+// goes to the Trash. Removed boxes go to the Trash as SI Assistant's "scheme_box" items, which
+// it restores into their step. The scheme's compounds are kept in the order of their boxes.
+import { bareName, isFileName, SCHEME_FILE } from './project';
+const valuesOfCompound = (c) => (isObj(c.data.values) ? c.data.values : (c.data.values = {}));
+import { newId } from './ids';
+import { cloneJson } from './pyjson';
+import { parseMarkup, STRUCT } from './markup';
+import { SCHEME_DEFAULTS, schemeLayout } from './scheme-draw';
+export const START = 'start';
+const FILES_DIR = 'editor';
+/** SI Assistant's own built-in size of structures in the conditions (Chemweave's is 70 %). */
+const SI_ASSISTANT_COND_PCT = 60;
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const text = (v) => (v === null || v === undefined ? '' : typeof v === 'string' ? v : String(v));
+const join = (...parts) => parts.filter(Boolean).join('/');
+/** The editor's part of scheme.json, made (empty) when there is none and tidied as SI Assistant tidies it. */
+export function editorData(k) {
+    let d = k.data.editor;
+    if (!isObj(d))
+        d = k.data.editor = {};
+    const data = d;
+    if (!Array.isArray(data.starting))
+        data.starting = [];
+    if (!Array.isArray(data.steps))
+        data.steps = [];
+    if (!isObj(data.inline))
+        data.inline = {};
+    const box = (b) => {
+        if (!isObj(b))
+            return false;
+        if (typeof b.id !== 'string' || !b.id)
+            b.id = newId('b');
+        for (const key of ['label', 'yield'])
+            if (key in b && typeof b[key] !== 'string')
+                b[key] = text(b[key]);
+        for (const key of ['picture', 'structure', 'compound'])
+            if (key in b && typeof b[key] !== 'string')
+                delete b[key];
+        return true;
+    };
+    const starting = data.starting;
+    starting.splice(0, starting.length, ...starting.filter(box));
+    const steps = data.steps.filter(isObj);
+    for (const st of steps) {
+        if (typeof st.id !== 'string' || !st.id)
+            st.id = newId('st');
+        if (Array.isArray(st.products)) {
+            const ps = st.products;
+            ps.splice(0, ps.length, ...ps.filter(box));
+        }
+        else
+            st.products = [];
+        st.top = text(st.top);
+        st.bottom = text(st.bottom);
+    }
+    data.steps.splice(0, data.steps.length, ...steps);
+    return data;
+}
+/** Every box, left to right: [box, where] (where is START or its step's id). */
+export function allBoxes(k) {
+    const d = editorData(k);
+    return [...d.starting.map((b) => [b, START]), ...d.steps.flatMap((st) => st.products.map((b) => [b, st.id]))];
+}
+export function findBox(k, id) {
+    const d = editorData(k);
+    const i = d.starting.findIndex((b) => b.id === id);
+    if (i >= 0)
+        return { box: d.starting[i], list: d.starting, where: START };
+    for (const st of d.steps) {
+        const j = st.products.findIndex((b) => b.id === id);
+        if (j >= 0)
+            return { box: st.products[j], list: st.products, where: st.id };
+    }
+    return null;
+}
+export function findStep(k, id) { return editorData(k).steps.find((s) => s.id === id) ?? null; }
+/** The compound page a box shows (one of the scheme's), or null. */
+export function boxCompound(k, box) {
+    const cid = text(box.compound);
+    return cid ? k.children.find((c) => c.id === cid) ?? null : null;
+}
+/** A box's structure as a MOL file ('' for none): its compound's, else its own. */
+export async function boxMol(p, k, box) {
+    const c = boxCompound(k, box);
+    if (c)
+        return p.hasStructure(c) ? p.readStructure(c) : '';
+    const rel = text(box.structure);
+    return rel ? (await p.folder.readText(join(k.folder, rel))) ?? '' : '';
+}
+/** A structure in the conditions as a MOL file ('' when it has none, e.g. only a pasted picture). */
+export async function inlineMol(p, k, sid) {
+    const e = editorData(k).inline[sid];
+    const rel = isObj(e) ? text(e.structure) : '';
+    return rel ? (await p.folder.readText(join(k.folder, rel))) ?? '' : '';
+}
+/** The structures (@struct{s-…}) in a conditions text, in order. */
+export function inlineIds(markup) {
+    return parseMarkup(markup).flatMap((para) => para.runs.filter((r) => r.ref?.startsWith(STRUCT)).map((r) => r.ref.slice(STRUCT.length)));
+}
+/** The scheme's compounds in the order of their boxes (compounds without a box after them). */
+export function syncChildren(k) {
+    const order = allBoxes(k).map(([b]) => text(b.compound)).filter((id) => id && k.children.some((c) => c.id === id));
+    const linked = order.map((id) => k.children.find((c) => c.id === id));
+    k.children.splice(0, k.children.length, ...linked, ...k.children.filter((c) => !order.includes(c.id)));
+}
+// ---------------------------------------------------------------- changes
+export async function addBox(p, k, where, index) {
+    const list = where === START ? editorData(k).starting : findStep(k, where)?.products;
+    if (!list)
+        throw new Error('That step is no longer in the scheme.');
+    const box = { id: newId('b') };
+    list.splice(index === undefined ? list.length : Math.max(0, Math.min(index, list.length)), 0, box);
+    await p.saveScheme(k);
+    return box;
+}
+/** A new step (an arrow with empty conditions and one empty product) at the end, or at `index`. */
+export async function addStep(p, k, index) {
+    const steps = editorData(k).steps;
+    const st = { id: newId('st'), top: '', bottom: '', products: [{ id: newId('b') }] };
+    steps.splice(index === undefined ? steps.length : Math.max(0, Math.min(index, steps.length)), 0, st);
+    await p.saveScheme(k);
+    return st;
+}
+/** Move a box left (-1) or right (+1) among its neighbours; false when it can't go further. */
+export async function moveBox(p, k, id, delta) {
+    const f = findBox(k, id);
+    if (!f)
+        return false;
+    const i = f.list.indexOf(f.box), j = i + delta;
+    if (j < 0 || j >= f.list.length)
+        return false;
+    [f.list[i], f.list[j]] = [f.list[j], f.list[i]];
+    syncChildren(k);
+    await p.saveScheme(k);
+    return true;
+}
+/** Move a step left (-1) or right (+1). */
+export async function moveStep(p, k, id, delta) {
+    const steps = editorData(k).steps;
+    const i = steps.findIndex((s) => s.id === id), j = i + delta;
+    if (i < 0 || j < 0 || j >= steps.length)
+        return false;
+    [steps[i], steps[j]] = [steps[j], steps[i]];
+    syncChildren(k);
+    await p.saveScheme(k);
+    return true;
+}
+/** The box's own files that are in the folder: picture (and its pasted original beside it), structure. */
+async function ownFiles(p, k, box) {
+    const out = { picture: [], structure: [] };
+    // (never a folder or scheme.json itself, which a hand-edited or damaged box can name)
+    const named = (rel) => (isFileName(rel) && bareName(rel.trim().toLowerCase()) !== SCHEME_FILE ? rel : '');
+    const pic = named(text(box.picture));
+    if (pic && (await p.folder.exists(join(k.folder, pic)))) {
+        out.picture.push(join(k.folder, pic));
+        const stem = join(k.folder, pic).replace(/\.[^./]+$/, '');
+        for (const ext of ['.emf', '.cdxml', '.pdf']) {
+            const o = stem + ext;
+            if (o !== join(k.folder, pic) && (await p.folder.exists(o)))
+                out.picture.push(o);
+        }
+    }
+    const st = named(text(box.structure));
+    if (st && (await p.folder.exists(join(k.folder, st))))
+        out.structure.push(join(k.folder, st));
+    return out;
+}
+const PICTURE_KEYS = ['picture_source', 'image_bond_pt', 'image_bond_override'];
+/**
+ * Files a box no longer shows (a picture drawn over, or its own files from before it showed a
+ * compound) go to the Trash, never deleted: as a "scheme_box" item, which either program puts
+ * back as a box of its own in the same step, so the old structure can be had again.
+ */
+async function trashSuperseded(p, k, box, own) {
+    const files = [...own.picture, ...own.structure];
+    if (!files.length)
+        return;
+    const base = (f) => f.slice(f.lastIndexOf('/') + 1);
+    const kept = {};
+    const old = { id: text(box.id) };
+    if (own.picture.length) {
+        kept.picture = base(own.picture[0]);
+        old.picture = text(box.picture);
+        for (const key of PICTURE_KEYS)
+            if (key in box)
+                old[key] = box[key];
+    }
+    if (own.structure.length) {
+        kept.structure = base(own.structure[0]);
+        old.structure = text(box.structure);
+    }
+    const where = findBox(k, text(box.id))?.where ?? START;
+    await p.trashFiles(files, 'scheme_box', `earlier structure from scheme “${text(k.data.name)}”`, { scheme_id: k.id, scheme_name: text(k.data.name), where, box: old, files: kept });
+}
+/**
+ * Take a box out of the scheme: its own files go to the Trash (one item SI Assistant restores into
+ * its step), once the scheme is saved without it; a compound it showed stays a compound of the page.
+ * With `after`, nothing is saved: the files are left for the caller to trash once it has saved.
+ */
+export async function removeBox(p, k, id, after) {
+    const f = findBox(k, id);
+    if (!f)
+        return;
+    const own = await ownFiles(p, k, f.box);
+    const files = [...own.picture, ...own.structure];
+    const later = after ?? [];
+    if (files.length) {
+        const kept = {};
+        if (own.picture.length)
+            kept.picture = own.picture[0].slice(own.picture[0].lastIndexOf('/') + 1);
+        if (own.structure.length)
+            kept.structure = own.structure[0].slice(own.structure[0].lastIndexOf('/') + 1);
+        const box = Object.fromEntries(Object.entries(f.box).filter(([key]) => key !== 'compound'));
+        const where = f.where;
+        later.push(async () => { await p.trashFiles(files, 'scheme_box', `structure from scheme “${text(k.data.name)}”`, { scheme_id: k.id, scheme_name: text(k.data.name), where, box, files: kept }); });
+    }
+    const before = after ? null : cloneJson(k.data.editor);
+    f.list.splice(f.list.indexOf(f.box), 1);
+    syncChildren(k);
+    if (after)
+        return;
+    await saveOrPutBack(p, k, before);
+    await runAfter(p, later);
+}
+/** Save the scheme page; when it can't be, its boxes are put back as they were (`before`) and the error given. */
+async function saveOrPutBack(p, k, before) {
+    try {
+        await p.saveScheme(k);
+    }
+    catch (e) {
+        k.data.editor = before;
+        syncChildren(k);
+        throw e;
+    }
+}
+/** Take a step (its arrow, conditions and products) out of the scheme: its boxes' files go to the Trash once it is saved. */
+export async function removeStep(p, k, id) {
+    const st = findStep(k, id);
+    if (!st)
+        return;
+    const before = cloneJson(k.data.editor);
+    const after = [];
+    for (const b of [...st.products])
+        await removeBox(p, k, text(b.id), after);
+    const steps = editorData(k).steps;
+    steps.splice(steps.indexOf(st), 1);
+    await saveOrPutBack(p, k, before);
+    await runAfter(p, after);
+}
+/** A free name in the scheme's editor/ folder for `stem` with `ext`, clear of pictures of the same name. */
+async function freePath(p, k, stem, ext) {
+    for (let n = 1;; n++) {
+        const name = n === 1 ? stem : `${stem} (${n})`;
+        const taken = await Promise.all([ext, '.svg', '.png', '.jpg', '.emf', '.pdf', '.cdxml'].map((e) => p.folder.exists(join(k.folder, FILES_DIR, name + e))));
+        if (!taken.some(Boolean))
+            return `${FILES_DIR}/${name}${ext}`;
+    }
+}
+/**
+ * A structure drawn for a box (a MOL file). A box showing a compound changes the compound's
+ * structure (one source of truth); otherwise the box's own structure is written, and a picture
+ * pasted for it in SI Assistant goes to the Trash (it no longer matches).
+ */
+export async function setBoxStructure(p, k, id, molblock) {
+    const f = findBox(k, id);
+    if (!f)
+        return;
+    const c = boxCompound(k, f.box);
+    if (c) {
+        await p.setStructure(c, molblock);
+        return;
+    }
+    const own = await ownFiles(p, k, f.box);
+    // (the structure is written first: when it can't be, the box keeps its picture, on disk and here)
+    const rel = own.structure.length ? text(f.box.structure) : await freePath(p, k, text(f.box.id), '.mol');
+    await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
+    try {
+        await trashSuperseded(p, k, f.box, { picture: own.picture, structure: [] });
+    }
+    catch (e) {
+        // (the picture couldn't go to the Trash: the box keeps it, and the MOL file made for it now becomes
+        // its structure, so no file is left that nothing names; drawing again writes over that file)
+        if (!own.structure.length) {
+            f.box.structure = rel;
+            await p.saveScheme(k).catch(() => { });
+        }
+        throw e;
+    }
+    for (const key of ['picture', ...PICTURE_KEYS])
+        delete f.box[key];
+    f.box.structure = rel;
+    await p.saveScheme(k);
+}
+/** A box's ID label (typed, or a mention "@{c-…}"), its yield (null: automatic) or the label's offset (pt). */
+export async function setBoxValues(p, k, id, change) {
+    const f = findBox(k, id);
+    if (!f)
+        return;
+    if (change.label !== undefined) {
+        if (change.label.trim())
+            f.box.label = change.label.trim();
+        else
+            delete f.box.label;
+    }
+    if (change.yield !== undefined) {
+        if (change.yield === null)
+            delete f.box.yield;
+        else
+            f.box.yield = change.yield.trim();
+    }
+    for (const key of ['label_dx', 'label_dy']) {
+        const v = change[key];
+        if (v === undefined)
+            continue;
+        const n = Math.max(-200, Math.min(200, Math.round(v * 10) / 10));
+        if (n)
+            f.box[key] = n;
+        else
+            delete f.box[key];
+    }
+    await p.saveScheme(k);
+}
+/** The conditions above ('top') or under ('bottom') a step's arrow (SI markup). */
+export async function setConditions(p, k, stepId, which, markup) {
+    const st = findStep(k, stepId);
+    if (!st || st[which] === markup)
+        return;
+    st[which] = markup;
+    await p.saveScheme(k);
+}
+/** A step's own alignment of its conditions ('' = the scheme's Layout). */
+export async function setConditionsAlign(p, k, stepId, which, align) {
+    const st = findStep(k, stepId);
+    if (!st)
+        return;
+    const key = `${which}_align`;
+    if (align)
+        st[key] = align;
+    else
+        delete st[key];
+    await p.saveScheme(k);
+}
+/** A structure for the conditions (a MOL file): its id, for the text (@struct{s-…}). */
+export async function addInlineStructure(p, k, molblock) {
+    const sid = newId('s');
+    const rel = await freePath(p, k, sid, '.mol');
+    await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
+    editorData(k).inline[sid] = { structure: rel };
+    await p.saveScheme(k);
+    return sid;
+}
+/** A structure in the conditions drawn again (a MOL file). */
+export async function setInlineStructure(p, k, sid, molblock) {
+    const inl = editorData(k).inline;
+    const e = isObj(inl[sid]) ? inl[sid] : (inl[sid] = {});
+    let rel = text(e.structure);
+    if (!rel)
+        rel = await freePath(p, k, sid, '.mol');
+    await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
+    e.structure = rel;
+    await p.saveScheme(k);
+}
+/** A box shows one of the scheme's compound pages (which has no box yet). */
+export async function linkCompound(p, k, id, compoundId) {
+    const f = findBox(k, id);
+    const c = k.children.find((x) => x.id === compoundId);
+    if (!f || !c)
+        return;
+    if (allBoxes(k).some(([b]) => b.compound === compoundId))
+        throw new Error('That compound is already shown by another box.');
+    // a compound with no structure takes the box's
+    const own = text(f.box.structure);
+    if (!p.hasStructure(c) && own) {
+        const mol = await p.folder.readText(join(k.folder, own));
+        if (mol)
+            await p.setStructure(c, mol);
+    }
+    f.box.compound = compoundId;
+    delete f.box.label;
+    syncChildren(k);
+    await p.saveScheme(k);
+}
+/** A box becomes a compound: a new compound page of the scheme (an ID, a data page) takes its structure. */
+export async function markAsCompound(p, k, id, name = '') {
+    const f = findBox(k, id);
+    if (!f)
+        return null;
+    const linked = boxCompound(k, f.box);
+    if (linked)
+        return linked;
+    let at = 0;
+    for (const [b] of allBoxes(k)) {
+        if (b.id === id)
+            break;
+        if (boxCompound(k, b))
+            at++;
+    }
+    const c = await p.addSchemeCompound(k, at, name);
+    const own = text(f.box.structure);
+    if (own) {
+        const mol = await p.folder.readText(join(k.folder, own));
+        if (mol)
+            await p.setStructure(c, mol);
+    }
+    f.box.compound = c.id;
+    delete f.box.label;
+    syncChildren(k);
+    await p.saveScheme(k);
+    return c;
+}
+/** A box stops showing its compound (the compound page stays; the box keeps a copy of its structure and picture). */
+export async function unlinkBox(p, k, id) {
+    const f = findBox(k, id);
+    const c = f ? boxCompound(k, f.box) : null;
+    if (!f || !c)
+        return;
+    // (the box's own files from before go to the Trash only once the scheme is saved without them;
+    // when it can't be, the box shows the compound again, its copies put aside)
+    const before = cloneJson(k.data.editor);
+    const after = [];
+    const copies = await takeCompoundFiles(p, k, f.box, c, after);
+    syncChildren(k);
+    try {
+        await p.saveScheme(k);
+    }
+    catch (e) {
+        k.data.editor = before;
+        syncChildren(k);
+        for (const x of copies)
+            await p.setAside(x).catch(() => { });
+        throw e;
+    }
+    await runAfter(p, after);
+}
+/** Send what `takeCompoundFiles` left for later to the Trash (a file that can't go stays in the scheme's folder, unused: said, SiProject.leftUndone). */
+export async function runAfter(p, after) {
+    let left = 0;
+    for (const f of after)
+        await f().catch(() => { left++; });
+    if (left)
+        p.leftUndone.push(`The change was made, but the old files of ${left === 1 ? 'one structure' : `${left} structures`} of the scheme could not be moved to the Trash. They stay in the scheme’s folder (editor), unused. A file is probably open in another program or being synced.`);
+}
+const PICTURE_ORIGINALS = ['.emf', '.pdf', '.cdxml'];
+/**
+ * A copy of the compound's structure and picture becomes the box's own, and the box no longer
+ * shows the compound (the scheme still shows the same structure). The box's own files from
+ * before go to the Trash (they were hidden while it showed the compound). Gives the files written.
+ */
+export async function takeCompoundFiles(p, k, box, c, after) {
+    const written = [];
+    const old = await ownFiles(p, k, box);
+    const id = text(box.id) || 'box';
+    const next = {};
+    if (p.hasStructure(c)) {
+        const rel = await freePath(p, k, id, '.mol');
+        await p.folder.writeText(join(k.folder, rel), await p.readStructure(c));
+        written.push(join(k.folder, rel));
+        next.structure = rel;
+    }
+    const v = valuesOfCompound(c).structure;
+    const pic = isObj(v) ? text(v.image_override) : '';
+    const bytes = pic ? await p.folder.readBytes(join(c.folder, pic)) : null;
+    if (pic && bytes) {
+        const ext = (/\.[^./]+$/.exec(pic)?.[0] ?? '.png').toLowerCase();
+        const rel = await freePath(p, k, id, ext);
+        await p.folder.writeBytes(join(k.folder, rel), bytes);
+        written.push(join(k.folder, rel));
+        next.picture = rel;
+        const stem = pic.replace(/\.[^./]+$/, '');
+        for (const e of PICTURE_ORIGINALS) {
+            if (e === ext)
+                continue;
+            const original = await p.folder.readBytes(join(c.folder, stem + e));
+            if (!original)
+                continue;
+            const to = join(k.folder, rel.replace(/\.[^./]+$/, e));
+            await p.folder.writeBytes(to, original);
+            written.push(to);
+        }
+    }
+    // (`after`: the caller sends them to the Trash itself, once what it is doing can no longer fail)
+    if (after) {
+        const was = { ...box };
+        after.push(() => trashSuperseded(p, k, was, old));
+    }
+    else
+        await trashSuperseded(p, k, box, old);
+    delete box.compound;
+    delete box.structure;
+    delete box.picture;
+    Object.assign(box, next);
+    return written;
+}
+/**
+ * A compound leaves this scheme page (moved out, or deleted): each box that showed it keeps a copy
+ * of its structure and picture. Saves the scheme unless `save` is false. The boxes' own files from
+ * before go to the Trash after that save, or (given `after`) are left there for the caller to send
+ * once all it does has been saved.
+ */
+export async function compoundLeaving(p, k, compoundId, save = true, given) {
+    if (!isObj(k.data.editor))
+        return []; // (a scheme from before the scheme editor: no boxes)
+    const boxes = allBoxes(k).map(([b]) => b).filter((b) => text(b.compound) === compoundId);
+    const c = k.children.find((x) => x.id === compoundId) ?? null;
+    const written = [];
+    const after = given ?? [];
+    for (const b of boxes) {
+        if (c)
+            written.push(...await takeCompoundFiles(p, k, b, c, after));
+        else
+            delete b.compound;
+    }
+    if (boxes.length && save)
+        await p.saveScheme(k);
+    if (!given)
+        await runAfter(p, after);
+    return written;
+}
+/** A scheme page made from a compound page (Change to Reaction Scheme…): an empty starting material, one step, and the compound as its product. */
+export function startWithCompound(k, c) {
+    const data = editorData(k);
+    data.starting = [{ id: newId('b') }];
+    data.steps = [{ id: newId('st'), top: '', bottom: '', products: [{ id: newId('b'), compound: c.id }] }];
+    k.data.mode = 'editor';
+}
+// ---------------------------------------------------------------- layout
+/** The layout a scheme prints with (its own over the project's over the built-in ones). */
+export function layoutOf(p, k) {
+    return schemeLayout(isObj(p.settings.schemes) ? p.settings.schemes : null, isObj(editorData(k).layout) ? editorData(k).layout : null);
+}
+/** The project's defaults (Project Settings ▸ Schemes). */
+export function projectLayout(p) {
+    return schemeLayout(isObj(p.settings.schemes) ? p.settings.schemes : null, null);
+}
+function differences(values, base) {
+    const clean = schemeLayout(null, values);
+    const out = {};
+    for (const key of Object.keys(values))
+        if (clean[key] !== base[key])
+            out[key] = clean[key];
+    return out;
+}
+/** A scheme's own layout (only what differs from the project's defaults). */
+export async function setSchemeLayout(p, k, values) {
+    const diff = differences(values, projectLayout(p));
+    const d = editorData(k);
+    if (Object.keys(diff).length)
+        d.layout = diff;
+    else
+        delete d.layout;
+    await p.saveScheme(k);
+}
+/**
+ * The project's scheme defaults (only what differs from the built-in ones). The size of
+ * structures in the conditions is always written when it isn't SI Assistant's own (60 %), so
+ * both programs print it alike.
+ */
+export async function setProjectLayout(p, values) {
+    const diff = differences(values, SCHEME_DEFAULTS);
+    const pct = schemeLayout(null, values).cond_structure_pct;
+    if (pct !== SI_ASSISTANT_COND_PCT)
+        diff.cond_structure_pct = pct;
+    if (Object.keys(diff).length)
+        p.settings.schemes = diff;
+    else
+        delete p.settings.schemes;
+    await p.saveSettings();
+}

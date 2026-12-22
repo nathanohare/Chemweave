@@ -1,0 +1,949 @@
+// The automatic checks of a compound page, as Chem SI Assistant makes them (core/checks.py):
+// every result is a warning, never a block. A warning can be dismissed for a compound (with a
+// reason); the dismissal keeps a fingerprint of the data the warning was about, worked out
+// exactly as SI Assistant works it out (pyrepr.ts), so it comes back if that data changes, and
+// a dismissal made in either program holds in the other.
+//
+// The checks: HRMS (ppm error against the nearest isotope peak, an adduct or typed formula that
+// can't be used, an already-charged M, a typed M formula unlike the structure's); ¹³C signal
+// count; ¹H integration; solvent and impurity peaks; large ¹H couplings; yield from mass, scale
+// and MW; spectra present; NMR frequencies; heteroatom NMR; IDs; broken mentions and citations;
+// the general procedure chosen (gone, a placeholder without a value, {scale} unlike the field,
+// a Purification sentence it doesn't print).
+import * as chem from './chem';
+import { ChemError } from './chem';
+import { defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { parseMarkup, mentionsIn, citationsIn } from './markup';
+import * as nmr from './nmr';
+import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
+import { sha } from '../sha';
+import { isFloat } from './pyjson';
+import { fieldKeys, fieldsOf, valuesOf } from './project';
+import { differsMessage, r6 } from './ms-reports';
+import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
+import { plainDigits } from '../chem/nmr/peak-details';
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const obj = (v) => (isObj(v) ? v : {});
+export const ID_KEY = 'id';
+export const GENERIC_STRUCTURE_KEY = 'structure:generic';
+export const LARGE_J_HZ = 20;
+/**
+ * fp(...parts) for later: the text it hashes (Python's repr of the parts) is made now, from the
+ * data as it is, and hashed only when the fingerprint is read — most warnings are never
+ * dismissed, so most are never hashed (the hashing was a third of a check of every compound).
+ */
+function later(...parts) {
+    const repr = pyRepr(new PyTuple(parts));
+    let got = null;
+    return () => (got ??= [...sha('SHA-1', new TextEncoder().encode(repr))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12));
+}
+/** sortedFp(...parts) for later (sets sorted now; '' when a set mixes text and None, as sortedFp). */
+function sortedLater(...parts) {
+    const out = [];
+    for (const p of parts) {
+        if (!(p instanceof Set)) {
+            out.push(p);
+            continue;
+        }
+        const items = [...p];
+        if (items.some((x) => typeof x !== 'string') && items.some((x) => typeof x === 'string'))
+            return '';
+        out.push(items.sort((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0)));
+    }
+    return later(...out);
+}
+const read = (f) => (typeof f === 'string' ? f : f());
+function w(check, field, message, key, fingerprint, legacy = '') {
+    const x = { check, field, message, key };
+    let fpGot = null, legacyGot = null;
+    Object.defineProperty(x, 'fingerprint', { get: () => (fpGot ??= read(fingerprint)), enumerable: true });
+    Object.defineProperty(x, 'legacy', { get: () => (legacyGot ??= read(legacy)), enumerable: true });
+    return x;
+}
+export const genericStructureMessage = (atoms) => `The structure has a generic atom (${atoms.join(', ')}), so no formula or masses can be calculated. Draw the actual group, or type the M formula in the HRMS field (✎) if you need the calculated m/z.`;
+export const monoisotopic = (r) => r.peaks.find((p) => p.mono) ?? r.peaks[0];
+export const outOfTolerance = (r) => r.ppm !== null && Math.abs(r.ppm) > r.tolerance;
+/** A number typed in a box ("145,0625", "−3" and "–25.3" with an en dash too); null when it isn't one ("120–122", a range). */
+export function parseNumber(text) {
+    const t = partText(text).trim().replace(/,/g, '.').replace(/−/g, '-').replace(/^[‐-–\uFE63\uFF0D]/, '-');
+    if (!t || !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t.replace(/_/g, ''))) {
+        return /^[+-]?(inf(inity)?|nan)$/i.test(t) ? null : null;
+    }
+    const n = Number(t.replace(/_/g, ''));
+    return Number.isFinite(n) ? n : null;
+}
+/** The calculated isotope peaks, and the ppm error against the nearest one. Throws ChemError for an adduct that can't be used. */
+export function hrmsCalc(info, adduct, foundText, tolerance) {
+    adduct = adduct || '[M+H]+';
+    const peaks = chem.isotopePattern(info, adduct, 1, 12);
+    if (!peaks.some((p) => p.mono))
+        peaks.push(chem.monoisotopicPeak(info, adduct));
+    const r = { adduct, peaks, found: null, matched: null, ppm: null, tolerance };
+    const found = parseNumber(foundText);
+    if (found !== null && found > 0) {
+        r.found = found;
+        r.matched = chem.nearestPeak(peaks, found);
+        r.ppm = chem.ppmError(found, r.matched.mz);
+        if (Math.abs(r.ppm) > tolerance) {
+            r.matched = monoisotopic(r);
+            r.ppm = chem.ppmError(found, r.matched.mz);
+        }
+    }
+    return r;
+}
+/** The structure's formula can't be worked out (MolFacts.error): said in the HRMS field, never a warning of its own (SI Assistant has none). */
+export class StructureError extends ChemError {
+}
+/**
+ * How the HRMS field names a salt's piece chosen as M: "frag:" and its SMILES (as SI Assistant
+ * stores it), or, for a piece of a structure too large for the engine to write SMILES for, its
+ * place among the pieces ("frag:#1"), so each piece can still be chosen.
+ */
+const pieceKey = (p, k) => (p.smiles ? `frag:${p.smiles}` : `frag:#${p.drawn ?? k}`);
+/** M for the HRMS field: the typed formula, else the chosen piece of a salt, else the whole structure; null without a structure. Throws StructureError when the structure's formula can't be worked out. */
+export function hrmsSpecies(facts, value) {
+    const formula = partText(value.formula).trim();
+    if (formula) {
+        const [counts, charge] = chem.parseMFormulaAndCharge(formula);
+        return { info: chem.infoFromCounts(counts, charge), manual: true, choices: null, key: '', automatic: null };
+    }
+    if (!facts?.info) {
+        if (facts?.error && !facts.generic.length)
+            throw new StructureError(facts.error);
+        return null;
+    }
+    if (facts.pieces.length <= 1)
+        return { info: facts.info, manual: false, choices: null, key: '', automatic: null };
+    const choices = [['whole', `Whole structure (${chem.speciesLabel(facts.info)})`, facts.info]];
+    facts.pieces.forEach((p, k) => choices.push([pieceKey(p, k), chem.speciesLabel(p.info), p.info]));
+    let automatic = choices[1 + chem.mainSpecies(facts.pieces)];
+    // [M−Br]+ and the like for a salt drawn with its counter-ion: M is the whole salt as drawn, which
+    // loses that drawn piece (never an atom of the compound itself: the aryl Br of a
+    // 4-bromobenzylpyridinium bromide stays)
+    if (drawnCounterIonLoss(facts, hrmsAdduct(value))) {
+        // (a neutral piece drawn beside the salt that is neither the compound nor the counter-ion taken
+        // away, such as the water of a hydrate, is left out of M: the ion seen has none)
+        const extra = saltExtras(facts, hrmsAdduct(value));
+        if (!extra.size)
+            automatic = choices[0];
+        else {
+            const counts = new Map(facts.info.counts);
+            for (const [k, n] of extra) {
+                const left = (counts.get(k) ?? 0) - n;
+                if (left)
+                    counts.set(k, left);
+                else
+                    counts.delete(k);
+            }
+            const info = chem.infoFromCounts(counts, facts.info.charge);
+            automatic = ['', `The salt without ${chem.hillFormula(extra)} (${chem.speciesLabel(info)})`, info];
+        }
+    }
+    let key = String(value.species ?? '');
+    let chosen = choices.find((c) => c[0] === key);
+    if (!chosen) {
+        key = '';
+        chosen = automatic;
+    }
+    return { info: chosen[2], manual: false, choices, key, automatic };
+}
+// ---- salts that lose a counter-ion drawn with them ([M−Br]+, [M−OTf]+, [M−2Br]2+…)
+/** What an adduct only takes away ({Br: 1} for [M−Br]+); null when it adds anything, takes nothing away or can't be read. */
+function adductLosses(adduct) {
+    return adductLoss(adduct)?.loss ?? null;
+}
+function adductLoss(adduct) {
+    let a;
+    try {
+        a = chem.parseAdduct(adduct.trim() || '[M+H]+');
+    }
+    catch (e) {
+        if (e instanceof ChemError)
+            return null;
+        throw e;
+    }
+    const out = new Map();
+    for (const [k, n] of a.delta) {
+        if (n > 0)
+            return null;
+        if (n < 0)
+            out.set(k, -n);
+    }
+    return out.size ? { loss: out, charge: a.charge, multimer: a.multimer } : null;
+}
+const timesCounts = (c, n) => new Map([...c].map(([k, v]) => [k, v * n]));
+/** Every piece but the compound itself (the automatic M) added up, each as many times as drawn. */
+function counterIonTotal(pieces) {
+    const main = chem.mainSpecies(pieces);
+    const total = new Map();
+    pieces.forEach((p, i) => { if (i !== main)
+        for (const [k, v] of p.info.counts)
+            total.set(k, (total.get(k) ?? 0) + v * (p.copies ?? 1)); });
+    return total;
+}
+/**
+ * True when the adduct takes away whole pieces drawn in the structure: [M−Br]+ with a Br⁻ drawn
+ * beside the cation, [M−2Br]2+ with two of them, or [M−BF4]+ with BF₄⁻ drawn in parts (BF₃ and F⁻,
+ * all the pieces but the compound together). M is then the whole salt as drawn.
+ */
+export function drawnCounterIonLoss(facts, adduct) {
+    const got = adductLoss(adduct);
+    if (!facts?.info || !got || facts.pieces.length < 2)
+        return false;
+    const { loss, charge, multimer } = got;
+    // (the ion's charge must be what taking those pieces off leaves: [M−Br]+, [M−2Br]2+, never [M−Br]−;
+    // a cluster [2M−Br]+ of a neutral salt is the same)
+    const leaves = (removed) => charge === multimer * (facts.info?.charge ?? 0) - removed;
+    for (const p of facts.pieces)
+        for (let n = 1; n <= (p.copies ?? 1); n++)
+            if (chem.sameFormula(timesCounts(p.info.counts, n), loss) && leaves(n * p.info.charge))
+                return true;
+    const main = chem.mainSpecies(facts.pieces);
+    const othersCharge = facts.pieces.reduce((t, p, i) => (i === main ? t : t + p.info.charge * (p.copies ?? 1)), 0);
+    return chem.sameFormula(counterIonTotal(facts.pieces), loss) && leaves(othersCharge);
+}
+/**
+ * The neutral pieces that are neither the compound nor a counter-ion, nor taken away by the adduct
+ * (the water of a hydrate drawn beside a salt), added up; empty when there are none, or the adduct
+ * takes away every piece but the compound (a counter-ion drawn in parts).
+ */
+function saltExtras(facts, adduct) {
+    const loss = adductLosses(adduct);
+    const out = new Map();
+    if (!loss || chem.sameFormula(counterIonTotal(facts.pieces), loss))
+        return out;
+    const main = chem.mainSpecies(facts.pieces);
+    facts.pieces.forEach((p, i) => {
+        if (i === main || p.info.charge || p.counterIon)
+            return;
+        if ([...Array(p.copies ?? 1)].some((_x, n) => chem.sameFormula(timesCounts(p.info.counts, n + 1), loss)))
+            return;
+        for (const [k, v] of p.info.counts)
+            out.set(k, (out.get(k) ?? 0) + v * (p.copies ?? 1));
+    });
+    return out;
+}
+/** The usual counter-ions by formula (Hill order) → how an adduct names them, with their charge. */
+const NAMED_IONS = [
+    ['F', 'F', -1], ['Cl', 'Cl', -1], ['Br', 'Br', -1], ['I', 'I', -1], ['BF4', 'BF4', -1], ['PF6', 'PF6', -1],
+    ['SbF6', 'SbF6', -1], ['AsF6', 'AsF6', -1], ['ClO4', 'ClO4', -1], ['NO3', 'NO3', -1], ['CF3SO3', 'OTf', -1],
+    ['C2F6NO4S2', 'NTf2', -1], ['CH3SO3', 'OMs', -1], ['C7H7SO3', 'OTs', -1], ['C2F3O2', 'CF3CO2', -1],
+    ['C32H12BF24', 'BArF', -1], ['C24H20B', 'BPh4', -1],
+    ['Li', 'Li', 1], ['Na', 'Na', 1], ['K', 'K', 1], ['Rb', 'Rb', 1], ['Cs', 'Cs', 1], ['NH4', 'NH4', 1],
+];
+let ionNames = null;
+const namedIon = (counts) => {
+    ionNames ??= new Map(NAMED_IONS.map(([f, name, z]) => [chem.hillFormula(chem.labeledFormula(f)), [name, z]]));
+    return ionNames.get(chem.hillFormula(counts));
+};
+/**
+ * The counter-anion ("Br⁻", "2Br⁻", "OTf⁻") an adduct such as [M−Br]+ takes away when the structure
+ * has no such piece drawn; '' when it is drawn, or the adduct takes away no common counter-anion.
+ */
+export function counterIonMissing(facts, adduct) {
+    const loss = adductLosses(adduct);
+    if (!facts?.info || !loss || drawnCounterIonLoss(facts, adduct))
+        return '';
+    for (let n = 1; n <= 3; n++) {
+        if ([...loss.values()].some((v) => v % n))
+            continue;
+        const ion = namedIon(new Map([...loss].map(([k, v]) => [k, v / n])));
+        if (ion && ion[1] < 0)
+            return `${n > 1 ? n : ''}${ion[0]}⁻`;
+    }
+    return '';
+}
+/**
+ * For a salt drawn with its counter-ion(s), the adduct that names them: [M−Br]+ for a pyridinium
+ * bromide, [M−2Br]2+ for a dibromide, [M−BF4]+ for BF₄⁻ drawn as BF₃ and F⁻, [M−Na]− for a sodium
+ * carboxylate. Null when the structure is not such a salt: one piece, charges that don't add up to
+ * zero, or other pieces that aren't one common counter-ion.
+ */
+export function suggestedSaltAdduct(facts) {
+    if (!facts?.info || facts.info.charge || facts.pieces.length < 2)
+        return null;
+    const main = chem.mainSpecies(facts.pieces);
+    // (two copies of the compound, as a dication's sulfate: which ion is seen is not clear)
+    if ((facts.pieces[main].copies ?? 1) !== 1)
+        return null;
+    const others = facts.pieces.filter((_p, i) => i !== main);
+    let name, n, z;
+    if (others.length > 1) {
+        // (a counter-ion drawn in parts, BF₄⁻ as BF₃ and F⁻: named by them all together)
+        const ion = namedIon(counterIonTotal(facts.pieces));
+        const charge = others.reduce((t, p) => t + p.info.charge * (p.copies ?? 1), 0);
+        if (!ion || !charge || charge !== ion[1])
+            return null;
+        [name, n, z] = [ion[0], 1, -charge];
+    }
+    else {
+        const o = others[0];
+        if (!o.info.charge || !o.counterIon)
+            return null;
+        n = o.copies ?? 1;
+        name = o.name ?? namedIon(o.info.counts)?.[0] ?? chem.hillFormula(o.info.counts);
+        z = -o.info.charge * n;
+    }
+    return `[M−${n > 1 ? n : ''}${name}]${Math.abs(z) > 1 ? Math.abs(z) : ''}${z > 0 ? '+' : '−'}`;
+}
+// ---- how the ion is printed (SI Assistant SPEC §13f.3)
+/**
+ * Project setting: how a salt's ion is labeled when M is its charged piece and the adduct is plain
+ * [M]⁺/[M]⁻. "piece" prints the adduct as it is ([M]⁺, M = the cation); "whole" prints it for M =
+ * the whole salt with the other pieces taken off ([M−Br]⁺). Chemweave's default, when the project
+ * doesn't say, is "whole" (maintainer, 2026-11-23); SI Assistant's is "piece", so Chemweave writes the
+ * choice into project.json whenever it is made.
+ */
+export const SALT_LABEL_KEY = 'hrms_salt_ion_label';
+/** Per compound, in the HRMS field: the label printed instead (empty: automatic). */
+export const ION_LABEL_KEY = 'ion_label';
+export const saltLabelStyle = (settings) => (settings?.[SALT_LABEL_KEY] === 'piece' ? 'piece' : 'whole');
+/**
+ * The ion written for M = the whole salt: "[M-Br]+" for a pyridinium bromide whose cation is M with
+ * the adduct [M]+, "[M-2Br]2+" for a dibromide, "[M-Na]-" for a sodium carboxylate. Null when this
+ * doesn't apply: one piece, a typed M formula, the whole structure chosen as M, an adduct that adds
+ * or removes atoms, a charge other than the piece's, two copies of M, or pieces whose charges don't
+ * add up to a neutral salt (the adduct is printed as it is then). The m/z is the charged piece's
+ * either way.
+ */
+export function saltIonLabel(facts, value, adduct) {
+    if (!facts?.info || partText(value.formula).trim())
+        return null;
+    let sp;
+    let a;
+    try {
+        sp = hrmsSpecies(facts, value);
+        a = chem.parseAdduct(adduct || '[M+H]+');
+    }
+    catch (e) {
+        if (e instanceof ChemError)
+            return null;
+        throw e;
+    }
+    if (!sp?.choices || sp.manual)
+        return null;
+    const key = sp.key || sp.automatic?.[0] || '';
+    if (!key.startsWith('frag:'))
+        return null;
+    if ([...a.delta.values()].some((n) => n !== 0) || a.multimer !== 1 || a.radical || !sp.info.charge || a.charge !== sp.info.charge)
+        return null;
+    const me = facts.pieces.find((x, k) => pieceKey(x, k) === key);
+    if (!me || (me.copies ?? 1) !== 1)
+        return null; // (two copies of M: which one is the ion is not clear)
+    const others = facts.pieces.filter((x) => x !== me).sort((x, y) => (x.drawn ?? 0) - (y.drawn ?? 0));
+    if (!others.length || others.some((x) => !x.smiles))
+        return null;
+    if (others.reduce((t, x) => t + (x.copies ?? 1) * x.info.charge, 0) !== -sp.info.charge)
+        return null; // (not a neutral salt as drawn)
+    const terms = others.map((x) => { const n = x.copies ?? 1; return `-${n > 1 ? n : ''}${x.name ?? chem.hillFormula(x.info.counts)}`; });
+    const z = Math.abs(a.charge);
+    return `[M${terms.join('')}]${z > 1 ? z : ''}${a.charge > 0 ? '+' : '-'}`;
+}
+/** The ion label printed in the HRMS sentence: the compound's own typed label, else [M−X]⁺ for a salt when the project asks for it, else the adduct. */
+export function printedIonLabel(settings, facts, value) {
+    const typed = partText(value[ION_LABEL_KEY]).trim();
+    if (typed)
+        return typed;
+    const adduct = hrmsAdduct(value);
+    return saltLabelStyle(settings) === 'whole' ? saltIonLabel(facts, value, adduct) ?? adduct : adduct;
+}
+/** For an ion already charged as drawn: [M]+, [M]2+, [M]-… */
+export function suggestedAdduct(info) {
+    if (!info.charge)
+        return null;
+    const n = Math.abs(info.charge);
+    return `[M]${n > 1 ? n : ''}${info.charge > 0 ? '+' : '-'}`;
+}
+/** A gentle warning when M is already an ion but the adduct adds atoms or charge. */
+export function chargedAdductHint(info, adduct) {
+    if (!info.charge)
+        return '';
+    let a;
+    try {
+        a = chem.parseAdduct(adduct || '[M+H]+');
+    }
+    catch {
+        return '';
+    }
+    if (!a.delta.size && a.charge === info.charge && a.multimer === 1)
+        return '';
+    return `M is already charged (${chem.speciesLabel(info)}); it is usually reported as ${chem.adductDisplay(suggestedAdduct(info))}.`;
+}
+/** The project's HRMS tolerance in ppm (5 unless it says otherwise). */
+export function hrmsTolerance(settings) {
+    const v = settings.hrms_tolerance_ppm;
+    const n = v === undefined ? 5 : typeof v === 'number' ? v : typeof v === 'string' ? Number(v.trim() || 'x') : NaN;
+    return Number.isFinite(n) && n > 0 ? n : 5;
+}
+/** How the problem of a typed cation M formula with a counter-ion loss begins (its own warning key). */
+const TYPED_CATION = 'The typed M formula';
+/** [result, problem] for a compound's HRMS field (problem '' when none). */
+export function compoundHrms(project, c, facts) {
+    if (!fieldKeys(c).includes('hrms'))
+        return [null, ''];
+    const value = obj(valuesOf(c).hrms);
+    let sp;
+    try {
+        sp = hrmsSpecies(facts, value);
+    }
+    catch (e) {
+        if (e instanceof StructureError)
+            return [null, e.message];
+        if (e instanceof ChemError)
+            return [null, `HRMS formula: ${e.message}`];
+        throw e;
+    }
+    if (!sp)
+        return [null, ''];
+    const adduct = hrmsAdduct(value);
+    // (typed with its charge, or the drawn compound's own formula without one)
+    const main = facts?.pieces.length ? facts.pieces[chem.mainSpecies(facts.pieces)] : null;
+    if (sp.manual && (sp.info.charge || (main && chem.sameFormula(sp.info.counts, main.info.counts))) && drawnCounterIonLoss(facts, adduct)) {
+        // (the typed M is the compound without its counter-ion, and the adduct takes that away again)
+        let r = null;
+        try {
+            r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings));
+        }
+        catch (e) {
+            if (!(e instanceof ChemError))
+                throw e;
+        }
+        return [r, `${TYPED_CATION} (${chem.speciesLabel(sp.info)}) is the compound without its counter-ion, but ${chem.adductDisplay(adduct)} takes the counter-ion away from M. Clear the M formula box (the structure's own counter-ion is then used), or choose [M]⁺.`];
+    }
+    let r;
+    try {
+        r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings));
+    }
+    catch (e) {
+        if (e instanceof ChemError)
+            return [null, e.message];
+        throw e;
+    }
+    if (outOfTolerance(r))
+        return [r, `HRMS error ${pySigned1(r.ppm)} ppm is outside the ±${pyG(r.tolerance)} ppm tolerance.`];
+    return [r, ''];
+}
+// ---------------------------------------------------------------- the checks
+const NMR_RATIOS = { '13C': 0.2515, '19F': 0.9408, '31P': 0.4048, '11B': 0.3209, '15N': 0.1014, '29Si': 0.1987, '2H': 0.1535 };
+const MASS_TO_MG = { mg: 1, g: 1000, kg: 1e6, 'µg': 0.001, ug: 0.001 };
+const AMOUNT_TO_MMOL = { mmol: 1, mol: 1000, 'µmol': 0.001, umol: 0.001 };
+/** A unit as the tables above spell it: the Greek mu typed (μ, U+03BC) as the micro sign (µ, U+00B5), as Import SI reads it. */
+const unitKey = (u) => u.trim().replace(/\u03bc/g, '\u00b5');
+/** A report's text, its paragraphs joined by `between`: spaces for a warning's fingerprint (as it always was, so a dismissed
+ *  warning stays dismissed), line breaks for the readers, which read a solvent on the line after the frequency. */
+const reportText = (r, between) => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(between);
+/** One NMR report (or spectrum entry) as the checks read it: odd values read as text, a missing id as its position. */
+function cleanReport(r, i = 0) {
+    if (!isObj(r))
+        return {};
+    const out = { ...r };
+    for (const k of ['id', 'nucleus', 'label', 'type'])
+        if (r[k] !== undefined && r[k] !== null && typeof r[k] !== 'string')
+            out[k] = partText(r[k]);
+    if (out.id === '' && r.id !== '')
+        out.id = String(i);
+    return out;
+}
+const pyStrOf = (v) => (v === undefined || v === null || v === '' || v === false || v === 0 ? '' : typeof v === 'string' ? v : partText(v));
+/** A value from a project file, kept a decimal when it was written as one ("5.0"), for fingerprints. */
+function asRead(holder, key) {
+    const v = holder[key];
+    return typeof v === 'number' && isFloat(holder, key) ? pyF(v) : v;
+}
+// (an adduct of only spaces is read as none, as hrmsAdduct reads it, so the ionization's default goes in;
+// one typed goes in as written, as before)
+function hrmsFp(smiles, value, tolerance) {
+    return later(smiles, pyStrOf(value.formula).trim(), pyStrOf(value.species), (pyStrOf(value.adduct).trim() ? pyStrOf(value.adduct) : defaultAdduct(pyStrOf(value.ionization).trim())), pyStrOf(value.found).trim(), tolerance);
+}
+/** The placeholders of a general procedure's sentence, as written, in order, once each. */
+export function placeholders(sentence) {
+    const seen = new Set(), out = [];
+    for (const p of parseMarkup(sentence))
+        for (const r of p.runs) {
+            if (r.ref)
+                continue;
+            for (const m of r.text.matchAll(/\{([^{}]+)\}/g)) {
+                const k = gpKey(m[1]);
+                if (!seen.has(k)) {
+                    seen.add(k);
+                    out.push(m[1].trim());
+                }
+            }
+        }
+    return out;
+}
+export const gpKey = (name) => name.toLowerCase().split(/\s+/).filter(Boolean).join(' ');
+/** What the automatic placeholders become (only whether there is a value matters here). */
+function autoValues(c) {
+    const keys = fieldKeys(c), v = valuesOf(c);
+    const out = new Set(['gp', 'product']);
+    if (keys.includes('scale') && partText(obj(v.scale).value).trim())
+        out.add('scale');
+    if (keys.includes('yield') && partText(obj(v.yield).percent).trim())
+        out.add('yield');
+    if (keys.includes('purification') && partText(obj(v.purification).method).trim())
+        out.add('purification');
+    return out;
+}
+const SCALE = /^\s*(\d*[.,]?\d+)\s*(mmol|[µμu]mol|mol)\s*\.?\s*$/i;
+function parseScale(text) {
+    const m = SCALE.exec(text);
+    if (!m)
+        return null;
+    const u = unitKey(m[2].toLowerCase());
+    const unit = u === 'umol' ? 'µmol' : u;
+    let n = m[1].replace(',', '.');
+    if (n.startsWith('.'))
+        n = '0' + n;
+    return [n, unit];
+}
+const scaleMmol = (v, unit) => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && v.trim() ? n * (AMOUNT_TO_MMOL[unitKey(unit) || 'mmol'] ?? 1) : null; };
+/** The {scale} box and the Reaction scale field disagree ('' when they agree or either is empty). */
+function scaleConflict(c, gp) {
+    if (!fieldKeys(c).includes('scale'))
+        return '';
+    const typedEntry = Object.entries(obj(obj(valuesOf(c).procedure).values)).find(([n]) => gpKey(n) === 'scale');
+    const typed = typedEntry ? partText(typedEntry[1]).trim() : '';
+    if (!typed || !placeholders(partText(gp.sentence)).map(gpKey).includes('scale'))
+        return '';
+    const field = obj(valuesOf(c).scale);
+    const value = partText(field.value).trim(), unit = partText(field.unit).trim() || 'mmol';
+    if (!value)
+        return '';
+    const plain = parseMarkup(typed).map((p) => p.runs.map((r) => r.text).join('')).filter((x, i, a) => x || i < a.length).join(' ').trim();
+    const parsed = parseScale(plain);
+    if (parsed) {
+        const x = scaleMmol(...parsed), y = scaleMmol(value, unit);
+        if (x !== null && y !== null && Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y), 1e-12))
+            return '';
+    }
+    return `The {scale} box of “${partText(gp.name) || 'the general procedure'}” says “${plain}”, but the Reaction scale field says ${value} ${unit}. The Reaction scale field is printed: change whichever is wrong.`;
+}
+/**
+ * Whether a structure has atoms of one nucleus: the element as found in nature, or labeled with
+ * that mass number. Fluorine and phosphorus are all ¹⁹F and ³¹P in nature, and boron mostly ¹¹B
+ * (IUPAC, Isotopic compositions of the elements 2013, Pure Appl. Chem. 2016, 88, 293), so an ¹⁸F,
+ * ³²P or ¹⁰B label is another nucleus, with no such spectrum or couplings.
+ */
+const hasNucleus = (info, sym, mass) => (info.counts.get(sym) ?? 0) > 0 || (info.counts.get(`${mass}${sym}`) ?? 0) > 0;
+/** The NMR reports a structure calls for beyond ¹H and ¹³C. */
+export function heteroatomNuclei(settings, info) {
+    const out = [];
+    if (hasNucleus(info, 'F', 19))
+        out.push('19F');
+    if (hasNucleus(info, 'P', 31) && settings.auto_nmr_31P)
+        out.push('31P');
+    if (hasNucleus(info, 'B', 11) && settings.auto_nmr_11B)
+        out.push('11B');
+    return out;
+}
+const hetero = (which) => {
+    const l = which.replace(/[^A-Za-z]/g, '').toUpperCase();
+    for (const a of ['F', 'P'])
+        if (l === 'H' + a || l === a + 'H')
+            return a;
+    return '';
+};
+function nmrReading(text) {
+    const once = (read) => { let got = null; return () => (got ??= { v: read() }).v; };
+    const peaks = once(() => nmr.peaks(text)), header = once(() => nmr.headerSolvent(text)), frequency = once(() => nmr.frequency(text));
+    return { get peaks() { return peaks(); }, get header() { return header(); }, get frequency() { return frequency(); } };
+}
+function largeJMessage(r, large, fpAtoms) {
+    const label = r.label ? ` (${r.label})` : '';
+    const listed = (vs) => {
+        const plain = vs.filter((c) => !hetero(c.which)).map((c) => `${c.written} Hz`);
+        const out = plain.length ? [`J = ${plain.join(', ')}`] : [];
+        for (const c of vs)
+            if (hetero(c.which))
+                out.push(`J${c.which} = ${c.written} Hz`);
+        return out.join(', ');
+    };
+    const be = (vs) => (vs.length === 1 ? 'is' : 'are');
+    const head = `¹H NMR${label}: `;
+    const limit = `larger than ${pyG(LARGE_J_HZ)} Hz`;
+    const het = large.filter((c) => hetero(c.which)), plain = large.filter((c) => !hetero(c.which));
+    if (fpAtoms.length) {
+        const atoms = [...new Set([...fpAtoms, ...het.map((c) => hetero(c.which))])];
+        let text = `${head}${listed(large)} ${be(large)} ${limit}, which may be correct: the structure contains ${fpAtoms.join(' and ')}, and ${atoms.map((a) => `H–${a}`).join(' or ')} couplings can be this large.`;
+        if (plain.length) {
+            const one = plain.length === 1;
+            const who = het.length ? listed(plain) : one ? 'it' : 'they';
+            text += ` If ${who} ${one ? 'is an H–H coupling' : 'are H–H couplings'}, check for a typo.`;
+        }
+        return text;
+    }
+    const parts = [];
+    if (plain.length)
+        parts.push(`${listed(plain)} ${be(plain)} ${limit}. H–H coupling constants are rarely this large: check ${plain.length === 1 ? 'it' : 'them'} for a typo.`);
+    if (het.length) {
+        const kinds = [...new Set(het.map((c) => hetero(c.which)))].map((a) => `H–${a}`).join(' and ');
+        const one = het.length === 1;
+        parts.push(`${listed(het)} ${be(het)} ${limit}, which may be correct: ${one ? 'it is labeled as an' : 'they are labeled as'} ${kinds} coupling${one ? '' : 's'}, and these can be this large.`);
+    }
+    return head + parts.join(' ');
+}
+/**
+ * Every warning for a compound, dismissed or not. `facts`: its structure's (null: none, or
+ * unreadable). `labels` (labels.ts computeLabels, worked out once for all compounds): with them,
+ * a mention of a deleted figure, table or scheme is reported too. Cheap to call for one compound:
+ * fingerprints are only worked out when read.
+ */
+export function allWarnings(project, c, ids, facts, reportMatch = null, labels = null) {
+    const out = [];
+    const keys = new Set(fieldKeys(c));
+    const values = valuesOf(c);
+    const info = facts?.info ?? null;
+    const smiles = info?.smiles ?? '';
+    // IDs
+    for (const msg of ids.compoundWarnings.get(c.id) ?? []) {
+        const f = fp(msg);
+        out.push(w('id', ID_KEY, msg, `id:${f}`, f));
+    }
+    // a generic atom (R, X…): kept, but no formula or masses
+    if (facts && !facts.info && keys.has('structure') && facts.generic.length)
+        out.push(w('structure', 'structure', genericStructureMessage(facts.generic), GENERIC_STRUCTURE_KEY, later(facts.generic)));
+    // charges that don't add up to zero: usually a salt drawn without its counter-ion, which then
+    // can't be named in the HRMS adduct ([M−Br]⁺)
+    if (info?.charge && keys.has('structure')) {
+        out.push(w('structure', 'structure', `The structure's charges add up to ${info.charge > 0 ? '+' : '−'}${Math.abs(info.charge)}, not zero. If it is a salt, draw its counter-ion (such as Br⁻) beside it: it is then part of the structure shown in the SI and named in the HRMS adduct ([M−Br]⁺).`, 'structure:charge', later(smiles)));
+    }
+    // 1. HRMS
+    if (keys.has('hrms')) {
+        const value = obj(values.hrms);
+        const tol = asRead(project.settings, 'hrms_tolerance_ppm');
+        let sp = null, unreadable = null;
+        try {
+            sp = hrmsSpecies(facts, value);
+        }
+        catch (e) {
+            if (!(e instanceof ChemError))
+                throw e;
+            if (!(e instanceof StructureError))
+                unreadable = e.message;
+        }
+        // (a salt on Automatic whose M skips a counter-ion: the M used is part of the fingerprint, and there is no legacy one)
+        const salt = sp?.automatic && !sp.key && sp.automatic !== sp.choices[1] ? chem.speciesLabel(sp.info) : null;
+        const base = hrmsFp(smiles, value, tol);
+        const f = salt === null ? base : (() => { let got = null; return () => (got ??= fp(base(), salt)); })();
+        const old = salt === null ? later(smiles, value, tol) : '';
+        if (unreadable !== null)
+            out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
+        const [hrms, problem] = compoundHrms(project, c, facts);
+        // (EI gives the radical ion: an [M+H]+ in the Adduct box is most often the one new pages used to come with)
+        const eiHint = hrms && outOfTolerance(hrms) && eiIonization(partText(value.ionization)) && partText(value.adduct).trim() === '[M+H]+'
+            ? ` The ionization is EI, which gives ${chem.adductDisplay(defaultAdduct(partText(value.ionization).trim()))}: clear the Adduct box to use it.` : '';
+        if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error)
+            out.push(w('hrms', 'hrms', problem + eiHint, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
+        const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
+        if (missing)
+            out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
+        if (sp) {
+            const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
+            if (hint)
+                out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
+            // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
+            if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value)))
+                out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose [M]⁺.`, 'hrms:chosen-piece', f, old));
+            if (sp.manual && info) {
+                let auto = null;
+                try {
+                    auto = hrmsSpecies(facts, { ...value, formula: '' });
+                }
+                catch {
+                    auto = null;
+                }
+                if (auto && !chem.sameFormula(auto.info.counts, sp.info.counts))
+                    out.push(w('hrms', 'hrms', `The typed M formula (${sp.info.formula}) differs from the structure's (${auto.info.formula}).`, 'hrms:formula-differs', f, old));
+            }
+        }
+        // a found m/z typed by hand that the report files don't back up (§13n.3a); `reportMatch`: the reports' value, read by the caller
+        if (reportItems(c).length && reportMatch) {
+            const message = differsMessage(value, reportMatch, hrmsTolerance(project.settings));
+            if (message) {
+                const where = [reportMatch.file, pyF(r6(reportMatch.mz))];
+                out.push(w('hrms', 'hrms', message, 'hrms:report-differs', () => fp(read(f), ...where), old ? () => fp(read(old), ...where) : ''));
+            }
+        }
+    }
+    const raw = keys.has('nmr') && Array.isArray(values.nmr) ? values.nmr : [];
+    const reports = raw.map((r, i) => cleanReport(r, i));
+    // a report's id, or its place in the list when it has none, an empty one or one another report
+    // has too (so two reports never share their text or their warnings). The place is written as SI
+    // Assistant writes it ("0"), so a dismissal made in either program still holds, unless a report's
+    // own id is that already: then it is "#0" (with another "#" while even that is taken)
+    const reportIds = reports.map((r) => (r.id === undefined || r.id === null ? '' : String(r.id)));
+    const own = new Set(reportIds.filter((id, i) => id !== '' && reportIds.indexOf(id) === i && reportIds.lastIndexOf(id) === i));
+    const reportKeys = reportIds.map((id, i) => {
+        if (own.has(id))
+            return id;
+        let k = String(i);
+        while (own.has(k))
+            k = `#${k}`;
+        return k;
+    });
+    const idOf = (_r, i) => reportKeys[i];
+    const texts = reports.map((r) => reportText(r, ' '));
+    const lines = reports.map((r) => reportText(r, '\n'));
+    const textOf = (_r, i) => texts[i] ?? '';
+    const linesOf = (_r, i) => lines[i] ?? '';
+    const readings = lines.map(nmrReading);
+    // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
+    if (facts?.info) {
+        reports.forEach((r, i) => {
+            const rid = idOf(r, i), text = textOf(r, i);
+            if (!text.trim())
+                return;
+            const label = r.label ? ` (${r.label})` : '';
+            // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
+            if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
+                const n = nmr.carbonSignalCount(linesOf(r, i), readings[i].peaks);
+                // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
+                // carbons told apart, which often overlap: any number in between is right)
+                const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
+                if (n && (n < lo || n > hi)) {
+                    const has = hi === lo ? `${lo} symmetry-distinct carbons` : `${lo} symmetry-distinct carbons, or ${hi} if its diastereotopic CH₃/CH₂ carbons each give their own signal`;
+                    out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
+                }
+            }
+            if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
+                const total = nmr.protonCount(linesOf(r, i), readings[i].peaks);
+                if (total && Math.abs(total - facts.hTotal) > 0.05) {
+                    let note = '';
+                    if (facts.hExch && Math.abs(facts.hTotal - total - facts.hExch) <= 0.05)
+                        note = ` The difference matches the ${facts.hExch} NH/OH hydrogen${facts.hExch !== 1 ? 's' : ''}, which often exchange and are not seen.`;
+                    out.push(w('h1', 'nmr', `¹H NMR${label} integrations add up to ${pyG(total)} H; the structure has ${facts.hTotal} H.${note}`, `h1:${rid}`, later(text, smiles)));
+                }
+            }
+        });
+    }
+    // 4. solvent and impurity peaks ("NMR Chemical Shifts of Trace Impurities: Common Laboratory
+    // Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist",
+    // Organometallics 2010, 29, 2176, doi:10.1021/om100106e)
+    let table = null;
+    const [tolH, tolC] = nmr.impurityTolerances(project.settings);
+    reports.forEach((r, i) => {
+        const rid = idOf(r, i), text = textOf(r, i);
+        const reading = readings[i], solvent = nmr.solventOf(linesOf(r, i), reading.header);
+        const nucleus = String(r.nucleus ?? '');
+        // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
+        // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
+        // none ("2D NMR"), the note stands without a label)
+        const assumed = isProtiatedReport(nucleus, text) ? null : reading.header?.note ?? null;
+        const isNuc = NUCLEI.includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(plainDigits(nucleus));
+        if (assumed)
+            out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
+        const iso = leadingIsotope(nucleus);
+        if (!solvent || (iso !== '1H' && iso !== '13C'))
+            return;
+        table ??= nmr.projectImpurityTable(project.settings);
+        for (const p of reading.peaks) {
+            if (p.end !== null)
+                continue;
+            // (a ¹³C peak matches whatever its multiplicity: impurityMatch)
+            const mult = iso === '1H' ? nmr.multiplicity(p) : '', singlet = mult === 's' || mult === 'br s';
+            const what = nmr.impurityMatch(solvent, iso, p.shift, singlet, table, tolH, tolC);
+            if (what)
+                out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${iso === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
+        }
+    });
+    // 4b. large ¹H coupling constants (H–F and H–P can be that large)
+    const fpAtoms = info ? ['F', 'P'].filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
+    reports.forEach((r, i) => {
+        if (leadingIsotope(String(r.nucleus ?? '')) !== '1H')
+            return;
+        const large = nmr.couplings(linesOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
+        if (large.length)
+            out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
+    });
+    // 5. yield
+    if (keys.has('yield') && info) {
+        const y = obj(values.yield), s = keys.has('scale') ? obj(values.scale) : {};
+        const pct = parseNumber(y.percent), mass = parseNumber(y.mass), scale = parseNumber(s.value);
+        const massUnit = partText(y.mass_unit) || 'mg', scaleUnit = partText(s.unit) || 'mmol';
+        // (a unit it doesn't know is not checked, rather than taken as mg or mmol)
+        const mk = unitKey(massUnit), sk = unitKey(scaleUnit);
+        const toMg = Object.hasOwn(MASS_TO_MG, mk) ? MASS_TO_MG[mk] : null, toMmol = Object.hasOwn(AMOUNT_TO_MMOL, sk) ? AMOUNT_TO_MMOL[sk] : null;
+        if (pct !== null && mass && scale && toMg !== null && toMmol !== null) {
+            const expected = ((mass * toMg) / (scale * toMmol * info.mw)) * 100;
+            if (Math.abs(expected - pct) > 1)
+                out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%. (If the yield is based on a different reagent or stoichiometry, dismiss this warning.)`, 'yield', later(y, s, smiles)));
+        }
+    }
+    // (a report's 1D nucleus, "13C{1H}" and "¹³C" as 13C, but not "1H-13C HSQC" or "13C DEPT-135" (reportNucleus), for checks 6 and 8)
+    const nucleusOf = (r) => (typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus);
+    // 6. spectra present
+    if (keys.has('nmr') && keys.has('spectra')) {
+        const reported = new Set(reports.flatMap((r, i) => (textOf(r, i).trim() ? [nucleusOf(r)] : [])));
+        const items = (Array.isArray(values.spectra) ? values.spectra : []).filter(isObj).map((x) => cleanReport(x));
+        const attached = new Set(items.map((x) => x.type));
+        const old = sortedLater(new Set([...reported].map((x) => x ?? null)), new Set([...attached].map((x) => x ?? null)));
+        for (const n of [...reported].filter((x) => typeof x === 'string' && SPECTRUM_TYPES.includes(x)).sort()) {
+            if (attached.has(n))
+                continue;
+            const idsN = reports.flatMap((r, i) => (nucleusOf(r) === n && textOf(r, i).trim() ? [idOf(r, i)] : [])).sort();
+            out.push(w('spectra', 'spectra', `There is a ${nucleusLabel(n)} NMR report but no ${nucleusLabel(n)} spectrum attached.`, `spectra:missing:${n}`, later('missing', n, idsN), old));
+        }
+        for (const n of [...attached].filter((x) => typeof x === 'string' && NUCLEI.includes(x)).sort()) {
+            if (reported.has(n))
+                continue;
+            const files = items.filter((x) => x.type === n).map((x) => (x.file ? pyStrOf(x.file) : '')).sort();
+            out.push(w('spectra', 'nmr', `A ${nucleusLabel(n)} spectrum is attached but there is no ${nucleusLabel(n)} NMR report.`, `spectra:extra:${n}`, later('extra', n, files), old));
+        }
+    }
+    // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
+    const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [readings[i].frequency] : [])).filter((x) => !!x);
+    if (hFreqs.length) {
+        reports.forEach((r, i) => {
+            const n = String(r.nucleus ?? ''), text = textOf(r, i);
+            const f = readings[i].frequency;
+            // (the leading isotope: 13C{1H} is 13C)
+            const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
+            if (!(iso in NMR_RATIOS) || !f)
+                return;
+            const expected = hFreqs.map((h) => h * NMR_RATIOS[iso]);
+            if (expected.every((e) => Math.abs(f - e) / e > 0.03)) {
+                const hs = [...new Set(hFreqs)].sort((a, b) => a - b), es = [...new Set(expected)].sort((a, b) => a - b);
+                out.push(w('frequency', 'nmr', `${nucleusLabel(n)} NMR at ${pyG(f)} MHz doesn't match ¹H at ${hs.map(pyG).join(', ')} MHz (expected ≈ ${es.map((e) => e.toFixed(0)).join(', ')} MHz).`, `frequency:${idOf(r, i)}`, later(text, hFreqs.map(pyF))));
+            }
+        });
+    }
+    // 8. heteroatom NMR
+    if (info && keys.has('nmr')) {
+        const have = new Set(reports.flatMap((r, i) => (textOf(r, i).trim() ? [nucleusOf(r)] : [])));
+        for (const n of heteroatomNuclei(project.settings, info)) {
+            if (have.has(n))
+                continue;
+            const element = n.replace(/^\d+/, '');
+            out.push(w('heteroatom', 'nmr', `The structure contains ${element} but there is no ${nucleusLabel(n)} NMR data.`, `heteroatom:${n}`, later(smiles, n), sortedLater(smiles, new Set([...have].map((x) => x ?? null)))));
+        }
+    }
+    // 9. broken mentions and citations
+    const seen = new Set();
+    let exists = null; // (made only when a text mentions a compound)
+    const gp = project.compoundGp(c);
+    const places = [];
+    for (const e of fieldsOf(c)) {
+        const def = fieldDef(e);
+        if (!def)
+            continue;
+        if (def.kind === 'richtext')
+            places.push([def.key, project.compoundText(c, def.key)]);
+        else if (def.kind === 'citations') {
+            const refs = obj(values[def.key]).refs;
+            if (Array.isArray(refs) && refs.length)
+                places.push([def.key, '@cite{' + refs.map(String).join(',') + '}']);
+        }
+    }
+    if (gp) {
+        const used = new Set(placeholders(partText(gp.sentence)).map(gpKey));
+        for (const [name, v] of Object.entries(obj(obj(values.procedure).values)))
+            if (used.has(gpKey(name)))
+                places.push(['procedure', String(v)]);
+    }
+    for (const [field, text] of places) {
+        const ps = parseMarkup(text);
+        // (a figure, table or scheme is known to be gone only when the labels are given)
+        const gone = [...new Set(mentionsIn(ps))].filter((m) => (mentionKind(m) === 'compound' ? !(exists ??= new Set(project.compounds.map((x) => x.id))).has(m) : !!labels && !labels.byId.has(m)));
+        const missing = [...new Set(citationsIn(ps))].filter((r) => !project.reference(r));
+        for (const id of gone) {
+            const x = w('mention', field, 'This text ' + goneText(project, id), `mention:${field}:${id}`, later(id));
+            if (!seen.has(x.key)) {
+                seen.add(x.key);
+                out.push(x);
+            }
+        }
+        for (const id of missing) {
+            const x = w('citation', field, 'This cites a reference that is no longer in the References list; it will be omitted from the SI.', `citation:${field}:${id}`, later(id));
+            if (!seen.has(x.key)) {
+                seen.add(x.key);
+                out.push(x);
+            }
+        }
+    }
+    // the general procedure chosen
+    const choice = obj(values.procedure);
+    if (keys.has('procedure') && choice.gp) {
+        if (!gp)
+            out.push(w('gp', 'procedure', 'The general procedure chosen for this compound no longer exists (it may have been deleted). Choose another, or restore it from the Trash.', 'gp:missing', later(choice.gp)));
+        else {
+            const typedRaw = choice.values;
+            const typed = obj(typedRaw);
+            const sentence = partText(gp.sentence);
+            const typedKeys = new Set(Object.entries(typed).filter(([, v]) => partText(v).trim()).map(([k]) => gpKey(k)));
+            const auto = autoValues(c);
+            const name = partText(gp.name);
+            for (const ph of placeholders(sentence)) {
+                const k = gpKey(ph);
+                if (typedKeys.has(k) || auto.has(k))
+                    continue;
+                out.push(w('gp', 'procedure', `“${name || 'The general procedure'}” needs a value for {${ph}} (it would be printed as [${ph}]).`, `gp:value:${k}`, later(sentence, k), later(sentence, typedRaw ?? {})));
+            }
+            const conflict = scaleConflict(c, gp);
+            if (conflict)
+                out.push(w('gp', 'procedure', conflict, 'gp:scale-differs', later(typedRaw ?? {}, values.scale)));
+            const pur = values.purification;
+            const own = isObj(pur) ? pyStrOf(pur.sentence).trim() : '';
+            if (keys.has('purification') && own && placeholders(sentence).map(gpKey).includes('purification')) {
+                out.push(w('gp', 'purification', `“${name || 'The general procedure'}” places {purification} itself, so the sentence typed in “Printed as” is not printed. To print custom wording, type it in the {purification} box under the general procedure (Experimental procedure field), or take {purification} out of the general procedure's sentence.`, 'gp:purification-sentence', later(own, sentence)));
+            }
+        }
+    }
+    // pages of an attached PDF that could not be drawn when it was last compiled or previewed
+    // (only while the file is still attached to that field)
+    for (const [at, pages] of project.undrawnPages.get(c.id) ?? []) {
+        const [field, file] = at.split('\n');
+        if (!keys.has(field))
+            continue;
+        const attached = field === 'hrms' ? reportItems(c) : field === 'structure' ? [{ file: obj(values.structure).image_override }] : (Array.isArray(values[field]) ? values[field] : []);
+        if (!attached.some((i) => isObj(i) && i.file === file))
+            continue;
+        out.push(w('pdf_pages', field, undrawnPagesMessage(file, pages), `pdf_pages:${field}:${file}`, later(field, file, pages)));
+    }
+    return out;
+}
+/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box), or lack a picture (minus their number); no pages: the whole file. */
+export function undrawnPagesMessage(file, pages) {
+    if (!pages.length)
+        return `${file} could not be read as a PDF, so the compiled SI leaves it out. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
+    const lost = pages.filter((n) => n < 0).map((n) => -n), bad = pages.filter((n) => n > 0);
+    const said = [
+        bad.length === 0 ? '' : `${bad.length === 1 ? `Page ${bad[0]}` : `Pages ${bad.join(', ')}`} of ${file} could not be drawn, so the compiled SI prints a gray box saying so in ${bad.length === 1 ? 'its' : 'their'} place.`,
+        lost.length === 0 ? '' : `A picture on ${lost.length === 1 ? `page ${lost[0]}` : `pages ${lost.join(', ')}`} of ${file} could not be read, so it is missing from the compiled SI.`,
+    ].filter(Boolean).join(' ');
+    return `${said} Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
+}
+/** "compound", "figure", "table" or "scheme" for a mentioned id. */
+const A_KIND = { compound: 'a compound', figure: 'a figure', table: 'a table', scheme: 'a scheme' };
+/**
+ * "mentions … (printed as “??”) …" for a mention whose target has no label: deleted, or a scheme
+ * printed without its label and caption (the default).
+ */
+export function goneText(project, id) {
+    if (mentionKind(id) === 'scheme') {
+        const k = project.schemes.find((x) => x.id === id);
+        if (k) {
+            const name = typeof k.data.name === 'string' && k.data.name ? k.data.name : 'Scheme';
+            return `mentions scheme “${name}”, which is printed without a label (printed as “??”). Check “Label and caption” in the scheme's Layout…, or remove the mention.`;
+        }
+    }
+    return `mentions ${A_KIND[mentionKind(id)]} that has been deleted (printed as “??”). Restore it from the Trash, or remove the mention.`;
+}
+export function mentionKind(id) {
+    if (!id.includes('-'))
+        return 'compound';
+    return { f: 'figure', t: 'table', k: 'scheme' }[id.split('-')[0]] ?? 'compound';
+}
+/** Whether a warning is dismissed for its compound (and its data hasn't changed since). */
+export function isDismissed(c, x) {
+    const d = obj(c.data.dismissed)[x.key];
+    return isObj(d) && (d.fingerprint === x.fingerprint || d.fingerprint === (x.legacy || x.fingerprint));
+}
+/** The warnings shown (not dismissed), by field. */
+export function activeByField(list, c) {
+    const out = new Map();
+    for (const x of list)
+        if (!isDismissed(c, x))
+            out.set(x.field, [...(out.get(x.field) ?? []), x]);
+    return out;
+}

@@ -1,0 +1,157 @@
+// The Newman Projection window's Energy Chart tab: a relaxed scan of the bond (MMFF94s+, or
+// GFN2-xTB energies at those shapes), drawn as a torsional energy chart like a textbook figure
+// of butane, with which groups the torsion is between, the step, the projections, names, units
+// and barrier arrows. Copy Data puts the scan on the clipboard for a spreadsheet.
+import { infoIcon, setInfo } from './info-tip';
+import { bindSizeInputs } from './size-units';
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+/** Fill the tab's page and run it; returns what the window needs to show, scan and insert it. */
+export function chartTab(page, host, start, reversed, xtb, changed, reverse = () => { }) {
+    const defaultW = Math.round(26 * 14.4);
+    const defaultH = Math.round(8 * 14.4);
+    page.innerHTML = `<div class="dlg-periph-bar np-chart-periph">
+      <label class="ask-row"><span>Torsion between</span><select name="pair"></select></label>
+      <label class="ask-row"><span>Step</span><select name="step"><option value="5">5°</option><option value="10">10°</option><option value="15">15°</option><option value="30">30° (quick)</option></select></label>
+      <label class="ask-row"><span>Energies</span><select name="cmethod"><option value="mmff">MMFF94s+ (relaxed scan)</option><option value="xtb">GFN2-xTB single-point (local xtb)</option></select></label>
+      <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
+      <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="120" step="any" aria-label="Width" /> × <input name="h" type="number" min="50" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
+    </div>
+    <div class="np-chart-box">
+      <canvas class="np-chart hero-preview-canvas" role="img" aria-label="Torsional energy chart"></canvas>
+      <p class="small np-chart-status" aria-live="polite"></p>
+    </div>
+    <div class="dlg-periph-bar np-chart-grid">
+      <label class="ask-row"><span>Layout</span><select name="layout"><option value="rows">Projections in rows</option><option value="follow">Projections above each peak</option></select></label>
+      <label class="ask-row"><span>Projections</span><select name="insets"><option value="all">At every minimum and maximum</option><option value="minima">At the minima</option><option value="none">None</option></select></label>
+      <label class="ask-row"><span>Names</span><select name="names"><option value="textbook">Textbook (gauche, eclipsed, anti…)</option><option value="klyne">Klyne–Prelog (synclinal…)</option><option value="none">None</option></select></label>
+      <label class="ask-row"><span>Units</span><select name="unit"><option value="kcal/mol">kcal/mol</option><option value="kJ/mol">kJ/mol</option></select></label>
+    </div>
+    <div class="dlg-periph-opts np-chart-opts">
+      <label class="ask-row ask-check"><input name="barriers" type="checkbox" /><span>Energies and Barrier Arrows</span></label>
+      <label class="ask-row ask-check"><input name="sawhorse" type="checkbox" /><span>Sawhorse with Viewing Mark</span></label>
+      <button type="button" class="np-copy-btn" data-act="copy" title="Copy each angle and its energy, tab-separated, to paste into a spreadsheet">Copy Data</button>
+    </div>`;
+    const $ = (q) => page.querySelector(q);
+    const canvas = $('.np-chart');
+    const status = $('.np-chart-status');
+    const pairSel = $('select[name=pair]');
+    const methodSel = $('select[name=cmethod]');
+    if (!xtb) {
+        methodSel.options[1].disabled = true;
+        methodSel.options[1].textContent = 'GFN2-xTB (desktop app with xtb installed)';
+    }
+    let pairs = [];
+    let scan = null;
+    let asked = 0;
+    const c = {
+        ...start,
+        a: -1,
+        d: -1,
+        method: start.method === 'xtb' && xtb ? 'xtb' : 'mmff',
+        w: start.w ?? defaultW,
+        h: start.h ?? defaultH,
+    };
+    const sizeBox = bindSizeInputs($('input[name=w]'), $('input[name=h]'), $('select[name="size-unit"]'), c.w, c.h, { w: 120, h: 50 }, () => {
+        const { w, h } = sizeBox.getPt();
+        c.w = w;
+        c.h = h;
+        paint();
+    });
+    $('select[name=step]').value = String(c.step);
+    $('select[name=insets]').value = c.insets;
+    $('select[name=layout]').value = c.layout;
+    const scanInfo = infoIcon('A relaxed scan: the torsion is held at each angle and everything else relaxed, then fitted with a cosine series.');
+    $('select[name=step]').previousElementSibling.append(' ', scanInfo);
+    $('select[name=names]').value = c.names;
+    $('select[name=unit]').value = c.unit;
+    methodSel.value = c.method;
+    $('input[name=barriers]').checked = c.barriers;
+    $('input[name=sawhorse]').checked = c.sawhorse;
+    page.querySelector('[data-act="swap"]')?.addEventListener('click', reverse);
+    const paint = () => { if (scan) {
+        try {
+            host.paint(reversed(), c, scan, canvas);
+        }
+        catch { /* next change */ }
+    } };
+    /** Scans started and not yet answered, stopped or not (what Stop would have to end). */
+    let inFlight = 0;
+    const run = async () => {
+        const ask = ++asked;
+        inFlight++;
+        try {
+            await scanOnce(ask);
+        }
+        finally {
+            inFlight--;
+        }
+    };
+    const scanOnce = async (ask) => {
+        scan = null;
+        changed();
+        const ctx = canvas.getContext('2d');
+        if (ctx)
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        status.textContent = 'Scanning the bond…';
+        try {
+            if (!pairs.length || c.a < 0) {
+                pairs = await host.pairs(reversed());
+                if (ask !== asked)
+                    return;
+                pairSel.innerHTML = pairs.map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join('');
+                if (!pairs.length)
+                    throw new Error('This bond has no groups to measure a torsion between.');
+                c.a = pairs[0].a;
+                c.d = pairs[0].d;
+            }
+            // (the choice as it is now: one changed while this scan runs starts a scan of its own, and
+            // must not change what this one measures or which method it is kept under)
+            const choice = { ...c };
+            const got = await host.scan(reversed(), choice, (t) => { if (ask === asked)
+                status.textContent = t; });
+            if (ask !== asked)
+                return;
+            scan = got;
+            status.textContent = '';
+            setInfo(scanInfo, `A relaxed scan in ${choice.step}° steps: the torsion held at each angle and everything else relaxed (${choice.method === 'xtb' ? 'MMFF94s+ shapes, GFN2-xTB energies' : 'MMFF94s+'}), fitted with a cosine series.`);
+            paint();
+        }
+        catch (e) {
+            if (ask !== asked)
+                return;
+            const msg = e?.message ?? String(e);
+            status.textContent = msg === 'stopped' ? '' : msg;
+        }
+        changed();
+    };
+    pairSel.addEventListener('change', () => { const p = pairs[Number(pairSel.value)]; if (p) {
+        c.a = p.a;
+        c.d = p.d;
+        void run();
+    } });
+    $('select[name=step]').addEventListener('change', (e) => { c.step = Number(e.target.value) || 10; void run(); });
+    methodSel.addEventListener('change', () => { c.method = methodSel.value === 'xtb' ? 'xtb' : 'mmff'; void run(); });
+    for (const [name, key] of [['insets', 'insets'], ['names', 'names'], ['unit', 'unit'], ['layout', 'layout']]) {
+        $(`select[name=${name}]`).addEventListener('change', (e) => { c[key] = e.target.value; paint(); });
+    }
+    $('input[name=barriers]').addEventListener('change', (e) => { c.barriers = e.target.checked; paint(); });
+    $('input[name=sawhorse]').addEventListener('change', (e) => { c.sawhorse = e.target.checked; paint(); });
+    $('[data-act=copy]').addEventListener('click', () => { if (scan)
+        host.copy(c, scan); });
+    return {
+        /** Start (or start again, after the end looked from changed). */
+        open(again = false) { if (again) {
+            pairs = [];
+            c.a = -1;
+        } if (again || (!scan && asked === 0))
+            void run();
+        else
+            paint(); },
+        stop() { asked++; },
+        /** A scan of this tab is still running (so stopping the shared workers would end its work, not just another window's). */
+        busy() { return inFlight > 0; },
+        result() {
+            return scan ? { chart: { ...c, ...sizeBox.getPt() }, scan } : null;
+        },
+    };
+}

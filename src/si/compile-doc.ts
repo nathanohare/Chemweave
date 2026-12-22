@@ -29,7 +29,7 @@ import { formatMz, listingFailed, peaksNear, reportListing, summary, type Report
 import { readReportFile } from './report-files';
 import type { MolFacts } from './chem';
 import type { SiFolder } from './folder';
-import { R, formatChemistry, formatNmr, plainWhereFormatted, scriptCharacters, type Leave } from './format';
+import { R, formatChemistry, scriptCharacters, spectrumRuns, type Leave } from './format';
 import { compoundBlock, gpSentence, inlineFigures } from './blocks';
 import { attachmentDir, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, captionText, effective, nmrNucleus, idSizeOf, structureBoxAt, structureBoxSize, GUTTERS, headerParts, HEADER_PT, printKind, printsReports, reportItems, sectionDefaults, shownSize, slotSize, spectrumItems, structureSize, BOX_PAD as SI_BOX_PAD, type Crop, type InkMap, type SpectrumLayout } from './spectra';
 import type { Float, PageSetup, SectionBreak } from '../document/document';
@@ -81,6 +81,8 @@ export interface CompileHost {
    * shares the text's width out by. Without it, a table fitting its text keeps even shares.
    */
   cellWidths?(doc: DocText, tables: TableData[]): Promise<((CellWidthRange | null)[][] | null)[] | null>;
+  /** The live preview of the whole SI, which leaves the Spectra section out: how many pages a PDF has (null: it can't be read), and how many a document lays out to, so the pages after the section are numbered past it. Without it, they aren't. */
+  counts?: { pdf(bytes: Uint8Array): Promise<number | null>; laid(doc: DocText): Promise<number> };
   /** How far along the compile is (Compile's progress window): `done` of `total` compounds, then spectra. A rejection stops the compile. */
   progress?(done: number, total: number, text: string): Promise<void>;
 }
@@ -310,7 +312,7 @@ class Compiler {
   /** Citations are raised, as the document's citation style (ACS) has them. */
   private readonly citeSup = citeSuper(formatOf({}));
 
-  constructor(readonly p: SiProject, readonly host: CompileHost, words: Set<string>, styleLooks: StyleLooks = {}, private readonly lifting?: ReadonlySet<string>) {
+  constructor(readonly p: SiProject, readonly host: CompileHost, private readonly words: Set<string>, private readonly styleLooks: StyleLooks = {}, private readonly lifting?: ReadonlySet<string>) {
     // Project Settings ▸ Page: the paper and margins
     this.b.doc.page = pageOf(p.settings, this.b.doc.page);
     // Layout ▸ Watermark and Hyphenation
@@ -369,6 +371,14 @@ class Compiler {
   private groups = 0;
   private landscape = false;
   private spectraDone = false;
+  /** The live preview of the whole SI has still to say what the Spectra section it leaves out prints (leaveOutSpectra). */
+  private spectraToCount = false;
+  /** What the project itself leaves out of the SI, before the live preview leaves out the Spectra section too (whose id may be "spectra"). */
+  private spectraHidden: ReadonlySet<string> = new Set();
+  /** Where in the paragraphs the Spectra section was left out, and what it prints. */
+  private spectraOut: { para: number; what: NonNullable<ParaStyle['leftOut']> } | null = null;
+  /** Compiling only the Spectra section's HRMS reports, to count their pages (`headed`: spectra pages carry the section's heading). */
+  private reportsOnly: { headed: boolean } | null = null;
   /** Compiling one page for the live preview (PDFs show their first page). */
   private preview = false;
   /** The live preview of the whole Spectra section shows every spectrum (Preview All Spectra), not only its first. */
@@ -964,6 +974,7 @@ class Compiler {
   }
 
   private async section(s: SiSection, level: number): Promise<void> {
+    if (s.type === 'spectra' && this.spectraToCount && !this.spectraHidden.has(s.id)) return this.leaveOutSpectra(s, level);
     if (this.excluded.has(s.id)) return;
     if (s.type !== 'spectra') return this.block(`section:${s.id}`, () => this.sectionNow(s, level));
     return this.sectionNow(s, level);
@@ -1264,11 +1275,52 @@ class Compiler {
   // -------------------------------------------------------------- spectra (SPEC §13k.12)
 
   /**
+   * The live preview of the whole SI: the Spectra section, shown on its own, left out here, with
+   * how many pages it prints and its headings for the contents, so that the contents list it and
+   * the pages after it have the numbers they print with.
+   */
+  private async leaveOutSpectra(s: SiSection | null, level: number): Promise<void> {
+    this.spectraToCount = false;
+    const counts = this.host.counts!;
+    const para = this.b.paraCount;
+    const spectra = await this.spectraPagesBefore(null, (_file, bytes) => counts.pdf(bytes));
+    const defaults = sectionDefaults(s, this.p.settings);
+    let reports = 0;
+    if (!this.excluded.has('hrms_reports') && this.includedCompounds(this.p.top).some((c) => printsReports(c, defaults))) {
+      const c = new Compiler(this.p, this.host, this.words, this.styleLooks);
+      c.reportsOnly = { headed: spectra > 0 };
+      const doc = await c.build({ kind: 'section', id: s?.id ?? '' });
+      applyStyleLooks(doc.styles, this.styleLooks);
+      // (no reports that can be printed: no text at all)
+      reports = doc.runs.length ? await counts.laid(doc) : 0;
+    }
+    if (!spectra && !reports) return;
+    const heads: NonNullable<ParaStyle['leftOut']>['heads'] = [];
+    const name = this.numbered(level) + (s?.name ?? 'Spectra');
+    if (this.lists.spectra) heads.push({ level, text: name, at: 0 });
+    if (reports) {
+      const text = `${this.numbered(level + 1)}HRMS reports`;
+      if (this.lists.hrms) heads.push({ level: level + 1, text, at: spectra });
+    }
+    this.spectraOut = { para, what: { pages: spectra + reports, heads } };
+  }
+
+  /** The Spectra section left out of the live preview, said on the paragraph after it (or on the last one: `after`). */
+  private withLeftOut(t: DocText): DocText {
+    if (!this.spectraOut || !t.paras.length) return t;
+    const { para, what } = this.spectraOut;
+    const after = para >= t.paras.length;
+    const at = after ? t.paras.length - 1 : para;
+    return { ...t, paras: t.paras.map((ps, i) => (i === at ? { ...ps, leftOut: after ? { ...what, after } : what } : ps)) };
+  }
+
+  /**
    * How many pages the Spectra section prints before a compound's first spectra page (for the
    * live preview of one compound's spectra to number its pages as the SI does): its spectra put on
    * pages as spectraSection puts them, each file's pages counted by `pagesOf` (null: left out).
+   * `id` null: every page of spectra.
    */
-  async spectraPagesBefore(id: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>): Promise<number> {
+  async spectraPagesBefore(id: string | null, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>): Promise<number> {
     const s = this.p.sections.find((x) => x.type === 'spectra') ?? null;
     const defaults = sectionDefaults(s, this.p.settings);
     let pages = 0;
@@ -1340,13 +1392,14 @@ class Compiler {
     const name = s?.name ?? 'Spectra';
     type Entry = { c: SiCompound; item: Json; page: PagePicture; pageNo: number; eff: SpectrumLayout };
     const entries: Entry[] = [];
+    const spectraOf = (c: SiCompound): ReturnType<typeof spectrumItems> => (this.reportsOnly ? [] : spectrumItems(c));
     const files = this.host.progress && !this.preview ? compounds.reduce((n, c) => n + spectrumItems(c).filter(([, i]) => partText(i.file)).length, 0) : 0;
     let read = 0;
     // (the live preview of the whole section: its first spectra only, each read and measured again at every change)
     const cap = this.preview && !only && !this.allSpectra ? PREVIEW_SPECTRA : Infinity;
     let skipped = false;
     for (const c of compounds) {
-      for (const [key, item] of spectrumItems(c)) {
+      for (const [key, item] of spectraOf(c)) {
         const file = partText(item.file);
         if (!file) continue;
         if (entries.length >= cap) { skipped = true; continue; }
@@ -1385,7 +1438,7 @@ class Compiler {
     const hrms = this.excluded.has('hrms_reports') ? [] : compounds.filter((c) => printsReports(c, defaults));
     if (!pages.length && !hrms.length) return;
     // (one compound's pages alone, for the live preview: without the section's heading)
-    let headed = !!only;
+    let headed = !!only || !!this.reportsOnly?.headed;
     for (const pg of pages) {
       this.orient(pg.orientation);
       const page = this.landscape ? { ...this.b.doc.page, w: this.b.doc.page.h, h: this.b.doc.page.w } : this.b.doc.page;
@@ -1489,14 +1542,8 @@ class Compiler {
     return { mol, contents, own, pic, id: displayId(this.report, c.id), caption, made: !String(item.struct_caption ?? '').trim() };
   }
 
-  /** A spectrum's header or caption as runs. One made from the peak report (`made`) writes its solvent with real
-   *  subscripts (CDCl₃, nmrConditions): with the chemistry formatting on, a name it writes with an italic d is formatted
-   *  from plain digits, as typed text is (DMSO-d6), and every other keeps its subscripts ("[D₆]DMSO", "CH₂Cl₂"); either
-   *  way the subscript digits print as subscript runs, in any font. */
-  private nmrRuns(parts: string[], made: boolean): Run[] {
-    const plain = (t: string) => (made ? plainWhereFormatted(t, this.leave) : t);
-    return scriptCharacters(this.helpers ? formatNmr(parts.map((t) => R(plain(t))), this.leave) : parts.map((t) => R(t)));
-  }
+  /** A spectrum's header line or caption as runs (format.ts, spectrumRuns). */
+  private nmrRuns(parts: string[], made: boolean): Run[] { return spectrumRuns(parts, made, this.helpers, this.leave); }
 
   /** The box's size with the structure at `eff`'s size. */
   private boxSize(b: BoxParts, eff: SpectrumLayout): { w: number; h: number } {
@@ -1643,9 +1690,17 @@ class Compiler {
   /** One page of the project alone (the live preview), or the whole SI without its Spectra section. */
   private async buildOnly(only: SiPreviewTarget): Promise<void> {
     const p = this.p;
+    if (this.reportsOnly) {
+      const s = p.sections.find((x) => x.type === 'spectra') ?? null;
+      this.spectraDone = true;
+      await this.spectraSection(s, s ? this.depthOf(s) : 1);
+      return;
+    }
     if (only.kind === 'whole') {
       // the whole SI but its Spectra section (the live preview shows that as a document of its own)
       this.whole = true;
+      this.spectraToCount = !only.beforeSpectra && !!this.host.counts && !this.excluded.has('spectra');
+      this.spectraHidden = new Set(this.excluded);
       this.excluded.add('spectra');
       this.spectraDone = true;
       if (only.beforeSpectra) {
@@ -1773,14 +1828,14 @@ class Compiler {
     const { hf, format } = this.pageLines(p.w - p.left - p.right, alone || undefined);
     // (the live preview keeps the links to pages it leaves out, so it shows them as they print)
     const finish = this.preview ? (t: DocText): DocText => t : (t: DocText): DocText => dropDeadLinks(t, this.linkLook);
-    return finish(firstSectionOnDoc(this.b.finish({
+    return finish(this.withLeftOut(firstSectionOnDoc(this.b.finish({
       styles: this.styles,
       hf,
       ...(format !== 'decimal' ? { numFormat: format } : {}),
       references: this.p.references.map(toReference),
       props: { title: title || this.p.title },
       noFigureOffer: true,
-    })));
+    }))));
   }
 
   private async buildAll(): Promise<void> {
@@ -1794,6 +1849,7 @@ class Compiler {
     for (const s of this.p.top) { if (!this.excluded.has(s.id)) startPage(); await this.section(s, 1); }
     // a project without a Spectra section (opened read-only, older) prints its spectra at the end
     if (!this.spectraDone && !this.excluded.has('spectra') && !this.p.sections.some((s) => s.type === 'spectra')) { this.spectraDone = true; await this.spectraSection(null, 1); }
+    if (this.spectraToCount && !this.p.sections.some((s) => s.type === 'spectra')) await this.leaveOutSpectra(null, 1);
     this.orient('portrait');
     this.references();
   }
@@ -1886,7 +1942,7 @@ function toReference(r: Json): Reference {
 }
 
 /** The project's own words to print as written (dictionary.txt), lower case. */
-async function leaveWords(p: SiProject): Promise<Set<string>> {
+export async function leaveWords(p: SiProject): Promise<Set<string>> {
   return new Set((await dictionaryWords(p.folder)).map((w) => w.toLowerCase()));
 }
 

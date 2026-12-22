@@ -18,7 +18,9 @@ import {
   spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, type Crop, type InkMap, type SpectrumLayout,
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
-import { structureFit, structurePicture } from '../si/compile-doc';
+import { leaveWords, structureFit, structurePicture } from '../si/compile-doc';
+import { spectrumRuns } from '../si/format';
+import { nucleusLabel } from '../si/fields';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
 import { dragPress } from './drag-press';
@@ -146,9 +148,23 @@ export class SiSpectraPage {
     this.el.append(h, body);
     this.list.append(el('p', 'muted si-note', 'Reading the spectra…'));
     void this.load();
+    void leaveWords(this.p).then((w) => { this.words = w; if (w.size) this.renderStage(); }, () => {});
   }
 
   private get p(): SiProject { return this.host.project; }
+  /** The project's own words, printed as written (its dictionary), once read. */
+  private words: ReadonlySet<string> = new Set();
+  /** A header line or caption with its superscripts, subscripts and italics, as Compile prints it. */
+  private printed(parts: string[], made: boolean): Node[] {
+    return spectrumRuns(parts, made, this.p.settings.format_text !== false, { words: this.words }).map((r) => {
+      const t = document.createTextNode(r.text);
+      const tag = r.valign === 'super' ? 'sup' : r.valign === 'sub' ? 'sub' : r.italic ? 'i' : null;
+      if (!tag) return t;
+      const x = el(tag);
+      x.append(t);
+      return x;
+    });
+  }
   private get defaults(): SpectrumLayout { return sectionDefaults(this.host.section, this.p.settings); }
   get current(): Entry | null { return this.entries[this.index] ?? null; }
   private get several(): boolean { return (this.current?.pages ?? 1) > 1; }
@@ -388,7 +404,7 @@ export class SiSpectraPage {
     this.entries.forEach((e, i) => {
       const b = el('button', 'si-spectra-item');
       b.type = 'button';
-      const type = String(e.item.type || e.file);
+      const type = nucleusLabel(String(e.item.type || e.file));
       b.append(el('span', 'si-spectra-type', type), el('span', 'si-spectra-file', e.pages > 1 ? `${e.file} · page ${e.page}` : e.file));
       const has = Object.keys(this.pageOwn(e)).length + Object.keys(this.fileOwn(e)).length > 0;
       if (has) { const m = el('span', 'si-spectra-own', '•'); m.title = 'Has settings of its own'; b.append(m); }
@@ -462,7 +478,8 @@ export class SiSpectraPage {
     paper.style.width = `${g.slot.w * k}px`;
     paper.style.height = `${g.slot.h * k}px`;
     if (eff.header_line) {
-      const head = el('div', 'si-spectra-head', headerParts(this.host.compound, e.item, g.id, e.page).join(''));
+      const head = el('div', 'si-spectra-head');
+      head.append(...this.printed(headerParts(this.host.compound, e.item, g.id, e.page), !String(e.item.title ?? '').trim()));
       head.style.fontSize = `${HEADER_PT * k}px`;
       paper.append(head);
     }
@@ -509,7 +526,7 @@ export class SiSpectraPage {
     idEl.style.fontSize = `${g.idSize * k}px`;
     idEl.style.fontWeight = eff.id_bold ? '700' : '400';
     label.append(idEl);
-    if (g.caption) { const cap = el('div', '', g.caption); cap.style.fontSize = `${eff.caption_size * k}px`; label.append(cap); }
+    if (g.caption) { const cap = el('div'); cap.append(...this.printed([g.caption], !String(this.current?.item.struct_caption ?? '').trim())); cap.style.fontSize = `${eff.caption_size * k}px`; label.append(cap); }
     box.append(pic, label);
     for (const corner of ['nw', 'ne', 'sw', 'se']) { const hd = el('span', `si-spectra-handle ${corner}`); hd.dataset.corner = corner; box.append(hd); }
     if (this.p.readOnly) return box;

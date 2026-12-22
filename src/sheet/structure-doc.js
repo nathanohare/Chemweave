@@ -1,0 +1,81 @@
+// A structure in a cell as a drawing of its own: for drawing its picture, editing it, and
+// writing it as a molfile for the chemistry engine.
+import { Doc } from '../model';
+import { drawnOutMolfile } from '../chem/molfile';
+import { drawingSpecies } from '../io/chem-formats';
+import { isHidden, withoutHidden } from '../live/visible';
+/** A document holding a cell's drawing (new things drawn in it get ids of their own). */
+export function structureDoc(contents, style) {
+    const d = new Doc();
+    d.style = { ...style };
+    d.restoreContents(contents);
+    let max = 0;
+    for (const list of [contents.atoms, contents.bonds, contents.captions, contents.arrows, contents.shapes]) {
+        for (const x of list)
+            if (x.id > max)
+                max = x.id;
+    }
+    d.reserveIds(max);
+    return d;
+}
+/**
+ * A fingerprint of a cell's drawing: everything in it, places rounded to 0.01. The same drawing
+ * gives the same text; any change to its chemistry, layout or marks gives another.
+ */
+export function structurePrint(c) {
+    // every field of every atom, bond, caption, arrow and shape (numbers to 0.01, keys in order), so
+    // no change the molfile writer would carry (a map number, an attachment, a chiral flag) can pass
+    // as "unchanged" and lose the edit (review F1-R05)
+    const tidy = (v) => {
+        if (typeof v === 'number')
+            return Math.round(v * 100) / 100;
+        if (Array.isArray(v))
+            return v.map(tidy);
+        if (v && typeof v === 'object')
+            return Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, tidy(v[k])]));
+        return v;
+    };
+    return JSON.stringify(tidy([c.atoms, c.bonds, c.captions, c.arrows, c.shapes]));
+}
+/** Nothing drawn at all. */
+export function isBlankDrawing(c) {
+    return !c.atoms.length && !c.captions.length && !c.arrows.length && !c.shapes.length;
+}
+/** A cell's drawing as one molfile (all its molecules together, and its typed counterions), or why it can't be. */
+export function structureMolfile(contents, style, opts = {}) {
+    if (!contents.atoms.length)
+        return { molblock: null, problem: 'There is no structure in this cell' };
+    const d = structureDoc(contents, style);
+    // (with the counterions typed as text that balance its charge and what is grouped with it or set
+    // to Chemical, as every whole-drawing path counts them (drawingSpecies), and its drawn and/or stereo groups and Rac or Rel flag: DUPLICATE, INCHIKEY, the formula
+    // and the weight are the salt's, and a racemate is not its enantiomer)
+    // (numbered repeat groups drawn out, as the Analysis panel weighs them: CH3–[CH2]4–CH3 is hexane,
+    // never the propane its drawn atoms alone are; one too large to draw out gives no answer, not one unit's)
+    const species = drawingSpecies(d);
+    const m = drawnOutMolfile(d, d.atoms.keys(), { enhanced: true, ...(species.length ? { species } : {}), ...(opts.attachKinds ? { attachKinds: true } : {}) });
+    if (m.unknownLabels.length)
+        return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
+    if (m.repeatLeft)
+        return { molblock: null, problem: 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it)', repeatLeft: true };
+    return { molblock: m.molblock };
+}
+/** Each structure's shown part (a structure is never changed in place), with an id of its own, kept apart from the structures' own ids. */
+const shownParts = new WeakMap();
+let nextShownId = -1;
+/**
+ * A cell's structure as it is shown, for copying it (Copy As SMILES, as Copy As Molfile and CDXML
+ * copy only what is shown): the structure itself when nothing in it is hidden, else one without its
+ * hidden text boxes, shapes and ChemDraw objects (withoutHidden), always the same one for the same
+ * structure, with a negative id so the chemistry kept for it is not the whole structure's.
+ */
+export function shownStructure(st, style) {
+    const c = st.contents;
+    if (!c.captions.some(isHidden) && !c.shapes.some(isHidden) && !c.atoms.some(isHidden) && !c.arrows.some(isHidden))
+        return st;
+    let got = shownParts.get(st);
+    if (!got) {
+        got = { id: nextShownId--, contents: withoutHidden(structureDoc(c, style)).contents() };
+        shownParts.set(st, got);
+    }
+    return got;
+}

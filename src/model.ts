@@ -780,6 +780,12 @@ export interface ParaStyle {
   ppx?: string;
   /** Documents: starts a new page. */
   pageBreak?: boolean;
+  /**
+   * An SI project's Live Preview: pages this document leaves out (the Spectra section, shown on its
+   * own) print just before this paragraph's page, or after the whole document (`after`). The pages
+   * from here on are numbered past them, and the contents list their headings, `at` pages into them.
+   */
+  leftOut?: { pages: number; heads: { level: number; text: string; at: number }[]; after?: boolean };
   /** Documents set in columns: starts the next column. */
   colBreak?: boolean;
   /** Documents: the first line's indent from the rest, in points (less than 0 hangs it out). */

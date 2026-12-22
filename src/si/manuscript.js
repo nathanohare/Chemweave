@@ -1,0 +1,846 @@
+// A manuscript (a Chemweave document) linked to its SI project. The manuscript's compound numbers
+// lead (maintainer, 2026-11-17): they are Compound Number fields, numbered in order of first mention,
+// with a letter typed after the number for a series (2a, 2b), and each number knows which SI
+// compound each of its letters is (seq.si). renumberPlan gives the SI IDs to change so the SI
+// matches, which the app writes into the SI as Manual IDs (Renumber SI). Labels and pages of the
+// SI ("Table S1", "S6") are SI fields (document.ts, kind 'si') that follow the SI
+// (updateSiFields). Compound numbers typed as bold text (a manuscript from Word) can be made
+// Compound Number fields (linkTypedIds). checkAgainstSi compares the manuscript with the SI, as
+// SI Assistant's Manuscript check does for the direction that matters (manuscript → SI):
+// compounds mentioned that the SI doesn't have, IDs that differ, and yields, ee and dr in the
+// manuscript's tables and sentences that differ from the SI's.
+import { bookmarksOf } from '../document/bookmarks';
+import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, usedObjects } from '../document/document';
+import { withoutGone } from '../document/revisions';
+import { fieldKeys, printedName, valuesOf } from './project';
+import { partText } from './fields';
+import * as C from './ms-check';
+import { headerField, isQuant, isRacemic, parseValues, yieldKinds } from './ms-parse';
+import { notAfter } from '../regex-behind';
+import { letterId } from '../chem/compound-numbers';
+/** Each target's SI page from the compiled SI laid out: `paraPage[i]` is paragraph i's page ("S6"). */
+export function siPages(compiled, targets, paraPage) {
+    const byMark = new Map(bookmarksOf(compiled).map((b) => [b.name, b.para]));
+    const out = new Map();
+    for (const t of targets) {
+        const para = t.mark ? byMark.get(t.mark) : undefined;
+        const page = para === undefined ? '' : paraPage[para] ?? '';
+        if (page)
+            out.set(t.key, page);
+    }
+    return out;
+}
+/** What an SI field shows now (null when the SI no longer has what it points at). */
+export function siFieldText(o, view) {
+    const t = view.targets.find((x) => x.key === o.key);
+    if (!t)
+        return null;
+    if (o.what === 'page')
+        return view.pages.get(o.key) ?? null;
+    return t.label || null;
+}
+/**
+ * The objects the document still uses, with their ids. A deleted table, note or field stays in the
+ * objects until the document is saved (pruneObjects): it is not checked, counted or renumbered.
+ */
+function liveObjects(t) {
+    const used = usedObjects(t);
+    return Object.entries(t.objects).filter(([k]) => used.has(Number(k)));
+}
+/** Every SI label and page of the document (in the text, its tables and notes) as the SI now has it (compound IDs are the manuscript's own). */
+export function updateSiFields(t, view) {
+    const objects = { ...t.objects };
+    let changed = 0;
+    const missing = [];
+    for (const [k, o] of liveObjects(t)) {
+        if (o.kind !== 'si' || o.what === 'id')
+            continue;
+        const text = siFieldText(o, view);
+        if (text === null) {
+            missing.push(Number(k));
+            continue;
+        }
+        if (text !== o.text) {
+            objects[Number(k)] = { ...o, text };
+            changed++;
+        }
+    }
+    return { t: changed ? { ...t, objects } : t, changed, missing };
+}
+// ---------------------------------------------------------------- compound numbers
+/** A compound number as typed: 2a, 12, 3b′, 4a''. */
+const ID_TOKEN = notAfter(/(\d{1,3})([a-z]{0,2}[′'″]{0,2})(?![\p{L}\p{N}′'″])/gu, /[\p{L}\p{N}′'″-]/u);
+/** The letters typed after a compound number field (2 + "a"). */
+const LETTERS = /^[a-z]{1,2}[′'″]{0,2}(?![\p{L}\p{N}])/u;
+/** Words a bold number after them is a label or an entry, not a compound. */
+const NOT_COMPOUND = /\b(?:tables?|figures?|figs?\.|figs|schemes?|charts?|equations?|eqs?\.|eqs|entry|entries|step|refs?\.?|pages?|sections?)\s*$/i;
+/**
+ * The same for a plain number joined to the first by "and", "or", "to", "&" or a dash: "Figures 1 and 2",
+ * "Tables 1–3". After a comma or with a letter it can be a compound: "Table 2, entries 1–3, 3a", "In Schemes 1, 2, 3a".
+ */
+const NOT_COMPOUND_NEXT = /\b(?:tables|figures|figs\.?|schemes|charts|equations|eqs\.?|entries|refs\.?|pages|sections)\s?\d{1,3}(?:\s?[–—-]\s?\d{1,3})?\s?(?:[–—-]|(?:and|or|to|&)\s)\s?$/i;
+const normId = (s) => s.replace(/\s+/g, '').replace(/['″]/g, (m) => (m === '″' ? '′′' : '′')).toLowerCase();
+/** The SI's compounds by their ID as printed (compared as SI Assistant does: no spaces or capitals, any prime). */
+function idIndex(view) {
+    const m = new Map();
+    for (const t of view.targets)
+        if (t.kind === 'compound' && t.label && t.label !== 'ID?')
+            m.set(normId(t.label), t);
+    return m;
+}
+/** (kept per document and SI as they are now: the panel asks several things of the same pair after each change) */
+const ctxCache = new WeakMap();
+function ctxOf(whole, view, gone) {
+    const had = ctxCache.get(whole);
+    if (had && had.view === view && had.gone === gone)
+        return had.ctx;
+    const t = gone ? withoutGone(whole, gone) : whole;
+    const ctx = { t, objects: t.objects, shown: fieldTexts(whole, undefined, undefined, gone), ids: idIndex(view), keys: new Set(view.targets.filter((x) => x.kind === 'compound').map((x) => x.key)) };
+    ctxCache.set(whole, { view, gone, ctx });
+    return ctx;
+}
+/** The compound number field a run is (a Compound seq, or a reference to one): the seq's id. */
+function numberSeq(r, objects) {
+    if (r.obj === undefined)
+        return null;
+    const o = objects[r.obj];
+    if (o?.kind === 'seq' && o.name === COMPOUND)
+        return r.obj;
+    if (o?.kind === 'ref') {
+        const s = objects[o.target];
+        return s?.kind === 'seq' && s.name === COMPOUND ? o.target : null;
+    }
+    return null;
+}
+/** What follows a number that is an amount, not a compound: "1.5 equiv", "3 h", "80 °C", "5 mol%". */
+const UNIT_AFTER = /^[    ]?(?:equiv|eq\b|eq\.|mmol|µmol|μmol|mol\b|mol\s?%|mol%|wt\s?%|mg\b|kg\b|g\b|mL\b|µL\b|μL\b|L\b|h\b|hrs?\b|min\b|s\b|d\b|days?\b|°|º|K\b|M\b|mM\b|N\b|%|Hz\b|MHz\b|nm\b|ppm\b|atm\b|bar\b|psi\b|W\b|V\b|mA\b|steps?\b|×|x\b|times\b|cm\b|mm\b|Å)/;
+/** A paragraph that starts the list of references: bold numbers after it are volumes and years. */
+const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|notes\s+and\s+references|bibliography|literature\s+cited|works\s+cited)\s*:?\s*$/i;
+/** Paragraph styles whose numbers are a heading's ("2.1 Synthesis"), not compounds. */
+const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
+/**
+ * Bold runs' compound numbers: each match with where it is in its run list. Left alone, since
+ * they are not compounds: numbers after "Table", "entry"…; decimals and their parts ("2.1",
+ * "1.5"); amounts ("3 h", "5 mol%"); a heading's number (a heading style, or "2. Results" at the
+ * start of a paragraph); and everything from the references on (volumes, years).
+ */
+function typedIds(runs, scope = {}) {
+    const out = [];
+    // the whole text (a field is one character), to look round each number and to know its paragraph
+    const starts = [];
+    let full = '';
+    for (const r of runs) {
+        starts.push(full.length);
+        if (!scope.gone?.(r))
+            full += r.obj !== undefined ? OBJECT_CHAR : r.text;
+    }
+    // where the references start: their heading, or the bibliography itself
+    let stop = full.length;
+    let at = 0;
+    for (const line of full.split('\n')) {
+        if (REFERENCES_HEAD.test(line) && at > 0) {
+            stop = at;
+            break;
+        }
+        at += line.length + 1;
+    }
+    if (scope.stopAt)
+        runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt(r.obj) && starts[i] < stop)
+            stop = starts[i]; });
+    const paraAt = (k) => { let n = 0; for (let j = full.indexOf('\n'); j >= 0 && j < k; j = full.indexOf('\n', j + 1))
+        n++; return n; };
+    runs.forEach((r, i) => {
+        if (!r.bold || r.obj !== undefined || r.sup || r.sub || scope.gone?.(r))
+            return;
+        if (starts[i] >= stop)
+            return;
+        for (const m of r.text.matchAll(ID_TOKEN)) {
+            const a = starts[i] + m.index, b = a + m[0].length;
+            // (a run may go on past the references' heading: one bold run over several paragraphs)
+            if (a >= stop)
+                break;
+            const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
+            if (NOT_COMPOUND.test(before) || (!m[2] && NOT_COMPOUND_NEXT.test(before)))
+                continue;
+            const after = full.slice(b, b + 12);
+            // a decimal, or part of one: 2.1, 1,5, 0.25
+            if (/\d[.,]$/.test(before) || /^[.,]\d/.test(after))
+                continue;
+            // an amount
+            if (!m[2] && UNIT_AFTER.test(after))
+                continue;
+            // a heading's number: "2. Results", "3) Scope" at the start of a paragraph
+            const lineStart = full.lastIndexOf('\n', a - 1) + 1;
+            if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after))
+                continue;
+            if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? ''))
+                continue;
+            out.push({ run: i, start: m.index, end: m.index + m[0].length, num: m[1], letters: m[2] });
+        }
+    });
+    return out;
+}
+/** The compound mentions in some runs: compound number fields (with the letters after them), SI ID fields, and bold numbers typed. */
+function mentionsIn(runs, c, scope = {}) {
+    const out = [];
+    runs.forEach((r, i) => {
+        const seq = numberSeq(r, c.objects);
+        if (seq !== null) {
+            const next = runs[i + 1];
+            const letters = next && next.obj === undefined ? LETTERS.exec(next.text)?.[0] ?? '' : '';
+            const id = (c.shown.get(r.obj) ?? '') + letters;
+            const o = c.objects[seq];
+            const linked = o?.kind === 'seq' ? o.si?.[letters] : undefined;
+            if (linked)
+                out.push({ key: linked, id, inSi: c.keys.has(linked), seq, letters });
+            else {
+                // not linked: the SI compound with this ID, if there is one
+                const t = c.ids.get(normId(id));
+                out.push({ key: t?.key ?? '', id, inSi: !!t, seq, letters });
+            }
+            return;
+        }
+        const o = r.obj !== undefined ? c.objects[r.obj] : undefined;
+        if (o?.kind === 'si' && o.what === 'id')
+            out.push({ key: o.key, id: o.text, inSi: c.keys.has(o.key) });
+    });
+    for (const x of typedIds(runs, scope)) {
+        // the letters after a compound number field are part of it
+        if (!x.num)
+            continue;
+        const id = x.num + x.letters;
+        const t = c.ids.get(normId(id));
+        out.push(t ? { key: t.key, id, inSi: true } : { key: '', id, inSi: false });
+    }
+    return out;
+}
+/** Every run list of the document that holds mentions: the text, each table cell, each note. */
+function allRuns(t) {
+    const out = [t.runs];
+    for (const [, o] of liveObjects(t)) {
+        if (o.kind === 'table')
+            for (const row of o.table.rows)
+                for (const c of row)
+                    out.push(c.runs);
+        if (o.kind === 'note')
+            out.push(o.runs);
+    }
+    return out;
+}
+/** Where typed numbers in the document's text are not compounds (as linkTypedIds reads them): heading-style paragraphs, and the references on. */
+const textScope = (t) => ({ paras: t.paras, stopAt: (obj) => t.objects[obj]?.kind === 'bib' });
+/** The compound mentions of every run list of the document (allRuns), the text's read in its scope. */
+function allMentions(c) {
+    const t = c.t;
+    return allRuns(t).flatMap((runs, i) => mentionsIn(runs, c, i === 0 ? textScope(t) : {}));
+}
+/** Each SI compound's IDs in the manuscript (more than one is a problem). */
+export function manuscriptIds(t, view, gone) {
+    const c = ctxOf(t, view, gone);
+    const out = new Map();
+    for (const m of allMentions(c))
+        if (m.inSi) {
+            const s = out.get(m.key) ?? new Set();
+            s.add(m.id);
+            out.set(m.key, s);
+        }
+    return out;
+}
+/** An ID that can be given to an SI compound: a compound number as printed ("2a", "12", "3b′", "S4"), never a field's error text. */
+export const validId = (id) => /^[\p{L}\p{N}′'″().,+±-]{1,16}$/u.test(id) && /\d/.test(id);
+/** The SI IDs to change so the SI matches the manuscript: each SI compound the manuscript gives one ID to, where the SI's differs. */
+export function renumberPlan(t, view, gone) {
+    const out = [];
+    for (const [key, ids] of manuscriptIds(t, view, gone)) {
+        if (ids.size !== 1)
+            continue;
+        const to = [...ids][0];
+        const from = view.targets.find((x) => x.key === key)?.label ?? '';
+        if (to && validId(to) && normId(to) !== normId(from))
+            out.push({ key, from, to });
+    }
+    return out;
+}
+/**
+ * IDs two SI compounds would share once a plan is carried out: a compound given an ID that
+ * another compound (one the manuscript doesn't mention, or mentions unclearly) keeps. Each with
+ * the compounds that would have it, as the SI names them now.
+ */
+export function renumberClashes(plan, view) {
+    const to = new Map(plan.map((x) => [x.key, x.to]));
+    const by = new Map();
+    for (const x of view.targets) {
+        if (x.kind !== 'compound')
+            continue;
+        const id = to.get(x.key) ?? x.label;
+        if (!id || id === 'ID?')
+            continue;
+        const k = normId(id);
+        const e = by.get(k) ?? { id, compounds: [] };
+        e.compounds.push({ key: x.key, was: x.label, caption: x.caption ?? '', renumbered: to.has(x.key) });
+        by.set(k, e);
+    }
+    return [...by.values()].filter((e) => e.compounds.length > 1 && e.compounds.some((c) => c.renumbered));
+}
+/**
+ * Compound numbers typed in bold (in the text and in tables) made Compound Number fields: the
+ * first mention of each number becomes the number, later ones refer to it, letters stay typed
+ * after it, and each number learns which SI compound each of its letters is. From then on the
+ * numbers follow first mention, so a number typed out of order changes: `changed` lists those.
+ * Numbers after "Table", "Figure", "entry"… are left alone.
+ */
+export function linkTypedIds(t, view, gone) {
+    const ids = idIndex(view);
+    const objects = { ...t.objects };
+    let nextId = nextObjectId(t) - 1;
+    const seqOf = new Map();
+    // compound numbers already in the document keep theirs (by what they show)
+    const shown = fieldTexts(t, undefined, undefined, gone);
+    for (const [k, o] of Object.entries(t.objects))
+        if (o.kind === 'seq' && o.name === COMPOUND && shown.has(Number(k)))
+            seqOf.set(shown.get(Number(k)), Number(k));
+    let made = 0;
+    const typed = [];
+    const typedAs = new Map();
+    const link = (seq, letters) => {
+        const o = objects[seq];
+        if (o?.kind !== 'seq')
+            return;
+        if (o.si?.[letters])
+            return;
+        const target = ids.get(normId((typedAs.get(seq) ?? shown.get(seq) ?? '') + letters));
+        if (target)
+            objects[seq] = { ...o, si: { ...(o.si ?? {}), [letters]: target.key } };
+    };
+    const scope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
+    const convert = (runs, top = false) => {
+        const found = typedIds(runs, top ? scope : { gone });
+        const out = [];
+        runs.forEach((r, i) => {
+            if (r.obj !== undefined && !gone?.(r) && objects[r.obj]?.kind === 'table') {
+                // a table's cells, in their place in the order of mentions
+                const o = objects[r.obj];
+                let any = false;
+                const rows = o.table.rows.map((row) => row.map((cell) => {
+                    const runs2 = convert(cell.runs);
+                    if (runs2 !== cell.runs)
+                        any = true;
+                    return runs2 === cell.runs ? cell : { ...cell, runs: runs2 };
+                }));
+                if (any)
+                    objects[r.obj] = { ...o, table: { ...o.table, rows } };
+                out.push(r);
+                return;
+            }
+            const here = found.filter((x) => x.run === i);
+            if (!here.length) {
+                out.push(r);
+                return;
+            }
+            let pos = 0;
+            for (const x of here) {
+                if (x.start > pos)
+                    out.push({ ...r, text: r.text.slice(pos, x.start) });
+                let seq = seqOf.get(x.num);
+                const id = ++nextId;
+                if (seq === undefined) {
+                    seq = id;
+                    seqOf.set(x.num, seq);
+                    typedAs.set(seq, x.num);
+                    objects[id] = { kind: 'seq', name: COMPOUND };
+                }
+                else
+                    objects[id] = { kind: 'ref', target: seq };
+                link(seq, x.letters);
+                out.push({ ...r, text: OBJECT_CHAR, obj: id });
+                if (x.letters)
+                    out.push({ ...r, text: x.letters });
+                made++;
+                typed.push(x.num + x.letters);
+                pos = x.end;
+            }
+            if (pos < r.text.length)
+                out.push({ ...r, text: r.text.slice(pos) });
+        });
+        return made ? out : runs;
+    };
+    const runs = convert(t.runs, true);
+    if (!made)
+        return { t, made: 0, changed: [], typed };
+    const next = { ...t, runs, objects };
+    const now = fieldTexts(next, undefined, undefined, gone);
+    const changed = [...typedAs].filter(([seq, was]) => now.get(seq) !== was).map(([seq, was]) => ({ from: was, to: now.get(seq) ?? '' }));
+    return { t: next, made, changed, typed };
+}
+/**
+ * A compound number for an SI compound at the caret: a new number, or a mention of a number
+ * already in the manuscript (with `letters` after it, linking that letter to the compound).
+ */
+export function linkNumber(t, seq, letters, key) {
+    const o = t.objects[seq];
+    if (o?.kind !== 'seq')
+        return t;
+    return { ...t, objects: { ...t.objects, [seq]: { ...o, si: { ...(o.si ?? {}), [letters]: key } } } };
+}
+/** The manuscript's compound numbers: each number's seq, what it shows, and its letters linked to SI compounds. */
+export function compoundNumbers(t, gone) {
+    const shown = fieldTexts(t, undefined, undefined, gone);
+    const out = [];
+    // (a number deleted from the text is still among the objects until the document is saved: not one of these)
+    for (const [k, o] of Object.entries(t.objects))
+        if (o.kind === 'seq' && o.name === COMPOUND && shown.has(Number(k)))
+            out.push({ seq: Number(k), number: shown.get(Number(k)), si: o.si ?? {} });
+    return out.sort((a, b) => Number(a.number) - Number(b.number));
+}
+/** The next free letter of a compound number (a, b, … z, aa, ab … after those linked or mentioned). */
+export function nextLetter(t, seq, view) {
+    const used = new Set();
+    const o = t.objects[seq];
+    if (o?.kind === 'seq')
+        for (const l of Object.keys(o.si ?? {}))
+            used.add(l);
+    // (letters in deleted text too: rejecting the deletion brings them back)
+    const c = ctxOf(t, view);
+    for (const m of allMentions(c))
+        if (m.seq === seq && m.letters)
+            used.add(m.letters);
+    // (past z, aa, ab … as Number Compounds counts letters: never one already used)
+    // (one more letter than there are used always has a free one among them)
+    let l = letterId(1);
+    for (let i = 2; i <= used.size + 1 && used.has(l); i++)
+        l = letterId(i);
+    return l;
+}
+/** A cell's text and fields, to tell later whether it is still the same. */
+const cellMark = (cell) => (cell?.runs ?? []).map((r) => (r.obj !== undefined ? `${OBJECT_CHAR}${r.obj};` : r.text)).join('');
+/** Runs' text as printed (fields as they show). */
+const textOf = (runs, c) => runs.map((r) => (r.obj !== undefined ? c.shown.get(r.obj) ?? OBJECT_CHAR : r.text)).join('');
+/** Numbers in a yield, as printed ("92", "92.0", "92,5", ">99", "quant."). */
+function yieldValues(s) {
+    const out = [];
+    for (const m of s.replace(/(\d),(\d)/g, '$1.$2').matchAll(/(quant(?:itative|\.)?)|([<>≥≤]?\s*\d+(?:\.\d+)?)/gi))
+        out.push(m[1] ? 'quant.' : m[2].replace(/\s+/g, ''));
+    return out;
+}
+// Values are compared as the Manuscript Check page compares them (ms-check.ts, which follows SI
+// Assistant), so the two checks never disagree about the same pair of values.
+/** The same printed yield: 92 = 92.0, ">99" ≠ "99", "quant." = 99, >99, ≥99 or 100. */
+export function sameYield(a, b) {
+    return C.sameYield(a, b);
+}
+/** An ee as a number: "94% ee", "94", or an er converted ("97:3 er" = 94). */
+export function eeOf(s) {
+    const v = C.eeValue(s);
+    return v ? { ee: v[1], er: v[2] } : null;
+}
+/** The same ee: the same number and sign (">99" is not "99"), or within 0.5 when an er is involved (the printed precision). A value with no number says nothing. */
+export function sameEe(a, b) {
+    const x = C.eeValue(a), y = C.eeValue(b);
+    if (!x || !y)
+        return true;
+    return C.sameEe(x, y);
+}
+const RATIO = /\d+(?:[.,]\d+)?\s*:\s*\d+(?:[.,]\d+)?/;
+/** The same dr: written the same way; "5:1" and "83:17" (two ways of writing it) within the printed precision. A value with no ratio says nothing. */
+export function sameDr(a, b) {
+    if (!RATIO.test(a) || !RATIO.test(b))
+        return true;
+    return C.sameDr(a, b);
+}
+const COLS = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.r\./i]];
+/**
+ * A column of NMR, GC or HPLC yields, not of the isolated yield the SI gives: read as Manuscript
+ * Check reads a header (ms-parse.ts). One that names two, "Isolated yield (NMR yield)" or
+ * "Yield (%) (NMR yield)", isn't.
+ */
+const notIsolated = (header) => headerField(header) === 'yield_nmr' && yieldKinds(header)[1] !== 'yield';
+/** A table's label ("Table 1"), from the caption paragraph just before or after it. */
+function tableName(lines, para, n) {
+    for (const p of [para - 1, para - 2, para + 1]) {
+        const m = /^\s*(Table\s+[A-Z]?\d+[a-z]?)/.exec(lines[p] ?? '');
+        if (m)
+            return m[1];
+    }
+    return `table ${n}`;
+}
+/** The paragraph each object is in (top-level text only). */
+function objectParas(runs) {
+    const out = new Map();
+    let para = 0;
+    for (const r of runs) {
+        if (r.obj !== undefined)
+            out.set(r.obj, para);
+        for (const ch of r.text)
+            if (ch === '\n')
+                para++;
+    }
+    return out;
+}
+/**
+ * The manuscript compared with the SI: compounds the manuscript gives values for that the SI
+ * doesn't have (problems) or only mentions (notes), SI fields whose compound is gone, and yields,
+ * ee and dr in tables that differ from the SI's (problems) or in sentences (notes).
+ */
+export function checkAgainstSi(whole, view, gone) {
+    const c = ctxOf(whole, view, gone);
+    const t = c.t;
+    const keys = c.keys;
+    const out = [];
+    // IDs: the manuscript's must be the SI's (Renumber SI makes them so)
+    for (const [key, ids] of manuscriptIds(whole, view, gone)) {
+        const si = view.targets.find((x) => x.key === key)?.label ?? '';
+        const list = [...ids];
+        if (list.length > 1)
+            out.push({ level: 'problem', key, id: list.join(', '), what: 'id', manuscript: list.join(', '), si, where: '', message: `One SI compound (${si}) is ${list.join(' and ')} in the manuscript.` });
+        else if (normId(list[0]) !== normId(si))
+            out.push({ level: 'problem', key, id: list[0], what: 'id', manuscript: list[0], si, where: '', message: `${list[0]} here is ${si} in the SI.` });
+    }
+    const seenMissing = new Set();
+    const lost = (o) => {
+        if (keys.has(o.key) || o.what !== 'id' || seenMissing.has('gone:' + o.key))
+            return;
+        seenMissing.add('gone:' + o.key);
+        out.push({ level: 'problem', key: o.key, id: o.text, what: 'field', manuscript: o.text, si: 'no longer in the SI', where: '', message: `${o.text} points at a compound that is no longer in the SI.` });
+    };
+    for (const [, o] of liveObjects(t))
+        if (o.kind === 'si')
+            lost(o);
+    // tables: a row with one SI compound and a yield, ee or dr column
+    const paraOf = objectParas(t.runs);
+    let tableNo = 0;
+    let paraLines = null;
+    const tableIds = liveObjects(t).filter(([, o]) => o.kind === 'table').map(([k]) => Number(k)).sort((a, b) => (paraOf.get(a) ?? 1e9) - (paraOf.get(b) ?? 1e9));
+    const inTables = new Set();
+    for (const tid of tableIds) {
+        const o = t.objects[tid];
+        if (o.kind !== 'table')
+            continue;
+        // (the table with what the view leaves out: where a value is, for Use SI Value, is its place there)
+        const kept = whole.objects[tid];
+        const cellAt = (r, k) => (kept?.kind === 'table' ? kept.table.rows[r]?.[k] : undefined) ?? o.table.rows[r][k];
+        tableNo++;
+        const rows = o.table.rows;
+        const headRows = Math.max(1, o.table.head ?? 1);
+        const cols = new Map();
+        for (let r = 0; r < Math.min(headRows, rows.length); r++) {
+            rows[r].forEach((cell, k) => {
+                const s = textOf(cell.runs, c);
+                for (const [col, re] of COLS)
+                    if (re.test(s) && !cols.has(k) && !(col === 'yield' && notIsolated(s)))
+                        cols.set(k, col);
+                // (the method in a row of its own, under a "Yield (%)" over several columns)
+                if (cols.get(k) === 'yield' && s.trim() && !/yield/i.test(s) && notIsolated(`Yield ${s}`))
+                    cols.delete(k);
+            });
+        }
+        const name = tableName(paraLines ??= textOf(t.runs, c).split('\n'), paraOf.get(tid) ?? 0, tableNo);
+        for (let r = headRows; r < rows.length; r++) {
+            const row = rows[r];
+            const ms = row.flatMap((cell) => mentionsIn(cell.runs, c));
+            const entry = textOf(row[0]?.runs ?? [], c).trim();
+            const where = `${name}, ${/^\d+[a-z]?$/.test(entry) ? `entry ${entry}` : `row ${r - headRows + 1}`}`;
+            const hasValues = [...cols.keys()].some((k) => textOf(row[k]?.runs ?? [], c).trim());
+            for (const m of ms) {
+                if (m.inSi) {
+                    inTables.add(m.key);
+                    continue;
+                }
+                // (an SI ID field of a compound that is gone is reported above; a compound number linked to one is reported here)
+                if ((m.key && m.seq === undefined) || seenMissing.has(normId(m.id)))
+                    continue;
+                seenMissing.add(normId(m.id));
+                out.push(hasValues
+                    ? { level: 'problem', key: '', id: m.id, what: 'compound', manuscript: 'with values', si: 'not in the SI', where, message: `${m.id} has values in ${where} but is not in the SI.` }
+                    : { level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where, message: `${m.id} is mentioned in ${where} but is not in the SI.` });
+            }
+            const withData = [...new Set(ms.filter((m) => m.inSi).map((m) => m.key))].filter((k) => view.data.has(k));
+            if (withData.length !== 1)
+                continue;
+            const key = withData[0];
+            const si = view.data.get(key);
+            const id = ms.find((m) => m.key === key)?.id ?? '';
+            const named = row.flatMap((cell, k) => (mentionsIn(cell.runs, c).some((m) => m.key === key) ? [{ col: k, text: cellMark(cellAt(r, k)) }] : []));
+            for (const [k, col] of cols) {
+                const cell = row[k];
+                if (!cell)
+                    continue;
+                const text = textOf(cell.runs, c).trim();
+                if (!text)
+                    continue;
+                // (a cell with no value, such as "–", "n.d." or "trace", says nothing: as agreeYield, sameEe and sameDr read it)
+                if (!/\d/.test(text) && !(col === 'yield' && isQuant(text)) && !(col === 'ee' && isRacemic(text)))
+                    continue;
+                const mine = si[col]?.trim() ?? '';
+                const at = inWhole(valueAt(cell, c, col, tid, r, k), cellAt(r, k), gone);
+                // (a racemic compound's ee box is left empty: nothing to compare, as the Manuscript Check has it)
+                if (!mine && col === 'ee' && isRacemic(text))
+                    continue;
+                if (!mine) {
+                    out.push({ level: 'problem', key, id, what: col, manuscript: text, si: 'empty', where, message: `${id}: ${where} gives ${label(col)} ${text}, but the SI's ${label(col)} is empty.` });
+                    continue;
+                }
+                const agree = col === 'yield' ? agreeYield(text, mine) : col === 'ee' ? sameEe(text, mine) : sameDr(text, mine);
+                if (!agree)
+                    out.push({ level: 'problem', key, id, what: col, manuscript: text, si: mine, where, message: `${id}: ${label(col)} ${withPct(text, col)} here, ${withPct(mine, col)} in the SI.`, ...(at ? { at: { ...at, named } } : {}) });
+            }
+        }
+    }
+    // sentences: "2a … 94% yield", notes only (and compounds with no SI data at all, in the text)
+    const lines = splitParas(t.runs);
+    // (bold numbers from the references on are volumes and years, as linkTypedIds reads them)
+    const refsAt = referencesStart(t, lines, c);
+    lines.forEach((runs, p) => {
+        if (p >= refsAt)
+            return;
+        const ms = mentionsIn(runs, c, { paras: [t.paras[p]] });
+        for (const m of ms) {
+            if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id)))
+                continue;
+            seenMissing.add(normId(m.id));
+            out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} is mentioned in paragraph ${p + 1} but is not in the SI.` });
+        }
+        for (const s of sentences(runs, c)) {
+            const sm = mentionsIn(s.runs, c, { paras: [t.paras[p]] }).filter((m) => m.inSi && view.data.has(m.key));
+            const said = new Set();
+            for (const { m, value } of sentenceYields(s.text, sm)) {
+                const si = view.data.get(m.key);
+                if (said.has(m.key) || !si.yield || agreeYield(value, si.yield))
+                    continue;
+                said.add(m.key);
+                out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+            }
+        }
+    });
+    return out;
+}
+/**
+ * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
+ * one yield of a sentence about one compound ("… gave 2a. The yield was 94%" is not caught). A
+ * percentage followed by ee, de, er or conversion is not a yield.
+ */
+function sentenceYields(text, ms) {
+    const out = [];
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const ids = [...new Set(ms.map((m) => m.id))].sort((a, b) => b.length - a.length);
+    if (!ids.length)
+        return out;
+    const anyId = notAfter(new RegExp(`(?:${ids.map(esc).join('|')})(?![\\w-])`, 'g'), /[\w-]/);
+    const at = [];
+    for (const x of text.matchAll(anyId))
+        at.push({ id: x[0], start: x.index, end: x.index + x[0].length });
+    at.forEach((a, i) => {
+        const m = ms.find((x) => x.id === a.id);
+        if (!m)
+            return;
+        const after = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 40));
+        // "2a in 94% yield", "2c, 92%", "2b (91%)"
+        const near = /^\s*(?:\)?\s*(?:,|\(|in|was\s+obtained\s+in|was\s+isolated\s+in))\s*(?:(\d+(?:\.\d+)?)\s*%(?!\s*(?:ee|de|er|dr|conv))|(quant\.?))/i.exec(after);
+        // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
+        // (of "in 95% NMR yield (85% isolated)" the second is)
+        if (!near)
+            return;
+        if (!nmrYield(text.slice(a.start, a.end) + after))
+            out.push({ m, value: near[1] ?? near[2] });
+        else {
+            const own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(after);
+            if (own)
+                out.push({ m, value: own[1] });
+        }
+    });
+    if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
+        const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);
+        if (y && !nmrYield(text))
+            out.push({ m: ms[0], value: y[1] });
+    }
+    return out;
+}
+/** Whether words give an NMR, GC or HPLC yield and no other (read as Manuscript Check reads them). */
+const nmrYield = (words) => { const v = parseValues(words); return v.yield_nmr !== undefined && v.yield === undefined; };
+/** A yield as printed, with a % sign when it is a bare number. */
+const withPct = (v, col) => (col === 'yield' && /^\s*[<>≥≤]?\s*\d+(\.\d+)?\s*$/.test(v) ? `${v.trim()}%` : v);
+const label = (c) => (c === 'yield' ? 'yield' : c);
+/**
+ * A yield in the manuscript agrees with the SI's when the value the manuscript gives is the SI's.
+ * A cell with a value in brackets after it ("85 (92 brsm)", "90 (1 mmol)") gives the one before
+ * the brackets; a cell with no number ("n.d.", "–") says nothing.
+ */
+function agreeYield(manuscript, si) {
+    const mine = yieldValues(si);
+    const outside = yieldValues(manuscript.replace(/[([][^)\]]*[)\]]/g, ' '));
+    const theirs = outside.length ? outside : yieldValues(manuscript);
+    if (!mine.length || !theirs.length)
+        return true;
+    return theirs.some((x) => sameYield(x, mine[0]));
+}
+// (a number with an amount's unit after it, as the scale in "quant. (1 mmol)" or a mass "85 mg",
+// is no yield; "92% yield" is one, and so is "85a" or "85 b" with a footnote letter)
+const AMOUNT_UNIT = /^\s*(?:[kmµμun]?mol|[kmµμu]?g|[mµμu]?l|equiv|eq)\.?(?![\p{L}\p{N}])/iu;
+/** Where a cell's value is, when it is a single number and no amount with a unit (so the SI's can replace it). */
+function valueAt(cell, c, col, table, row, column) {
+    if (col !== 'yield' || cell.runs.some((r) => r.obj !== undefined))
+        return undefined;
+    const text = textOf(cell.runs, c);
+    // (with its sign and % sign: the SI's value comes with its own sign, or is "quant.")
+    const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
+    if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length))))
+        return undefined;
+    return { table, row, col: column, start: m.index, end: m.index + m[0].length };
+}
+/** A place in a cell as the view shows it, as its place in the whole cell; none when text the view leaves out is inside it. */
+function inWhole(at, cell, gone) {
+    if (!at || !gone)
+        return at;
+    const places = [];
+    let pos = 0;
+    for (const r of cell.runs) {
+        if (!gone(r))
+            for (let i = 0; i < r.text.length; i++)
+                places.push(pos + i);
+        pos += r.text.length;
+    }
+    const start = places[at.start], end = places[at.end - 1] + 1;
+    return end - start === at.end - at.start ? { ...at, start, end } : undefined;
+}
+/** The paragraph the references start at (their heading after the first paragraph, or the bibliography), or Infinity. */
+function referencesStart(t, lines, c) {
+    for (let p = 0; p < lines.length; p++) {
+        if (p > 0 && REFERENCES_HEAD.test(textOf(lines[p], c)))
+            return p;
+        if (lines[p].some((r) => r.obj !== undefined && t.objects[r.obj]?.kind === 'bib'))
+            return p;
+    }
+    return Infinity;
+}
+/** The runs of each paragraph. */
+function splitParas(runs) {
+    const out = [[]];
+    for (const r of runs) {
+        const parts = r.text.split('\n');
+        parts.forEach((x, i) => {
+            if (i)
+                out.push([]);
+            if (x || r.obj !== undefined)
+                out[out.length - 1].push({ ...r, text: r.obj !== undefined ? r.text : x });
+        });
+    }
+    return out;
+}
+/** A paragraph's sentences (split after ". " before a capital), each with its runs. */
+function sentences(runs, c) {
+    const out = [];
+    let cur = [];
+    const flush = () => { if (cur.length)
+        out.push({ text: textOf(cur, c), runs: cur }); cur = []; };
+    for (const r of runs) {
+        if (r.obj !== undefined) {
+            cur.push(r);
+            continue;
+        }
+        let pos = 0;
+        for (const m of r.text.matchAll(/[.!?]\s+(?=[A-Z(])/g)) {
+            cur.push({ ...r, text: r.text.slice(pos, m.index + 1) });
+            flush();
+            pos = m.index + m[0].length;
+        }
+        if (pos < r.text.length)
+            cur.push({ ...r, text: r.text.slice(pos) });
+    }
+    flush();
+    return out;
+}
+/** The manuscript with a finding's value replaced by the SI's (a table cell's number). */
+export function useSiValue(t, f) {
+    const at = f.at;
+    if (!at || at.table === undefined || at.row === undefined || at.col === undefined)
+        return null;
+    const o = t.objects[at.table];
+    if (o?.kind !== 'table')
+        return null;
+    const cell = o.table.rows[at.row]?.[at.col];
+    if (!cell)
+        return null;
+    // (rows added, deleted or sorted since the check: the row there now may be another compound's, with the same yield)
+    if (at.named?.some((x) => cellMark(o.table.rows[at.row][x.col]) !== x.text))
+        return null;
+    const found = yieldValues(f.si)[0];
+    if (!found)
+        return null;
+    // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
+    const cellText = cell.runs.map((r) => r.text).join('');
+    const here = cellText.slice(at.start, at.end);
+    if (!here.endsWith('%') && AMOUNT_UNIT.test(cellText.slice(at.end)))
+        return null;
+    // (the text the check recorded may hold more than the value at this place: "quant. (99%)" has the place of 99%, so the value there is one of those it recorded, not only its first)
+    const was = yieldValues(f.manuscript);
+    if (!/^(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?$/.test(here) || (was.length > 0 && !was.includes(yieldValues(here)[0])))
+        return null;
+    // (the cell's % sign kept after a number; "quant." takes its place)
+    const pct = /\s*%$/.exec(here)?.[0] ?? '';
+    const value = found === 'quant.' ? found : found + pct;
+    let pos = 0;
+    const runs = cell.runs.map((r) => {
+        const s = pos, e = pos + r.text.length;
+        pos = e;
+        if (at.end <= s || at.start >= e)
+            return r;
+        const a = Math.max(at.start, s) - s, b = Math.min(at.end, e) - s;
+        return { ...r, text: r.text.slice(0, a) + (at.start >= s ? value : '') + r.text.slice(b) };
+    }).filter((r) => r.text);
+    const rows = o.table.rows.map((row, i) => (i === at.row ? row.map((c, k) => (k === at.col ? { ...c, runs } : c)) : row));
+    return { ...t, objects: { ...t.objects, [at.table]: { ...o, table: { ...o.table, rows } } } };
+}
+/** A new SI field. */
+export function siField(what, target, view) {
+    return { kind: 'si', what, key: target.key, text: (what === 'page' ? view.pages.get(target.key) : target.label) ?? '??' };
+}
+/** How often each SI compound is mentioned in the manuscript (SI fields and typed bold numbers). */
+export function mentionCounts(t, view, gone) {
+    const c = ctxOf(t, view, gone);
+    const counts = new Map();
+    for (const m of allMentions(c))
+        if (m.inSi)
+            counts.set(m.key, (counts.get(m.key) ?? 0) + 1);
+    return counts;
+}
+/** Each compound's yield, ee, dr and name as typed in the SI (for the check). */
+export function siDataOf(p) {
+    const out = new Map();
+    const part = (v, k) => (v && typeof v === 'object' && !Array.isArray(v) ? partText(v[k]).trim() : '');
+    for (const c of p.compounds) {
+        const v = valuesOf(c);
+        // (only fields on the compound's page: one taken off isn't in the SI, so there is nothing to compare)
+        const on = new Set(fieldKeys(c));
+        const d = {};
+        const y = on.has('yield') ? part(v.yield, 'percent') : '';
+        if (y)
+            d.yield = y;
+        const ee = on.has('ee') ? part(v.ee, 'value') : '';
+        if (ee)
+            d.ee = ee;
+        const dr = on.has('dr') ? part(v.dr, 'value') : '';
+        if (dr)
+            d.dr = dr;
+        const name = printedName(c);
+        if (name)
+            d.name = name;
+        out.set(c.id, d);
+    }
+    return out;
+}
+/** The SI compound a compound number in the text is (by the letters typed after it), with the ID it shows; null when it isn't linked. */
+export function numberKey(t, obj, gone) {
+    const runs = gone ? t.runs.filter((r) => !gone(r)) : t.runs;
+    const i = runs.findIndex((r) => r.obj === obj);
+    if (i < 0)
+        return null;
+    const seq = numberSeq(runs[i], t.objects);
+    if (seq === null)
+        return null;
+    const next = runs[i + 1];
+    const letters = next && next.obj === undefined ? LETTERS.exec(next.text)?.[0] ?? '' : '';
+    const o = t.objects[seq];
+    const key = o?.kind === 'seq' ? o.si?.[letters] : undefined;
+    return key ? { key, id: (fieldTexts(t, undefined, undefined, gone).get(obj) ?? '') + letters } : null;
+}
+/** A compound number field (a Compound seq, or a reference to one). */
+export const isCompoundNumber = (t, obj) => numberSeq({ text: OBJECT_CHAR, obj }, t.objects) !== null;

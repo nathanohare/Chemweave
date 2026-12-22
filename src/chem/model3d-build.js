@@ -1,0 +1,387 @@
+// 3-D models of molecules: OpenChemLib (BSD-3, Idorsia) builds conformers from its torsion
+// library and relaxes each with the MMFF94s+ force field. Runs in the 3-D worker (and in tests).
+//
+// Two tiers here: Quick (a dozen likely conformers, the default) and Conformer Search (hundreds
+// of starting points, each relaxed, duplicates dropped by their fitted heavy-atom RMSD, ranked
+// within an energy window with Boltzmann populations). xTB refining and Gaussian/ORCA input are
+// in xtb.ts and qm-input.ts.
+import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
+import { DEFAULT_SEARCH, finiteEnergies, fittedRmsd, withPopulations } from './conformer-rank';
+export { DEFAULT_SEARCH, fittedRmsd, withPopulations } from './conformer-rank';
+/**
+ * The molfile with its stereocentres read as drawn (the chiral flag set). Without it OpenChemLib
+ * takes them as racemic, and a 3-D model may come out as the mirror image of the drawing. A V3000
+ * file with enhanced stereo groups (AND, OR) is left as it says.
+ */
+export function absoluteMolfile(molblock) {
+    const lines = molblock.split('\n');
+    if (lines.length > 3 && /V2000\s*$/.test(lines[3]) && lines[3].length >= 15) {
+        lines[3] = lines[3].slice(0, 12) + '  1' + lines[3].slice(15);
+        return lines.join('\n');
+    }
+    // (any spaces after "M  V30", as some writers put more)
+    if (/M {2}V30 +COUNTS/.test(molblock) && !/STE(RAC|REL)/.test(molblock)) {
+        return molblock.replace(/^(M {2}V30 +COUNTS +\d+ +\d+ +\d+ +\d+) +\d+/m, '$1 1');
+    }
+    return molblock;
+}
+/** Stereocentres and diastereotopic CH2 carbons of a molecule (heavy-atom indices, molfile order). */
+export function ch2Flags(mol) {
+    const m = mol.getCompactCopy();
+    m.ensureHelperArrays(Molecule.cHelperCIP);
+    const n = m.getAtoms();
+    const stereo = [];
+    for (let i = 0; i < n; i++)
+        if (m.getAtomicNo(i) > 1 && m.isAtomStereoCenter(i))
+            stereo.push(i);
+    // OpenChemLib gives the two hydrogens of a carbon different IDs when they are diastereotopic
+    m.addImplicitHydrogens();
+    const ids = m.getDiastereotopicAtomIDs();
+    m.ensureHelperArrays(Molecule.cHelperNeighbours);
+    const hs = new Map();
+    for (let k = 0; k < m.getAllAtoms(); k++) {
+        if (m.getAtomicNo(k) !== 1 || !m.getAllConnAtoms(k))
+            continue;
+        const c = m.getConnAtom(k, 0);
+        hs.set(c, [...(hs.get(c) ?? []), k]);
+    }
+    const diaCH2 = [];
+    for (const [c, l] of hs)
+        if (m.getAtomicNo(c) === 6 && l.length === 2 && m.getAllConnAtoms(c) === 4 && ids[l[0]] !== ids[l[1]])
+            diaCH2.push(c);
+    return { stereo, diaCH2: diaCH2.sort((p, q) => p - q) };
+}
+/**
+ * Lone ions with no bonds and no hydrogens (Cl⁻, Br⁻, K⁺ ...) are left out of the conformer
+ * search: OpenChemLib's conformer generator throws on a molecule that has one next to a fragment
+ * with rotatable bonds (OpenChemLib 9.25.1). Returns the molecule to search and the ions' indices.
+ */
+export function withoutLoneIons(mol) {
+    mol.ensureHelperArrays(Molecule.cHelperNeighbours);
+    const ions = [];
+    for (let i = 0; i < mol.getAllAtoms(); i++) {
+        if (mol.getAtomicNo(i) > 1 && mol.getAllConnAtoms(i) === 0 && mol.getImplicitHydrogens(i) === 0)
+            ions.push(i);
+    }
+    if (!ions.length || ions.length === mol.getAllAtoms())
+        return { core: mol, ions: [] };
+    const core = mol.getCompactCopy();
+    core.deleteAtoms(ions);
+    return { core, ions };
+}
+/**
+ * A conformer of the search molecule with the lone ions put back in their places in the atom
+ * order (so atom numbers still match the molfile): each sits 3 Å from the oppositely charged atom
+ * nearest the molecule's middle (or the outermost atom when there is none), on the side clear of
+ * the other atoms.
+ */
+export function putBackIons(c, mol, ions) {
+    if (!ions.length)
+        return c;
+    const heavyIn = mol.getAllAtoms(), n = c.getAllAtoms();
+    const coreIndex = [];
+    for (let i = 0, k = 0; i < heavyIn; i++)
+        coreIndex.push(ions.includes(i) ? -1 : k++);
+    const out = new Molecule(n + ions.length, c.getAllBonds());
+    const at = new Array(n);
+    const copyAtom = (k) => {
+        const a = out.addAtom(c.getAtomicNo(k));
+        out.setAtomCharge(a, c.getAtomCharge(k));
+        // (and its isotope label, which a QM input asks for)
+        out.setAtomMass(a, c.getAtomMass(k));
+        out.setAtomX(a, c.getAtomX(k));
+        out.setAtomY(a, c.getAtomY(k));
+        out.setAtomZ(a, c.getAtomZ(k));
+        at[k] = a;
+    };
+    const coreHeavy = heavyIn - ions.length;
+    const mid = [0, 0, 0];
+    for (let k = 0; k < n; k++) {
+        mid[0] += c.getAtomX(k) / n;
+        mid[1] += c.getAtomY(k) / n;
+        mid[2] += c.getAtomZ(k) / n;
+    }
+    const used = new Set();
+    const placed = [];
+    for (let k = 0; k < n; k++)
+        placed.push([c.getAtomX(k), c.getAtomY(k), c.getAtomZ(k)]);
+    for (let i = 0; i < heavyIn; i++) {
+        if (coreIndex[i] >= 0) {
+            copyAtom(coreIndex[i]);
+            continue;
+        }
+        const q = mol.getAtomCharge(i);
+        let best = -1, bestD = Infinity;
+        for (let k = 0; k < coreHeavy; k++) {
+            if (used.has(k) || !q || Math.sign(c.getAtomCharge(k)) !== -Math.sign(q))
+                continue;
+            const d = Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+            if (d < bestD) {
+                bestD = d;
+                best = k;
+            }
+        }
+        if (best < 0) {
+            for (let k = 0; k < n; k++) {
+                const d = -Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+                if (!used.has(k) && d < bestD) {
+                    bestD = d;
+                    best = k;
+                }
+            }
+        }
+        // (more ions than atoms in the rest: an atom already used takes another ion, on its clear side,
+        // by the same rule: the oppositely charged atom nearest the middle, else the outermost atom)
+        // (every one looked at, not the first found: the nearest the middle wins)
+        if (best < 0) {
+            let near = -1, nearD = Infinity;
+            for (let k = 0; k < coreHeavy; k++) {
+                if (!q || Math.sign(c.getAtomCharge(k)) !== -Math.sign(q))
+                    continue;
+                const d = Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+                if (d < nearD) {
+                    nearD = d;
+                    near = k;
+                }
+            }
+            if (near >= 0) {
+                best = near;
+                bestD = nearD;
+            }
+        }
+        if (best < 0) {
+            for (let k = 0; k < n; k++) {
+                const d = -Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+                if (d < bestD) {
+                    bestD = d;
+                    best = k;
+                }
+            }
+        }
+        if (best >= 0)
+            used.add(best);
+        // the spot 3 Å from that atom that is farthest from every other atom (a few dozen directions);
+        // with no atoms in the rest at all (ions only), 3 Å from the origin, clear of the ions placed
+        const p = best >= 0 ? [c.getAtomX(best), c.getAtomY(best), c.getAtomZ(best)] : [0, 0, 0];
+        let spot = p, spotD = -1;
+        for (let t = 0; t < 64; t++) {
+            const y = 1 - (2 * t + 1) / 64, r = Math.sqrt(1 - y * y), phi = t * 2.399963;
+            const x = [p[0] + 3 * r * Math.cos(phi), p[1] + 3 * y, p[2] + 3 * r * Math.sin(phi)];
+            let dmin = Infinity;
+            for (const o of placed)
+                dmin = Math.min(dmin, Math.hypot(x[0] - o[0], x[1] - o[1], x[2] - o[2]));
+            if (dmin > spotD) {
+                spotD = dmin;
+                spot = x;
+            }
+        }
+        placed.push(spot);
+        const a = out.addAtom(mol.getAtomicNo(i));
+        out.setAtomCharge(a, q);
+        out.setAtomMass(a, mol.getAtomMass(i));
+        out.setAtomX(a, spot[0]);
+        out.setAtomY(a, spot[1]);
+        out.setAtomZ(a, spot[2]);
+    }
+    for (let k = coreHeavy; k < n; k++)
+        copyAtom(k);
+    for (let b = 0; b < c.getAllBonds(); b++) {
+        const nb = out.addBond(at[c.getBondAtom(0, b)], at[c.getBondAtom(1, b)]);
+        out.setBondType(nb, c.getBondType(b));
+    }
+    return out;
+}
+/**
+ * A conformer search: up to `opts.starts` starting conformers (OpenChemLib's adaptive random
+ * torsion sets, so it moves on from torsions that clash), each relaxed with MMFF94s+; the ones
+ * that come out the same (fitted heavy-atom RMSD under `opts.rmsd` and within 0.1 kcal/mol) kept
+ * once, lowest energy first, within `opts.window` of the lowest, with their populations.
+ */
+export function searchModel(molblock, opts, seed = 1) {
+    const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+    if (!mol.getAllAtoms())
+        return null;
+    const { core, ions } = withoutLoneIons(mol);
+    const gen = new ConformerGenerator(seed);
+    if (!gen.initializeConformers(core, { strategy: ConformerGenerator.STRATEGY_ADAPTIVE_RANDOM, maxTorsionSets: Math.max(1000, opts.starts * 10) }))
+        return null;
+    const found = [];
+    let shape = null, tried = 0;
+    for (; tried < opts.starts; tried++) {
+        const g = gen.getNextConformerAsMolecule();
+        if (!g)
+            break;
+        let energy = null;
+        try {
+            const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
+            ff.minimise({ maxIts: 6000 });
+            energy = ff.getTotalEnergy();
+        }
+        catch {
+            energy = null;
+        }
+        const c = putBackIons(g, mol, ions);
+        shape ??= c.getCompactCopy();
+        const xyz = [];
+        for (let i = 0; i < c.getAllAtoms(); i++)
+            xyz.push(c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i));
+        found.push({ xyz, energy });
+        if (opts.progress && (tried + 1) % 10 === 0)
+            opts.progress(tried + 1, opts.starts);
+    }
+    if (!shape || !found.length)
+        return null;
+    const model = describe(shape);
+    return { ...model, conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: 'MMFF94s+', starts: tried };
+}
+/**
+ * The conformers found, lowest energy first, each shape once: two within 0.1 kcal/mol whose heavy
+ * atoms lie within `rmsd` Å of each other after fitting are the same conformer, and so are copies
+ * that differ only by a mirror or by swapping equivalent atoms (counted in its degeneracy). Those
+ * more than `window` kcal/mol above the lowest are left out.
+ */
+function distinct(found, model, shape, rmsd, window, refined = false) {
+    const opts = { rmsd, window };
+    const heavy = model.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0);
+    shape.ensureHelperArrays(Molecule.cHelperSymmetrySimple);
+    const classes = heavy.map((i) => shape.getSymmetryRank(i));
+    found = finiteEnergies(found);
+    if (!found.length)
+        return [];
+    found.sort((p, q) => (p.energy ?? 0) - (q.energy ?? 0));
+    const e0 = found[0].energy;
+    const kept = [];
+    for (const c of found) {
+        if (e0 !== null && c.energy !== null && c.energy - e0 > opts.window)
+            break;
+        const close = (k) => k.energy === null || c.energy === null || Math.abs(k.energy - c.energy) < 0.1;
+        // (`refined`: conformers optimized again (xTB) that come out as one shape keep the most equivalent
+        // forms any of them was found in: each one's degeneracy may already count the others' forms,
+        // so they aren't added)
+        const same = kept.find((k) => close(k) && fittedRmsd(k.xyz, c.xyz, heavy) < opts.rmsd);
+        if (same) {
+            if (refined)
+                same.degeneracy = Math.max(same.degeneracy ?? 1, c.degeneracy ?? 1);
+            continue;
+        }
+        // the same shape with equivalent atoms swapped, or its mirror image: counted, not listed again
+        const profile = distanceProfile(c.xyz, heavy, classes);
+        const twin = kept.find((k) => close(k) && sameProfile(k.profile, profile, opts.rmsd));
+        if (twin) {
+            // each different equivalent form found counts once (finding the same form again doesn't)
+            if (!twin.forms.some((f) => fittedRmsd(f, c.xyz, heavy) < opts.rmsd))
+                twin.forms.push(c.xyz);
+            twin.degeneracy = refined ? Math.max(twin.degeneracy ?? 1, c.degeneracy ?? 1, twin.forms.length) : twin.forms.length;
+            continue;
+        }
+        kept.push({ ...c, profile, forms: [c.xyz] });
+    }
+    return withPopulations(kept.map(({ profile: _p, forms: _f, ...c }) => c));
+}
+/**
+ * Conformers of a model optimized again (by xTB), each shape once, by the search's own test (the
+ * same shape within its RMSD, a mirror image or equivalent atoms swapped), lowest energy first, with
+ * their shares worked out again. The threshold is the search's (DEFAULT_SEARCH.rmsd), as for the
+ * conformers the search itself lists: these are its conformers, moved by the new optimization.
+ */
+export function distinctRefined(model, found) {
+    const shape = new Molecule(model.atoms.length, model.bonds.length);
+    for (const a of model.atoms)
+        shape.setAtomCharge(shape.addAtom(a.z), a.charge);
+    for (const b of model.bonds) {
+        shape.addOrChangeBond(b.a, b.b, b.aromatic ? Molecule.cBondTypeDelocalized : b.order === 3 ? Molecule.cBondTypeTriple : b.order === 2 ? Molecule.cBondTypeDouble : Molecule.cBondTypeSingle);
+    }
+    return distinct(found, model, shape, DEFAULT_SEARCH.rmsd, Infinity, true);
+}
+/**
+ * A conformer's shape without its atom numbering or handedness: the heavy atoms' distances, grouped
+ * by the pair of symmetry classes they join and sorted. Two conformers that differ only by swapping
+ * equivalent atoms, or by a mirror, have the same profile.
+ */
+function distanceProfile(xyz, heavy, classes) {
+    const groups = new Map();
+    for (let i = 0; i < heavy.length; i++) {
+        for (let j = i + 1; j < heavy.length; j++) {
+            const a = heavy[i], b = heavy[j];
+            const d = Math.hypot(xyz[3 * a] - xyz[3 * b], xyz[3 * a + 1] - xyz[3 * b + 1], xyz[3 * a + 2] - xyz[3 * b + 2]);
+            const key = classes[i] < classes[j] ? `${classes[i]}-${classes[j]}` : `${classes[j]}-${classes[i]}`;
+            let g = groups.get(key);
+            if (!g)
+                groups.set(key, (g = []));
+            g.push(d);
+        }
+    }
+    return [...groups.keys()].sort().map((k) => groups.get(k).sort((x, y) => x - y));
+}
+/** Whether two profiles are the same shape: the root-mean-square difference of their distances under a fifth of `tol` Å. */
+function sameProfile(p, q, tol) {
+    if (p.length !== q.length)
+        return false;
+    let sum = 0, n = 0;
+    for (let g = 0; g < p.length; g++) {
+        if (p[g].length !== q[g].length)
+            return false;
+        for (let k = 0; k < p[g].length; k++) {
+            sum += (p[g][k] - q[g][k]) ** 2;
+            n++;
+        }
+    }
+    return !n || Math.sqrt(sum / n) < tol / 5;
+}
+/** The atoms and bonds of a conformer (with its hydrogens). */
+function describe(shape) {
+    shape.ensureHelperArrays(Molecule.cHelperAll);
+    const atoms = [];
+    for (let i = 0; i < shape.getAllAtoms(); i++) {
+        // (an isotope label kept, so a QM input asks for that nuclide's mass: 0 is the natural mixture)
+        const mass = shape.getAtomMass(i);
+        atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i), ...(mass ? { mass } : {}) });
+    }
+    const bonds = [];
+    for (let b = 0; b < shape.getAllBonds(); b++) {
+        bonds.push({ a: shape.getBondAtom(0, b), b: shape.getBondAtom(1, b), order: shape.getBondOrder(b), aromatic: shape.isAromaticBond(b) });
+    }
+    return { atoms, bonds };
+}
+/** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
+export function buildModel(molblock, count, seed) {
+    const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+    if (!mol.getAllAtoms())
+        return null;
+    const { core, ions } = withoutLoneIons(mol);
+    const gen = new ConformerGenerator(seed);
+    if (!gen.initializeConformers(core))
+        return null;
+    const conformers = [];
+    let shape = null;
+    for (let k = 0; k < count; k++) {
+        const g = gen.getNextConformerAsMolecule();
+        if (!g)
+            break;
+        let energy = null;
+        try {
+            const ff = new ForceFieldMMFF94(g, ForceFieldMMFF94.MMFF94SPLUS);
+            ff.minimise();
+            energy = ff.getTotalEnergy();
+        }
+        catch {
+            energy = null; // no MMFF parameters (most metals): keep the generator's geometry
+        }
+        const c = putBackIons(g, mol, ions);
+        shape ??= c;
+        const xyz = [];
+        for (let i = 0; i < c.getAllAtoms(); i++)
+            xyz.push(c.getAtomX(i), c.getAtomY(i), c.getAtomZ(i));
+        conformers.push({ xyz, energy });
+    }
+    if (!shape || !conformers.length)
+        return null;
+    // minimising often brings two starting points to the same shape: each is listed once
+    const model = describe(shape);
+    let flags = {};
+    try {
+        flags = ch2Flags(mol);
+    }
+    catch { /* the NMR CH2 split is left out */ }
+    return { ...model, ...flags, conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: 'MMFF94s+' };
+}

@@ -1,0 +1,779 @@
+// A compound's spectra page (under the Spectra section in the tree, SPEC §13k.12): its spectra
+// listed (each page of a PDF on its own), the selected one drawn as it prints (its header line, the
+// spectrum, auto-cropped when that is on, at the size of its place on the page, and the structure
+// box on it), and that spectrum's own settings beside it. The box is dragged anywhere on the
+// spectrum and resized by its corners; its parts move together, and Alt-drag moves the ID and
+// caption on their own. Each setting shows whether it follows the Spectra section's (its name in
+// plain type) or is the spectrum's own (in bold, with × to follow the section's again).
+//
+// Saved as SI Assistant saves them, on the spectrum's entry in compound.json: a dragged place
+// always for its page ("pages"), the rest for the page or, for a PDF of several pages, every page
+// of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
+// in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
+import { valuesOf } from '../si/project';
+import { attachmentDir, captionText, clean, effective, headerParts, HEADER_PT, idSizeOf, POSITION_KEYS, SCALE_RANGE, sectionDefaults, shownSize, slotSize, spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, } from '../si/spectra';
+import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { leaveWords, structureFit, structurePicture } from '../si/compile-doc';
+import { spectrumRuns } from '../si/format';
+import { nucleusLabel } from '../si/fields';
+import { addInfo } from './info-tip';
+import { textHeightOf, textWidthOf } from '../si/page-setup';
+import { dragPress } from './drag-press';
+const PT_PX = 1.1; // the preview: pixels to a point at 100 %
+/** The spectrum last shown for each compound (its page opens on it again). */
+const lastShown = new Map();
+/**
+ * Pages of spectrum files drawn lately, for each project open (forgotten with it), by the file's
+ * path and its bytes' length and fingerprint: a file replaced under the same name (a corrected
+ * spectrum added after the old one went to the Trash, or one SI Assistant wrote) is drawn again.
+ * A file that couldn't be read isn't kept, so it is read again next time. At most PAGES_KEPT files.
+ */
+const pagesRead = new WeakMap();
+const PAGES_KEPT = 40;
+/** Keep a file's pages (the most lately used last; the longest unused go). */
+function keepPages(p, path, pages) {
+    let kept = pagesRead.get(p);
+    if (!kept)
+        pagesRead.set(p, (kept = new Map()));
+    kept.delete(path);
+    kept.set(path, pages);
+    while (kept.size > PAGES_KEPT)
+        kept.delete(kept.keys().next().value);
+}
+/** A quick fingerprint of a file's bytes (FNV-1a) with its length. */
+function bytesKey(b) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < b.length; i++) {
+        h ^= b[i];
+        h = Math.imul(h, 0x01000193);
+    }
+    return `${b.length}:${(h >>> 0).toString(16)}`;
+}
+const el = (tag, cls = '', text = '') => {
+    const e = document.createElement(tag);
+    if (cls)
+        e.className = cls;
+    if (text)
+        e.textContent = text;
+    return e;
+};
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const same = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-9 : a === b);
+const SETTINGS = [
+    { key: 'per_page', label: 'Per page', kind: 'choice', group: 'Page', options: [['1', '1'], ['2', '2'], ['4', '4']], tip: 'Spectra on its page (a spectrum that needs another number starts a new page).' },
+    { key: 'orientation', label: 'Orientation', kind: 'choice', group: 'Page', options: [['portrait', 'Portrait'], ['landscape', 'Landscape']], tip: 'Its page portrait or landscape.' },
+    { key: 'header_line', label: 'Header line', kind: 'tick', group: 'Page', tip: 'The line above the spectrum.' },
+    { key: 'auto_crop', label: 'Auto-crop', kind: 'tick', group: 'Page', tip: 'Trim the white margins around the spectrum and scale it to fit.' },
+    { key: 'spectrum_frame', label: 'Frame', kind: 'tick', group: 'Page', tip: 'Draw a frame around the spectrum.' },
+    { key: 'spectrum_frame_width', label: 'Width', reset: 'Frame Width', kind: 'num', group: 'Page', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The frame’s line width in points.', when: 'spectrum_frame' },
+    { key: 'spectrum_frame_color', label: 'Color', reset: 'Frame Color', kind: 'color', group: 'Page', tip: 'The frame’s color.', when: 'spectrum_frame' },
+    { key: 'struct_box', label: 'Show', reset: 'Structure and ID', kind: 'tick', group: 'Structure and ID', tip: 'The compound’s structure and ID on a box over the spectrum.' },
+    { key: 'struct_place', label: 'Place', kind: 'choice', group: 'Structure and ID', options: [['on', 'On the spectrum'], ['auto', 'On blank space'], ['above', 'Above the spectrum'], ['beside', 'Beside the spectrum']], tip: 'On the spectrum: in the selected corner. On blank space: over an empty region as close to that corner as possible (above the spectrum if none fits). Above or beside: outside the spectrum, scaling the spectrum to make room. Manual: placed by dragging on this page; choose another option to reset.' },
+    { key: 'corner', label: 'Corner', kind: 'choice', group: 'Structure and ID', options: [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']], tip: 'The corner for the box unless dragged to a custom position.' },
+    { key: 'struct_scale', label: 'Structure', reset: 'Structure Size', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: '100 % is the structure’s own size, no larger than 1.5 × 1.1 in; the box’s corners resize it too.' },
+    { key: 'auto_shrink', label: 'Shrink to fit', kind: 'tick', group: 'Structure and ID', tip: 'On blank space only: when the structure doesn’t fit any blank space at its size, make it smaller step by step, down to the size beside.' },
+    { key: 'auto_min_scale', label: 'Down to', reset: 'Smallest Size', kind: 'num', group: 'Structure and ID', k: 100, min: 25, max: 400, unit: '%', tip: 'On blank space only: the smallest the structure is made to fit.' },
+    { key: 'id_size', label: 'ID size', kind: 'num', group: 'Structure and ID', k: 1, min: 0, max: 24, unit: 'pt', tip: 'The ID’s size in points; 0 is the text size.' },
+    { key: 'id_bold', label: 'Bold ID', kind: 'tick', group: 'Structure and ID', tip: 'The ID in bold.' },
+    { key: 'caption', label: 'Caption', kind: 'tick', group: 'Structure and ID', tip: 'A caption under the structure, such as “¹H NMR (CDCl₃, 500 MHz)”.' },
+    { key: 'caption_size', label: 'Caption size', kind: 'num', group: 'Structure and ID', k: 1, min: 5, max: 18, step: 0.5, unit: 'pt', tip: 'The caption’s size in points.', when: 'caption' },
+    { key: 'struct_bg', label: 'Background', reset: 'Box Background', kind: 'color', group: 'Structure and ID', tip: 'The box’s background, so the structure reads over the spectrum.' },
+    { key: 'struct_frame', label: 'Box frame', kind: 'tick', group: 'Structure and ID', tip: 'Draw a frame around the box.' },
+    { key: 'struct_frame_width', label: 'Width', reset: 'Box Frame Width', kind: 'num', group: 'Structure and ID', k: 1, min: 0.1, max: 5, step: 0.1, unit: 'pt', tip: 'The box frame’s line width in points.', when: 'struct_frame' },
+    { key: 'struct_frame_color', label: 'Color', reset: 'Box Frame Color', kind: 'color', group: 'Structure and ID', tip: 'The box frame’s color.', when: 'struct_frame' },
+];
+export class SiSpectraPage {
+    host;
+    el = el('div', 'si-card si-spectra-page');
+    entries = [];
+    index = 0;
+    /** File (true) or page (false) settings, for a PDF of several pages. */
+    wholeFile = false;
+    list = el('div', 'si-spectra-list');
+    stage = el('div', 'si-spectra-stage');
+    settings = el('div', 'si-spectra-settings');
+    /** The compound's structure as the box shows it: its drawing's SVG, or its picture's data URL (a picture-only compound). */
+    structure = null;
+    constructor(host) {
+        this.host = host;
+        const c = host.compound;
+        const h = el('h2', 'si-title');
+        h.append(el('b', 'si-cid', host.idOf(c)), document.createTextNode(' Spectra'));
+        addInfo(h, 'Preview of this compound’s spectra as they print in the Spectra section. Select a spectrum on the left; drag the structure box anywhere on the spectrum and resize it by its corners (Alt-drag moves the ID and caption independently). Settings below override the Spectra section defaults; bold settings are overridden for this spectrum (click × to inherit again). Use the Spectrum ribbon tab to reorder spectra and switch between this page and the whole file.');
+        // (back to the compound's data page: its fields, peak reports and spectra files)
+        const data = el('button', 'si-chip si-chip-btn si-spectra-data', 'Go To Data Page');
+        data.type = 'button';
+        data.title = 'Open this compound’s data page: its fields, peak reports and spectra files';
+        data.addEventListener('click', () => host.openData());
+        h.append(data);
+        const body = el('div', 'si-spectra-body');
+        const right = el('div', 'si-spectra-right');
+        right.append(this.stage, this.settings);
+        body.append(this.list, right);
+        this.el.append(h, body);
+        this.list.append(el('p', 'muted si-note', 'Reading the spectra…'));
+        void this.load();
+        void leaveWords(this.p).then((w) => { this.words = w; if (w.size)
+            this.renderStage(); }, () => { });
+    }
+    get p() { return this.host.project; }
+    /** The project's own words, printed as written (its dictionary), once read. */
+    words = new Set();
+    /** A header line or caption with its superscripts, subscripts and italics, as Compile prints it. */
+    printed(parts, made) {
+        return spectrumRuns(parts, made, this.p.settings.format_text !== false, { words: this.words }).map((r) => {
+            const t = document.createTextNode(r.text);
+            const tag = r.valign === 'super' ? 'sup' : r.valign === 'sub' ? 'sub' : r.italic ? 'i' : null;
+            if (!tag)
+                return t;
+            const x = el(tag);
+            x.append(t);
+            return x;
+        });
+    }
+    get defaults() { return sectionDefaults(this.host.section, this.p.settings); }
+    get current() { return this.entries[this.index] ?? null; }
+    get several() { return (this.current?.pages ?? 1) > 1; }
+    get scope() { return this.several && this.wholeFile ? 'file' : 'page'; }
+    /** What the ribbon needs: the file's place in the order, and the scope. */
+    get state() {
+        const files = this.files();
+        const at = this.fileIndex();
+        const own = Object.keys(this.own()).length > 0;
+        const page = this.pageOwn();
+        return { up: at > 0, down: at >= 0 && at < files.length - 1, manual: Array.isArray(this.host.compound.data.spectra_order), several: this.several, scope: this.scope, own, moved: POSITION_KEYS.some((k) => k in page) };
+    }
+    // ------------------------------------------------------------------ reading
+    async load() {
+        const c = this.host.compound;
+        const out = [];
+        for (const [key, item] of spectrumItems(c)) {
+            const file = String(item.file ?? '');
+            if (!file)
+                continue;
+            const path = `${c.folder}/${attachmentDir(c, key)}/${file}`;
+            let kept = pagesRead.get(this.p);
+            if (!kept)
+                pagesRead.set(this.p, (kept = new Map()));
+            const bytes = await this.p.folder.readBytes(path).catch(() => null);
+            const bkey = bytes ? bytesKey(bytes) : '';
+            let pages = null;
+            const hit = kept.get(path);
+            if (bytes && hit?.key === bkey) {
+                pages = hit.pages;
+                kept.delete(path);
+                kept.set(path, hit); // (the most lately used last)
+            }
+            else if (bytes) {
+                if (/\.pdf$/i.test(file))
+                    pages = await this.host.pdfPages(bytes).catch(() => null);
+                else {
+                    const mime = pictureMime(file, bytes);
+                    const px = mime ? imageSize(bytes, mime) : null;
+                    pages = mime && px && px.w > 0 ? [{ src: dataUrl(bytes, mime), w: px.w, h: px.h }] : null;
+                }
+                kept.delete(path);
+                // (pages that could not be drawn are tried again next time, not kept)
+                if (pages && !pages.some((pg) => pg.failed)) {
+                    keepPages(this.p, path, { key: bkey, pages });
+                }
+            }
+            if (!pages?.length) {
+                out.push({ key, item, file, page: 1, pages: 1, src: null, aspect: 1.3, crop: null, problem: pages === null ? 'This file is missing or can’t be read as a picture or PDF.' : 'This PDF has no pages.' });
+                continue;
+            }
+            // (a page that could not be drawn keeps its place and number, and says so)
+            pages.forEach((pg, i) => out.push({ key, item, file, page: i + 1, pages: pages.length, src: pg.failed ? null : pg.src, aspect: pg.h / pg.w, crop: null, ...(pg.failed ? { problem: `Page ${i + 1} of this PDF could not be drawn; Compile prints a box in its place.` } : {}) }));
+        }
+        this.entries = out;
+        const last = lastShown.get(c.id);
+        const found = out.findIndex((e) => `${e.key}/${e.file}/${e.page}` === last);
+        this.index = found >= 0 ? found : 0;
+        const mol = this.p.hasStructure(c) ? await this.p.readStructure(c).catch(() => '') : '';
+        const contents = mol ? this.host.contentsOf(mol) : null;
+        const svg = mol ? this.host.pictureOf(mol) : null;
+        this.structure = svg ? { svg, own: contents ? this.host.sizeOf(contents) : null } : null;
+        // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's first page)
+        const st = valuesOf(c).structure;
+        const file = svg || !st || typeof st !== 'object' ? '' : String(st.image_override ?? '');
+        if (file) {
+            const path = `${c.folder}/${file}`;
+            const bytes = await this.p.folder.readBytes(path).catch(() => null);
+            const pdf = bytes && /\.pdf$/i.test(file) ? await this.structurePage(path, bytes) : null;
+            const pic = pdf ? (pdf.failed ? null : { src: pdf.src, ...structureFit(pdf) }) : bytes ? structurePicture(file, bytes) : null;
+            if (pic)
+                this.structure = { src: pic.src, own: { w: pic.w, h: pic.h } };
+        }
+        this.render();
+    }
+    /** The first page of a structure kept as a PDF, drawn once for its bytes (pagesRead). */
+    async structurePage(path, bytes) {
+        const key = bytesKey(bytes);
+        path += '#1'; // (its first page only: never taken for the whole file's pages, should a spectrum name it too)
+        const hit = pagesRead.get(this.p)?.get(path);
+        if (hit?.key === key)
+            return hit.pages[0];
+        const page = (await this.host.pdfPages(bytes, 1).catch(() => null))?.[0] ?? null;
+        if (page && !page.failed)
+            keepPages(this.p, path, { key, pages: [page] });
+        return page;
+    }
+    // ------------------------------------------------------------------ the spectrum's settings
+    pageOwn(e = this.current) {
+        if (!e)
+            return {};
+        const pages = e.item.pages;
+        return isObj(pages) ? clean(pages[String(e.page)], true) : {};
+    }
+    fileOwn(e = this.current) { return e ? clean(e.item.layout, false, true) : {}; }
+    /** This scope's own settings. */
+    own() { return this.scope === 'file' ? this.fileOwn() : this.pageOwn(); }
+    /** What this scope would have without its own: the section's, and the file's when changing a page. */
+    inherited() { return this.scope === 'file' ? this.defaults : { ...this.defaults, ...this.fileOwn() }; }
+    /** The structure box was dragged to a place of its own on this page (Place shows Manual). */
+    dragged(e = this.current) { const eff = this.effective(e); return eff.struct_box && eff.x !== undefined && eff.y !== undefined; }
+    effective(e = this.current) { return e ? effective(this.defaults, e.item, String(e.page)) : this.defaults; }
+    /** Keep a scope's own settings on the spectrum's entry (an empty one taken off), and save the compound. */
+    async write(own, scope = this.scope) {
+        const e = this.current;
+        if (!e)
+            return;
+        const item = e.item;
+        if (scope === 'file') {
+            if (Object.keys(own).length)
+                item.layout = own;
+            else
+                delete item.layout;
+        }
+        else {
+            const pages = isObj(item.pages) ? { ...item.pages } : {};
+            if (Object.keys(own).length)
+                pages[String(e.page)] = own;
+            else
+                delete pages[String(e.page)];
+            if (Object.keys(pages).length)
+                item.pages = pages;
+            else
+                delete item.pages;
+        }
+        await this.host.act(() => this.p.saveCompound(this.host.compound));
+        this.render();
+    }
+    /** A setting changed: the scope's own when it differs from what it would follow. */
+    async set(key, value) {
+        const own = { ...this.own() };
+        if (same(this.inherited()[key], value))
+            delete own[key];
+        else
+            own[key] = value;
+        // (a place chosen takes the box from where it was dragged: on this page, or on every page of the file)
+        if (key === 'struct_place') {
+            for (const k of ['x', 'y'])
+                delete own[k];
+            if (this.scope === 'file')
+                this.dropDragged();
+        }
+        await this.write(own);
+    }
+    /** Take the dragged place off every page of this spectrum's file (saved with the next write). */
+    dropDragged() {
+        const item = this.current?.item;
+        if (!item || !isObj(item.pages))
+            return;
+        const pages = {};
+        for (const [n, v] of Object.entries(item.pages)) {
+            if (!isObj(v)) {
+                pages[n] = v;
+                continue;
+            }
+            const rest = { ...v };
+            delete rest.x;
+            delete rest.y;
+            if (Object.keys(rest).length)
+                pages[n] = rest;
+        }
+        if (Object.keys(pages).length)
+            item.pages = pages;
+        else
+            delete item.pages;
+    }
+    /** Follow the section (and the file) again: one setting, or every one of this scope (with a dragged place). */
+    async reset(key) {
+        const own = { ...this.own() };
+        if (key)
+            delete own[key];
+        else
+            for (const k of Object.keys(own))
+                if (!POSITION_KEYS.includes(k))
+                    delete own[k];
+        await this.write(own);
+    }
+    /** Take the dragged place off (this page, or every page of the file), the box going where its Place puts it. */
+    async undrag() {
+        const own = { ...this.own() };
+        delete own.x;
+        delete own.y;
+        if (this.scope === 'file')
+            this.dropDragged();
+        await this.write(own);
+    }
+    /** Put the box back in its corner and the ID and caption under the structure. */
+    async resetPlace() {
+        const page = { ...this.pageOwn() };
+        for (const k of POSITION_KEYS)
+            delete page[k];
+        await this.write(page, 'page');
+    }
+    // ------------------------------------------------------------------ order
+    files() {
+        const seen = new Set();
+        const out = [];
+        for (const e of this.entries) {
+            const k = `${e.key}\u0000${e.file}`;
+            if (!seen.has(k)) {
+                seen.add(k);
+                out.push([e.key, e.file]);
+            }
+        }
+        return out;
+    }
+    fileIndex() { const e = this.current; return e ? this.files().findIndex(([k, f]) => k === e.key && f === e.file) : -1; }
+    async move(step) {
+        const files = this.files();
+        const at = this.fileIndex();
+        const to = at + step;
+        if (at < 0 || to < 0 || to >= files.length)
+            return;
+        [files[at], files[to]] = [files[to], files[at]];
+        this.host.compound.data.spectra_order = files.map(([k, f]) => [k, f]);
+        this.remember();
+        await this.host.act(() => this.p.saveCompound(this.host.compound));
+        this.reorder();
+    }
+    async automaticOrder() {
+        delete this.host.compound.data.spectra_order;
+        this.remember();
+        await this.host.act(() => this.p.saveCompound(this.host.compound));
+        this.reorder();
+    }
+    /**
+     * The list in the order the compound's spectra now print in: only the order changed, so the files
+     * are not read (and fingerprinted) again; the one shown stays the one shown.
+     */
+    reorder() {
+        const cur = this.current;
+        const order = spectrumItems(this.host.compound).map(([, i]) => i);
+        const rank = (e) => { const r = order.indexOf(e.item); return r < 0 ? order.length : r; };
+        this.entries = this.entries.map((e, n) => ({ e, n })).sort((a, b) => rank(a.e) - rank(b.e) || a.n - b.n).map((x) => x.e);
+        this.index = Math.max(0, cur ? this.entries.indexOf(cur) : 0);
+        this.render();
+    }
+    setScope(file) { this.wholeFile = file; this.render(); }
+    /** The ribbon's Spectrum tab. */
+    async command(cmd) {
+        if (this.p.readOnly && cmd !== 'section') {
+            this.host.flash('This SI project is open read-only.');
+            return;
+        }
+        switch (cmd) {
+            case 'up':
+                await this.move(-1);
+                return;
+            case 'down':
+                await this.move(1);
+                return;
+            case 'auto':
+                await this.automaticOrder();
+                return;
+            case 'scope-page':
+                this.setScope(false);
+                return;
+            case 'scope-file':
+                this.setScope(true);
+                return;
+            case 'reset':
+                await this.reset();
+                return;
+            case 'reset-place':
+                await this.resetPlace();
+                return;
+            case 'section':
+                this.host.openSection();
+                return;
+        }
+    }
+    remember() { const e = this.current; if (e)
+        lastShown.set(this.host.compound.id, `${e.key}/${e.file}/${e.page}`); }
+    // ------------------------------------------------------------------ drawing
+    render() {
+        this.renderList();
+        this.renderStage();
+        this.renderSettings();
+        this.host.chosen(this);
+    }
+    renderList() {
+        this.list.replaceChildren();
+        if (!this.entries.length) {
+            this.list.append(el('p', 'muted si-note', 'No spectra yet: add them in the compound’s Spectra field.'));
+            return;
+        }
+        this.entries.forEach((e, i) => {
+            const b = el('button', 'si-spectra-item');
+            b.type = 'button';
+            const type = nucleusLabel(String(e.item.type || e.file));
+            b.append(el('span', 'si-spectra-type', type), el('span', 'si-spectra-file', e.pages > 1 ? `${e.file} · page ${e.page}` : e.file));
+            const has = Object.keys(this.pageOwn(e)).length + Object.keys(this.fileOwn(e)).length > 0;
+            if (has) {
+                const m = el('span', 'si-spectra-own', '•');
+                m.title = 'Has settings of its own';
+                b.append(m);
+            }
+            b.classList.toggle('on', i === this.index);
+            b.setAttribute('aria-pressed', String(i === this.index));
+            b.addEventListener('click', () => { this.index = i; this.remember(); this.render(); });
+            this.list.append(b);
+        });
+    }
+    /**
+     * The spectrum's place on the page (points), the spectrum in it, and the box on it or beside it,
+     * as the compiled SI sets them out (SI Assistant's issue #1: on, on blank space, above, beside).
+     * `eff` is the settings with an automatic place worked out.
+     */
+    geometry(e, eff0) {
+        const landscape = eff0.orientation === 'landscape';
+        // the page less its margins (Project Settings ▸ Page), as the compiled SI sets the spectra out;
+        // upright, less room for the section's heading
+        const settings = this.p.settings;
+        const body = landscape ? { w: textWidthOf(settings, true), h: textHeightOf(settings, true) } : { w: textWidthOf(settings), h: textHeightOf(settings) - 40 };
+        const slot = slotSize(body.w, body.h, eff0.per_page, landscape);
+        const headH = eff0.header_line ? HEADER_PT * 1.25 + 2 * 3.6 + 3 : 0;
+        const crop = eff0.auto_crop ? e.crop : null;
+        const id = this.host.idOf(this.host.compound);
+        const idSize = idSizeOf(eff0);
+        const caption = eff0.caption ? captionText(this.host.compound, e.item) : '';
+        const boxAt = (sc) => structureBoxSize(structureSize(this.structure?.own ?? null, sc), id, idSize, caption, eff0.caption_size);
+        const room = { w: slot.w, h: Math.max(10, slot.h - headH) };
+        let eff = eff0;
+        let spot = eff0.struct_box ? boxSpot(eff0) : 'on';
+        if (eff0.struct_box && eff0.struct_place === 'auto' && (eff0.x === undefined || eff0.y === undefined)) {
+            // (where the spectrum has ink: read once, then drawn again)
+            if (e.ink === undefined && e.src) {
+                e.ink = null;
+                void this.host.inkMap(e.src).catch(() => null).then((m) => { e.ink = m ?? false; if (this.current === e)
+                    this.renderStage(); });
+            }
+            const got = e.ink ? autoPlace(cropInk(e.ink, crop), shownSize(room, e.aspect, crop), boxAt, eff0.struct_scale, eff0.corner, eff0.auto_shrink, eff0.auto_min_scale) : null;
+            if (got)
+                eff = { ...eff0, x: got.x, y: got.y, struct_scale: got.scale };
+            // (fits no blank space, or the spectrum couldn't be read: above it, as Compile puts it)
+            else if (e.ink !== null && e.ink !== undefined)
+                spot = 'above';
+        }
+        const size = structureSize(this.structure?.own ?? null, eff.struct_scale);
+        const box = eff.struct_box ? boxAt(eff.struct_scale) : { w: 0, h: 0 };
+        const shown = shownSize(roomBeside(room, spot, box), e.aspect, crop);
+        const groupW = spot === 'beside' ? shown.w + PLACE_GAP + box.w : shown.w;
+        const spec = { x: (slot.w - groupW) / 2, y: headH + (spot === 'above' ? box.h + PLACE_GAP : 0), w: shown.w, h: shown.h };
+        const at = spot === 'above' ? { x: (slot.w - box.w) / 2, y: headH } : spot === 'beside' ? { x: spec.x + shown.w + PLACE_GAP, y: spec.y } : structureBoxAt(eff, spec, box);
+        // (where the spectrum is once the box is on it: a box dragged from above lands where it is dropped)
+        const shownOn = shownSize(room, e.aspect, crop);
+        const specOn = spot === 'on' ? spec : { x: (slot.w - shownOn.w) / 2, y: headH, w: shownOn.w, h: shownOn.h };
+        return { slot, headH, spec, specOn, size, id, idSize, caption, box: { ...box, ...at }, crop, eff, spot };
+    }
+    renderStage() {
+        const e = this.current;
+        this.stage.replaceChildren();
+        if (!e)
+            return;
+        if (e.problem) {
+            this.stage.append(el('p', 'muted si-note', e.problem));
+            return;
+        }
+        const eff = this.effective(e);
+        // auto-crop: find the spectrum's margins once
+        if (eff.auto_crop && e.src && e.crop === null) {
+            void this.host.contentBox(e.src).then((c) => { if (c) {
+                e.crop = c;
+                if (this.current === e)
+                    this.renderStage();
+            } }).catch(() => { });
+        }
+        const g = this.geometry(e, eff);
+        // (as large as fits the stage's width too: a landscape page is wider than the stage in a narrow window)
+        const pad = this.stage.isConnected ? parseFloat(getComputedStyle(this.stage).paddingLeft) + parseFloat(getComputedStyle(this.stage).paddingRight) : 0;
+        const room = this.stage.clientWidth - (pad || 0);
+        const k = Math.min(PT_PX, 520 / g.slot.h, room > 0 ? room / g.slot.w : Infinity);
+        const paper = el('div', 'si-spectra-paper');
+        paper.style.width = `${g.slot.w * k}px`;
+        paper.style.height = `${g.slot.h * k}px`;
+        if (eff.header_line) {
+            const head = el('div', 'si-spectra-head');
+            head.append(...this.printed(headerParts(this.host.compound, e.item, g.id, e.page), !String(e.item.title ?? '').trim()));
+            head.style.fontSize = `${HEADER_PT * k}px`;
+            paper.append(head);
+        }
+        // the spectrum (the part shown when cropped)
+        const view = el('div', 'si-spectra-view');
+        Object.assign(view.style, { left: `${g.spec.x * k}px`, top: `${g.spec.y * k}px`, width: `${g.spec.w * k}px`, height: `${g.spec.h * k}px` });
+        if (eff.spectrum_frame)
+            view.style.outline = `${Math.max(1, eff.spectrum_frame_width * k)}px solid ${eff.spectrum_frame_color}`;
+        const img = el('img');
+        img.src = e.src;
+        img.alt = '';
+        img.draggable = false;
+        const [l, t, r, b] = g.crop ?? [0, 0, 1, 1];
+        /** The spectrum drawn at `sp` (its place with the box above it, or on it while that box is dragged there). */
+        const showAt = (sp) => {
+            Object.assign(view.style, { left: `${sp.x * k}px`, top: `${sp.y * k}px`, width: `${sp.w * k}px`, height: `${sp.h * k}px` });
+            const iw = (sp.w * k) / (r - l), ih = (sp.h * k) / (b - t);
+            Object.assign(img.style, { width: `${iw}px`, height: `${ih}px`, left: `${-l * iw}px`, top: `${-t * ih}px` });
+        };
+        showAt(g.spec);
+        view.append(img);
+        paper.append(view);
+        if (eff.struct_box)
+            paper.append(this.boxEl(g.eff, g, k, () => showAt(g.specOn)));
+        this.stage.append(paper);
+    }
+    /** The structure box, dragged and resized here. */
+    boxEl(eff, g, k, onSpectrum) {
+        const box = el('div', 'si-spectra-box');
+        const place = (bx, by, w, h) => Object.assign(box.style, { left: `${bx * k}px`, top: `${by * k}px`, width: `${w * k}px`, height: `${h * k}px` });
+        place(g.box.x, g.box.y, g.box.w, g.box.h);
+        box.style.background = eff.struct_bg;
+        if (eff.struct_frame)
+            box.style.outline = `${Math.max(1, eff.struct_frame_width * k)}px solid ${eff.struct_frame_color}`;
+        // (whatever its Place, a box can be dragged: one above or beside the spectrum goes onto it, and Place shows Manual)
+        box.title = 'Drag to move the structure, ID, and caption together (sets Place to Manual); Alt-drag the ID to move it independently; drag a corner to resize';
+        const pic = el('div', 'si-spectra-struct');
+        Object.assign(pic.style, { left: `${(g.box.w - g.size.w) / 2 * k}px`, top: `${BOX_PAD * k}px`, width: `${g.size.w * k}px`, height: `${g.size.h * k}px` });
+        if (this.structure?.src) {
+            const img = document.createElement('img');
+            Object.assign(img, { src: this.structure.src, alt: `Structure ${g.id}` });
+            Object.assign(img.style, { width: '100%', height: '100%' });
+            pic.append(img);
+        }
+        else if (this.structure?.svg)
+            pic.innerHTML = this.structure.svg.replace(/<svg([^>]*?)\swidth="[^"]*"/, '<svg$1').replace(/<svg([^>]*?)\sheight="[^"]*"/, '<svg$1').replace('<svg', '<svg width="100%" height="100%"');
+        else
+            pic.append(el('span', 'muted', 'No structure'));
+        const label = el('div', 'si-spectra-label');
+        const dx = eff.label_dx ?? 0, dy = eff.label_dy ?? 0;
+        Object.assign(label.style, { left: `${dx * k}px`, top: `${(BOX_PAD + g.size.h + dy) * k}px`, width: `${g.box.w * k}px` });
+        const idEl = el('div', '', g.id);
+        idEl.style.fontSize = `${g.idSize * k}px`;
+        idEl.style.fontWeight = eff.id_bold ? '700' : '400';
+        label.append(idEl);
+        if (g.caption) {
+            const cap = el('div');
+            cap.append(...this.printed([g.caption], !String(this.current?.item.struct_caption ?? '').trim()));
+            cap.style.fontSize = `${eff.caption_size * k}px`;
+            label.append(cap);
+        }
+        box.append(pic, label);
+        for (const corner of ['nw', 'ne', 'sw', 'se']) {
+            const hd = el('span', `si-spectra-handle ${corner}`);
+            hd.dataset.corner = corner;
+            box.append(hd);
+        }
+        if (this.p.readOnly)
+            return box;
+        // moving and resizing
+        box.addEventListener('pointerdown', (ev) => {
+            if (!dragPress(ev))
+                return;
+            ev.preventDefault();
+            const x0 = ev.clientX, y0 = ev.clientY;
+            const corner = ev.target.dataset.corner;
+            const labelOnly = !corner && ev.altKey && label.contains(ev.target);
+            box.setPointerCapture(ev.pointerId);
+            let moved = false;
+            let result = {};
+            let resizing = false;
+            // resizing keeps the box's centre when it was dragged somewhere of its own, else its corner
+            const dragged = eff.x !== undefined && eff.y !== undefined;
+            const anchor = dragged ? { x: g.box.x + g.box.w / 2, y: g.box.y + g.box.h / 2 }
+                : { x: eff.corner.endsWith('right') ? g.box.x + g.box.w : g.box.x, y: eff.corner.startsWith('bottom') ? g.box.y + g.box.h : g.box.y };
+            const rect = box.offsetParent.getBoundingClientRect();
+            const ptAt = (cx, cy) => ({ x: (cx - rect.left) / k, y: (cy - rect.top) / k });
+            const startDist = Math.max(4, Math.hypot(ptAt(x0, y0).x - anchor.x, ptAt(x0, y0).y - anchor.y));
+            const move = (m) => {
+                const ddx = (m.clientX - x0) / k, ddy = (m.clientY - y0) / k;
+                if (!moved && Math.hypot(ddx, ddy) * k < 3)
+                    return;
+                moved = true;
+                if (corner) {
+                    const now = ptAt(m.clientX, m.clientY);
+                    const scale = Math.round(Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], eff.struct_scale * Math.hypot(now.x - anchor.x, now.y - anchor.y) / startDist)) * 100) / 100;
+                    result = { struct_scale: scale };
+                    resizing = true;
+                    const sw = g.size.w * scale / eff.struct_scale, sh = g.size.h * scale / eff.struct_scale;
+                    pic.style.width = `${sw * k}px`;
+                    pic.style.height = `${sh * k}px`;
+                }
+                else if (labelOnly) {
+                    result = { label_dx: Math.round((dx + ddx) * 10) / 10, label_dy: Math.round((dy + ddy) * 10) / 10 };
+                    label.style.left = `${(dx + ddx) * k}px`;
+                    label.style.top = `${(BOX_PAD + g.size.h + dy + ddy) * k}px`;
+                }
+                else {
+                    // (its place on the spectrum as it is with the box on it: one dragged from above stays where it's
+                    // dropped, the spectrum drawn there from the first move, as it is once dropped)
+                    const sp = g.specOn;
+                    if (g.spot !== 'on')
+                        onSpectrum();
+                    const cx = g.box.x + g.box.w / 2 + ddx, cy = g.box.y + g.box.h / 2 + ddy;
+                    const x = Math.round(Math.min(1, Math.max(0, (cx - sp.x) / sp.w)) * 10000) / 10000;
+                    const y = Math.round(Math.min(1, Math.max(0, (cy - sp.y) / sp.h)) * 10000) / 10000;
+                    // (a box placed on blank space and made smaller there keeps that size where it's dropped)
+                    result = g.eff.struct_scale !== this.effective().struct_scale ? { x, y, struct_scale: g.eff.struct_scale } : { x, y };
+                    place(sp.x + x * sp.w - g.box.w / 2, sp.y + y * sp.h - g.box.h / 2, g.box.w, g.box.h);
+                }
+            };
+            const up = () => {
+                box.removeEventListener('pointermove', move);
+                box.removeEventListener('pointerup', up);
+                box.removeEventListener('pointercancel', up);
+                if (!moved)
+                    return;
+                // (a box moved after it was made smaller on blank space keeps that size with its new place: its x and y are written too)
+                if (resizing)
+                    void this.resized(Number(result.struct_scale));
+                else
+                    void this.write({ ...this.pageOwn(), ...result }, 'page');
+            };
+            box.addEventListener('pointermove', move);
+            box.addEventListener('pointerup', up);
+            box.addEventListener('pointercancel', up);
+        });
+        return box;
+    }
+    /** Resized by a corner: as typing the structure size (a page with a size of its own keeps it there, so the box keeps its new size). */
+    async resized(scale) {
+        if (this.scope === 'file' && 'struct_scale' in this.pageOwn())
+            await this.write({ ...this.pageOwn(), struct_scale: scale }, 'page');
+        else
+            await this.set('struct_scale', scale);
+    }
+    renderSettings() {
+        const e = this.current;
+        this.settings.replaceChildren();
+        if (!e)
+            return;
+        const own = this.own();
+        const shown = { ...this.inherited(), ...own };
+        const ro = this.p.readOnly;
+        const groups = new Map();
+        const scopeNote = this.several ? (this.scope === 'file' ? `Settings for every page of ${e.file}` : `Settings for page ${e.page} of ${e.file}`) : 'Settings for this spectrum';
+        const h = el('h3', 'si-sub', scopeNote);
+        addInfo(h, 'A setting in bold is this spectrum’s own; × makes it follow the Spectra section’s again. The Spectrum tab on the ribbon switches between this page and every page of a PDF, and puts everything back to the section’s.');
+        this.settings.append(h);
+        for (const s of SETTINGS) {
+            // (a frame's width and color, the caption's size: only while there is one, unless set for this spectrum)
+            if (s.when && !shown[s.when] && !(s.key in own))
+                continue;
+            let row = groups.get(s.group);
+            if (!row) {
+                row = el('div', 'si-parts si-spectra-row');
+                row.append(el('span', 'si-spectra-group', s.group));
+                groups.set(s.group, row);
+                this.settings.append(row);
+            }
+            const cell = el('label', 'si-part');
+            cell.title = s.tip;
+            // (a box dragged on this page, or for every page of a PDF on any of its pages: Place is Manual, its
+            // own, × putting it back where the Place puts it, as choosing a place does)
+            const manual = s.key === 'struct_place' && (this.scope === 'file' ? this.entries.some((x) => x.key === e.key && x.file === e.file && this.dragged(x)) : this.dragged());
+            const isOwn = s.key in own || manual;
+            cell.classList.toggle('si-own', isOwn);
+            const name = el('span', 'si-plabel', s.label);
+            let input;
+            const v = shown[s.key];
+            if (s.kind === 'choice') {
+                const sel = el('select');
+                for (const [val, t] of s.options) {
+                    const o = el('option', '', t);
+                    o.value = val;
+                    sel.append(o);
+                }
+                // (Manual until another place is chosen, which takes the box back from where it was put)
+                if (manual) {
+                    const o = el('option', '', 'Manual');
+                    o.value = 'manual';
+                    o.title = 'Dragged to where it is on this page';
+                    sel.append(o);
+                }
+                sel.value = manual ? 'manual' : String(v);
+                sel.addEventListener('change', () => { if (sel.value !== 'manual')
+                    void this.set(s.key, s.key === 'per_page' ? Number(sel.value) : sel.value); });
+                input = sel;
+                cell.append(name, sel);
+            }
+            else if (s.kind === 'tick') {
+                const box = el('input');
+                box.type = 'checkbox';
+                box.checked = !!v;
+                box.addEventListener('change', () => void this.set(s.key, box.checked));
+                input = box;
+                cell.append(box, name);
+            }
+            else if (s.kind === 'num') {
+                const box = el('input', 'si-num');
+                box.type = 'number';
+                box.min = String(s.min);
+                box.max = String(s.max);
+                if (s.step)
+                    box.step = String(s.step);
+                box.value = String(Math.round(Number(v) * s.k * 100) / 100);
+                box.addEventListener('change', () => { const n = Number(box.value); if (Number.isFinite(n))
+                    void this.set(s.key, clean({ [s.key]: n / s.k })[s.key] ?? DEFAULTS[s.key]); });
+                input = box;
+                cell.append(name, box, el('span', 'si-plabel', s.unit ?? ''));
+            }
+            else {
+                const box = el('input');
+                box.type = 'color';
+                box.value = String(v);
+                box.addEventListener('change', () => void this.set(s.key, box.value.toLowerCase()));
+                input = box;
+                cell.append(name, box);
+            }
+            input.disabled = ro;
+            if (isOwn && !ro) {
+                const x = el('button', 'si-spectra-reset', '×');
+                x.type = 'button';
+                x.title = manual ? 'Put the box back in its automatic position' : 'Use the Spectra section’s setting';
+                x.setAttribute('aria-label', `Reset ${s.reset ?? s.label.replace(/[ -](?!to )[a-z]/g, (w) => w.toUpperCase())}`);
+                x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.undrag() : this.reset(s.key)); });
+                cell.append(x);
+            }
+            row.append(cell);
+        }
+        // the header line and caption typed for this spectrum (its file)
+        const texts = el('div', 'si-parts si-spectra-row');
+        texts.append(el('span', 'si-spectra-group', 'Text'));
+        const text = (label, key, auto, tip) => {
+            const cell = el('label', 'si-part si-spectra-text');
+            cell.title = tip;
+            const box = el('input');
+            box.value = String(e.item[key] ?? '');
+            box.placeholder = auto;
+            box.disabled = ro;
+            box.addEventListener('change', () => void (async () => {
+                const v = box.value.trim();
+                if (v)
+                    e.item[key] = v;
+                else
+                    delete e.item[key];
+                await this.host.act(() => this.p.saveCompound(this.host.compound));
+                this.render();
+            })());
+            cell.append(el('span', 'si-plabel', label), box);
+            texts.append(cell);
+        };
+        const id = this.host.idOf(this.host.compound);
+        text('Header', 'title', headerParts(this.host.compound, { ...e.item, title: '' }, id, 1).join(''), 'The line above the spectrum; empty: made from its type and peak report.');
+        text('Caption', 'struct_caption', captionText(this.host.compound, { ...e.item, struct_caption: '' }) || 'none', 'The caption under the structure (when Caption is on); empty: made from the peak report.');
+        this.settings.append(texts);
+    }
+}

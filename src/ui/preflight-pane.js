@@ -1,0 +1,248 @@
+// File > Check Figure for Journal: a box beside the drawing that checks it against a journal's
+// published author guidelines (see preflight.ts) and lists what to fix before it is exported:
+// errors first, then warnings and tips, then what already passes. Each finding can select what it
+// is about; most can be put right from the list (make it fit the column, enlarge small text,
+// thicken thin lines, change fonts), and the whole drawing can take the journal's drawing style.
+// Export for the journal opens Export Picture (or PDF) with the resolution the journal asks for.
+import { FloatBox } from './float-box';
+import { addInfo, setInfo } from './info-tip';
+import { JOURNALS, journalById, preflight, preflightSummary } from '../preflight';
+const LEVEL_NAMES = { error: 'To fix', warning: 'To look at', tip: 'Tips', ok: 'Passed' };
+const FIX_NAMES = { fit: 'Make It Fit', text: 'Enlarge Text', lines: 'Thicken Lines', fonts: 'Use Arial', style: 'Use Drawing Style' };
+const FIX_TIPS = {
+    fit: 'Scale the whole drawing so it fits the width (and height) at its printed size',
+    text: 'Make the text that is too small just big enough, keeping each label\'s sub- and superscripts in proportion',
+    lines: 'Make the lines that are too thin just thick enough (the drawing\'s bonds and its arrows and shapes)',
+    fonts: 'Change the text in other fonts to Arial',
+    style: '',
+};
+const KEY = 'chem-illustrator.preflight';
+function loadChoice() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+        const j = journalById(raw?.journal ?? '') ?? JOURNALS[0];
+        const size = j.sizes.some((s) => s.id === raw?.size) ? raw.size : j.sizes[0].id;
+        return { journal: j.id, size, how: raw?.how === 'fill' ? 'fill' : 'drawn' };
+    }
+    catch {
+        return { journal: JOURNALS[0].id, size: JOURNALS[0].sizes[0].id, how: 'drawn' };
+    }
+}
+function saveChoice(c) {
+    try {
+        localStorage.setItem(KEY, JSON.stringify(c));
+    }
+    catch { /* kept for this session only */ }
+}
+export class PreflightPane {
+    host;
+    box;
+    journalSel;
+    sizeSel;
+    howSel;
+    summary;
+    list;
+    foot;
+    /** The "i" by the title: where the rules come from, and that journals change them. */
+    sourceInfo;
+    choice = loadChoice();
+    /** The last check, for Export Picture's resolution. */
+    last = null;
+    /** What the last check was of (host.whose() then). */
+    lastWho = undefined;
+    constructor(host) {
+        this.host = host;
+        this.box = new FloatBox('Check Figure for Journal', () => { });
+        this.box.el.classList.add('a11y-pane', 'preflight-pane');
+        this.box.el.querySelector('.fb-pin')?.setAttribute('hidden', '');
+        this.sourceInfo = addInfo(this.box.el.querySelector('.fb-head'), ' ');
+        if (this.sourceInfo)
+            setInfo(this.sourceInfo, '');
+        const form = document.createElement('div');
+        form.className = 'pf-form';
+        const row = (label, el, help) => {
+            const l = document.createElement('label');
+            l.className = 'pf-row';
+            l.title = help;
+            const s = document.createElement('span');
+            s.textContent = label;
+            l.append(s, el);
+            form.append(l);
+        };
+        this.journalSel = document.createElement('select');
+        for (const j of JOURNALS)
+            this.journalSel.append(new Option(j.name, j.id));
+        this.journalSel.value = this.choice.journal;
+        this.sizeSel = document.createElement('select');
+        this.howSel = document.createElement('select');
+        this.howSel.append(new Option('As drawn (shrunk only if too big)', 'drawn'), new Option('Made to fill the width', 'fill'));
+        this.howSel.value = this.choice.how;
+        row('Journal', this.journalSel, 'Whose author guidelines to check against');
+        row('Size', this.sizeSel, 'The width it will be printed at');
+        row('Printed', this.howSel, 'As drawn: prints at its drawn size unless too large, in which case the journal scales it down. Fill width: scales a figure drawn larger or smaller than its print size.');
+        this.fillSizes();
+        this.journalSel.addEventListener('change', () => { this.choice.journal = this.journalSel.value; this.fillSizes(); this.changed(); });
+        this.sizeSel.addEventListener('change', () => { this.choice.size = this.sizeSel.value; this.changed(); });
+        this.howSel.addEventListener('change', () => { this.choice.how = this.howSel.value === 'fill' ? 'fill' : 'drawn'; this.changed(); });
+        const top = document.createElement('div');
+        top.className = 'a11y-top';
+        this.summary = document.createElement('p');
+        this.summary.className = 'a11y-summary';
+        this.summary.setAttribute('role', 'status');
+        const again = document.createElement('button');
+        again.type = 'button';
+        again.textContent = 'Check Again';
+        again.title = 'Check the figure again after changes';
+        again.addEventListener('click', () => this.refresh());
+        top.append(this.summary, again);
+        this.list = document.createElement('div');
+        this.list.className = 'a11y-list';
+        this.foot = document.createElement('div');
+        this.foot.className = 'pf-foot';
+        this.box.body.append(form, top, this.list, this.foot);
+    }
+    get open() {
+        return this.box.open;
+    }
+    /** The figure showing, as it draws now (to check it again after a fix). */
+    figureNow() {
+        return this.host.figure();
+    }
+    show(near) {
+        this.refresh();
+        this.box.show(near);
+    }
+    close() {
+        this.box.close();
+    }
+    fillSizes() {
+        const j = journalById(this.choice.journal) ?? JOURNALS[0];
+        this.sizeSel.replaceChildren(...j.sizes.map((s) => new Option(s.name, s.id)));
+        if (!j.sizes.some((s) => s.id === this.choice.size))
+            this.choice.size = j.sizes[0].id;
+        this.sizeSel.value = this.choice.size;
+    }
+    changed() {
+        saveChoice(this.choice);
+        this.refresh();
+    }
+    /** Check the figure showing again (when the box is open). */
+    refresh() {
+        this.lastWho = this.host.whose?.();
+        const fig = this.host.figure();
+        const j = journalById(this.choice.journal) ?? JOURNALS[0];
+        this.list.replaceChildren();
+        this.foot.replaceChildren();
+        if (this.sourceInfo)
+            setInfo(this.sourceInfo, '');
+        if (!fig) {
+            this.last = null;
+            this.summary.textContent = 'No figure to check.';
+            if (this.sourceInfo)
+                setInfo(this.sourceInfo, 'Draw the figure on the Canvas, or open a Design page, then check again.');
+            return;
+        }
+        let r;
+        try {
+            r = preflight(fig.items, fig.box, j, this.choice.size, this.choice.how);
+        }
+        catch (e) {
+            this.last = null;
+            this.summary.textContent = `Could not check this figure: ${e instanceof Error ? e.message : String(e)}`;
+            return;
+        }
+        this.last = r;
+        this.summary.textContent = preflightSummary(r);
+        let level = null;
+        for (const i of r.issues) {
+            if (i.level !== level) {
+                level = i.level;
+                const h = document.createElement('h3');
+                h.className = `a11y-level a11y-${i.level}`;
+                h.textContent = LEVEL_NAMES[i.level];
+                this.list.append(h);
+            }
+            this.list.append(this.item(i, r, !!fig.page));
+        }
+        // the journal's own drawing style, export, and where the rules come from
+        const btns = document.createElement('div');
+        btns.className = 'pf-buttons';
+        const style = this.host.styleFor(j.id);
+        if (style) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = 'Use Journal Drawing Style';
+            b.title = `Redraw all structures in the "${style}" drawing style (bond length, line widths, label font and size), the settings ${j.name.replace(/ \(.*/, '')} publishes for structures drawn at print size. Undo reverts it.`;
+            b.addEventListener('click', () => { if (this.current()) {
+                this.host.useStyle(style);
+                this.refresh();
+            } });
+            btns.append(b);
+        }
+        const ex = document.createElement('button');
+        ex.type = 'button';
+        ex.className = 'primary';
+        ex.textContent = 'Export for Journal…';
+        ex.title = r.journal.vectorPreferred ? 'Save it as a PDF (shapes, not dots), as the journal asks' : `Save it as a picture at ${r.dpi} dpi, as the journal asks for this figure type`;
+        ex.addEventListener('click', () => { if (this.current())
+            this.host.exportFor(r); });
+        btns.append(ex);
+        const src = document.createElement('p');
+        src.className = 'muted small pf-source';
+        if (this.sourceInfo)
+            setInfo(this.sourceInfo, `Rules from ${j.source}. Journals change their guidelines: check the journal's own page before sending.`);
+        const link = document.createElement('a');
+        link.href = j.url;
+        link.textContent = 'Open the guidelines';
+        link.addEventListener('click', (e) => { e.preventDefault(); this.host.open(j.url); });
+        src.append(link);
+        this.foot.append(btns, src);
+    }
+    /**
+     * Whether the findings showing are about the figure at the front. When another drawing or slide
+     * has come forward since the check, it is checked again instead (a finding's fix or place belongs
+     * to the figure it was found in) and false is returned.
+     */
+    current() {
+        if (!this.host.whose || this.host.whose() === this.lastWho)
+            return true;
+        this.refresh();
+        return false;
+    }
+    item(i, r, page) {
+        const row = document.createElement('div');
+        row.className = `a11y-item pf-item pf-${i.level}`;
+        const t = document.createElement('span');
+        t.className = 'pf-title';
+        t.textContent = i.title;
+        row.append(t);
+        if (i.where?.length) {
+            const go = document.createElement('button');
+            go.type = 'button';
+            go.className = 'a11y-go';
+            go.textContent = 'Select';
+            go.title = 'Select what this is about on the drawing';
+            go.addEventListener('click', () => { if (this.current())
+                this.host.select(i.where); });
+            row.append(go);
+        }
+        if (i.fix && !(i.fix === 'fit' && page)) {
+            const fix = document.createElement('button');
+            fix.type = 'button';
+            fix.className = 'a11y-fix';
+            fix.textContent = FIX_NAMES[i.fix];
+            fix.title = FIX_TIPS[i.fix];
+            fix.addEventListener('click', () => { if (this.current() && this.host.fix(i, r))
+                this.refresh(); });
+            row.append(fix);
+        }
+        const detail = i.fix === 'fit' && page ? `${i.detail ?? ''} A design page is printed at its page size: change the size in the Page group of the Design tab.`.trim() : i.detail;
+        if (detail) {
+            const p = document.createElement('span');
+            p.className = 'muted small a11y-detail';
+            p.textContent = detail;
+            row.append(p);
+        }
+        return row;
+    }
+}

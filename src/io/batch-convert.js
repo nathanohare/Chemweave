@@ -1,0 +1,323 @@
+// File > Export > Batch Convert: many drawings or structure files turned into one other format at
+// once (CDXML, CDX, molfile, SVG, PNG or a SMILES list), saved in a zip or a folder. Each record of
+// an SD file and each line of a SMILES file becomes a file of its own.
+import { flatten3D, flattenEach } from './molfile-3d';
+import { chemDrawNotes, readCdxml } from './cdxml';
+import { writeCdxml } from './cdxml-write';
+import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
+import { embedDrawingOf, snapshotOf } from './picture-embed';
+import { cdxmlToCdx, chemDrawText } from './cdx';
+import { smilesMolfile } from '../chem/molfile';
+import { isDeviceName } from '../si/ids';
+import { pathKey } from './same-path';
+import { cxLeftOutNote } from '../chem/reaction-io';
+import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc } from './chem-formats';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
+import { pngWithDpi } from '../render/emf-read';
+import { fxPicturesReady } from '../render/picture-fx';
+/** What can be read: ChemDraw drawings, molfiles, SD files, SMILES lists, and RXN, Marvin, Ketcher, CML and ChemDoodle files. */
+export const BATCH_INPUTS = ['cdxml', 'cdx', 'mol', 'sdf', 'sd', 'smi', 'smiles', 'rxn', 'mrv', 'ket', 'cml', 'json'];
+export const BATCH_FORMATS = [
+    { value: 'cdxml', label: 'CDXML (ChemDraw XML, opens here and in ChemDraw)' },
+    { value: 'cdx', label: 'CDX (binary ChemDraw)' },
+    { value: 'mol', label: 'Molfile (V2000, for databases and other programs)' },
+    { value: 'svg', label: 'SVG picture (stays sharp)' },
+    { value: 'png', label: 'PNG picture' },
+    { value: 'smi', label: 'SMILES list (one file: SMILES and name on each line)' },
+];
+/**
+ * Where a record's "M  END" line ends, or -1 when it has none. The first three lines (the title, the
+ * program line and the comment) are passed over, so "M  END" written in a title doesn't end the record.
+ */
+export function molblockEnd(body) {
+    let at = 0;
+    for (let i = 0; i < 3; i++) {
+        const nl = body.indexOf('\n', at);
+        if (nl < 0)
+            return -1;
+        at = nl + 1;
+    }
+    const m = /^M {2}END/m.exec(body.slice(at));
+    return m ? at + m.index + 6 : -1;
+}
+/**
+ * The records of an SD file, each with the name on its first line (or "" when it has none). A
+ * record with no "M  END" (cut short, or only data fields) comes with an empty molblock, so it is
+ * counted as one that can't be read (review F533); only blank text between records is passed over.
+ */
+export function splitSdf(text) {
+    const out = [];
+    // (a record's first line, its name, may be blank, so only the line ending after $$$$ goes)
+    for (const body of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[ \t]*\n?/m)) {
+        const end = molblockEnd(body);
+        if (end < 0) {
+            if (body.trim())
+                out.push({ name: body.split('\n')[0].trim(), molblock: '' });
+            continue;
+        }
+        const molblock = body.slice(0, end) + '\n';
+        out.push({ name: molblock.split('\n')[0].trim(), molblock });
+    }
+    return out;
+}
+/** The lines of a SMILES file: the SMILES, then an optional name after a space or tab. */
+export function splitSmilesList(text) {
+    return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+        // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
+        .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(.*))?$/.exec(l); return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
+        .filter((x) => !/^smiles$/i.test(x.smiles));
+}
+/** For each set of names used, the next number to try for each name (so many equal names don't each count up from 2). */
+const nextNumber = new WeakMap();
+/** A file name safe on Windows and Mac, made different from the ones used already. */
+export function uniqueName(stem, ext, used) {
+    // (cut to length first, so no dot or space is left at the end; a device name gets a _ before it; review F534)
+    let clean = stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120).replace(/[. ]+$/, '') || 'structure';
+    // (Windows' device names, as an SI project's: CLOCK$, CONIN$, COM¹ and the rest, si/ids.ts)
+    if (isDeviceName(clean.trimStart()))
+        clean = `_${clean}`;
+    let name = `${clean}.${ext}`;
+    const key = name.toLowerCase();
+    let next = nextNumber.get(used);
+    if (!next)
+        nextNumber.set(used, (next = new Map()));
+    // (counting on from the number the last name like this one got; review F535)
+    for (let i = next.get(key) ?? 2; used.has(name.toLowerCase()); i++) {
+        name = `${clean} (${i}).${ext}`;
+        next.set(key, i + 1);
+    }
+    used.add(name.toLowerCase());
+    return name;
+}
+/**
+ * As uniqueName, and also not the name of a file already in the folder written to (`taken` says
+ * whether one is), so converting into a folder never writes over a file there: the new file
+ * gets a " (2)" name instead. A folder that can't be checked (`taken` fails) stops it, with why.
+ * Given the `folder`, the name is also held from other conversions into it until releaseBatchName.
+ */
+export async function freeBatchName(stem, ext, used, taken, folder = '') {
+    for (let tries = 0; tries < 10000; tries++) {
+        const name = uniqueName(stem, ext, used);
+        // (a name another conversion running now into the same folder has chosen and not yet written is
+        // taken too: each run's own `used` doesn't know the other's, and the folder doesn't show it yet.
+        // Held only for a folder named, whose writer says with releaseBatchName when it is written)
+        const key = folder ? claimKey(folder, name) : null;
+        if (key !== null && claimed.has(key))
+            continue;
+        if (key !== null)
+            claimed.add(key);
+        let free;
+        try {
+            free = !(await taken(name));
+        }
+        catch (e) {
+            if (key !== null)
+                claimed.delete(key);
+            throw e;
+        }
+        if (free)
+            return name;
+        if (key !== null)
+            claimed.delete(key);
+    }
+    throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+}
+/** Names freeBatchName has handed out whose files aren't written yet, by folder. */
+const claimed = new Set();
+// (the folder as two spellings of it share it: C:\\Out and c:/out/ are one folder)
+const claimKey = (folder, name) => `${pathKey(folder)}\u0000${name.toLowerCase()}`;
+/** Say that the file freeBatchName named in `folder` is written (or won't be): the folder itself now says whether it is taken. */
+export function releaseBatchName(folder, name) {
+    claimed.delete(claimKey(folder, name));
+}
+const stemOf = (file) => file.replace(/\.[^.\\/]+$/, '');
+const extensionOf = (file) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
+function molDoc(molblock, style, fromFile = false, query, lost) {
+    return sceneDoc('x.mol', molblock, style, fromFile, query, lost);
+}
+/**
+ * A molfile (V2000 or V3000), RXN, Marvin, Ketcher, CML or ChemDoodle file as a drawing, or null.
+ * `query` is given the file's atom lists and query bonds (queryNotes), as opening it says them,
+ * and `lost` the atoms left out for having no place in the file.
+ */
+function sceneDoc(file, text, style, fromFile = true, query, lost) {
+    const fmt = chemFormatOf(file, text);
+    const scene = fmt ? readScene(fmt, text) : null;
+    if (!scene)
+        return null;
+    // (atoms with no place in the file (no coordinates) are counted, as opening the file says them)
+    if (lost)
+        lost.atoms += scene.leftOut ?? 0;
+    try {
+        const d = sceneToDoc(scene, style, null, { fromFile }).doc;
+        if (query && d.atoms.size)
+            addQueryCounts(query, scene);
+        return d.atoms.size ? d : null;
+    }
+    catch {
+        return null;
+    }
+}
+/** A 3-D molfile laid out flat by the engine (or as it is), and whether the engine couldn't. */
+const flat = async (molblock, deps) => {
+    if (!deps.flatten3D)
+        return { molblock, failed: false };
+    const f = await flatten3D(molblock, { flatten3D: deps.flatten3D });
+    return { molblock: f.molblock, failed: f.failed };
+};
+/**
+ * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
+ * a SMILES file. Records that can't be read are counted in `failed`.
+ */
+export async function readBatchFile(file, bytes, deps) {
+    let cxLeftOut = 0;
+    const ext = extensionOf(file), stem = stemOf(file);
+    const text = () => new TextDecoder().decode(bytes);
+    const items = [];
+    let failed = 0;
+    // (3-D structures the engine couldn't lay out flat: read as their x-y projection)
+    const flatFailed = { n: 0 };
+    // (atom lists and query bonds a drawing can't hold, said as opening the file says them)
+    const query = {};
+    // (atoms with no place in the file, left out of the drawings)
+    const lost = { atoms: 0 };
+    let notes;
+    if (ext === 'cdx' || ext === 'cdxml') {
+        const { doc, stats } = readCdxml(chemDrawText(bytes, ext));
+        items.push({ name: stem, doc });
+        notes = chemDrawNotes(stats);
+    }
+    else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
+        // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
+        const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
+        const d = sceneDoc(file, f.molblock, deps.style, true, query, lost);
+        // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
+        if (d) {
+            items.push({ name: stem, doc: d });
+            if (f.failed)
+                flatFailed.n++;
+        }
+        else
+            failed++;
+    }
+    else if (ext === 'sdf' || ext === 'sd') {
+        // (the 3-D records go to the engine one at a time: how far it has got is said, as opening the file says it)
+        const records = splitSdf(text());
+        const flats = deps.flatten3D ? await flattenEach(records.map((r) => r.molblock), (mb) => flatten3D(mb, { flatten3D: deps.flatten3D }), deps.progress)
+            : records.map((r) => ({ molblock: r.molblock, failed: false }));
+        for (const [k, r] of records.entries()) {
+            const f = flats[k];
+            const d = molDoc(f.molblock, deps.style, true, query, lost);
+            if (d) {
+                items.push({ name: r.name || `${stem}_${k + 1}`, doc: d });
+                if (f.failed)
+                    flatFailed.n++;
+            }
+            else
+                failed++;
+        }
+    }
+    else if (ext === 'smi' || ext === 'smiles') {
+        let i = 0;
+        for (const r of splitSmilesList(text())) {
+            i++;
+            const mb = await deps.smilesToMol(r.smiles).catch(() => null);
+            const d = mb ? molDoc(mb, deps.style) : null;
+            if (d)
+                items.push({ name: r.name || `${stem}_${i}`, doc: d });
+            else
+                failed++;
+            // (a CXSMILES whose S-groups or link nodes a drawing has no place for: counted, and said after)
+            if (d && cxLeftOutNote(r.smiles))
+                cxLeftOut++;
+        }
+    }
+    else
+        failed++;
+    return { items, failed, flatFailed: flatFailed.n, query, leftOut: lost.atoms, cxLeftOut, ...(notes?.length ? { notes } : {}) };
+}
+/**
+ * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
+ * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
+ * `missed`: told how many pictures were left out of an SVG because they couldn't be read (cropped
+ * ones, and ones cut to a shape or with their background removed whose effects aren't there).
+ * `notes`: given what had to change for the format to hold the drawing (a CDX file's positions, for one).
+ * `mols`: given each molfile written, so what it holds differently from the drawing can be said (molNoteSentences).
+ */
+export async function writeBatchItem(it, format, dpi = 300, keep = false, missed, notes, mols) {
+    const d = it.doc;
+    // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
+    const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part))
+        return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
+    // (pictures with effects still loading would go into a picture plain)
+    if (format === 'svg' || format === 'png')
+        await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
+    switch (format) {
+        case 'cdxml': return writeCdxml(d, { notes });
+        case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
+        // (as Save As MOL writes it)
+        case 'mol': {
+            // (a drawing whose chemistry is only in its captions, as Export Molfile writes it)
+            const species = drawingSpecies(d);
+            if (!d.atoms.size && !species.length)
+                return null;
+            const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species });
+            mols?.push(ex);
+            return ex.molblock;
+        }
+        case 'svg': {
+            // (a picture cut to a shape or with its background removed whose effects picture isn't there
+            // would be the whole original: left out, from a copy, and said with the ones that couldn't be read)
+            const shown = unreadFxPictures(d).length ? snapshotOf(d) : d;
+            const unmade = shown === d ? 0 : dropUnreadFx(shown);
+            const p = recordPicture(shown, 4);
+            if (!p) {
+                if (unmade)
+                    missed?.(unmade);
+                return null;
+            }
+            const inside = keep ? own() : null;
+            // (cropped pictures cut down to the part shown)
+            const { svg, missed: n } = await pictureSvgToShare(p);
+            if (n + unmade)
+                missed?.(n + unmade);
+            return inside ? svgWithDrawing(svg, inside) : svg;
+        }
+        case 'png': {
+            const p = recordPicture(d, 4);
+            if (!p)
+                return null;
+            // (up to Export Picture's own limits, as a PNG saved from the drawing would be)
+            const { canvas, dpi: got } = pictureCanvas(d, p, dpi, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS });
+            const png = pngWithDpi(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), got);
+            const inside = keep ? own() : null;
+            return inside ? pngWithDrawing(png, inside) : png;
+        }
+    }
+}
+/** A line of a SMILES list for one drawing (null when it has no structure, or one SMILES can't show). */
+export async function smilesLine(it, deps) {
+    const d = it.doc;
+    // (a drawing whose chemistry is only in its captions too)
+    const species = drawingSpecies(d);
+    if (!d.atoms.size && !species.length)
+        return null;
+    const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), species);
+    if (unknownLabels.length || repeatLeft)
+        return null;
+    const smi = await deps.molToSmiles(molblock).catch(() => null);
+    return smi ? `${smi}\t${it.name}` : null;
+}
+/** The message after Batch Convert: what was converted, and what was missed or written differently, in sentences; `notes` when there is more than the count to read. */
+export function batchSummary(t) {
+    const { failed, empty, flatFailed, missedPictures, leftOut } = t;
+    const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${t.format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '',
+        leftOut ? `${leftOut} atom${leftOut === 1 ? '' : 's'} with no place in the file (no coordinates) ${leftOut === 1 ? 'was' : 'were'} left out` : '',
+        ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...[...t.unshown ?? []].map(([c, n]) => c.replace(/\.$/, '') + (n > 1 ? ` (in ${n} files)` : '')), ...queryNotes(t.query)].filter(Boolean).join('; ');
+    // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
+    if (!t.done)
+        return { text: `Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, notes: true };
+    // (what the molfiles hold differently from the drawings: sentences after it, counted in structures as the first one is)
+    const mol = molNoteSentences(t.mols);
+    return { text: `Converted ${t.done} structure${t.done === 1 ? '' : 's'} into ${t.where}${notes ? ` (${notes})` : ''}.${mol.length ? ` ${mol.join(' ')}` : ''}`, notes: !!notes || mol.length > 0 };
+}

@@ -1,0 +1,313 @@
+// Tables on the clipboard: cells copied from Excel, Word, a web page or a sheet here (as an
+// HTML table or as tab-separated text) become a table when pasted on a drawing or slide; and a
+// table copied from a drawing goes out the same two ways, so Excel and Word get its cells.
+import { htmlToRich, parasHtml, runsHtml } from '../text/html';
+import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
+import { parseDelimited, toDelimited } from '../sheet/csv';
+import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
+import { safeColor } from '../render/css-string';
+/** The most columns and rows a pasted table keeps: an Excel sheet's (XFD, row 1,048,576). */
+const MAX_PASTE_COLS = 16384, MAX_PASTE_ROWS = 1048576;
+/** The most cells a pasted table keeps, covered ones included (rows past it are left out): far more than any table on a page or slide. */
+const MAX_PASTE_CELLS = 100_000;
+/** Rows of a pasted table left out to stay within the paste's limits, by the rows kept. */
+const leftOut = new WeakMap();
+/**
+ * How many rows of the copied table were left out to keep the paste within its limits (100,000
+ * cells, 1,048,576 rows), so the paste can say so; 0 when none were (review of PR #1085).
+ */
+export function rowsLeftOut(rows) {
+    return leftOut.get(rows) ?? 0;
+}
+/** The attribute of the HTML table a spreadsheet copy puts on the clipboard that names the copy (a browser keeps no format of our own to say it). */
+export const COPY_MARK = 'data-cw-copy';
+/**
+ * What the clipboard's HTML says about a pending Cut in a browser: the mark of the copy made
+ * here, or, with no mark, another program's copy. HTML that could not be read (null) can't vouch
+ * for the copy either, so it counts as another program's: the same text alone is not enough to
+ * move the cut cells (Paste then pastes the text and leaves the cut cells where they are).
+ */
+export function copyMarkIn(html) {
+    // (the attribute is COPY_MARK)
+    const id = html === null ? undefined : /data-cw-copy="([^"]+)"/.exec(html)?.[1];
+    return id ? { copyId: id } : { foreign: true };
+}
+/** A line saying how many rows of a pasted table were left out, or '' when none were. */
+export function rowsLeftOutNote(rows) {
+    const n = rowsLeftOut(rows);
+    return n ? `${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} of the copied table ${n > 1 ? 'were' : 'was'} left out: a pasted table holds up to ${MAX_PASTE_CELLS.toLocaleString('en-US')} cells.` : '';
+}
+/** The cells of the first table in some HTML, or null when there is none. */
+export function parseHtmlTable(html) {
+    if (!/<table[\s>]/i.test(html))
+        return null;
+    const dom = new DOMParser().parseFromString(html, 'text/html');
+    const table = dom.querySelector('table');
+    if (!table)
+        return null;
+    const rows = [];
+    const allTrs = [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table);
+    const trs = allTrs.slice(0, MAX_PASTE_ROWS);
+    // (counted among this table's own rows only, not a table's inside a cell; review F603)
+    // cells a cell above reaches down into (rowspan), by row and column
+    const below = new Map();
+    // (the last column a merge from above covers, by row)
+    const coveredTo = new Map();
+    // a span is held to the HTML standard's limits (colspan at most 1000, rowspan at most 65534: HTML
+    // Living Standard, attributes common to td and th elements), to the rows of its own group
+    // (thead, tbody or tfoot; rowspan="0" reaches to the group's last), to the width of a sheet,
+    // and to a budget of cells: a cell's attributes can't make a huge table out of nothing
+    let widest = 0, coverLeft = MAX_PASTE_CELLS;
+    // (read as HTML reads a non-negative integer: a missing or unreadable value is 1)
+    const num = (v) => { const n = v === null ? NaN : parseInt(v.trim(), 10); return Number.isFinite(n) && n >= 0 ? n : 1; };
+    // (the last row of each row's group, thead, tbody or tfoot: a span ends there, as HTML's does)
+    const groupEnd = new Array(trs.length);
+    for (let i = trs.length - 1; i >= 0; i--)
+        groupEnd[i] = i + 1 < trs.length && trs[i + 1].parentElement === trs[i].parentElement ? groupEnd[i + 1] : i;
+    for (let gi = 0; gi < trs.length; gi++) {
+        const tr = trs[gi];
+        const r = rows.length;
+        const row = [];
+        let c = 0;
+        const cover = () => { while (below.has(`${r},${c}`) && c < MAX_PASTE_COLS) {
+            row.push({ runs: [], covered: true });
+            c++;
+        } };
+        for (const td of [...tr.children].filter((el) => el.tagName === 'TD' || el.tagName === 'TH')) {
+            cover();
+            if (c >= MAX_PASTE_COLS)
+                break;
+            // (a span across stops at a cell a merge from above covers: merges never overlap)
+            let span = Math.min(Math.max(1, num(td.getAttribute('colspan'))), 1000, MAX_PASTE_COLS - c);
+            for (let k = 1; k < span; k++)
+                if (below.has(`${r},${c + k}`)) {
+                    span = k;
+                    break;
+                }
+            const rs = num(td.getAttribute('rowspan'));
+            const left = groupEnd[gi] - gi + 1;
+            const down = Math.min(rs === 0 ? left : Math.max(1, rs), 65534, left, 1 + Math.floor(coverLeft / span));
+            coverLeft -= span * (down - 1);
+            // line breaks inside a cell stay; the text is read with its styles
+            const rich = htmlToRich(td.innerHTML) ?? { runs: [] };
+            const runs = plainRuns(rich.runs);
+            row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
+            for (let k = 1; k < span; k++)
+                row.push({ runs: [], covered: true });
+            for (let d = 1; d < down; d++) {
+                for (let k = 0; k < span; k++)
+                    below.set(`${r + d},${c + k}`, true);
+                coveredTo.set(r + d, Math.max(coveredTo.get(r + d) ?? -1, c + span - 1));
+            }
+            c += span;
+        }
+        // (merges from above reaching past this row's last cell, with empty cells between: a row that
+        // ends early still has its covered cells where they are)
+        const reach = coveredTo.get(r) ?? -1;
+        while (c <= reach && c < MAX_PASTE_COLS) {
+            row.push(below.has(`${r},${c}`) ? { runs: [], covered: true } : { runs: [] });
+            c++;
+        }
+        rows.push(row);
+        // (counted as the table will be, every row as wide as the widest: one wide row and many short
+        // ones make a grid far past the limit; review #747)
+        widest = Math.max(widest, row.length);
+        if (rows.length * widest >= MAX_PASTE_CELLS)
+            break;
+    }
+    // (rows never read, past the limits, are said to have been left out)
+    const unread = allTrs.length - rows.length;
+    // Excel ends some rows early; rows of nothing at the end are dropped
+    while (rows.length && rows[rows.length - 1].every((x) => !x.runs.some((t) => t.text.trim())))
+        rows.pop();
+    if (!rows.length)
+        return null;
+    // (a merge down ends at the last row kept, counted once the rows are held to the cell limit)
+    const kept = withinCells(rows);
+    kept.forEach((row, r) => row.forEach((x) => { if (x.rowSpan && x.rowSpan > kept.length - r) {
+        if (kept.length - r > 1)
+            x.rowSpan = kept.length - r;
+        else
+            delete x.rowSpan;
+    } }));
+    if (unread + rows.length - kept.length > 0)
+        leftOut.set(kept, unread + rows.length - kept.length);
+    return kept;
+}
+/**
+ * Rows held to MAX_PASTE_COLS columns and to MAX_PASTE_CELLS cells once every row is as wide as
+ * the widest (as a table makes them), the rows past that left out.
+ */
+function withinCells(rows) {
+    const cut = rows.map((r) => (r.length > MAX_PASTE_COLS ? r.slice(0, MAX_PASTE_COLS) : r));
+    // (the rows from the top while they fit, counted as wide as the widest of those kept: one wide row
+    // late in the table ends it there, rather than cutting the narrow rows before it; review of PR #1085)
+    let widest = 1, n = 0;
+    for (const r of cut) {
+        const w = Math.max(widest, r.length);
+        if (n > 0 && (n + 1) * w > MAX_PASTE_CELLS)
+            break;
+        widest = w;
+        n++;
+    }
+    return cut.slice(0, Math.max(1, n));
+}
+/** Tab-separated text (as Excel copies cells) as rows of cells, or null for text without tabs. */
+export function parseTextTable(text) {
+    if (!text.includes('\t'))
+        return null;
+    const rows = parseDelimited(text.replace(/\r?\n$/, ''), '\t');
+    if (!rows.length)
+        return null;
+    // (spaces round a cell are not part of it, as a spreadsheet's own paste drops them)
+    const kept = withinCells(rows.map((r) => r.map((t) => ({ runs: t.trim() ? [{ text: t.trim() }] : [] }))));
+    if (kept.length < rows.length)
+        leftOut.set(kept, rows.length - kept.length);
+    return kept;
+}
+/** Runs as a table cell keeps them: their bold, italic, sub- and superscripts and colour, but the table's own size and font. */
+function plainRuns(runs) {
+    return runs.filter((r) => r.text).map((r) => {
+        const { size: _s, font: _f, ...rest } = r;
+        return rest;
+    });
+}
+/**
+ * A table as HTML, for Word and Excel: its title above, the cells, and its footnotes below. Runs
+ * go through the same writer as other copied text (text/html.ts runsHtml: every look, and formula
+ * runs with their digits lowered and charges raised); cells keep their fill, merges across and down,
+ * alignment (each paragraph's own) and the table's text size. A column with no alignment of its own
+ * is centered after the first in a drawing's table, and left in a Document's (`document`: as the Word,
+ * RTF and OpenDocument writers have it, docCellAlign).
+ */
+export function tableHtml(t, opts = {}) {
+    const rule = '0.75pt solid #000';
+    // (every value put in a style attribute is one CSS can only read as that value: an alignment
+    // from a file, a fill or a size with a quote or a ';' in it would end the attribute or add a rule;
+    // coordinators #808, from #742)
+    const okAlign = (a) => (a === 'left' || a === 'center' || a === 'right' || a === 'justify' ? a : null);
+    const size = typeof t.size === 'number' && Number.isFinite(t.size) && t.size > 0 ? t.size : null;
+    const look = { font: null, defaultSize: size };
+    const out = [];
+    if (t.title?.length)
+        out.push(`<p>${runsHtml(t.title, look)}</p>`);
+    out.push('<table border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse">');
+    // cells a cell above is merged down over, by row and column
+    const below = new Set();
+    t.rows.forEach((row, r) => {
+        const tds = [];
+        let skip = 0;
+        row.forEach((cell, c) => {
+            if (skip > 0) {
+                skip--;
+                return;
+            }
+            const span = Math.max(1, Math.min(cell.span ?? 1, t.cols.length - c));
+            skip = span - 1;
+            if (below.has(`${r},${c}`))
+                return;
+            const down = Math.max(1, Math.min(cell.rowSpan ?? 1, t.rows.length - r));
+            for (let d = 1; d < down; d++)
+                for (let k = 0; k < span; k++)
+                    below.add(`${r + d},${c + k}`);
+            // a cell's own alignment, else its only paragraph's (a table opened from RTF or OpenDocument has it there), else its column's, else the default
+            const lines = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
+            const groups = lineGroups(fitParas(cell.paras, lines.length));
+            const align = okAlign(cell.align) ?? (groups.length <= 1 ? okAlign(cell.paras?.[groups[0]?.[0] ?? 0]?.align) : null) ?? okAlign(t.align?.[c]) ?? (opts.document || c === 0 ? 'left' : 'center');
+            // (a cell with a list in it: its paragraphs and lists written as other copied text's, each with its own alignment)
+            const listed = cell.paras?.some((p) => p?.list) ?? false;
+            const css = [`text-align:${listed ? 'left' : align}`];
+            if (t.lines === 'grid')
+                css.push(`border:${rule}`);
+            else if (t.lines === 'acs') {
+                if (r === 0)
+                    css.push(`border-top:${rule}`);
+                if (r + down - 1 === t.head - 1 || r + down - 1 === t.rows.length - 1)
+                    css.push(`border-bottom:${rule}`);
+            }
+            const fill = safeColor(cell.fill);
+            if (fill)
+                css.push(`background:${fill}`);
+            if (cell.valign)
+                css.push(`vertical-align:${cell.valign === 'center' ? 'middle' : 'bottom'}`);
+            if (size)
+                css.push(`font-size:${size}pt`);
+            // a cell of several paragraphs: one <p> each, with its own alignment, and the lines after a
+            // line break (Shift+Enter, `soft`) in the paragraph above, after a <br>
+            const lineHtml = (k) => runsHtml(lines[k], look) || '&nbsp;';
+            const body = listed ? parasHtml({ runs: cell.runs.filter((x) => x.obj === undefined), paras: fitParas(cell.paras, lines.length) }, { ...look, justify: align }) : groups.length > 1
+                ? groups.map((g) => {
+                    const a = okAlign(cell.paras?.[g[0]]?.align);
+                    return `<p style="margin:0${a && a !== align ? `;text-align:${a}` : ''}">${g.map(lineHtml).join('<br>')}</p>`;
+                }).join('')
+                : (groups[0] ?? []).map((k, j) => (j ? lineHtml(k) : runsHtml(lines[k], look))).join('<br>');
+            const tag = r < t.head ? 'th' : 'td';
+            tds.push(`<${tag}${span > 1 ? ` colspan="${span}"` : ''}${down > 1 ? ` rowspan="${down}"` : ''} style="${css.join(';')};font-weight:normal">${body}</${tag}>`);
+        });
+        out.push(`<tr>${tds.join('')}</tr>`);
+    });
+    out.push('</table>');
+    if (t.notes?.length)
+        out.push(`<p style="font-size:smaller">${runsHtml(t.notes, look)}</p>`);
+    return out.join('');
+}
+/**
+ * A table as tab-separated text, as Excel copies cells (a cell with a line break is quoted). A list in
+ * a cell keeps its bullets and numbers, each before its item with a space (a tab there would end the cell).
+ */
+export function tableTsv(t) {
+    const text = (c) => {
+        const plain = c.runs.map((r) => r.text).join('');
+        if (!c.paras?.some((p) => p?.list))
+            return plain;
+        const lines = plain.split('\n');
+        const paras = fitParas(c.paras, lines.length), marks = listMarkers(paras);
+        return lines.map((l, i) => (paras[i].list ? '  '.repeat(Math.max(0, Math.min(8, paras[i].level ?? 0))) + (marks[i] ? `${marks[i]} ` : '') + l : l)).join('\n');
+    };
+    return toDelimited(t.rows.map((row) => row.map(text)), '\t');
+}
+/** A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a single cell or none. */
+export function pastedTable(html, text) {
+    const rows = (html ? parseHtmlTable(html) : null) ?? (text ? parseTextTable(text) : null);
+    if (!rows)
+        return null;
+    const cells = rows.reduce((n, r) => n + r.length, 0);
+    return cells >= 2 ? rows : null;
+}
+/**
+ * Structure text that may have a tab in it, read as a structure rather than as cells: a molfile or
+ * SD record, an RXN file ($RXN first), or a CXSMILES or reaction SMILES whose |…| extras follow a
+ * tab (CTfile formats; ChemAxon's CXSMILES).
+ */
+export function isStructureText(text) {
+    const t = text.replace(/\r\n?/g, '\n');
+    if (/^\$RXN\b/.test(t.trimStart()) && /^M {2}END\b/m.test(t))
+        return true;
+    return hasMolfile(t) || !!cxSmiles(t) || isReactionSmiles(t);
+}
+/**
+ * Whether text holds a whole molfile: a counts line (numbers, with V2000 or V3000 at its end in all
+ * but old files) with the three header lines before it, followed by an atom line (or the V3000
+ * block, or M  END for no atoms), and an M  END line after it (CTfile formats). Wherever it starts:
+ * a blank line or other text before it is allowed. `cell`: a table cell's text, whose blank lines
+ * and runs of spaces HTML may have collapsed (M END, no header lines needed).
+ */
+export function hasMolfile(text, cell = false) {
+    const end = cell ? /^M +END\b/ : /^M {2}END\b/;
+    if (!(cell ? /^M +END\b/m : /^M {2}END\b/m).test(text))
+        return false;
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    for (let i = cell ? 0 : 3; i < lines.length - 1; i++) {
+        // (a counts line with a damaged bond count, " 3 2x", is still one, as the molfile reader takes it; review of PR #1085)
+        if (!/^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(lines[i]) && !/^[ \d]{3}.{3}[\d ]*V2000 *$/.test(lines[i]))
+            continue;
+        const next = lines[i + 1];
+        if (!/^ *-?\d+\.\d+ +-?\d+\.\d+ +-?\d+\.\d+ +\S/.test(next) && !(cell ? /^M +(?:V30|END)\b/ : /^M {2}(?:V30|END)\b/).test(next))
+            continue;
+        for (let k = i + 1; k < lines.length; k++)
+            if (end.test(lines[k]))
+                return true;
+        return false;
+    }
+    return false;
+}

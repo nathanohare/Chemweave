@@ -1,0 +1,637 @@
+// SPDX-License-Identifier: MIT
+// Part of the reaction animation ported from cdxmorph by Ryan Shenvi (MIT; see scene.ts).
+//
+// A whole animation: which structures it runs through (read off the scheme's arrows), each
+// step's pairing, and the timeline of frames, held at the ends and paused between steps.
+export { setTurnMorph } from './turn-pairing';
+import { itemFinder, reactionSteps, schemeItems, plainMeasure, arrowFrame, inFrame } from '../chem/reaction';
+import { sceneOf } from './scene';
+import { resolve, summary } from './mapping';
+import { frame } from './frame';
+import { planSwaps, paintFrame, framesBox } from './paint';
+import { turnPlan, kekuleShift, kekuleTime, reflectionAxis } from './turn';
+import { matchBonds } from './match';
+import { MIN_POSE_ATOMS, count3d, setupTurn, guideAt, ringOpenness } from './rotate';
+import { sourceAttr, atomNumbers } from './numbers';
+/** Longest line that still counts as one bar of an equivalency sign, and how close its bars sit. */
+const SIGN_BAR = 25, SIGN_GAP = 8;
+/**
+ * Centres of equivalency signs: two or more short parallel bars stacked close together (lines, or
+ * arrows with no heads, as ChemDraw writes them). There is no object for the sign itself.
+ */
+export function equivSigns(doc) {
+    const mids = [];
+    const bar = (x1, y1, x2, y2) => {
+        const L = Math.hypot(x2 - x1, y2 - y1);
+        if (L > 1e-6 && L <= SIGN_BAR)
+            mids.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 });
+    };
+    for (const r of doc.arrows.values())
+        if (r.headStyle === 'none' && r.tailStyle === 'none' && !r.sweep)
+            bar(r.tail.x, r.tail.y, r.head.x, r.head.y);
+    for (const sh of doc.shapes.values())
+        if (sh.kind === 'line')
+            bar(sh.x1, sh.y1, sh.x2, sh.y2);
+    const out = [];
+    const used = new Set();
+    mids.forEach((a, i) => {
+        if (used.has(i))
+            return;
+        const grp = [a], here = [i];
+        mids.forEach((b, j) => {
+            if (j === i || used.has(j))
+                return;
+            if (Math.abs(a.x - b.x) < SIGN_GAP && Math.abs(a.y - b.y) < 2 * SIGN_GAP) {
+                grp.push(b);
+                here.push(j);
+            }
+        });
+        if (grp.length >= 2) {
+            here.forEach((j) => used.add(j));
+            out.push({ x: grp.reduce((s, p) => s + p.x, 0) / grp.length, y: grp.reduce((s, p) => s + p.y, 0) / grp.length });
+        }
+    });
+    return out;
+}
+/** Structures carrying 3-D coordinates, each matched to the drawing below it in the same column. */
+function posesOf(doc, frags, overlap = 0.45) {
+    const is3d = (it) => it.atoms.filter((a) => doc.atoms.get(a)?.xyz).length >= MIN_POSE_ATOMS;
+    const guides = new Map();
+    const poses = new Set();
+    for (const p of frags) {
+        if (!is3d(p))
+            continue;
+        let best = null;
+        for (const d of frags) {
+            if (d === p || is3d(d) || d.box.y1 <= p.box.y2 || guides.has(d.ref))
+                continue;
+            const share = Math.min(p.box.x2, d.box.x2) - Math.max(p.box.x1, d.box.x1);
+            const frac = share / Math.max(1e-6, Math.min(p.box.x2 - p.box.x1, d.box.x2 - d.box.x1));
+            if (frac >= overlap && (!best || d.box.y1 < best.box.y1))
+                best = d;
+        }
+        if (best) {
+            guides.set(best.ref, p.atoms);
+            poses.add(p.ref);
+        }
+    }
+    return { guides, poses };
+}
+/** Pairs of structures an equivalency sign joins, left to right along its row. */
+function signLinks(doc, drawn) {
+    const out = new Set();
+    for (const c of equivSigns(doc)) {
+        const row = drawn.filter((it) => it.box.y1 - 12 <= c.y && c.y <= it.box.y2 + 12);
+        const left = row.filter((it) => it.box.x2 <= c.x), right = row.filter((it) => it.box.x1 >= c.x);
+        if (!left.length || !right.length)
+            continue;
+        const a = left.reduce((x, y) => (y.box.x2 > x.box.x2 ? y : x)), b = right.reduce((x, y) => (y.box.x1 < x.box.x1 ? y : x));
+        out.add(a.ref + '>' + b.ref);
+    }
+    return out;
+}
+/**
+ * Structures an electron-pushing (curved) arrow joins: one whose tail is on one structure and head
+ * on another (or in the gap between them) says they react together. Ends are read from what the
+ * arrow is stuck to, or else the nearest atom within a bond length.
+ */
+function mechanismLinks(doc, drawn) {
+    const owner = new Map();
+    for (const it of drawn)
+        for (const a of it.atoms)
+            owner.set(a, it.ref);
+    const reach = doc.style.bondLength;
+    const at = (p, pin) => {
+        if (pin?.ref.length)
+            return [...new Set(pin.ref.map((a) => owner.get(a)).filter((r) => !!r))];
+        let best, bestD = reach;
+        for (const [id, ref] of owner) {
+            const a = doc.atoms.get(id);
+            if (!a)
+                continue;
+            const d = Math.hypot(a.x - p.x, a.y - p.y);
+            if (d < bestD) {
+                bestD = d;
+                best = ref;
+            }
+        }
+        return best ? [best] : [];
+    };
+    const out = new Map();
+    const join = (a, b) => {
+        if (a === b)
+            return;
+        if (!out.has(a))
+            out.set(a, new Set());
+        if (!out.has(b))
+            out.set(b, new Set());
+        out.get(a).add(b);
+        out.get(b).add(a);
+    };
+    for (const r of doc.arrows.values()) {
+        if (r.step || !(r.sweep || r.bez?.length))
+            continue;
+        const from = at(r.tail, r.pin?.tail), to = at(r.head, r.pin?.head);
+        const ends = [...from, ...to];
+        for (const a of ends)
+            for (const b of ends)
+                join(a, b);
+    }
+    return out;
+}
+/**
+ * What to animate. With an arrow, just that step. Otherwise the scheme is followed from its first
+ * step along the structures each step shares with the next (a later step may bring in a new
+ * starting material); with no reaction arrows, the structures are taken from left to right.
+ * An equivalency sign between two structures makes a turn. A structure with 3-D coordinates drawn
+ * above another is that one's pose, not a step of its own. `atoms` keeps only the structures with
+ * a selected atom.
+ */
+export function planOf(doc, opts = {}) {
+    const m = opts.measure ?? plainMeasure(doc);
+    const items = schemeItems(doc, m);
+    const find = itemFinder(items);
+    const frags = items.filter((it) => it.atoms.length && it.caption === undefined && it.shape === undefined);
+    const { guides, poses } = posesOf(doc, frags);
+    const drawn = frags.filter((it) => !poses.has(it.ref));
+    const links = signLinks(doc, drawn);
+    const linked = (a, b) => links.has(a.ref + '>' + b.ref) || links.has(b.ref + '>' + a.ref);
+    const centre = (it) => ({ x: (it.box.x1 + it.box.x2) / 2, y: (it.box.y1 + it.box.y2) / 2 });
+    const wanted = (it) => !opts.atoms || it.atoms.some((a) => opts.atoms.has(a));
+    /** One side of an arrow: one structure, or several in a row joined by equivalency signs (each its own). */
+    const side = (refs, dir) => {
+        const seen = new Set();
+        const its = [];
+        for (const ref of refs) {
+            const it = find(ref);
+            if (!it || !it.atoms.length || seen.has(it.ref) || poses.has(it.ref) || !wanted(it))
+                continue;
+            seen.add(it.ref);
+            its.push(it);
+        }
+        if (!its.length)
+            return [];
+        if (!its.some((a) => its.some((b) => a !== b && linked(a, b))))
+            return [its];
+        return [...its].sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * dir.x + (p.y - q.y) * dir.y; }).map((it) => [it]);
+    };
+    // (the reaction steps as the scheme reader finds them, read once)
+    const read = reactionSteps(doc, items);
+    const steps = read
+        .map(({ arrow, roles }) => {
+        const L = Math.hypot(arrow.head.x - arrow.tail.x, arrow.head.y - arrow.tail.y) || 1;
+        const dir = { x: (arrow.head.x - arrow.tail.x) / L, y: (arrow.head.y - arrow.tail.y) / L };
+        return { arrow: arrow.id, r: side(roles.reactants, dir), p: side(roles.products, dir) };
+    })
+        .filter((s) => s.r.length && s.p.length);
+    // A starting material the scheme reader leaves out because no + sign joins it to the others
+    // (an enol drawn beside the ketone it attacks, curved arrows between them): any structure that
+    // no arrow claims, before the arrow's tail, and joined to a starting material by a curved arrow
+    // or drawn in line with them, belongs with them. Kept in reading order along the arrow.
+    const claimed = new Set(read.flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
+    const mech = mechanismLinks(doc, drawn);
+    const reach = 4.5 * doc.style.bondLength;
+    for (const s of steps) {
+        if (s.r.length !== 1)
+            continue;
+        const r = doc.arrows.get(s.arrow);
+        if (!r)
+            continue;
+        const f = arrowFrame(r);
+        const g = s.r[0];
+        for (let more = true; more;) {
+            more = false;
+            for (const it of drawn) {
+                if (claimed.has(it.ref) || g.includes(it) || !wanted(it))
+                    continue;
+                const sp = inFrame(f, it.box);
+                if ((sp.t1 + sp.t2) / 2 >= 0)
+                    continue;
+                const byArrow = g.some((x) => mech.get(x.ref)?.has(it.ref));
+                const inLine = sp.s1 <= 0 && sp.s2 >= 0 && g.some((x) => {
+                    const q = inFrame(f, x.box);
+                    return Math.max(0, q.t1 - sp.t2, sp.t1 - q.t2) <= reach;
+                });
+                if (!byArrow && !inLine)
+                    continue;
+                g.push(it);
+                claimed.add(it.ref);
+                more = true;
+            }
+        }
+        if (g.length > 1)
+            g.sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * f.u.x + (p.y - q.y) * f.u.y; });
+        // (one taken in this way across an equivalency sign is a redrawing, each its own, as `side` makes them)
+        if (g.some((a) => g.some((b) => a !== b && linked(a, b))))
+            s.r = g.map((it) => [it]);
+    }
+    const groups = [];
+    const arrows = [];
+    const kinds = [];
+    const add = (g, kind, arrow) => {
+        if (groups.length) {
+            arrows.push(arrow);
+            kinds.push(kind);
+        }
+        groups.push(g);
+    };
+    const atomsOf = (g) => g.flatMap((it) => it.atoms);
+    const shares = (x, y) => { const ys = new Set(y); return x.some((a) => ys.has(a)); };
+    const within = (x, y) => { const ys = new Set(y); return x.length > 0 && x.every((a) => ys.has(a)); };
+    const same = (x, y) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
+    const done = () => {
+        const out = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
+        const signs = kinds.map((k, i) => k === 'turn' && groups[i].length === 1 && groups[i + 1]?.length === 1 && linked(groups[i][0], groups[i + 1][0]));
+        if (signs.some(Boolean))
+            out.signs = signs;
+        // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
+        const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
+        const still = new Set();
+        for (const { arrow, roles } of read) {
+            if (!used.has(arrow.id))
+                continue;
+            for (const ref of [...roles.above, ...roles.below]) {
+                const it = find(ref);
+                if (it && it.atoms.length && !taken.has(it.ref) && !poses.has(it.ref) && wanted(it))
+                    for (const a of it.atoms)
+                        still.add(a);
+            }
+        }
+        if (still.size)
+            out.still = [...still];
+        return out;
+    };
+    if (opts.arrow !== undefined) {
+        const s = steps.find((x) => x.arrow === opts.arrow);
+        if (!s)
+            return { groups: [], arrows: [], kinds: [], poses: [] };
+        s.r.forEach((g) => add(g, 'turn', null));
+        s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
+        return done();
+    }
+    if (steps.length) {
+        const produced = steps.flatMap((s) => s.p.flatMap(atomsOf));
+        let cur = steps.findIndex((s) => !s.r.some((g) => shares(atomsOf(g), produced)));
+        if (cur < 0)
+            cur = 0;
+        const seen = new Set();
+        // the previous step's arrow while its product waits to be replaced by the next step's starting
+        // materials (which may add a new one); null once the products are in
+        let pending = null;
+        // the first step of a reaction of its own, after another chain ended
+        let fresh = false;
+        // the last step's products were all shown, with a by-product the next step doesn't take
+        let spare = false;
+        while (cur !== null && !seen.has(cur)) {
+            seen.add(cur);
+            const s = steps[cur];
+            if (!groups.length)
+                s.r.forEach((g) => add(g, 'turn', null));
+            else {
+                const last = groups[groups.length - 1];
+                const at = s.r.findIndex((g) => same(g, last));
+                // (the last step's products already on screen hold this starting material, with a by-product beside it:
+                // not added again, so this step morphs on from them and the by-product goes as it does)
+                const shown = at < 0 && !fresh && pending === null && within(atomsOf(s.r[0]), atomsOf(last));
+                // (one that also holds a new reagent, A -> B + C then B + E -> F: C doesn't become E, so B + C fade to
+                // B + E, as for a reaction of its own, and the step's arrow then turns them into F)
+                if (at < 0 && !shown)
+                    add(s.r[0], fresh || (spare && shares(atomsOf(s.r[0]), atomsOf(last))) ? 'next' : 'morph', pending);
+                s.r.slice(at < 0 ? 1 : at + 1).forEach((g) => add(g, 'turn', null));
+            }
+            pending = null;
+            fresh = false;
+            spare = false;
+            let nxt = null;
+            const prod = s.p.flatMap(atomsOf);
+            for (let k = 0; k < steps.length; k++)
+                if (!seen.has(k) && steps[k].r.some((g) => shares(atomsOf(g), prod))) {
+                    nxt = k;
+                    break;
+                }
+            // (the products wait for the next step's starting materials only when those hold all of them: the
+            // product with a new reagent; a by-product the next step doesn't take, A -> B + C then B -> D, is shown)
+            spare = nxt !== null && s.p.length === 1 && !within(prod, steps[nxt].r.flatMap(atomsOf));
+            if (nxt === null || s.p.length > 1 || spare)
+                s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
+            else
+                pending = s.arrow;
+            if (nxt === null) {
+                // a reaction of its own after the chain ends (sharing no structure with it): its chain
+                // follows, from its first step, rather than being left out; it is reached by a 'next'
+                // step, not by a made-up reaction from this chain's product (review F646)
+                const left = steps.map((_, k) => k).filter((k) => !seen.has(k));
+                const made = left.flatMap((k) => steps[k].p.flatMap(atomsOf));
+                nxt = left.find((k) => !steps[k].r.some((g) => shares(atomsOf(g), made))) ?? left[0] ?? null;
+                fresh = nxt !== null;
+            }
+            cur = nxt;
+        }
+        // structures an equivalency sign joins to either end of the scheme
+        const used = new Set(groups.flat().map((it) => it.ref));
+        for (let more = true; more;) {
+            more = false;
+            const first = groups[0], last = groups[groups.length - 1];
+            for (const it of drawn) {
+                if (used.has(it.ref) || !wanted(it))
+                    continue;
+                if (first.length === 1 && links.has(it.ref + '>' + first[0].ref)) {
+                    groups.unshift([it]);
+                    arrows.unshift(null);
+                    kinds.unshift('turn');
+                    used.add(it.ref);
+                    more = true;
+                    break;
+                }
+                if (last.length === 1 && links.has(last[0].ref + '>' + it.ref)) {
+                    add([it], 'turn', null);
+                    used.add(it.ref);
+                    more = true;
+                    break;
+                }
+            }
+        }
+        return done();
+    }
+    // no scheme: every structure, left to right
+    const row = drawn.filter(wanted).sort((x, y) => centre(x).x - centre(y).x);
+    row.forEach((it, i) => add([it], i && linked(row[i - 1], it) ? 'turn' : 'morph', null));
+    return done();
+}
+/** A saved pairing (atom ids) as the matcher's settings (atom keys), leaving out atoms not in either structure. */
+export function configOf(m, A, B) {
+    if (!m)
+        return {};
+    const inA = (id) => A.nodes.has(String(id));
+    const inB = (id) => B.nodes.has(String(id));
+    const cfg = {};
+    const pairs = (m.pairs ?? []).filter(([a, b]) => inA(a) && inB(b)).map(([a, b]) => [String(a), String(b)]);
+    if (pairs.length)
+        cfg.pairs = pairs;
+    if (m.exact && pairs.length)
+        cfg.exact = true;
+    const shifts = (m.shifts ?? []).filter((s) => s.every(inA)).map((s) => s.map(String));
+    if (shifts.length)
+        cfg.shifts = shifts;
+    const slides = (m.slides ?? []).filter(([s, t]) => [...s, ...t].every(inA))
+        .map(([s, t]) => [s.map(String), t.map(String)]);
+    if (slides.length)
+        cfg.slides = slides;
+    return cfg;
+}
+/**
+ * What configOf leaves out of a saved pairing because it names an atom of the drawing in the wrong
+ * structure (a shift or slide naming an atom of the product, as a mapping file can), in words;
+ * undefined when nothing is. Atoms not in the drawing at all (deleted since) are not counted.
+ */
+export function leftOut(m, A, B, inDrawing) {
+    if (!m)
+        return undefined;
+    const n = (sc, id) => sc.nameOf(String(id));
+    const stray = (ids, sc) => ids.find((id) => !sc.nodes.has(String(id)) && inDrawing(id));
+    for (const [a, b] of m.pairs ?? []) {
+        if (!inDrawing(a) || !inDrawing(b))
+            continue;
+        const x = stray([a], A);
+        if (x !== undefined)
+            return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(A, x)} is not in the starting structure, so the pair is left out.`;
+        const y = stray([b], B);
+        if (y !== undefined)
+            return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(B, y)} is not in the product, so the pair is left out.`;
+    }
+    for (const s of m.shifts ?? []) {
+        const x = stray(s, A);
+        if (x !== undefined)
+            return `Shift ${n(A, s[0])}–${n(A, s[1])} → ${n(A, s[2])}: atom ${n(A, x)} is not in the starting structure, so the shift is left out.`;
+    }
+    for (const [s, t] of m.slides ?? []) {
+        const x = stray([...s, ...t], A);
+        if (x !== undefined)
+            return `Slide ${n(A, s[0])}–${n(A, s[1])} → ${n(A, t[0])}–${n(A, t[1])}: atom ${n(A, x)} is not in the starting structure, so the slide is left out.`;
+    }
+    return undefined;
+}
+/** cdxmorph's defaults. */
+export const DEFAULT_TIMING = { duration: 3.2, fps: 24, hold: 0.4, pause: 0, ease: 'smoothstep', bounce: false };
+/** A GIF stores delays in hundredths of a second: the delay a rate really gets, in ms. */
+export const gifDelayMs = (fps) => Math.max(10, Math.round(100 / Math.max(1e-6, fps)) * 10);
+/** The rate that delay plays at (25 for 24). */
+export const gifRate = (fps) => 1000 / gifDelayMs(fps);
+const EASE = {
+    smoothstep: (u) => u * u * (3 - 2 * u),
+    linear: (u) => u,
+};
+/** Every frame's (step, t): holds, each step's eased movement, pauses, and the way back for a bounce. */
+export function timeline(steps, tm, rate) {
+    if (!steps)
+        return [];
+    const nHold = Math.round(tm.hold * rate);
+    const nMid = Math.round(tm.pause * rate);
+    const nCore = Math.max(2 * steps, Math.round(tm.duration * rate));
+    const base = Math.floor(nCore / steps), rem = nCore % steps;
+    const f = EASE[tm.ease];
+    const out = [];
+    for (let i = 0; i < steps; i++) {
+        const per = Math.max(2, base + (i < rem ? 1 : 0));
+        const head = i === 0 ? nHold : nMid;
+        for (let k = 0; k < head; k++)
+            out.push([i, 0]);
+        for (let k = 0; k < per; k++)
+            out.push([i, f(k / (per - 1))]);
+        if (i === steps - 1)
+            for (let k = 0; k < nHold; k++)
+                out.push([i, 1]);
+    }
+    if (tm.bounce)
+        out.push(...out.slice(1, -1).reverse());
+    return out;
+}
+/**
+ * A turn measured in 3-D with the pairs given (or, with none, paired from the poses): the second
+ * structure laid over the first, the pairing, and the guide that places the atoms along the way.
+ * Throws when the turn can't be measured.
+ */
+export function solidTurn(A, from, cfg) {
+    const { Bdrawn, SA, SB } = from;
+    const given = cfg.pairs?.length ? resolve(cfg, A, Bdrawn, true).nmap : undefined;
+    const { setup, B } = setupTurn(A, Bdrawn, SA && SB ? SA : null, SA && SB ? SB : null, given);
+    const map = { nmap: setup.pairs, bmap: matchBonds(A, B, setup.pairs), shifts: new Map(), slides: [] };
+    const G = setup.guide;
+    const opt = { place: (t) => guideAt(G, t), openness: ringOpenness(A, B, setup.pairs) };
+    return { B, map, opt, turn: setup.note };
+}
+/** Each structure laid over the one before it, by the centre of the atoms they pair. */
+function align(prev, next, map) {
+    let dx, dy;
+    const pairs = [...map.nmap].filter(([a, b]) => prev.nodes.has(a) && next.nodes.has(b));
+    if (pairs.length) {
+        dx = dy = 0;
+        for (const [a, b] of pairs) {
+            const p = prev.nodes.get(a).p, q = next.nodes.get(b).p;
+            dx += p.x - q.x;
+            dy += p.y - q.y;
+        }
+        dx /= pairs.length;
+        dy /= pairs.length;
+    }
+    else {
+        const p = prev.extent(), n = next.extent();
+        dx = (p.x1 + p.x2 - n.x1 - n.x2) / 2;
+        dy = (p.y1 + p.y2 - n.y1 - n.y2) / 2;
+    }
+    return next.translated(dx, dy);
+}
+/**
+ * Whether step i's pairing is kept in the drawing: on its arrow, or, for a step across an
+ * equivalency sign (which is only lines), on the structure after it.
+ */
+export function keepsMorph(plan, i) {
+    return plan.arrows[i] !== null || (plan.kinds[i] === 'turn' && !!plan.groups[i + 1]?.length);
+}
+/** Step i's pairing as kept in the drawing (on its arrow, or on a turn step's second structure). */
+export function savedMorph(doc, plan, i) {
+    const arrow = plan.arrows[i];
+    if (arrow !== null)
+        return doc.arrows.get(arrow)?.morph;
+    if (plan.kinds[i] !== 'turn')
+        return undefined;
+    for (const id of plan.groups[i + 1] ?? []) {
+        const m = doc.atoms.get(id)?.turnMorph;
+        if (m)
+            return m;
+    }
+    return undefined;
+}
+/**
+ * A step whose atoms move across the page (not turned in 3-D): the product laid over the start by this pairing, and
+ * how its frames turn, change Kekulé structure and flip. As buildSteps makes such a step, and Edit Pairing for a turn
+ * that could not be measured in 3-D with the pairs typed.
+ */
+export function flatFit(A, Bdrawn, map) {
+    const B = align(A, Bdrawn, map);
+    const turn = turnPlan(A, B, map.nmap);
+    const kek = kekuleShift(A, B, map.nmap, map.bmap);
+    return { B, opt: { turn, kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null, flip: reflectionAxis(A, B, map.nmap) } };
+}
+/** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
+export function buildSteps(doc, plan, r, morphs, probe = 25) {
+    const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
+    // (the atom numbers the person sees, so a message about the pairing names atoms by them)
+    const nums = atomNumbers(doc);
+    const scenes = plan.groups.map((g) => sceneOf(doc, g, r, nums, anums));
+    const poses = plan.poses.map((g) => (g ? sceneOf(doc, g, r, nums, anums) : null));
+    const out = [];
+    let prev = scenes[0];
+    const ts = Array.from({ length: probe }, (_, k) => k / (probe - 1));
+    for (let i = 0; i + 1 < scenes.length; i++) {
+        const A = prev, Bdrawn = scenes[i + 1];
+        const arrow = plan.arrows[i];
+        const kind = plan.kinds[i] ?? 'morph';
+        const morph = morphs ? morphs[i] : savedMorph(doc, plan, i);
+        const cfg = configOf(morph, A, Bdrawn);
+        // (an atom deleted since is left out quietly; one of the drawing in the wrong structure is said)
+        const stray = leftOut(morph, A, Bdrawn, (id) => doc.atoms.has(id));
+        let error = stray;
+        // (the rest of the saved pairing is kept only when some pair, shift or slide of it survived: a lone stray entry leaves nothing)
+        const usable = !!(cfg.pairs?.length || cfg.shifts?.length || cfg.slides?.length);
+        const keptNote = (e) => (e && e === stray && usable ? { kept: true, ...(cfg.exact ? { keptExact: true } : {}) } : {});
+        // (a 3-D turn reads only the saved pairs, not shifts or slides: it kept the pairing only when a pair survived)
+        const keptTurn = (e) => (e && e === stray && cfg.pairs?.length ? { kept: true, ...(cfg.exact ? { keptExact: true } : {}) } : {});
+        let flat = false;
+        // (what a turn step was tried from, kept even when the first fit fails, so Edit Pairing can measure it again with other pairs)
+        let tried;
+        if (kind === 'turn') {
+            // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own
+            // coordinates), else carried atom for atom from one drawing to the other
+            const SA = poses[i], SB = poses[i + 1];
+            const solid = (SA && SB) || (count3d(A) >= MIN_POSE_ATOMS && count3d(Bdrawn) >= MIN_POSE_ATOMS);
+            if (solid) {
+                try {
+                    const from = { Bdrawn, SA, SB };
+                    tried = from;
+                    const { B, map, opt, turn } = solidTurn(A, from, cfg);
+                    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}), ...keptTurn(error) });
+                    prev = B;
+                    continue;
+                }
+                catch (e) {
+                    error = e.message;
+                    flat = true;
+                }
+            }
+        }
+        if (kind === 'next') {
+            // another reaction: nothing pairs, so the one fades out and the other in where it stood
+            const map = { nmap: new Map(), bmap: new Map(), shifts: new Map(), slides: [] };
+            // (a structure in both, a product the next reaction takes, stays where it is: the scenes lined up on it)
+            const both = new Map([...A.nodes.keys()].filter((k) => Bdrawn.nodes.has(k)).map((k) => [k, k]));
+            const B = align(A, Bdrawn, { ...map, nmap: both });
+            out.push({ A, B, map, opt: {}, swaps: new Map(), arrow, kind });
+            prev = B;
+            continue;
+        }
+        let map;
+        try {
+            map = resolve(cfg, A, Bdrawn, kind === 'turn');
+        }
+        catch (e) {
+            // a saved pairing that no longer fits the drawing: say so, and animate the automatic one
+            error = e.message;
+            flat = false;
+            map = resolve({}, A, Bdrawn, kind === 'turn');
+        }
+        const { B, opt } = flatFit(A, Bdrawn, map);
+        out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
+        prev = B;
+    }
+    return out;
+}
+/** The sentence a step's window row gives when part of its saved pairing was left out and the rest is kept. */
+export const keptText = (s) => `${s.error} The rest of the saved pairing is kept, and ${s.keptExact ? 'the other atoms stay unpaired' : 'the other atoms are paired automatically'}.`;
+/** What each step does (for the pairing editor and the tests). */
+export const stepSummary = (s) => summary(s.A, s.B, s.map, s.opt.kekule?.[0]);
+export class Clip {
+    steps;
+    timing;
+    frames;
+    box;
+    rate;
+    constructor(steps, timing, gif = false, pad = 6) {
+        this.steps = steps;
+        this.timing = timing;
+        this.rate = gif ? gifRate(timing.fps) : timing.fps;
+        this.frames = timeline(steps.length, timing, this.rate);
+        // the canvas holds every frame: sample each step through its movement
+        const probes = [];
+        for (const s of steps)
+            for (const t of [0, 0.25, 0.5, 0.75, 1])
+                probes.push(frame(s.A, s.B, s.map, t, s.opt));
+        this.box = probes.length ? framesBox(probes, pad) : { x1: 0, y1: 0, x2: 1, y2: 1 };
+    }
+    get length() { return this.frames.length; }
+    /** Seconds the clip plays for. */
+    get seconds() { return this.frames.length / this.rate; }
+    /** The picture at (step, t), in points (the caller sets the transform and clears the page). */
+    paintAt(ctx, step, t) {
+        const s = this.steps[step];
+        if (!s)
+            return;
+        paintFrame(ctx, frame(s.A, s.B, s.map, t, s.opt), s.A.style, t, s.swaps);
+    }
+    /** Frame i on a canvas `scale` pixels per point, on a white (or given) page. */
+    draw(ctx, i, scale, paper = '#ffffff') {
+        const [step, t] = this.frames[Math.max(0, Math.min(this.frames.length - 1, i))] ?? [0, 0];
+        const w = Math.ceil((this.box.x2 - this.box.x1) * scale), h = Math.ceil((this.box.y2 - this.box.y1) * scale);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = paper;
+        ctx.fillRect(0, 0, w, h);
+        ctx.setTransform(scale, 0, 0, scale, -this.box.x1 * scale, -this.box.y1 * scale);
+        this.paintAt(ctx, step, t);
+        ctx.restore();
+    }
+    /** Pixel size at a scale. */
+    size(scale) {
+        return { w: Math.ceil((this.box.x2 - this.box.x1) * scale), h: Math.ceil((this.box.y2 - this.box.y1) * scale) };
+    }
+}

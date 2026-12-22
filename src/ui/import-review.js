@@ -1,0 +1,316 @@
+// The review screen File > Import > From PDF and From Picture share: each picture found, beside
+// the structure read from it, its SMILES and anything to look at closely. Ticked ones are placed.
+// Reading happens while the window is open, one picture after another; a structure can be read
+// again with the person's AI model (when linked), or its SMILES typed in.
+import { addInfo } from './info-tip';
+import { recordPicture, pictureSvg } from '../render/picture';
+import { svgDataUrl } from '../io/xml';
+export function pixelsCanvas(p) {
+    const c = document.createElement('canvas');
+    c.width = p.width;
+    c.height = p.height;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p.data), p.width, p.height), 0, 0);
+    return c;
+}
+/** The picture as a PNG, base64 (for an AI model). */
+export function pixelsPng(p) {
+    return pixelsCanvas(p).toDataURL('image/png').split(',')[1];
+}
+function el(tag, props = {}, ...kids) {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...kids);
+    return e;
+}
+export function openReview(o) {
+    const d = el('dialog', { className: 'ask import-review' });
+    const status = el('p', { className: 'muted import-status' });
+    status.setAttribute('role', 'status');
+    const list = el('div', { className: 'import-list' });
+    const place = el('button', { type: 'button', className: 'primary', textContent: 'Place' });
+    const cancel = el('button', { type: 'button', textContent: 'Cancel' });
+    const sends = o.alt?.sends ? 'Sends the pictures to the AI model you linked (Edit ▸ Settings ▸ AI and Online)' : 'Reads them on this computer';
+    const aiAll = o.alt ? el('button', { type: 'button', textContent: `Read Doubtful Ones with ${o.alt.name}`, title: sends }) : null;
+    const all = el('button', { type: 'button', textContent: 'Select All' });
+    const none = el('button', { type: 'button', textContent: 'Deselect All' });
+    const showJunk = el('input', { type: 'checkbox' });
+    const junkLabel = el('label', { className: 'import-junk', hidden: true }, showJunk, ' ');
+    const junkText = el('span');
+    junkLabel.append(junkText);
+    const junkCount = () => {
+        const n = list.querySelectorAll('.import-row.junk').length;
+        junkLabel.hidden = n === 0;
+        junkText.textContent = `Show ${n} ${n === 1 ? 'picture' : 'pictures'} that don't look like structures`;
+    };
+    showJunk.addEventListener('change', () => { for (const r of list.querySelectorAll('.import-row.junk'))
+        r.hidden = !showJunk.checked; count(); });
+    const title = el('h2', { textContent: o.title });
+    addInfo(title, o.note);
+    d.append(title, status, list, junkLabel, el('p', { className: 'ask-buttons' }, all, none, ...(aiAll ? [aiAll] : []), el('span', { className: 'grow' }), cancel, place));
+    let closed = false;
+    const close = () => { closed = true; if (d.open)
+        d.close(); d.remove(); };
+    const rows = o.found.map((found) => {
+        const img = pixelsCanvas(found.pixels);
+        img.className = 'import-picture';
+        const tick = el('input', { type: 'checkbox', title: 'Place this structure' });
+        tick.disabled = true;
+        const out = el('div', { className: 'import-result', textContent: 'Waiting…' });
+        const smiles = el('input', { type: 'text', className: 'import-smiles', placeholder: 'SMILES', spellcheck: false, title: 'Type a correction as SMILES' });
+        smiles.setAttribute('aria-label', 'SMILES');
+        const notes = el('div', { className: 'import-notes' });
+        const row = { found, el: el('div', { className: 'import-row' }), tick, out, smiles, notes, gen: 0 };
+        const side = el('div', { className: 'import-side' }, el('div', { className: 'import-where', textContent: found.where }), smiles, notes);
+        if (o.alt) {
+            row.aiButton = el('button', { type: 'button', textContent: `Read with ${o.alt.name}`, title: sends });
+            row.aiButton.addEventListener('click', () => { row.asked = readRow(row, o.alt.read); });
+            side.append(row.aiButton);
+        }
+        row.el.append(tick, img, out, side);
+        tick.addEventListener('change', count);
+        smiles.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter')
+                return;
+            e.preventDefault();
+            // (Enter after a reading that failed or read nothing: the SMILES the box still shows is the
+            // person's to check again, so it is checked, unlike on Place, where it isn't a new correction)
+            if ((!row.checked || row.checked.smiles === null) && !busy(row) && row.typedText === row.smiles.value.trim())
+                row.typedText = undefined;
+            commit(row);
+        });
+        // (a correction typed and left, without Enter, counts too: on leaving the box, and before Place)
+        smiles.addEventListener('change', () => commit(row));
+        list.append(row.el);
+        return row;
+    });
+    /** Check a SMILES typed in a row's box, if it is new. */
+    function commit(row) {
+        const t = row.smiles.value.trim();
+        if (!t)
+            return;
+        if (t === row.checked?.smiles) {
+            // (the reading shown put back while a correction is still being checked: that check is
+            // dropped, and the reading shown again, so Place never takes the correction given up)
+            if (row.pending && row.typedText !== undefined && row.typedText !== t && row.result) {
+                row.typedText = undefined;
+                row.failed = false;
+                const back = ++row.gen;
+                const p = show(row, row.result, row.tick.checked, back).catch(() => undefined);
+                row.pending = p;
+                void p.finally(() => { if (row.pending === p)
+                    row.pending = undefined; });
+            }
+            return;
+        }
+        if (t === row.typedText)
+            return;
+        row.typed = true;
+        row.typedText = t;
+        row.failed = false;
+        const gen = ++row.gen;
+        const p = show(row, o.typed(t), true, gen).then(() => {
+            // (read as nothing: a failed correction too)
+            if (!closed && row.gen === gen && (!row.checked || row.checked.smiles === null)) {
+                row.failed = true;
+            }
+        }, (e) => {
+            if (!closed && row.gen === gen) {
+                row.out.textContent = 'Not read';
+                row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e));
+                // (the reading before it is no longer what the box says: it isn't placed)
+                row.failed = true;
+                row.tick.checked = false;
+                count();
+            }
+        });
+        row.pending = p;
+        void p.finally(() => { if (row.pending === p)
+            row.pending = undefined; });
+    }
+    /** The ticked pictures the person can see (a hidden one isn't placed). */
+    const ticked = () => rows.filter((r) => r.tick.checked && !r.el.hidden);
+    /** A re-check or re-read is running for the row: what it holds is the previous structure (Place waits for it). */
+    const busy = (r) => (r.settled ?? 0) < r.gen;
+    function count() {
+        const n = ticked().length;
+        place.textContent = n === 1 ? 'Place 1 Structure' : `Place ${n} Structures`;
+        const waiting = ticked().some(busy);
+        place.disabled = n === 0 || waiting;
+        // (why it can't be pressed, in its tooltip: S15)
+        place.title = waiting ? 'Waiting for a structure to finish being read or checked' : '';
+    }
+    /**
+     * A reading or check that failed: the row no longer holds a structure, so Place never places the one it showed
+     * before the new reading or correction (which the person meant to replace), and it is unticked.
+     */
+    function failed(row, e) {
+        row.result = undefined;
+        row.checked = undefined;
+        row.tick.checked = false;
+        row.tick.disabled = true;
+        row.out.textContent = 'Not read';
+        row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e));
+        row.el.classList.remove('doubtful');
+    }
+    /** `boxThen`: what the box said when the reading or check began (typing more since is kept, not overwritten). */
+    async function show(row, result, tickIt, gen, boxThen = row.smiles.value) {
+        row.out.textContent = 'Checking…';
+        count();
+        let checked;
+        try {
+            checked = await o.check(result);
+        }
+        catch (e) {
+            if (!closed && row.gen === gen)
+                failed(row, e);
+            return;
+        }
+        finally {
+            if (row.gen === gen) {
+                row.settled = gen;
+                if (!closed)
+                    count();
+            }
+        }
+        if (closed || row.gen !== gen)
+            return;
+        row.result = result;
+        row.checked = checked;
+        row.out.textContent = '';
+        const pic = checked.doc.atoms.size ? recordPicture(checked.doc, 4) : null;
+        if (pic)
+            row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: svgDataUrl(pictureSvg(pic)) }));
+        else
+            row.out.textContent = 'Nothing read';
+        // (and a reading of nothing leaves the box as it is: a correction that couldn't be read stays, to correct)
+        if (row.smiles.value === boxThen && checked.smiles !== null)
+            row.smiles.value = checked.smiles;
+        row.notes.textContent = '';
+        for (const p of checked.problems)
+            row.notes.append(el('div', { className: 'import-problem', textContent: '⚠ ' + p }));
+        row.el.classList.toggle('doubtful', checked.problems.length > 0);
+        const usable = checked.doc.atoms.size > 0 && checked.smiles !== null;
+        row.tick.disabled = !checked.doc.atoms.size;
+        row.tick.checked = usable && (tickIt || o.tickDoubtful || checked.problems.length === 0);
+        // fewer than three atoms, or a reading the reader itself barely believes: not a structure
+        const junk = !!o.hideJunk && !tickIt && (checked.doc.atoms.size < 3 || (result.kind === 'graph' && result.graph.confidence < 0.25));
+        row.el.classList.toggle('junk', junk);
+        row.el.hidden = junk && !showJunk.checked;
+        if (junk)
+            row.tick.checked = false;
+        junkCount();
+        count();
+    }
+    async function readRow(row, read) {
+        row.out.textContent = 'Reading…';
+        if (row.aiButton)
+            row.aiButton.disabled = true;
+        // The previous reading is not a new correction if this read fails or finds nothing.
+        // Keep the box editable, including while the new reading is being checked.
+        const boxThen = row.smiles.value;
+        row.typedText = boxThen.trim();
+        row.failed = false;
+        const gen = ++row.gen;
+        count();
+        try {
+            const r = await read(row.found.pixels);
+            if (!closed && row.gen === gen) {
+                await show(row, r, read === o.alt?.read, gen, boxThen);
+                // (a reading asked for after a SMILES was typed replaces it: the row is no longer the person's own)
+                if (row.gen === gen && row.result === r) {
+                    row.typed = false;
+                    if (row.checked?.smiles !== null)
+                        row.typedText = undefined;
+                }
+            }
+        }
+        catch (e) {
+            if (!closed && row.gen === gen)
+                failed(row, e);
+        }
+        finally {
+            if (row.gen === gen) {
+                row.settled = gen;
+                if (!closed)
+                    count();
+            }
+            if (row.aiButton)
+                row.aiButton.disabled = false;
+        }
+    }
+    place.addEventListener('click', async () => {
+        // corrections still being typed or checked are placed as typed, not the reading before them
+        const typing = rows.filter((r) => !r.el.hidden);
+        // (again after each wait, for typing done while the checks ran: what the boxes say at the end is placed)
+        for (let round = 0; round < 10; round++) {
+            for (const r of typing)
+                commit(r);
+            const waiting = typing.map((r) => r.pending).filter((p) => !!p);
+            if (!waiting.length)
+                break;
+            place.disabled = true;
+            await Promise.all(waiting);
+            if (closed)
+                return;
+        }
+        // a correction that couldn't be read stays in front of the person instead of the old reading
+        // going in, whether it was checked on leaving the box or here (the row keeps the failure, so a
+        // check the box's change event started before this click counts too)
+        // (once: a second Place goes ahead with the rows still ticked, the failed one left out)
+        const failedRows = typing.filter((r) => r.failed);
+        if (failedRows.length) {
+            for (const r of failedRows)
+                r.failed = false;
+            count();
+            return;
+        }
+        const chosen = ticked().filter((r) => r.result && r.checked && !busy(r)).map((r) => ({ result: r.result, checked: r.checked }));
+        close();
+        if (chosen.length)
+            o.place(chosen);
+    });
+    cancel.addEventListener('click', close);
+    d.addEventListener('close', () => { closed = true; d.remove(); });
+    all.addEventListener('click', () => { for (const r of rows)
+        if (!r.tick.disabled && !r.el.hidden)
+            r.tick.checked = true; count(); });
+    none.addEventListener('click', () => { for (const r of rows)
+        r.tick.checked = false; count(); });
+    aiAll?.addEventListener('click', async () => {
+        aiAll.disabled = true;
+        for (const r of rows)
+            if (!closed && r.checked && r.checked.problems.length && !r.typed && !busy(r))
+                await readRow(r, o.alt.read);
+        aiAll.disabled = false;
+    });
+    count();
+    document.body.append(d);
+    d.showModal();
+    void (async () => {
+        let i = 0;
+        // (a picture the person is already having read with its own button is left to that reading, and
+        // read here only when it fails: started now, this one would take its place)
+        const asked = [];
+        for (const row of rows) {
+            if (closed)
+                return;
+            status.textContent = `Reading ${++i} of ${rows.length}…`;
+            if (busy(row)) {
+                if (!row.typed)
+                    asked.push(row);
+            }
+            else if (!row.result && !row.typed)
+                await readRow(row, o.read);
+        }
+        for (const row of asked) {
+            await row.asked;
+            if (closed)
+                return;
+            if (!row.result && !row.typed && !busy(row))
+                await readRow(row, o.read);
+        }
+        if (!closed) {
+            const doubtful = rows.filter((r) => r.checked?.problems.length).length;
+            status.textContent = `Read ${rows.length} ${rows.length === 1 ? 'picture' : 'pictures'}.` + (doubtful ? ` ${doubtful} marked ⚠ need a closer look.` : '');
+        }
+    })();
+}

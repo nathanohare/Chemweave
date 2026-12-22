@@ -1,0 +1,1029 @@
+// The 3-D model window: a structure built in 3-D (OpenChemLib conformers, relaxed with MMFF94s+),
+// drawn as balls and sticks, sticks, wire or space-filling spheres. Drag to turn it, Shift+drag
+// (or the right button) to move it, the wheel to zoom, double-click to start again. Its other
+// conformers are a click away, lowest energy first. Place on Page turns the drawn structure to
+// match the view.
+//
+// Conformers come in tiers: Quick (a dozen, the default), Search Conformers (hundreds of starting
+// points, ranked with populations), Refine with xTB (the desktop app runs the person's own xtb),
+// and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
+import { FloatBox } from './float-box';
+import { popupHost } from './popup-host';
+import { SYMBOLS } from '../chem/elements';
+import { molProgramLine } from '../chem/molfile-header';
+import { hornFit, rotation } from '../morph/rotate';
+import { ident, mul, axisTurn, skeleton, cleanerNearby, cleanestView } from '../chem/view3d';
+import { depthShadePrefs } from '../render/depth-shade';
+import { ask } from './ask';
+import { infoIcon, setInfo } from './info-tip';
+import { DEFAULT_SEARCH } from '../chem/conformer-rank';
+import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity } from '../chem/xtb';
+import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor } from '../chem/qm-input';
+const TIERS = ['quick', 'search', 'xtb'];
+const TIER_NAMES = { quick: 'Quick', search: 'Full Search', xtb: 'xTB Refine' };
+export const TIER_TIPS = {
+    quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
+    search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
+    xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
+};
+/** The model's background: light grey, so white hydrogens stand out. */
+const BACKGROUND = '#e1e4e9';
+/** Jmol's element colours (CPK), the usual ones in molecular graphics. */
+const CPK = {
+    1: '#ffffff', 5: '#ffb5b5', 6: '#909090', 7: '#3050f8', 8: '#ff0d0d', 9: '#90e050', 11: '#ab5cf2', 12: '#8aff00',
+    13: '#bfa6a6', 14: '#f0c8a0', 15: '#ff8000', 16: '#ffff30', 17: '#1ff01f', 19: '#8f40d4', 20: '#3dff00',
+    26: '#e06633', 27: '#f090a0', 28: '#50d050', 29: '#c88033', 30: '#7d80b0', 34: '#ffa100', 35: '#a62929',
+    44: '#248f8f', 45: '#0a7d8c', 46: '#006985', 47: '#c0c0c0', 50: '#668080', 53: '#940094', 77: '#175487', 78: '#d0d0e0', 79: '#ffd123',
+};
+const colourOf = (z) => CPK[z] ?? '#b0b8c8';
+/** Covalent radii (Å, "Covalent radii revisited", Dalton Trans. 2008, 2832) for ball sizes, and van der Waals radii (J. Phys. Chem. 1964, 68, 441) for space filling. */
+const COV = { 1: 0.31, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 35: 1.2, 53: 1.39 };
+const VDW = { 1: 1.2, 5: 1.92, 6: 1.7, 7: 1.55, 8: 1.52, 9: 1.47, 14: 2.1, 15: 1.8, 16: 1.8, 17: 1.75, 35: 1.85, 53: 1.98 };
+export class Viewer3d {
+    flash;
+    box;
+    canvas;
+    info;
+    model = null;
+    conf = 0;
+    rot = ident();
+    zoom = 1;
+    pan = { x: 0, y: 0 };
+    style = 'ball-stick';
+    showH = true;
+    labels = false;
+    spinning = false;
+    spinBtn;
+    /** Closes the Export menu while it is open. */
+    closeMenu = null;
+    /** Depth shading: the back of the model fades (follows Format ▸ Rotate and Flip ▸ Depth Shading; its own box here). */
+    fog = depthShadePrefs.on;
+    fogBox = null;
+    frame = 0;
+    onPlace = null;
+    /** The conformer tiers (set by the app). */
+    tools = null;
+    tierBar;
+    exportBtn;
+    note;
+    /** What the chosen method does, behind an "i" by the switch. */
+    tierInfo;
+    again;
+    list;
+    /** Each method's result, kept to switch back to; and the one shown. */
+    results = {};
+    tier = 'quick';
+    stopBtn;
+    busy = false;
+    stopped = false;
+    /** Counts the structures shown: a search or xTB run answers only if it is still the same one. */
+    run = 0;
+    constructor(flash) {
+        this.flash = flash;
+        // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning, and closes its Export menu)
+        this.box = new FloatBox('3-D Model', () => { }, () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); });
+        this.box.el.classList.add('viewer3d');
+        this.box.el.querySelector('.fb-pin').hidden = true;
+        const b = this.box.body;
+        this.canvas = document.createElement('canvas');
+        this.canvas.className = 'v3d-canvas';
+        this.canvas.tabIndex = 0;
+        this.canvas.setAttribute('role', 'img');
+        this.canvas.setAttribute('aria-label', '3-D model. Drag to rotate it, Shift+drag to move it, the wheel to zoom, arrow keys to rotate it in steps.');
+        const bar = document.createElement('div');
+        bar.className = 'v3d-bar';
+        const style = document.createElement('select');
+        style.title = 'How the model is drawn';
+        style.setAttribute('aria-label', 'Model style');
+        for (const [v, l] of [['ball-stick', 'Ball and stick'], ['sticks', 'Sticks'], ['wire', 'Wire'], ['spacefill', 'Space filling']])
+            style.add(new Option(l, v));
+        style.addEventListener('change', () => { this.style = style.value; this.draw(); });
+        const check = (label, title, on, set) => {
+            const l = document.createElement('label');
+            l.title = title;
+            const c = document.createElement('input');
+            c.type = 'checkbox';
+            c.checked = on;
+            c.addEventListener('change', () => { set(c.checked); this.draw(); });
+            l.append(c, label);
+            return l;
+        };
+        const spin = document.createElement('button');
+        spin.type = 'button';
+        spin.textContent = 'Spin';
+        spin.title = 'Rotate the model slowly around and around';
+        spin.setAttribute('aria-pressed', 'false');
+        this.spinBtn = spin;
+        spin.addEventListener('click', () => this.setSpin(!this.spinning));
+        const fog = check('Depth', 'Depth shading: the back of the model fades, as Format ▸ Rotate and Flip ▸ Depth Shading fades structures on the page', this.fog, (v) => (this.fog = v));
+        this.fogBox = fog.querySelector('input');
+        bar.append(style, check('H', 'Show hydrogens', this.showH, (v) => (this.showH = v)), check('Labels', 'Show element symbols (not C or H)', this.labels, (v) => (this.labels = v)), fog, spin);
+        // the method: Quick, Full Search or xTB Refine, each result kept to go back to
+        const methodBar = document.createElement('div');
+        methodBar.className = 'v3d-bar';
+        const seg = document.createElement('span');
+        seg.className = 'v3d-seg';
+        seg.setAttribute('role', 'group');
+        seg.setAttribute('aria-label', 'Method');
+        for (const t of TIERS) {
+            const x = document.createElement('button');
+            x.type = 'button';
+            x.textContent = TIER_NAMES[t];
+            x.title = TIER_TIPS[t];
+            x.dataset.tier = t;
+            x.setAttribute('aria-pressed', String(t === 'quick'));
+            x.addEventListener('click', () => void this.chooseTier(t));
+            seg.append(x);
+        }
+        this.tierBar = seg;
+        const spacer = document.createElement('span');
+        spacer.style.flex = '1';
+        this.exportBtn = document.createElement('button');
+        this.exportBtn.type = 'button';
+        this.exportBtn.textContent = 'Export ▾';
+        this.exportBtn.title = 'Input files for Gaussian or ORCA, or every conformer as an XYZ or SD file';
+        this.exportBtn.setAttribute('aria-haspopup', 'menu');
+        this.exportBtn.addEventListener('click', () => this.exportMenu());
+        this.tierInfo = infoIcon('');
+        methodBar.append(seg, this.tierInfo, spacer, this.exportBtn);
+        // what the chosen method is, and what it found
+        this.note = document.createElement('div');
+        this.note.className = 'v3d-note';
+        this.again = document.createElement('button');
+        this.again.type = 'button';
+        this.again.className = 'link';
+        this.again.textContent = 'Run Again…';
+        this.again.addEventListener('click', () => void this.runTier(this.tier));
+        // the conformers, lowest energy first
+        this.list = document.createElement('div');
+        this.list.className = 'v3d-list';
+        this.list.tabIndex = 0;
+        this.list.setAttribute('role', 'listbox');
+        this.list.setAttribute('aria-label', 'Conformers, lowest energy first');
+        this.list.addEventListener('keydown', (e) => {
+            const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : e.key === 'Home' ? -1e6 : e.key === 'End' ? 1e6 : 0;
+            if (!d)
+                return;
+            e.preventDefault();
+            this.pick(this.conf + d);
+        });
+        const status = document.createElement('div');
+        status.className = 'v3d-bar';
+        this.info = document.createElement('span');
+        this.info.className = 'v3d-info';
+        this.stopBtn = document.createElement('button');
+        this.stopBtn.type = 'button';
+        this.stopBtn.textContent = 'Stop';
+        this.stopBtn.hidden = true;
+        this.stopBtn.addEventListener('click', () => { this.stopped = true; this.tools?.stop(); });
+        status.append(this.info, this.stopBtn);
+        const actions = document.createElement('div');
+        actions.className = 'v3d-bar';
+        const place = document.createElement('button');
+        place.type = 'button';
+        place.textContent = 'Place on Page';
+        place.title = 'Rotate the drawn structure to match this view (undoable); wedges and crossings follow depth. Overlapping atoms are separated with the smallest extra rotation.';
+        place.addEventListener('click', () => this.place());
+        const best = document.createElement('button');
+        best.type = 'button';
+        best.textContent = 'Best View';
+        best.title = 'Rotate the model to the clearest view (no overlapping atoms, fewest crossing bonds)';
+        best.addEventListener('click', () => {
+            if (!this.model)
+                return;
+            this.rot = cleanestView(this.base(), this.skeleton(), this.drawn);
+            this.draw();
+        });
+        const copyPic = document.createElement('button');
+        copyPic.type = 'button';
+        copyPic.textContent = 'Copy Picture';
+        copyPic.title = 'Copy this view as a picture (PNG)';
+        copyPic.addEventListener('click', () => void this.copyPicture());
+        const copyMol = document.createElement('button');
+        copyMol.type = 'button';
+        copyMol.textContent = 'Copy MOL';
+        copyMol.title = 'Copy this conformer as a 3-D molfile (with hydrogens), for Chem3D, Avogadro, PyMOL or a calculation';
+        copyMol.addEventListener('click', () => void this.copyMol());
+        actions.append(place, best, copyPic, copyMol);
+        b.append(this.canvas, bar, methodBar, this.note, this.list, status, actions);
+        this.wire();
+        new ResizeObserver(() => this.draw()).observe(this.canvas);
+    }
+    get open() {
+        return this.box.open;
+    }
+    /**
+     * Show a model; `onPlace` is called with the view when Place on Page is pressed. `drawn` (the
+     * drawn atoms' page positions, in molfile order) turns it to start out looking like the drawing.
+     */
+    show(model, title, onPlace, drawn) {
+        this.abandon();
+        this.model = model;
+        this.onPlace = onPlace;
+        this.box.title = title;
+        this.conf = 0;
+        this.drawn = drawn ?? null;
+        this.results = { quick: model };
+        this.tier = 'quick';
+        for (const el of this.tierBar.querySelectorAll('[data-tier]'))
+            el.disabled = false;
+        this.exportBtn.disabled = false;
+        this.again.disabled = false;
+        this.reset();
+        this.box.show();
+        this.showTier();
+        this.fillList();
+        this.pick(0);
+        this.canvas.focus();
+    }
+    /** Something to show while the model is being built. */
+    showBusy(title) {
+        this.abandon();
+        this.model = null;
+        // (the last structure's results are not this one's, and its methods and Export can't be used until it is built)
+        this.results = {};
+        for (const el of this.tierBar.querySelectorAll('[data-tier]'))
+            el.disabled = true;
+        this.exportBtn.disabled = true;
+        this.again.disabled = true;
+        this.box.title = title;
+        this.info.textContent = 'Building the 3-D model…';
+        this.list.replaceChildren();
+        this.note.textContent = '';
+        this.note.hidden = true;
+        this.box.show();
+        this.draw();
+    }
+    close() {
+        this.box.close();
+    }
+    /** Start or stop the spinning, and show it on the Spin button. */
+    setSpin(on) {
+        this.spinning = on;
+        this.spinBtn.setAttribute('aria-pressed', String(on));
+        if (on)
+            this.tick();
+    }
+    /**
+     * Another structure (or none): a search or xTB run still going is stopped, and what it finds is
+     * not shown, as it is of the structure that was showing before.
+     */
+    abandon() {
+        this.run++;
+        if (this.busy) {
+            this.stopped = true;
+            this.tools?.stop();
+            this.setBusy(false);
+        }
+    }
+    drawn = null;
+    reset() {
+        this.rot = this.model ? this.facing() : ident();
+        this.zoom = 1;
+        this.pan = { x: 0, y: 0 };
+    }
+    pick(k) {
+        const m = this.model;
+        if (!m)
+            return;
+        this.conf = Math.max(0, Math.min(k, m.conformers.length - 1));
+        const n = m.conformers.length, c = m.conformers[this.conf], e = c.energy;
+        const method = m.method ?? 'MMFF94s+';
+        this.info.textContent = `${n} conformer${n === 1 ? '' : 's'} · ${method}${m.starts ? ` · from ${m.starts} starts` : ''}`;
+        this.info.title = conformerTip(method, e, m.conformers[0]?.energy ?? null);
+        for (const [i, row] of [...this.list.querySelectorAll('tbody tr')].entries()) {
+            row.classList.toggle('sel', i === this.conf);
+            row.setAttribute('aria-selected', String(i === this.conf));
+            if (i === this.conf)
+                row.scrollIntoView?.({ block: 'nearest' });
+        }
+        this.draw();
+    }
+    /** The table of conformers: rank, energy above the lowest, population. */
+    fillList() {
+        const m = this.model;
+        this.list.replaceChildren();
+        if (!m)
+            return;
+        const e0 = m.conformers[0]?.energy ?? null;
+        const table = document.createElement('table');
+        table.innerHTML = '<thead><tr><th>#</th><th>ΔE (kcal/mol)</th><th>Population</th></tr></thead>';
+        const body = document.createElement('tbody');
+        m.conformers.forEach((c, i) => {
+            const tr = document.createElement('tr');
+            tr.setAttribute('role', 'option');
+            const de = c.energy !== null && e0 !== null ? c.energy - e0 : null;
+            const pop = c.population === undefined ? '' : c.population >= 0.995 ? '>99%' : c.population < 0.005 ? '<1%' : `${Math.round(c.population * 100)}%`;
+            for (const t of [String(i + 1), de === null ? '' : `${i ? '+' : ''}${de.toFixed(2)}`, pop]) {
+                const td = document.createElement('td');
+                td.textContent = t;
+                tr.append(td);
+            }
+            if ((c.degeneracy ?? 1) > 1)
+                tr.title = `Found in ${c.degeneracy} equivalent forms (mirror images, or equivalent atoms swapped), counted in its population`;
+            tr.addEventListener('click', () => this.pick(i));
+            body.append(tr);
+        });
+        table.append(body);
+        this.list.append(table);
+    }
+    /** The method switch and its note: what the chosen method is, and what it found. */
+    showTier() {
+        for (const x of this.tierBar.querySelectorAll('[data-tier]'))
+            x.setAttribute('aria-pressed', String(x.dataset.tier === this.tier));
+        const m = this.results[this.tier];
+        const n = m?.conformers.length ?? 0;
+        // what the method does is help, behind the "i"; the line under the switch only says what it found
+        setInfo(this.tierInfo, this.tier === 'quick' ? 'Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.'
+            : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
+                : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method (or, with "Optimize each conformer" cleared, only calculates their energies), using the xtb program on this computer (desktop app only), and ranks them again.');
+        const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
+            : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
+                : '';
+        this.note.textContent = text ? text + ' ' : '';
+        if (m && this.tier !== 'quick')
+            this.note.append(this.again);
+        this.note.hidden = !this.note.childNodes.length;
+    }
+    /** The turn that makes the model look most like the drawing (or no turn, without one). */
+    facing() {
+        const d = this.drawn;
+        if (!d)
+            return ident();
+        this.rot = ident();
+        const v = this.viewCoords();
+        const P = [], Q = [];
+        d.forEach((p, i) => { if (p && v[i]) {
+            P.push(v[i]);
+            Q.push([p.x, -p.y, 0]);
+        } });
+        if (P.length < 3)
+            return ident();
+        const { axis, angle } = hornFit(P, Q);
+        return rotation(axis, angle);
+    }
+    /** The current conformer's atom positions, centred, in Å. */
+    coords() {
+        const m = this.model;
+        const xyz = m.conformers[this.conf].xyz;
+        const pts = [];
+        for (let i = 0; i < m.atoms.length; i++)
+            pts.push([xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]]);
+        const heavy = pts.filter((_, i) => m.atoms[i].z !== 1);
+        const c = (heavy.length ? heavy : pts).reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]).map((v) => v / (heavy.length || pts.length));
+        return pts.map((p) => [p[0] - c[0], p[1] - c[1], p[2] - c[2]]);
+    }
+    /** The positions before any turn: x right, y up, z towards the reader (OpenChemLib's y runs down the page, as the drawing's does). */
+    base() {
+        return this.coords().map(([x, y, z]) => [x, -y, -z]);
+    }
+    /** Positions as seen: turned by the view (x right, y up, z towards the reader). */
+    viewCoords() {
+        const r = this.rot;
+        return this.base().map(([x, y, z]) => [r[0] * x + r[1] * y + r[2] * z, r[3] * x + r[4] * y + r[5] * z, r[6] * x + r[7] * y + r[8] * z]);
+    }
+    skeleton() {
+        const m = this.model;
+        return skeleton(m.atoms.map((a) => a.z), m.bonds, this.base());
+    }
+    /**
+     * Place on Page. From most angles some atoms would land on top of others (or on a bond) in the
+     * flat drawing, which tangles it, so the model is first turned the least it takes to keep them
+     * apart (up to 45°), or to the cleanest view when no view that near will do.
+     */
+    place() {
+        if (!this.onPlace || !this.model)
+            return;
+        const base = this.base(), sk = this.skeleton();
+        const near = cleanerNearby(base, this.rot, sk, 45);
+        if (!near) {
+            this.rot = cleanestView(base, sk, this.drawn);
+            this.flash('From this angle atoms would land on top of each other, so the model was rotated to its cleanest view first.');
+        }
+        else if (near.deg) {
+            this.rot = near.rot;
+            this.flash(`Rotated the model ${near.deg}° first, so no atoms land on top of each other.`);
+        }
+        this.draw();
+        this.onPlace({ view: this.viewCoords() });
+    }
+    wire() {
+        const c = this.canvas;
+        let last = null;
+        let moving = false;
+        c.addEventListener('pointerdown', (e) => {
+            c.setPointerCapture(e.pointerId);
+            last = { x: e.clientX, y: e.clientY };
+            moving = e.shiftKey || e.button === 2;
+            this.setSpin(false);
+        });
+        c.addEventListener('pointermove', (e) => {
+            if (!last)
+                return;
+            const dx = e.clientX - last.x, dy = e.clientY - last.y;
+            last = { x: e.clientX, y: e.clientY };
+            if (moving) {
+                this.pan.x += dx;
+                this.pan.y += dy;
+            }
+            else
+                this.turn(dx, dy);
+            this.draw();
+        });
+        const up = () => { last = null; };
+        c.addEventListener('pointerup', up);
+        c.addEventListener('pointercancel', up);
+        c.addEventListener('contextmenu', (e) => e.preventDefault());
+        c.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            this.zoom = Math.max(0.2, Math.min(8, this.zoom * Math.exp(-e.deltaY * 0.0015)));
+            this.draw();
+        }, { passive: false });
+        c.addEventListener('dblclick', () => { this.reset(); this.draw(); });
+        c.title = 'Drag to rotate, Shift+drag to move, wheel to zoom, double-click to go back to the drawing\'s view';
+        c.addEventListener('keydown', (e) => {
+            const step = 18;
+            if (e.key === 'ArrowLeft')
+                this.turn(-step, 0);
+            else if (e.key === 'ArrowRight')
+                this.turn(step, 0);
+            else if (e.key === 'ArrowUp')
+                this.turn(0, -step);
+            else if (e.key === 'ArrowDown')
+                this.turn(0, step);
+            else if (e.key === '+' || e.key === '=')
+                this.zoom = Math.min(8, this.zoom * 1.2);
+            else if (e.key === '-')
+                this.zoom = Math.max(0.2, this.zoom / 1.2);
+            else if (e.key === 'Home')
+                this.reset();
+            else
+                return;
+            e.preventDefault();
+            this.draw();
+        });
+    }
+    /** Turn by a drag of (dx, dy) screen pixels: about the axis at right angles to it. */
+    turn(dx, dy) {
+        const len = Math.hypot(dx, dy);
+        if (!len)
+            return;
+        // screen y runs down; the view's y runs up
+        this.rot = mul(axisTurn(dy / len, dx / len, 0, len * 0.01), this.rot);
+    }
+    tick() {
+        if (!this.spinning || !this.open)
+            return;
+        cancelAnimationFrame(this.frame);
+        this.frame = requestAnimationFrame(() => {
+            this.rot = mul(axisTurn(0, 1, 0, 0.012), this.rot);
+            this.draw();
+            this.tick();
+        });
+    }
+    /** Draw again with the depth shading setting as it now is (Format ▸ Rotate and Flip ▸ Depth Shading changed). */
+    redraw() {
+        this.fog = depthShadePrefs.on;
+        if (this.fogBox)
+            this.fogBox.checked = this.fog;
+        this.draw();
+    }
+    /** Draw the model, back to front. */
+    draw(ctx2, size) {
+        const c = this.canvas;
+        const w = size?.w ?? c.clientWidth, h = size?.h ?? c.clientHeight;
+        const k = size?.k ?? 1;
+        if (!w || !h)
+            return;
+        const dpr = size ? 1 : window.devicePixelRatio || 1;
+        if (!size && (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr))) {
+            c.width = Math.round(w * dpr);
+            c.height = Math.round(h * dpr);
+        }
+        const ctx = ctx2 ?? c.getContext('2d');
+        if (!ctx)
+            return;
+        const css = getComputedStyle(this.box.el);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = BACKGROUND;
+        ctx.fillRect(0, 0, w, h);
+        const m = this.model;
+        if (!m)
+            return;
+        const pts = this.viewCoords();
+        const shown = m.atoms.map((a) => this.showH || a.z !== 1);
+        const radius = Math.max(2, ...pts.filter((_, i) => shown[i]).map(([x, y]) => Math.hypot(x, y)));
+        const scale = (Math.min(w, h) / 2 / (radius + 1.6)) * this.zoom;
+        const cam = (radius + 1.6) * 6;
+        // a little perspective: nearer atoms a little larger
+        const proj = (p) => {
+            const f = cam / (cam - p[2]);
+            return { x: w / 2 + this.pan.x + p[0] * scale * f, y: h / 2 + this.pan.y - p[1] * scale * f, f };
+        };
+        const P = pts.map(proj);
+        const items = [];
+        const ballR = (z) => {
+            if (this.style === 'spacefill')
+                return (VDW[z] ?? 2.0) * scale;
+            if (this.style === 'ball-stick')
+                return (z === 1 ? 0.22 : 0.18 + 0.38 * (COV[z] ?? 1.3)) * scale;
+            if (this.style === 'sticks')
+                return 0.14 * scale;
+            return 0;
+        };
+        const stickW = this.style === 'wire' ? 1.5 * k : this.style === 'sticks' ? 0.28 * scale : 0.12 * scale;
+        if (this.style !== 'spacefill') {
+            // each half-bond starts where it leaves its atom's ball (not at the ball's centre, where it
+            // would be drawn over the ball), and is put in depth order by its own middle
+            const halfW = stickW / 2 / scale;
+            const leave = (z) => { const r = ballR(z) / scale; return r > halfW ? Math.sqrt(r * r - halfW * halfW) * 0.98 : 0; };
+            for (const b of m.bonds) {
+                if (!shown[b.a] || !shown[b.b])
+                    continue;
+                const A = pts[b.a], B = pts[b.b];
+                const d = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]) || 1;
+                const u = [(B[0] - A[0]) / d, (B[1] - A[1]) / d, (B[2] - A[2]) / d];
+                const M = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2];
+                const p = P[b.a], q = P[b.b];
+                const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+                const nx = -(q.y - p.y) / len, ny = (q.x - p.x) / len;
+                const lines = this.style === 'ball-stick' && !b.aromatic ? Math.min(3, b.order) : 1;
+                const gap = Math.min(stickW * 1.3, 0.16 * scale);
+                for (const [atom, sign] of [[b.a, 1], [b.b, -1]]) {
+                    const C = pts[atom], r = Math.min(leave(m.atoms[atom].z), d / 2 - 0.01);
+                    const S = [C[0] + sign * u[0] * r, C[1] + sign * u[1] * r, C[2] + sign * u[2] * r];
+                    if (Math.hypot(M[0] - S[0], M[1] - S[1], M[2] - S[2]) < 0.02)
+                        continue;
+                    const from = proj(S), to = proj(M);
+                    items.push({
+                        z: (S[2] + M[2]) / 2,
+                        draw: () => {
+                            ctx.strokeStyle = colourOf(m.atoms[atom].z);
+                            // a flat end at the ball, a round one where the two halves meet
+                            ctx.lineCap = r > 0 ? 'butt' : 'round';
+                            for (let k = 0; k < lines; k++) {
+                                const o = (k - (lines - 1) / 2) * gap * 1.6;
+                                ctx.lineWidth = lines > 1 ? stickW * 0.6 : stickW;
+                                ctx.beginPath();
+                                ctx.moveTo(from.x + nx * o, from.y + ny * o);
+                                ctx.lineTo(to.x + nx * o, to.y + ny * o);
+                                ctx.stroke();
+                            }
+                        },
+                    });
+                }
+            }
+        }
+        if (this.style !== 'wire') {
+            m.atoms.forEach((a, i) => {
+                if (!shown[i])
+                    return;
+                const r = ballR(a.z) * P[i].f;
+                items.push({
+                    z: pts[i][2],
+                    draw: () => {
+                        const { x, y } = P[i];
+                        const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
+                        g.addColorStop(0, '#ffffff');
+                        g.addColorStop(0.35, colourOf(a.z));
+                        g.addColorStop(1, shade(colourOf(a.z), 0.45));
+                        ctx.fillStyle = g;
+                        ctx.beginPath();
+                        ctx.arc(x, y, r, 0, Math.PI * 2);
+                        ctx.fill();
+                        if (a.z === 1 || a.z === 6) {
+                            ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+                            ctx.lineWidth = 0.6 * k;
+                            ctx.stroke();
+                        }
+                    },
+                });
+            });
+        }
+        items.sort((p, q) => p.z - q.z);
+        // depth shading: things further back fade into the background, as far as the far colour is from the near one
+        const zs = items.map((it) => it.z), zlo = Math.min(...zs), zhi = Math.max(...zs);
+        const fade = this.fog && zhi - zlo > 0.5 ? fadeAmount() : 0;
+        for (const it of items) {
+            if (fade) {
+                const t = (zhi - it.z) / (zhi - zlo);
+                ctx.globalAlpha = 1 - fade * (depthShadePrefs.curve === 'eased' ? t * t * (3 - 2 * t) : t);
+            }
+            it.draw();
+        }
+        ctx.globalAlpha = 1;
+        if (this.labels || this.style === 'wire') {
+            ctx.font = `600 ${Math.max(10 * k, Math.min(16 * k, 0.5 * scale))}px ${css.getPropertyValue('--ui-font') || 'sans-serif'}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            m.atoms.forEach((a, i) => {
+                if (!shown[i] || a.z === 6 || a.z === 1)
+                    return;
+                const t = (SYMBOLS[a.z] ?? '?') + (a.charge ? (Math.abs(a.charge) > 1 ? Math.abs(a.charge) : '') + (a.charge > 0 ? '+' : '−') : '');
+                ctx.lineWidth = 3 * k;
+                ctx.strokeStyle = ctx.fillStyle = BACKGROUND;
+                ctx.strokeText(t, P[i].x, P[i].y);
+                ctx.fillStyle = '#1d2330';
+                ctx.fillText(t, P[i].x, P[i].y);
+            });
+        }
+    }
+    async copyPicture() {
+        const w = this.canvas.clientWidth * 3, h = this.canvas.clientHeight * 3;
+        const off = document.createElement('canvas');
+        off.width = w;
+        off.height = h;
+        const ctx = off.getContext('2d');
+        if (!ctx)
+            return;
+        // three times the window's size, for slides and print
+        const p = { ...this.pan };
+        this.pan = { x: p.x * 3, y: p.y * 3 };
+        try {
+            this.draw(ctx, { w, h, k: 3 });
+        }
+        finally {
+            this.pan = p;
+        }
+        const blob = await new Promise((res) => off.toBlob(res, 'image/png'));
+        try {
+            if (!blob)
+                throw new Error('no picture');
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            this.flash('Copied the 3-D view as a picture.');
+        }
+        catch {
+            this.flash('Could not copy the picture here. Take a screenshot instead.');
+        }
+    }
+    /** While a method runs: the switch and Export off, Stop on, the progress shown. */
+    setBusy(on, text = '') {
+        this.busy = on;
+        for (const el of this.tierBar.querySelectorAll('[data-tier]'))
+            el.disabled = on;
+        this.exportBtn.disabled = on;
+        this.again.disabled = on;
+        this.stopBtn.hidden = !on;
+        if (on) {
+            this.stopped = false;
+            this.info.textContent = text;
+        }
+        else if (this.model)
+            this.pick(this.conf);
+    }
+    replaceModel(m, tier) {
+        this.results[tier] = m;
+        this.tier = tier;
+        this.model = m;
+        this.conf = 0;
+        this.showTier();
+        this.fillList();
+        this.pick(0);
+    }
+    /** A method chosen on the switch: its result if it has one, otherwise it is run. */
+    async chooseTier(t) {
+        if (this.busy || !this.model)
+            return;
+        const got = this.results[t];
+        if (got) {
+            this.tier = t;
+            this.model = got;
+            this.conf = 0;
+            this.showTier();
+            this.fillList();
+            this.pick(0);
+            return;
+        }
+        await this.runTier(t);
+    }
+    async runTier(t) {
+        if (this.busy)
+            return;
+        if (t === 'search')
+            await this.searchConformers();
+        else if (t === 'xtb')
+            await this.refineXtb();
+    }
+    /** Export ▾: Gaussian/ORCA input, or every conformer as an XYZ or SD file. */
+    exportMenu() {
+        const t = this.tools, m = this.model;
+        // (Export ▾ pressed again while its menu is open closes it, as a menu button does; closed
+        // properly, which also takes its listeners off the page)
+        if (this.closeMenu) {
+            this.closeMenu();
+            return;
+        }
+        document.querySelector('.v3d-menu')?.remove();
+        const menu = document.createElement('div');
+        menu.className = 'menu popup-menu v3d-menu';
+        menu.setAttribute('role', 'menu');
+        const item = (label, run, on = true) => {
+            const x = document.createElement('button');
+            x.type = 'button';
+            x.setAttribute('role', 'menuitem');
+            x.textContent = label;
+            x.disabled = !on;
+            x.addEventListener('click', () => { close(); run(); });
+            menu.append(x);
+        };
+        item('Gaussian/ORCA Input…', () => void this.exportQm(), !!t && !!m);
+        item('XYZ File, All Conformers…', () => void this.exportAll('xyz'), !!t && !!m);
+        item('SD File, All Conformers…', () => void this.exportAll('sdf'), !!t && !!m);
+        popupHost(this.exportBtn).append(menu);
+        const r = this.exportBtn.getBoundingClientRect(), mr = menu.getBoundingClientRect();
+        menu.style.left = `${Math.max(4, Math.min(r.right - mr.width, innerWidth - mr.width - 4))}px`;
+        menu.style.top = `${r.bottom + mr.height + 4 < innerHeight ? r.bottom + 2 : Math.max(4, r.top - mr.height - 2)}px`;
+        const close = () => { menu.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); if (this.closeMenu === close)
+            this.closeMenu = null; };
+        this.closeMenu = close;
+        const away = (e) => { if (!menu.contains(e.target) && e.target !== this.exportBtn)
+            close(); };
+        const esc = (e) => { if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+            this.exportBtn.focus();
+        } };
+        document.addEventListener('pointerdown', away, true);
+        document.addEventListener('keydown', esc, true);
+        menu.querySelector('button:not(:disabled)')?.focus();
+    }
+    /** Every conformer listed, in one multi-structure XYZ or SD file (energies in the comment line or a data field). */
+    async exportAll(kind) {
+        const t = this.tools, m = this.model;
+        if (!t || !m)
+            return;
+        const base = (this.box.title || 'conformers').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformers';
+        const e0 = m.conformers[0]?.energy ?? null;
+        const method = m.method ?? 'MMFF94s+';
+        const de = (i) => { const e = m.conformers[i].energy; return e !== null && e0 !== null ? (e - e0).toFixed(3) : ''; };
+        const text = m.conformers.map((_, i) => kind === 'xyz'
+            ? xyzFile(m, i, `${base} conformer ${i + 1}${de(i) ? ` dE=${de(i)} kcal/mol` : ''} ${method}`)
+            : `${molfile3d(m, i, `${base} conformer ${i + 1}`).replace(/M {2}END\n$/, 'M  END\n')}${de(i) ? `> <dE (kcal/mol)>\n${de(i)}\n\n` : ''}> <Method>\n${method}\n\n$$$$\n`).join('');
+        await t.saveFiles([{ name: `${base}_conformers.${kind}`, text }], kind);
+    }
+    /** Search Conformers…: settings, then the search in the background with its progress. */
+    async searchConformers() {
+        const t = this.tools;
+        if (!t || !this.model)
+            return;
+        const got = await ask('Full Search', [
+            { name: 'starts', label: 'Starting conformers', value: String(DEFAULT_SEARCH.starts), type: 'number', help: 'More finds more conformers but takes longer (each is relaxed with MMFF94s+).' },
+            { name: 'window', label: 'Energy window', value: String(DEFAULT_SEARCH.window), type: 'number', unit: 'kcal/mol', help: 'Conformers more than this above the lowest are discarded.' },
+            { name: 'rmsd', label: 'Duplicate threshold (RMSD)', value: String(DEFAULT_SEARCH.rmsd), type: 'number', unit: 'Å', help: 'Heavy atoms, after fitting one onto the other.' },
+        ], { ok: 'Search' });
+        if (!got)
+            return;
+        const num = (v, d, lo, hi) => { const x = parseFloat(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
+        const opts = { starts: Math.round(num(got.starts, DEFAULT_SEARCH.starts, 10, 2000)), window: num(got.window, DEFAULT_SEARCH.window, 0.5, 50), rmsd: num(got.rmsd, DEFAULT_SEARCH.rmsd, 0.05, 2) };
+        this.setBusy(true, `Searching… 0 of ${opts.starts}`);
+        const run = this.run;
+        try {
+            const m = await t.search(opts, (done, total) => { if (this.busy && run === this.run)
+                this.info.textContent = `Searching… ${done} of ${total}`; });
+            if (run !== this.run)
+                return;
+            this.replaceModel(m, 'search');
+            this.flash(`Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${opts.window} kcal/mol from ${m.starts} starting points.`);
+        }
+        catch (e) {
+            if (run === this.run)
+                this.flash(this.stopped ? 'Search stopped.' : e.message);
+        }
+        finally {
+            if (run === this.run)
+                this.setBusy(false);
+        }
+    }
+    /** Refine with xTB…: the program, solvent and how many, then each conformer through xtb. */
+    async refineXtb() {
+        // refined from the force-field conformers (Full Search's if it has run), not from xTB's own
+        const t = this.tools, m = this.tier === 'xtb' ? (this.results.search ?? this.results.quick ?? this.model) : this.model;
+        if (!t || !m)
+            return;
+        if (!t.xtb) {
+            this.flash('xTB runs in the desktop app, which starts the xtb program installed on your computer. Use Export ▸ Gaussian/ORCA Input… here instead.');
+            return;
+        }
+        const p = t.prefs.xtb;
+        // (a molecule with few conformers is offered fewer, but the saved number is the person's own)
+        const shown = Math.min(p.count, m.conformers.length);
+        // (the multiplicity the last xTB Refine ran at is offered, as the force-field conformers refined
+        // from don't carry it, else the lowest for the electron count; a triplet or other high-spin state is typed)
+        const kept = this.results.xtb?.multiplicity;
+        const spun = kept !== undefined ? { ...m, multiplicity: kept } : m;
+        const { multiplicity: own } = chargeAndMultiplicity(spun);
+        const got = await ask('xTB Refine', [
+            { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
+            { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
+            { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, or the lowest one for the number of electrons.' },
+            { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
+            { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
+        ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
+        if (!got)
+            return;
+        const typed = parseFloat(got.count);
+        // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number
+        const asked = Number.isFinite(typed) ? Math.max(1, Math.round(typed)) : p.count;
+        const wanted = asked === shown ? p.count : asked;
+        const opts = { exe: got.exe.trim() || 'xtb', solvent: got.solvent, opt: got.opt === 'true', count: Math.max(1, Math.min(m.conformers.length, wanted)) };
+        // (the multiplicity is the molecule's, not a setting: it isn't kept for the next one)
+        Object.assign(t.prefs.xtb, { ...opts, count: wanted });
+        t.prefs.save();
+        // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run;
+        // the program, solvent and the rest typed are saved first, so they come back when it is reopened)
+        const spin = xtbMultiplicity(spun, got.mult);
+        if ('error' in spin) {
+            this.flash(spin.error);
+            return;
+        }
+        opts.multiplicity = spin.multiplicity;
+        this.setBusy(true, 'Starting xtb…');
+        const run = this.run;
+        try {
+            if (t.xtbVersion)
+                await t.xtbVersion(opts.exe);
+            const refined = await refineWithXtb(m, opts, t.xtb, (done, total) => { if (run === this.run)
+                this.info.textContent = `xTB: ${done} of ${total} done…`; }, () => this.stopped || run !== this.run);
+            if (run !== this.run)
+                return;
+            if (refined !== m) {
+                this.replaceModel(refined, 'xtb');
+                const n = refined.conformers.length;
+                this.flash(xtbDoneText(n, refined.method ?? 'GFN2-xTB', this.stopped));
+            }
+            else if (this.stopped)
+                this.flash('xTB stopped.');
+        }
+        catch (e) {
+            if (run !== this.run)
+                return;
+            const msg = String(e?.message ?? e);
+            if (this.stopped) {
+                this.flash('xTB stopped.');
+                return;
+            }
+            this.flash(/could not be started|No such file|not found|cannot find/i.test(msg) ? `xtb could not be started from "${opts.exe}". Install it, or give the full path to xtb.` : msg);
+        }
+        finally {
+            if (run === this.run)
+                this.setBusy(false);
+        }
+    }
+    /** Gaussian/ORCA Input…: the program, method and job, then the file (or a zip of one per conformer). */
+    async exportQm() {
+        const t = this.tools, m = this.model;
+        if (!t || !m)
+            return;
+        const q = t.prefs.qm;
+        const program = q.program ?? 'orca';
+        const { charge, multiplicity } = chargeAndMultiplicity(m);
+        // the Method box's text for each program, while the window is open (see Method's follow)
+        const kept = {};
+        let shown = program;
+        const got = await ask('Gaussian/ORCA Input', [
+            { name: 'program', label: 'Program', value: program, options: [{ value: 'orca', label: 'ORCA (.inp)' }, { value: 'gaussian', label: 'Gaussian (.gjf)' }] },
+            { name: 'method', label: 'Method', value: q.method ?? QM_METHODS[program][0], type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
+                // picking the other program swaps an ORCA spelling for Gaussian's usual method (and back) in the box itself; a method typed by hand after that is left alone
+                follow: (v, changed) => {
+                    if (changed !== 'program')
+                        return undefined;
+                    const now = v.program === 'gaussian' ? 'gaussian' : 'orca';
+                    // (what was in the box is kept for the program it was for: going back to that program brings it back)
+                    kept[shown] = v.method;
+                    shown = now;
+                    return methodFor(now, kept[now] ?? v.method);
+                }, help: 'As Chemweave writes it: "B3LYP D3BJ def2-SVP" for ORCA, "B3LYP/def2SVP EmpiricalDispersion=GD3BJ" for Gaussian.' },
+            { name: 'job', label: 'Job', value: q.job ?? 'opt freq', options: [{ value: 'opt freq', label: 'Optimize, then frequencies' }, { value: 'opt', label: 'Optimize' }, { value: 'sp', label: 'Single point' }, { value: 'freq', label: 'Frequencies' }] },
+            { name: 'solvent', label: 'Solvent (SMD)', value: q.solvent ?? '', type: 'text', placeholder: 'none (gas phase)', suggestions: ['water', 'methanol', 'acetonitrile', 'dichloromethane', 'chloroform', 'thf', 'toluene', 'dmso', 'dmf'] },
+            { name: 'charge', label: 'Charge', value: String(charge), type: 'number' },
+            { name: 'mult', label: 'Multiplicity', value: String(multiplicity), type: 'number' },
+            { name: 'cores', label: 'Cores', value: String(q.cores ?? 8), type: 'number' },
+            { name: 'memory', label: 'Memory', value: String(q.memory ?? 16), type: 'number', unit: 'GB' },
+            { name: 'which', label: 'Conformers', value: 'this', options: [{ value: 'this', label: `This one (${this.conf + 1})` }, { value: 'all', label: `All ${m.conformers.length} shown (one file each, in a zip)` }] },
+        ], { ok: 'Save', note: m.method ? `Geometries from ${m.method}.` : undefined });
+        if (!got)
+            return;
+        const prog = got.program === 'gaussian' ? 'gaussian' : 'orca';
+        // a method spelled for the other program is swapped for this one's usual one
+        const method = methodFor(prog, got.method);
+        // (a safety net: the Method box already follows the Program box, so this only catches a method typed in the other program's spelling)
+        if (got.method.trim() && method !== got.method.trim())
+            this.flash(`“${got.method.trim()}” is not spelled for ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'}: wrote ${method} instead. Type another method in Method to change it.`);
+        const o = {
+            program: prog, method, job: ['opt freq', 'opt', 'sp', 'freq'].find((j) => j === got.job) ?? 'opt freq',
+            solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: 0, multiplicity: 1,
+            cores: Math.max(1, Math.round(parseFloat(got.cores) || 1)), memory: Math.max(1, Math.round(parseFloat(got.memory) || 4)), title: '',
+        };
+        Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
+        t.prefs.save();
+        // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
+        // the other settings are kept first, as the xTB dialog keeps its own)
+        // (the charge and multiplicity as typed: 1.4 or "abc" is not rounded to a number, nor 0 to a singlet)
+        const ion = qmCharge(m, got.charge);
+        if ('error' in ion) {
+            this.flash(`${ion.error} No file was written. Change Charge and save again; the other settings were kept.`);
+            return;
+        }
+        o.charge = ion.charge;
+        const spin = qmMultiplicity(m, got.mult);
+        if ('error' in spin) {
+            this.flash(`${spin.error} No file was written. Change Multiplicity and save again; the other settings were kept.`);
+            return;
+        }
+        o.multiplicity = spin.multiplicity;
+        const impossible = chargeProblem(m, o.charge, o.multiplicity);
+        if (impossible) {
+            this.flash(`${impossible} No file was written. Change Charge or Multiplicity and save again; the other settings were kept.`);
+            return;
+        }
+        const base = (this.box.title || 'conformer').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformer';
+        const which = got.which === 'all' ? m.conformers.map((_, i) => i) : [this.conf];
+        const files = which.map((i) => {
+            const name = `${base}_conf${i + 1}`;
+            const e = m.conformers[i].energy, e0 = m.conformers[0].energy;
+            const title = `${base} conformer ${i + 1}${e !== null && e0 !== null ? ` (+${(e - e0).toFixed(2)} kcal/mol, ${m.method ?? 'MMFF94s+'})` : ''}`;
+            const f = qmInput(m, i, { ...o, title }, name);
+            return { name: `${name}.${f.ext}`, text: f.text };
+        });
+        const saved = await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
+        // (a label neither table of nuclide masses has is written as a plain atom: said once saved)
+        const plain = qmUnwrittenIsotopes(m);
+        if (saved && plain.length)
+            this.flash(`Saved ${saved}. No mass is known for ${plain.join(', ')}, so ${plain.length > 1 ? 'they are' : 'it is'} written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'}.`);
+    }
+    async copyMol() {
+        const m = this.model;
+        if (!m)
+            return;
+        try {
+            await navigator.clipboard.writeText(molfile3d(m, this.conf, this.box.el.querySelector('.fb-title')?.textContent ?? ''));
+            this.flash('Copied the conformer as a 3-D molfile.');
+        }
+        catch {
+            this.flash('Could not copy to the clipboard here.');
+        }
+    }
+}
+/** A colour made darker by `k` (0 to 1), for the shaded side of a ball. */
+function shade(hex, k) {
+    const n = parseInt(hex.slice(1), 16);
+    const f = (v) => Math.round(v * (1 - k));
+    return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
+}
+/** A conformer as a V2000 molfile with 3-D coordinates (Å), hydrogens included, with its charges and isotope labels. */
+export function molfile3d(m, conf, name = '') {
+    const xyz = m.conformers[conf].xyz;
+    const f = (v) => v.toFixed(4).padStart(10);
+    const i3 = (v) => String(v).padStart(3);
+    const lines = [name.slice(0, 80), molProgramLine('3D'), '', `${i3(m.atoms.length)}${i3(m.bonds.length)}  0  0  0  0  0  0  0  0999 V2000`];
+    m.atoms.forEach((a, i) => {
+        const sym = (SYMBOLS[a.z] ?? 'C').padEnd(3);
+        // OpenChemLib's y runs down: turn it back to a right-handed frame
+        lines.push(`${f(xyz[3 * i])}${f(-xyz[3 * i + 1])}${f(-xyz[3 * i + 2])} ${sym} 0  0  0  0  0  0  0  0  0  0  0  0`);
+    });
+    for (const b of m.bonds)
+        lines.push(`${i3(b.a + 1)}${i3(b.b + 1)}${i3(b.order)}  0`);
+    const charged = m.atoms.map((a, i) => [i, a.charge]).filter(([, c]) => c);
+    for (let k = 0; k < charged.length; k += 8) {
+        const part = charged.slice(k, k + 8);
+        lines.push(`M  CHG${i3(part.length)}${part.map(([i, c]) => ` ${i3(i + 1)} ${i3(c)}`).join('')}`);
+    }
+    // (isotope labels, ¹³C or D, as M  ISO lines: the mass number of each labeled atom)
+    const labeled = m.atoms.map((a, i) => [i, a.mass ?? 0]).filter(([, u]) => u);
+    for (let k = 0; k < labeled.length; k += 8) {
+        const part = labeled.slice(k, k + 8);
+        lines.push(`M  ISO${i3(part.length)}${part.map(([i, u]) => ` ${i3(i + 1)} ${i3(u)}`).join('')}`);
+    }
+    lines.push('M  END', '');
+    return lines.join('\n');
+}
+/** How much the back of a model fades: how much lighter the far colour is than the near one (black to 60% grey: 0.6). */
+function fadeAmount() {
+    const lum = (c) => (parseInt(c.slice(1, 3), 16) * 0.299 + parseInt(c.slice(3, 5), 16) * 0.587 + parseInt(c.slice(5, 7), 16) * 0.114) / 255;
+    return Math.max(0, Math.min(0.9, lum(depthShadePrefs.far) - lum(depthShadePrefs.near)));
+}
+/**
+ * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
+ * hartrees for xTB, kcal/mol for the force field), never beside the ΔE wording as if it were one.
+ */
+export function conformerTip(method, e, lowest) {
+    const xtb = method.startsWith('GFN2');
+    const de = e !== null && lowest !== null ? e - lowest : null;
+    const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`;
+    const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${de.toFixed(2)} kcal/mol (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
+    return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
+}
+/** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
+export function xtbFoundText(n, method) {
+    const single = method.includes('single points');
+    return single ? `Energies of the lowest ${n} from ${method}, with their shapes kept.` : `The lowest ${n} re-optimized with ${method}.`;
+}
+/** What the message says when xTB Refine ends (or is stopped): refined, or only their energies worked out. */
+export function xtbDoneText(n, method, stopped = false) {
+    const single = method.includes('single points');
+    const s = n === 1 ? '' : 's';
+    if (stopped)
+        return single ? `xTB stopped. Kept the energies of the ${n} conformer${s} calculated so far.` : `xTB stopped. Kept the ${n} conformer${s} refined so far.`;
+    return single ? `Calculated the energies of ${n} conformer${s} with ${method}; ranked again by them.` : `Refined ${n} conformer${s} with ${method}; ranked again by their xTB energies.`;
+}

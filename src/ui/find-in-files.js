@@ -1,0 +1,280 @@
+// File > Find Structure in Files (desktop app): search a folder of ChemDraw drawings (CDXML,
+// CDX), Word documents, PowerPoint presentations and Excel workbooks for a structure drawn or
+// typed (a name or SMILES): the same structure, or any structure containing it. Each find says
+// the file and where in it (slide 3, figure 2, Sheet1!B4) and the number under it; Open opens
+// the file there with the structure selected. Files that haven't changed since the last search
+// aren't read again (the index, see file-index.ts).
+import { emptyIndex, failedList, searchFiles } from '../library/file-index';
+import { addCloseX } from './window-x';
+import { SEARCHED_EXTENSIONS, spotText } from '../library/structures';
+import { queryNotes } from '../io/chem-formats';
+import { withInfo } from './info-tip';
+import { splitPath, trimEndSep } from '../io/path-name';
+const el = (tag, props = {}, ...kids) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...kids);
+    return e;
+};
+const button = (label, title, on, primary = false) => {
+    const b = el('button', { type: 'button', textContent: label, title });
+    if (primary)
+        b.className = 'primary';
+    b.addEventListener('click', on);
+    return b;
+};
+const fileOf = (p) => splitPath(p).name;
+/** What is said for each cause a listing gives for files left out (src-tauri/src/folders.rs: its limits are MAX_FILES, MAX_SEEN and MAX_DEPTH). */
+const LEFT_OUT = {
+    files: 'Only the first 20,000 files were searched: choose a smaller folder.',
+    entries: 'The folder holds too many files and folders to search whole: choose a smaller folder.',
+    depth: 'Folders nested more than 12 deep were not searched.',
+    device: 'Files and folders with a name Windows keeps for a device (such as NUL or AUX) were not searched.',
+    unreadable: 'Some files or folders could not be opened, so they were not searched.',
+};
+/** What to say after a search of a folder's files that `listed` holds, when some were left out ('' when none were). */
+export function partialNote(listed) {
+    if (listed.complete)
+        return '';
+    const why = Object.keys(LEFT_OUT).filter((k) => listed.leftOut?.includes(k)).map((k) => LEFT_OUT[k]);
+    return ` (${why.join(' ') || 'Some files were left out.'})`;
+}
+export class FindInFilesWindow {
+    host;
+    d = null;
+    folder;
+    sub;
+    query;
+    mode;
+    status;
+    body;
+    go;
+    hits = [];
+    picked = -1;
+    running = false;
+    stop = false;
+    /** The SMILES searched for, when it came from a drawing (else what is typed is read). */
+    drawn = null;
+    /** The name put in front of the structure in the box ("Compound 4" of "Compound 4: c1ccccc1"), kept while the box is edited. */
+    label = null;
+    constructor(host) {
+        this.host = host;
+    }
+    /** Show the window; `smiles` (a compound from the library, say) starts in the box. */
+    async open(start) {
+        if (!this.d)
+            this.build();
+        if (start)
+            this.setQuery(start.smiles, start.label);
+        else if (!this.query.value) {
+            const sel = await this.host.selected();
+            if (typeof sel !== 'string')
+                this.setQuery(sel.smiles, sel.label);
+        }
+        if (!this.d.open)
+            this.d.showModal();
+        (this.folder.value ? this.query : this.folder).focus();
+    }
+    setQuery(smiles, label) {
+        const text = label ? `${label}: ${smiles}` : smiles;
+        this.drawn = { smiles, text };
+        this.label = label ?? null;
+        this.query.value = text;
+    }
+    build() {
+        const d = (this.d = el('dialog', { className: 'refs-dialog find-files' }));
+        d.setAttribute('aria-label', 'Find Structure in Files');
+        d.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+                e.preventDefault();
+                void this.search();
+            }
+        });
+        this.folder = el('input', { type: 'text', value: this.host.lastFolder.get(), placeholder: 'a folder: C:\\Users\\me\\OneDrive\\Group\\Projects' });
+        this.folder.spellcheck = false;
+        this.folder.setAttribute('aria-label', 'Folder');
+        this.sub = el('input', { type: 'checkbox', checked: true });
+        this.query = el('input', { type: 'text', placeholder: 'Name or SMILES, or select a structure and click Use Selected' });
+        this.query.spellcheck = false;
+        this.query.setAttribute('aria-label', 'Structure');
+        this.query.addEventListener('input', () => { this.drawn = null; });
+        this.mode = el('select');
+        this.mode.add(new Option('Any structure containing it', 'contains'));
+        this.mode.add(new Option('Only the same structure', 'exact'));
+        this.mode.setAttribute('aria-label', 'Find');
+        this.status = el('p', { className: 'muted', role: 'status' });
+        this.body = el('tbody');
+        const table = el('table', { className: 'refs-table find-table' }, el('thead', {}, el('tr', {}, ...['File', 'Where', 'Number', 'Found', 'Folder'].map((h) => el('th', { textContent: h })))), this.body);
+        // (a double-click is told by the click's count: the list is made again after the first click)
+        this.body.addEventListener('click', (e) => {
+            const tr = e.target.closest('tr');
+            if (!tr?.dataset.n)
+                return;
+            this.picked = Number(tr.dataset.n);
+            if (e.detail === 2)
+                void this.openPicked();
+            else
+                this.fill();
+        });
+        this.go = button('Search', 'Search the folder (Enter)', () => void (this.running ? (this.stop = true) : this.search()), true);
+        d.append(el('div', { className: 'refs-head' }, withInfo(el('h2', { textContent: 'Find Structure in Files' }), `Searches a folder for a structure in ChemDraw drawings (CDXML, CDX), Word, PowerPoint and Excel files, and other chemistry files (MOL, SDF, RXN, MRV, KET, CML). Unchanged files aren't read again, so repeat searches are fast.`)), el('div', { className: 'ask-row refs-style' }, el('label', { textContent: 'Folder' }), this.folder, button('Choose…', 'Choose the folder to search', () => void this.choose())), el('label', { className: 'ref-own' }, this.sub, el('span', { textContent: 'And the folders inside it' })), el('div', { className: 'ask-row refs-style' }, el('label', { textContent: 'Structure' }), this.query, button('Use Selected', 'Search for the structure selected in the drawing', () => void this.useSelected())), el('div', { className: 'ask-row refs-style' }, el('label', { textContent: 'Find' }), this.mode), this.status, el('div', { className: 'refs-table-wrap' }, table), el('div', { className: 'refs-buttons' }, el('span', {}, this.go), el('span', {}, button('Open', 'Open the file selected at the structure found (or double-click it)', () => void this.openPicked()))));
+        d.addEventListener('close', () => { this.stop = true; });
+        addCloseX(d, d.querySelector('.refs-head'));
+        document.body.append(d);
+        this.fill();
+    }
+    async choose() {
+        const p = await this.host.pickFolder(this.folder.value);
+        if (p) {
+            this.folder.value = p;
+            this.query.focus();
+        }
+    }
+    async useSelected() {
+        const sel = await this.host.selected();
+        if (typeof sel === 'string') {
+            this.host.flash(sel, 6000);
+            return;
+        }
+        this.setQuery(sel.smiles, sel.label);
+    }
+    /** The row for a structure found. */
+    rowFor(h, i) {
+        const folder = trimEndSep(splitPath(h.path).folder);
+        const tr = el('tr', {}, el('td', { textContent: fileOf(h.path) }), el('td', { textContent: spotText(h.structure.spot) }), el('td', { textContent: h.structure.label ?? '' }), el('td', { textContent: h.exact ? 'the same' : 'containing it' }), el('td', { className: 'muted', textContent: folder }));
+        tr.dataset.n = String(i);
+        tr.title = `${h.path}\n${h.structure.smiles ?? ''}`;
+        if (i === this.picked)
+            tr.classList.add('picked');
+        return tr;
+    }
+    /** How many of the hits have a row in the list now. */
+    rowsShown = 0;
+    /** Make the whole list again (the selection changed, or the search began or ended). */
+    fill() {
+        const rows = this.hits.map((h, i) => this.rowFor(h, i));
+        if (!rows.length)
+            rows.push(el('tr', {}, el('td', { colSpan: 5, className: 'muted', textContent: this.running ? 'Searching…' : 'Nothing found yet.' })));
+        this.body.replaceChildren(...rows);
+        this.rowsShown = this.hits.length;
+    }
+    /** While searching: add rows for the hits found since the last paint, leaving the rows already there. */
+    addRows() {
+        if (this.rowsShown === this.hits.length)
+            return;
+        if (this.rowsShown === 0)
+            this.body.replaceChildren(); // ("Searching…")
+        this.body.append(...this.hits.slice(this.rowsShown).map((h, k) => this.rowFor(h, this.rowsShown + k)));
+        this.rowsShown = this.hits.length;
+    }
+    async openPicked() {
+        const h = this.hits[this.picked];
+        if (!h) {
+            this.host.flash('Click a file found first.');
+            return;
+        }
+        this.d?.close();
+        await this.host.open(h);
+    }
+    async search() {
+        if (this.running)
+            return;
+        const folder = this.folder.value.trim();
+        if (!folder) {
+            this.host.flash('Choose a folder to search first.');
+            return;
+        }
+        // running from here, so a second Enter or click while a typed name is being looked up does not start a second search
+        this.running = true;
+        this.stop = false;
+        this.go.textContent = 'Stop';
+        try {
+            await this.run(folder);
+        }
+        finally {
+            this.running = false;
+            this.go.textContent = 'Search';
+            this.fill();
+        }
+    }
+    async run(folder) {
+        let smiles = this.drawn?.text === this.query.value ? this.drawn.smiles : '';
+        if (!smiles) {
+            if (!this.query.value.trim()) {
+                this.host.flash('Type a name or SMILES, or select a structure and click Use Selected.', 6000);
+                return;
+            }
+            const was = this.status.textContent;
+            this.status.textContent = 'Reading the structure…';
+            // (the name put in front is taken off, whatever its length or spaces; a name that was edited
+            // too, "Compound 5 (crude): …", up to the last ": " when what follows it is a structure;
+            // else a short one typed)
+            const typed = this.query.value.trim();
+            // (with the space setQuery writes: a SMILES typed over it that starts like the name, c1:ccccc1, keeps its start)
+            const named = this.label ? `${this.label}: ` : '';
+            const cut = named && !typed.startsWith(named) ? typed.lastIndexOf(': ') : -1;
+            const tail = cut > 0 ? await this.host.toSmiles(typed.slice(cut + 2).trim()) : null;
+            // (the name with only the space after it taken out: "Compound 5:CCO" loses the name, as a name
+            // with a space can't start a SMILES; "c1:ccccc1" is read whole, as it can; nothing after the name
+            // is nothing typed)
+            const bare = this.label ? `${this.label}:` : '';
+            const rest = bare && typed.startsWith(bare) && !typed.startsWith(named) ? typed.slice(bare.length).trim() : null;
+            const text = named && typed.startsWith(named) ? typed.slice(named.length).trim()
+                : rest !== null ? (!rest ? '' : /\s/.test(this.label) ? rest : typed)
+                    : typed.replace(/^[^:\s]{1,12}:\s+/, '');
+            const got = typeof tail === 'string' ? tail : await this.host.toSmiles(text);
+            if (typeof got !== 'string') {
+                this.host.flash(got.error, 8000);
+                this.status.textContent = was;
+                return;
+            }
+            if (this.stop) {
+                this.status.textContent = 'Stopped.';
+                return;
+            }
+            smiles = got;
+        }
+        const mode = this.mode.value;
+        this.hits = [];
+        this.picked = -1;
+        this.status.textContent = 'Listing the files…';
+        this.fill();
+        try {
+            const listed = await this.host.listFolder(folder, SEARCHED_EXTENSIONS, this.sub.checked);
+            this.host.lastFolder.set(folder);
+            if (!listed.files.length) {
+                this.status.textContent = `No ChemDraw, Word, PowerPoint or Excel files are in that folder.${partialNote(listed)}`;
+                return;
+            }
+            const ix = await this.host.index.read().catch(() => emptyIndex());
+            const t0 = Date.now();
+            let lastPaint = 0;
+            const r = await searchFiles(listed.files, smiles, mode, ix, {
+                ...this.host.deps,
+                stopped: () => this.stop,
+                progress: (done, total, path) => {
+                    if (Date.now() - lastPaint < 120 && done < total)
+                        return;
+                    lastPaint = Date.now();
+                    this.status.textContent = `Searching ${done} of ${total}: ${fileOf(path)}`;
+                    this.addRows();
+                },
+                hit: (h) => { this.hits.push(h); },
+            });
+            if (r.read)
+                await this.host.index.write(ix).catch(() => { });
+            const files = new Set(r.hits.map((h) => h.path)).size;
+            const secs = ((Date.now() - t0) / 1000).toFixed(1);
+            const narrowed = r.query ? queryNotes(r.query).map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}.`).join('') : '';
+            this.status.textContent = `${r.stopped ? 'Stopped. ' : ''}Found ${r.hits.length ? `${r.hits.length} structure${r.hits.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}` : 'nothing'} (${listed.files.length} file${listed.files.length === 1 ? '' : 's'} searched, ${r.read} read, in ${secs} s).`
+                + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${failedList(r.failed, fileOf)}.` : '')
+                + partialNote(listed)
+                + narrowed;
+            if (r.hits.length)
+                this.picked = 0;
+        }
+        catch (e) {
+            this.status.textContent = e instanceof Error ? e.message : String(e);
+        }
+    }
+}

@@ -1,0 +1,185 @@
+// Structures in the cells of a table in a drawing. A structure dropped so its middle is in a
+// cell belongs to that cell: the cell keeps room for it at its top (its text goes underneath),
+// the column widens to fit it, and it is centred there. It moves with the table, and dragging
+// it out of the table takes it out of the cell. Worked out from where things are as each change
+// finishes, so nothing but the room kept needs saving.
+import { cellMovedTo, forgetShifts, partAt, spanOf } from '../table';
+import { selectionBox } from './arrange';
+import { followPins, hasPins } from '../chem/pins';
+import { refitRingFills } from '../chem/ring-fill';
+const atomsOnly = (atoms) => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+const mid = (b) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+/** The middle of a structure's atoms (what decides which cell it is in). */
+function atomsMiddle(doc, f) {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const id of f) {
+        const a = doc.atoms.get(id);
+        if (!a)
+            continue;
+        x1 = Math.min(x1, a.x);
+        y1 = Math.min(y1, a.y);
+        x2 = Math.max(x2, a.x);
+        y2 = Math.max(y2, a.y);
+    }
+    return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+}
+/**
+ * The structures whose middles lie in a table's body cells, as `r,c` → atoms: every structure in a
+ * cell, as one (a salt drawn as a cation and an anion is two; coordinators #932, from #905).
+ */
+function inCells(doc, t, lay, at, frags, pick) {
+    const out = new Map();
+    for (const f of frags) {
+        if (!pick(f))
+            continue;
+        const c = atomsMiddle(doc, f);
+        const part = partAt(t, lay, { x: c.x - at.x, y: c.y - at.y });
+        if (!part || typeof part === 'string')
+            continue;
+        const k = `${part.r},${part.c}`;
+        const had = out.get(k);
+        if (had)
+            for (const id of f)
+                had.add(id);
+        else
+            out.set(k, new Set(f));
+    }
+    return out;
+}
+/** The structures sitting in a table's cells now (to move with it). */
+export function tableContents(doc, s, layoutOf) {
+    if (s.kind !== 'table' || !s.table)
+        return [];
+    const lay = layoutOf(s.table);
+    const out = [];
+    for (const f of inCells(doc, s.table, lay, { x: s.x1, y: s.y1 }, doc.fragments(), () => true).values())
+        out.push(...f);
+    return out;
+}
+/**
+ * After a change: each table's structures held in their cells (room kept, column widened,
+ * centred), and room let go where a structure has left. Call inside the edit.
+ */
+export function refitTableFigures(doc, before, m, layoutOf) {
+    const tables = [...doc.shapes.values()].filter((s) => s.kind === 'table' && s.table);
+    if (!tables.length)
+        return;
+    let atomsChanged = false;
+    for (const k of before.keys())
+        if (k[0] === 'a') {
+            atomsChanged = true;
+            break;
+        }
+    const L = doc.style.bondLength;
+    let frags = null;
+    let moved = false;
+    for (const s of tables) {
+        const was = before.get('s' + s.id);
+        if (!atomsChanged && !was && !s.table.rows.some((r) => r.some((c) => c.fig)))
+            continue;
+        frags ??= doc.fragments();
+        const t = s.table;
+        const lay = layoutOf(t);
+        // a structure that moved is placed by where it is now; one that stayed put, by where the table was
+        const oldT = was && was.kind === 'table' && was.table ? was.table : t;
+        const oldAt = was && was.kind === 'table' ? { x: was.x1, y: was.y1 } : { x: s.x1, y: s.y1 };
+        const movedNow = (f) => [...f].some((id) => before.has('a' + id));
+        // (a row or column put in or taken out renumbers the cells: a structure that stayed put goes with its cell, not
+        // with the row and column number; one in a cell taken out goes with it, in the same undo step)
+        const kept = new Map();
+        const gone = [];
+        for (const [k, f] of inCells(doc, oldT, layoutOf(oldT), oldAt, frags, (f) => !movedNow(f))) {
+            const [r0, c0] = k.split(',').map(Number);
+            const to = cellMovedTo(oldT, t, r0, c0);
+            if (to)
+                kept.set(`${to.r},${to.c}`, f);
+            else
+                gone.push(f);
+        }
+        for (const f of gone) {
+            for (const id of f) {
+                const a = doc.atoms.get(id);
+                if (!a)
+                    continue;
+                if (!before.has('a' + id))
+                    before.set('a' + id, { ...a });
+                doc.removeAtom(id);
+            }
+            moved = true;
+        }
+        if (gone.length)
+            frags = doc.fragments();
+        // (a structure moved into a cell that holds one already joins it: a counter-ion added later)
+        const held = new Map(kept);
+        for (const [k, f] of inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, movedNow)) {
+            const had = held.get(k);
+            if (had)
+                for (const id of f)
+                    had.add(id);
+            else
+                held.set(k, f);
+        }
+        // the room each cell needs now
+        const pad = 0.15 * L;
+        let next = t;
+        const rows = t.rows.map((row, r) => row.map((cell, c) => {
+            const f = held.get(`${r},${c}`);
+            const b = f && selectionBox(doc, atomsOnly(f), m);
+            const fig = b ? { w: Math.round((b.x2 - b.x1 + 2 * pad) * 100) / 100, h: Math.round((b.y2 - b.y1 + 2 * pad) * 100) / 100 } : undefined;
+            if (!fig && !cell.fig)
+                return cell;
+            if (fig && cell.fig && Math.abs(fig.w - cell.fig.w) < 0.5 && Math.abs(fig.h - cell.fig.h) < 0.5)
+                return cell;
+            const { fig: _, ...rest } = cell;
+            return fig ? { ...rest, fig } : rest;
+        }));
+        if (rows.some((row, r) => row.some((cell, c) => cell !== t.rows[r][c])))
+            next = { ...t, rows };
+        // columns widen to fit their structures
+        const cols = [...next.cols];
+        next.rows.forEach((row, r) => row.forEach((cell, c) => {
+            if (!cell.fig)
+                return;
+            const span = spanOf(next, r, c);
+            const have = cols.slice(c, c + span).reduce((x, y) => x + y, 0);
+            const want = cell.fig.w + 2 * lay.padX;
+            if (want > have + 0.01)
+                cols[c + span - 1] += want - have;
+        }));
+        if (cols.some((w, i) => w !== next.cols[i]))
+            next = { ...next, cols };
+        const fin = layoutOf(next);
+        if (next !== t)
+            doc.updateShape(s.id, { table: next, x2: s.x1 + fin.width, y2: s.y1 + fin.height });
+        // each structure centred in its room
+        for (const fig of fin.figs) {
+            const f = held.get(`${fig.r},${fig.c}`);
+            const b = f && selectionBox(doc, atomsOnly(f), m);
+            if (!f || !b)
+                continue;
+            const want = { x: s.x1 + (fig.box.x1 + fig.box.x2) / 2, y: s.y1 + (fig.box.y1 + fig.box.y2) / 2 };
+            const now = mid(b);
+            const dx = want.x - now.x, dy = want.y - now.y;
+            if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01)
+                continue;
+            for (const id of f) {
+                const a = doc.atoms.get(id);
+                // (what follows this refit, the labels and the frames, looks for the atoms that changed in `before`, which Doc.commit
+                // hands each refit as a copy of the edit's own record (the edit's own keeps these atoms too, as updateAtom notes them
+                // there): the atoms moved here are added to the copy, as they were before, so those later refits see them)
+                if (!before.has('a' + id))
+                    before.set('a' + id, { ...a });
+                doc.updateAtom(id, { x: a.x + dx, y: a.y + dy });
+            }
+            moved = true;
+        }
+    }
+    // (how each table was renumbered has been followed now: a later change keeping the same table must not follow it again)
+    for (const s of tables)
+        forgetShifts(s.table);
+    if (moved && hasPins(doc))
+        followPins(doc);
+    // the ring fills ran before this: they follow the atoms moved here
+    if (moved)
+        refitRingFills(doc, before);
+}

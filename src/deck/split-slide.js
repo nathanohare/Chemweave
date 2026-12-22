@@ -1,0 +1,227 @@
+// How a slide's contents split up when saved to PowerPoint: what stays PowerPoint text,
+// pictures, shapes and tables, and which structures and schemes become one picture each.
+// Kept apart from the PowerPoint writer so animations can use it without loading the writer.
+import { layoutText, PPT_SINGLE } from '../text/layout';
+import { arialWidth } from '../text-metrics';
+import { arrowPoints, shapeBox, boxOf, shapeOrder } from '../objects';
+/** A slide's diagrams, and what belongs to them (which is saved in their groups, not on its own). */
+export function slideDiagrams(doc) {
+    const diagrams = [];
+    const shapes = new Set(), arrows = new Set();
+    for (const sh of doc.shapes.values()) {
+        if (!sh.diagram || !sh.frame)
+            continue;
+        const members = sh.frame.shapes.map((id) => doc.shapes.get(id)).filter((x) => !!x && x.kind === 'geo');
+        const links = sh.frame.arrows.map((id) => doc.arrows.get(id)).filter((x) => !!x);
+        shapes.add(sh.id);
+        for (const x of members)
+            shapes.add(x.id);
+        for (const x of links)
+            arrows.add(x.id);
+        diagrams.push({ frame: sh, shapes: shapeOrder(members), connectors: links });
+    }
+    return { diagrams, shapes, arrows };
+}
+/** A ChemDraw object kept as one (not a plain structure marked only for its name and Hide, OleMark.plain). */
+const isObject = (ole) => !!ole && !ole.plain;
+/**
+ * Kept in a structure's picture, never PowerPoint text or a connector of its own: part of a ChemDraw object, or of a
+ * plain structure hidden in the Selection Pane (whose picture is what is hidden).
+ */
+const inPicture = (ole) => !!ole && (!ole.plain || !!ole.hidden);
+/**
+ * A shape of a plain structure hidden in the Selection Pane (one converted from a ChemDraw object:
+ * OleMark.plain) that PowerPoint keeps as a picture, table or shape of its own: hidden with it, as
+ * the writers read a shape's own Hide (a copy; the slide's shape is left as it is).
+ */
+const hiddenWith = (sh) => (sh.ole?.hidden && !sh.hidden ? { ...sh, hidden: true } : sh);
+const emptySel = () => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+/**
+ * Sort a slide's drawing: structures, arrows, brackets and anything close to them group into
+ * schemes (each saved as one picture); titles, text boxes, pictures and lone shapes stay
+ * separate so PowerPoint can edit them.
+ */
+export function splitSlide(doc, measure = arialMeasure) {
+    const L = doc.style.bondLength;
+    const gap = 0.75 * L;
+    const items = [];
+    const texts = [];
+    const pictures = [];
+    const tables = [];
+    const geos = [];
+    for (const frag of doc.fragments()) {
+        const pts = [...frag].map((id) => doc.atoms.get(id));
+        const b = boxOf(pts);
+        const pad = doc.style.labelSize * 0.6;
+        const piece = pts.find((a) => a.piece !== undefined)?.piece;
+        // a structure drawn onto one from a ChemDraw object (a bond added to it) is part of that object
+        const ole = pts.find((a) => isObject(a.ole))?.ole ?? pts.find((a) => a.ole)?.ole;
+        items.push({
+            box: { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad }, chem: true, ...(piece !== undefined ? { piece } : {}), ...(ole ? { ole } : {}),
+            add: (s) => {
+                for (const id of frag) {
+                    s.atoms.add(id);
+                    for (const bid of doc.adj.get(id) ?? [])
+                        s.bonds.add(bid);
+                }
+            },
+        });
+    }
+    const dia = slideDiagrams(doc);
+    const connectors = [];
+    // (and lines drawn in PowerPoint stay PowerPoint lines, while they are ones PowerPoint can draw)
+    // (a plain structure's arrows as any structure's, unless it is hidden: OleMark.plain)
+    const own = (r) => !inPicture(r.ole) && (!!(r.from || r.to || r.elbow) || pptLine(r));
+    for (const r of doc.arrows.values())
+        if (!dia.arrows.has(r.id) && own(r))
+            connectors.push(r);
+    for (const r of doc.arrows.values())
+        if (!dia.arrows.has(r.id) && !own(r))
+            items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(r.ole ? { ole: r.ole } : {}) });
+    for (const sh of doc.shapes.values()) {
+        if (sh.picture)
+            continue; // a stand-in for a picture from a ChemDraw file
+        if (dia.shapes.has(sh.id))
+            continue;
+        // everything from a ChemDraw object goes back in it (its boxes, tables and pictures too)
+        if (isObject(sh.ole)) {
+            items.push({ box: shapeBox(sh), chem: true, add: (s) => s.shapes.add(sh.id), shape: sh, ole: sh.ole });
+            continue;
+        }
+        if (sh.kind === 'picture') {
+            pictures.push(hiddenWith(sh));
+            continue;
+        }
+        if (sh.kind === 'table') {
+            if (sh.table)
+                tables.push(hiddenWith(sh));
+            continue;
+        }
+        // a Smart Scheme's frame goes in its scheme's picture (in the scheme's ChemDraw data), so it finds its scheme again when read back
+        // (and so does the dashed box a species or reagent waits in, which its steps name)
+        if (sh.smart || sh.holder) {
+            items.push({ box: shapeBox(sh), chem: true, add: (s) => s.shapes.add(sh.id), shape: sh, ...(sh.piece !== undefined ? { piece: sh.piece } : {}) });
+            continue;
+        }
+        // design shapes stay PowerPoint shapes even beside structures (boxes round a structure, flasks under one),
+        // and so do boxes, ovals and lines drawn in PowerPoint (a white box over part of a scheme)
+        if (sh.kind === 'geo' || (sh.ppt && (sh.kind === 'rect' || sh.kind === 'oval' || sh.kind === 'line'))) {
+            geos.push(hiddenWith(sh));
+            continue;
+        }
+        // ring fills sit under their structure, in its picture (and so does an orbital's sphere or
+        // ring, whose settings its picture's ChemDraw data keeps)
+        const chem = sh.kind === 'bracket' || sh.kind === 'symbol' || sh.kind === 'ring' || (sh.kind === 'oval' && !!sh.orb);
+        if (sh.hidden && !chem) {
+            geos.push(sh);
+            continue;
+        }
+        // (a hidden plain structure's shapes stay in its picture, which is what is hidden)
+        items.push({ box: shapeBox(sh), chem: chem || inPicture(sh.ole), add: (s) => s.shapes.add(sh.id), shape: sh, ...(sh.piece !== undefined ? { piece: sh.piece } : {}), ...(sh.ole ? { ole: sh.ole } : {}) });
+    }
+    for (const c of doc.captions.values()) {
+        // titles, text placeholders and text boxes are always PowerPoint text
+        // (and hidden text, kept hidden in PowerPoint rather than left out of a structure's picture;
+        // and linked text, such as a compound number linking back to where it was first shown, whose
+        // link would be lost in a picture even when it sits under its structure)
+        if (!inPicture(c.ole) && (c.ph || c.wrap !== undefined || c.hidden || c.runs.some((r) => r.link))) {
+            texts.push(c);
+            continue;
+        }
+        const lay = layoutText({ ...c, single: PPT_SINGLE }, doc.style.captionSize, measure);
+        items.push({ box: { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 }, chem: inPicture(c.ole), add: (s) => s.captions.add(c.id), text: c, ...(c.piece !== undefined ? { piece: c.piece } : {}), ...(c.ole ? { ole: c.ole } : {}) });
+    }
+    // group things that touch (within the gap), by joining groups
+    const parent = items.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    const near = (a, b) => a.x1 - gap <= b.x2 && b.x1 - gap <= a.x2 && a.y1 - gap <= b.y2 && b.y1 - gap <= a.y2;
+    // pieces (Auto-Animate Steps) stay apart from everything else, and each is one whatever its gaps
+    for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+            // so do ChemDraw objects: each is one object, and nothing else joins it
+            const oi = items[i].ole, oj = items[j].ole;
+            if (isObject(oi) || isObject(oj)) {
+                if (isObject(oi) && isObject(oj) && oi?.id === oj?.id)
+                    parent[find(i)] = find(j);
+                continue;
+            }
+            // (a plain structure groups as any structure does, whatever its mark's id: only one hidden in the Selection Pane
+            // stays apart from what is shown, so hiding its picture hides nothing else)
+            if (!!oi?.hidden !== !!oj?.hidden)
+                continue;
+            const a = items[i].piece, b = items[j].piece;
+            if (a !== undefined || b !== undefined ? a === b : near(items[i].box, items[j].box))
+                parent[find(i)] = find(j);
+        }
+    }
+    const groups = new Map();
+    items.forEach((it, i) => {
+        const g = groups.get(find(i)) ?? [];
+        g.push(it);
+        groups.set(find(i), g);
+    });
+    const drawings = [];
+    const chemdraw = new Map();
+    const shapes = [];
+    for (const g of groups.values()) {
+        if (g.some((it) => it.chem)) {
+            const s = emptySel();
+            for (const it of g)
+                it.add(s);
+            drawings.push(s);
+            // (a plain mark only names or hides the picture: OleMark.plain)
+            const ole = g.find((it) => isObject(it.ole))?.ole ?? g.find((it) => it.ole)?.ole;
+            if (ole)
+                chemdraw.set(s, ole);
+        }
+        else {
+            for (const it of g) {
+                if (it.text)
+                    texts.push(it.text);
+                else if (it.shape)
+                    shapes.push(it.shape);
+            }
+        }
+    }
+    // top to bottom, then left to right, as people read (and as PowerPoint tabs through them; a ChemDraw object that is only text has its text's place)
+    const top = (s) => Math.min(...[...s.atoms].map((id) => doc.atoms.get(id).y), ...[...s.arrows].map((id) => doc.arrows.get(id).tail.y), ...[...s.shapes].map((id) => doc.shapes.get(id).y1), ...[...s.captions].map((id) => doc.captions.get(id).y));
+    drawings.sort((a, b) => top(a) - top(b));
+    return { texts, pictures, shapes: shapeOrder([...shapes, ...geos]), tables, drawings, chemdraw, connectors, diagrams: dia.diagrams };
+}
+/** About where an object is on the slide (to tell whether two overlap), or null when it has no size. */
+export function roughBox(doc, it) {
+    switch (it.kind) {
+        case 'shape': {
+            const s = doc.shapes.get(it.ids[0]);
+            return s ? shapeBox(s) : null;
+        }
+        case 'arrow': {
+            const r = doc.arrows.get(it.ids[0]);
+            return r ? boxOf(arrowPoints(r, 12)) : null;
+        }
+        case 'caption': {
+            const c = doc.captions.get(it.ids[0]);
+            if (!c)
+                return null;
+            const lay = layoutText({ ...c, single: PPT_SINGLE }, doc.style.captionSize, arialMeasure);
+            return { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 };
+        }
+        case 'structure': {
+            const pts = it.ids.map((id) => doc.atoms.get(id)).filter((a) => !!a);
+            if (!pts.length)
+                return null;
+            const b = boxOf(pts), pad = doc.style.labelSize * 0.6;
+            return { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad };
+        }
+    }
+}
+/**
+ * A line or arrow drawn in PowerPoint that PowerPoint can still draw as a line: straight, with
+ * plain heads at either end, solid or dashed (not an equilibrium, curved or crossed-out arrow
+ * made of it here since).
+ */
+export function pptLine(r) {
+    const plain = (h) => h === 'none' || h === 'full';
+    return !!r.ppt && !r.sweep && !r.bez && !r.equilibrium && !r.noGo && !r.dipole && !r.shaftSpacing && (r.line === 'solid' || r.line === 'dashed') && plain(r.headStyle) && plain(r.tailStyle);
+}
+export const arialMeasure = (t, size, _family, style) => arialWidth(t, size, /bold/.test(style));

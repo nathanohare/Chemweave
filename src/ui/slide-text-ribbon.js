@@ -1,0 +1,249 @@
+// The Font and Paragraph groups on the Slides ribbon's Home tab, as in PowerPoint: they change
+// the selected text while typing, or the whole of each picked text box or shape otherwise, and
+// show how that text looks now.
+import { chargeNote } from '../text/charge-digits';
+import { ask } from './ask';
+import { FontBox } from './font-box';
+const FORMATS = {
+    grow: { kind: 'grow', by: 1 },
+    shrink: { kind: 'grow', by: -1 },
+    bold: { kind: 'toggle', key: 'bold' },
+    italic: { kind: 'toggle', key: 'italic' },
+    underline: { kind: 'toggle', key: 'underline' },
+    sub: { kind: 'toggle', key: 'sub' },
+    sup: { kind: 'toggle', key: 'sup' },
+    formula: { kind: 'toggle', key: 'formula' },
+    charges: { kind: 'charges' },
+    strike: { kind: 'toggle', key: 'strike' },
+    clear: { kind: 'clear' },
+    bullets: { kind: 'list', list: 'bullet' },
+    numbering: { kind: 'list', list: 'number' },
+    outdent: { kind: 'indent', by: -1 },
+    indent: { kind: 'indent', by: 1 },
+    'align-left': { kind: 'align', j: 'left' },
+    'align-center': { kind: 'align', j: 'center' },
+    'align-right': { kind: 'align', j: 'right' },
+    justify: { kind: 'align', j: 'justify' },
+};
+const r2 = (v) => String(Math.round(v * 100) / 100);
+export class SlideTextRibbon {
+    root;
+    hooks;
+    font;
+    size;
+    colour;
+    line;
+    spacing;
+    dir;
+    cols;
+    fit;
+    fontBox = null;
+    /** The controls marked unavailable here while no text is selected (and only those are unmarked again). */
+    idleOff = new WeakSet();
+    /** The Font or Size box that Esc was pressed in, until it is typed in or entered again. */
+    cancelled = null;
+    constructor(root, hooks) {
+        this.root = root;
+        this.hooks = hooks;
+        const q = (s) => root.querySelector(s);
+        this.font = q('[data-tx="font"]');
+        this.size = q('[data-tx="size"]');
+        this.colour = q('[data-tx="colour"]');
+        this.line = q('[data-tx="line"]');
+        this.spacing = q('[data-tx="spacing"]');
+        this.dir = q('[data-tx="dir"]');
+        this.cols = q('[data-tx="cols"]');
+        this.fit = q('[data-tx="fit"]');
+        const run = (f) => {
+            chargeNote.text = '';
+            if (!hooks.format(f)) {
+                if (chargeNote.text)
+                    hooks.say(chargeNote.text);
+                else
+                    hooks.nothing();
+            }
+            else if (chargeNote.text)
+                hooks.say(chargeNote.text);
+            hooks.refocus();
+            this.refresh();
+        };
+        // (heard on the ribbon, so a copy of a button in a group of your own runs as the button does)
+        const fmtButton = (e) => e.target?.closest?.('button[data-sl-fmt]') ?? null;
+        // keep the caret (and the selection) in the text while clicking
+        root.addEventListener('mousedown', (e) => { if (fmtButton(e))
+            e.preventDefault(); });
+        root.addEventListener('click', (e) => {
+            const k = fmtButton(e)?.dataset.slFmt;
+            if (k && Object.prototype.hasOwnProperty.call(FORMATS, k))
+                run(FORMATS[k]);
+        });
+        const field = (el, apply) => {
+            // Esc puts the box back and gives the keyboard to the text: the box losing it then must not apply what was typed
+            el.addEventListener('focus', () => { if (this.cancelled === el)
+                this.cancelled = null; });
+            el.addEventListener('input', () => { if (this.cancelled === el)
+                this.cancelled = null; });
+            el.addEventListener('change', () => { if (this.cancelled === el) {
+                this.cancelled = null;
+                return;
+            } apply(); });
+            el.addEventListener('keydown', (e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    this.cancelled = null;
+                    apply();
+                }
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    this.cancelled = el;
+                    this.showFontSize();
+                    hooks.refocus();
+                }
+            });
+        };
+        field(this.font, () => {
+            const v = this.font.value.trim();
+            const look = hooks.look();
+            run({ kind: 'style', patch: { font: v && v !== look?.defaultFont ? v : undefined } });
+        });
+        field(this.size, () => {
+            const v = parseFloat(this.size.value);
+            if (Number.isFinite(v) && v > 0)
+                run({ kind: 'style', patch: { size: Math.min(400, v) } });
+            else
+                this.refresh();
+        });
+        // black is "no color of its own" only where the text is black anyway: on a template whose text is white, it has to be said
+        this.colour.addEventListener('change', () => {
+            const base = this.hooks.look()?.defaultColor;
+            const black = this.colour.value.toLowerCase() === '#000000';
+            run({ kind: 'style', patch: { color: black && (!base || base.toLowerCase() === '#000000') ? undefined : this.colour.value } });
+        });
+        this.line.addEventListener('change', () => { const v = parseFloat(this.line.value); if (v > 0)
+            run({ kind: 'line', v }); });
+        // the Font group's corner button: Change Case, spacing and kerning, and text effects
+        const launch = root.querySelector('[data-tx="font-box"]');
+        launch?.addEventListener('mousedown', (e) => e.preventDefault());
+        launch?.addEventListener('click', () => {
+            this.fontBox ??= new FontBox({
+                look: () => hooks.look()?.style ?? null,
+                apply: (patch) => run({ kind: 'style', patch }),
+                changeCase: (mode) => run({ kind: 'case', mode }),
+                defaultColor: () => hooks.look()?.defaultColor,
+            });
+            this.fontBox.toggle(launch);
+        });
+        this.spacing.addEventListener('change', async () => {
+            let v = this.spacing.value;
+            if (v === 'more') {
+                const now = this.hooks.look()?.style.spacing ?? 0;
+                const got = await ask('Character Spacing', [{ name: 'by', label: 'Spacing by', value: String(now), type: 'number', unit: 'pt', help: 'More than 0 spreads the letters out (expanded); less than 0 draws them closer (condensed).' }], { ok: 'Apply' });
+                if (!got) {
+                    this.refresh();
+                    hooks.refocus();
+                    return;
+                }
+                v = got.by;
+            }
+            const by = Math.max(-50, Math.min(200, parseFloat(v) || 0));
+            run({ kind: 'style', patch: { spacing: by || undefined } });
+        });
+        const boxRun = (c) => {
+            if (!hooks.box(c))
+                hooks.nothing();
+            this.refresh();
+        };
+        this.dir.addEventListener('change', () => boxRun({ kind: 'dir', dir: this.dir.value === 'horz' ? undefined : this.dir.value }));
+        this.cols.addEventListener('change', async () => {
+            if (this.cols.value !== 'more') {
+                boxRun({ kind: 'cols', cols: Number(this.cols.value) || 1 });
+                return;
+            }
+            const got = await ask('Columns', [
+                { name: 'n', label: 'Number', value: String(hooks.boxLook()?.cols ?? 2), type: 'number' },
+                { name: 'gap', label: 'Spacing', value: '18', type: 'number', unit: 'pt' },
+            ], { ok: 'Apply' });
+            if (!got) {
+                this.refresh();
+                return;
+            }
+            boxRun({ kind: 'cols', cols: Number(got.n) || 1, gap: Math.max(0, Number(got.gap) || 0) });
+        });
+        this.fit.addEventListener('change', () => boxRun({ kind: 'fit', fit: this.fit.value }));
+    }
+    /** The Font and Size boxes as the text in hand has them (each only when asked: the one being typed in is left alone). */
+    showFontSize(font = true, size = true) {
+        const look = this.hooks.look();
+        const s = look?.style ?? {};
+        if (font) {
+            this.font.value = s.font ?? '';
+            this.font.placeholder = look ? (s.font === undefined ? look.defaultFont ?? '' : '') : 'Font';
+        }
+        if (size) {
+            const sz = s.size ?? look?.defaultSize;
+            this.size.value = sz !== undefined ? r2(sz) : '';
+        }
+    }
+    /** Show how the text looks now (call after the selection or the text changes). */
+    refresh() {
+        // (closed once its ribbon is no longer showing: another kind of tab)
+        if (this.fontBox?.open) {
+            if (this.root.offsetParent)
+                this.fontBox.refresh();
+            else
+                this.fontBox.close();
+        }
+        const look = this.hooks.look();
+        const s = look?.style ?? {};
+        const press = (id, on) => {
+            // (every button for it: a copy in a group of your own too, wherever it sits)
+            for (const b of this.root.querySelectorAll(`[data-sl-fmt="${id}"]`)) {
+                b.setAttribute('aria-pressed', String(on));
+                b.classList.toggle('on', on);
+            }
+        };
+        for (const k of ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike'])
+            press(k, !!look && !!s[k]);
+        for (const j of ['left', 'center', 'right'])
+            press(`align-${j}`, look?.align === j);
+        press('justify', look?.align === 'justify');
+        press('bullets', look?.list === 'bullet');
+        press('numbering', look?.list === 'number');
+        const active = this.root.ownerDocument.activeElement;
+        this.showFontSize(active !== this.font, active !== this.size);
+        this.colour.value = s.color ?? look?.defaultColor ?? '#000000';
+        const line = look ? r2(look.line) : '1';
+        this.line.value = [...this.line.options].some((o) => o.value === line) ? line : '';
+        const sp = String(s.spacing ?? 0);
+        this.spacing.value = [...this.spacing.options].some((o) => o.value === sp) ? sp : '';
+        const box = this.hooks.boxLook();
+        this.dir.value = box?.dir ?? 'horz';
+        const cols = String(box?.cols ?? 1);
+        this.cols.value = [...this.cols.options].some((o) => o.value === cols) ? cols : '';
+        this.fit.value = box?.fit ?? 'grow';
+        // a placeholder's AutoFit is the slide master's
+        this.fit.disabled = !!box?.ph;
+        const idle = new Set();
+        for (const g of this.root.querySelectorAll('[data-sl-text]')) {
+            g.classList.toggle('rb-idle', !look);
+            for (const c of g.querySelectorAll('button, select, input'))
+                idle.add(c);
+        }
+        // (a copy of a format button in a group of your own too)
+        for (const c of this.root.querySelectorAll('button[data-sl-fmt]'))
+            idle.add(c);
+        // greyed out with no text to act on, as the screen says (a click still says why): screen readers
+        // hear them as unavailable too. Only what this sets is taken off again.
+        for (const c of idle) {
+            if (!look && !c.hasAttribute('aria-disabled')) {
+                c.setAttribute('aria-disabled', 'true');
+                this.idleOff.add(c);
+            }
+            else if (look && this.idleOff.has(c)) {
+                c.removeAttribute('aria-disabled');
+                this.idleOff.delete(c);
+            }
+        }
+    }
+}

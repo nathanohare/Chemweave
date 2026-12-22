@@ -23,7 +23,7 @@ import { isInkId } from '../design/geo';
 import { defaultTabOf, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
-import { emptyTof, tocEntries, tocLevelStyle, tocLines, tofEntries, type TocEntry } from './toc';
+import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedParas, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, authorColours, changesIn, goneInView, hasChanges, hasChangesAnywhere, showChanges, type ReviewView } from './revisions';
 import { layoutMath, type MathBox } from './math';
@@ -368,6 +368,18 @@ export function shownSize(own: { w: number; h: number }, scale: number | undefin
   return { w, h };
 }
 
+/** Which heading on pages left out of the document an entry of its contents is. */
+const leftKey = (e: TocEntry): string => `${e.para}:${e.left!.after ? 1 : 0}:${e.left!.at}`;
+/** Its page number: before its paragraph's page, whose own number has gone on past the pages left out (or will, on the next page), or after the last page. */
+function leftPage(t: DocText, lay: DocLayout, e: TocEntry): string {
+  const { at, pages, after } = e.left!;
+  const i = after ? lay.pages.length - 1 : lay.paraTops[e.para]?.page ?? 0;
+  const pg = lay.pages[i], prev = lay.pages[i - 1];
+  if (!pg) return '';
+  const past = !after && !!prev && (pg.n ?? 0) > (prev.n ?? 0) + pages;
+  return `${pg.hf.prefix ?? ''}${pageNumText((pg.n ?? i + 1) + (past ? -pages : 1) + at, sectionsOf(t)[pg.section]?.format)}`;
+}
+
 export class DocLayouter {
   private cache = new Map<string, TextLayout>();
   private used = new Set<string>();
@@ -516,6 +528,8 @@ export class DocLayouter {
 
   /** Each paragraph's page number as last laid out, for the tables of contents. */
   private tocPages: string[] = [];
+  /** The page numbers of the headings on pages left out (tocWithLeftOut), as last laid out, by leftKey. */
+  private leftPages = new Map<string, string>();
   /** Each endnote's page number as last laid out (after the text, not where its number is), for the index and the table of authorities. */
   private notePages = new Map<number, string>();
 
@@ -546,10 +560,12 @@ export class DocLayouter {
     for (let pass = 0; (hasToc || paged) && pass < 3; pass++) {
       const now = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
       const ends = this.endPages(t, lay);
-      const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocEntries(t, o.levels) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
-      const settled = heads.every((e) => this.tocPages[e.para] === now[e.para]) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length));
+      const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocWithLeftOut(t, o.levels) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
+      const left = new Map(heads.filter((e) => e.left).map((e) => [leftKey(e), leftPage(t, lay, e)]));
+      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : this.tocPages[e.para] === now[e.para])) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length));
       if (settled) break;
       this.tocPages = now;
+      this.leftPages = left;
       this.notePages = ends;
       this.pageCount = lay.pages.length;
       lay = this.layoutOnce(t, only);
@@ -661,12 +677,12 @@ export class DocLayouter {
     const entries = hasBib ? bibliography(t, this.goneOf(t)) : [];
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
     const tocs = new Map<number, TocEntry[]>();
-    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocEntries(t, o.levels));
+    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocWithLeftOut(t, o.levels));
     // the tables of figures' captions, for each label asked for
     const tofs = new Map<string, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(t, o.name, fields));
-    const pageOf = (p: number) => this.tocPages[p] ?? '';
-    const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.text, pageOf(e.para), e.para])]);
+    const pageOf = (p: number, e?: TocEntry) => (e?.left ? this.leftPages.get(leftKey(e)) : this.tocPages[p]) ?? '';
+    const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.text, pageOf(e.para, e), e.para])]);
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
     // (an entry in an endnote is on the endnote's page, as Word lists it; one in deleted text this view hides is not listed)
     const lists = new Map<string, ListItem[]>();
@@ -862,6 +878,8 @@ export class DocLayouter {
     // page numbers: carried on from page to page, started again where a section says
     let num = secs[0].restart ?? 1;
     let restartAt: number | undefined;
+    // (pages left out before the next page: its number goes on past them)
+    let leftOut = 0;
     const makePage = (index: number, top: number, starts: boolean): PageBox => {
       const hf = secs[sec].hf;
       const number = `${hf.prefix ?? ''}${pageNumText(num, secs[sec].format)}`;
@@ -878,8 +896,9 @@ export class DocLayouter {
         useSection(to);
         if (secs[to].restart !== undefined) restartAt = secs[to].restart;
       }
-      num = restartAt ?? num + 1;
+      num = restartAt ?? num + 1 + leftOut;
       restartAt = undefined;
+      leftOut = 0;
       pageIdx++;
       pages.push(makePage(pageIdx, prev.top + prev.h + PAGE_GAP, to !== undefined));
       cursor = 0;
@@ -964,6 +983,9 @@ export class DocLayouter {
     for (let p = 0; p < n; p++) {
       const ps = paras[p];
       const lay = laid[p];
+      // (from the document's own paragraph: the settings cleaned for the layout don't carry it)
+      const gap = t.paras?.[p]?.leftOut;
+      if (gap && !gap.after) leftOut += gap.pages;
       // a new section: on a new page (in its page setup), or on this one below what is there
       const si = secOf[p] ?? 0;
       if (si !== sec) {
@@ -982,7 +1004,7 @@ export class DocLayouter {
           col = 0;
         } else {
           // an Even Page or Odd Page break leaves a blank page when the next would be the wrong one
-          const next = s.restart ?? num + 1;
+          const next = s.restart ?? num + 1 + leftOut;
           if ((s.kind === 'evenPage' && next % 2 === 1) || (s.kind === 'oddPage' && next % 2 === 0)) newPage();
           newPage(si);
         }

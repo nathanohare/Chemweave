@@ -522,6 +522,15 @@ export class DocView {
     else if (right + margin > s.scrollLeft + s.clientWidth) s.scrollLeft = right + margin - s.clientWidth;
   }
 
+  /** Is any of a part of the document in the window, up and down? */
+  shows(r: Rect): boolean {
+    const s = this.scroller, lay = this.layout;
+    const p = lay ? this.pageAt(lay, r.y1) : null;
+    const dy = lay && p ? this.place(p, lay).y - p.top : 0;
+    const top = this.oy + (r.y1 + dy) * this.zoom, bottom = this.oy + (r.y2 + dy) * this.zoom;
+    return bottom > s.scrollTop && top < s.scrollTop + s.clientHeight;
+  }
+
   /** Scroll so a part of the document is at the top of the window (going to a heading). */
   revealTop(r: Rect, margin = 24): void {
     const lay = this.layout;

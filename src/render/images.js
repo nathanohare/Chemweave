@@ -1,0 +1,495 @@
+// Pictures on the page: each image is decoded once and kept, keyed by its data. Drawing asks
+// for an image and gets it when it is ready; until then the picture shows as a grey box, and
+// a redraw is asked for when it arrives. Windows metafiles (EMF, from MestReNova, Excel and
+// Office) are kept as they are, and shown through an SVG copy so they stay sharp.
+import { emfToSvg, emfSize } from './emf-read';
+import { startsAsSvg } from '../io/cdxml-sniff';
+import { rasterSize } from './image-header';
+let turn = 0, turnEnding = false;
+/**
+ * A count that goes up once the code running now has finished. A paint runs all at once, so
+ * what was asked for in this turn is on the screen now and must not be forgotten for room: that
+ * would load it again, redraw, and forget another, round and round.
+ */
+export function paintTurn() {
+    if (!turnEnding) {
+        turnEnding = true;
+        void Promise.resolve().then(() => { turn++; turnEnding = false; });
+    }
+    return turn;
+}
+const cache = new Map();
+/** Pictures are forgotten, least recently drawn first, once their data passes `keepChars` characters (decoded again if needed; tests set it lower). */
+export const imageCache = { keepChars: 150_000_000 };
+function forgetOld(now) {
+    let total = 0;
+    for (const k of cache.keys())
+        total += k.length;
+    for (const [k, e] of cache) {
+        if (total <= imageCache.keepChars || cache.size <= 1)
+            break;
+        // (one drawn in this paint stays, even past the limit)
+        if (e.used === now)
+            continue;
+        total -= k.length;
+        cache.delete(k);
+        shown.delete(k);
+    }
+}
+const listeners = [];
+/** How many are waiting for pictures to load (onImageReady), to check that a view closed lets go of its own. */
+export const imageWaiters = () => listeners.length;
+/** Call `fn` whenever a picture finishes loading (to redraw). */
+export function onImageReady(fn) {
+    listeners.push(fn);
+    return () => { const i = listeners.indexOf(fn); if (i >= 0)
+        listeners.splice(i, 1); };
+}
+/** Tell every listener a picture is ready: a copy of the list, so one that stops listening (picturesDecoded) doesn't make the next one missed. */
+function tellReady() {
+    for (const f of [...listeners])
+        f();
+}
+/**
+ * Paint a picture of a page again a moment after pictures stop arriving (one drawn before its
+ * pictures had loaded shows them as grey boxes), while `alive` holds (an element: while it is on
+ * the page); once it no longer does this stops by itself. A few times at most, so pictures more
+ * than the picture store keeps can't go round forever (as Reuse Slides does). Returns what stops it sooner.
+ */
+export function repaintWhenPictures(alive, paint, wait = 150, passes = 8) {
+    let timer, n = 0;
+    const live = typeof alive === 'function' ? alive : () => alive.isConnected;
+    const off = onImageReady(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            if (!live() || n >= passes) {
+                stop();
+                return;
+            }
+            n++;
+            try {
+                paint();
+            }
+            catch { /* left as it was */ }
+        }, wait);
+    });
+    const stop = () => { clearTimeout(timer); off(); };
+    return stop;
+}
+/**
+ * Run paints a few at a time (`budget` milliseconds of them, then the rest after the page has had
+ * its turn), while `alive` holds, so a long list of slide pictures doesn't hold up the page.
+ */
+export function paintFewAtATime(jobs, alive, budget = 30) {
+    const todo = [...jobs];
+    const some = () => {
+        if (!alive())
+            return;
+        const t0 = performance.now();
+        while (todo.length && performance.now() - t0 < budget) {
+            try {
+                todo.shift()();
+            }
+            catch { /* left as it was */ }
+        }
+        if (todo.length)
+            setTimeout(some, 0);
+    };
+    some();
+}
+let missed = 0;
+/** A count of the times a picture was asked for and wasn't ready yet: one painted while it went up has grey boxes in it. */
+export function picturesMissed() { return missed; }
+const shown = new Map();
+/** What a browser can show for a picture: EMF pictures become SVG (null when that can't be done). */
+export function showableSrc(src) {
+    if (!src.startsWith('data:image/x-emf'))
+        return src;
+    let s = shown.get(src);
+    if (s === undefined) {
+        try {
+            const svg = emfToSvg(fromDataUrl(src).bytes);
+            s = svg ? dataUrl(new TextEncoder().encode(svg.svg), 'image/svg+xml') : null;
+        }
+        catch {
+            s = null;
+        }
+        shown.set(src, s);
+    }
+    return s;
+}
+/** Whether a picture is still loading (starting it when it hasn't been asked for yet): false once it is ready or has failed. */
+export function imageLoading(src) {
+    if (imageFor(src))
+        return false;
+    const e = cache.get(src);
+    return !!e && !e.failed && typeof Image !== 'undefined';
+}
+/** The decoded image, or null while it loads (or when it can't be shown). */
+export function imageFor(src) {
+    const now = paintTurn();
+    let e = cache.get(src);
+    if (e) {
+        // used now: last to be forgotten
+        cache.delete(src);
+        cache.set(src, e);
+        e.used = now;
+    }
+    else {
+        forgetOld(now);
+        if (typeof Image === 'undefined')
+            return null;
+        const img = new Image();
+        e = { img, ready: false, failed: false, used: now };
+        cache.set(src, e);
+        const entry = e;
+        img.onload = () => { entry.ready = true; tellReady(); };
+        img.onerror = () => { entry.failed = true; tellReady(); };
+        const s = showableSrc(src);
+        if (s)
+            img.src = s;
+        else
+            entry.failed = true;
+    }
+    if (!e.ready && !e.failed)
+        missed++;
+    return e.ready ? e.img : null;
+}
+/**
+ * Wait, up to `ms`, for pictures still loading to be ready (or to fail), so a save that hands
+ * ChemDraw a PNG of each (rasterPng) has them: a picture added just before saving isn't left out.
+ */
+export function picturesDecoded(srcs, ms = 5000) {
+    // (every picture asked for at once, each starting to load: not one at a time as each before it finishes)
+    const waiting = () => srcs.map((s) => imageLoading(s)).some(Boolean);
+    if (!waiting())
+        return Promise.resolve();
+    return new Promise((resolve) => {
+        let stop = () => { };
+        const timer = setTimeout(() => { stop(); resolve(); }, ms);
+        stop = onImageReady(() => { if (!waiting()) {
+            stop();
+            clearTimeout(timer);
+            resolve();
+        } });
+    });
+}
+const rasters = new Map();
+/**
+ * A picture the browser has already decoded (an SVG equation, a WebP photo) as a PNG data URL,
+ * about `w` by `h` pixels, for files that hold only some picture types (ChemDraw's). Null while
+ * it is still loading, or when it can't be drawn. Made at once, so a save or copy needs no wait.
+ */
+export function rasterPng(src, w, h, background) {
+    const key = `${Math.round(w)}x${Math.round(h)}:${background ?? ''}:${src}`;
+    if (rasters.has(key))
+        return rasters.get(key);
+    const img = imageFor(src);
+    if (!img || typeof document === 'undefined')
+        return null;
+    let out = null;
+    try {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w));
+        c.height = Math.max(1, Math.round(h));
+        const ctx = c.getContext('2d');
+        if (ctx) {
+            if (background) {
+                ctx.fillStyle = background;
+                ctx.fillRect(0, 0, c.width, c.height);
+            }
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            out = c.toDataURL('image/png');
+        }
+        if (!out?.startsWith('data:image/png'))
+            out = null;
+    }
+    catch {
+        out = null;
+    }
+    // (only the last few are kept: they are big)
+    if (rasters.size > 20)
+        rasters.delete(rasters.keys().next().value);
+    rasters.set(key, out);
+    return out;
+}
+/** True when a picture's data could not be read as an image. */
+export function imageFailed(src) {
+    return cache.get(src)?.failed ?? false;
+}
+/** Load a picture and wait for it. */
+export function loadImage(src) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            if (!cache.has(src))
+                cache.set(src, { img, ready: true, failed: false });
+            resolve(img);
+        };
+        img.onerror = () => reject(new Error('This picture could not be read'));
+        const s = showableSrc(src);
+        if (s)
+            img.src = s;
+        else
+            reject(new Error('This picture could not be read'));
+    });
+}
+/** Bytes as a data URL. */
+export function dataUrl(bytes, mime) {
+    let s = '';
+    const CH = 0x8000;
+    for (let i = 0; i < bytes.length; i += CH)
+        s += String.fromCharCode(...bytes.subarray(i, i + CH));
+    return `data:${mime};base64,${btoa(s)}`;
+}
+/**
+ * The bytes and type of a data URL. Parameters between the type and the data (such as
+ * `;charset=utf-8`, RFC 2397) are skipped; `;base64` is the last of them when the data is base64
+ * (spaces around it allowed). The `data:` scheme is matched in any case, as URL schemes are, and
+ * the type is given in lower case, as types are case-insensitive (RFC 2045, section 5.1), so
+ * `data:IMAGE/PNG;base64,...` is the PNG picture every writer knows.
+ */
+export function fromDataUrl(src) {
+    const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/is.exec(src);
+    if (!m)
+        throw new Error('Not a data URL');
+    const mime = m[1].trim().toLowerCase();
+    if (!mime)
+        throw new Error('Not a data URL');
+    // (the extension a picture of an unusual kind had in the file it came from: pictureDataUrl)
+    const e = /;\s*ext=([a-z0-9]{1,12})\s*(?=;|$)/i.exec(m[2])?.[1]?.toLowerCase();
+    const ext = e ? { ext: e } : {};
+    if (/;\s*base64\s*$/i.test(m[2])) {
+        const bin = atob(m[3]);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++)
+            bytes[i] = bin.charCodeAt(i);
+        return { mime, bytes, ...ext };
+    }
+    return { mime, bytes: new TextEncoder().encode(decodeURIComponent(m[3])), ...ext };
+}
+/**
+ * A picture's data URL that also names the extension it had in the file it came from (a kind
+ * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name.
+ */
+export function pictureDataUrl(bytes, mime, ext) {
+    const url = dataUrl(bytes, mime);
+    return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
+}
+const BY_EXTENSION = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp',
+    svg: 'image/svg+xml', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff',
+};
+/**
+ * A WebP picture as PNG (Word and PowerPoint files can't hold WebP), drawn by the browser.
+ * Null when it can't be read.
+ */
+export async function webpToPng(bytes) {
+    return bitmapToPng(bytes, 'image/webp');
+}
+/** A picture the browser can draw (WebP, GIF, BMP...) as PNG. Null when it can't be read. */
+export async function bitmapToPng(bytes, mime) {
+    try {
+        const bmp = await createImageBitmap(new Blob([bytes], { type: mime }));
+        // (a canvas element where there is no OffscreenCanvas)
+        const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+        c.getContext('2d').drawImage(bmp, 0, 0);
+        bmp.close();
+        const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
+        return new Uint8Array(await blob.arrayBuffer());
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * The part of a picture left by its cropping (fractions cut off each side), as PNG: for files
+ * that can't crop a picture themselves, so what was cropped away isn't in them. Null when it can't be read.
+ */
+export async function cropToPng(bytes, mime, crop, 
+/** Turned and flipped as it is shown (a Document's Arrange > Rotate): the PNG is the turned picture's whole bounding box. */ turn, 
+/** The size it is shown at (points): a picture shown stretched is turned as it is seen, not as its pixels are. */ shown) {
+    try {
+        const bmp = await createImageBitmap(new Blob([bytes], { type: mime }));
+        // (inside the picture, at least one pixel a side: a near-total crop rounded past the edge gave an empty picture)
+        const { x: sx, y: sy, w, h } = croppedPixels(bmp.width, bmp.height, crop);
+        const rot = turn && Number.isFinite(turn.rot) ? turn.rot : 0, fh = !!turn?.flipH, fv = !!turn?.flipV;
+        // (drawn at its own pixels, or stretched to the shape it is shown at when turned; kept to what a canvas can hold)
+        const dh = (rot || fh || fv) && shown && shown.w > 0 && shown.h > 0 ? Math.min(16384, Math.max(1, Math.round((w * shown.h) / shown.w))) : h;
+        // (a turned picture's box is larger than the picture: kept to what a canvas can hold, 16,384 a side and 16 million in all)
+        const big = turnedPixels(w, dh, rot);
+        const k = rot || fh || fv ? Math.min(1, 16384 / big.w, 16384 / big.h, Math.sqrt(16e6 / (big.w * big.h))) : 1;
+        const dw = w * k, dhk = dh * k;
+        const box = k < 1 ? turnedPixels(Math.max(1, Math.round(dw)), Math.max(1, Math.round(dhk)), rot) : big;
+        const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(box.w, box.h) : Object.assign(document.createElement('canvas'), { width: box.w, height: box.h });
+        const g = c.getContext('2d');
+        // (as the page draws it, turnAbout in doc-paint.ts: flipped about its middle, then turned clockwise)
+        const { cs, sn } = turnTrig(rot);
+        g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), box.w / 2, box.h / 2);
+        g.drawImage(bmp, sx, sy, w, h, -dw / 2, -dhk / 2, dw, dhk);
+        bmp.close();
+        const blob = 'convertToBlob' in c ? await c.convertToBlob({ type: 'image/png' }) : await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
+        return new Uint8Array(await blob.arrayBuffer());
+    }
+    catch {
+        return null;
+    }
+}
+/** Whether bytes start as a BMP: "BM", then a header whose reserved fields (bytes 6 to 9) are zero. */
+export function isBmp(b) {
+    return b[0] === 0x42 && b[1] === 0x4d && !b[6] && !b[7] && !b[8] && !b[9];
+}
+/** Whether bytes are a molfile or SD file: its fourth line is the counts line, ending V2000 or V3000. */
+export function looksLikeMolfile(b) {
+    const lines = new TextDecoder('latin1').decode(b.subarray(0, 1024)).split(/\r\n|\r|\n/);
+    return lines.length > 3 && /^\s*\d+\s+\d+.*V[23]000\s*$/.test(lines[3]);
+}
+/** A picture file's type, from its first bytes, or else from its name. Null when it isn't a picture. */
+export function pictureMime(name, b) {
+    const at = (i, ...xs) => xs.every((x, k) => b[i + k] === x);
+    if (at(0, 0x89, 0x50, 0x4e, 0x47))
+        return 'image/png';
+    if (at(0, 0xff, 0xd8, 0xff))
+        return 'image/jpeg';
+    // (the real header, GIF87a or GIF89a: a molfile's first line is a title that can start with GIF8)
+    // (a molfile first: its title line can start with GIF8 or BM)
+    const mol = (at(0, 0x47, 0x49, 0x46, 0x38) || at(0, 0x42, 0x4d)) && looksLikeMolfile(b);
+    if (!mol && at(0, 0x47, 0x49, 0x46, 0x38) && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61)
+        return 'image/gif';
+    if (!mol && isBmp(b))
+        return 'image/bmp';
+    if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50))
+        return 'image/webp';
+    // a Windows enhanced metafile: record type 1, then " EMF" 40 bytes in
+    if (at(0, 1, 0, 0, 0) && at(40, 0x20, 0x45, 0x4d, 0x46))
+        return 'image/x-emf';
+    const head = new TextDecoder().decode(b.subarray(0, 65536));
+    if (/<svg[\s>]/i.test(head.slice(0, 2000)) || startsAsSvg(head))
+        return 'image/svg+xml';
+    return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
+}
+/** The resolutions a picture's file is believed at, in dots per inch: from a coarse banner's to well above a film or drum scan's (6400, 9600, 12,000). */
+const DPI_LEAST = 10, DPI_MOST = 30_000;
+/**
+ * A resolution a picture's file gives (a PNG's pHYs chunk, a JPEG's JFIF density), or null when it can't be one:
+ * a density of 1 a meter, or billions, is a mistake of the program that wrote it, or the scale of what
+ * is pictured (a microscope's), and would size the picture miles wide or too small to see.
+ */
+export function believableDpi(dpi) {
+    return dpi >= DPI_LEAST && dpi <= DPI_MOST ? dpi : null;
+}
+/** A picture's size in pixels, from its header. */
+export function imageSize(b, mime) {
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    try {
+        const raster = rasterSize(b, mime);
+        if (raster)
+            return raster;
+        if (mime === 'image/x-emf' && b.length > 40) {
+            // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch
+            const pt = emfSize(b);
+            if (pt)
+                return { w: Math.round(pt.w / 0.75), h: Math.round(pt.h / 0.75) };
+            const w = dv.getInt32(16, true) - dv.getInt32(8, true), h = dv.getInt32(20, true) - dv.getInt32(12, true);
+            if (w > 0 && h > 0)
+                return { w, h };
+        }
+        if (mime === 'image/svg+xml')
+            return svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
+    }
+    catch {
+        return null;
+    }
+    return null;
+}
+/** CSS pixels in one of each unit an SVG's width and height may be given in (CSS Values and Units, 96 px to the inch). */
+const PX_PER = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
+/**
+ * An SVG's size in pixels, from its root's start tag: its width and height, in their units, as
+ * browsers size it (SVG 2, the outermost svg element's width and height), with the viewBox giving
+ * the shape where only one of them is given, and the size where neither is (or they are
+ * percentages, which need a page to mean anything).
+ */
+export function svgSize(t) {
+    const tag = /<svg\b[^>]*>/i.exec(t)?.[0] ?? t;
+    const length = (m) => {
+        if (!m)
+            return null;
+        const k = PX_PER[m[2].toLowerCase()];
+        const v = Number(m[1]) * (k ?? NaN);
+        return Number.isFinite(v) && v > 0 ? v : null;
+    };
+    const vb = /viewBox\s*=\s*["']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)/i.exec(tag);
+    const vw = vb ? Number(vb[1]) : NaN, vh = vb ? Number(vb[2]) : NaN;
+    const shape = vw > 0 && vh > 0 ? vh / vw : NaN;
+    const w = length(/\swidth\s*=\s*["']\s*([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)\s*["']/i.exec(tag));
+    const h = length(/\sheight\s*=\s*["']\s*([\d.]+(?:e[-+]?\d+)?)\s*([a-z%]*)\s*["']/i.exec(tag));
+    if (w && h)
+        return { w, h };
+    if (w && shape)
+        return { w, h: w * shape };
+    if (h && shape)
+        return { w: h / shape, h };
+    if (shape)
+        return { w: vw, h: vh };
+    return null;
+}
+/** A picture's pixels read through the browser, at most 16 million of them (for a PDF, an EPS or an EMF); null when it can't be read. */
+export async function imagePixels(src) {
+    const { mime } = fromDataUrl(src);
+    if (mime === 'image/x-wmf' || mime === 'image/tiff')
+        return null;
+    let img;
+    try {
+        img = await loadImage(src);
+    }
+    catch {
+        return null;
+    }
+    let w = img.naturalWidth || 300, h = img.naturalHeight || 150;
+    // a drawing in SVG (or a Windows metafile, shown as SVG) has no pixels of its own: make plenty so it prints sharply
+    if (mime === 'image/svg+xml' || mime === 'image/x-emf') {
+        const k = 3000 / Math.max(w, h);
+        w *= k;
+        h *= k;
+    }
+    const k = Math.min(1, Math.sqrt(16e6 / (w * h)));
+    w = Math.max(1, Math.round(w * k));
+    h = Math.max(1, Math.round(h * k));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, w, h);
+    const rgba = g.getImageData(0, 0, w, h).data;
+    c.width = c.height = 0; // (its memory freed now)
+    return { w, h, rgba };
+}
+/** The cosine and sine of a turn in degrees, exact at right angles (so a quarter turn's picture is not a pixel too big). */
+export function turnTrig(rot) {
+    // (a turn that isn't a number, from a damaged file, is none)
+    if (!Number.isFinite(rot))
+        rot = 0;
+    const t = (rot * Math.PI) / 180;
+    const quarter = Math.abs(rot % 90) < 1e-6 || Math.abs(rot % 90) > 90 - 1e-6;
+    return quarter ? { cs: Math.round(Math.cos(t)), sn: Math.round(Math.sin(t)) } : { cs: Math.cos(t), sn: Math.sin(t) };
+}
+/** The size of a `w` × `h` box turned `rot` degrees: its whole bounding box, in the same units. */
+export function turnedSize(w, h, rot) {
+    const { cs, sn } = turnTrig(rot);
+    return { w: Math.abs(w * cs) + Math.abs(h * sn), h: Math.abs(w * sn) + Math.abs(h * cs) };
+}
+/** The size in pixels of a `w` × `h` pixel picture turned `rot` degrees: its whole bounding box (copyImage). */
+export function turnedPixels(w, h, rot) {
+    const { cs, sn } = turnTrig(rot);
+    return { w: Math.max(1, Math.ceil(Math.abs(w * cs) + Math.abs(h * sn) - 1e-6)), h: Math.max(1, Math.ceil(Math.abs(w * sn) + Math.abs(h * cs) - 1e-6)) };
+}
+/** The part of a W × H picture a crop (fractions cut off each side) leaves, in whole pixels (at least one). */
+export function croppedPixels(W, H, crop) {
+    const f = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+    if (!crop)
+        return { x: 0, y: 0, w: W, h: H };
+    const x = Math.min(W - 1, Math.round(f(crop.l) * W)), y = Math.min(H - 1, Math.round(f(crop.t) * H));
+    const x2 = Math.max(x + 1, Math.round((1 - f(crop.r)) * W)), y2 = Math.max(y + 1, Math.round((1 - f(crop.b)) * H));
+    return { x, y, w: Math.min(W, x2) - x, h: Math.min(H, y2) - y };
+}

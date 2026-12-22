@@ -1,0 +1,310 @@
+// Insert > Sparklines and the Sparkline tab in Sheet mode: make line, column or win/loss sparklines
+// from a block of numbers, then change the group's type, the points marked, colours, axis, how
+// empty cells show, its data, or clear it.
+import { popupMenu } from './sheet-view';
+import { ToolWindow, absText } from './tool-window';
+import { ask } from './ask';
+import { galleryMenu, themeColourGrid } from './sheet-look-ui';
+import { readRef } from '../sheet/chart';
+import { quoteSheet } from '../sheet/refs';
+import { makeSparklines, sparklineAt, SPARK_STYLES } from '../sheet/sparklines';
+import { themeOf } from '../sheet/themes';
+import { maxOf, minOf } from '../sheet/values';
+const KIND_NAMES = { line: 'Line', column: 'Column', winloss: 'Win/Loss' };
+/** A small menu of colours: the theme's, then a few standard ones and any colour. */
+export function colourPopup(x, y, wb, pick) {
+    galleryMenu(x, y, 'colour-menu', (m, close) => {
+        const done = (c) => { close(); pick(c); };
+        m.append(themeColourGrid(themeOf(wb?.theme), done));
+        const grid = document.createElement('div');
+        grid.className = 'colour-grid theme-grid';
+        for (const c of ['#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#002060', '#7030a0']) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'swatch';
+            b.style.background = c;
+            b.title = c;
+            b.setAttribute('aria-label', c);
+            b.addEventListener('click', () => done(c));
+            grid.append(b);
+        }
+        const more = document.createElement('label');
+        more.className = 'colour-more';
+        const input = document.createElement('input');
+        input.type = 'color';
+        input.dataset.systemPicker = '';
+        input.addEventListener('change', () => done(input.value));
+        more.append('More Colors… ', input);
+        m.append(grid, more);
+    });
+}
+export class SheetSparklines {
+    host;
+    constructor(host) {
+        this.host = host;
+    }
+    get view() { return this.host.view; }
+    /** The sparkline at the active cell, and its group. */
+    here() {
+        const s = this.view.sheet;
+        if (!s || !s.sparklines.length)
+            return null;
+        const { r, c } = this.view.sel.active;
+        const at = sparklineAt(s.sparklines, r, c);
+        return at ? { group: at.group, row: r, col: c } : null;
+    }
+    /** Change the group at the active cell. */
+    setGroup(label, patch) {
+        const h = this.here();
+        if (!h)
+            return;
+        this.host.edit(label, (s) => s.setSparklines(s.sparklines.map((g) => (g.id === h.group.id ? { ...g, ...patch } : g))));
+    }
+    /** Insert > Sparklines: the Create Sparklines window. */
+    insert(kind) {
+        const s = this.view.sheet, wb = this.view.wb;
+        if (!s || !wb || s.dashboard)
+            return;
+        const R = this.view.sel.range;
+        // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+        const block = R.r1 === R.r2 && R.c1 === R.c2 ? null : s.chartableIn(R);
+        const w = new ToolWindow(`Create ${KIND_NAMES[kind]} Sparklines`);
+        w.home = s;
+        w.bind(() => this.view.wb, wb, s);
+        w.info('Choose the data range, then the location range: one cell per row (or column) of data.');
+        const data = w.ref('Data Range', block ? absText(block, null) : '');
+        // a column of cells just right of the data is the usual place
+        const place = w.ref('Location Range', block ? absText({ r1: block.r1, c1: block.c2 + 1, r2: block.r2, c2: block.c2 + 1 }, null) : '');
+        if (block)
+            setTimeout(() => place.focus());
+        w.actions('Create', () => {
+            const home = wb.sheetNamed(w.home ?? '') ?? s;
+            const d = readRef(wb, data.value, home);
+            if (!d)
+                return 'The data range isn\'t a block of cells.';
+            const p = readRef(wb, place.value, home);
+            if (!p)
+                return 'The location range isn\'t a block of cells.';
+            if (p.sheet !== home)
+                return 'Put the sparklines on this sheet.';
+            const g = makeSparklines(kind, d.range, p.range, d.sheet !== home ? d.sheet.name : undefined);
+            if (typeof g === 'string')
+                return g;
+            // on the sheet the window was opened on, whichever sheet is showing now (cells can be picked on another)
+            this.view.commitEdit();
+            wb.edit('Insert Sparklines', () => {
+                const taken = new Set(g.items.map((it) => `${it.row},${it.col}`));
+                // a cell holds one sparkline: the new one replaces any there
+                const kept = home.sparklines.map((x) => ({ ...x, items: x.items.filter((it) => !taken.has(`${it.row},${it.col}`)) })).filter((x) => x.items.length);
+                home.setSparklines([...kept, g]);
+            }, { sheet: home, sel: p.range });
+            const at = wb.sheets.indexOf(home);
+            if (at >= 0 && at !== wb.active)
+                this.view.goSheet(at);
+            this.view.refresh();
+            this.view.select(p.range);
+            return undefined;
+        });
+        w.show();
+    }
+    setKind(kind) { this.setGroup('Sparkline Type', { kind }); }
+    /** The Show checkboxes (High Point, Markers…). */
+    setOption(opt, on) {
+        this.setGroup('Sparkline Points', { [opt]: on || undefined });
+    }
+    styleMenu(x, y) {
+        const h = this.here();
+        if (!h)
+            return;
+        galleryMenu(x, y, 'spark-style-menu', (m, close) => {
+            for (const st of SPARK_STYLES) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.setAttribute('role', 'menuitem');
+                b.className = 'theme-item';
+                const sw = document.createElement('span');
+                sw.className = 'theme-swatches';
+                for (const c of [st.color, st.mark, st.neg]) {
+                    const s = document.createElement('span');
+                    s.style.background = c;
+                    sw.append(s);
+                }
+                b.append(sw, st.name);
+                b.addEventListener('click', () => {
+                    close();
+                    this.setGroup('Sparkline Style', { color: st.color, markerColor: st.mark, highColor: st.mark, lowColor: st.mark, firstColor: st.mark, lastColor: st.mark, negColor: st.neg });
+                });
+                m.append(b);
+            }
+        });
+    }
+    colourMenu(x, y) {
+        const h = this.here();
+        if (!h)
+            return;
+        const w = h.group.weight ?? 0.75;
+        popupMenu(x, y, [
+            ['Color…', () => colourPopup(x, y, this.view.wb, (c) => this.setGroup('Sparkline Color', { color: c }))],
+            null,
+            ...[0.25, 0.5, 0.75, 1, 1.5, 2.25, 3].map((pt) => [`${pt === w ? '✓ ' : ''}Weight ${pt} pt`, () => this.setGroup('Sparkline Weight', { weight: pt === 0.75 ? undefined : pt })]),
+        ]);
+    }
+    markerColourMenu(x, y) {
+        const h = this.here();
+        if (!h)
+            return;
+        const one = (label, key) => [`${label}…`, () => colourPopup(x, y, this.view.wb, (c) => this.setGroup(`${label} Color`, { [key]: c }))];
+        popupMenu(x, y, [
+            one('Negative Points', 'negColor'),
+            one('Markers', 'markerColor'),
+            one('High Point', 'highColor'),
+            one('Low Point', 'lowColor'),
+            one('First Point', 'firstColor'),
+            one('Last Point', 'lastColor'),
+        ]);
+    }
+    axisMenu(x, y) {
+        const h = this.here();
+        if (!h)
+            return;
+        const g = h.group;
+        const tick = (on) => (on ? '✓ ' : '');
+        const limit = (which, label) => {
+            const cur = g[which] ?? 'each';
+            return [
+                [`${tick(cur === 'each')}${label}: Automatic for Each Sparkline`, () => this.setGroup('Sparkline Axis', { [which]: undefined })],
+                [`${tick(cur === 'group')}${label}: Same for All Sparklines`, () => this.setGroup('Sparkline Axis', { [which]: 'group' })],
+                [`${tick(typeof cur === 'number')}${label}: Custom Value…${typeof cur === 'number' ? ` (${cur})` : ''}`, () => void this.customLimit(which, label)],
+            ];
+        };
+        popupMenu(x, y, [
+            [`${tick(!!g.axis)}Show Axis`, () => this.setGroup('Sparkline Axis', { axis: !g.axis || undefined })],
+            [`${tick(!!g.rtl)}Plot Data Right-to-Left`, () => this.setGroup('Sparkline Axis', { rtl: !g.rtl || undefined })],
+            null,
+            ...limit('minAxis', 'Minimum'),
+            null,
+            ...limit('maxAxis', 'Maximum'),
+        ]);
+    }
+    async customLimit(which, label) {
+        const cur = this.here()?.group[which];
+        const got = await ask(`Sparkline Vertical Axis Setting`, [{ name: 'v', label: `${label} value`, value: typeof cur === 'number' ? String(cur) : which === 'minAxis' ? '0' : '', type: 'number' }]);
+        this.view.focus();
+        if (!got)
+            return;
+        const n = Number(got.v);
+        if (!got.v.trim() || !Number.isFinite(n)) {
+            this.host.flash('Give a number.');
+            return;
+        }
+        this.setGroup('Sparkline Axis', { [which]: n });
+    }
+    emptyMenu(x, y) {
+        const h = this.here();
+        if (!h)
+            return;
+        const g = h.group, tick = (on) => (on ? '✓ ' : '');
+        popupMenu(x, y, [
+            [`${tick(!g.empty)}Show Empty Cells as Gaps`, () => this.setGroup('Empty Cells', { empty: undefined })],
+            [`${tick(g.empty === 'zero')}Show Empty Cells as Zero`, () => this.setGroup('Empty Cells', { empty: 'zero' })],
+            [`${tick(g.empty === 'span')}Connect Data Points with Line`, () => this.setGroup('Empty Cells', { empty: 'span' }), g.kind === 'line'],
+            null,
+            [`${tick(!!g.hidden)}Show Data in Hidden Rows and Columns`, () => this.setGroup('Hidden Cells', { hidden: !g.hidden || undefined })],
+        ]);
+    }
+    clearMenu(x, y) {
+        popupMenu(x, y, [
+            ['Clear Selected Sparklines', () => this.clear(false)],
+            ['Clear Selected Sparkline Groups', () => this.clear(true)],
+        ]);
+    }
+    clear(whole) {
+        const s = this.view.sheet;
+        if (!s)
+            return;
+        const areas = this.view.areas();
+        const inSel = (r, c) => areas.some((a) => r >= a.r1 && r <= a.r2 && c >= a.c1 && c <= a.c2);
+        const hit = s.sparklines.filter((g) => g.items.some((it) => inSel(it.row, it.col)));
+        if (!hit.length) {
+            this.host.flash('No sparklines in the selected cells.');
+            return;
+        }
+        this.host.edit(whole ? 'Clear Sparkline Groups' : 'Clear Sparklines', (sh) => {
+            sh.setSparklines(sh.sparklines.flatMap((g) => {
+                if (!hit.includes(g))
+                    return [g];
+                if (whole)
+                    return [];
+                const items = g.items.filter((it) => !inSel(it.row, it.col));
+                return items.length ? [{ ...g, items }] : [];
+            }));
+        });
+    }
+    editMenu(x, y) {
+        popupMenu(x, y, [
+            ['Edit Group Location & Data…', () => this.editGroup()],
+            ['Edit Single Sparkline\'s Data…', () => void this.editOne()],
+        ]);
+    }
+    /** The group's data and place, as one block each (made again with its look kept). */
+    editGroup() {
+        const h = this.here(), s = this.view.sheet, wb = this.view.wb;
+        if (!h || !s || !wb)
+            return;
+        const g = h.group;
+        const blocks = g.items.map((it) => readRef(wb, it.data, s)).filter((b) => !!b);
+        if (!blocks.length)
+            return;
+        const src = blocks[0].sheet;
+        const all = blocks.reduce((a, b) => ({ r1: Math.min(a.r1, b.range.r1), c1: Math.min(a.c1, b.range.c1), r2: Math.max(a.r2, b.range.r2), c2: Math.max(a.c2, b.range.c2) }), blocks[0].range);
+        const rs = g.items.map((it) => it.row), cs = g.items.map((it) => it.col);
+        const where = { r1: minOf(rs), c1: minOf(cs), r2: maxOf(rs), c2: maxOf(cs) };
+        const w = new ToolWindow('Edit Sparklines');
+        w.home = s;
+        w.bind(() => this.view.wb, wb, s);
+        const data = w.ref('Data Range', absText(all, src !== s ? src.name : null));
+        const place = w.ref('Location Range', absText(where, null));
+        w.actions('Apply', () => {
+            const d = readRef(wb, data.value, s);
+            const p = readRef(wb, place.value, s);
+            if (!d || !p)
+                return 'Give the data and the location as blocks of cells.';
+            if (p.sheet !== s)
+                return 'Put the sparklines on this sheet.';
+            const made = makeSparklines(g.kind, d.range, p.range, d.sheet !== s ? d.sheet.name : undefined);
+            if (typeof made === 'string')
+                return made;
+            if (!wb.sheets.includes(s))
+                return 'The sheet this window was opened on is gone.';
+            this.view.commitEdit();
+            // on the sheet the group is on, whichever sheet is showing now
+            wb.edit('Edit Sparklines', () => {
+                // a cell holds one sparkline: the cells the group now has are taken from any other group
+                const taken = new Set(made.items.map((it) => `${it.row},${it.col}`));
+                s.setSparklines(s.sparklines
+                    .map((x) => (x.id === g.id ? { ...g, items: made.items } : { ...x, items: x.items.filter((it) => !taken.has(`${it.row},${it.col}`)) }))
+                    .filter((x) => x.items.length));
+            }, { sheet: s, sel: p.range });
+            this.view.refresh();
+            return undefined;
+        });
+        w.show();
+    }
+    async editOne() {
+        const h = this.here(), s = this.view.sheet, wb = this.view.wb;
+        if (!h || !s || !wb)
+            return;
+        const it = h.group.items.find((x) => x.row === h.row && x.col === h.col);
+        const got = await ask('Edit Sparkline Data', [{ name: 'd', label: 'Data range', value: it.data, type: 'text' }]);
+        this.view.focus();
+        if (!got)
+            return;
+        const d = readRef(wb, got.d, s);
+        if (!d) {
+            this.host.flash('That isn\'t a block of cells.');
+            return;
+        }
+        const text = (d.sheet !== s ? `${quoteSheet(d.sheet.name)}!` : '') + absText(d.range, null).replace(/\$/g, '');
+        this.host.edit('Edit Sparkline Data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))));
+    }
+}

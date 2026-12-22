@@ -1,0 +1,174 @@
+// The Navigation pane (View > Navigation Pane, as in Word): the document's headings, to jump to
+// and to drag into another order (each heading taking the text and lower headings under it),
+// and the places a search finds, each shown with the words round it.
+import * as rt from '../richtext';
+import { continuesLine, fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
+import { coveringCell } from '../table';
+import { cellHolding, objectOffsets } from './document';
+import { levelsOf, subtreeEnd } from './doc-views';
+import { sectionsInPlace } from './sections';
+import { isInkObject } from './ink-objects';
+import { findIn } from './find';
+function allParas(t) {
+    return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+}
+/** Every heading, in order, as plain text (figures and fields left out; an empty heading as Word shows it). */
+export function headingsOf(t) {
+    const parts = splitParagraphs(t.runs);
+    const paras = allParas(t);
+    const out = [];
+    levelsOf(t).forEach((level, p) => {
+        if (!level)
+            return;
+        const lines = [...(parts[p] ?? [])];
+        for (let q = p + 1; q < paras.length && continuesLine(paras[q - 1], paras[q]); q++)
+            lines.push({ text: ' ' }, ...(parts[q] ?? []));
+        const text = lines.filter((r) => r.obj === undefined && !r.rev?.startsWith('del')).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
+        out.push({ para: p, level, text });
+    });
+    return out;
+}
+/** The heading the caret is under (the last heading at or before its paragraph), or null. */
+export function headingAt(heads, para) {
+    let got = null;
+    for (const h of heads) {
+        if (h.para <= para)
+            got = h.para;
+        else
+            break;
+    }
+    return got;
+}
+/** Which headings have headings under them (to show a fold arrow). */
+export function hasChildren(heads, i) {
+    return i + 1 < heads.length && heads[i + 1].level > heads[i].level;
+}
+/** The headings shown when some are folded: none of those under a folded one. */
+export function shownHeadings(heads, folded) {
+    const out = [];
+    let hideBelow = Infinity;
+    for (const h of heads) {
+        if (h.level > hideBelow)
+            continue;
+        hideBelow = Infinity;
+        out.push(h);
+        if (folded.has(h.para))
+            hideBelow = h.level;
+    }
+    return out;
+}
+/**
+ * Move a heading with everything under it (its text and lower headings) to just before
+ * paragraph `to` (the number of paragraphs for the end). Null when it would land inside itself
+ * or not move. Gives the new text and where the heading now is.
+ */
+export function moveHeading(t, from, to) {
+    const levels = levelsOf(t);
+    const n = levels.length;
+    const end = subtreeEnd(levels, from);
+    if (to >= from && to <= end)
+        return null;
+    const paras = allParas(t);
+    // each paragraph's runs, and the break after it (the last has none), in one walk over the runs
+    const bodies = [[]];
+    const breaks = [];
+    for (const r of t.runs) {
+        r.text.split('\n').forEach((piece, i) => {
+            if (i > 0) {
+                breaks.push({ ...r, text: '\n' });
+                bodies.push([]);
+            }
+            if (piece)
+                bodies[bodies.length - 1].push({ ...r, text: piece });
+        });
+    }
+    const body = (p) => bodies[p] ?? [];
+    const brk = (p) => {
+        if (breaks[p])
+            return breaks[p];
+        const b = body(p);
+        // (the look only: not a figure, tracked change, comment, link or inline content control of the text it follows)
+        return { ...(b.length ? rt.lookOnly(rt.styleOf(b[b.length - 1])) : {}), text: '\n' };
+    };
+    const order = [];
+    for (let p = 0; p < n; p++) {
+        if (p === to)
+            for (let q = from; q < end; q++)
+                order.push(q);
+        if (p >= from && p < end)
+            continue;
+        order.push(p);
+    }
+    if (to >= n)
+        for (let q = from; q < end; q++)
+            order.push(q);
+    const runs = [];
+    order.forEach((p, i) => {
+        runs.push(...body(p));
+        if (i < order.length - 1)
+            runs.push(brk(p));
+    });
+    // (section breaks stay at their places: one moved to the top would be lost)
+    return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order.map((p) => paras[p])) }, para: order.indexOf(from) };
+}
+const AROUND = 28;
+function snip(text, a, b) {
+    const lineStart = text.lastIndexOf('\n', a - 1) + 1;
+    let lineEnd = text.indexOf('\n', b);
+    if (lineEnd < 0)
+        lineEnd = text.length;
+    let s = Math.max(lineStart, a - AROUND), e = Math.min(lineEnd, b + AROUND);
+    // start and end on a word
+    if (s > lineStart) {
+        const sp = text.indexOf(' ', s);
+        if (sp >= 0 && sp < a)
+            s = sp + 1;
+    }
+    if (e < lineEnd) {
+        const sp = text.lastIndexOf(' ', e);
+        if (sp > b)
+            e = sp;
+    }
+    const clean = (x) => x.replace(/￼/g, '').replace(/\s+/g, ' ');
+    return { before: (s > lineStart ? '…' : '') + clean(text.slice(s, a)), match: clean(text.slice(a, b)), after: clean(text.slice(b, e)) + (e < lineEnd ? '…' : '') };
+}
+/** Every place the words are found, in the text and in its tables' cells, in the order they come. */
+export function searchDocument(t, query, opts = {}) {
+    if (!query.trim())
+        return [];
+    const text = rt.plainText(t.runs);
+    const offs = objectOffsets(t.runs);
+    const keyed = [];
+    for (const [a, b] of findIn(t.runs, text, query, opts, (r) => r.obj !== undefined && isInkObject(t.objects[r.obj])))
+        keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
+    // a cell's finds come where its table is in the text (a table in a cell, where the outer one is)
+    const placeOf = (id, seen = new Set()) => {
+        const at = offs.get(id);
+        if (at !== undefined)
+            return at;
+        if (seen.has(id))
+            return Infinity;
+        seen.add(id);
+        const holder = cellHolding(t, id);
+        return holder ? placeOf(holder.id, seen) : Infinity;
+    };
+    let sub = 0;
+    for (const [k, o] of Object.entries(t.objects)) {
+        if (o.kind !== 'table')
+            continue;
+        const id = Number(k);
+        const key = placeOf(id);
+        if (key === Infinity)
+            continue;
+        o.table.rows.forEach((row, r) => row.forEach((cell, c) => {
+            const own = coveringCell(o.table, r, c);
+            if (own.r !== r || own.c !== c)
+                return;
+            const ct = rt.plainText(cell.runs);
+            for (const [a, b] of findIn(cell.runs, ct, query, opts))
+                keyed.push({ key, sub: ++sub, hit: { cell: { id, r, c }, start: a, end: b, ...snip(ct, a, b) } });
+        }));
+    }
+    keyed.sort((x, y) => x.key - y.key || x.sub - y.sub);
+    return keyed.map((x) => x.hit);
+}

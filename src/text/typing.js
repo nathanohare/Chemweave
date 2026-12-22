@@ -1,0 +1,244 @@
+// Chemistry help while typing: replacements (oC → °C, -> → →) and formatting (CH2Cl2 → CH₂Cl₂,
+// 1H NMR → ¹H NMR, DMSO-d6 with an italic d) when a word is finished, each its own undo step
+// so Ctrl+Z takes back just that. Both can be switched off, and the replacements changed, in
+// Edit > Typing and Spelling.
+import { DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, DEFAULT_REPLACEMENTS, WORD_ENDS, nameFormats, replacementAt, typingFormats, } from './chemtext';
+import { linkOfChar, typedLink, typedLinkLength } from '../links';
+import { alkylWants, alkylPrefixes, dashFree } from '../chem/labels';
+import { rNumberDigits, rNumberPrefs } from '../chem/r-numbers';
+/** The text since the last space, tab or line break before `end`. */
+function tokenBefore(text, end) {
+    let from = end;
+    while (from > 0 && !/\s/.test(text[from - 1]))
+        from--;
+    return { from, word: text.slice(from, end) };
+}
+/** The same, but no more than LOOK_BACK characters of it (a long token with no spaces is not read whole on every word end), and none before `floor`. */
+function shortTokenBefore(text, end, floor = 0) {
+    const from = Math.max(tokenBefore(text, end).from, end - LOOK_BACK, floor);
+    return { from, word: text.slice(from, end) };
+}
+/** Something being typed that will be a web address, a DOI or an e-mail address: left alone until it is finished. */
+const LINKISH = /^(https?:|ftp:|www\.|doi:|mailto:)|@/i;
+/** A web address, DOI or e-mail address just finished becomes a link (its own undo step). */
+function autoLink(ed, end) {
+    const { from, word } = tokenBefore(ed.text, end);
+    const link = typedLink(word);
+    if (!link || linkOfChar(ed.t.runs, from) !== undefined)
+        return;
+    const to = from + typedLinkLength(word);
+    ed.linkRange(from, to, link);
+}
+export const DEFAULT_TYPING = {
+    chemistry: true,
+    autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES },
+    replacements: DEFAULT_REPLACEMENTS.map(([a, b]) => [a, b]),
+    spelling: true,
+    chemCheck: true,
+    chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES },
+    dictionary: [],
+    stereoItalic: true,
+    boldNumbers: false,
+    links: true,
+    linkCtrlClick: true,
+};
+/** The current preferences (main.ts fills these in from the settings file). */
+export const typingPrefs = {
+    ...DEFAULT_TYPING,
+    autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES },
+    chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES },
+    replacements: [...DEFAULT_TYPING.replacements],
+    dictionary: [],
+};
+/** After text is typed: if it ends a word, make that word's replacement and chemistry formatting. */
+export function afterTyping(ed, typed, prefs = typingPrefs) {
+    if (typed.length !== 1 || !WORD_ENDS.includes(typed) || !ed.collapsed)
+        return;
+    let end = ed.focus - 1;
+    // a web address or e-mail address being typed: no replacements or chemistry inside it, and
+    // once a space or a line break ends it, it becomes a link
+    const token = tokenBefore(ed.text, /\s/.test(typed) ? end : ed.focus);
+    if (LINKISH.test(token.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
+        if (prefs.links && /\s/.test(typed))
+            autoLink(ed, end);
+        return;
+    }
+    // (where the new word starts after a replacement: the deleted text Track Changes keeps before it isn't part of it)
+    let floor = 0;
+    if (prefs.replacements.length) {
+        const r = replacementAt(ed.text, end, prefs.replacements);
+        if (r) {
+            // (with Track Changes on, the replaced text can stay as deleted text before the new, so the
+            // word's end moves by how much the text grew, as in alkylWord)
+            const before = ed.text.length;
+            ed.fix([{ start: r[0], end, text: r[1] }], 'replace');
+            end += ed.text.length - before;
+            floor = end - r[1].length;
+        }
+    }
+    if (prefs.chemistry)
+        formatWord(ed, end, prefs);
+    nameFormatWord(ed, prefs, end);
+    // (the dash alkylWord puts in or takes out moves the word's end)
+    end += alkylWord(ed, end, floor);
+    rNumberWord(ed, end, floor);
+}
+/** Stereodescriptors in italics and compound numbers in bold, as the key at `end` ends a word (its own undo step, so Ctrl+Z straight after takes back just this). */
+function nameFormatWord(ed, prefs, end) {
+    if (!prefs.stereoItalic && !prefs.boldNumbers)
+        return;
+    const from = Math.max(0, ed.text.lastIndexOf('\n', end - 1) + 1, end - 40);
+    const edits = nameFormats(ed.text.slice(from, end + 1), end - from, { stereo: prefs.stereoItalic, numbers: prefs.boldNumbers });
+    if (edits.length)
+        ed.fix(edits.map((e) => ({ ...e, start: e.start + from, end: e.end + from })), 'format');
+}
+/**
+ * The word ending at `end` with the alkyl prefix style of Settings ▸ Preferences: the n, i, s
+ * or t of nBuLi, KOtBu or iPr2NEt in italics (or raised in italics), and a dash put in or taken
+ * out (its own undo step). Gives how far that moved the word's end.
+ */
+function alkylWord(ed, end, floor = 0) {
+    if (!alkylWants())
+        return 0;
+    const { from, word } = shortTokenBefore(ed.text, end, floor);
+    const looks = ed.looksBetween(from, end);
+    const edits = alkylEdits(word, (i) => !!looks[i]?.italic, undefined, (i) => looks[i]?.pos === 'sup').map((e) => ({ ...e, start: e.start + from, end: e.end + from }));
+    const before = ed.text.length;
+    if (edits.length)
+        ed.fix(edits, 'format');
+    // how far the word's end moved (a dash put in or taken out)
+    return ed.text.length - before;
+}
+/**
+ * The word ending at `end` with its R groups' numbers raised (R1 → R¹, CO2R1 → CO2R¹), when
+ * Settings ▸ Drawing asks for that in ordinary text too (its own undo step).
+ */
+function rNumberWord(ed, end, floor = 0) {
+    if (!rNumberPrefs.superscriptR || !rNumberPrefs.plainText)
+        return;
+    const { from, word } = shortTokenBefore(ed.text, end, floor);
+    const looks = ed.looksBetween(from, end);
+    const edits = rNumberDigits(word).filter((i) => (looks[i]?.pos ?? 'base') === 'base').map((i) => ({ start: from + i, end: from + i + 1, pos: 'sup' }));
+    if (edits.length)
+        ed.fix(edits, 'format');
+}
+/**
+ * The changes that give `text` an alkyl look (the one in Settings ▸ Preferences unless given);
+ * `italicAt(i)` tells whether character i is italic now. None for the look "as typed".
+ */
+export function alkylEdits(text, italicAt, look, /** Whether character i is raised now. */ supAt = () => false) {
+    const want = alkylWants(look);
+    const out = [];
+    if (!want)
+        return out;
+    for (const f of alkylPrefixes(text)) {
+        if (want.italic !== italicAt(f.at))
+            out.push({ start: f.at, end: f.at + 1, italic: want.italic });
+        // raised (ᵗBu), or brought back down from an earlier look
+        if (want.sup !== supAt(f.at))
+            out.push({ start: f.at, end: f.at + 1, pos: want.sup ? 'sup' : 'base' });
+        if (want.dash === f.dash || !dashFree(text, f.at))
+            continue;
+        // the letter after the prefix is replaced along with the dash, so the dash takes its (upright) look
+        const next = f.at + 1 + (f.dash ? 1 : 0);
+        out.push({ start: f.at + 1, end: next + 1, text: (want.dash ? '-' : '') + text[next] });
+    }
+    return out;
+}
+/** Words left as written (Leave as Written, Ignore) while the program is open, in lower case: one set for Document, captions and SI Project text, so typing and every check agree. */
+export const leftAsWritten = new Set();
+/** How far back the chemistry rules look for the word just finished: they need it and the word before. */
+const LOOK_BACK = 300;
+/**
+ * Format the word ending at `end`, looking only at its paragraph (at most LOOK_BACK characters
+ * of it), so a long document isn't searched on every space.
+ */
+function formatWord(ed, end, prefs) {
+    const text = ed.text;
+    let from = text.lastIndexOf('\n', end - 1) + 1;
+    if (end - from > LOOK_BACK) {
+        // start after a space, never in the middle of a word
+        const cut = text.slice(end - LOOK_BACK, end).search(/\s/);
+        // (no space in all that stretch, a long token: only its last LOOK_BACK characters)
+        from = cut >= 0 ? end - LOOK_BACK + cut + 1 : end - LOOK_BACK;
+    }
+    const looks = ed.looksBetween(from, end + 1);
+    // (words the person chose to leave as written, in the dictionary or Leave as Written, stay as they are)
+    const leave = new Set([...leftAsWritten, ...prefs.dictionary.map((w) => w.toLowerCase())]);
+    // deleted text Track Changes keeps (such as the word a replacement took the place of) is read
+    // as not there, so mgso4 replaced by MgSO4 reads as MgSO4, not as one token mgso4MgSO4
+    const del = deletedBetween(ed, from, end + 1);
+    const keep = [];
+    for (let i = from; i < Math.min(end + 1, text.length); i++)
+        if (!del.has(i))
+            keep.push(i);
+    const read = keep.map((i) => text[i]).join('');
+    const readEnd = keep.filter((i) => i < end).length;
+    const at = (i) => keep[i] ?? end;
+    const edits = typingFormats(read, readEnd, (i) => looks[at(i) - from] ?? { pos: 'base', italic: false }, leave, prefs.autoChemRules);
+    if (edits.length)
+        ed.fix(edits.map((e) => ({ ...e, start: at(e.start), end: e.end > e.start ? at(e.end - 1) + 1 : at(e.start) })), 'format');
+}
+/** The positions from..to-1 of `ed`'s text that are deleted text kept by Track Changes. */
+function deletedBetween(ed, from, to) {
+    const out = new Set();
+    let at = 0;
+    for (const r of ed.t.runs) {
+        const n = r.text.length;
+        if (r.rev?.startsWith('del') && at + n > from && at < to)
+            for (let i = Math.max(at, from); i < Math.min(at + n, to); i++)
+                out.add(i);
+        at += n;
+        if (at >= to)
+            break;
+    }
+    return out;
+}
+/**
+ * A word finished without a word-ending key (Tab on to the next table cell, or the text box
+ * closed): make its replacement and chemistry formatting as if a space had been typed.
+ */
+export function finishWord(ed, prefs = typingPrefs) {
+    if (!ed.collapsed || ed.composing !== null)
+        return;
+    const text = ed.text;
+    let end = ed.focus;
+    // only at the end of a word, not in the middle of one or after a space
+    if (end === 0 || /\s/.test(text[end - 1]) || (end < text.length && !/\s/.test(text[end]) && !WORD_ENDS.includes(text[end])))
+        return;
+    const token = tokenBefore(text, end);
+    if (LINKISH.test(token.word) || linkOfChar(ed.t.runs, token.from) !== undefined) {
+        if (prefs.links)
+            autoLink(ed, end);
+        return;
+    }
+    let floor = 0;
+    if (prefs.replacements.length) {
+        const r = replacementAt(text, end, prefs.replacements);
+        if (r) {
+            const before = ed.text.length;
+            ed.fix([{ start: r[0], end, text: r[1] }], 'replace');
+            end += ed.text.length - before;
+            floor = end - r[1].length;
+        }
+    }
+    if (prefs.chemistry)
+        formatWord(ed, end, prefs);
+    // (a closing bracket ends the word as the key that ended it would: "(4)")
+    const text2 = ed.text;
+    nameFormatWord(ed, prefs, text2[end - 1] === ')' ? end - 1 : end);
+    end += alkylWord(ed, end, floor);
+    rNumberWord(ed, end, floor);
+}
+const listeners = new Set();
+/** Be told when the preferences change (to save them, or redraw underlines). */
+export function onTypingPrefs(f) {
+    listeners.add(f);
+    return () => listeners.delete(f);
+}
+/** Change the preferences. */
+export function setTypingPrefs(p) {
+    Object.assign(typingPrefs, p);
+    for (const f of listeners)
+        f();
+}

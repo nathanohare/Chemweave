@@ -1,0 +1,654 @@
+// Lining things up: align and distribute the selected objects, and flip or rotate the
+// selection. Each structure, caption, arrow and shape counts as one object; only the selected
+// part of a structure moves.
+import { flipsFreely, turnsFreely } from '../model';
+import { add, sub, normDegrees } from '../geom';
+import { isOrbitalPart } from '../chem/orbitals';
+import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
+import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
+import { frameMembers } from './frames';
+import { alignPoint, focalDefault, focalPoint } from '../chem/focal';
+// (design/diagrams imports this file too: only its functions are used here, when called, so the
+// cycle is harmless)
+import { diagramContents } from '../design/diagrams';
+import { addStructureParts } from './compound-parts';
+/**
+ * `m`, remembering each atom's label boxes and each caption's box (by the atom or caption as it is
+ * now), for one pass over a drawing that measures the same things many times (reading a file: every
+ * frame and every tied caption looks at every structure). Only while atoms, bonds and captions are
+ * not changed: a changed atom or caption is a new object and is measured again, but an atom's label
+ * also depends on its bonds.
+ */
+export function rememberingMeasure(m) {
+    const atoms = new WeakMap();
+    const caps = new WeakMap();
+    return {
+        atomBoxes(a) {
+            let got = atoms.get(a);
+            if (!got)
+                atoms.set(a, (got = m.atomBoxes(a)));
+            return got;
+        },
+        ...(m.bondSide ? { bondSide: (b) => m.bondSide(b) } : {}),
+        captionBox(c) {
+            let got = caps.get(c);
+            if (!got)
+                caps.set(c, (got = m.captionBox(c)));
+            return got;
+        },
+    };
+}
+/** Positions only (labels and text ignored); good enough for tests and very large selections. */
+export const POINTS = {
+    atomBoxes: () => [],
+    captionBox: (c) => ({ x1: c.x, y1: c.y, x2: c.x, y2: c.y }),
+};
+/** The point of a unit that centers: its focal point, or the middle of its box. */
+export const focusOf = (u) => u.focus ?? { x: (u.box.x1 + u.box.x2) / 2, y: (u.box.y1 + u.box.y2) / 2 };
+/** A structure's unit: its atoms, box and focal point. */
+function atomUnit(doc, atoms, box) {
+    const f = alignPoint(doc, atoms, { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }, focalDefault());
+    return { atoms, captions: [], arrows: [], shapes: [], box, ...(f ? { focus: f } : {}), ...(focalPoint(doc, atoms) ? { own: true } : {}) };
+}
+/**
+ * A frame's focal point: the one marked by hand on the structures it holds, so Distribute on
+ * Automatic spaces the frame by it (not by the frame's box). A frame with none marked keeps
+ * lining up by its box, as before.
+ */
+function frameFocus(doc, atoms, box) {
+    if (!focalPoint(doc, atoms))
+        return {};
+    const f = alignPoint(doc, atoms, { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }, focalDefault());
+    return f ? { focus: f, own: true } : { own: true };
+}
+/**
+ * The focal point of two units joined into one (a group, or frames nested by hand): a hand-set one
+ * beats one the Largest ring preference gives, so the joined unit is spaced by the point that
+ * made it count as marked.
+ */
+function ownFocus(a, b) {
+    const pick = a.own || !b.own ? (a.focus ? a : b) : b;
+    // (a hand-set unit is never given another's ring-only point)
+    const focus = (a.own || b.own) && !pick.own ? undefined : pick.focus;
+    return { ...(focus ? { focus } : {}), ...(a.own || b.own ? { own: true } : {}) };
+}
+/** The selection as separate objects: one per structure, caption, arrow and shape. */
+export function units(doc, sel, m) {
+    const out = [];
+    const seen = new Set();
+    // a frame that follows its contents is one object with them (as when dragged)
+    const carried = { atoms: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    const keys = ['atoms', 'captions', 'arrows', 'shapes'];
+    let framed = [];
+    for (const id of sel.shapes) {
+        const s = doc.shapes.get(id);
+        if (!s?.frame?.fit || carried.shapes.has(id))
+            continue;
+        const mem = heldBy(doc, s);
+        let u = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
+        // a frame round some of another's contents (one nested in another by hand) is one object with
+        // it, so what they share moves once
+        const shares = (v) => keys.some((k) => { const mine = new Set(u[k]); return v[k].some((x) => mine.has(x)); });
+        for (const v of framed.filter(shares)) {
+            const has = { atoms: new Set(u.atoms), captions: new Set(u.captions), arrows: new Set(u.arrows), shapes: new Set(u.shapes) };
+            u = {
+                atoms: [...u.atoms, ...v.atoms.filter((x) => !has.atoms.has(x))], captions: [...u.captions, ...v.captions.filter((x) => !has.captions.has(x))],
+                arrows: [...u.arrows, ...v.arrows.filter((x) => !has.arrows.has(x))], shapes: [...u.shapes, ...v.shapes.filter((x) => !has.shapes.has(x))],
+                box: unionRect(u.box, v.box),
+                ...ownFocus(u, v),
+            };
+            framed = framed.filter((x) => x !== v);
+        }
+        framed.push(u);
+        for (const k of keys)
+            for (const x of u[k])
+                carried[k].add(x);
+    }
+    out.push(...framed);
+    for (const id of carried.atoms)
+        seen.add(id);
+    for (const id of sel.atoms) {
+        if (seen.has(id) || !doc.atoms.has(id))
+            continue;
+        // the selected atoms of this structure
+        const atoms = [];
+        const stack = [id];
+        seen.add(id);
+        // the point at a hapto ligand's middle, left out of the selection, still joins the ligand to
+        // its metal when its ring's atoms and the metal are selected (the point itself stays put)
+        const bridge = (c) => {
+            const pt = doc.atoms.get(c);
+            if (!pt?.multi?.length || !pt.multi.every((x) => sel.atoms.has(x)))
+                return;
+            const metals = doc.neighbors(c).filter((n) => !pt.multi.includes(n.id));
+            if (!metals.length || !metals.every((n) => sel.atoms.has(n.id)))
+                return;
+            for (const x of [...pt.multi, ...metals.map((n) => n.id)])
+                if (!seen.has(x) && doc.atoms.has(x)) {
+                    seen.add(x);
+                    stack.push(x);
+                }
+        };
+        while (stack.length) {
+            const a = stack.pop();
+            atoms.push(a);
+            for (const n of doc.neighbors(a)) {
+                if (sel.atoms.has(n.id)) {
+                    if (!seen.has(n.id)) {
+                        seen.add(n.id);
+                        stack.push(n.id);
+                    }
+                }
+                else if (n.multi?.length)
+                    bridge(n.id);
+            }
+            // a hapto (η) ligand is joined to its metal through the point at its middle, which holds its
+            // atoms only by name, not by a bond: the point and its ring's atoms stay one structure
+            for (const n of [...(doc.atoms.get(a)?.multi ?? []), ...(doc.centresOf.get(a) ?? [])]) {
+                if (sel.atoms.has(n)) {
+                    if (!seen.has(n) && doc.atoms.has(n)) {
+                        seen.add(n);
+                        stack.push(n);
+                    }
+                }
+                else
+                    bridge(n);
+            }
+        }
+        out.push(atomUnit(doc, atoms, atomsBox(doc, atoms, m)));
+    }
+    for (const id of sel.captions) {
+        const c = doc.captions.get(id);
+        if (c && !carried.captions.has(id))
+            out.push({ atoms: [], captions: [id], arrows: [], shapes: [], box: m.captionBox(c) });
+    }
+    for (const id of sel.arrows) {
+        const r = doc.arrows.get(id);
+        if (r && !carried.arrows.has(id))
+            out.push({ atoms: [], captions: [], arrows: [id], shapes: [], box: boxOf(arrowPoints(r)) });
+    }
+    for (const id of sel.shapes) {
+        const s = doc.shapes.get(id);
+        if (s && !carried.shapes.has(id))
+            out.push({ atoms: [], captions: [], arrows: [], shapes: [id], box: shapeBox(s) });
+    }
+    return out;
+}
+/**
+ * The units with grouped things (Format > Group) joined into one, so a group lines up and spaces
+ * out as a single object, as in PowerPoint (issue #405).
+ */
+export function joinGroups(doc, us) {
+    const grpOf = (u) => {
+        const g = new Set();
+        for (const id of u.atoms) {
+            const x = doc.atoms.get(id)?.grp;
+            if (x !== undefined)
+                g.add(x);
+        }
+        for (const id of u.captions) {
+            const x = doc.captions.get(id)?.grp;
+            if (x !== undefined)
+                g.add(x);
+        }
+        for (const id of u.arrows) {
+            const x = doc.arrows.get(id)?.grp;
+            if (x !== undefined)
+                g.add(x);
+        }
+        for (const id of u.shapes) {
+            const x = doc.shapes.get(id)?.grp;
+            if (x !== undefined)
+                g.add(x);
+        }
+        return [...g];
+    };
+    const out = [];
+    const byGrp = new Map();
+    for (const u of us) {
+        const gs = grpOf(u);
+        // the joined units this one shares a group with (it can bridge two)
+        const hits = [...new Set(gs.map((g) => byGrp.get(g)).filter((x) => !!x))];
+        if (!hits.length) {
+            const copy = { atoms: [...u.atoms], captions: [...u.captions], arrows: [...u.arrows], shapes: [...u.shapes], box: { ...u.box }, ...(u.focus ? { focus: u.focus } : {}), ...(u.own ? { own: true } : {}) };
+            out.push(copy);
+            for (const g of gs)
+                byGrp.set(g, copy);
+            continue;
+        }
+        const into = hits[0];
+        for (const other of [u, ...hits.slice(1)]) {
+            into.atoms.push(...other.atoms);
+            into.captions.push(...other.captions);
+            into.arrows.push(...other.arrows);
+            into.shapes.push(...other.shapes);
+            into.box = unionRect(into.box, other.box);
+            const f = ownFocus(into, other);
+            if (f.focus)
+                into.focus = f.focus;
+            else
+                delete into.focus;
+            if (f.own)
+                into.own = true;
+            if (other !== u) {
+                out.splice(out.indexOf(other), 1);
+                for (const [g, v] of byGrp)
+                    if (v === other)
+                        byGrp.set(g, into);
+            }
+        }
+        for (const g of gs)
+            byGrp.set(g, into);
+    }
+    return out;
+}
+export function atomsBox(doc, atoms, m) {
+    let r = null;
+    for (const id of atoms) {
+        const a = doc.atoms.get(id);
+        if (!a)
+            continue;
+        r = unionRect(r, { x1: a.x, y1: a.y, x2: a.x, y2: a.y });
+        for (const b of m.atomBoxes(a))
+            r = unionRect(r, b);
+    }
+    return r ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
+}
+/** Box round everything selected. */
+export function selectionBox(doc, sel, m) {
+    let r = null;
+    for (const u of units(doc, sel, m))
+        r = unionRect(r, u.box);
+    return r;
+}
+/**
+ * How far to move each object so their edges or centers line up. Centers are focal points (the
+ * middle of the box for anything without one); when any has a focal point of its own they line up
+ * halfway between the outermost two, so focal points already in line stay where they are. `by`
+ * 'box' lines up box centers on the middle of everything (as in Office) even when there are focal
+ * points; 'focal' lines up focal points (box centers for things with none) halfway between the
+ * outermost two even when there are none.
+ */
+export function alignOffsets(us, how, by = 'auto') {
+    if (us.length < 2)
+        return us.map(() => ({ x: 0, y: 0 }));
+    let all = null;
+    for (const u of us)
+        all = unionRect(all, u.box);
+    const a = all;
+    const fs = us.map((u) => (by === 'box' ? { x: (u.box.x1 + u.box.x2) / 2, y: (u.box.y1 + u.box.y2) / 2 } : focusOf(u)));
+    // (with no focal points, centers line up on the middle of everything, as in Office)
+    const own = by === 'focal' || (by === 'auto' && us.some((u) => u.focus));
+    const fx = own ? (Math.min(...fs.map((f) => f.x)) + Math.max(...fs.map((f) => f.x))) / 2 : (a.x1 + a.x2) / 2;
+    const fy = own ? (Math.min(...fs.map((f) => f.y)) + Math.max(...fs.map((f) => f.y))) / 2 : (a.y1 + a.y2) / 2;
+    return us.map(({ box: b }, i) => {
+        switch (how) {
+            case 'left': return { x: a.x1 - b.x1, y: 0 };
+            case 'right': return { x: a.x2 - b.x2, y: 0 };
+            case 'hcenter': return { x: fx - fs[i].x, y: 0 };
+            case 'top': return { x: 0, y: a.y1 - b.y1 };
+            case 'bottom': return { x: 0, y: a.y2 - b.y2 };
+            case 'vcenter': return { x: 0, y: fy - fs[i].y };
+        }
+    });
+}
+/**
+ * How far to move each object so the gaps between neighbours are equal ('gaps', as in Office), or
+ * so their focal points are evenly spaced ('focal'); 'auto' spaces the focal points when any of
+ * the objects has one marked by hand (distributeBy; not one the Largest ring preference only gives
+ * it) and the gaps when none does, keeping an object drawn round the rest where it is. The outermost two
+ * stay where they are; objects are taken in order of their centers.
+ */
+export function distributeOffsets(us, axis, how = 'gaps') {
+    const out = us.map(() => ({ x: 0, y: 0 }));
+    if (us.length < 3)
+        return out;
+    const lo = (r) => (axis === 'h' ? r.x1 : r.y1), hi = (r) => (axis === 'h' ? r.x2 : r.y2);
+    const put = (i, d) => { out[i] = axis === 'h' ? { x: d, y: 0 } : { x: 0, y: d }; };
+    const by = how === 'auto' ? distributeBy(us) : how;
+    if (how === 'auto' && by === 'focal') {
+        // a box, line or other shape reaching furthest out both ways along the axis (one with no
+        // structure of its own: drawn round or under the rest) stays where it is, as with equal gaps,
+        // and the rest are spaced among themselves; a wide structure is still spaced like any other
+        const spans = (r, o) => lo(o) >= lo(r) && hi(o) <= hi(r);
+        const outer = us.findIndex((u, i) => !u.atoms.length && us.every((v, j) => j === i || spans(u.box, v.box)));
+        if (outer >= 0) {
+            const rest = us.map((_u, i) => i).filter((i) => i !== outer);
+            const inner = distributeOffsets(rest.map((i) => us[i]), axis, 'auto');
+            rest.forEach((i, k) => { out[i] = inner[k]; });
+            return out;
+        }
+    }
+    if (by === 'focal') {
+        const at = (i) => (axis === 'h' ? focusOf(us[i]).x : focusOf(us[i]).y);
+        const order = us.map((_u, i) => i).sort((i, j) => at(i) - at(j));
+        const first = at(order[0]), step = (at(order[order.length - 1]) - first) / (order.length - 1);
+        order.forEach((i, k) => put(i, first + k * step - at(i)));
+        return out;
+    }
+    let order = us.map((_u, i) => i).sort((i, j) => lo(us[i].box) + hi(us[i].box) - lo(us[j].box) - hi(us[j].box));
+    // the ones reaching furthest out each way stay where they are (as in Office), the rest in order of their centers between
+    let iLo = order[0], iHi = order[order.length - 1];
+    for (const i of order) {
+        if (lo(us[i].box) < lo(us[iLo].box))
+            iLo = i;
+        if (hi(us[i].box) > hi(us[iHi].box))
+            iHi = i;
+    }
+    if (iLo === iHi) {
+        // one object reaching furthest out both ways (a box round the rest): it stays, and the rest are spaced among themselves
+        const rest = order.filter((i) => i !== iLo);
+        const inner = distributeOffsets(rest.map((i) => us[i]), axis, by);
+        rest.forEach((i, k) => { out[i] = inner[k]; });
+        return out;
+    }
+    order = [iLo, ...order.filter((i) => i !== iLo && i !== iHi), iHi];
+    const first = us[order[0]].box, last = us[order[order.length - 1]].box;
+    let sizes = 0;
+    for (const i of order)
+        sizes += hi(us[i].box) - lo(us[i].box);
+    const gap = (hi(last) - lo(first) - sizes) / (order.length - 1);
+    let at = lo(first);
+    for (const i of order) {
+        put(i, at - lo(us[i].box));
+        at += hi(us[i].box) - lo(us[i].box) + gap;
+    }
+    return out;
+}
+/** What Distribute on Automatic spaces: focal points when any object has one marked by hand, else the gaps. */
+export function distributeBy(us) {
+    return us.some((u) => u.own) ? 'focal' : 'gaps';
+}
+/** Move one object. Call inside an edit. */
+/**
+ * Units for wrapping a paste onto rows: each arrow, + sign or other text box on its own joins the
+ * structure (or shape) before it in reading order, the nearest one to its left (else the nearest
+ * one), so a reaction wraps with its arrows and + signs beside its structures instead of each
+ * arrow and + wrapped on its own (review F020).
+ */
+export function joinLoose(us) {
+    const anchors = us.filter((u) => u.atoms.length || u.shapes.length).map((u) => ({ ...u, atoms: [...u.atoms], captions: [...u.captions], arrows: [...u.arrows], shapes: [...u.shapes], box: { ...u.box } }));
+    if (!anchors.length)
+        return us;
+    const mid = (b) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+    for (const u of us) {
+        if (u.atoms.length || u.shapes.length)
+            continue;
+        const c = mid(u.box);
+        const left = anchors.filter((a) => a.box.x1 <= c.x);
+        const pool = left.length ? left : anchors;
+        // the nearest by its middle, rows counting more than columns (a scheme is read row by row)
+        const far = (a) => { const m = mid(a.box); return Math.abs(m.x - c.x) + 3 * Math.max(0, Math.abs(m.y - c.y) - (a.box.y2 - a.box.y1) / 2); };
+        const to = pool.reduce((p, q) => (far(q) < far(p) ? q : p));
+        to.captions.push(...u.captions);
+        to.arrows.push(...u.arrows);
+        to.box = { x1: Math.min(to.box.x1, u.box.x1), y1: Math.min(to.box.y1, u.box.y1), x2: Math.max(to.box.x2, u.box.x2), y2: Math.max(to.box.y2, u.box.y2) };
+    }
+    return anchors;
+}
+export function moveUnit(doc, u, d) {
+    if (!d.x && !d.y)
+        return;
+    doc.moveAtoms(u.atoms, d.x, d.y);
+    // (what is stuck to the unit's atoms and moves with them keeps where it was put in step: see shiftPin)
+    const moved = new Set(u.atoms);
+    for (const id of u.captions) {
+        const c = doc.captions.get(id);
+        doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y });
+    }
+    for (const id of u.arrows) {
+        const r = doc.arrows.get(id);
+        doc.updateArrow(id, { tail: add(r.tail, d), head: add(r.head, d), ...(r.pin ? { pin: shiftArrowPins(r.pin, d, moved) } : {}) });
+    }
+    for (const id of u.shapes) {
+        const s = doc.shapes.get(id);
+        doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => add(p, d)) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) });
+    }
+}
+/**
+ * What a frame holds: its members, and for a diagram the structures sitting in its items too,
+ * found by where they are (a frame read from a file may not list them), as Move, Copy, Cut and
+ * Delete take them (withCompoundParts).
+ */
+export function heldBy(doc, s, stay) {
+    const mem = frameMembers(doc, s.frame);
+    if (s.diagram) {
+        for (const a of diagramContents(doc, s)) {
+            // (`stay`: atoms drawn before the diagram was put over them, which are not its own)
+            if (mem.atoms.has(a) || stay?.has(a))
+                continue;
+            for (const x of doc.fragmentOf(a)) {
+                mem.atoms.add(x);
+                for (const b of doc.adj.get(x) ?? [])
+                    mem.bonds.add(b);
+            }
+        }
+        // (with the text linked to its structures and the marks and arrows stuck to them, as Cut and Copy take them)
+        addStructureParts(doc, mem);
+    }
+    return mem;
+}
+/**
+ * The selection with what its auto-fit frames hold, so a flip, rotation or scaling takes a
+ * frame's contents with it (and the frame fits round them again after, still following them).
+ */
+export function withFrameContents(doc, sel, stay) {
+    const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s) => !!s?.frame?.fit);
+    if (!fits.length)
+        return sel;
+    const all = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
+    for (const f of fits) {
+        const mem = heldBy(doc, f, stay);
+        for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'])
+            for (const id of mem[k])
+                all[k].add(id);
+    }
+    return all;
+}
+export function snapshot(doc, sel, m) {
+    sel = withFrameContents(doc, sel);
+    const pick = (ids, map) => [...ids].map((id) => map.get(id)).filter((x) => !!x);
+    // bonds turned over with a flip: those inside the selection
+    const bonds = [...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2));
+    return {
+        atoms: pick(sel.atoms, doc.atoms).map((a) => ({ ...a })),
+        bonds: bonds.map((b) => ({ ...b })),
+        captions: pick(sel.captions, doc.captions).map((c) => ({
+            c: { ...c },
+            box: m.captionBox(c),
+            ...(c.rot && Math.abs(Math.abs(c.rot) - 90) >= 1e-6 ? { mirroredBox: m.captionBox({ ...c, rot: -c.rot }) } : {}),
+        })),
+        arrows: pick(sel.arrows, doc.arrows).map((r) => ({ ...r })),
+        shapes: pick(sel.shapes, doc.shapes).map((s) => ({ ...s })),
+    };
+}
+/**
+ * Put everything in a snapshot through a rotation or a mirror. Text stays upright: captions
+ * and boxes move with their centres. Things that point a way turn with it: a lone pair's two
+ * dots, and an orbital's lobes. A mirror turns the drawing over, so double bonds keep
+ * their second line on the same side, curved arrows bend the other way and brackets keep
+ * facing in. Call inside an edit.
+ */
+export function transform(doc, snap, f, mirror, turn) {
+    for (const a of snap.atoms) {
+        const p = f(a);
+        // a 3-D place kept from a file or a 3-D turn is turned (or mirrored) in the page's plane with
+        // it, its depth kept, so it doesn't stay where the atom was
+        const q = a.xyz && f({ x: a.xyz[0], y: a.xyz[1] });
+        doc.updateAtom(a.id, { x: p.x, y: p.y, ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] } : {}) });
+    }
+    if (mirror) {
+        const side = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
+        for (const b of snap.bonds)
+            if (b.dpos === 'left' || b.dpos === 'right')
+                doc.updateBond(b.id, { dpos: side[b.dpos] });
+    }
+    for (const { c, box, mirroredBox } of snap.captions) {
+        // text that turns with the selection turns about its own start, which goes where it is taken
+        if (turn && turn.which(c)) {
+            const p = f(c);
+            const rot = normDegrees((c.rot ?? 0) + turn.deg);
+            doc.updateCaption(c.id, { x: p.x, y: p.y, rot: Math.abs(rot) < 1e-9 ? undefined : rot });
+            continue;
+        }
+        const mid = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
+        const isVertical = !!c.rot && Math.abs(Math.abs(c.rot) - 90) < 1e-6;
+        if (mirror && c.rot && !isVertical) {
+            // obliquely tilted text leans the other way while keeping its mirrored box centered at f(mid)
+            const mMid = mirroredBox ? { x: (mirroredBox.x1 + mirroredBox.x2) / 2, y: (mirroredBox.y1 + mirroredBox.y2) / 2 } : mid;
+            const dMir = sub(f(mid), mMid);
+            doc.updateCaption(c.id, { x: c.x + dMir.x, y: c.y + dMir.y, rot: -c.rot });
+            continue;
+        }
+        // vertical axis titles (±90°) keep reading bottom-to-top and keep their box centered at f(mid)
+        const d = sub(f(mid), mid);
+        doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
+    }
+    const half = (h) => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);
+    const moved = new Set(snap.atoms.map((a) => a.id));
+    for (const r of snap.arrows) {
+        const patch = { tail: f(r.tail), head: f(r.head) };
+        if (mirror) {
+            patch.sweep = -r.sweep || 0;
+            if (r.bez)
+                patch.bez = r.bez.map((q) => ({ x: q.x, y: -q.y }));
+            if (!r.equilibrium) {
+                patch.headStyle = half(r.headStyle);
+                patch.tailStyle = half(r.tailStyle);
+            }
+        }
+        // an end stuck to atoms turned, turned over or resized with it goes with them where it was put
+        // too, so it stays stuck however far off it is, and the arrow's bend, mirrored here already,
+        // isn't mirrored a second time as the pins are put back (an end on the mirror line stays put,
+        // and its atoms' turning over would read as a flip)
+        if (r.pin)
+            patch.pin = mapArrowPins(r.pin, f, moved);
+        doc.updateArrow(r.id, patch);
+    }
+    // an orbital's lobes (and the ring round a dz²'s middle, grouped with them) point a way
+    const orbitals = new Set(snap.shapes.filter((s) => s.grp !== undefined && isOrbitalPart(s)).map((s) => s.grp));
+    const orbital = (s) => isOrbitalPart(s) || (s.kind === 'oval' && s.grp !== undefined && orbitals.has(s.grp));
+    // (what is stuck to atoms that went with it goes where it was put too: see mapPin)
+    const pinned = (s) => (s.pin ? { pin: mapPin(s.pin, f, moved) } : {});
+    for (const s of snap.shapes) {
+        // a lone pair's two dots (a bar, a radical ion's dot and sign) go where they are taken, each
+        if (s.kind === 'symbol' && shapeAxis(s)) {
+            const p = f({ x: s.x1, y: s.y1 }), q = f({ x: s.x2, y: s.y2 });
+            doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...pinned(s) });
+            continue;
+        }
+        if (orbital(s)) {
+            // turned or turned over about its middle, so it still points from its atom
+            const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, axis = shapeAxis(s);
+            const m = f(mid), d = sub(f(add(mid, axis)), m);
+            doc.updateShape(s.id, { x1: s.x1 + m.x - mid.x, y1: s.y1 + m.y - mid.y, x2: s.x2 + m.x - mid.x, y2: s.y2 + m.y - mid.y, ...pointShape(s, d), ...pinned(s) });
+            continue;
+        }
+        if (s.kind === 'line' || s.kind === 'bracket') {
+            let p = f({ x: s.x1, y: s.y1 }), q = f({ x: s.x2, y: s.y2 });
+            // a bracket's lips are on the right of its direction, so a mirror image runs the other way
+            if (mirror && s.kind === 'bracket')
+                [p, q] = [q, p];
+            doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...pinned(s) });
+        }
+        else if (s.poly?.length) {
+            // a ring fill keeps its own outline (one left off its ring): the outline is turned or
+            // mirrored with the drawing, and its box is round it again
+            const poly = s.poly.map(f);
+            const xs = poly.map((p) => p.x), ys = poly.map((p) => p.y);
+            doc.updateShape(s.id, { poly, x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys), ...pinned(s) });
+        }
+        else {
+            const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+            const d = sub(f(mid), mid);
+            const patch = { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...pinned(s) };
+            // in Slides and Design pictures and shapes turn with the selection, as in PowerPoint
+            if (turn?.shapes && turnsFreely(s)) {
+                const rot = normDegrees((s.rot ?? 0) + turn.deg);
+                patch.rot = Math.abs(rot) < 1e-9 ? undefined : rot;
+            }
+            else if (mirror && s.rot)
+                patch.rot = -s.rot;
+            // a design shape or picture is mirrored too (Flip Horizontal or Vertical), as in PowerPoint
+            if (mirror && flipsFreely(s)) {
+                const across = sub(f(add(mid, { x: 1, y: 0 })), f(mid)).x < 0;
+                if (across)
+                    patch.flipH = !s.flipH || undefined;
+                else
+                    patch.flipV = !s.flipV || undefined;
+            }
+            doc.updateShape(s.id, patch);
+        }
+    }
+}
+export const rotation = (c, ang) => (p) => {
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    const x = p.x - c.x, y = p.y - c.y;
+    return { x: c.x + x * cos - y * sin, y: c.y + x * sin + y * cos };
+};
+export const mirrorX = (cx) => (p) => ({ x: 2 * cx - p.x, y: p.y });
+export const mirrorY = (cy) => (p) => ({ x: p.x, y: 2 * cy - p.y });
+/**
+ * How far to move a box `b` (something just pasted) so that it overlaps none of `others`,
+ * moving it as little as possible: the shifts tried line it up a `gap` beside one of the boxes
+ * near it. Inside `page` when one is given. (0, 0) when it is clear already, or when nothing
+ * near enough is clear.
+ */
+export function clearOffset(b, others, gap, page) {
+    const w = b.x2 - b.x1, h = b.y2 - b.y1;
+    const hits = (t, o) => b.x1 + t.x < o.x2 + gap / 2 && o.x1 < b.x2 + t.x + gap / 2 && b.y1 + t.y < o.y2 + gap / 2 && o.y1 < b.y2 + t.y + gap / 2;
+    const onPage = (t) => !page || (b.x1 + t.x >= 0 && b.y1 + t.y >= 0 && b.x2 + t.x <= page.w && b.y2 + t.y <= page.h);
+    const zero = { x: 0, y: 0 };
+    if (!others.some((o) => hits(zero, o)))
+        return zero;
+    // only the boxes it could land among (nearest first), so huge drawings stay quick
+    const reach = 6 * Math.max(w, h, gap);
+    const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
+    const dist = (o) => Math.hypot(Math.max(o.x1 - cx, 0, cx - o.x2), Math.max(o.y1 - cy, 0, cy - o.y2));
+    const near = others.filter((o) => dist(o) < reach).sort((p, q) => dist(p) - dist(q)).slice(0, 80);
+    const xs = [0], ys = [0];
+    for (const o of near) {
+        xs.push(o.x2 + gap - b.x1, o.x1 - gap - b.x2);
+        ys.push(o.y2 + gap - b.y1, o.y1 - gap - b.y2);
+    }
+    const tries = [];
+    for (const x of xs)
+        for (const y of ys)
+            if (Math.hypot(x, y) <= reach)
+                tries.push({ x, y });
+    // nearest first; on a tie, to the right, then below (the way a scheme reads)
+    tries.sort((p, q) => Math.hypot(p.x, p.y) - Math.hypot(q.x, q.y) || q.x - p.x || q.y - p.y);
+    for (const t of tries)
+        if (onPage(t) && !near.some((o) => hits(t, o)) && !others.some((o) => hits(t, o)))
+            return t;
+    return zero;
+}
+/**
+ * Where something w × h goes beside box `b` (a structure's drawn box, labels and all): its
+ * top-left corner. To the right of the box, else below it, where it is clear of `others` (by half
+ * a gap, as clearOffset) and on the page; failing both, the nearest clear spot to either
+ * (clearOffset, with `b` among what to keep clear of); failing that too, to the right, kept on the
+ * page as far as the page allows.
+ */
+export function spotBeside(b, w, h, others, gap, page) {
+    const box = (p) => ({ x1: p.x, y1: p.y, x2: p.x + w, y2: p.y + h });
+    const all = [b, ...others];
+    const clear = (p) => !all.some((o) => p.x < o.x2 + gap / 2 && o.x1 < p.x + w + gap / 2 && p.y < o.y2 + gap / 2 && o.y1 < p.y + h + gap / 2);
+    const onPage = (p) => !page || (p.x >= 0 && p.y >= 0 && p.x + w <= page.w && p.y + h <= page.h);
+    const tries = [{ x: b.x2 + gap, y: b.y1 }, { x: b.x1, y: b.y2 + gap }];
+    for (const p of tries)
+        if (onPage(p) && clear(p))
+            return p;
+    for (const p of tries) {
+        const t = clearOffset(box(p), all, gap, page);
+        const q = { x: p.x + t.x, y: p.y + t.y };
+        if (onPage(q) && clear(q))
+            return q;
+    }
+    const p = { ...tries[0] };
+    if (page) {
+        p.x = Math.max(0, Math.min(p.x, page.w - w));
+        p.y = Math.max(0, Math.min(p.y, page.h - h));
+    }
+    return p;
+}

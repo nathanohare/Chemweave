@@ -1,0 +1,283 @@
+// Solver on a sheet: the model's cells read from its references, its limits worked out by
+// trying values in the variable cells (Workbook.whatIf), the answer written back, and Excel's
+// Answer Report.
+import { keyOf, rowOf, colOf, cellName, colName } from './refs';
+import { nameTarget } from './names';
+import { formatValue } from './numfmt';
+import { isError } from './values';
+import { isBlock } from './args';
+import { solve, STATUS_TEXT } from './solver';
+/** The blocks a reference list names, on the sheet ("=$B$1:$B$3,$D$2"). */
+export function refBlocks(text, s) {
+    const parts = text.replace(/^=/, '').split(',').map((t) => t.trim()).filter(Boolean);
+    if (!parts.length)
+        return 'Give the cells.';
+    const out = [];
+    for (const p of parts) {
+        const t = nameTarget(p);
+        if (!t)
+            return `"${p}" isn't a cell or block of cells.`;
+        if (t.sheet && t.sheet.toLowerCase() !== s.name.toLowerCase())
+            return 'Solver works on the cells of one sheet: the variable cells and constraints must be on the sheet the objective is on.';
+        out.push(t.range);
+    }
+    return out;
+}
+const cellsOf = (blocks) => {
+    const keys = [];
+    for (const R of blocks)
+        for (let r = R.r1; r <= R.r2; r++)
+            for (let c = R.c1; c <= R.c2; c++)
+                keys.push(keyOf(r, c));
+    return keys;
+};
+/** The most cells one side of a constraint may cover. */
+const MAX_SIDE_CELLS = 10000;
+/** The cells of the blocks (one per cell, as written), or null when there are more than `max` (counted from the sizes of the blocks, so none are listed). */
+const cellsCapped = (blocks, max) => blocks.reduce((n, R) => n + (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1), 0) > max ? null : cellsOf(blocks);
+/** The distinct cells of the blocks, or null as soon as there are more than `max` (a huge block is never walked whole). */
+const cellsUpTo = (blocks, max) => {
+    const keys = new Set();
+    for (const R of blocks)
+        for (let r = R.r1; r <= R.r2; r++)
+            for (let c = R.c1; c <= R.c2; c++) {
+                keys.add(keyOf(r, c));
+                if (keys.size > max)
+                    return null;
+            }
+    return [...keys];
+};
+/** A plain number written as a limit (=10, 0.5), else null. */
+const constantOf = (t) => {
+    if (t === undefined)
+        return null;
+    const x = t.trim().replace(/^=/, '');
+    return /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(x) ? Number(x) : null;
+};
+/** Turn a model on a sheet into numbers for the engines (or say what's wrong with it). */
+export function buildProblem(wb, s, m) {
+    const obj = refBlocks(m.objective, s);
+    if (typeof obj === 'string')
+        return `Objective: ${obj}`;
+    if (obj.length !== 1 || obj[0].r1 !== obj[0].r2 || obj[0].c1 !== obj[0].c2)
+        return 'The objective must be one cell.';
+    const objective = keyOf(obj[0].r1, obj[0].c1);
+    if (!s.formulas.has(objective))
+        return 'The objective cell must hold a formula (one that depends on the variable cells).';
+    const vb = refBlocks(m.vars, s);
+    if (typeof vb === 'string')
+        return `Variable cells: ${vb}`;
+    const vars = cellsUpTo(vb, 200);
+    if (!vars)
+        return 'Solver takes at most 200 variable cells.';
+    for (const k of vars) {
+        if (s.formulas.has(k))
+            return `Variable cell ${cellName(rowOf(k), colOf(k))} holds a formula: variable cells must hold numbers (or be empty).`;
+        if (s.spillOwner.has(k))
+            return `Variable cell ${cellName(rowOf(k), colOf(k))} is part of a spilled array: variable cells must hold numbers (or be empty).`;
+        const v = s.values.get(k);
+        if (v !== undefined && v !== null && typeof v !== 'number')
+            return `Variable cell ${cellName(rowOf(k), colOf(k))} ${typeof v === 'string' ? 'holds text' : "holds a value that isn't a number"}: variable cells must hold numbers (or be empty).`;
+    }
+    const n = vars.length;
+    const varIndex = new Map(vars.map((k, i) => [k, i]));
+    const lower = new Array(n).fill(-Infinity), upper = new Array(n).fill(Infinity);
+    const integer = new Array(n).fill(false);
+    const allDifferent = [];
+    const rows = [];
+    const bounds = [];
+    for (const c of m.constraints) {
+        const lb = refBlocks(c.lhs, s);
+        if (typeof lb === 'string')
+            return `Constraint ${c.lhs}: ${lb}`;
+        const lk = cellsCapped(lb, MAX_SIDE_CELLS);
+        if (!lk)
+            return `Constraint ${c.lhs}: a constraint can cover at most ${MAX_SIDE_CELLS.toLocaleString('en-US')} cells.`;
+        if (c.rel === 'int' || c.rel === 'bin' || c.rel === 'dif') {
+            // (each cell once: areas that overlap name some twice, and an all-different group of k cells holds 1 to k)
+            const idx = [...new Set(lk)].map((k) => varIndex.get(k));
+            if (idx.some((i) => i === undefined))
+                return `${c.lhs}: whole-number, binary and all-different constraints can only be on variable cells.`;
+            for (const i of idx) {
+                integer[i] = true;
+                if (c.rel === 'bin') {
+                    lower[i] = Math.max(lower[i], 0);
+                    upper[i] = Math.min(upper[i], 1);
+                }
+                if (c.rel === 'dif') {
+                    lower[i] = Math.max(lower[i], 1);
+                    upper[i] = Math.min(upper[i], idx.length);
+                }
+            }
+            if (c.rel === 'dif')
+                allDifferent.push(idx);
+            continue;
+        }
+        const rel = c.rel;
+        const num = constantOf(c.rhs);
+        let rhsCells = null;
+        if (num === null) {
+            const rb = refBlocks(c.rhs ?? '', s);
+            if (typeof rb !== 'string') {
+                const rk = cellsCapped(rb, MAX_SIDE_CELLS);
+                if (!rk)
+                    return `Constraint ${c.lhs} ${c.rel} ${c.rhs}: a constraint can cover at most ${MAX_SIDE_CELLS.toLocaleString('en-US')} cells.`;
+                if (rk.length === lk.length)
+                    rhsCells = rk;
+                else if (rk.length === 1)
+                    rhsCells = lk.map(() => rk[0]);
+                else
+                    return `Constraint ${c.lhs} ${c.rel} ${c.rhs}: the two sides must be the same size (or the right one cell).`;
+            }
+            else if (!c.rhs?.trim())
+                return `Constraint ${c.lhs}: give its limit.`;
+        }
+        const text = `${c.lhs.replace(/^=/, '')} ${c.rel} ${(c.rhs ?? '').replace(/^=/, '')}`;
+        lk.forEach((k, i) => {
+            const row = { lhs: k, rel, text, rhs: num !== null ? { k: 'num', v: num } : rhsCells ? { k: 'cell', key: rhsCells[i] } : { k: 'formula', f: c.rhs.startsWith('=') ? c.rhs : `=${c.rhs}` } };
+            // a variable held to a number is a bound on it
+            const vi = varIndex.get(k);
+            if (vi !== undefined && num !== null) {
+                if (rel !== '<=')
+                    lower[vi] = Math.max(lower[vi], num);
+                if (rel !== '>=')
+                    upper[vi] = Math.min(upper[vi], num);
+                bounds.push(row);
+            }
+            else
+                rows.push(row);
+        });
+    }
+    if (m.nonNegative)
+        for (let i = 0; i < n; i++)
+            if (lower[i] === -Infinity)
+                lower[i] = 0;
+    const sign = m.goal === 'max' ? -1 : 1;
+    const limits = rows.map((r) => ({ rel: r.rel }));
+    const valueLimit = m.goal === 'value';
+    if (valueLimit)
+        limits.push({ rel: '=' });
+    const inputsFor = (x) => vars.map((key, i) => ({ s, key, value: x[i] }));
+    const num = (v) => (typeof v === 'number' ? v : v === null || v === undefined ? 0 : typeof v === 'boolean' ? (v ? 1 : 0) : NaN);
+    const evaluate = (x) => wb.whatIf(inputsFor(x), () => {
+        const fv = num(s.values.get(objective));
+        const g = rows.map((r) => {
+            const left = num(s.values.get(r.lhs));
+            let right;
+            if (r.rhs.k === 'num')
+                right = r.rhs.v;
+            else if (r.rhs.k === 'cell')
+                right = num(s.values.get(r.rhs.key));
+            else {
+                const a = wb.formulaArg(s, r.rhs.f, rowOf(r.lhs), colOf(r.lhs));
+                right = num(isBlock(a) ? a.block[0]?.[0] : a);
+            }
+            return left - right;
+        });
+        if (valueLimit)
+            g.push(fv - (m.value ?? 0));
+        return { f: valueLimit ? (Number.isFinite(fv) ? 0 : NaN) : sign * fv, g };
+    });
+    const x0 = vars.map((k) => {
+        const v = s.values.get(k);
+        return typeof v === 'number' ? v : 0;
+    }).map((v, i) => Math.min(upper[i], Math.max(lower[i], v)));
+    const now = Date.now();
+    const maxTime = m.maxTime && m.maxTime < 1e6 ? m.maxTime : 30;
+    const problem = {
+        n, x0, lower, upper, integer: m.ignoreInt ? integer.map(() => false) : integer, allDifferent: m.ignoreInt ? [] : allDifferent, limits, evaluate,
+        precision: m.precision ?? 1e-6, intTolerance: m.intTolerance ?? 0.01, convergence: m.convergence ?? 1e-4,
+        deadline: now + maxTime * 1000, maxEvaluations: m.maxIterations && m.maxIterations < 1e7 ? Math.max(1000, m.maxIterations * 50) : 200000,
+        population: m.population ?? 100, seed: m.seed ?? 0,
+    };
+    return { problem, vars, objective, rows, bounds, sign };
+}
+/** Solve a model on a sheet. Nothing on the sheet changes: the caller writes the answer in (see keepAnswer). */
+export function runSolver(wb, s, m) {
+    const built = buildProblem(wb, s, m);
+    if (typeof built === 'string')
+        return built;
+    const before = { x: built.vars.map((k) => { const v = s.values.get(k); return typeof v === 'number' ? v : 0; }), objective: s.values.get(built.objective) ?? null };
+    const started = Date.now();
+    const result = solve(built.problem, m.engine);
+    const ms = Date.now() - started;
+    const ok = result.status === 'optimal' || result.status === 'converged' || result.status === 'limit';
+    return { built, result, before, ok, message: result.message ?? STATUS_TEXT[result.status], ms };
+}
+/** Write the answer into the variable cells (inside an edit). */
+export function keepAnswer(s, run) {
+    run.built.vars.forEach((k, i) => {
+        const v = run.result.x[i];
+        const c = s.cells.get(k);
+        s.setCell(rowOf(k), colOf(k), { ...c, input: String(+v.toPrecision(15)) });
+    });
+}
+/**
+ * Excel's Answer Report, as rows of cells: the objective's original and final values, each
+ * variable's, and each constraint with its value, formula, status (Binding or Not Binding) and
+ * slack. Read after the answer is kept, so the final values are the sheet's.
+ */
+export function answerReport(s, m, run, when) {
+    const out = [];
+    const name = (k) => {
+        // the label to the left of the cell, as Excel names cells in its reports
+        const r = rowOf(k), c = colOf(k);
+        for (let cc = c - 1; cc >= 0; cc--) {
+            const v = s.values.get(keyOf(r, cc));
+            if (typeof v === 'string' && v)
+                return v;
+        }
+        for (let rr = r - 1; rr >= 0; rr--) {
+            const v = s.values.get(keyOf(rr, c));
+            if (typeof v === 'string' && v)
+                return v;
+        }
+        return '';
+    };
+    const addr = (k) => `$${colName(colOf(k))}$${rowOf(k) + 1}`;
+    const show = (v) => (v === undefined ? null : v);
+    out.push(['Answer Report']);
+    out.push([`Worksheet: [${s.name}]`]);
+    out.push([`Report Created: ${when.toLocaleString()}`]);
+    out.push([`Result: ${run.message}`]);
+    out.push([`Solver Engine: ${m.engine === 'simplex' ? 'Simplex LP' : m.engine === 'evolutionary' ? 'Evolutionary' : 'GRG Nonlinear'}`]);
+    out.push([`Solution Time: ${((run.ms ?? 0) / 1000).toFixed(3)} Seconds. Evaluations: ${run.result.evaluations}`]);
+    out.push([]);
+    out.push([`Objective Cell (${m.goal === 'max' ? 'Max' : m.goal === 'min' ? 'Min' : `Value Of ${m.value ?? 0}`})`]);
+    out.push([null, 'Cell', 'Name', 'Original Value', 'Final Value']);
+    out.push([null, addr(run.built.objective), name(run.built.objective), show(run.before.objective), show(s.values.get(run.built.objective))]);
+    out.push([]);
+    out.push(['Variable Cells']);
+    out.push([null, 'Cell', 'Name', 'Original Value', 'Final Value', 'Integer']);
+    run.built.vars.forEach((k, i) => out.push([null, addr(k), name(k), run.before.x[i], show(s.values.get(k)), run.built.problem.integer[i] ? 'Integer' : 'Contin']));
+    out.push([]);
+    out.push(['Constraints']);
+    out.push([null, 'Cell', 'Name', 'Cell Value', 'Formula', 'Status', 'Slack']);
+    for (const r of [...run.built.rows, ...run.built.bounds]) {
+        const left = s.values.get(r.lhs);
+        // a formula on the right is worked out for the report, as the solve worked it out
+        let right;
+        if (r.rhs.k === 'num')
+            right = r.rhs.v;
+        else if (r.rhs.k === 'cell')
+            right = s.values.get(r.rhs.key);
+        else {
+            const a = s.wb.formulaArg(s, r.rhs.f, rowOf(r.lhs), colOf(r.lhs));
+            right = isBlock(a) ? a.block[0]?.[0] ?? null : a;
+        }
+        const slack = typeof left === 'number' && typeof right === 'number' ? Math.abs(left - right) : null;
+        const binding = slack !== null && slack <= Math.max(1e-6, (run.built.problem.precision) * Math.max(1, Math.abs(typeof right === 'number' ? right : 0)));
+        const formula = `${addr(r.lhs)}${r.rel}${r.rhs.k === 'num' ? r.rhs.v : r.rhs.k === 'cell' ? addr(r.rhs.key) : r.rhs.f.replace(/^=/, '')}`;
+        out.push([null, addr(r.lhs), name(r.lhs), show(left), formula, binding ? 'Binding' : 'Not Binding', slack]);
+    }
+    for (const c of m.constraints)
+        if (c.rel === 'int' || c.rel === 'bin' || c.rel === 'dif')
+            out.push([null, `${c.lhs.replace(/^=/, '')}=${c.rel === 'int' ? 'Integer' : c.rel === 'bin' ? 'Binary' : 'AllDifferent'}`]);
+    return out;
+}
+/** How a value reads in a message (the objective's final value). */
+export const valueText = (v) => (v === undefined || v === null ? '' : isError(v) ? v.code : formatValue(v).text);
+/** The relation's text in the window's list ("<=", "int"…). */
+export const REL_TEXT = { '<=': '<=', '=': '=', '>=': '>=', int: 'int', bin: 'bin', dif: 'dif' };
+/** A model's constraints as the Solver window lists them ("$B$4 <= 10"). */
+export const constraintText = (c) => `${c.lhs.replace(/^=/, '')} ${REL_TEXT[c.rel]} ${c.rel === 'int' ? 'integer' : c.rel === 'bin' ? 'binary' : c.rel === 'dif' ? 'AllDifferent' : (c.rhs ?? '').replace(/^=/, '')}`;

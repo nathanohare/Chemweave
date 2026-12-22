@@ -1,0 +1,320 @@
+// SUMIF(S), COUNTIF(S), AVERAGEIF(S), MAXIFS and MINIFS: totals of the cells that meet a
+// condition, written as Excel writes it (">5", "<>done", "Pd*", 7, TRUE). Also the wildcard
+// matching (* ? and ~) shared with the lookups and SEARCH.
+import { asBlock, at, isBlock, omitted, scalar } from './args';
+import { ERR, EXCEL_ERRORS, compareValues, isError, maxOf, readTyped, sigFigs15 } from './values';
+import { MAX_COLS, MAX_ROWS } from './refs';
+import { readWithUnit } from './units';
+/** The most runs of * a wildcard pattern may have (more than Excel's 255-character criteria can hold). */
+export const MAX_WILDCARD_STARS = 255;
+/** A wildcard pattern with too many runs of * to match. */
+export class WildcardTooLong extends RangeError {
+    constructor() {
+        super(`The pattern has too many * wildcards (at most ${MAX_WILDCARD_STARS})`);
+        this.name = 'WildcardTooLong';
+    }
+}
+/** The regular-expression sources of the pieces between runs of *, each a fixed-length run of characters and ?. */
+function wildcardPieces(pattern) {
+    const pieces = [''];
+    for (let i = 0; i < pattern.length; i++) {
+        const ch = pattern[i];
+        if (ch === '~' && i + 1 < pattern.length && '*?~'.includes(pattern[i + 1])) {
+            // ~~ is a tilde, which needs no escape (and with the u flag must not have one)
+            const lit = pattern[++i];
+            pieces[pieces.length - 1] += lit === '~' ? '~' : '\\' + lit;
+            continue;
+        }
+        if (ch === '*') {
+            if (pieces[pieces.length - 1] !== '' || pieces.length === 1)
+                pieces.push('');
+        }
+        else if (ch === '?')
+            pieces[pieces.length - 1] += '[\\s\\S]';
+        else
+            pieces[pieces.length - 1] += ch.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    }
+    if (pieces.length - 1 > MAX_WILDCARD_STARS)
+        throw new WildcardTooLong();
+    return pieces;
+}
+/**
+ * The regular-expression source for a pattern with Excel's wildcards: * any run of characters, ?
+ * any one, ~ before either (or ~) takes it as itself. `anchored` matches the whole text; `greedy`
+ * lets each * take as much as it can (Replace), otherwise as little.
+ *
+ * One [\s\S]* per * would let the regex engine try every way of sharing the text between the
+ * stars, which for "***...x" or "*a*a*a...b" takes longer than the age of the universe on a
+ * cell of a few dozen characters. So runs of * count as one, and each piece between two stars
+ * is matched where it first occurs, without going back (a lookahead and a backreference make
+ * it atomic). The first occurrence always leaves the most room for the rest, so this matches
+ * exactly the texts the plain pattern does, and the match covers the same characters. Matching a
+ * whole text (`anchored`) takes time about the length of the text times the length of the
+ * pattern; a regular expression looking for the pattern anywhere in a text tries each starting
+ * place in turn, so that can take time about the square of the text's length (wildcardFinder
+ * looks without that).
+ *
+ * Each piece between stars is one group in the regular expression, and the regex engine runs out
+ * of stack at a few thousand, so a pattern with more than MAX_WILDCARD_STARS runs of * is refused
+ * with a WildcardTooLong error (Excel takes at most 255 characters in a criterion or in Find
+ * What, so it never has more than 128).
+ */
+export function wildcardSource(pattern, anchored, greedy) {
+    const pieces = wildcardPieces(pattern);
+    // "a**" leaves ['a', ''] and "**" leaves ['', ''], as one star would
+    let src = pieces[0];
+    if (pieces.length > 1) {
+        for (let k = 1; k < pieces.length - 1; k++)
+            src += `(?=([\\s\\S]*?${pieces[k]}))\\${k}`;
+        const last = pieces[pieces.length - 1];
+        src += (anchored || greedy ? '[\\s\\S]*' : '[\\s\\S]*?') + last;
+    }
+    return anchored ? `^${src}$` : src;
+}
+/**
+ * A wildcard pattern to look for anywhere in a text, as wildcardSource reads it (`greedy` lets each
+ * * take as much as it can, for Replace), ignoring case unless `matchCase`, and reading a pair of
+ * UTF-16 surrogates as one character with `unicode`.
+ *
+ * A regular expression looked for anywhere tries each starting place in turn, and with a * each
+ * try can run to the end of the text, so a pattern with a * that is not in a long cell took time
+ * about the square of its length (about half a second for "a*b" in a cell of 32,767 a's). But a
+ * match can only start where the piece before the first * occurs, and if the rest of the pattern
+ * (which starts with a *) is not found after the first such place, it is not found after any later
+ * one either. So only that first place is tried, and looking takes time about the length of the
+ * text times the length of the pattern, as matching a whole text does.
+ */
+export function wildcardFinder(pattern, o = {}) {
+    const pieces = wildcardPieces(pattern);
+    const flags = `${o.matchCase ? '' : 'i'}${o.unicode ? 'u' : ''}`;
+    const head = wildcardCompiled(pieces[0], flags + 'g');
+    if (pieces.length === 1) {
+        return {
+            stars: false,
+            find(text, from = 0) {
+                head.lastIndex = from;
+                const m = head.exec(text);
+                return m ? { index: m.index, end: m.index + m[0].length } : null;
+            },
+        };
+    }
+    let rest = '';
+    for (let k = 1; k < pieces.length - 1; k++)
+        rest += `(?=([\\s\\S]*?${pieces[k]}))\\${k}`;
+    rest += (o.greedy ? '[\\s\\S]*' : '[\\s\\S]*?') + pieces[pieces.length - 1];
+    const tail = wildcardCompiled(rest, flags + 'y');
+    return {
+        stars: true,
+        find(text, from = 0) {
+            head.lastIndex = from;
+            const m = head.exec(text);
+            if (!m)
+                return null;
+            tail.lastIndex = m.index + m[0].length;
+            return tail.exec(text) ? { index: m.index, end: tail.lastIndex } : null;
+        },
+    };
+}
+/** A pattern with Excel's wildcards: * any run of characters, ? any one, ~ before either (or ~) takes it as itself. */
+export function wildcardRegex(pattern, anchored = true) {
+    return wildcardCompiled(wildcardSource(pattern, anchored, false), 'i');
+}
+/** The one place a regular expression is built from a wildcard pattern: from wildcardPieces' escaped pieces only. */
+function wildcardCompiled(src, flags) {
+    return new RegExp(src, flags);
+}
+export const hasWildcards = (s) => /[*?~]/.test(s);
+/** A number written in criteria text ("5", "1.5E3", "25%"), or null. */
+function criteriaNumber(s) {
+    const trimmed = s.trim();
+    if (trimmed === '')
+        return null;
+    const t = readTyped(trimmed);
+    return typeof t.value === 'number' && !t.formula && !readWithUnit(trimmed) ? t.value : null;
+}
+/** A cell value as a number for an equality test: numbers, and text that reads as one ("1" matches 1, as in Excel). */
+function asNumber(v) {
+    if (typeof v === 'number')
+        return v;
+    if (typeof v === 'string')
+        return criteriaNumber(v);
+    return null;
+}
+const sameNumber = (a, b) => sigFigs15(a) === sigFigs15(b);
+/** A condition as Excel's *IF functions read it. */
+export function criterion(c) {
+    // a reference to an empty cell means 0
+    if (c === null)
+        c = 0;
+    if (typeof c === 'number') {
+        const x = c;
+        return (v) => { const n = asNumber(v); return n !== null && sameNumber(n, x); };
+    }
+    if (typeof c === 'boolean') {
+        const x = c;
+        return (v) => v === x;
+    }
+    if (isError(c)) {
+        const code = c.code;
+        return (v) => isError(v) && v.code === code;
+    }
+    const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/.exec(c);
+    const op = m[1] ?? '', operand = m[2];
+    const negate = (f) => (op === '<>' ? (v) => !f(v) : f);
+    if (operand === '') {
+        if (op === '')
+            return (v) => v === null || v === '';
+        if (op === '=')
+            return (v) => v === null;
+        if (op === '<>')
+            return (v) => v !== null;
+        return () => false;
+    }
+    const n = criteriaNumber(operand);
+    if (n !== null) {
+        if (op === '' || op === '=' || op === '<>')
+            return negate((v) => { const x = asNumber(v); return x !== null && sameNumber(x, n); });
+        return (v) => typeof v === 'number' && compares(op, compareValues(v, n));
+    }
+    const up = operand.toUpperCase();
+    if (up === 'TRUE' || up === 'FALSE') {
+        const b = up === 'TRUE';
+        if (op === '' || op === '=' || op === '<>')
+            return negate((v) => v === b);
+        return (v) => typeof v === 'boolean' && compares(op, compareValues(v, b));
+    }
+    // only an error's own code ("#N/A") asks for errors; other text starting with # ("#101") is ordinary text
+    if (EXCEL_ERRORS.includes(up) || up === '#CIRC!' || up === '#BUSY!') {
+        if (op === '' || op === '=' || op === '<>')
+            return negate((v) => isError(v) && v.code === up);
+    }
+    if (op === '' || op === '=' || op === '<>') {
+        const re = wildcardRegex(operand);
+        return negate((v) => typeof v === 'string' && re.test(v));
+    }
+    return (v) => typeof v === 'string' && compares(op, compareValues(v, operand));
+}
+function compares(op, c) {
+    switch (op) {
+        case '<': return c < 0;
+        case '>': return c > 0;
+        case '<=': return c <= 0;
+        default: return c >= 0;
+    }
+}
+/**
+ * The cells (row, column within the blocks) where every condition holds, for ranges the same
+ * size. `blankRest` counts the cells past what any block holds (all empty) when the conditions
+ * hold for empty cells, as COUNTIFS counts them.
+ */
+function matching(ranges, tests, target = null) {
+    const h = ranges[0].h, w = ranges[0].w;
+    // the part held by any range or by the cells to total (a condition on empty cells picks numbers
+    // there past the end of an empty condition column, #382)
+    const all = target ? [...ranges, target] : ranges;
+    const hr = Math.min(h, Math.max(...all.map((r) => r.block.length))), wr = Math.min(w, Math.max(...all.map((r) => maxOf(r.block.map((row) => row.length), 0))));
+    const cells = [];
+    for (let i = 0; i < hr; i++)
+        for (let j = 0; j < wr; j++) {
+            if (tests.every((t, k) => t(at(ranges[k], i, j))))
+                cells.push([i, j]);
+        }
+    const blankRest = tests.every((t) => t(null)) ? h * w - hr * wr : 0;
+    return { cells, blankRest };
+}
+/** The (range, condition) pairs of a *IFS function from its arguments, checking every range is the size of the first. */
+function conditionPairs(args, from, size) {
+    if ((args.length - from) % 2 !== 0 || args.length - from < 2)
+        return ERR.value('Give each range with its condition: range, condition, range, condition…');
+    const ranges = [], tests = [];
+    for (let i = from; i < args.length; i += 2) {
+        const r = asBlock(args[i]);
+        const c = scalar(args[i + 1]);
+        const ref = size ?? ranges[0];
+        if (ref && (r.h !== ref.h || r.w !== ref.w))
+            return ERR.value('The ranges must all be the same size');
+        ranges.push(r);
+        tests.push(criterion(c));
+    }
+    return { ranges, tests };
+}
+/** The total of the target cells at the given positions (only numbers count; an error among them is the result). */
+function total(kind, target, cells) {
+    let sum = 0, n = 0, best = kind === 'max' ? -Infinity : Infinity;
+    for (const [i, j] of cells) {
+        const v = at(target, i, j);
+        if (isError(v))
+            return v;
+        if (typeof v !== 'number')
+            continue;
+        sum += v;
+        n++;
+        if (kind === 'max' ? v > best : v < best)
+            best = v;
+    }
+    if (kind === 'sum')
+        return sum;
+    if (kind === 'average')
+        return n ? sum / n : ERR.div0('No cells meet the condition');
+    return n ? best : 0;
+}
+/** SUMIF(range, condition, [sum range]) and AVERAGEIF: the target is lined up with the range from its top-left cell. */
+const oneCondition = (kind) => ({
+    min: 2, max: 3,
+    fn: (args, host) => {
+        if (!isBlock(args[0]))
+            return ERR.value('The first argument must be a range of cells');
+        const range = args[0];
+        const c = scalar(args[1]);
+        // an empty slot, SUMIF(A1:A9,">0",), is left out. A written "" is not: it is read the same way
+        // as a "" from a cell, a sum range of one cell holding no number (SUMIF 0, AVERAGEIF #DIV/0!)
+        let target = omitted(args, 2) ? range : asBlock(args[2]);
+        // Excel reads the sum range from its top-left cell, as large as the range tested
+        // (SUMIF(A1:A10,">0",B1) adds B1:B10), however either was given (a reference, a LET name)
+        if (target.at && (target.h !== range.h || target.w !== range.w)) {
+            const r1 = target.at.r, c1 = target.at.c;
+            const R = { r1, c1, r2: Math.min(MAX_ROWS - 1, r1 + range.h - 1), c2: Math.min(MAX_COLS - 1, c1 + range.w - 1) };
+            target = { block: host.block(target.sheet, R), h: R.r2 - r1 + 1, w: R.c2 - c1 + 1, at: { r: r1, c: c1 }, ...(target.sheet !== undefined ? { sheet: target.sheet } : {}) };
+        }
+        const { cells } = matching([range], [criterion(c)], target);
+        return total(kind, target, cells);
+    },
+});
+/** SUMIFS(sum range, range1, condition1, …), and the like. */
+const manyConditions = (kind) => ({
+    min: 3, max: 255,
+    fn: (args) => {
+        const target = asBlock(args[0]);
+        const p = conditionPairs(args, 1, target);
+        if (isError(p))
+            return p;
+        return total(kind, target, matching(p.ranges, p.tests, target).cells);
+    },
+});
+export const CRITERIA_FUNCTIONS = {
+    COUNTIF: {
+        min: 2, max: 2,
+        fn: (args) => {
+            if (!isBlock(args[0]))
+                return ERR.value('The first argument must be a range of cells');
+            const m = matching([args[0]], [criterion(scalar(args[1]))]);
+            return m.cells.length + m.blankRest;
+        },
+    },
+    COUNTIFS: {
+        min: 2, max: 254,
+        fn: (args) => {
+            const p = conditionPairs(args, 0, null);
+            if (isError(p))
+                return p;
+            const m = matching(p.ranges, p.tests);
+            return m.cells.length + m.blankRest;
+        },
+    },
+    SUMIF: oneCondition('sum'),
+    AVERAGEIF: oneCondition('average'),
+    SUMIFS: manyConditions('sum'),
+    AVERAGEIFS: manyConditions('average'),
+    MAXIFS: manyConditions('max'),
+    MINIFS: manyConditions('min'),
+};

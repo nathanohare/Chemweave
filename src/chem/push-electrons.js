@@ -1,0 +1,847 @@
+// Drawing what curved arrows make. The electron-pushing arrows drawn on a structure are read as
+// electrons moving (a full head moves a pair, a fishhook one), and the next intermediate is drawn
+// from them: bonds made and broken, charges and radicals moved, lone pairs drawn where the
+// starting structure showed them. Before that the arrows are checked: each must start at
+// electrons there are (a lone pair, a negative charge, a radical, a bond) and end somewhere they
+// can go, and nothing may end up with more than an octet (a five-bond carbon). The checks follow
+// the usual electron bookkeeping (formal charge = valence electrons − non-bonding electrons −
+// bonds), so they don't depend on how the arrows look.
+import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
+import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
+import { arrowPoints, isCurved } from '../objects';
+import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
+import { groupNumber } from './electrons';
+import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolAtom, symbolPin, symbolSpot, tailEnd } from './mechanism';
+import { sproutDir } from './chemgeom';
+import { arrowKind, plainMeasure } from './reaction';
+import { makePin, shapeAxis } from './pins';
+import { atomWarnings, isTooMany } from './warnings';
+import { aromaticBondInRing } from './aromatic';
+import { atomLabelGraph } from './labels';
+import { stereoSense } from './stereo';
+import { layerByDepth } from './crossing';
+const key = (a, b) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+const unkey = (k) => k.split('-').map(Number);
+const bump = (m, k, by) => m.set(k, (m.get(k) ?? 0) + by);
+/**
+ * An electron-pushing arrow: curved, one-way, with a head (full or fishhook), and a mechanism
+ * arrow by its kind (a catalytic cycle's curved step arrows, with their step roles, and arrows set
+ * to another kind by hand are not).
+ */
+export function isPushArrow(r) {
+    return isCurved(r) && !r.equilibrium && !r.elbow && r.headStyle !== 'none' && arrowKind(r) === 'mechanism';
+}
+/** What an arrow's end is on: what it is stuck to, else what lies under it. */
+export function arrowEnd(doc, m, r, which) {
+    const pin = r.pin?.[which];
+    if (pin && pin.ref.slice(0, pin.on === 'atom' ? 1 : 2).every((id) => doc.atoms.has(id))) {
+        if (pin.on === 'atom')
+            return { kind: 'atom', id: pin.ref[0] };
+        const [a1, a2] = pin.ref;
+        const b = doc.bondBetween(a1, a2);
+        return b ? { kind: 'bond', id: b.id } : { kind: 'gap', a1, a2 };
+    }
+    const p = r[which];
+    const e = pushEndAt(doc, m, p, which);
+    if (which === 'head')
+        return headEnd(doc, e, p);
+    const t = tailEnd(doc, e, p);
+    if (t.kind !== 'pair')
+        return t;
+    const o = pairOwner(doc, doc.shapes.get(t.id));
+    return o === null ? { kind: 'point', p } : { kind: 'atom', id: o };
+}
+const NAMES = { 1: 'hydrogen', 5: 'boron', 6: 'carbon', 7: 'nitrogen', 8: 'oxygen', 9: 'fluorine', 14: 'silicon', 15: 'phosphorus', 16: 'sulfur', 17: 'chlorine', 35: 'bromine', 53: 'iodine' };
+/** "this carbon", "this O⁻", "“OMe”": how a message names an atom. */
+function atomWord(a) {
+    if (a.label)
+        return `“${a.label}”`;
+    const sign = a.charge ? (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−') : '';
+    if (!sign && NAMES[a.z])
+        return `this ${NAMES[a.z]}`;
+    return `this ${SYMBOLS[a.z] ?? '?'}${sign}`;
+}
+/** Valence electrons of a main-group element (null for the rest). */
+function valenceElectrons(z) {
+    if (z === 1)
+        return 1;
+    const g = groupNumber(z);
+    if (g === null)
+        return null;
+    return g <= 2 ? g : g >= 13 ? g - 10 : null;
+}
+/** Si and Ge: in an aromatic ring, held to four neighbors as B to F are (productDrawing). */
+const HEAVY_GROUP_14 = new Set([14, 32]);
+/** The message of an atom that would go past its octet (readPushes). */
+const PAST_OCTET = /: more than an octet\./;
+/** B, C, N, O and F: atoms that can't go past an octet. */
+const OCTET = new Set([5, 6, 7, 8, 9]);
+/**
+ * An atom's electrons as drawn: valence electrons, hydrogens, bonds and non-bonding electrons
+ * (lone pairs and unpaired ones). Null where they can't be told simply: a label, a metal or an
+ * atom bonded to one, a ring's middle, a point of attachment.
+ */
+function electronsOf(doc, id) {
+    const a = doc.atoms.get(id);
+    if (!a || a.label || a.multi || a.attach || isMetalAtom(a))
+        return null;
+    const v = valenceElectrons(a.z);
+    if (v === null)
+        return null;
+    const orders = [];
+    for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid);
+        if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)))
+            return null;
+        orders.push(b.order);
+    }
+    let bonds = valenceOfBonds(orders, a.z);
+    const h = hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
+    // Pair the remaining electrons, apart from a radical's one. The default already includes
+    // a double bond for non-donors, so the alternative for those atoms is one fewer bond.
+    const unpaired = a.radical === 'doublet' ? 1 : 0;
+    if (orders.includes(1.5) && Math.abs(v - a.charge - bonds - h - unpaired) % 2 === 1) {
+        bonds += LONE_PAIR_DONORS.has(a.z) ? 1 : -1;
+    }
+    return { v, h, bonds, nb: v - a.charge - bonds - h };
+}
+/** The arrows among these that push electrons, in the order they were drawn. */
+export function pushArrowsOf(doc, ids) {
+    return [...ids].map((id) => doc.arrows.get(id)).filter((r) => !!r && isPushArrow(r)).sort((a, b) => a.id - b.id);
+}
+/**
+ * Read arrows as electrons moving, and check them: every arrow starts at electrons that are
+ * there and ends where they can go, and no atom ends past its octet.
+ */
+export function readPushes(doc, m, arrows) {
+    const issues = [];
+    const say = (level, text, about) => issues.push({ level, text, arrows: about.arrows ?? [], atoms: about.atoms ?? [], bonds: about.bonds ?? [] });
+    const steps = [];
+    const dn = new Map(), de = new Map();
+    // where each atom's electrons went, to tell a backwards arrow
+    const gaveTo = new Map();
+    for (const r of arrows) {
+        const k = r.headStyle === 'full' ? 2 : 1;
+        if (r.tailStyle !== 'none') {
+            say('warning', 'A double-headed curved arrow doesn\'t show electron direction, so it was skipped.', { arrows: [r.id] });
+            continue;
+        }
+        const from = arrowEnd(doc, m, r, 'tail'), to = arrowEnd(doc, m, r, 'head');
+        if (from.kind === 'point') {
+            say('error', 'This arrow doesn\'t start from a lone pair, bond or an atom.', { arrows: [r.id] });
+            continue;
+        }
+        if (from.kind === 'gap') {
+            say('error', 'This arrow starts in the gap between two atoms that aren\'t bonded, where there are no electrons. Start it at a lone pair, a bond or an atom.', { arrows: [r.id], atoms: [from.a1, from.a2] });
+            continue;
+        }
+        if (to.kind === 'point') {
+            say('error', 'This arrow doesn\'t point at an atom, a bond or the gap where a new bond forms.', { arrows: [r.id] });
+            continue;
+        }
+        const src = from.kind === 'atom' ? [from.id] : pairOf(doc, from);
+        // where the electrons go: onto an atom (as a lone pair), or into a bond (old or new)
+        let dest = null;
+        if (to.kind === 'atom') {
+            if (from.kind === 'atom' && from.id === to.id) {
+                say('error', 'This arrow starts and ends on the same atom.', { arrows: [r.id], atoms: [to.id] });
+                continue;
+            }
+            if (from.kind !== 'atom' && src.includes(to.id))
+                dest = { atom: to.id };
+            else if (from.kind === 'atom')
+                dest = { bond: [from.id, to.id] };
+            else {
+                // a bond's electrons reaching for another atom: the new bond is from the end nearer it
+                const t = doc.atoms.get(to.id);
+                const [x, y] = src.map((id) => doc.atoms.get(id));
+                dest = { bond: [dist(x, t) <= dist(y, t) ? x.id : y.id, to.id] };
+            }
+        }
+        else {
+            const pq = pairOf(doc, to);
+            if (from.kind !== 'atom' && key(src[0], src[1]) === key(pq[0], pq[1])) {
+                say('error', 'This arrow starts and ends on the same bond.', { arrows: [r.id], atoms: pq });
+                continue;
+            }
+            if (!src.some((id) => pq.includes(id))) {
+                say('error', to.kind === 'gap'
+                    ? 'This arrow forms a bond between two atoms its electrons don\'t come from. A new bond\'s electrons must come from a lone pair on one of its atoms or from a bond to one of them.'
+                    : 'This arrow moves electrons into a bond they aren\'t next to. Point it at the atom they go to, or start it on that bond\'s atom or an adjacent bond.', { arrows: [r.id], atoms: pq });
+                continue;
+            }
+            dest = { bond: pq };
+        }
+        steps.push({ arrow: r.id, k, from, to });
+        if (from.kind === 'atom')
+            bump(dn, from.id, -k);
+        else
+            bump(de, key(src[0], src[1]), -k);
+        if ('atom' in dest)
+            bump(dn, dest.atom, k);
+        else {
+            bump(de, key(dest.bond[0], dest.bond[1]), k);
+            if (from.kind === 'atom')
+                gaveTo.set(from.id, [...(gaveTo.get(from.id) ?? []), dest.bond[1] === from.id ? dest.bond[0] : dest.bond[1]]);
+        }
+    }
+    // bonds: whole numbers of pairs, none below nothing, none past a triple bond
+    const arrowsAt = (ids) => steps.filter((s) => [s.from, s.to].some((e) => endAtoms(doc, e).some((id) => ids.includes(id)))).map((s) => s.arrow);
+    for (const [kk, d] of de) {
+        if (!d)
+            continue;
+        const [a1, a2] = unkey(kk);
+        const b = doc.bondBetween(a1, a2);
+        const about = { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: b ? [b.id] : [] };
+        // (a bond that can't be read is left out of the atoms' counts below, so it adds no octet error of its own)
+        if (b && b.order === 1.5) {
+            say('error', 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.', about);
+            de.delete(kk);
+            continue;
+        }
+        if (b && (outsideValence(b) || b.display === 'dative')) {
+            say('error', 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', about);
+            de.delete(kk);
+            continue;
+        }
+        const after = (b?.order ?? 0) + d / 2;
+        if (!Number.isInteger(after))
+            say('error', 'A bond would be left with one electron. Each fishhook arrow moves one electron, so a bond formed or broken this way needs two fishhooks, one from each side.', about);
+        else if (after < 0)
+            say('error', `This bond doesn't have enough electrons: ${(b?.order ?? 0) === 1 ? 'a single bond holds one pair' : `it has ${b?.order ?? 0} pairs`}, and the arrows take ${-d / 2}.`, about);
+        else if (after > 3)
+            say('error', 'This would make a bond of more than three pairs.', about);
+    }
+    // atoms: electrons to give, and no more than an octet after
+    const touched = new Set(dn.keys());
+    for (const kk of de.keys())
+        for (const id of unkey(kk))
+            touched.add(id);
+    const after = new Map();
+    // too many electrons on an atom only because an arrow started where there were none: that arrow is the problem
+    const crowded = [];
+    for (const id of touched) {
+        const a = doc.atoms.get(id);
+        const dnA = dn.get(id) ?? 0;
+        let share = 0;
+        for (const [kk, d] of de)
+            if (unkey(kk).includes(id))
+                share += d / 2;
+        const charge = a.charge - dnA - share;
+        // an odd change makes or pairs an unpaired electron; a carbene (singlet or triplet) that gains
+        // or loses a bond or a pair is no longer one (:CCl2 + Cl⁻ gives the carbanion CCl3⁻)
+        const carbene = a.radical === 'singlet' || a.radical === 'triplet';
+        const radical = dnA % 2 !== 0 ? (a.radical === 'doublet' ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
+        const e = electronsOf(doc, id);
+        after.set(id, { charge: Number.isInteger(charge) ? charge : a.charge, radical, h: e ? e.h : null });
+        if (!e || !Number.isInteger(charge))
+            continue;
+        const about = { arrows: arrowsAt([id]), atoms: [id] };
+        const nb = e.nb + dnA, bonds = e.bonds + share;
+        const who = atomWord(a), Who = who[0].toUpperCase() + who.slice(1);
+        if (nb < 0) {
+            let text;
+            if (e.nb === 0)
+                text = `${Who} has no lone pair to give. Arrows start at electrons: a lone pair, a negative charge or a bond.`;
+            else if (e.nb === 1 && dnA < -1)
+                text = `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.`;
+            else
+                text = `More arrows start at ${who} than it has lone pairs for.`;
+            // a backwards arrow: from where electrons are wanted to where they are
+            const back = (gaveTo.get(id) ?? []).some((o) => { const eo = electronsOf(doc, o); return !!eo && eo.nb >= 2; });
+            if (back)
+                text += ' Is the arrow drawn the wrong way around? It should run from the electrons to where they go.';
+            say('error', text, about);
+            continue;
+        }
+        if (a.z === 1 && nb + 2 * (bonds + e.h) > 2) {
+            say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about);
+            continue;
+        }
+        const shell = nb + 2 * (bonds + e.h);
+        if (OCTET.has(a.z) && shell > 8) {
+            const n = bonds + e.h;
+            const pi = (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
+            crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${n > 4 ? `${n} bonds` : `${shell} electrons`}${e.h && n > 4 ? ` (counting its ${e.h} H)` : ''}: more than an octet. Another arrow should take a pair away from it${pi ? ', such as from its double bond onto the other atom' : ', from one of its bonds'}.` });
+            continue;
+        }
+        if (OCTET.has(a.z) && Math.abs(charge) >= 2)
+            say('warning', `${Who} ends up with a ${Math.abs(charge)}${charge > 0 ? '+' : '−'} charge. Check that is meant.`, about);
+    }
+    const empty = new Set(issues.filter((i) => /no lone pair to give|than it has lone pairs|not a pair/.test(i.text)).flatMap((i) => i.arrows));
+    issues.push(...crowded.filter((i) => !i.arrows.some((r) => empty.has(r))));
+    return { steps, dn, de, after, issues };
+}
+/** The two atoms of a bond or gap end; an atom end's one atom. */
+function endAtoms(doc, e) {
+    if (e.kind === 'atom')
+        return [e.id];
+    if (e.kind === 'bond' || e.kind === 'gap')
+        return pairOf(doc, e);
+    if (e.kind === 'pair') {
+        const s = doc.shapes.get(e.id);
+        const o = s ? pairOwner(doc, s) : null;
+        return o === null ? [] : [o];
+    }
+    return [];
+}
+function pairOf(doc, e) {
+    if (e.kind === 'gap')
+        return [e.a1, e.a2];
+    if (e.kind === 'bond') {
+        const b = doc.bonds.get(e.id);
+        return [b.a1, b.a2];
+    }
+    return [-1, -1];
+}
+/** The atoms the arrows change. */
+export function pushedAtoms(reading) {
+    const out = new Set(reading.dn.keys());
+    for (const kk of reading.de.keys())
+        for (const id of unkey(kk))
+            out.add(id);
+    return out;
+}
+/** The drawn lone pairs, radical dots and circled charges on each atom. */
+function symbolsByAtom(doc, atoms) {
+    const out = new Map();
+    for (const s of doc.shapes.values()) {
+        if (!isAtomSymbol(s) || s.hidden || s.ole?.hidden)
+            continue;
+        // (the atom it sits on, its pin first, even one of a locked figure, which is drawn and keeps its own symbols in the
+        // next drawing; a symbol on a locked atom is still no visible neighbour's, as the nearest drawn atom is the locked one)
+        const o = symbolAtom(doc, s).id;
+        if (o === null || !atoms.has(o))
+            continue;
+        out.set(o, [...(out.get(o) ?? []), s]);
+    }
+    return out;
+}
+const centre = (s) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
+const turn = (p, ang) => ({ x: p.x * Math.cos(ang) - p.y * Math.sin(ang), y: p.x * Math.sin(ang) + p.y * Math.cos(ang) });
+const turnLin = (ang) => [Math.cos(ang), -Math.sin(ang), Math.sin(ang), Math.cos(ang)];
+const apply = (m, p) => ({ x: m[0] * p.x + m[1] * p.y, y: m[2] * p.x + m[3] * p.y });
+/** `m` after `n`. */
+const compose = (m, n) => [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3], m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3]];
+/**
+ * The next intermediate, as a drawing of its own: the structures the arrows are drawn on, copied
+ * with the arrows' changes made and everything else left where it was drawn: a new bond to
+ * another structure brings that structure alongside (moved and turned whole, so its other bonds
+ * point away), and a structure that comes away is moved off a little. Lone pairs,
+ * radical dots and circled charges are drawn as the starting drawing had them. The atoms keep
+ * their ids (new bonds and symbols get new ones). Null when there is nothing to draw or a ring needs explicit bond orders.
+ */
+export function productDrawing(doc, reading) {
+    const touched = pushedAtoms(reading);
+    if (!touched.size)
+        return null;
+    const atoms = new Set();
+    for (const id of touched)
+        if (!atoms.has(id))
+            for (const x of doc.fragmentOf(id))
+                atoms.add(x);
+    const out = new Drawing();
+    out.style = { ...doc.style };
+    const L = doc.style.bondLength;
+    const symbols = symbolsByAtom(doc, atoms);
+    // For an atom with no drawn pairs of its own, use bars when every pair in the step is a bar.
+    // Otherwise use dots.
+    const drawnPairs = [...symbols.values()].flatMap((l) => l.filter(isLonePair));
+    const showsPairs = drawnPairs.length > 0;
+    const pairLook = showsPairs && drawnPairs.every((s) => s.symbol === 'LonePairBar') ? 'LonePairBar' : 'LonePair';
+    let maxId = 0;
+    for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'])
+        for (const id of doc[k].keys())
+            maxId = Math.max(maxId, id);
+    out.reserveIds(maxId);
+    // how each atom's structure was turned (or turned and flipped), to take its symbols with it
+    const turned = new Map();
+    const formed = [];
+    const broken = [];
+    out.bulk(() => {
+        for (const id of atoms) {
+            const a = doc.atoms.get(id);
+            const copy = structuredClone(a);
+            delete copy.grp;
+            delete copy.grpName;
+            delete copy.xyz;
+            delete copy.alt;
+            if (copy.multi)
+                copy.multi = copy.multi.filter((x) => atoms.has(x));
+            out.addAtom(a.x, a.y, a.z, copy);
+        }
+        for (const b of doc.bonds.values()) {
+            if (!atoms.has(b.a1) || !atoms.has(b.a2))
+                continue;
+            const copy = structuredClone(b);
+            delete copy.z;
+            out.addBond(b.a1, b.a2, b.order, b.display, copy);
+        }
+        for (const [id, x] of reading.after) {
+            const a = out.atoms.get(id);
+            const patch = { charge: x.charge, radical: x.radical };
+            // a circled charge stays circled only while there is still a charge of one to circle
+            if (a.hideCharge && (x.charge !== a.charge || Math.abs(x.charge) !== 1))
+                patch.hideCharge = Math.abs(x.charge) === 1 ? a.hideCharge : undefined;
+            if (x.charge !== a.charge)
+                delete a.stereoLabel;
+            out.updateAtom(id, patch);
+        }
+        for (const [kk, d] of reading.de) {
+            if (!d)
+                continue;
+            const [a1, a2] = unkey(kk);
+            const b = out.bondBetween(a1, a2);
+            const order = (b?.order ?? 0) + d / 2;
+            if (!Number.isInteger(order) || order < 0)
+                continue;
+            if (b && order === 0) {
+                out.removeBond(b.id);
+                broken.push([a1, a2]);
+            }
+            else if (b)
+                out.updateBond(b.id, { order, ...(order !== b.order && b.display !== 'solid' && b.display !== 'bold' ? { display: 'solid' } : {}), dpos: 'auto', ...(order === 1 ? { circle: undefined } : {}), showStereo: undefined, stereoLabel: undefined });
+            else if (order > 0)
+                formed.push([a1, a2]);
+        }
+        // a new bond to another structure brings it alongside
+        for (const [p, q] of formed) {
+            if (out.bondBetween(p, q))
+                continue;
+            const order = (reading.de.get(key(p, q)) ?? 0) / 2;
+            const sideP = out.fragmentOf(p);
+            if (!sideP.has(q)) {
+                const sideQ = out.fragmentOf(q);
+                // the smaller structure moves to the larger one
+                const [anchor, mover, moving] = sideQ.size <= sideP.size ? [p, q, sideQ] : [q, p, sideP];
+                // (several new bonds between the same two structures, as a cycloaddition's: it moves to
+                // keep them all short, not turned away from the first)
+                const links = formed.filter(([x, y]) => (moving.has(x) && !moving.has(y) && (sideP.has(y) || sideQ.has(y))) || (moving.has(y) && !moving.has(x) && (sideP.has(x) || sideQ.has(x))))
+                    .map(([x, y]) => (moving.has(x) ? [y, x] : [x, y]));
+                // (fitted where the new bonds end on two or more of its atoms, which tell how it turns; a
+                // carbene adding to an alkene, or SO2 to a diene, has them all on one atom, which goes
+                // between the other structure's atoms with its own bonds turned away)
+                const movers = new Set(links.map(([, b]) => b)), anchors = new Set(links.map(([a]) => a));
+                // (a structure that comes away in this step, or goes to another one by a bond of its own, is no
+                // obstacle: it is not where it is drawn when the step is done)
+                const leaving = new Set();
+                for (const [x, y] of broken) {
+                    const sx = out.fragmentOf(x);
+                    if (!sx.has(y)) {
+                        const sy = out.fragmentOf(y);
+                        for (const id of sy.size <= sx.size ? sy : sx)
+                            leaving.add(id);
+                    }
+                }
+                for (const [x, y] of formed) {
+                    if (out.bondBetween(x, y) || links.some(([a, b]) => (a === x && b === y) || (a === y && b === x)))
+                        continue;
+                    const sx = out.fragmentOf(x);
+                    if (!sx.has(y)) {
+                        const sy = out.fragmentOf(y);
+                        for (const id of sy.size <= sx.size ? sy : sx)
+                            leaving.add(id);
+                    }
+                }
+                const lin = (links.length > 1 && movers.size > 1 ? fitAlongside(out, links, moving, leaving) : null)
+                    ?? (links.length > 1 && movers.size === 1 && anchors.size > 1 ? capAlongside(out, [...anchors], [...movers][0], moving, leaving) : null)
+                    ?? turnLin(bringAlongside(out, anchor, mover, moving, doc.atoms.get(mover)));
+                for (const id of moving)
+                    turned.set(id, compose(lin, turned.get(id) ?? turnLin(0)));
+            }
+            out.addBond(p, q, order);
+        }
+        // a structure that came away moves off a little, so it looks apart
+        for (const [p, q] of broken) {
+            const sideP = out.fragmentOf(p);
+            if (sideP.has(q))
+                continue;
+            const sideQ = out.fragmentOf(q);
+            const [from, off, moving] = sideQ.size <= sideP.size ? [p, q, sideQ] : [q, p, sideP];
+            const d = mul(norm(sub(out.atoms.get(off), out.atoms.get(from))), 0.6 * L);
+            for (const id of moving) {
+                const a = out.atoms.get(id);
+                out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y });
+            }
+        }
+        // hydrogens are kept as they were: where the usual valences would now give another number (a
+        // carbene, an odd ion), the atom is written out with them
+        for (const [id, x] of reading.after) {
+            if (x.h === null || reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id)))
+                continue;
+            const a = out.atoms.get(id);
+            if (!hasImplicitH(a.z))
+                continue;
+            const h = implicitHydrogens(a.z, out.valenceSum(id), a.charge);
+            if (h !== x.h)
+                out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (x.h ? 'H' + (x.h > 1 ? x.h : '') : ''), fileLabel: false });
+        }
+        // lone pairs, radical dots and circled charges, as the starting drawing showed them
+        // measured on the product itself, not the starting drawing: an atom's label can have moved (a
+        // measure that remembers labels by atom gives the old place, and a dot would land on the label)
+        // or changed (a charge sign, an H more or fewer), and a symbol goes just clear of the label it now has
+        const pm = plainMeasure(out);
+        for (const id of atoms) {
+            const list = symbols.get(id) ?? [];
+            const was = doc.atoms.get(id), now = out.atoms.get(id);
+            const x = reading.after.get(id);
+            if (!x) {
+                // unchanged: the same symbols, where they were round it (turned with its structure)
+                const lin = turned.get(id) ?? turnLin(0);
+                for (const s of list) {
+                    const c = centre(s), off = apply(lin, sub(c, was));
+                    // Lone pairs turn with the structure. Circled charges and single dots stay upright
+                    // and keep their size.
+                    const spin = isLonePair(s) ? lin : turnLin(0);
+                    const h1 = apply(spin, sub({ x: s.x1, y: s.y1 }, c)), h2 = apply(spin, sub({ x: s.x2, y: s.y2 }, c));
+                    const at = add(now, off);
+                    const { id: _id, pin: was0, ...rest } = structuredClone(s);
+                    const sh = out.addShape({ ...rest, x1: at.x + h1.x, y1: at.y + h1.y, x2: at.x + h2.x, y2: at.y + h2.y });
+                    // still stuck where it was (to its atom, or to a bond's or gap's two atoms: the atoms keep
+                    // their ids), made again where it now is; stuck to its atom if those are no longer there
+                    if (was0) {
+                        const pin = makePin(out, was0.on, was0.on === 'atom' ? [was0.ref[0]] : was0.ref.slice(0, 2), centre(sh), shapeAxis(sh)) ?? symbolPin(out, sh);
+                        if (pin)
+                            out.updateShape(sh.id, { pin });
+                    }
+                }
+                continue;
+            }
+            // the pairs left are those the arrows didn't start at, so they keep their own look (a bar or two
+            // dots): the pair nearest where an arrow from this atom starts is counted last, and goes first
+            const ownPairs = list.filter(isLonePair);
+            const used = new Set();
+            for (const st of reading.steps) {
+                const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
+                if (!tail)
+                    continue;
+                // (the pair of this atom nearest the tail: the tail starts the gap it was drawn with beyond the pair's
+                // dots, which today's Settings may not give, so any gap Settings allows is allowed on top of the half bond)
+                let best, bestD = 0.5 * L + ARROW_GAP_MAX;
+                for (const s of ownPairs) {
+                    const d = dist(centre(s), tail);
+                    if (!used.has(s.id) && d < bestD) {
+                        bestD = d;
+                        best = s;
+                    }
+                }
+                if (best)
+                    used.add(best.id);
+            }
+            const pairLooks = [...ownPairs.filter((s) => !used.has(s.id)), ...ownPairs.filter((s) => used.has(s.id))]
+                .map((s) => s.symbol === 'LonePairBar' ? 'LonePairBar' : 'LonePair');
+            const dnA = reading.dn.get(id) ?? 0;
+            // count electrons, not pairs: the drawn pairs and dot, plus what the arrows brought or took,
+            // less the dot it has after. A fishhook from a lone pair leaves one pair fewer and a dot;
+            // one electron onto a radical makes its dot a pair.
+            const nDots = x.radical === 'doublet' ? 1 : 0;
+            const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
+            const nPairs = pairLooks.length || (showsPairs && dnA > 0) ? Math.max(0, Math.floor(drawn / 2)) : 0;
+            const circle = now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
+            const taken = [];
+            const put = (kind, size) => {
+                const { dir, at } = symbolSpot(out, pm, id, taken, size);
+                taken.push(at);
+                const n = perp(dir);
+                const two = kind === 'LonePair' || kind === 'LonePairBar';
+                const half = two ? 1.12 : kind === 'Electron' ? 0 : size / 2;
+                const box = two
+                    ? { x1: at.x - n.x * half, y1: at.y - n.y * half, x2: at.x + n.x * half, y2: at.y + n.y * half }
+                    : { x1: at.x - half, y1: at.y - half, x2: at.x + half, y2: at.y + half };
+                // stuck to its atom, so it can be picked and moves with it
+                const sh = out.addShape({ kind: 'symbol', symbol: kind, ...box });
+                const pin = symbolPin(out, sh);
+                if (pin)
+                    out.updateShape(sh.id, { pin });
+            };
+            if (circle)
+                put(circle, 4.5);
+            for (let i = 0; i < nPairs; i++)
+                put(pairLooks[i] ?? pairLooks[0] ?? pairLook, 2.6);
+            for (let i = 0; i < nDots; i++)
+                put('Electron', 1.4);
+        }
+    });
+    // Four sigma bonds fill the valence shell of an octet-limited atom, leaving no orbital for the ring.
+    // Silicon and germanium are held to this too: silabenzene's Si and germabenzene's Ge have three σ
+    // bonds, and a nucleophile adding to one gives a four-coordinate atom outside the aromatic ring
+    // (Tokitoh, Acc. Chem. Res. 2004, 37, 86–94, on stable sila- and germaaromatics). Tin is not
+    // listed: it counts as a metal here, so 1½ bonds to it make no ring aromaticBondInRing finds.
+    // Phosphorus and sulfur are not held to it: a λ⁵-phosphinine's P has four σ bonds in a ring
+    // still drawn as aromatic (Mathey, ed., Phosphorus–Carbon Heterocyclic Chemistry, 2001, on
+    // phosphinines), as a thiabenzene's S has three; they may expand their octet.
+    const aromaticError = 'An atom in this aromatic ring would be bonded to four or more atoms, counting its hydrogens. Draw the starting ring with single and double bonds.';
+    let blockedRing = false;
+    for (const id of new Set(formed.flat())) {
+        const a = doc.atoms.get(id);
+        if (!OCTET.has(a.z) && !HEAVY_GROUP_14.has(a.z))
+            continue;
+        const bonds = (doc.adj.get(id) ?? []).filter((bid) => aromaticBondInRing(doc, bid));
+        if (!bonds.length)
+            continue;
+        // (a σ bond to a metal counts; a dative, ionic or hydrogen bond doesn't)
+        const attached = (drawing) => (drawing.adj.get(id) ?? []).filter((bid) => !outsideValence(drawing.bonds.get(bid))).length;
+        const graph = a.label ? atomLabelGraph(a, doc.bondOrderSum(id)) : null;
+        const fromLabel = (graph?.atoms[0]?.hCount ?? 0)
+            + (graph?.bonds.filter((b) => b.a === 0 || b.b === 0).length ?? 0);
+        // (the hydrogens drawn on the starting atom; a dative or ionic bond or a metal neighbor doesn't hide them)
+        const fixed = a.label ? fromLabel : hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
+        if (attached(doc) + fixed >= 4 || attached(out) + fixed < 4)
+            continue;
+        blockedRing = true;
+        // (an atom already said to go past its octet has its one message: the ring is part of that
+        // problem; another error about the atom, such as an arrow starting where it has no pair, is not)
+        if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id) && PAST_OCTET.test(i.text)))
+            continue;
+        const arrows = reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow);
+        reading.issues.push({ level: 'error', text: aromaticError, arrows, atoms: [id], bonds });
+    }
+    if (blockedRing)
+        return null;
+    // what the usual chemistry warnings say about the changed atoms that have labels
+    for (const id of touched) {
+        const a = out.atoms.get(id);
+        if (!a || !a.label || doc.atoms.get(id).label !== a.label)
+            continue;
+        const w = atomWarnings(out, a).find(isTooMany);
+        if (w && !reading.issues.some((i) => i.atoms.includes(id)))
+            reading.issues.push({ level: 'error', text: w, arrows: reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow), atoms: [id], bonds: [] });
+    }
+    return out;
+}
+/**
+ * Bring a structure alongside another for a new bond from `anchor` to `mover`: `mover` goes a
+ * bond length off `anchor` in the most open direction (leaning towards where it was drawn), and
+ * its structure turns so its other bonds point away. Gives the angle it was turned by.
+ */
+function bringAlongside(doc, anchor, mover, moving, drawnAt) {
+    const a = doc.atoms.get(anchor), v = doc.atoms.get(mover);
+    const L = doc.style.bondLength;
+    const base = angleOf(sproutDir(doc, anchor));
+    const toward = angleOf(sub(drawnAt, a));
+    const nbrs = doc.neighbors(mover).filter((n) => moving.has(n.id));
+    const back = nbrs.length ? angleOf(sub(nbrs.reduce((s, n) => add(s, n), { x: 0, y: 0 }), mul(v, nbrs.length))) : null;
+    const others = [...doc.atoms.values()].filter((x) => !moving.has(x.id));
+    const pts = [...moving].map((id) => doc.atoms.get(id));
+    let best = { score: Infinity, ang: 0, at: { x: 0, y: 0 } };
+    const off = (x, y) => Math.min(Math.abs(normAngle(x - y)), 2 * Math.PI - Math.abs(normAngle(x - y)));
+    for (let k = -12; k < 12; k++) {
+        const dir = base + k * 15 * DEG;
+        const at = add(a, fromAngle(dir, L));
+        // its own bonds point on away from the new one
+        const ang = back === null ? 0 : dir - back;
+        let clash = 0;
+        for (const p of pts) {
+            const q = add(at, turn(sub(p, v), ang));
+            for (const o of others) {
+                if (o.id === anchor && p.id === mover)
+                    continue;
+                const d = dist(q, o);
+                if (d < 0.9 * L)
+                    clash += (0.9 * L - d) / L;
+            }
+        }
+        const score = 10 * clash + off(dir, base) + 0.5 * off(dir, toward);
+        if (score < best.score)
+            best = { score, ang, at };
+    }
+    for (const p of pts) {
+        const q = add(best.at, turn(sub(p, v), best.ang));
+        doc.updateAtom(p.id, { x: q.x, y: q.y });
+    }
+    return best.ang;
+}
+/**
+ * Move and turn a structure whole so that each of several new bonds to another one (`links`:
+ * the other structure's atom, then this one's) is about a bond long, from where it is drawn (a
+ * diene and a dienophile drawn facing each other). The bonds come out as near a bond long as
+ * the two shapes allow: where the ends on one side are further apart than on the other (an
+ * s-trans diene's ends and ethene's two carbons) they are longer (about 1.3 bond lengths there).
+ * Where the structure would then run into the other one, it is flipped over the line through its
+ * linked atoms (its other bonds to the other side), its wedges and H-Dots turned over so its
+ * stereocentres stay as they were; not when it has plain bold, hashed or dashed bonds. Gives how it was turned (and flipped), or null, with nothing moved, when it
+ * runs into the other structure either way. Running into another structure of the drawing (`leaving` aside: those
+ * that come away or go elsewhere in this step) is only a reason to take the side that runs into it less, never to
+ * refuse a place: that would leave the new bonds as long as the drawing had them. (Exported for the tests.)
+ */
+export function fitAlongside(doc, links, moving, leaving) {
+    const L = doc.style.bondLength;
+    const anchors = links.map(([a]) => doc.atoms.get(a));
+    // the moving atoms' places, turned by `ang` about the origin and then shifted by `t`
+    const start = new Map([...moving].map((id) => { const a = doc.atoms.get(id); return [id, { x: a.x, y: a.y }]; }));
+    let ang = 0, t = { x: 0, y: 0 };
+    const placed = (id) => add(turn(start.get(id), ang), t);
+    for (let it = 0; it < 40; it++) {
+        // where each moving end should be: a bond length from its partner, the way it lies now
+        const from = links.map(([, b]) => placed(b));
+        const to = from.map((f, i) => { const d = sub(f, anchors[i]), l = Math.hypot(d.x, d.y); return l < 1e-9 ? f : add(anchors[i], mul(d, L / l)); });
+        // the turn and shift that bring the ends there best (least squares)
+        const cf = mul(from.reduce((s, v) => add(s, v), { x: 0, y: 0 }), 1 / from.length);
+        const ct = mul(to.reduce((s, v) => add(s, v), { x: 0, y: 0 }), 1 / to.length);
+        let sin = 0, cos = 0;
+        from.forEach((f, i) => { const u = sub(f, cf), w = sub(to[i], ct); cos += u.x * w.x + u.y * w.y; sin += u.x * w.y - u.y * w.x; });
+        const da = Math.atan2(sin, cos);
+        // the step: turned by da about cf, then cf moved to ct
+        ang += da;
+        t = add(sub(ct, turn(cf, da)), turn(t, da));
+        if (Math.abs(da) < 1e-6 && Math.hypot(ct.x - cf.x, ct.y - cf.y) < 1e-4 * L)
+            break;
+    }
+    // a moved atom too near an atom of the other structure runs into it (but for the atom it makes
+    // its new bond to): a clash that rules the place out. One near an atom of a third structure only
+    // counts against it, so the side with less of that is taken
+    const own = new Set();
+    for (const [a] of links)
+        for (const id of doc.fragmentOf(a))
+            if (!moving.has(id))
+                own.add(id);
+    const hard = [...own].map((id) => doc.atoms.get(id));
+    const soft = [...doc.atoms.values()].filter((x) => !moving.has(x.id) && !own.has(x.id) && !leaving.has(x.id));
+    const linked = new Set(links.map(([a, b]) => `${a} ${b}`));
+    const overlap = (at, among) => {
+        let sum = 0;
+        for (const id of moving) {
+            const q = at(id);
+            for (const o of among)
+                if (!linked.has(`${o.id} ${id}`)) {
+                    const d = dist(q, o);
+                    if (d < 0.9 * L)
+                        sum += (0.9 * L - d) / L;
+                }
+        }
+        return sum;
+    };
+    const plain = overlap(placed, hard) === 0 ? overlap(placed, soft) : null;
+    if (plain === 0) {
+        for (const id of moving) {
+            const q = placed(id);
+            doc.updateAtom(id, { x: q.x, y: q.y });
+        }
+        return turnLin(ang);
+    }
+    // flipped over the line through its first two linked atoms, which stay where they are
+    const ends = [...new Set(links.map(([, b]) => b))].map(placed);
+    // (any mark a stereocentre is read from: a wedge, a hash, a bold or dashed bond, an H-Dot; a mirror image would
+    // invert it. A wedge turned over (turnedOverWedge) and an H-Dot's dot and dash swapped keep it as it was, so
+    // those are flipped with their marks turned over; a plain bold, hashed or dashed bond, drawn for perspective,
+    // isn't flipped at all)
+    const marked = [...doc.bonds.values()].filter((b) => (moving.has(b.a1) || moving.has(b.a2)) && (isWedge(b.display) || (stereoSense(b) !== null && stereoSense(b) !== 'either')));
+    const flat = marked.some((b) => !isWedge(b.display));
+    if (!flat && ends.length > 1) {
+        const u = norm(sub(ends[1], ends[0]));
+        const flip = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
+        const mirrored = (id) => add(ends[0], apply(flip, sub(placed(id), ends[0])));
+        const turned = overlap(mirrored, hard) === 0 ? overlap(mirrored, soft) : null;
+        // (a flip over the line through the first two linked atoms moves the others: when the unflipped place is free of a hard
+        // clash, a flip must not leave any new bond longer than that place gives it; when it clashes hard, the flip is all there is)
+        const lengthens = plain !== null && links.some(([a, b]) => dist(doc.atoms.get(a), mirrored(b)) > dist(doc.atoms.get(a), placed(b)) + 1e-6);
+        if (turned !== null && (plain === null || turned < plain) && !lengthens) {
+            // (an atom drawn in perspective, a chair's or a 3-D template's, has its depth turned over too, as
+            // Flip does (turnDepthsOver): mirrored on the page with its depth kept, its stereocentre would invert)
+            const deep = [];
+            for (const id of moving) {
+                const a = doc.atoms.get(id), q = mirrored(id), h = a.hDot;
+                const depth = a.depth === undefined ? undefined : -a.depth;
+                if (depth !== undefined)
+                    deep.push(id);
+                // (no 3-D place, xyz, to turn over: productDrawing leaves it off every atom it copies)
+                doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
+            }
+            for (const b of marked)
+                doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
+            if (deep.length)
+                layerByDepth(doc, deep);
+            return compose(flip, turnLin(ang));
+        }
+    }
+    if (plain !== null) {
+        for (const id of moving) {
+            const q = placed(id);
+            doc.updateAtom(id, { x: q.x, y: q.y });
+        }
+        return turnLin(ang);
+    }
+    return null;
+}
+/**
+ * Bring a structure alongside another where its one atom `mover` makes new bonds to several of
+ * the other's atoms (`anchors`), as a carbene adds to an alkene or SO2 to a diene: `mover` goes
+ * as near a bond length from each as they allow, on the side away from the rest of their
+ * structure, and its structure turns so its own bonds point on away. Gives how it was turned.
+ */
+function capAlongside(doc, anchors, mover, moving, leaving) {
+    const L = doc.style.bondLength;
+    const v = doc.atoms.get(mover);
+    const as = anchors.map((id) => doc.atoms.get(id));
+    const c = mul(as.reduce((s, a) => add(s, a), { x: 0, y: 0 }), 1 / as.length);
+    // away from the rest of the anchors' structure; else (nothing else there) the side it is drawn on
+    const rest = [...doc.fragmentOf(anchors[0])].filter((id) => !moving.has(id) && !anchors.includes(id)).map((id) => doc.atoms.get(id));
+    const g = rest.length ? mul(rest.reduce((s, a) => add(s, a), { x: 0, y: 0 }), 1 / rest.length) : null;
+    let n = g && dist(c, g) > 1e-6 * L ? norm(sub(c, g)) : perp(norm(sub(as[1], as[0])));
+    if (!g || dist(c, g) <= 1e-6 * L) {
+        if ((v.x - c.x) * n.x + (v.y - c.y) * n.y < 0)
+            n = mul(n, -1);
+    }
+    // (two anchors: along the line square to theirs, on the side found, so both new bonds are a bond long;
+    // only that line is the same distance from both)
+    if (as.length === 2 && dist(as[0], as[1]) > 1e-6 * L) {
+        const p = perp(norm(sub(as[1], as[0])));
+        const along = n.x * p.x + n.y * p.y;
+        n = Math.abs(along) > 1e-6 ? mul(p, Math.sign(along)) : ((v.x - c.x) * p.x + (v.y - c.y) * p.y < 0 ? mul(p, -1) : p);
+    }
+    const r = Math.max(...as.map((a) => dist(a, c)));
+    const nbrs = doc.neighbors(mover).filter((x) => moving.has(x.id));
+    const back = nbrs.length ? angleOf(sub(nbrs.reduce((s, x) => add(s, x), { x: 0, y: 0 }), mul(v, nbrs.length))) : null;
+    const place = (side) => {
+        const at = add(c, mul(side, Math.sqrt(Math.max(L * L - r * r, 0))));
+        const ang = back === null ? 0 : angleOf(side) - back;
+        return { ang, pts: [...moving].map((id) => { const a = doc.atoms.get(id); return { id, q: add(at, turn(sub(a, v), ang)) }; }) };
+    };
+    // a moved atom too near an atom of the other structure runs into it (but for the mover by the
+    // anchors it bonds to), as fitAlongside has it: then the other side, when that is clear. One near
+    // a third structure's atom only counts against a side (less of it is better), as there
+    const own = new Set(doc.fragmentOf(anchors[0]));
+    const hard = [...own].filter((id) => !moving.has(id)).map((id) => doc.atoms.get(id));
+    const soft = [...doc.atoms.values()].filter((x) => !moving.has(x.id) && !own.has(x.id) && !leaving.has(x.id));
+    const overlap = (pts, among, reach = 0.9) => {
+        let sum = 0;
+        for (const { id, q } of pts)
+            for (const o of among) {
+                if (id === mover && anchors.includes(o.id))
+                    continue;
+                const d = dist(q, o), r = (id === mover ? reach : 0.9) * L;
+                if (d < r)
+                    sum += (r - d) / L;
+            }
+        return sum;
+    };
+    let put = place(n);
+    const hardHere = overlap(put.pts, hard), softHere = overlap(put.pts, soft);
+    if (hardHere > 0 || softHere > 0) {
+        // (the other side is the side of the anchors' own structure: taken only where the mover is
+        // well clear of it, so not in the middle of a ring, whose atoms are all about a bond away)
+        const other = place(mul(n, -1));
+        if (overlap(other.pts, hard, 1.15) === 0 && (hardHere > 0 || overlap(other.pts, soft) < softHere))
+            put = other;
+    }
+    for (const { id, q } of put.pts)
+        doc.updateAtom(id, { x: q.x, y: q.y });
+    return turnLin(put.ang);
+}
+/** The box round some atoms and arrows (for placing what comes after them). */
+export function boxOf(doc, atoms, arrows) {
+    let b = null;
+    const grow = (p) => { b = b ? { x1: Math.min(b.x1, p.x), y1: Math.min(b.y1, p.y), x2: Math.max(b.x2, p.x), y2: Math.max(b.y2, p.y) } : { x1: p.x, y1: p.y, x2: p.x, y2: p.y }; };
+    for (const id of atoms) {
+        const a = doc.atoms.get(id);
+        if (a)
+            grow(a);
+    }
+    for (const id of arrows) {
+        const r = doc.arrows.get(id);
+        if (r)
+            for (const p of arrowPoints(r, 12))
+                grow(p);
+    }
+    return b;
+}
