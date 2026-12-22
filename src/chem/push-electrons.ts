@@ -20,6 +20,8 @@ import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwne
 import { pairCount, pairDirs } from './lone-pairs';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
+import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
@@ -89,9 +91,10 @@ const HEAVY_GROUP_14 = new Set([14, 32]);
 /** The message of an atom that would go past its octet (readPushes). */
 const PAST_OCTET = /: more than an octet\./;
 
-/** The arrows among these that push electrons, in the order they were drawn. */
+/** The arrows among these that push electrons and show, in the order they were drawn. */
 export function pushArrowsOf(doc: Doc, ids: Iterable<number>): Arrow[] {
-  return [...ids].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isPushArrow(r)).sort((a, b) => a.id - b.id);
+  const hidden = figureHeld(doc).hidden.arrows;
+  return [...ids].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isPushArrow(r) && !isHidden(r) && !hidden.has(r.id)).sort((a, b) => a.id - b.id);
 }
 
 /**
