@@ -1441,9 +1441,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const atomGrp = new Map<number, number>();
       const atoms = byAtoms ? atomsAsEdited(doc, c, toDrawn, off, atomGrp) : c.atoms.map((a) => {
         const live = fromDrawn.has(a.id) ? doc.atoms.get(fromDrawn.get(a.id)!) : undefined;
-        if (!live || (live.charge === a.charge && !!live.hideCharge === !!a.hideCharge && live.radical === a.radical && (live.isotope ?? 0) === (a.isotope ?? 0))) return a;
+        if (!live) return a;
+        // (its color, font, size and the rest of its look as they now are)
+        const kept = withLook(a, live, ATOM_LOOK);
+        if (kept !== a) changed = true;
+        if (live.charge === a.charge && !!live.hideCharge === !!a.hideCharge && live.radical === a.radical && (live.isotope ?? 0) === (a.isotope ?? 0)) return kept;
         changed = true;
-        const { hideCharge: _h, radical: _r, ...was } = a;
+        const { hideCharge: _h, radical: _r, ...was } = kept;
         return { ...was, charge: live.charge, isotope: live.isotope, ...(live.hideCharge ? { hideCharge: true } : {}), ...(live.radical ? { radical: live.radical } : {}) };
       });
       let bonds = c.bonds;
@@ -1458,6 +1462,18 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           return { ...rest, id: had?.id ?? next++, a1, a2 };
         });
         changed = true;
+      } else {
+        // (the same bonds, their color, thickness, dashes or second line's side changed by hand)
+        const liveAt = new Map<string, Bond>();
+        for (const bd of found.flatMap((g) => g.bonds)) {
+          const u = toDrawn.get(bd.a1), v = toDrawn.get(bd.a2);
+          if (u === undefined || v === undefined) continue;
+          liveAt.set(`${u},${v}`, bd);
+          // (found from its other end too, where its second line is on the other hand)
+          liveAt.set(`${v},${u}`, bd.dpos === 'left' || bd.dpos === 'right' ? { ...bd, dpos: bd.dpos === 'left' ? 'right' : 'left' } : bd);
+        }
+        bonds = c.bonds.map((b) => { const live = liveAt.get(`${b.a1},${b.a2}`); return live ? withLook(b, live, BOND_LOOK) : b; });
+        if (bonds.some((b, i) => b !== c.bonds[i])) changed = true; else bonds = c.bonds;
       }
       // (the stored signs: each matched to its copy on the diagram and moved to where that is now; one whose atoms
       // were found but whose copy is gone was deleted by hand)
@@ -2206,6 +2222,20 @@ function byMostAtoms<F extends { atoms: number[]; first: number; sig: string; co
   return { off, found, map, n: best.n, far: best.far };
 }
 
+/** What an atom's label and a bond look like: kept on a species' structure when changed by hand on the diagram. */
+const ATOM_LOOK = ['color', 'face', 'font', 's', 'just', 'showCarbon', 'marginWidth'] as const;
+const BOND_LOOK = ['color', 's', 'boldWidth', 'hashSpacing', 'marginWidth', 'bondSpacing', 'dpos', 'circle', 'plain', 'line2'] as const;
+
+/** `stored` with the look (`fields`) of its copy on the diagram: itself when they look the same. */
+function withLook<T extends object, K extends keyof T>(stored: T, live: T, fields: readonly K[]): T {
+  const flat = (v: unknown) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v || undefined);
+  const other = fields.filter((k) => flat(stored[k]) !== flat(live[k]));
+  if (!other.length) return stored;
+  const out = { ...stored };
+  for (const k of other) { if (live[k] === undefined) delete out[k]; else out[k] = live[k]; }
+  return out;
+}
+
 /**
  * The atoms of stored structure `c` as the diagram now has them (`toDrawn`: each atom there to its stored atom's
  * number, a new number for one added; `off`: the shift from the stored structure to the diagram): a stored atom
@@ -2230,7 +2260,7 @@ function atomsAsEdited(doc: Doc, c: Contents, toDrawn: Map<number, number>, off:
     if (!live) return [];
     const a = was.get(id);
     if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && (a.label ?? '') === (live.label ?? '') && (a.charge ?? 0) === (live.charge ?? 0)
-      && !!a.hideCharge === !!live.hideCharge && (a.radical ?? '') === (live.radical ?? '') && (a.isotope ?? 0) === (live.isotope ?? 0)) return [a];
+      && !!a.hideCharge === !!live.hideCharge && (a.radical ?? '') === (live.radical ?? '') && (a.isotope ?? 0) === (live.isotope ?? 0)) return [withLook(a, live, ATOM_LOOK)];
     const { id: _id, turnMorph: _t, grp, ...rest } = structuredClone(live);
     const multi = ids(rest.multi), ringOf = ids(rest.ringOf);
     return [{ ...rest, id, x: live.x - off.x, y: live.y - off.y, ...(multi ? { multi } : {}), ...(ringOf ? { ringOf } : {}), ...(grp !== undefined ? { grp: grpOf(grp) } : {}), ...(a?.turnMorph ? { turnMorph: a.turnMorph } : {}) } as Contents['atoms'][number]];

@@ -25,12 +25,17 @@ export function sourceAttr(doc: Doc, name: string): Map<number, string> {
 
 /**
  * Each atom's number as cdxmorph names it: the AtomID from the file it was read from, and for
- * atoms drawn since, numbers after the highest one in use.
+ * atoms drawn since (or carrying a number another atom has already, a copy's), numbers after the
+ * highest one in use.
  */
 export function atomNumbers(doc: Doc): Map<number, string> {
   const out = sourceAttr(doc, 'AtomID');
   let next = Math.max(0, ...[...out.values()].map(Number).filter(Number.isFinite)) + 1;
-  for (const id of [...doc.atoms.keys()].sort((a, b) => a - b)) if (!out.has(id)) out.set(id, String(next++));
+  const taken = new Set<string>();
+  for (const id of [...doc.atoms.keys()].sort((a, b) => a - b)) {
+    const v = out.get(id);
+    if (v === undefined || taken.has(v)) out.set(id, String(next++)); else taken.add(v);
+  }
   return out;
 }
 

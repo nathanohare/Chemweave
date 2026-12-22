@@ -7,20 +7,22 @@
 // and a delay, and the pane lists them in the order they play.
 
 import { foldIntoInfo } from './info-tip';
-import type { Doc } from '../model';
+import type { Doc, HighlightStyle } from '../model';
 import type { Deck } from '../deck/deck';
 import type { Selection } from '../editor/editor';
 import { selectionBox } from '../editor/arrange';
+import { padRect, paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
-import type { Rect } from '../geom';
+import type { Rect, Vec } from '../geom';
+import { fullStyle, highlightSizes } from '../render/highlight';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
   expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
 import type { View } from '../render/renderer';
-import { Player, captionParas } from '../deck/playback';
-import { isCamera, timedCamera } from '../deck/canvas';
+import { captionParas, paraBands, Player } from '../deck/playback';
+import { isCamera, timedCamera, unionRect } from '../deck/canvas';
 import { onImageReady } from '../render/images';
 
 /** Click numbers by the original animation row, using the same paragraph expansion as playback. */
@@ -151,8 +153,34 @@ export function markerBox(doc: Doc, p: Part): Rect | null {
   if (!memo || memo.version !== doc.version || memo.restores !== doc.restores) markerBoxes.set(doc, (memo = { version: doc.version, restores: doc.restores, boxes: new Map() }));
   const ids = (x: Set<number>) => [...x].join(',');
   const key = `${p.kind}|${p.para ?? ''}|${ids(p.sel.atoms)}|${ids(p.sel.bonds)}|${ids(p.sel.captions)}|${ids(p.sel.arrows)}|${ids(p.sel.shapes)}`;
-  if (!memo.boxes.has(key)) memo.boxes.set(key, selectionBox(doc, p.sel, plainMeasure(doc)));
+  // (one paragraph of a text box: its own band)
+  if (!memo.boxes.has(key)) memo.boxes.set(key, p.para !== undefined && p.sel.captions.size ? paraBands(doc, Math.min(...p.sel.captions))[p.para] ?? null : selectionBox(doc, p.sel, plainMeasure(doc)));
   return memo.boxes.get(key)!;
+}
+
+/**
+ * Where all that a part of the slide paints is: its box with its shapes' glow, shadow and reflection,
+ * and the highlights on its structures with theirs. (Text itself has no glow here.) Null for a part
+ * with no box.
+ */
+function paintedMarkerBox(doc: Doc, p: Part): Rect | null {
+  const own = markerBox(doc, p);
+  if (!own) return null;
+  let b = own;
+  for (const id of p.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s)); }
+  const L = doc.style.bondLength;
+  const lit = (o: { highlight?: string; hl?: HighlightStyle; s?: number }, ends: (Vec | undefined)[], labeled: boolean) => {
+    if (!o.highlight) return;
+    const st = fullStyle(o.hl), unit = L * (o.s ?? 1) * st.size;
+    const reach = Math.max(st.glow ? st.glowSize * unit : 0, st.line === 'none' ? 0 : st.lineWidth / 2, st.shadow ? (st.shadowDistance + st.shadowBlur / 2) * unit : 0);
+    const { disc } = highlightSizes(L * (o.s ?? 1), st.size);
+    for (const q of ends) if (q) b = unionRect(b, padRect({ x1: q.x, y1: q.y, x2: q.x, y2: q.y }, disc + reach));
+    // (grown round a label)
+    if (labeled && st.fit) b = unionRect(b, padRect(own, 0.04 * unit + reach));
+  };
+  for (const id of p.sel.atoms) { const a = doc.atoms.get(id); if (a) lit(a, [a], a.z !== 6 || !!a.label); }
+  for (const id of p.sel.bonds) { const d = doc.bonds.get(id); if (d) lit(d, [doc.atoms.get(d.a1), doc.atoms.get(d.a2)], false); }
+  return b;
 }
 
 export class AnimationUI {
@@ -941,17 +969,20 @@ export class AnimationUI {
     if (!anims.length) return;
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
+    // (an animation of one paragraph is marked at that paragraph, as it plays there; a turned text box plays whole)
+    const paras = splitParas(parts, anims.filter((a) => captionParas(doc, a.target.id)), (id) => captionParas(doc, id)?.length ?? 1);
+    const partFor = (t: AnimTarget) => (t.para === undefined ? undefined : partOf(paras, t)) ?? partOf(parts, t);
     const clicks = clickNumbers(doc, anims, parts);
     const labels = new Map<Part, string[]>();
     for (const [i, numbers] of clicks) {
-      const p = partOf(parts, anims[i].target);
+      const p = partFor(anims[i].target);
       if (!p) continue;
       const l = labels.get(p) ?? [];
       for (const n of numbers) if (!l.includes(String(n))) l.push(String(n));
       labels.set(p, l);
     }
     for (const a of anims) {
-      const p = a.trigger ? partOf(parts, a.target) : undefined;
+      const p = a.trigger ? partFor(a.target) : undefined;
       if (!p) continue;
       const l = labels.get(p) ?? [];
       if (!l.includes('⚡')) l.push('⚡');
@@ -969,7 +1000,7 @@ export class AnimationUI {
     ctx.save();
     for (const [ai, a] of anims.entries()) {
       if (a.effect !== 'path') continue;
-      const p = partOf(parts, a.target);
+      const p = partFor(a.target);
       const b = p && box(p);
       if (!p || !b) continue;
       const o = held.get(p) ?? { x: 0, y: 0 };
@@ -996,7 +1027,8 @@ export class AnimationUI {
     ctx.save();
     ctx.font = `${11 * k}px system-ui, sans-serif`;
     for (const [p, l] of labels) {
-      const b = box(p);
+      // (beside all the object paints: its glow, shadow and reflection too)
+      const b = paintedMarkerBox(doc, p);
       if (!b) continue;
       const text = l.join(', ');
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;

@@ -2119,6 +2119,8 @@ export class Doc {
    * different drawing.
    */
   restores = 0;
+  /** `version` with `restores`: what a memo of something worked out from the drawing is kept by, never the same for two different drawings here. */
+  get stamp(): string { return `${this.version}/${this.restores}`; }
   /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
   amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
