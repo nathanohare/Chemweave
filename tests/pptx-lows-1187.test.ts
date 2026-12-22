@@ -278,11 +278,11 @@ describe('actions PowerPoint has on items that have none here', () => {
 
 describe('a line with an arrowhead hidden in PowerPoint', () => {
   const line = (attrs: string, head: string) => `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="3" name="Connector 2"${attrs}/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(50, 50, 100, 40)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill>${head}</a:ln></p:spPr></p:cxnSp>`;
-  const HEAD = '<a:tailEnd type="triangle"/>', SHOWN = /hidden lines with arrowheads came in shown/;
-  it('is said to have come in shown; one with no arrowhead stays hidden', () => {
-    expect(warnings(line(' hidden="1"', HEAD)).some((w) => SHOWN.test(w))).toBe(true);
-    expect(warnings(line('', HEAD)).some((w) => SHOWN.test(w))).toBe(false);
-    expect(warnings(line(' hidden="1"', '')).some((w) => SHOWN.test(w))).toBe(false);
+  const HEAD = '<a:tailEnd type="triangle"/>';
+  it('comes in hidden with nothing to say, as one with no arrowhead does', () => {
+    expect(warnings(line(' hidden="1"', HEAD))).toEqual([]);
+    expect(contents(line(' hidden="1"', HEAD)).arrows[0].hidden).toBe(true);
+    expect(contents(line('', HEAD)).arrows[0].hidden).toBeFalsy();
     expect(contents(line(' hidden="1"', '')).shapes[0].hidden).toBe(true);
   });
 });

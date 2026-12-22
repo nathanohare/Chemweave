@@ -96,7 +96,7 @@ import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, re
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
-import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
+import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
@@ -2553,7 +2553,7 @@ export class SiMode {
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
     if (r) {
       const mono = monoisotopic(r);
-      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${r.ppm >= 0 ? '+' : '−'}${Math.abs(r.ppm).toFixed(1)} ppm)` : ''}`;
+      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${ppmText(r.ppm)})` : ''}`;
     }
     return {
       tab, compoundId: c.id, project: p.title, section: (() => { try { return p.section(c.sectionId).name; } catch { return ''; } })(),
@@ -4449,9 +4449,10 @@ export class SiMode {
     calc.append(` ${adductDisplay(adduct)}: `, el('b', '', mono.mz.toFixed(4)));
     if (r.found !== null && r.ppm !== null) {
       const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${r.matched.formula})` : '';
-      const ppm = `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm`;
+      // (an error that couldn't be calculated is shown as a problem, never with a check mark)
+      const ppm = Number.isFinite(r.ppm) ? `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm` : '';
       const bad = outOfTolerance(r);
-      calc.append(`; found ${r.found.toFixed(4)}${peak} · Δ `, el('span', bad ? 'si-bad' : 'si-good', bad ? `${ppm} (outside ±${r.tolerance} ppm)` : `${ppm} ✓`));
+      calc.append(`; found ${r.found.toFixed(4)}${peak} · Δ `, el('span', bad ? 'si-bad' : 'si-good', !ppm ? 'not calculated' : bad ? `${ppm} (outside ±${r.tolerance} ppm)` : `${ppm} ✓`));
     }
     const label = printedIonLabel(p.settings, facts, value);
     if (label.trim() !== adduct.trim()) calc.append(`; printed as ${adductDisplay(label)}`);

@@ -5,7 +5,7 @@
 
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { rasterSize } from './image-header';
+import { rasterSize, shownJpegSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -357,11 +357,11 @@ export function believableDpi(dpi: number): number | null {
   return dpi >= DPI_LEAST && dpi <= DPI_MOST ? dpi : null;
 }
 
-/** A picture's size in pixels, from its header. */
+/** A picture's size in pixels as it is shown, from its header (a photo turned by its Exif orientation: its size upright). */
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    const raster = rasterSize(b, mime);
+    const raster = mime === 'image/jpeg' ? shownJpegSize(b) : rasterSize(b, mime);
     if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch

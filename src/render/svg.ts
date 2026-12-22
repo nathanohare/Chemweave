@@ -5,6 +5,7 @@ import { EmfBox, placed, type EmfPixels } from './emf';
 import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
 import { cssString } from './css-string';
+import { turnedSvgImage } from './upright';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
 import { colorChannels } from './css-color';
@@ -45,7 +46,7 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
   const c = it.crop;
   const rx = it.radius ? ` rx="${n(it.radius)}"` : '';
   if ((!c || !(c.l || c.t || c.r || c.b)) && !rx) {
-    return `<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
+    return turnedSvgImage(it.src, it.x, it.y, it.w, it.h) ?? `<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
   }
   const k = c ?? { l: 0, t: 0, r: 0, b: 0 };
   const W = it.w / cropFraction(k.l, k.r), H = it.h / cropFraction(k.t, k.b);
@@ -54,8 +55,8 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
   // (a clip is written once, however many pictures use it)
   const clip = defined.has(id) ? '' : `<clipPath id="${id}">${rect}</clipPath>`;
   defined.add(id);
-  return clip +
-    `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
+  return clip + (turnedSvgImage(it.src, it.x - k.l * W, it.y - k.t * H, W, H, ` clip-path="url(#${id})"`) ??
+    `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`);
 }
 
 /**

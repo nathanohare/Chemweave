@@ -84,6 +84,8 @@ export class TextEditing {
    */
   guard: ((before: RichText, after: RichText) => boolean) | null = null;
   refused: () => void = () => {};
+  /** Whether the last change made was turned away. */
+  turnedAway = false;
   /** Where the text last typed or pasted here ends (-1: none since it was opened). */
   typedTo = -1;
   /** How much of the last tracked deletion stayed in place, struck through. */
@@ -238,9 +240,14 @@ export class TextEditing {
     this.redoStack.length = 0;
   }
 
-  /** Make a change (kind null: part of the change before, as while dragging, so no new undo step). */
-  private commit(kind: string | null, t: RichText, anchor: number, focus = anchor): void {
-    if (this.guard && !this.guard(this.t, t)) { this.refused(); return; }
+  /**
+   * Make a change (kind null: part of the change before, as while dragging, so no new undo step).
+   * False when the document's protection turned it away (it says so itself): a command that tells
+   * what it did asks this first (update, replace, replaceSelection, setParas and fix answer it too).
+   */
+  private commit(kind: string | null, t: RichText, anchor: number, focus = anchor): boolean {
+    this.turnedAway = !!this.guard && !this.guard(this.t, t);
+    if (this.turnedAway) { this.refused(); return false; }
     if (kind !== null) {
       // a command that changes nothing (Decrease Indent at no indent, a look already set) makes no
       // step of Undo, so Undo never seems to do nothing; a change it goes on to make (kind null)
@@ -261,23 +268,27 @@ export class TextEditing {
     this.goalX = null;
     this.lay = null;
     this.onChange('text');
+    return true;
   }
 
-  /** Put a changed text in place as one undo step (a document's style or a figure changed); kind null adds to the last step. */
-  update(t: RichText, kind: string | null = 'edit', anchor = this.anchor, focus = this.focus): void {
+  /** Whether a changed text would be let through (a protected document turns some away). */
+  allows(t: RichText): boolean { return !this.guard || this.guard(this.t, t); }
+
+  /** Put a changed text in place as one undo step (a document's style or a figure changed); kind null adds to the last step. False when it was refused (commit). */
+  update(t: RichText, kind: string | null = 'edit', anchor = this.anchor, focus = this.focus): boolean {
     const n = rt.plainText(t.runs).length;
     // (a command that gave the text the look it has: the runs as they were, so it makes no step of Undo)
     if (kind !== null && t.runs !== this.t.runs && sameRunsByValue(this.t.runs, t.runs)) t = { ...t, runs: this.t.runs };
-    this.commit(kind, { ...t, paras: fitParas(t.paras, paraCount(rt.plainText(t.runs))) }, Math.min(anchor, n), Math.min(focus, n));
+    return this.commit(kind, { ...t, paras: fitParas(t.paras, paraCount(rt.plainText(t.runs))) }, Math.min(anchor, n), Math.min(focus, n));
   }
 
   /** Put runs (and their paragraph styles, when they bring their own) in place of the selection. */
-  replaceSelection(runs: TextRun[], paras?: ParaStyle[], kind = 'paste'): void {
-    this.replace(this.start, this.end, runs, paras, kind);
+  replaceSelection(runs: TextRun[], paras?: ParaStyle[], kind = 'paste'): boolean {
+    return this.replace(this.start, this.end, runs, paras, kind);
   }
 
-  /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). */
-  replace(start: number, end: number, runs: TextRun[], paras?: ParaStyle[], kind: string | null = 'edit'): void {
+  /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). False when it was refused (commit). */
+  replace(start: number, end: number, runs: TextRun[], paras?: ParaStyle[], kind: string | null = 'edit'): boolean {
     // (nothing goes inside a citation or a slide's field, which would cut it in two)
     if (runs.length) [start, end] = rt.typedRange(this.t.runs, start, end);
     // tracked whether a step of its own or part of the one before (a paste puts its objects in first)
@@ -287,9 +298,9 @@ export class TextEditing {
       this.keptLast = got.kept;
       const stay = new Set(this.anchorsIn(start, end).map((r) => r.obj));
       if (stay.size) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && r.obj !== undefined && stay.has(r.obj) ? { ...r, rev: undefined } : r)) };
-      this.commit(kind, got.t, got.caret);
+      const made = this.commit(kind, got.t, got.caret);
       if (this.t === got.t) this.placeTyped(start, end - start - got.kept, runs);
-      return;
+      return made;
     }
     const text = this.text;
     const inserted = rt.plainText(runs), anchors = this.anchorsIn(start, end);
@@ -298,8 +309,9 @@ export class TextEditing {
       runs: rt.replaceRange(this.t.runs, start, end, [...anchors, ...runs]),
       paras: editParas(this.t.paras, text, start, end, inserted, paras),
     };
-    this.commit(kind, t, start + anchors.length + inserted.length);
+    const made = this.commit(kind, t, start + anchors.length + inserted.length);
     if (this.t === t) this.placeTyped(start, end - start - anchors.length, runs);
+    return made;
   }
 
   /** The anchors in parts of paragraphs, which stay when the text there is replaced (those of whole paragraphs go with them, as in Word). */
@@ -704,26 +716,28 @@ export class TextEditing {
   /**
    * A change that depends on each run's own look (a size stepped up from the size it has): on
    * every run in the selection, as one step of Undo; with nothing selected, on what is typed next.
+   * `range`: that stretch of the text instead of the selection, which stays where it is.
    */
-  setStyleEach(patchOf: (style: rt.RunStyle) => Partial<rt.RunStyle>): void {
-    if (this.collapsed) { this.setStyle(patchOf(this.typingStyle())); return; }
+  setStyleEach(patchOf: (style: rt.RunStyle) => Partial<rt.RunStyle>, range?: { start: number; end: number }): void {
+    const { start, end } = range ?? this;
+    if (!range && this.collapsed) { this.setStyle(patchOf(this.typingStyle())); return; }
     const edits: { start: number; end: number; patch: Partial<rt.RunStyle> }[] = [];
     let at = 0;
     for (const r of this.t.runs) {
-      const a = Math.max(this.start, at), b = Math.min(this.end, at + r.text.length);
+      const a = Math.max(start, at), b = Math.min(end, at + r.text.length);
       if (b > a) edits.push({ start: a, end: b, patch: patchOf(rt.cleanStyle(r)) });
       at += r.text.length;
     }
-    this.commit('style', { ...this.t, runs: this.restyled(rt.applyStyles(this.t.runs, edits)) }, this.anchor, this.focus);
+    this.commit('style', { ...this.t, runs: this.restyled(rt.applyStyles(this.t.runs, edits), start, end) }, this.anchor, this.focus);
   }
 
   /**
    * The selection restyled: while changes are tracked, its look before is kept as a formatting
    * change. The runs as they were when it had that look already (so it makes no step of Undo).
    */
-  private restyled(runs: TextRun[]): TextRun[] {
+  private restyled(runs: TextRun[], start = this.start, end = this.end): TextRun[] {
     const who = this.track?.();
-    const out = who && trackingFormatting() ? trackFormatting(this.t.runs, runs, this.start, this.end, who) : runs;
+    const out = who && trackingFormatting() ? trackFormatting(this.t.runs, runs, start, end, who) : runs;
     return sameRunsByValue(this.t.runs, out) ? this.t.runs : out;
   }
 
@@ -734,9 +748,9 @@ export class TextEditing {
   }
 
   /** Change the paragraphs from `first` to `last`. */
-  setParas(first: number, last: number, patch: Partial<ParaStyle>, kind: string | null): void {
+  setParas(first: number, last: number, patch: Partial<ParaStyle>, kind: string | null): boolean {
     const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => (i < first || i > last ? p : cleanPara({ ...p, ...patch })));
-    this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
+    return this.commit(kind, { ...this.t, paras }, this.anchor, this.focus);
   }
 
   /** Change each of the paragraphs from `first` to `last` by its own patch, in one change (one relayout, one step to undo). */
@@ -861,10 +875,10 @@ export class TextEditing {
 
   /**
    * Make changes found by the chemistry rules (subscripts, superscripts, italics, replaced
-   * text) as one undo step, keeping the caret where it was in the text.
+   * text) as one undo step, keeping the caret where it was in the text. False when it was refused (commit).
    */
-  fix(edits: FixEdit[], kind = 'format'): void {
-    if (!edits.length) return;
+  fix(edits: FixEdit[], kind = 'format'): boolean {
+    if (!edits.length) return true;
     let paras = this.t.paras;
     const styled: { start: number; end: number; patch: Partial<rt.RunStyle> }[] = [];
     for (const e of edits) {
@@ -876,7 +890,7 @@ export class TextEditing {
     }
     let runs = rt.applyStyles(this.t.runs, styled);
     // (nothing changed, the look was already there: no step of Undo that does nothing)
-    if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return;
+    if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return true;
     let anchor = this.anchor, focus = this.focus, typedTo = this.typedTo;
     const moved = (at: number, e: FixEdit, len: number) => (at >= e.end ? at + len - (e.end - e.start) : at > e.start ? e.start + len : at);
     const who = this.track?.();
@@ -937,8 +951,9 @@ export class TextEditing {
     // (Undo of this change leaves the word as typed: it is not changed again when the box is closed)
     const was = this.t, before = this.typedTo;
     this.typedTo = -1;
-    this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
+    const made = this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
     this.typedTo = this.t === was ? before : typedTo;
+    return made;
   }
 
   // ------------------------------------------------------------------ undo

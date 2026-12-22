@@ -378,7 +378,7 @@ export function titleOverlaps(doc: Doc, title: Caption, box: Box): boolean {
   const behind = (kind: string, id: number) => (rank.get(`${kind} ${id}`) ?? -1) < mine;
   for (const s of doc.shapes.values()) if (!s.hidden && !s.ring && !s.pin && overlaps(box, boxOf(s)) && behind('shape', s.id)) return true;
   for (const a of doc.atoms.values()) if (holds(box, a.x, a.y) && behind('structure', a.id)) return true;
-  for (const r of doc.arrows.values()) if (overlaps(box, { x1: Math.min(r.tail.x, r.head.x), y1: Math.min(r.tail.y, r.head.y), x2: Math.max(r.tail.x, r.head.x), y2: Math.max(r.tail.y, r.head.y) }) && behind('arrow', r.id)) return true;
+  for (const r of doc.arrows.values()) if (!r.hidden && overlaps(box, { x1: Math.min(r.tail.x, r.head.x), y1: Math.min(r.tail.y, r.head.y), x2: Math.max(r.tail.x, r.head.x), y2: Math.max(r.tail.y, r.head.y) }) && behind('arrow', r.id)) return true;
   return false;
 }
 
