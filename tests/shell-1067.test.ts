@@ -73,6 +73,7 @@ import { newDocument } from '../src/document/document';
 import { Workspace, type Tab, type WorkspaceHooks } from '../src/workspace';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { workspaceText } from '../src/io/workspace-file';
+import { moveStructure } from '../src/chem/move-structure';
 
 afterEach(() => { vi.restoreAllMocks(); board.clear(); disk.clear(); reads.length = 0; far.of = () => false; document.body.replaceChildren(); });
 
@@ -130,7 +131,7 @@ describe('What a drawn SMILES leaves out', () => {
       chem: { ready: true, smilesToMol: async () => ANY_BOND }, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups,
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {}, changed: () => {} },
-      placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {}, moveWithBrackets: () => {},
+      placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {}, moveStructure,
     });
     expect(await pasteReaction('C~C>>C~C', { x: 0, y: 0 })).toBe(true);
     expect(doc.bonds.size).toBe(2);

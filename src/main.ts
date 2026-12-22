@@ -1800,7 +1800,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
       return null;
     })).catch(() => null) : null;
     // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
-    const own = ownMolfile(got.text, mb);
+    const own = ownMolfile(got.text, mb), read = mb;
     // (a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
     let flatNote = '';
     if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNote = flattenNote(1); }
@@ -1808,7 +1808,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     if (told) return 'refused';
     const c = mb ? molContents(mb, [], doc.style, own) : null;
     if (c) drawing = structureDoc(c, doc.style);
-    if (c) leftOutNote = [flatNote, ...drawnLeftOut(got.text, mb!)].filter(Boolean).join(' ');
+    if (c) leftOutNote = [flatNote, ...drawnLeftOut(got.text, read!)].filter(Boolean).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
