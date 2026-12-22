@@ -197,7 +197,7 @@ describe('media in the show', () => {
 describe('Presenter View and the audience window', () => {
   it('hears media again when the audience window closes, and not when one loads again', () => {
     const d = deckOf();
-    const player = { quiet: true, order: null, noAnimation: false, useTimings: false, noNarration: false, i: 0, done: 0 };
+    const player = { quiet: true, order: null, noAnimation: false, useTimings: false, noNarration: false, i: 0, done: 0, settle: () => undefined };
     const fake = { deck: d, player, link: { send: () => undefined }, ink: null, blank: null, audience: 'window', audienceWin: null, update: () => undefined };
     const heard = (PresenterView.prototype as unknown as { heard(m: unknown): void }).heard;
     heard.call(fake, { kind: 'bye' });

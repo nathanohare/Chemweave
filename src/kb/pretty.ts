@@ -56,6 +56,9 @@ function subscripted(word: string): string {
  */
 export function prettyChem(text: string, nuclei = false): string {
   let s = text
+    // the count after a bracket with a locant in it, PO(C6H4-4-Me)2: the formula step below splits words at hyphens
+    .replace(/([A-Za-z0-9()[\]]{0,40})\(([A-Za-z0-9]{1,20}(?:-(?:\d|[omp])-[A-Za-z0-9]{1,20})+)\)(\d{1,2})(?![A-Za-z0-9])(?:([+-])(?=$|[\s,.;:)\]–/]))?/g, (all, pre: string, inner: string, n: string, c?: string) =>
+      (isFormula(`${pre}(${inner.replace(/-(?:\d|[omp])-/g, '')})${n}`) ? `${pre}(${inner})${sub(n)}${c ? (c === '+' ? '⁺' : '⁻') : ''}` : all))
     // LD50, LC50, IC50, ED50
     .replace(/\b(LD|LC|IC|ED|EC)50\b/g, (_, a: string) => a + sub('50'))
     // DMSO-d6, acetone-d6, THF-d8 (with a Unicode hyphen too, kept as written: DMSO‑d6)
@@ -63,8 +66,8 @@ export function prettyChem(text: string, nuclei = false): string {
     // formulas: a word of symbols and counts, standing alone, with a charge after it raised (NH₃⁺, Na⁺)
     .replace(/(^|[^A-Za-z0-9])([A-Z(\[](?:[A-Za-z0-9()[\]]*[A-Za-z0-9)\]])?)(?![A-Za-z0-9])(?:([+-])(?=$|[\s,.;:)\]–/]))?/g, (all, pre: string, w: string, c?: string, at?: number, whole?: string) => {
       const charge = c ? (c === '+' ? '⁺' : '⁻') : '';
-      // a locant in a name, not ozone or nitrogen: O3-(2-methylpropyl), N2-acetyl
-      const locant = LONE.has(w) && !c && whole![at! + all.length] === '-';
+      // a locant in a name, not ozone or nitrogen: O3-(2-methylpropyl), N2-acetyl, N2,N2-dimethyl, N2',N2'-dimethyl
+      const locant = LONE.has(w) && !c && (whole![at! + all.length] === '-' || (/^[NO]/.test(w) && /^'?(?:,(?:[NOSPC]?\d{1,2})'?){0,8}-/.test(whole!.slice(at! + all.length, at! + all.length + 60))));
       if (isFormula(w) && !locant) return pre + subscripted(w) + charge;
       return c && IONS.has(w + c) ? pre + w + charge : all;
     });

@@ -34,6 +34,7 @@ import type { RichField } from './rich-field';
 import { nameFields, nameFromParts, type RichName } from './rich-names';
 import { bindSizeInputs } from './size-units';
 import { minOf } from '../io/min-max';
+import { copyWasRefused } from '../io/clipboard';
 
 export type DiagramStructureHooks = EnergyStructureHooks;
 
@@ -969,6 +970,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
     /** Multi-line paste: first line inserts in current row, remaining lines become cards below it. */
     const pasteLines = (e: ClipboardEvent, i: number): void => {
+      // (after a refused copy of a drawing the text on the clipboard is older than the copy: the window says so instead)
+      if (copyWasRefused()) return;
       const t = e.clipboardData?.getData('text/plain') ?? '';
       if (!/\r?\n/.test(t)) return;
       e.preventDefault();

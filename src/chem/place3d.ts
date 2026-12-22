@@ -71,6 +71,13 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     return [cx + (x - mx) * s, cy - (y - my) * s, (z - mz) * s * near];
   };
   const unshown = redrawWedges(doc, centres, new Set(at.keys()), hydrogen);
+  // a ring fusion's H-Dot whose hydrogen now points away from the reader is an H-Dash, and back
+  for (const id of at.keys()) {
+    const a = doc.atoms.get(id)!, h = a.hDot ? hydrogen(id) : null;
+    const up = h ? h[2] - (a.depth ?? 0) : 0;
+    const mark = up > 0 ? 'dot' : 'dash';
+    if (Math.abs(up) > 1e-9 && a.hDot !== mark) doc.updateAtom(id, { hDot: mark });
+  }
   layerByDepth(doc, at.keys());
   return { unshown, ...(otherAxis ? { otherAxis } : {}) };
 }
