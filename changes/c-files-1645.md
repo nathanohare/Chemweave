@@ -5,7 +5,7 @@ Fixed: Files: a rectangle or other shape with a plain, see-through fill stays se
 Fixed: Files: a design shape whose outline was deleted in ChemDraw opens without its outline.
 Fixed: Command line: compare sees changes to a table's alignment, line width, text size and the formatting of its title and notes.
 Fixed: Command line: compare tells a bar or slash typed in a table cell from the edge of the cell.
-Fixed: Command line: compare sees a change to the look of an arrow inside a plain frame, not only to its direction.
+Fixed: Command line: compare sees a change to the style or the bend of an arrow inside a plain frame, not only to its direction.
 Fixed: Command line: convert names the empty slides of a PowerPoint file, as info does.
 Fixed: Command line: AI assistants (MCP) can give true or false as text, such as "true"; any other word is refused instead of being taken as false.
 Fixed: Command line: the tools for AI assistants (MCP) say that they take whole numbers and sizes given as text.

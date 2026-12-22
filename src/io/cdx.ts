@@ -769,8 +769,8 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
       : plain ? encode1252(v) : encodeValue(p, v);
     // (a number whose tag shows the same text is read back from the tag: exactAgain)
     if ((a.name === 'AtomNumber' && numberText(e) !== v) || a.name === 'SRULabel') { if (loses(v)) lostText++; }
-    // (a nickname, a comment, an annotation or the value of an object tag; the program's and people's names are nothing drawn)
-    else if (((p.kind === 'str' && a.name !== 'AtomNumber' && !/^(?:Creation|Modification)/.test(a.name) && !tagNumber(tagType)) || p.kind === 'genlist') && loses(v)) lostNotes++;
+    // (a nickname, a comment, an annotation or the value of an object tag; the file's own name, the program's and people's, and a page's header are nothing drawn)
+    else if (((p.kind === 'str' && a.name !== 'AtomNumber' && !/^(?:Creation|Modification)/.test(a.name) && !/^(?:CDXML|page)$/.test(e.nodeName) && !tagNumber(tagType)) || p.kind === 'genlist') && loses(v)) lostNotes++;
     if (data) writeProp(out, a.name === 'Formula' && e.nodeName === 'fragment' ? TAG_MOLE_FORMULA : p.tag, data);
   }
 }

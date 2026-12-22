@@ -1335,11 +1335,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const more = look as { headCenter?: unknown; boldWidth?: unknown; hashSpacing?: unknown };
     if (typeof more.headCenter === 'number' && more.headCenter >= 0 && more.headCenter <= 1 && arrow.headType === 'solid') arrow.headCenter = more.headCenter;
     // the notch the curve itself gives, as an arrow does: ChemDraw's own curve's, or one changed there since this
-    // program wrote it (ChemDraw's own 7/8 beside a tag that gives none says nothing changed)
+    // program wrote it (ChemDraw's own 7/8 beside a tag that gives none says nothing changed; and a tag whose notch
+    // was not written on the curve too, as files saved before it was have it, is the one to go by)
     const cs = num(c, 'ArrowheadCenterSize', 0), hs = num(c, 'HeadSize', 1000);
-    if (cs > 0 && hs > 0 && arrow.headType === 'solid') {
+    const beside = arrow.headCenter === undefined || (seen as { center?: unknown } | undefined)?.center === true;
+    if (cs > 0 && hs > 0 && arrow.headType === 'solid' && beside) {
       const told = arrow.headCenter ?? (own ? 0.875 : undefined);
-      if (told === undefined || Math.abs(cs - hs * told) > 1) { if (cs === Math.round(hs * 0.75)) delete arrow.headCenter; else arrow.headCenter = Math.min(1, cs / hs); }
+      if (told === undefined || (Math.abs(cs - hs * told) > 1 && !(arrow.headCenter === undefined && own && cs === 875))) { if (cs === Math.round(hs * 0.75)) delete arrow.headCenter; else arrow.headCenter = Math.min(1, cs / hs); }
     }
     if (arrow.line === 'bold' && lookOk('headLength', more.boldWidth)) arrow.boldWidth = more.boldWidth as number;
     if (arrow.line === 'dashed' && lookOk('headLength', more.hashSpacing)) arrow.hashSpacing = Math.max(0.1, more.hashSpacing as number);

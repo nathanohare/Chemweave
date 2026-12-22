@@ -20,13 +20,13 @@ import { cdxToCdxml, cdxmlToCdx } from '../src/io/cdx';
 import { writeBatchItem } from '../src/io/batch-convert';
 import { compareDrawings } from '../src/cli/compare';
 import { addFigure } from '../src/cli/figures';
-import { captionTexts } from '../src/cli/ops';
+import { captionTexts, structures } from '../src/cli/ops';
 import * as mcp from '../src/cli/mcp';
 import { run } from '../src/cli/main';
 import { defaultMaster, WIDE } from '../src/deck/deck';
 import { readCml, writeCml } from '../src/io/cml';
 import { sameDonorAtoms } from '../src/chem/ligand-bonding';
-import { weighLeftUnits } from '../src/chem/polymer';
+import { repeatGroups } from '../src/chem/polymer';
 import { readPlaced } from '../src/recognise/to-drawing';
 import { parseSequence, type ReadGraph, type Vocab } from '../src/recognise/molscribe';
 import { Editor } from '../src/editor/editor';
@@ -66,6 +66,8 @@ describe('ChemDraw files', () => {
     expect(notes.join(' ')).toMatch(/a nickname, comment or tag has characters a CDX file can't hold/);
     const none: string[] = [];
     cdxmlToCdx(file('plain'), none);
+    // (the file's own name is nothing drawn)
+    cdxmlToCdx(writeCdxml(readCdxml(file('plain')).doc, { cdx: true, name: '\u03b1-pinene.cdx' }), none);
     expect(none).toEqual([]);
   });
 
@@ -82,6 +84,12 @@ describe('ChemDraw files', () => {
     const d = readCdxml(cdxml(curve)).doc;
     expect([...d.arrows.values()].map((a) => a.headCenter)).toEqual([0.5]);
     for (const back of both(d)) expect([...back.arrows.values()][0].headCenter).toBeCloseTo(0.5, 2);
+    // (a file saved before the notch was written on the curve too keeps the one in its tag)
+    const own = new Doc();
+    own.edit('Arrow', () => { const { id: _id, ...a } = [...d.arrows.values()][0]; own.addArrow(a as never); });
+    const old = writeCdxml(own).replace('&quot;center&quot;:true', '&quot;was&quot;:true').replace(/ArrowheadCenterSize="\d+"/, 'ArrowheadCenterSize="875"');
+    expect(old).toContain('&quot;was&quot;');
+    expect([...readCdxml(old).doc.arrows.values()][0].headCenter).toBeCloseTo(0.5, 2);
   });
 
   it('keep how see-through a rectangle with a plain fill is', () => {
@@ -111,7 +119,11 @@ describe('the command line', () => {
 
   it('compares a table\'s alignment, line width, text size and title\'s formatting', async () => {
     expect(await status(table(), table())).toEqual(['same']);
-    expect(await status(table(), table({}, (t) => { t.rows[0][0].align = 'right'; t.rows[1][1].align = 'right'; }))).toEqual(['changed']);
+    expect(await status(table(), table({}, (t) => { t.align = ['right', 'left']; }))).toEqual(['changed']);
+    expect(await status(table(), table({ size: 14 }))).toEqual(['changed']);
+    // (a cell hidden under a merged one shows nothing, whatever it says)
+    const merged = (t: TableData) => { t.rows[0][0].span = 2; };
+    expect(await status(table({}, merged), table({}, (t) => { merged(t); t.rows[0][1].align = 'left'; }))).toEqual(['same']);
     expect(await status(table(), table({ lineW: 3 }))).toEqual(['changed']);
     expect(await status(table({ title: [{ text: 'Yields' }] }), table({ title: [{ text: 'Yields', bold: true }] }))).toEqual(['changed']);
   });
@@ -132,7 +144,11 @@ describe('the command line', () => {
     };
     const frameOf = async (b: Doc) => (await compareDrawings({ name: 'a', doc: framed({}) }, { name: 'b', doc: b })).rows.filter((r) => r.status !== 'same');
     expect(await frameOf(framed({}))).toEqual([]);
-    expect((await frameOf(framed({ headStyle: 'half' } as never))).length).toBeGreaterThan(0);
+    expect((await frameOf(framed({ headType: 'hollow' }))).length).toBeGreaterThan(0);
+    // (bent, the other way too; a straight one stored as a curve is straight)
+    expect((await frameOf(framed({ sweep: 1.5 }))).length).toBeGreaterThan(0);
+    expect((await compareDrawings({ name: 'a', doc: framed({ sweep: 1.5 }) }, { name: 'b', doc: framed({ sweep: -1.5 }) })).rows.map((r) => r.status)).toContain('changed');
+    expect(await frameOf(framed({ bez: [{ x: 1 / 3, y: 0 }, { x: 2 / 3, y: 0 }] }))).toEqual([]);
   });
 
   it('Convert names the empty slides', async () => {
@@ -168,6 +184,9 @@ describe('the command line', () => {
     const c = new Doc();
     await addFigure(c, 'chart', { type: 'column', title: 'Yield by ligand' });
     expect(captionTexts(c)).toEqual(expect.arrayContaining(['Yield by ligand', 'Yield (%)']));
+    // (a damaged chart loses its own text only)
+    delete (one(c).chart!.chart as { x?: unknown }).x;
+    expect(captionTexts(c)).toContain('Yield by ligand');
   });
 });
 
@@ -204,18 +223,20 @@ describe('ligands, polymers and variable attachments', () => {
   });
 
   it('a counterion inside a polymer\'s brackets counts in its unit', async () => {
-    const doc = new Doc(), ids: number[] = [], cross: number[] = [];
-    // CH3–[NH2⁺ Cl⁻]n–CH3, the chloride atom 3
-    doc.edit('Draw', () => { for (let i = 0; i < 4; i++) ids.push(doc.addAtom(i * 20, 0).id); cross.push(doc.addBond(ids[0], ids[1]).id, doc.addBond(ids[1], ids[2]).id); });
-    const group = { text: 'n', count: null, inner: [ids[1], ids[3]], crossing: [{ bond: cross[0], inner: ids[1], spine: 0 }, { bond: cross[1], inner: ids[1], spine: 1 }] } as never;
-    const ex = { molblock: 'mb', map: ids, bondAt: new Map<number, [number, number]>([[cross[0], [0, 1]], [cross[1], [1, 2]]]) };
-    const got = await weighLeftUnits(doc, ex, [group], async () => [
-      { atoms: [0], counts: { C: 1, H: 3 }, exact: 15, mw: 15 }, { atoms: [1], counts: { N: 1, H: 2 }, exact: 16, mw: 16, charge: 1 },
-      { atoms: [2], counts: { C: 1, H: 3 }, exact: 15, mw: 15 }, { atoms: [3], counts: { Cl: 1 }, exact: 35, mw: 35.5, charge: -1 },
-    ]);
-    expect(got).toMatchObject([{ counts: { N: 1, H: 2, Cl: 1 }, exact: 51, mw: 51.5 }]);
-    expect(got![0]!.charge ?? 0).toBe(0);
-  });
+    // CH3–[NH2⁺ Cl⁻]n–CH3, all one group, weighed by the chemistry engine itself. The unit's atoms, counted by
+    // hand from the drawing: N, 2 H and Cl; the ends are the two CH3
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0), n = doc.addAtom(14, 0, 7, { charge: 1 }), b = doc.addAtom(28, 0), cl = doc.addAtom(14, 8, 17, { charge: -1 });
+      doc.addBond(a.id, n.id); doc.addBond(n.id, b.id);
+      for (const x of [a, n, b, cl]) doc.updateAtom(x.id, { grp: 1 });
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: 7, y1: 14, x2: 7, y2: -10 } as never);
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: 21, y1: -10, x2: 21, y2: 14, repeat: 'n' } as never);
+    });
+    expect(repeatGroups(doc).map((g) => g.inner.length)).toEqual([2]);
+    const [s] = await structures(doc);
+    expect(s.formula).toBe('C2H6(ClH2N)n');
+  }, 120_000);
 
   it('the eraser and Delete on a new variable attachment\'s bond keep the atom it was dragged from', () => {
     const noop = () => undefined;
@@ -248,8 +269,8 @@ describe('Structure from Picture', () => {
   it('does not check a wedge against a SMILES that lost an atom', () => {
     const v: Vocab = { itos: ['<pad>', '<sos>', '<eos>', '<unk>', '<mask>', 'C', 'R', 'O'], offset: 8, maxx: 64, maxy: 64, special: 5, layers: 6, heads: 8, dk: 32, maxLen: 480, size: 384 };
     expect(parseSequence(v, [5, 6, 5, 2]).smilesAtomCount).toBe(3);
-    // the decoder wrote five atoms and gave four of them places; the reader finds six in the text (a letter
-    // read as another atom), so which is which isn't known
+    // the SMILES reader finds five atoms; a decoder that wrote five gave four of them places, and one that
+    // wrote six lost one in the reading, so which is which isn't known
     const graph = (count: number): ReadGraph => ({
       smiles: 'CC[C@H](Cl)Br', symbols: ['C', '[C@H]', 'Cl', 'Br'], coords: [[0, -1], [0, 0], [-1, 1], [1, 1]],
       edges: [[0, 6, 0, 0], [5, 0, 1, 1], [0, 1, 0, 0], [0, 1, 0, 0]], atomScores: [1, 1, 1, 1], confidence: 1, smilesAtoms: [1, 2, 3, 4], smilesAtomCount: count,

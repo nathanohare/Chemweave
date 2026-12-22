@@ -1091,10 +1091,11 @@ export function captionTexts(doc: Doc): string[] {
     if (text) texts.push(text.runs);
     // (lane names only where the plate shows them)
     if (plate) for (const t of [...(plate.labels ? plate.lanes.map((l) => l.label) : []), plate.note]) texts.push([{ text: t ?? '' }]);
-    if (chart) {
+    // (a damaged chart, with no axes or cells that aren't text, only loses its own text)
+    if (chart) try {
       const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
-      for (const t of [plain(c.title), plain(c.x.title), plain(c.y.title), plain(c.y2?.title), ...boxData(chart).map((s) => s.name)]) texts.push([{ text: t ?? '' }]);
-    }
+      for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title), ...boxData(chart).map((s) => s.name)]) texts.push([{ text: t ?? '' }]);
+    } catch { /* what was read of it */ }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)
     texts.push(table.title ?? []);

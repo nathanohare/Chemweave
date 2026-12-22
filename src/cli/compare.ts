@@ -14,7 +14,7 @@ import { flagsByAtom } from '../chem/chiral-flag';
 import { TWO_POINT } from '../chem/pins';
 import { chartTitles } from '../render/chart-draw';
 import { titleRunsOf, type ChartAxis } from '../sheet/chart';
-import { cellAlign, tableSize } from '../table';
+import { cellAlign, isCovered, tableSize } from '../table';
 import { savedBorders, sharedBorders, tableBorders } from '../io/cdxml-table';
 import { withHeadlessMeasure } from './figures';
 import { figureAtoms, figureKind, structureSets } from './figure-kind';
@@ -69,7 +69,8 @@ const byRow = (rows: string[]) => (new Set(rows).size === 1 ? rows[0] : rows);
  */
 function tableLines(t: TableData, lineWidth: number): Record<string, unknown> {
   const own = sharedBorders(savedBorders(t, lineWidth)), plain = sharedBorders(tableBorders(t, t.lineW ?? lineWidth));
-  if (same(own, plain)) return t.lines === 'none' && !t.style ? {} : { lineWidth: r2(t.lineW ?? lineWidth) };
+  // (a table in a PowerPoint style has the style's lines)
+  if (same(own, plain)) return t.lines === 'none' || t.style ? {} : { lineWidth: r2(t.lineW ?? lineWidth) };
   return { borders: byRow(own.map((row) => row.map((b) => [b.left, b.top, b.right, b.bottom].map(r2).join(' ')).join(', '))) };
 }
 
@@ -86,7 +87,7 @@ function tableDetails(t: TableData, style: Doc['style']): Record<string, unknown
   return {
     rows: t.rows.length, columns: t.cols.length, headings: t.head, lines: t.lines, ...tableLines(t, style.lineWidth), textSize: r2(tableSize(t, style.captionSize)),
     // (as each cell lines up, whether the file says so for the cell or for its column)
-    align: byRow(t.rows.map((r, i) => r.map((_, k) => cellAlign(t, i, k)).join(', '))),
+    align: byRow(t.rows.map((r, i) => r.map((_, k) => (isCovered(t, i, k) ? '-' : cellAlign(t, i, k))).join(', '))),
     ...(t.style ? { style: t.style } : {}), ...(looks.length ? { format: looks } : {}), ...(merged.length ? { merged } : {}), ...(title ? { title } : {}), ...(titleLook.length ? { titleFormat: titleLook } : {}), ...(note ? { notes: note } : {}), ...(noteLook.length ? { notesFormat: noteLook } : {}),
   };
 }
@@ -216,10 +217,22 @@ function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
   };
 }
 
+/** The side an arrow's line bends to, going the way it points (a two-way one along its line's angle): '' for a straight one, however it is stored. */
+function bendSide(a: Arrow): string {
+  const pts = arrowPoints(a, 24), raw = Math.atan2(a.head.y - a.tail.y, a.head.x - a.tail.x);
+  if (twoWay(a) ? raw < 0 || raw === Math.PI : pointsBack(a)) pts.reverse();
+  const p = pts[0], q = pts[pts.length - 1], long = p && q ? Math.hypot(q.x - p.x, q.y - p.y) : 0;
+  if (!(long > 0)) return 'curved';
+  const off = pts.map((v) => ((q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x)) / (long * long));
+  // (down the page is positive, so off to the right of the way it points)
+  const right = off.some((v) => v > 0.02), left = off.some((v) => v < -0.02);
+  return right && left ? 'curved both ways' : right ? 'curved right' : left ? 'curved left' : '';
+}
+
 /** An arrow's look in a few words, without where its line runs: what tells a frame's arrows apart besides their directions. */
 function arrowLook(a: Arrow): string {
-  const { curve, curved, ...d } = arrowDetails(a, { x1: 0, y1: 0, x2: 0, y2: 0 });
-  return [`${d.head}/${d.tail}`, d.headType, d.line, d.equilibrium && 'equilibrium', d.noGo && `no-go ${d.noGo}`, d.dipole && 'dipole', d.elbow ? 'elbow' : curve || curved ? 'curved' : '', d.shafts && 'two shafts', d.color].filter(Boolean).join(' ');
+  const { elbow, ...d } = arrowDetails(a, { x1: 0, y1: 0, x2: 0, y2: 0 });
+  return [`${d.head}/${d.tail}`, d.headType, d.line, d.equilibrium && 'equilibrium', d.noGo && `no-go ${d.noGo}`, d.dipole && 'dipole', elbow ? 'elbow' : bendSide(a), d.shafts && 'two shafts', d.color].filter(Boolean).join(' ');
 }
 
 /** A line, and a lone pair or its bar, look the same taken from either end. */

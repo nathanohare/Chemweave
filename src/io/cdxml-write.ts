@@ -2492,7 +2492,7 @@ class CdxmlWriter {
       const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth,
         ...(r.noGo ? { noGo: true, ...(r.noGoKind === 'hash' ? { noGoKind: 'hash' } : {}) } : {}), ...(r.dipole ? { dipole: true } : {}),
         ...(r.headCenter !== undefined ? { headCenter: r.headCenter } : {}), ...(r.line === 'bold' && r.boldWidth !== undefined ? { boldWidth: r.boldWidth } : {}), ...(r.line === 'dashed' && r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing } : {}),
-        seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
+        seen: { curveType: kinds, head: `${hs} ${aw} ${ht}`, ...(r.headCenter !== undefined && r.headType === 'solid' ? { center: true } : {}) } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
       this.writeMorph(el, r);
     } else {
