@@ -1723,10 +1723,14 @@ class RtfReader {
       case 'trowd':
         // (paragraphs read before it with no cell ended are not this row's, nor is a break in an empty one)
         if (this.maybe && !this.maybe.cells && !this.note && (this.cell.runs.length || this.maybe.breaks)) {
-          // (with only breaks before it, the paragraph after them is still the row's)
-          const inRow = !this.cell.runs.length && this.ps.intbl;
+          // (the paragraph being read, with no text yet, is still the row's, in the groups round it too: a \\trowd is often in a group of its own)
+          const inRow = this.ps.intbl && !this.paraHasText(), saved = inRow ? [...this.intblAt] : [];
           this.settleMaybe();
-          if (inRow) this.ps.intbl = true;
+          if (inRow) {
+            this.ps.intbl = true;
+            for (const k of saved) { const p = this.psStack[k]; if (p) p.intbl = true; }
+            this.intblAt = saved;
+          }
         }
         // (cells that are this row's: a \\sect in them began no section)
         if (this.maybe?.was) { this.sec = this.maybe.was.sec; this.laterSect = this.maybe.was.later; }
@@ -3017,11 +3021,12 @@ class RtfWriter {
       const at = ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 ? ps.startAt : undefined;
       const kind = ps.list === 'number' ? `n${ps.scheme ?? ''}${ps.numType ?? ''}` : 'b';
       const restarts = level > 0 && ps.list === 'number' && kinds[level] !== undefined && (kinds[level] !== kind || !!ps.restart || (at !== undefined && at !== ats[level]));
+      // (the first item at its level after one above it begins at its own start, 1 where it has none, not at that of the items before: 1, c, 2, a)
       const holds = (o: ListInst) => level >= (o.splitLevel ?? 0);
       const fitsIn = (o: ListInst) => {
         const had = o.levels.get(level);
         return level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? ''))) && !(ps.list === 'bullet' && had && had.bullet !== m.marker)
-          : !had || (had.kind === ps.list && (ps.list !== 'bullet' || had.bullet === m.marker) && !restarts && !(ps.list === 'number' && ps.startAt !== undefined && had.start !== want));
+          : !had || (had.kind === ps.list && (ps.list !== 'bullet' || had.bullet === m.marker) && !restarts && !(ps.list === 'number' && (ps.startAt !== undefined || kinds[level] === undefined) && had.start !== want));
       };
       // (the list the item is in: the one before if it fits there; else the nearest of its family that has this level and fits, as 1, bullet, a, bullet, b
       // goes back to the list of a, but not after an item above this level, which starts the level again: 1, bullet, a, 2, a is a new list; else, if the

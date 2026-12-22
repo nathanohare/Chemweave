@@ -1087,8 +1087,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (!f || !s.fit || !d) return;
     const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     const a = least(xs), b = most(xs);
-    for (let k = 0; k <= 40; k++) {
-      const x = a + ((b - a) * k) / 40, y = lift(i, x, fitAt(f, x));
+    for (const x of [...Array.from({ length: 41 }, (_, k) => a + ((b - a) * k) / 40), ...turns(i, a, b)]) {
+      const y = lift(i, x, fitAt(f, x));
       const [px, py] = at(xAxis ? X(xAxis.frac(x)) : catAt(x - 1), y);
       if (Number.isFinite(px) && Number.isFinite(py)) taken.push([px, py]);
     }

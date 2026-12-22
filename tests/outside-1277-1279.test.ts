@@ -144,6 +144,10 @@ describe('PowerPoint reader ▸ a layout\'s picture placeholder with no place of
   it('is where the master\'s text is when the master has no picture placeholder, as before', () => {
     expect(pics(read(ph(2, 1, ''), masterBody))).toEqual([[10, 20, 300, 200]]);
   });
+  it('passes over a master\'s picture placeholder that has no place itself', () => {
+    expect(pics(read(ph(2, 1, ''), ph(3, 1, '') + masterBody))).toEqual([[10, 20, 300, 200]]);
+    expect(pics(read(ph(2, 1, ''), ph(3, 1, '') + ph(4, 7, xf(500, 100, 200, 150)) + masterBody))).toEqual([[500, 100, 200, 150]]);
+  });
   it('is no placeholder of the layout where neither has a place, rather than an inch at the corner', () => {
     expect(pics(read(ph(2, 1, '') + ph(5, 2, xf(500, 100, 200, 150)), '', 2))).toEqual([[500, 100, 200, 150]]);
   });
@@ -174,6 +178,7 @@ describe('RTF writer ▸ a nested numbered item after a bullet at its own level 
   it('with Restart Numbering on the item after the bullet', () => same([num(0), num(1), num(1), dot(1), num(1, { restart: true }), num(1)], ['1.', 'a.', 'b.', '•', 'a.', 'b.']));
   it('with a Start At the list before the bullet also had', () => same([num(0), num(1, { startAt: 3 }), num(1, { startAt: 3 }), dot(1), num(1, { startAt: 3 })], ['1.', 'c.', 'd.', '•', 'c.']));
   it('with a Start At of its own', () => same([num(0), num(1), dot(1), num(1, { startAt: 2 })], ['1.', 'a.', '•', 'b.']));
+  it('a nested item after a higher item begins at a., not at the Start At of the nested items before', () => same([num(0), num(1, { startAt: 3 }), num(1, { startAt: 3 }), num(0), num(1), num(1)], ['1.', 'c.', 'd.', '2.', 'a.', 'b.']));
   it('a bullet one level further in still lets the numbers go on', () => same([num(0), num(1), dot(2), num(1), num(0)], ['1.', 'a.', '•', 'b.', '2.']));
 });
 
@@ -217,6 +222,15 @@ describe('RTF reader ▸ a break in an empty paragraph marked as a cell, before 
   });
   it('the text after it with no \\intbl said again is still in the row', () => {
     expect(cellsOf(read('{\\rtf1\\pard\\intbl\\sect\\trowd\\cellx2000\\cellx4000 A\\cell B\\cell\\row\\pard After\\par}'))).toEqual([['A', 'B']]);
+  });
+  it('a \\trowd in a group of its own, with no \\intbl after it, keeps its row\'s text', () => {
+    for (const word of ['sect', 'page']) {
+      expect(cellsOf(read(`{\\rtf1 Before\\par\\pard\\intbl\\${word}{\\trowd\\cellx2000\\cellx4000}A\\cell B\\cell\\row\\pard After\\par}`)), word).toEqual([['A', 'B']]);
+      expect(cellsOf(read(`{\\rtf1 Before\\par\\pard\\intbl\\${word}{\\trowd\\cellx2000\\cellx4000}{A\\cell }{B\\cell }{\\row}\\pard After\\par}`)), word).toEqual([['A', 'B']]);
+    }
+  });
+  it('a space before the break is a paragraph of its own, and the row keeps its text', () => {
+    expect(cellsOf(read('{\\rtf1\\pard Before\\par\\pard\\intbl  \\page\\trowd\\cellx2000\\cellx4000 A\\cell B\\cell\\row\\pard After\\par}'))).toEqual([['A', 'B']]);
   });
 });
 
