@@ -10,6 +10,7 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
+import { waterBoils, withoutSolutions } from '../chem/source-values';
 import { ESTIMATE_NOTE, readBoilingPoint } from '../chem/boiling-point';
 import { readDensity, readFlashPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
@@ -310,14 +311,15 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   if (c) {
     m('density', readDensity(c.density, c.title));
     // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
-    const bp = readBoilingPoint(c.boilingPoint);
+    // (a solution's values left out, as Physical Constants does: 111 °C is hypochlorite solution's)
+    const bp = readBoilingPoint(c.boilingPoint.map(withoutSolutions).filter((t) => !waterBoils(readTemperature([t]) ?? 0, t, r.smiles)));
     if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.from ? { from: bp.from } : {}) };
-    m('mp', readTemperature(c.meltingPoint));
-    const vp = readPressureAt(c.vaporPressure ?? []);
+    m('mp', readTemperature(c.meltingPoint.map(withoutSolutions)));
+    const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
     // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
     const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20;
     if (vp && isFinite(vp.kPa) && !gas) out.vp = { v: vp.kPa, measured: true, at: vp.at, ...(vp.q ? { q: vp.q } : {}) };
-    m('flash', readFlashPoint(c.flashPoint ?? []));
+    m('flash', readFlashPoint((c.flashPoint ?? []).map(withoutSolutions)));
     m('ri', readRefractiveIndex(c.refractiveIndex ?? []));
   }
   const p = r.props;

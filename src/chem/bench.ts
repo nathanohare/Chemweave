@@ -3,7 +3,7 @@
 // "0.9819 g/cu cm at 20 °C", "20.8 mm Hg at 25 °C"), and the lab calculations the Analysis panel
 // shows (the mass and volume of 0.5 mmol, say).
 
-import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, isBulk, ownPart, readVaporPressure, toCelsius, withLeadingZero } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, isBulk, ownPart, readVaporPressure, solutionNamed, toCelsius, waterVapor, withLeadingZero } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -114,7 +114,7 @@ export function readDensity(texts: string[], name = ''): number | null {
       for (const m of t.matchAll(DENSITY)) {
         const end = m.index! + m[0].length;
         const at = end - m[0].length + m[0].indexOf(m[1]);
-        if (isGas(t, at, end) || isBulk(t.slice(0, at), t.slice(end)) || anotherSubstance(t.slice(end), name)) continue;
+        if (isGas(t, at, end) || /critical/i.test(t.slice(0, at)) || solutionNamed(t.slice(0, at)) || isBulk(t.slice(0, at), t.slice(end)) || anotherSubstance(t.slice(end), name)) continue;
         const v = toNum(m[1]);
         const u = m[2].toLowerCase();
         // g/L is how a gas's density is written; kg/m³ under 10 (0.01 g/mL) is a gas's too
@@ -183,14 +183,15 @@ export function readPressure(texts: string[]): number | null {
 /**
  * A vapor pressure in kPa, the temperature it was measured at (°C, null when the text doesn't say)
  * and the < > ~ written before it: "20.8 mm Hg at 25 °C", "0.03 atm (20 °C)", "<0.01 mm Hg". A
- * range's first number is read. A value is taken before a limit another source gives.
+ * range's first number is read. A value is taken before a limit another source gives. A solution's is
+ * left out, and with the compound's `smiles` its water's (waterVapor).
  */
-export function readPressureAt(texts: string[]): { kPa: number; at: number | null; q: string } | null {
+export function readPressureAt(texts: string[], smiles = ''): { kPa: number; at: number | null; q: string } | null {
   let limit: { kPa: number; at: number | null; q: string } | null = null;
   for (const raw of texts) {
-    if (anotherSubstance(raw)) continue;
+    if (anotherSubstance(raw) || solutionNamed(raw)) continue;
     const r = readVaporPressure(raw, true);
-    if (!r) continue;
+    if (!r || waterVapor(kPaOf(r.v, r.unit) / 0.133322, smiles)) continue;
     // (a number written negative is kept so, "-5 kPa": it is no pressure, and is not to look like one)
     const got = { kPa: kPaOf(/^\s*[−-]/.test(raw) ? -r.low : r.low, r.unit), at: r.atC, q: r.q };
     if (r.q !== '<' && r.q !== '>') return got;

@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownPart, qualifier, readVaporPressure, toCelsius } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownPart, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -182,7 +182,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   const t = text.replace(/\s+/g, ' ').trim();
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
-  const p = t.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca ');
+  const own = withoutSolutions(t);
+  const p = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca ');
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean };
   const hits: Hit[] = [];
   for (const m of p.matchAll(TEMP)) {
@@ -239,7 +240,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   }
   const value = shown(q, a, range);
   // a value worked out from °F or K, or a source that says more: its own text behind the "i"
-  const converted = (h.unit === 'F' || h.unit === 'K') || t !== p && /±|\+\s*\/|\+\s*or/i.test(t);
+  const converted = own !== t || (h.unit === 'F' || h.unit === 'K') || t !== p && /±|\+\s*\/|\+\s*or/i.test(t);
   const note = converted || (b !== null && range === null) || saysMore(p, h.at, h.end, { flash: kind === 'flash', sameC: a }) ? noteText(t) : null;
   return { value, note };
 }
@@ -281,7 +282,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const about = t.slice(end, segEnd).split(/\.\s+(?=[A-Z])/)[0];
     if (isBulk(t.slice(start, at), about)) continue;
     // (nor a solution's, "1.26 at 23 °C /TECHNICAL 47% WATER SOLUTION/", or another salt's)
-    if (anotherSubstance(about, name)) continue;
+    if (anotherSubstance(about, name) || solutionNamed(t.slice(start, at))) continue;
     // (a number with no unit read and a unit of mass per volume after it that this reading doesn't
     // take, "1.2 g/dL", "1.2 (g/L)": that is the number's unit, not g/mL; "1050 (kg/m3)" is kg/m³)
     const after3 = m[3] ? null : unitAfterNumber(t.slice(end).replace(SLASH_REMARK, ' '));
@@ -319,14 +320,12 @@ const rowLinks = (row: Record<string, Cell>): KbSource[] => {
   return r ? links(r) : [];
 };
 
-/** A vapor pressure that can be the compound's own: over 1 mmHg for a salt of sodium, potassium or the like is its solution's water (sodium silicate's 18). */
-const ownVapor = <T extends { mmHg: number }>(vr: T | null, smiles: string | null): T | null =>
-  vr && vr.mmHg > 1 && /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba)\+/.test(smiles ?? '') ? null : vr;
-
 /** A Physical Constants row. */
 export function constantsRow(r: CompoundRecord): Record<string, Cell> {
   const mp = tempCell(r.mp?.text), bp = tempCell(r.bp?.text, 'bp'), density = densityCell(r.density?.text, r.name), flash = tempCell(r.flash?.text, 'flash');
-  const vr = r.vp && !anotherSubstance(r.vp.text, r.name) ? ownVapor(vpRead(r.vp.text), r.smiles) : null;
+  if (bp && waterBoils(Number.parseFloat(String(bp.value)), r.bp!.text, r.smiles)) { bp.value = null; bp.note = noteText(r.bp!.text.replace(/\s+/g, ' ').trim()); }
+  const own = r.vp && !anotherSubstance(r.vp.text, r.name) && !solutionNamed(r.vp.text) ? vpRead(r.vp.text) : null;
+  const vr = own && !waterVapor(own.mmHg, r.smiles) ? own : null;
   // a pressure over 1 atm, or given only as more than 1 atm (">1 atm"), is a gas's; so is just 1 atm,
   // with no temperature, for a compound that boils below room temperature (ethane's "760 [mm Hg]")
   const gas = vr !== null && vr.q !== '<' && (vr.mmHg > 760 || (vr.mmHg === 760 && (vr.q === '>' || (vr.atC === null && typeof bp?.value === 'number' && bp.value < 20))));

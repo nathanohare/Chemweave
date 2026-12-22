@@ -79,6 +79,19 @@ describe('1458: a phase label in reagent text', () => {
     expect(names('CO2 (s) in acetone')).toEqual(['CO2 (s) in acetone']);
     expect((await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap: caption(doc, 'NH3 (l) at reflux'), species: [] }], analyze))[0].formula).toBe('read');
   });
+  it('what follows a phase is its own reagent\'s: the next reagent, the amounts and the pressure are kept', async () => {
+    const rows = async (text: string) => {
+      const doc = new Doc(), cap = caption(doc, text, { x: 140, y: 90 });
+      // (as stepMembers gives it: text read whole as one species is a reagent, else it is parted into reagents and conditions)
+      const sp = reagentSpecies(doc, cap);
+      expect(sp, text).toBeNull();
+      return (await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap, species: [] }], analyze)).map((r) => [r.role, r.name, r.equiv, r.formula]);
+    };
+    expect(await rows('HCl (g) in dioxane (2 equiv, 4 M), MeOH')).toEqual([['Reagent', 'HCl (g) in dioxane', 2, 'read'], ['Reagent', 'MeOH', undefined, 'read']]);
+    expect(await rows('NH3 (l) at reflux, NaBH4')).toEqual([['Reagent', 'NH3 (l) at reflux', undefined, 'read'], ['Reagent', 'NaBH4', undefined, 'read']]);
+    expect(await rows('HCl (g) in dioxane (2 equiv)')).toEqual([['Reagent', 'HCl (g) in dioxane', 2, 'read']]);
+    expect(await rows('EtOH, H2 (g) at 1 atm (1.5 equiv), Pd/C, 5 h')).toEqual([['Reagent', 'EtOH', undefined, 'read'], ['Reagent', 'H2 (g) at 1 atm', 1.5, 'read'], ['Reagent', 'Pd/C', undefined, undefined], ['Conditions', '5 h', undefined, undefined]]);
+  });
   it('and Copy Reaction as SMILES counts it too', () => {
     const doc = new Doc();
     doc.edit('a', () => doc.addArrow({ tail: { x: 100, y: 100 }, head: { x: 220, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 }));

@@ -41,9 +41,11 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // as stepMembers says)
       if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
       for (const piece of reagentPieces(name)) {
-        if (isCondition(piece.name) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
+        // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
+        const bare = withoutPhase(piece.name);
+        if (isCondition(bare) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        const sp = w.cap?.chem === false ? null : readSpecies(withoutPhase(piece.name));
+        const sp = w.cap?.chem === false ? null : readSpecies(bare);
         if (!sp) { rows.push(row); continue; }
         read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
       }

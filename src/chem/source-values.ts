@@ -186,6 +186,13 @@ export function isBulk(before: string, after: string): boolean {
 export const SLASH_REMARK = /\/\s*(?!(?:cu|cubic|c?m|c?m[23³]|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)(?:\d+(?:,\d+)*-)?[A-Za-z(][^/°]{0,200}\/(?=[\s.,;)]|$)/g;
 /** A remark that starts with a solution's strength: "/30% in water/", "/51% w/v aqueous technical/". */
 const STRENGTH = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//;
+/**
+ * A solution's value said without slashes: "(14% aqueous solution, 20 °C)", "111 °C in solution", "at 20 °C in
+ * water solution", "at 760 mm Hg (water)"; "(100% solution)" is the compound itself.
+ */
+const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%[^()]{0,30}\b(?:solutions?|solns?)\b|(?:\b(?:in|for|of|as|over) (?:an? |the )?(?:water|aqueous|saturated)|(?:[CFK]|Hg|\d)\)? in) (?:solutions?|solns?)\b|\( ?water ?\)/i;
+/** A solution named before its values: "Solution: 225 °F", "88% solution: 42 °C"; "100% solution:" is the compound itself. */
+const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
 const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
 /**
  * Whether the remark after a value says it is another substance's: a solution's ("/Aqueous soln/"),
@@ -194,10 +201,26 @@ const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?
  */
 export function anotherSubstance(after: string, name = ''): boolean {
   const own = name.toLowerCase();
-  if (DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
+  if (IN_SOLUTION.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
   for (const [remark] of after.matchAll(SLASH_REMARK)) {
     if (DISSOLVED.test(remark)) return true;
     if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !own.includes(w))) return true;
   }
   return false;
 }
+
+/** Whether the text before a value, or a whole text, names a solution as what it is of. */
+export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
+
+/**
+ * A source's text without the parts, between its semicolons, that give a solution's value: "Anhydrous: 35 °C;
+ * 88% solution: 42 °C" keeps the first, and "40 °C /Ammonium sulfide solution/" nothing.
+ */
+export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !solutionNamed(part) && !anotherSubstance(part)).join(';');
+
+/** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
+const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;
+/** Whether a vapor pressure (mm Hg) can't be the compound's own: over 1 mm Hg for a salt of sodium, potassium or the like is its solution's or hydrate's water (sodium silicate's 18). */
+export const waterVapor = (mmHg: number, smiles: string | null | undefined): boolean => mmHg > 1 && METAL_SALT.test(smiles ?? '');
+/** Whether a boiling point (°C) can't be the compound's own: one from 90 to 130 °C for such a salt is its solution's (aluminum sulfate's 101), unless the source says it decomposes or sublimes there. */
+export const waterBoils = (c: number, text: string, smiles: string | null | undefined): boolean => c >= 90 && c <= 130 && METAL_SALT.test(smiles ?? '') && !/dec(?:omp|\b)|sublim/i.test(text);

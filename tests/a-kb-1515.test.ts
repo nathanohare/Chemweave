@@ -74,7 +74,7 @@ describe('issue 1515: vapor pressures', () => {
 describe('issue 1515: flash points and densities', () => {
   it('the closed-cup flash point is taken when both are in one clause', () => {
     expect(flash('24.4 °C (Tag open cup), 17.8 °C (Tag closed cup)')).toBe(17.8);
-    expect(flash('Solution: 225 °F (open cup), 132 °F (closed cup)')).toBe(55.6);
+    expect(flash('225 °F (open cup), 132 °F (closed cup)')).toBe(55.6);
     expect(flash('110 °C (open cup) ... 118 °C (closed cup)')).toBe(118);
     expect(flash('Open cup: 38 °C, closed cup: 28 °C')).toBe(28);
     expect(flash('104 °F (40 °C) CLOSED CUP, 150 °F (66 °C) OPEN CUP')).toBe(40);
