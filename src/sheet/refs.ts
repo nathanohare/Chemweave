@@ -83,6 +83,18 @@ export const fitsOnSheet = (r: Range): boolean => r.r1 >= 0 && r.c1 >= 0 && r.r2
 
 export const rangesOverlap = (a: Range, b: Range): boolean => a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2;
 
+/** The parts of a block outside another (up to four: above, below, left and right of it). */
+export function rangeMinus(a: Range, b: Range): Range[] {
+  if (!rangesOverlap(a, b)) return [a];
+  const out: Range[] = [];
+  if (a.r1 < b.r1) out.push({ r1: a.r1, c1: a.c1, r2: b.r1 - 1, c2: a.c2 });
+  if (a.r2 > b.r2) out.push({ r1: b.r2 + 1, c1: a.c1, r2: a.r2, c2: a.c2 });
+  const r1 = Math.max(a.r1, b.r1), r2 = Math.min(a.r2, b.r2);
+  if (a.c1 < b.c1) out.push({ r1, c1: a.c1, r2, c2: b.c1 - 1 });
+  if (a.c2 > b.c2) out.push({ r1, c1: b.c2 + 1, r2, c2: a.c2 });
+  return out;
+}
+
 export const sameRange = (a: Range, b: Range): boolean => a.r1 === b.r1 && a.c1 === b.c1 && a.r2 === b.r2 && a.c2 === b.c2;
 
 /** Number of cells in a range. */
@@ -113,6 +125,19 @@ export function fixSheetName(name: string, others: readonly string[] = []): stri
     const t = `${cut(b, 31 - String(n).length - 3)} (${n})`;
     if (!sheetNameProblem(t, others)) return t;
   }
+}
+
+/** A list of references split at its commas, those inside a quoted sheet name ('Run 1, 2'!A1) left alone. */
+export function splitAreas(text: string): string[] {
+  const out: string[] = [];
+  let from = 0, quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    // (a ' in the name is written twice, so it closes and opens again)
+    if (text[i] === "'") quoted = !quoted;
+    else if (text[i] === ',' && !quoted) { out.push(text.slice(from, i)); from = i + 1; }
+  }
+  out.push(text.slice(from));
+  return out;
 }
 
 /** A sheet name as a formula writes it: quoted when it has spaces or other characters. */

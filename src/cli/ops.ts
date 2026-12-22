@@ -12,7 +12,7 @@ import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
-import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
+import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
@@ -26,13 +26,13 @@ import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
 import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
-import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
+import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, svgPng, type PngOptions } from './png';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
-import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
@@ -226,7 +226,7 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   if (kind === 'smiles' || (kind !== 'name' && (!/\s/.test(t) || cxSmiles(t)))) {
     // (only a SMILES the engine can't read falls through; an engine that broke is told, so a valid SMILES isn't taken for a name)
     const mb = await smilesToMol(t).catch((e) => { if (e instanceof EngineBrokeError || e instanceof WebAssembly.RuntimeError) throw e; return null; });
-    if (mb) { const note = cxLeftOutNote(t); return { molblock: mb, smiles: t, warnings: note ? [note] : [], attach: [] }; }
+    if (mb) return { molblock: mb, smiles: t, warnings: drawnLeftOut(t, mb), attach: [] };
     if (kind === 'smiles') throw new Error(`The SMILES "${t}" could not be read (check valences, ring closures and brackets).`);
   }
   const r = parseReply(await parseName(cleanName(t)));
@@ -709,11 +709,12 @@ export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOption
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
+  const labels = CHEMISTRY_ONLY.has(format) ? [] : await labelsReady(out.doc);
   const w = await writeDrawingAs(out, format, png, o);
   // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
   // one the writer couldn't draw out is in its own notes)
   const turned = figureTransformNote(d, format);
-  const notes = [...w.notes, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
+  const notes = [...w.notes, ...labels, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 

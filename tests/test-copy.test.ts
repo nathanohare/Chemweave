@@ -61,7 +61,7 @@ describe('starting a test copy', () => {
     // every command that reaches the rest of the computer refuses first
     for (const [file, commands] of Object.entries({
       'clipboard.rs': ['clipboard_write', 'clipboard_read', 'clipboard_formats'], 'print.rs': ['print_page'], 'xtb.rs': ['xtb_version', 'xtb_run'],
-      'zotero.rs': ['zotero_post', 'zotero_activate'], 'file_types.rs': ['file_types_set', 'file_types_defaults'], 'ole.rs': ['ole_register', 'ole_object_folder'],
+      'zotero.rs': ['zotero_post', 'zotero_activate'], 'file_types.rs': ['file_types_set', 'file_types_defaults'], 'ole.rs': ['ole_register', 'ole_refresh', 'ole_object_folder'],
       'open_dialog.rs': ['open_shared_dialog'], 'lib.rs': ['open_inspector', 'portable_download_update', 'portable_install_update'],
     })) for (const c of commands) expect(/^\s*(if )?crate::test_copy::(refuse|on)\(|^\s*(if )?test_copy::(refuse|on)\(/.test(rust(file).split(`fn ${c}(`)[1].split(/\{\r?\n/).slice(1).join('{\n')), c).toBe(true);
   });

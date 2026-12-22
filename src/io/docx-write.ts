@@ -70,7 +70,7 @@ import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, 
 import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
-  BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
+  BIB_MARK, CHART_NAME, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
 import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
@@ -914,7 +914,7 @@ class DocxWriter {
         if (runs.some((r) => r.text)) lastContent = { at: plain.at, table: false };
       } else {
         out.push(await this.paragraph(main, ps, runs, listNum, p, sectXml));
-        plain = sectXml ? null : { p, at: out.length - 1 };
+        plain = sectXml || !out[out.length - 1].endsWith('</w:p>') ? null : { p, at: out.length - 1 };
         if (runs.some((r) => r.text)) lastContent = { at: out.length - 1, table: false };
       }
       lastWasTable = false;
@@ -1147,7 +1147,39 @@ class DocxWriter {
     }
   }
 
-  private async paragraph(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false, cmtAt: { at: number; own: boolean } = { at: index, own: true }, note?: { /** The notes' style. */ st: NamedStyle; /** The note's number, before its first paragraph's text. */ lead: string }): Promise<string> {
+  /** The relationships written to the embedded parts kept (KeptParts.chunks), by the part they are from and the key. */
+  private chunkIds = new Map<string, string | null>();
+  /** An embedded part kept as it was, in its place (w:altChunk), or '' when this document doesn't have it (its stand-in copied from another). */
+  private chunkXml(main: string, id: number): string {
+    const key = chunkKey(this.t.objects[id]);
+    const kept = key ? this.t.kept?.chunks?.[key] : undefined;
+    if (!key || !kept) return '';
+    const at = `${main}|${key}`;
+    let rid = this.chunkIds.get(at);
+    if (rid === undefined) {
+      // (in a folder of its own, so no part written later has its name)
+      const n = this.chunkIds.size + 1;
+      const to = (path: string) => `word/embedded${n}/${path.replace(/^word\/embedded\d+\//, '')}`;
+      rid = writeTree(this.pkg, { ...kept.tree, path: to(kept.tree.path), parts: kept.tree.parts.map((p) => ({ ...p, path: to(p.path) })), rels: kept.tree.rels.map((r) => ({ ...r, from: to(r.from), target: r.external ? r.target : to(r.target) })) }, main);
+      this.chunkIds.set(at, rid);
+    }
+    return rid ? `<w:altChunk r:id="${rid}">${kept.pr ?? ''}</w:altChunk>` : '';
+  }
+
+  /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else after it. */
+  private async paragraph(...[main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest]: Parameters<DocxWriter['paragraphXml']>): Promise<string> {
+    const xmls = new Map<TextRun, string>();
+    if (!bodyOnly && this.t.kept?.chunks) for (const r of runs) {
+      const x = r.obj !== undefined ? this.chunkXml(main, r.obj) : '';
+      if (x) xmls.set(r, x);
+    }
+    if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest);
+    const left = runs.filter((r) => !xmls.has(r)), chunks = [...xmls.values()].join('');
+    if (left.some((r) => r.text)) return await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest) + chunks;
+    return `${breakBefore(ps, index === 0)}${chunks}${sectXml ? `<w:p><w:pPr>${sectXml}</w:pPr></w:p>` : ''}`;
+  }
+
+  private async paragraphXml(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false, cmtAt: { at: number; own: boolean } = { at: index, own: true }, note?: { /** The notes' style. */ st: NamedStyle; /** The note's number, before its first paragraph's text. */ lead: string }): Promise<string> {
     const t = this.t;
     // a heading the contents lists: the bookmark its line links to, round it (as Word's _Toc ones)
     if (index >= 0 && !bodyOnly && this.tocTargets.has(index) && !ps.marks?.includes(tocMark(index))) ps = { ...ps, marks: [...(ps.marks ?? []), tocMark(index)] };
@@ -1636,6 +1668,8 @@ class DocxWriter {
     }
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
+    // (the stand-in of an embedded part kept, where that part can't be written: its words)
+    if (chunkKey(o)) return run(rPr, shown);
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
     if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.wordMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
@@ -1869,7 +1903,7 @@ class DocxWriter {
     }
     blockTo(undefined);
     // (Word's text boxes end with a paragraph, after any table in them, as its cells do)
-    if (lastTable) ps.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
+    if (lastTable || ps[ps.length - 1]?.endsWith('</w:altChunk>')) ps.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
     this.shownN = outer;
     const N = styleOf(this.t, {});
     const lines = o.runs.reduce((a, r) => a + (r.text.match(/\n/g)?.length ?? 0), 1);
@@ -2515,7 +2549,7 @@ class DocxWriter {
         this.shownN = outer;
         blockTo(undefined);
         // (Word's cells end with a paragraph, after any table in them)
-        if (lastTable || !paras.length) paras.push('<w:p/>');
+        if (lastTable || !paras.length || !/<\/w:p>$|<w:p\/>$/.test(paras[paras.length - 1])) paras.push('<w:p/>');
         // a heading row that doesn't repeat, where neither a style nor a rule under it says it is one:
         // a hidden bookmark at the start of its first cell (HEAD_MARK, read back by docx-read.ts)
         if (r < tab.head && !cells.length && tab.noRepeat && !styled && tab.lines !== 'acs') {

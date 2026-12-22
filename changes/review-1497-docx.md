@@ -3,7 +3,7 @@ Fixed: Document: a drawn table whose title or notes were changed in Word shows t
 Fixed: Document: symbols put in with Insert ▸ Symbol in a Word header or footer are no longer lost.
 Fixed: Document: outlines in a theme color on Word shapes, text boxes and pictures open in that color instead of black.
 Fixed: Document: Word figures aligned to the middle or bottom of the page or margins open there instead of at the top.
-Fixed: Document: web pages, Rich Text, plain text and Word files embedded in a Word file by another program are read into the document, and anything embedded that can't be read is mentioned.
+Fixed: Document: web pages, Rich Text, plain text and Word files embedded in a Word file by another program are read into the document, and anything embedded that can't be read, or is too much to show, is kept in the saved Word file with a line of text in its place.
 Fixed: Document: a Word arrow flipped on its own opens pointing the right way, and a note says when a turned or flipped shape or text box was aligned upright.
 Fixed: Document: page numbers set to start at 0 in a Word file's first section start at 0.
 Fixed: Document: a Word footnote or endnote with a custom mark shows only that mark, isn't counted, and keeps the mark when saved to Word.

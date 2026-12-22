@@ -7,6 +7,7 @@ import { openReview, pixelsPng, type FoundPicture } from './import-review';
 import { pickDrawings, type PagePreview } from './import-pick';
 import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWithAi, PACK_MB, type ReadResult } from '../recognise/reader';
 import { checkRead, type Checked, type Engine } from '../recognise/check';
+import { afterSmiles, closedSmiles } from '../chem/reaction-io';
 import { engineDownText } from '../chem/engine-down';
 import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from '../recognise/picture';
 import { findDrawings, isProse, type Box } from '../recognise/find';
@@ -189,7 +190,7 @@ export async function importPdfDrawings(host: ImportHost, found: FoundPicture[],
     pages,
     found,
     readers,
-  }).finally(() => { for (const p of pages) if (p.url.startsWith('blob:')) URL.revokeObjectURL(p.url); });
+  }).finally(() => { freePages(pages); });
   if (!picked || !picked.chosen.length) return;
   const how = picked.reader === 'ai' ? 'ai' : 'here';
   if (how === 'here' && !ready && !await downloadReader()) return;
@@ -295,6 +296,11 @@ async function pagePicture(page: HTMLCanvasElement): Promise<string> {
   return blob ? URL.createObjectURL(blob) : c.toDataURL('image/jpeg', 0.85);
 }
 
+/** Lets go of the pages' pictures, which are no longer shown. */
+function freePages(pages: PagePreview[]): void {
+  for (const p of pages) if (p.url.startsWith('blob:')) URL.revokeObjectURL(p.url);
+}
+
 /** Pages read at most in one go (a thesis is read a part at a time). */
 export const MOST_PAGES = 40;
 
@@ -317,12 +323,12 @@ export function pageRender(w: number, h: number): { scale: number; gap: number }
  */
 export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Promise<[number, number] | null>, progress: (msg: string) => void): Promise<{ found: FoundPicture[]; pages: PagePreview[]; leftOut: number[] } | null> {
   const { pdfjs, task, leftOut: lacks } = await pdfTask(bytes);
+  const pages: PagePreview[] = [];
   try {
     const pdf = await task.promise;
     const range = pdf.numPages > 1 ? await pick(pdf.numPages) : [1, 1] as [number, number];
     if (!range) return null;
     const found: FoundPicture[] = [];
-    const pages: PagePreview[] = [];
     const leftOut: number[] = [];
     for (let n = range[0]; n <= range[1]; n++) {
       progress(`Looking for structures on page ${n} of ${range[1]}…`);
@@ -361,6 +367,10 @@ export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Pr
       page.cleanup();
     }
     return { found, pages, leftOut };
+  } catch (e) {
+    // (the pictures of the pages read before the one that failed are shown nowhere)
+    freePages(pages);
+    throw e;
   } finally {
     void task.destroy();
   }
@@ -384,7 +394,8 @@ export async function readForEditing(host: ImportHost, p: Pixels): Promise<{ res
   host.flash(how === 'here' ? 'Reading the picture…' : `Reading the picture with ${aiName(host.ai()).split(',')[0]}…`, 60000);
   try {
     const result = how === 'here' ? await localReader.read(p) : await readWithAi(host.ai(), pixelsPng(p));
-    const molblock = result.kind === 'smiles' && result.smiles ? await host.chem.smilesToMol(result.smiles) : null;
+    // (part of an answer is not drawn: there is no window here to say what was left out)
+    const smiles = result.kind === 'smiles' ? closedSmiles(result.smiles) : '', molblock = smiles && !afterSmiles(smiles) ? await host.chem.smilesToMol(smiles) : null;
     return { result, molblock };
   } catch (e) {
     host.flash(`The picture could not be read: ${e instanceof Error ? e.message : String(e)}`, 8000);

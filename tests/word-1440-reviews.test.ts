@@ -11,6 +11,9 @@ import { readRtf, writeRtf } from '../src/io/rtf';
 import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
 import { ommlToTex } from '../src/document/math';
 import { blankRef } from '../src/document/references';
+import { PackageReader } from '../src/io/ooxml';
+import { readTree } from '../src/io/kept-parts';
+import { fromDataUrl } from '../src/render/images';
 import * as rt from '../src/richtext';
 
 const NSS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -92,13 +95,13 @@ describe('a note with a mark of its own', () => {
 
 // ---------------------------------------------------------------- Word files
 
-function wordFile(body: string, parts: Record<string, string> = {}, rels = ''): Uint8Array<ArrayBuffer> {
+function wordFile(body: string, parts: Record<string, string | Uint8Array> = {}, rels = ''): Uint8Array<ArrayBuffer> {
   return new Uint8Array(zipSync({
     '[Content_Types].xml': u8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'),
     '_rels/.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`),
     'word/document.xml': u8(`<?xml version="1.0"?><w:document ${NSS}><w:body>${body}<w:sectPr/></w:body></w:document>`),
     'word/_rels/document.xml.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`),
-    ...Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, u8(v)])),
+    ...Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, typeof v === 'string' ? u8(v) : v])),
   }));
 }
 
@@ -158,7 +161,133 @@ describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 
     expect(lines[2]).toMatch(/1.*Example J/);
     expect(lines[3]).toMatch(/2.*Example J/);
     expect(lines[4]).toBe('End');
+    // (the citations in it as the numbers they show, not as ones whose reference is missing)
+    expect(lines[0]).toBe('One1 two2');
   });
+  // (made-up references, in the field codes of each program: an item of CSL-JSON, and EndNote's XML)
+  const complex = (instr: string, result: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${instr.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t xml:space="preserve">${result}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  const csl = (id: string) => JSON.stringify({ citationID: id, citationItems: [{ id, itemData: { id, type: 'article-journal', title: `Title ${id}`, author: [{ family: 'Doe', given: 'J.' }], issued: { 'date-parts': [[2020]] } } }], properties: { noteIndex: 0 } });
+  const zotero = (id: string, text: string) => complex(`ADDIN ZOTERO_ITEM CSL_CITATION ${csl(id)}`, text);
+  const mendeley = (id: string, text: string) => complex(`ADDIN CSL_CITATION ${csl(id)}`, text);
+  const endnote = (id: string, text: string) => complex(`ADDIN EN.CITE <EndNote><Cite><Author>Doe</Author><Year>2020</Year><RecNum>${id}</RecNum><record><rec-number>${id}</rec-number><ref-type name="Journal Article">17</ref-type><contributors><authors><author>Doe, J.</author></authors></contributors><titles><title>Title</title></titles><dates><year>2020</year></dates></record></Cite></EndNote>`, text);
+  const para = (x: string) => `<w:p>${x}</w:p>`, word = (s: string) => `<w:r><w:t xml:space="preserve">${s}</w:t></w:r>`;
+  const embedBody = (body: string) => readDocx(wordFile('<w:altChunk r:id="rIdA"/>', { 'word/a.docx': wordFile(body) }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.docx"/>`));
+  it.each([['Zotero', zotero], ['Mendeley', mendeley], ['EndNote', endnote]] as const)('citations of %s in an embedded Word file keep the text they show there', async (_n, cite) => {
+    const { doc } = await embedBody(para(word('One ') + cite('5', '[5]') + word(' and two ') + cite('6', '[6]') + word('.')) + para(word('Many ') + cite('7', '[5\u20137]') + word('.'))
+      + `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr/>${para(word('Cell ') + cite('5', '[5]'))}</w:tc></w:tr></w:tbl>` + para(word('By name ') + cite('8', '(Doe, 2020)')));
+    expect(shown(doc)).toMatch(/^One \[5\] and two \[6\]\.\nMany \[5\u20137\]\.\n[^]*\nBy name \(Doe, 2020\)$/);
+    expect(JSON.stringify(doc.objects)).toContain('[5]');
+    expect(Object.values(doc.objects).some((o) => o.kind === 'cite')).toBe(false);
+  });
+  it.each([['Zotero', 'ADDIN ZOTERO_BIBL {"uncited":[]} CSL_BIBLIOGRAPHY'], ['Mendeley', 'ADDIN Mendeley Bibliography CSL_BIBLIOGRAPHY'], ['EndNote', 'ADDIN EN.REFLIST']])('the bibliography of %s in an embedded Word file keeps its text', async (_n, instr) => {
+    const { doc } = await embedBody(para(word('Text ') + zotero('5', '[5]')) + para(complex(instr, '5. Doe, J. Example J. 2020, 1, 2.')) + para(word('End')));
+    expect(shown(doc)).toBe('Text [5]\n5. Doe, J. Example J. 2020, 1, 2.\nEnd');
+  });
+  /** The embedded parts of a saved file, each with the text round its place. */
+  const embeddedIn = (file: Uint8Array) => {
+    const zip = unzipSync(file), xml = strFromU8(zip['word/document.xml']), rels = strFromU8(zip['word/_rels/document.xml.rels']);
+    const target = new Map([...rels.matchAll(/<Relationship [^>]*>/g)].map(([r]) => [/ Id="([^"]+)"/.exec(r)![1], / Target="([^"]+)"/.exec(r)![1]]));
+    return [...xml.matchAll(/<w:altChunk r:id="([^"]+)"/g)].map((m) => zip[`word/${target.get(m[1])}`]);
+  };
+  it('a part too large to show is kept in its place, and saved as it was, again and again', async () => {
+    const big = `<p>${'<b>x</b><i>y</i>'.repeat(120_000)}</p>`;
+    const file = (body: string) => wordFile(body, { 'word/a.html': big }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.html"/>`);
+    const chunk = '<w:altChunk r:id="rIdA"><w:altChunkPr><w:matchSrc/></w:altChunkPr></w:altChunk>';
+    const table = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr/>${chunk}<w:p/></w:tc></w:tr></w:tbl>`;
+    let got = await readDocx(file(para(word('Before')) + chunk + para(word('Between')) + chunk + table + para(word('After'))));
+    expect(got.warnings.some((w) => /stands in its place, and saving as a Word document keeps/.test(w))).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      expect(shown(got.doc)).toMatch(/^Before\n\[Embedded content not shown\]\nBetween\n\[Embedded content not shown\]\n[^]*After$/);
+      expect(got.doc.runs.length).toBeLessThan(20);
+      const saved = await writeDocx(got.doc, deps);
+      const parts = embeddedIn(saved);
+      expect(parts.map((p) => strFromU8(p) === big)).toEqual([true, true, true]);
+      // (one copy, not one for each place, nor one more for each save)
+      expect(Object.keys(unzipSync(saved)).filter((n) => n.includes('embedded'))).toEqual(['word/embedded1/word/a.html']);
+      const xml = strFromU8(unzipSync(saved)['word/document.xml']);
+      expect(xml).toMatch(/Before<\/w:t><\/w:r><\/w:p><w:altChunk r:id="[^"]+"><w:altChunkPr><w:matchSrc\/>/);
+      expect(xml).toMatch(/<\/w:altChunk><w:p\/><\/w:tc>|<\/w:altChunk><w:p>(?:(?!<w:p>).)*<\/w:p><\/w:tc>/);
+      expect(xml).not.toContain('not shown');
+      got = await readDocx(saved);
+    }
+    // deleted here, it is not saved
+    const out = await writeDocx({ ...got.doc, runs: [{ text: 'Before' }], paras: [{}] }, deps);
+    expect(embeddedIn(out)).toEqual([]);
+  }, 60_000);
+  it('a part of a kind not read, and one embedded in an embedded Word file, are kept too', async () => {
+    const odd = 'binary\u0000data';
+    const rel = (t: string) => `<Relationship Id="rIdA" Type="${R}aFChunk" Target="${t}"/>`;
+    const inner = wordFile(para(word('Inner')) + '<w:altChunk r:id="rIdA"/>' + para(word('End')), { 'word/b.txt': odd }, rel('b.txt'));
+    for (const file of [wordFile('<w:altChunk r:id="rIdA"/>', { 'word/b.txt': odd }, rel('b.txt')), wordFile('<w:altChunk r:id="rIdA"/>', { 'word/a.docx': inner }, rel('a.docx'))]) {
+      const { doc } = await readDocx(file);
+      expect(shown(doc)).toContain('[Embedded content not shown]');
+      expect(embeddedIn(await writeDocx(doc, deps)).map((p) => strFromU8(p))).toEqual([odd]);
+    }
+  });
+  it('an embedded .docx whose type says XML, as the Open XML SDK writes it, is kept byte for byte', async () => {
+    const main = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+    const types = (part: string) => `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/${part}" ContentType="${main}"/></Types>`;
+    // (a zip that is no Word file, so it isn't shown; one that is no zip; and text in another character set, or with a byte order mark)
+    const other = zipSync({ 'a.bin': new Uint8Array(5000).map((_, i) => (i * 7919) % 256) });
+    for (const [name, bytes] of [['a.docx', other], ['a.docx', new Uint8Array([0x50, 0x4b, 3, 4, 0xff, 0, 0x80, 1])], ['a.xml', new Uint8Array([0x3c, 0x61, 0x3e, 0xe9, 0, 0x3c])], ['a.xml', new Uint8Array([0xef, 0xbb, 0xbf, 0x3c, 0x61, 0x3e, 0])]] as const) {
+      let file = wordFile('<w:altChunk r:id="rIdA"/>', { [`word/${name}`]: bytes, '[Content_Types].xml': types(`word/${name}`) }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="${name}"/>`);
+      for (let i = 0; i < 2; i++) {
+        const { doc } = await readDocx(file);
+        expect(shown(doc)).toContain('[Embedded content not shown]');
+        file = new Uint8Array(await writeDocx(doc, deps));
+        const [part] = embeddedIn(file);
+        expect(part.length).toBe(bytes.length);
+        expect(part.every((x, k) => x === bytes[k])).toBe(true);
+      }
+    }
+  }, 60_000);
+  it('any other kept part that says XML and isn\'t keeps its bytes, and one that is stays text', () => {
+    const files = { '[Content_Types].xml': u8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bin" ContentType="application/xml"/><Default Extension="xml" ContentType="application/xml"/></Types>'),
+      'a/zip.bin': new Uint8Array([0x50, 0x4b, 3, 4, 0xff, 0x80]), 'a/text.xml': u8('<a>é</a>'), 'a/mark.xml': u8('\ufeff<a/>') };
+    const pkg = new PackageReader(new Uint8Array(zipSync(files)));
+    const zip = readTree(pkg, 'a/zip.bin')!.parts[0];
+    expect(zip.xml).toBeUndefined();
+    expect([...fromDataUrl(zip.data!).bytes]).toEqual([...files['a/zip.bin']]);
+    expect(readTree(pkg, 'a/text.xml')!.parts[0].xml).toBe('<a>é</a>');
+    expect(readTree(pkg, 'a/mark.xml')!.parts[0].xml).toBe('<a/>');
+  });
+  it('a stand-in copied to another document is its words', async () => {
+    const { doc } = await embed('b.txt', 'binary\u0000data');
+    const xml = strFromU8(unzipSync(await writeDocx({ ...doc, kept: undefined }, deps))['word/document.xml']);
+    expect(xml).toContain('[Embedded content not shown]');
+    expect(xml).not.toMatch(/altChunk|EMBEDDED/);
+  });
+  it('a citation in an embedded Word file comes as the text it shows, in a footnote as well', async () => {
+    const d = newDocument();
+    const ref = { ...blankRef(), id: 'a', type: 'article', authors: ['Doe, J.'], title: 'First', journal: 'Example J.', year: '2020', volume: '1', pages: '2' };
+    const inner = { ...d, runs: [{ text: 'Text' }, { obj: 1, text: '\ufffc' }, { text: '.' }, { obj: 2, text: '\ufffc' }, { text: '\n' }, { obj: 4, text: '\ufffc' }], paras: [{}, {}], references: [ref],
+      objects: { 1: { kind: 'cite', refs: ['a'] }, 2: { kind: 'note', runs: [{ text: 'See ' }, { obj: 3, text: '\ufffc' }] }, 3: { kind: 'cite', refs: ['a'] }, 4: { kind: 'bib' } } } as unknown as DocText;
+    const { doc } = await embedWord(inner);
+    expect(JSON.stringify([doc.runs, doc.objects])).not.toContain('[?]');
+    expect(shown(doc)).toMatch(/^Text1\./);
+    expect(rt.plainText(notesOf(doc)[0].runs)).toMatch(/^See .*\d/);
+  });
+  it('a small part of many short runs embedded many times takes time in step with its runs, and no more than a limit', async () => {
+    const open = async (times: number, k = 300) => {
+      const start = performance.now();
+      const { doc, warnings } = await readDocx(wordFile('<w:p><w:r><w:t>Before</w:t></w:r></w:p>' + '<w:altChunk r:id="rIdA"/>'.repeat(times), { 'word/a.html': `<p>${'<b>x</b><i>y</i>'.repeat(k)}</p>` }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.html"/>`));
+      return { ms: performance.now() - start, runs: doc.runs.length, lost: warnings.some((w) => /could not be read here/.test(w)) };
+    };
+    await open(10);
+    const some = await open(50), more = await open(250), most = await open(1500, 1500);
+    expect([some.lost, more.lost, most.lost]).toEqual([false, false, true]);
+    expect(more.runs).toBeGreaterThan(4.9 * some.runs);
+    expect(most.runs).toBeLessThan(210_000);
+    // (5 times the runs: 25 times as long if it grew with their square)
+    expect(more.ms).toBeLessThan(15 * Math.max(some.ms, 50));
+    expect(most.ms).toBeLessThan(15_000);
+  }, 60_000);
+  it('a web page of more markup than can be put in is left out, not read', async () => {
+    const start = performance.now();
+    const { warnings } = await embed('a.html', `<p>${'<b>x</b><i>y</i>'.repeat(1_000_000)}</p>`);
+    expect(warnings.some((w) => /could not be read here/.test(w))).toBe(true);
+    expect(performance.now() - start).toBeLessThan(10_000);
+  }, 60_000);
   it('a small part of blank lines embedded many times is refused quickly', async () => {
     const start = performance.now();
     const { doc, warnings } = await readDocx(wordFile('<w:p><w:r><w:t>Before</w:t></w:r></w:p>' + '<w:altChunk r:id="rIdA"/>'.repeat(1500), { 'word/a.txt': '\n'.repeat(20000) }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="a.txt"/>`));

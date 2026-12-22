@@ -18,6 +18,14 @@ export const OBJECT_LOST_NOTE = "An embedded object's own data could not be read
 /** Said when a removed background or sharpening can't be worked into the picture Word or PowerPoint shows: the picture is saved without it. */
 export const PICTURE_EFFECTS_NOTE = 'A picture was saved without its removed background or sharpening, which could not be worked in.';
 
+const PIVOT_LOST = ', so only its cells were saved, as values.';
+
+/** Said when a PivotTable can't be saved as one, and why. */
+export const pivotLostText = (name: string, why: string): string => `The PivotTable "${name}" ${why}${PIVOT_LOST}`;
+
+/** Whether a note says a PivotTable was saved as plain cells (told to the person once by AutoSave too, as a picture not kept is). */
+export const isPivotLostNote = (note: string): boolean => note.startsWith('The PivotTable "') && note.endsWith(PIVOT_LOST);
+
 /** Whether a note a writer gave is one of these (the save is then told to the person once, AutoSave too, as a picture or object that was not kept). */
 export function isPictureNote(note: string): boolean {
   return note === PICTURE_LOST_NOTE || note === PICTURE_STANDIN_NOTE || note === PICTURE_STANDIN_FLAT_NOTE || note === PICTURE_STANDIN_OBJECT_NOTE || note === OBJECT_LOST_NOTE || note === PICTURE_EFFECTS_NOTE;

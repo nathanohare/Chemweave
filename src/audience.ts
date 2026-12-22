@@ -5,7 +5,7 @@
 import './old-webkit';
 import { isTauri } from '@tauri-apps/api/core';
 import { Player } from './deck/playback';
-import { ShowLink, deckFromData, type ShowMessage } from './deck/show-link';
+import { ShowLink, deckFromData, takeLabels, type ShowMessage } from './deck/show-link';
 import { registerBundledFonts } from './fonts';
 import { onImageReady } from './render/images';
 import { ShowInk } from './ui/show-ink';
@@ -70,13 +70,16 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     size();
     // (straight to the steps the presenter has shown: clicking through them would only start every other one)
     player.show(m.i, { done: m.done, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
+  } else if (m.kind === 'labels') {
+    for (const [i, labels] of player ? m.slides : []) takeLabels(player!.deck, i, labels);
+    player?.labelsCame();
   } else if (m.kind === 'next') player?.next();
   else if (m.kind === 'prev') player?.prev();
   else if (m.kind === 'go' && player) {
     const p = player;
     // the presenter's show went on by itself: to where it now is, whatever this window was in the middle of
     if (m.done !== undefined) p.follow(m.i, m.done, m.transition);
-    else p.show(m.i, { atEnd: m.atEnd, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
+    else p.show(m.i, { atEnd: m.atEnd, transition: m.transition, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
   }
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {
@@ -89,6 +92,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     if (!player.clickMedia(x, y)) player.fireTrigger(x, y);
   }
   else if (m.kind === 'fly') player?.flyTo(m.key, m.go);
+  else if (m.kind === 'look') player?.lookAt(m.view);
   else if (m.kind === 'ink') ink?.setSlideInk(m.i, m.strokes);
   else if (m.kind === 'laser') ink?.showLaser(m.p);
   else if (m.kind === 'bye') void end();
@@ -96,8 +100,9 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
 
 window.addEventListener('resize', size);
 window.addEventListener('keydown', (e) => {
+  // in a browser, F11 or F fills the screen (the projector) from here: F11 by the browser itself, so it is left to it
+  if (!isTauri() && e.key === 'F11') return;
   e.preventDefault();
-  // in a browser, F11 or F fills the screen (the projector) from here
   if (!isTauri() && (e.key === 'f' || e.key === 'F')) { void document.documentElement.requestFullscreen?.(); return; }
   // (with the keys held with it: Ctrl+P there picks the pen here, not P)
   link.send({ kind: 'key', key: e.key, ...(e.ctrlKey ? { ctrl: true } : {}), ...(e.shiftKey ? { shift: true } : {}), ...(e.altKey ? { alt: true } : {}), ...(e.metaKey ? { meta: true } : {}) });

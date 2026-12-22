@@ -11,7 +11,7 @@ import type { CiteStyle, Reference } from '../document/references';
 import type { CiteFormat } from '../document/cite-styles';
 import type { ChartBox } from '../sheet/chart-box';
 import type { CiteManager } from '../document/live-cites';
-import type { FigureFrame, FromPicture } from '../document/document';
+import type { DocObject, FigureFrame, FromPicture } from '../document/document';
 
 export const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 export const WP_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
@@ -225,6 +225,16 @@ export const CHART_NAME = 'Chart';
 export const CITE_FIELD = 'ADDIN CHEMILLUSTRATOR_CITE';
 /** The field instruction of something of the linked SI (a compound's ID, a label, a page): ` ADDIN CHEMILLUSTRATOR_SI id c-1a2b3c4d `, showing its last text. */
 export const SI_FIELD = 'ADDIN CHEMILLUSTRATOR_SI';
+/** The instruction of what stands in the text for a part embedded in the file (w:altChunk) that is not shown here: KeptParts.chunks' key after it. */
+export const CHUNK_FIELD = 'ADDIN CHEMILLUSTRATOR_EMBEDDED';
+/** What it shows. */
+export const CHUNK_TEXT = '[Embedded content not shown]';
+/** The key of the embedded part a stand-in is for, or null for any other object. */
+export function chunkKey(o: DocObject | undefined): string | null {
+  return o?.kind === 'field' && o.code === 'word' && o.instr?.startsWith(` ${CHUNK_FIELD} `) ? o.instr.slice(CHUNK_FIELD.length + 2).trim() : null;
+}
+/** The relationship to a part embedded in the text (ECMA-376 Part 1, 11.3.1 Alternative Format Import Part). */
+export const CHUNK_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk';
 /** Bookmarks round a bibliography's paragraphs (hidden in Word: they start with _). */
 export const BIB_MARK = '_ChemBib';
 

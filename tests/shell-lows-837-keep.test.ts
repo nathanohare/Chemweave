@@ -63,7 +63,7 @@ describe('Restore Version ▸ the tab as it is now, kept first', () => {
 
 describe('Restore Version ▸ a tab with no changes since it was saved', () => {
   it('keeps no second copy of what is kept already, so the oldest version isn’t pushed out', async () => {
-    const tab = { id: 1, name: 'Data.csv', mode: 'sheet', ref: { kind: 'path', path: '/w/Data.csv' }, stamp: null, dirty: false } as unknown as Tab;
+    const tab = { id: 1, name: 'Data.csv', mode: 'sheet', ref: { kind: 'path', path: '/w/Data.csv' }, stamp: { modified: 5000, size: 5 }, dirty: false } as unknown as Tab;
     const keeper = keeperFor(tab, {
       copyOf: async () => ({ name: 'Data.xlsx', data: bytes('the whole workbook') }), token: () => 0,
       openAs: async () => tab,
@@ -76,6 +76,7 @@ describe('Restore Version ▸ a tab with no changes since it was saved', () => {
     const [, old] = await keeper.versions.list('/w/Data.csv');
     // the file on disk is the newest version saved
     disk.bytes = bytes('a,b,c');
+    disk.stamp = { modified: 5000, size: 5 };
     const restore = (keeper as unknown as { restoreVersion(t: Tab, k: string, v: unknown): Promise<boolean> }).restoreVersion.bind(keeper);
     expect(await restore(tab, '/w/Data.csv', old)).toBe(true);
     expect((await keeper.versions.list('/w/Data.csv')).map((v) => v.how)).toEqual(['saved', 'saved']);

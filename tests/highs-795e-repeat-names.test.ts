@@ -80,7 +80,7 @@ describe('names, alt text and compound keys draw numbered repeat groups out', ()
     const body = (start: string, end: string) => { const i = main.indexOf(start); expect(i).toBeGreaterThan(-1); return main.slice(i, main.indexOf(end, i)); };
     const toName = body('async function structureToName(', 'todo.push(');
     expect(toName).toMatch(/drawnOutMolfile\(doc, salt\.atoms, \{ species: placeSpecies\(doc, salt\.ions, m0\), enhanced: true \}\)/);
-    expect(toName).toMatch(/ex\.repeatLeft\) \{ unreadable = REPEAT_LEFT_NAME/);
+    expect(toName).toMatch(/ex\.repeatLeft\) \{ skip\(REPEAT_LEFT_NAME\); continue;/);
     // (with its stereo groups, enhanced: true, and its grouped ions: assistantSmilesEach, run in tests/a-structure-1166.test.ts)
     const assistant = body('const smilesOf = async (frags: Set<number>[])', ';\n');
     expect(assistant).toMatch(/assistantSmilesEach\(doc, frags, /);

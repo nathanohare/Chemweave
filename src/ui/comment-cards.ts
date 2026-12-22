@@ -116,6 +116,8 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   };
   box.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    // (Enter and Escape meant for an input method's word are its own)
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); finish(!value && !!read().text.trim()); }
   });
@@ -123,7 +125,9 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   // (the file keys, Ctrl+S, take what is typed first)
   box.addEventListener('change', () => finish(true));
   // keys typed here are the comment's, not the page's
-  for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) box.addEventListener(ev, (e) => e.stopPropagation());
+  // (a paste goes on to the window, which leaves it to the box, but in the Windows app types in the SMILES
+  // of a drawing copied as an object for Word, whose clipboard has no plain text for the box to paste)
+  for (const ev of ['keyup', 'keypress', 'copy', 'cut'] as const) box.addEventListener(ev, (e) => e.stopPropagation());
   return { el: box, focus };
 }
 

@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { launch } from '../bench/browser.mjs';
 import { a11yProblems, compareA11y } from './a11y-check.mjs';
+import { inkReviewProblems } from './ink-review-check.mjs';
 import { desktopStub, essentialProblems, SWEEP, sweepEssentials, TOUCH } from './essentials-check.mjs';
 import { motionProblems } from './motion-check.mjs';
 
@@ -511,6 +512,9 @@ try {
   await showTab('design');
   const page2 = await page.locator('#overlay').boundingBox();
   await rightClick('Design page right-click', page2.x + page2.width / 2, page2.y + page2.height / 2);
+
+  step('Convert Ink with AI: a result changed in the drawing tools and put back, alone and in split screen (scripts/ink-review-check.mjs)');
+  for (const p of await inkReviewProblems(browser, URL)) fail(p);
 
   step('accessibility: axe and the keyboard alone, in Light and Dark Gray (scripts/a11y-check.mjs)');
   // (in a fresh page, as `node scripts/a11y-check.mjs` runs it, so the lines match scripts/a11y-known.mjs)

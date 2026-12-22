@@ -499,11 +499,11 @@ const multiple = (m: Mol, i: number) => m.nbrs[i].some((n) => n.order === 2 || n
 const sp2 = (m: Mol, i: number) => (m.atoms[i].z === 6 || m.atoms[i].z === 7) && multiple(m, i);
 
 /**
- * An N with three single bonds and no charge that is flat, its lone pair shared with a double or
+ * An N with three single bonds (one of them may be to a hydrogen that isn't drawn) and no charge that is flat, its lone pair shared with a double or
  * aromatic bond beside it (not `other`'s, the axis's far end): a lactam's, an amide's, a pyrrole's or an
  * indole's. A bond from it to a ring can be a chiral axis as a biaryl's C–C bond is.
  */
-const flatN = (m: Mol, i: number, other: number) => m.atoms[i].z === 7 && !m.atoms[i].charge && m.nbrs[i].length === 3 && !m.atoms[i].h
+const flatN = (m: Mol, i: number, other: number) => m.atoms[i].z === 7 && !m.atoms[i].charge && m.nbrs[i].length + m.atoms[i].h === 3 && m.atoms[i].h < 2
   && m.nbrs[i].every((n) => n.order === 1) && m.nbrs[i].some((n) => n.to !== other && sp2(m, n.to));
 
 export interface AxialTags {
@@ -527,7 +527,8 @@ function axesAt(m: Mol, i: number, inRing: (bond: number) => boolean, skipped: R
   const end = (k: number, other: number) => sp2(m, k) || (nitrogen && flatN(m, k, other));
   if (b.order === 1 && end(b.a, b.b) && end(b.b, b.a) && !inRing(i)) {
     const ga = twoGroups(m, b.a, [b.b]), gb = twoGroups(m, b.b, [b.a]);
-    if (!ga || !gb || ga[1] < 0 || gb[1] < 0) return [];
+    // (a flat carbon with a hydrogen, an aldehyde's, turns freely; a secondary anilide's N–H is an end)
+    if (!ga || !gb || (ga[1] < 0 && sp2(m, b.a)) || (gb[1] < 0 && sp2(m, b.b))) return [];
     return [{ a: { atom: b.a, groups: ga }, b: { atom: b.b, groups: gb }, viaGroup: true }];
   }
   if (b.order !== 2) return [];
@@ -561,17 +562,21 @@ function axesAt(m: Mol, i: number, inRing: (bond: number) => boolean, skipped: R
 
 /**
  * Every axis in a molfile with its label. Atoms in `skip` (inside abbreviations) are never an axis end.
- * `nitrogen`: also the axes that end at an amide's or a pyrrole's N, which the drawing gives no label
- * (to compare two drawings of a molecule, flip-mirror.ts).
+ * `nitrogen`: also the axes that end at an amide's or a pyrrole's N: `'rings'` only where it joins the
+ * N to a ring (an N-aryl lactam, indole or anilide) or to another flat N, for the labels on the drawing, and
+ * `true` every one, to compare two drawings of a molecule (flip-mirror.ts). As for any axis, there is a label
+ * only where the drawing marks the axis with wedges (the maintainer's choice).
  */
-export function axialTags(molblock: string, skip: readonly number[] = [], nitrogen = false): AxialTags {
+export function axialTags(molblock: string, skip: readonly number[] = [], nitrogen: boolean | 'rings' = false): AxialTags {
   const out: AxialTags = { bonds: [], atoms: [] };
   const m = readMol(molblock);
   if (!m || !m.bonds.some((b) => b.stereo === 1 || b.stereo === 6)) return out;
   const skipped = new Set(skip);
   const rings = ringBonds(m);
   m.bonds.forEach((b, i) => {
-    for (const x of axesAt(m, i, (k) => rings.has(k), skipped, nitrogen)) {
+    for (const x of axesAt(m, i, (k) => rings.has(k), skipped, !!nitrogen)) {
+      // (an amide's own N–C(=O) bond, which turns, isn't labeled: its flat carbon is in no ring with the axis's groups)
+      if (nitrogen === 'rings' && x.viaGroup && [x.a, x.b].some((e) => sp2(m, e.atom) && !m.nbrs[e.atom].some((n) => rings.has(n.bond))) && [x.a, x.b].some((e) => !sp2(m, e.atom))) continue;
       // (an alkylidenecycloalkane only when the ring's two ways round from the double bond are the
       // same: otherwise the double bond is E or Z and the atom across is a stereocentre)
       if (x.sides && rankPair(m, x.sides[0], x.sides[1], x.sides[2]) !== 0) continue;

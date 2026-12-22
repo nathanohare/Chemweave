@@ -24,7 +24,7 @@ import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { listItems, listsAll, parseToc, tocEntries } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
-import { readPictureFx } from './picture-xml';
+import { readPictureFx, withLayerFx } from './picture-xml';
 import { DEFAULT_MARGINS, builtInStyle, resolveTable, type TableStyleDef } from '../document/table-styles';
 import { keepDirectBorders, readBorder, readBorders, readLook as readTableLook, readMargins, readRowHeight, readTableFloat, readTableStyle, readTableWidth, sameStyle, styleIsRich } from './docx-table-styles';
 import { cleanBorders } from '../document/para-borders';
@@ -57,7 +57,7 @@ import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote,
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
-import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
+import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
 import { citationNumbers, citationTexts, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
@@ -74,7 +74,7 @@ import { applyColorMods, dmlFraction, themeColorHex, wordTintShade } from './dml
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
-import { elementXml, readKeptParts, type ContentControl, type KeptParts } from './kept-parts';
+import { elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
@@ -82,9 +82,10 @@ import { chordLocal } from '../objects';
 import { maxOf, minOf } from './min-max';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
+import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
 import { MAX_NOTE_MARK } from './doc-build';
-import { chunkCopy, chunkText, type ChunkText } from './alt-chunk';
+import { chunkCopy, chunkPieces, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
   /**
@@ -219,6 +220,7 @@ const WARN = {
   embeddedPictures: 'Pictures in a web page embedded in this file were left out.',
   embeddedTables: 'Tables in a web page embedded in this file were read as lines of text.',
   embeddedLost: 'Content embedded in this file from another format could not be read here, so it was left out.',
+  embeddedKept: `Content embedded in this file from another format could not be read here. "${CHUNK_TEXT}" stands in its place, and saving as a Word document keeps the content.`,
   rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
@@ -1797,7 +1799,7 @@ class DocxReader {
           break;
         }
         case 'sdt': {
-          if (this.sdtTag(el) === 'MENDELEY_BIBLIOGRAPHY') {
+          if (!this.isChunk && this.sdtTag(el) === 'MENDELEY_BIBLIOGRAPHY') {
             const id = this.managedBibliography();
             // kept as Word had it: its paragraphs become the bibliography's entries
             if (this.keepBib && !this.capture) {
@@ -1847,36 +1849,49 @@ class DocxReader {
 
   /** Reading a part embedded in another Word file: what is embedded in it in turn is left out. */
   private isChunk = false;
+  /** The embedded parts not shown, kept for the save, by the key their stand-ins have; and each part's key. A part embedded in an embedded one is kept with the outer file's. */
+  private chunksKept: NonNullable<KeptParts['chunks']> = {};
+  private chunkKeys = new Map<string, string | null>();
   /** The embedded parts read, by path, and how much more of them is put in (a part can be embedded any number of times). */
   private chunks = new Map<string, ChunkText | null>();
   private chunkCost = new Map<ChunkText, number>();
+  private chunkSize = new Map<ChunkText, number>();
   private chunkRoom = 20_000_000;
-  /** How many more paragraphs of them are put in: a blank line costs the reader and the page far more than its size. */
-  private chunkParas = 100_000;
+  /** How many more pieces of them (chunkPieces) are put in: a blank line or a run of one letter costs the reader and the page far more than its size. */
+  private chunkLeft = 200_000;
 
   /** Content embedded from another format (w:altChunk, ECMA-376 Part 1, 17.17.2.1): its paragraphs, in its place. */
   private altChunk(el: Element): void {
-    const path = this.isChunk ? null : this.relTarget(rAttr(el, 'id'));
-    if (!path || this.chunkRoom <= 0) { this.warn('embeddedLost'); return; }
+    const path = this.relTarget(rAttr(el, 'id'));
+    if (!path) { this.warn('embeddedLost'); return; }
+    if (this.isChunk || this.chunkRoom <= 0) { this.keepChunk(el, path); return; }
     let t = this.chunks.get(path);
     if (t === undefined) {
       const bytes = this.pkg.bytes(path);
       try {
         t = bytes && chunkText(bytes, (b) => {
-          const chunk = (asLines?: ReadonlySet<number>) => Object.assign(new DocxReader(b, this.deps, asLines), { isChunk: true });
+          let last = this as DocxReader;
+          const chunk = (asLines?: ReadonlySet<number>) => (last = Object.assign(new DocxReader(b, this.deps, asLines), { isChunk: true }));
           const got = readContents(chunk(), chunk);
+          Object.assign(this.chunksKept, last.chunksKept);
           for (const w of got.warnings) this.warnings.add(w);
           return got.doc;
         }, (w) => this.warnings.add(w), (what) => this.warn(what === 'tables' ? 'embeddedTables' : 'embeddedPictures'));
       } catch { t = null; }
       this.chunkRoom -= bytes?.length ?? 0;
       this.chunks.set(path, t);
+      // (reading one costs too, put in or not: a few of the largest and no more are read)
+      if (t) {
+        const n = Math.max(1, chunkPieces(t));
+        this.chunkSize.set(t, n);
+        this.chunkRoom -= 20 * n;
+      }
     }
-    if (!t) { this.warn('embeddedLost'); return; }
+    if (!t) { this.keepChunk(el, path); return; }
     // (both counted before the copy is made; what it came to the first time says what it comes to again)
-    const paras = Math.max(1, t.paras.length);
-    if (paras > this.chunkParas || (this.chunkCost.get(t) ?? 0) > this.chunkRoom) { this.warn('embeddedLost'); return; }
-    this.chunkParas -= paras;
+    const pieces = this.chunkSize.get(t)!;
+    if (pieces > this.chunkLeft || (this.chunkCost.get(t) ?? 0) > this.chunkRoom) { this.keepChunk(el, path); return; }
+    this.chunkLeft -= pieces;
     const got = chunkCopy(t, this.nextId);
     this.chunkCost.set(t, got.cost);
     this.chunkRoom -= got.cost;
@@ -1901,6 +1916,26 @@ class DocxReader {
       const table = runs.some((q) => q.obj !== undefined && this.objects[q.obj]?.kind === 'table');
       this.out.push({ ps: cleanPara(ps), runs, mark: { font, size }, style: ps.style ?? 'Normal', contextual: false, ...(table ? { table } : {}) });
     });
+  }
+
+  /** An embedded part that isn't shown: a line saying so in its place, and the part kept to write back there. */
+  private keepChunk(el: Element, path: string): void {
+    let key = this.chunkKeys.get(path);
+    if (key === undefined) {
+      const got = readTree(this.pkg, path, true);
+      key = got ? hashOf(got.parts.map((p) => p.xml ?? p.data ?? '').join('\n')) : null;
+      const pr = kid(el, 'altChunkPr');
+      if (got && key) this.chunksKept[key] = { tree: { from: 'main', type: CHUNK_REL, path, ...got }, ...(pr?.children.length ? { pr: elementXml(pr).replaceAll(` xmlns:w="${W_NS}"`, '') } : {}) };
+      this.chunkKeys.set(path, key);
+    }
+    if (!key) { this.warn('embeddedLost'); return; }
+    this.warn('embeddedKept');
+    this.settleNotes();
+    const id = this.nextId++;
+    this.objects[id] = { kind: 'field', code: 'word', instr: ` ${CHUNK_FIELD} ${key} `, text: CHUNK_TEXT };
+    const base = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
+    const ps = cleanPara({ ...this.takePage(), section: this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
+    this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
   }
 
   /** Mendeley Cite's bibliography (a content control of paragraphs): ours, worked out here, in a paragraph of its own. */
@@ -2985,7 +3020,7 @@ class DocxReader {
         case 'smartTag': case 'customXml': case 'dir': case 'bdo': this.inline(kids(el), ctx); break;
         case 'sdt': {
           // a Mendeley Cite citation: its content control's tag holds the citation
-          const m = !ctx.cell && !this.swallowing() ? readMendeleyTag(this.sdtTag(el)) : null;
+          const m = !ctx.cell && !this.isChunk && !this.swallowing() ? readMendeleyTag(this.sdtTag(el)) : null;
           const mid = m ? this.managedCite(m, ctx, mergeR(ctx.base, this.readRPr(kid(kid(el, 'sdtContent'), 'r', 'rPr')))) : null;
           if (mid !== null) {
             if (this.keepBib) this.keepCite(mid, runsText(kid(el, 'sdtContent')));
@@ -3462,6 +3497,8 @@ class DocxReader {
       if (this.emitObject(ctx, fo, f.props) !== null) f.swallow = true;
       return;
     }
+    // (in a part embedded in another file: a citation and a bibliography stay the text they show there, as their references stay behind)
+    if (this.isChunk && (bibFieldApp(ins) || ins.startsWith(CITE_FIELD) || (/^ADDIN\s/i.test(ins) && readCiteField(ins, f.data)))) return;
     // a citation from Zotero, Mendeley or EndNote: its items become the document's references
     const managed = /^ADDIN\s/i.test(ins) ? readCiteField(ins, f.data) : null;
     if (managed && !ctx.cell) {
@@ -3636,7 +3673,7 @@ class DocxReader {
    */
   private joinBibliographies(): void {
     const saved = this.model?.bibliographies;
-    if (!saved) return;
+    if (!saved || this.isChunk) return;
     const out: OutPara[] = [];
     for (let i = 0; i < this.out.length;) {
       const p = this.out[i];
@@ -4224,14 +4261,14 @@ class DocxReader {
     const got = readPictureFx(blip, kid(pic, 'spPr'));
     if (got.dropped) this.warn('pictureFx');
     if (got.reshaped) this.warn('pictureShape');
+    // (without the original, the layer's effects stay worked in and are not done again)
     let fx = got.fx;
-    const layer = got.layer && !svg ? this.relTarget(got.layer) : null;
+    const layer = got.layerFx && got.layer && !svg ? this.relTarget(got.layer) : null;
+    const all = layer ? withLayerFx(got) : null;
     // (an SVG original, which Word has only a bitmap of, from our part)
-    const svgSrc = fx && layer ? this.svgOriginal(name, layer, target) : null;
-    // (a layer stored in a format not shown here, as Word's own HD Photo (.wdp), is no use: the picture stays as Word shows it,
-    // with the settings of its own, not the layer's, which are in it already)
-    if (fx && layer && (svgSrc || this.showable(layer))) target = layer;
-    else fx = got.live;
+    const svgSrc = all && layer ? this.svgOriginal(name, layer, target) : null;
+    // (an HD Photo (.wdp), which Office usually keeps the original as, isn't shown here: the picture with the effects worked in is)
+    if (all && layer && (svgSrc || this.showable(layer))) { target = layer; fx = all; }
     const mine = /^Picture (\d+)$/.exec(name);
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
     if (fx?.bg && typeof tol === 'number' && tol > 0 && tol <= 1) fx.bg.tol = tol;
@@ -4252,7 +4289,7 @@ class DocxReader {
   /** Whether a part is a picture in a format shown here. */
   private showable(path: string): boolean {
     const bytes = this.pkg.bytes(path);
-    return !!bytes && !!(EXT_MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? pictureMime(path, bytes));
+    return !!bytes && /^image\/(png|jpeg|gif|bmp|webp|x-emf)$/.test(pictureMime(path, bytes) ?? EXT_MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? '');
   }
 
   /**
@@ -5611,6 +5648,7 @@ class DocxReader {
     // each list item that uses a list kept from the file: which list, its kind and number's look as
     // read, and its indents as read with the paragraph's own w:ind, to tell on saving what was changed (G2-13)
     for (const p of out) p.ps = this.keptListMark(p);
+    if (!this.isChunk && Object.keys(this.chunksKept).length) this.kept = { ...this.kept, chunks: this.chunksKept };
     if (this.keptNumbering.nums.length) this.kept = { ...this.kept, numbering: this.keptNumbering };
     // the standard styles (the file's, or ours where it has none) and the others the text uses
     const styles = defaultStyles();

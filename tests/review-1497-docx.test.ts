@@ -238,16 +238,17 @@ describe('Text embedded in a Word file from another format (V08-27)', () => {
     expect(objs(doc, 'picture')).toHaveLength(2);
   });
   it('says so, and opens the rest, when an embedded part is missing, unreadable or refers to itself', async () => {
-    const lost = (w: string[]) => w.some((x) => /embedded/i.test(x) && /left out/i.test(x));
+    const said = (w: string[], how: RegExp) => w.some((x) => /embedded/i.test(x) && how.test(x));
     for (const part of [[], [chunk('a.docx', new Uint8Array([0x50, 0x4b, 3, 4, 0, 0, 1]))], [chunk('a.bin', new Uint8Array([0, 1, 2, 3, 0]))]]) {
       const { doc, warnings } = await readDocx(wordFile(P(T('Before')) + ALT, part));
-      expect(plain(doc)).toBe('Before');
-      expect(lost(warnings)).toBe(true);
+      // (one that is in the file but can't be read is kept for the save, a stand-in in its place)
+      expect(plain(doc)).toBe(part.length ? 'Before\n\ufffc' : 'Before');
+      expect(said(warnings, part.length ? /could not be read here.*keeps/i : /left out/i)).toBe(true);
     }
     const inner = wordFile(P(T('Inner')) + ALT, [chunk('b.txt', 'deeper')]);
     const { doc, warnings } = await readDocx(wordFile(ALT, [chunk('a.docx', inner)]));
-    expect(plain(doc)).toBe('Inner');
-    expect(lost(warnings)).toBe(true);
+    expect(plain(doc)).toBe('Inner\n\ufffc');
+    expect(said(warnings, /could not be read here.*keeps/i)).toBe(true);
   });
   it('stays quick and bounded when one large part is embedded thousands of times', async () => {
     const big = Array.from({ length: 2000 }, () => 'benzene '.repeat(20)).join('\n');

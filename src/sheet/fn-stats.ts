@@ -3,7 +3,7 @@
 // RANK, LARGE and SMALL. The older names (STDEVP, VARP, TTEST, TINV, PERCENTILE…) give the same
 // results as the new ones, as in Excel.
 
-import { Arg, Block, FnDef, array, asBlock, at, numArg, numbers, omitted, optBool, optNumber, pairedValues, scalar } from './args';
+import { Arg, Block, FnDef, array, asBlock, at, numArg, numbers, omitted, optBool, optNumber, meanOf, pairs, scalar } from './args';
 import { leastSquares, normCdf, normInv, normPdf, percentile, tCdf, tInv, tPdf, tTail } from './stats';
 import { CellError, ERR, Value, isError, sigFigs15, toBool } from './values';
 
@@ -50,20 +50,14 @@ function tTest(a: Arg, b: Arg, tails: number, type: number): Value {
   let t: number, df: number;
   if (type === 1) {
     // (cell for cell over each range's full size, so ranges cut to different widths still pair up, #382)
-    const d: number[] = [];
-    let bad: CellError | null = null;
-    const same = pairedValues(asBlock(a), asBlock(b), (x, y) => {
-      if (isError(x) || isError(y)) { bad = (isError(x) ? x : y) as CellError; return false; }
-      if (typeof x === 'number' && typeof y === 'number') d.push(x - y);
-      return true;
-    });
-    if (!same) return ERR.na('Paired data must have the same number of values');
-    if (bad) return bad;
-    const n = d.length;
+    const p = pairs(asBlock(a), asBlock(b), 'Paired data must have the same number of values');
+    if (isError(p)) return p;
+    const d = p.xs.map((x, i) => x - p.ys[i]), n = p.n;
     if (n < 2) return ERR.div0('Needs at least two pairs');
-    const sd = Math.sqrt(devSq(d) / (n - 1));
+    const m = meanOf(d, p.ns);
+    const sd = Math.sqrt(d.reduce((s, v, i) => s + p.ns[i] * (v - m) ** 2, 0) / (n - 1));
     if (sd === 0) return ERR.div0('The differences are all the same');
-    t = mean(d) / (sd / Math.sqrt(n));
+    t = m / (sd / Math.sqrt(n));
     df = n - 1;
   } else {
     const xs = numbers([asBlock(a)]), ys = numbers([asBlock(b)]);
@@ -293,18 +287,22 @@ const rankFn = (avg: boolean): FnDef => ({
   },
 });
 
+const sortedOf = new WeakMap<Block, number[]>();
+
 /** LARGE (k-th largest) and SMALL (k-th smallest). */
 const kth = (largest: boolean): FnDef => ({
   min: 2, max: 2,
   fn: (args) => {
-    const xs = numbers([asBlock(args[0])]);
-    if (isError(xs)) return xs;
+    const b = asBlock(args[0]);
+    // (worked out for a list of k, the numbers are sorted once)
+    const s = sortedOf.get(b) ?? numbers([b]);
+    if (isError(s)) return s;
     const k0 = numArg(args, 1);
     if (isError(k0)) return k0;
     // a fractional k counts up for LARGE and down for SMALL, as in Excel
     const k = largest ? Math.ceil(k0) : Math.floor(k0);
-    if (k < 1 || k > xs.length) return ERR.num(`k must be from 1 to the count of numbers (${xs.length})`);
-    const s = sorted(xs);
+    if (k < 1 || k > s.length) return ERR.num(`k must be from 1 to the count of numbers (${s.length})`);
+    if (!sortedOf.has(b)) sortedOf.set(b, s.sort((x, y) => x - y));
     return largest ? s[s.length - k] : s[k - 1];
   },
 });

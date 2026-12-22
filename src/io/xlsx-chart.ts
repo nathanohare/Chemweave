@@ -8,7 +8,7 @@ import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
 import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -94,9 +94,12 @@ function richText(text: string, sizePt: number, bold = false, own?: readonly Tit
 
 const titleXml = (text: string | undefined, sizePt: number, bold = false, own?: readonly TitleRun[]) => (text ? `<c:title>${richText(text, sizePt, bold, own)}<c:overlay val="0"/></c:title>` : '');
 
-function numRef(f: string | undefined, values: number[]): string {
-  const pts = values.map((x, i) => (Number.isFinite(x) ? `<c:pt idx="${i}"><c:v>${x}</c:v></c:pt>` : '')).join('');
-  const cache = `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
+function numRef(f: string | undefined, values: number[], /** The cells' number formats, where the data has them (one for all of them, or one each). */ fmts?: string | (string | undefined)[]): string {
+  // (one format for the cache and the cells' own beside the points that differ: c:pt's formatCode, ECMA-376 Part 1, 21.2.2)
+  const each = typeof fmts === 'string' ? undefined : fmts;
+  const code = typeof fmts === 'string' ? fmts : fmts?.find((x) => x) ?? 'General';
+  const pts = values.map((x, i) => (Number.isFinite(x) ? `<c:pt idx="${i}"${each && (each[i] ?? 'General') !== code ? ` formatCode="${xml(each[i] ?? 'General')}"` : ''}><c:v>${x}</c:v></c:pt>` : '')).join('');
+  const cache = `<c:numCache><c:formatCode>${xml(code)}</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
   return f ? `<c:numRef><c:f>${xml(ref(f))}</c:f>${cache}</c:numRef>` : `<c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numLit>`;
 }
 
@@ -205,10 +208,10 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const lblFmt = s.labelFmt ? `<c:numFmt formatCode="${xml(s.labelFmt)}" sourceLinked="0"/>` : '';
   // labels of peaks drawn downwards go under them
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
-  const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', !pie && !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie)}${v('showBubbleSize', false)}</c:dLbls>` : '';
+  const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
   const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble) : '';
-  const xs = d?.xs ?? [], ys = d?.ys ?? [];
+  const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
   // and only where the label is that number: rows of the same label combined (groupSeries) are
   // plotted at 1, 2, ... under labels such as Pd and Ni; outside review of PR #1300)
@@ -216,15 +219,15 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const isNumber = (t: string, x: number) => Number.isFinite(x) && t.trim() !== '' && Math.abs(Number(t) - x) <= 1e-9 * Math.max(1, Math.abs(x));
   const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || isNumber(t, xs[j])) : false;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
-  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs) : strRef(s.x, d?.cats ?? [])) : '';
+  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, catTexts(d), d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs, scatter && s.labelX ? d?.fmts : d?.catFmt) : strRef(s.x, d ? catTexts(d) : [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
   if (bubble) {
     const sizes = `<c:bubbleSize>${numRef(s.size, d?.sizes ?? ys.map(() => 1))}</c:bubbleSize>`;
-    return `<c:ser>${head}${v('invertIfNegative', false)}${dLbls}${trend}${errs}${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys)}</c:yVal>${sizes}${v('bubble3D', false)}</c:ser>`;
+    return `<c:ser>${head}${v('invertIfNegative', false)}${dLbls}${trend}${errs}${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys, yFmts)}</c:yVal>${sizes}${v('bubble3D', false)}</c:ser>`;
   }
   const xy = scatter
-    ? `${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys)}</c:yVal>${v('smooth', !!s.smooth)}`
-    : `${cat ? `<c:cat>${cat}</c:cat>` : ''}<c:val>${numRef(s.y, ys)}</c:val>${kind === 'line' ? v('smooth', !!s.smooth) : ''}`;
+    ? `${cat ? `<c:xVal>${cat}</c:xVal>` : ''}<c:yVal>${numRef(s.y, ys, yFmts)}</c:yVal>${v('smooth', !!s.smooth)}`
+    : `${cat ? `<c:cat>${cat}</c:cat>` : ''}<c:val>${numRef(s.y, ys, yFmts)}</c:val>${kind === 'line' ? v('smooth', !!s.smooth) : ''}`;
   if (kind === 'column' || kind === 'bar') return `<c:ser>${head}${v('invertIfNegative', false)}${dLbls}${trend}${errs}${xy}</c:ser>`;
   if (kind === 'area') return `<c:ser>${head}${dLbls}${trend}${errs}${xy}</c:ser>`;
   if (pie) return `<c:ser>${head}${dLbls}${xy}</c:ser>`;
@@ -242,12 +245,13 @@ function cappedLabels(data: SeriesData[]): SeriesData[] {
   for (const d of data) {
     total += d.name.length;
     for (const x of d.cats) total += x.length;
+    for (const x of d.texts ?? []) total += x.length;
     for (const l of d.levels ?? []) for (const x of l) total += x.length;
   }
   if (total <= MAX_LEVEL_CHARS) return data;
   let used = 0;
   const fit = (t: string): string => { if (used + t.length > MAX_LEVEL_CHARS) return ''; used += t.length; return t; };
-  return data.map((d) => ({ ...d, name: fit(d.name), cats: d.cats.map(fit), ...(d.levels ? { levels: d.levels.map((l) => l.map(fit)) } : {}) }));
+  return data.map((d) => ({ ...d, name: fit(d.name), cats: d.cats.map(fit), ...(d.texts ? { texts: d.texts.map(fit) } : {}), ...(d.levels ? { levels: d.levels.map((l) => l.map(fit)) } : {}) }));
 }
 
 /** The chart part of a chart, with a copy of its numbers. */
@@ -310,7 +314,9 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
       break;
     }
     case 'pie':
-      plot = `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}</c:pieChart>`;
+      plot = doughnutHole(c) === undefined
+        ? `<c:pieChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}</c:pieChart>`
+        : `<c:doughnutChart>${v('varyColors', true)}${all('pie')}${v('firstSliceAng', 0)}${v('holeSize', doughnutHole(c)!)}</c:doughnutChart>`;
       break;
   }
   // Excel's automatic title, as the file had it
@@ -350,7 +356,7 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
     const d = data[i];
     const ys = d?.ys ?? [];
     const pts = ys.map((y, j) => (Number.isFinite(y) ? `<cx:pt idx="${j}">${y}</cx:pt>` : '')).join('');
-    const cats = s.x && !hist ? `<cx:strDim type="cat"><cx:f>${xml(ref(s.x))}</cx:f><cx:lvl ptCount="${d?.cats.length ?? 0}">${(d?.cats ?? []).map((t, j) => `<cx:pt idx="${j}">${xml(t)}</cx:pt>`).join('')}</cx:lvl></cx:strDim>` : '';
+    const cats = s.x && !hist ? `<cx:strDim type="cat"><cx:f>${xml(ref(s.x))}</cx:f><cx:lvl ptCount="${d?.cats.length ?? 0}">${(d ? catTexts(d) : []).map((t, j) => `<cx:pt idx="${j}">${xml(t)}</cx:pt>`).join('')}</cx:lvl></cx:strDim>` : '';
     return `<cx:data id="${i}">${cats}<cx:numDim type="val"><cx:f>${xml(ref(s.y))}</cx:f><cx:lvl ptCount="${ys.length}" formatCode="General">${pts}</cx:lvl></cx:numDim></cx:data>`;
   }).join('');
   const o = c.boxes ?? {}, b = c.bins ?? {};
@@ -657,11 +663,14 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
     if (bool(ser, 'smooth')) s.smooth = true;
   } else if (fillColour && kind !== 'pie') s.color = fillColour;
   else if (kind !== 'pie') s.scheme = schemeIn(sp);
-  const dl = kid(ser, 'dLbls');
+  // (labels set for the whole chart group hold for a series with none of its own, 21.2.2.49)
+  const dl = kid(ser, 'dLbls') ?? kid(ser.parentElement, 'dLbls');
   if (dl && (bool(dl, 'showVal') || bool(dl, 'showPercent'))) s.labels = true;
   else if (dl && kind === 'scatter' && bool(dl, 'showCatName')) { s.labels = true; s.labelX = true; }
   const lf = kid(dl, 'numFmt');
-  if (s.labels && lf?.getAttribute('sourceLinked') !== '1' && lf?.getAttribute('formatCode') && lf.getAttribute('formatCode') !== 'General') s.labelFmt = lf.getAttribute('formatCode')!;
+  // (a format linked to the source is the cells', chartData; General not linked is a format of the labels' own, kept)
+  if (s.labels && !/^(1|true)$/.test(lf?.getAttribute('sourceLinked') ?? '') && lf?.getAttribute('formatCode')) s.labelFmt = lf.getAttribute('formatCode')!;
+  if (s.labels && kind === 'pie' && bool(dl, 'showVal')) s.pieLabels = bool(dl, 'showPercent') ? 'both' : 'value';
   const tl = kid(ser, 'trendline');
   if (tl && kind !== 'pie') {
     const t = val(tl, 'trendlineType') ?? 'linear';
@@ -824,6 +833,11 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind === 'scatter' || kind === 'line') chart.y.grid = chart.y.grid ?? false;
   if (y2Ax) chart.y2 = readAxis(y2Ax);
   if (kind === 'radar' && val(main, 'radarStyle') === 'filled') chart.filled = true;
+  if (main.localName === 'doughnutChart') {
+    // (a size with no value, or one that is no number, is the schema's 10; with no size at all, the usual half)
+    const el = kid(main, 'holeSize'), n = parseFloat(el?.getAttribute('val') ?? '');
+    chart.hole = !el ? 50 : holeSize(Number.isFinite(n) ? n : 10);
+  }
   const chartTitle = readTitle(kid(ch, 'title'));
   putTitle(chart, chartTitle);
   const title = chart.title;

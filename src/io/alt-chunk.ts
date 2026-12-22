@@ -7,12 +7,13 @@ import { fieldTexts } from '../document/document';
 import { builtInStyle } from '../document/table-styles';
 import type { ParaStyle, TextRun } from '../model';
 import { htmlToRich } from '../text/html';
-import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
-import { bibliography, type BibEntry } from '../document/references';
+import { fitParas, paraCount } from '../text/paragraphs';
 import { plainText } from '../richtext';
+import { chunkKey } from './docx-base';
 import { readRtf } from './rtf';
 
-export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'>;
+/** Embedded text, with what its fields need to show their text (a citation's references and style). */
+export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'> & Partial<DocText>;
 
 const ELEMENTS = new Set('html head body title meta style p div span br hr h1 h2 h3 h4 h5 h6 a b i u s em strong strike big tt del ins mark sub sup small font center abbr cite q kbd samp var code pre label ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th img svg picture figure figcaption blockquote address section article aside main nav header footer details summary form'.split(' '));
 /** The elements whose start tag alone, with nothing in it, says a web page. */
@@ -31,9 +32,12 @@ function hasHtml(text: string): boolean {
   return false;
 }
 
+/** The most tags an embedded web page is read with (some 5 MB of markup). */
+const MAX_TAGS = 500_000;
+
 /** An embedded part's text by what it holds (its name and stated type are often wrong), or null for a format not read here. */
 export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void): ChunkText | null {
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return bibliographyAsText(docx(bytes));
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return docx(bytes);
   const head = byteText(bytes.subarray(0, 2048)).replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
   if (head.startsWith('{\\rtf')) {
     const got = readRtf(bytes);
@@ -51,6 +55,9 @@ export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, w
     const runs = [{ text: text.replace(/\r\n?/g, '\n') }];
     return { runs, paras: fitParas(undefined, paraCount(runs[0].text)), objects: {} };
   }
+  // (more markup than could be put in: not read at all, as reading it is what takes long)
+  let tags = 0;
+  for (let i = text.indexOf('<'); i >= 0; i = text.indexOf('<', i + 1)) if (++tags > MAX_TAGS) return null;
   if (/<(?:img|svg)[\s/>]/i.test(text)) partial?.('pictures');
   if (/<table[\s/>]/i.test(text)) partial?.('tables');
   const rich = htmlToRich(text, { keepFonts: true });
@@ -103,30 +110,23 @@ function webArchiveHtml(text: string, depth: number): string | null {
   return decoded(Uint8Array.from(raw, (c) => c.charCodeAt(0)), /charset="?([\w-]{1,40})/i.exec(type)?.[1]);
 }
 
-/** Embedded text with its bibliography as the entries it shows, a paragraph for each: its references stay behind, so it can't be a live one. */
-function bibliographyAsText(t: DocText): ChunkText {
-  const isBib = (r: TextRun): boolean => r.obj !== undefined && t.objects[r.obj]?.kind === 'bib';
-  if (!t.runs.some(isBib)) return t;
-  const entries = bibliography(t);
-  const look = (e: BibEntry, r: TextRun): TextRun[] => {
-    const { obj: _, text: __, ...own } = r;
-    return [{ ...own, text: `${e.label} ` }, ...e.pieces.map(({ link: _l, ...p }) => ({ ...own, ...p }))];
+/** How many pieces embedded text is made of: its runs, paragraphs and cells, and those of its objects. Each costs the reader, the page and a save far more than its letters do. */
+export function chunkPieces(t: ChunkText): number {
+  // (a paragraph counts twice: a line of its own to lay out, as well as its style)
+  let n = t.paras.length;
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== 'object' || ArrayBuffer.isView(v)) return;
+    if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+    n++;
+    for (const x of Object.values(v)) walk(x);
   };
-  const runs: TextRun[] = [], paras: ParaStyle[] = [];
-  splitParagraphs(t.runs).forEach((line, i) => {
-    const bib = line.find(isBib);
-    const rest = line.filter((r) => r !== bib);
-    // (most often alone in its paragraph)
-    for (const l of [...(bib && entries.length && !plainText(rest) ? [] : [rest]), ...(bib ? entries.map((e) => look(e, bib)) : [])]) {
-      if (paras.length) runs.push({ text: '\n' });
-      runs.push(...l);
-      paras.push({ ...t.paras[i] });
-    }
-  });
-  return { runs, paras, objects: t.objects };
+  walk(t.runs);
+  walk(t.paras);
+  for (const o of Object.values(t.objects)) walk(o);
+  return n;
 }
 
-/** The objects that come with embedded text; any other (a citation, a contents list) comes as the text it shows, and a cross-reference too when its caption doesn't come with it. */
+/** The objects that come with embedded text, with the stand-ins of parts embedded in it in turn; any other (a contents list) comes as the text it shows, and a cross-reference too when its caption doesn't come with it. */
 const KEPT = new Set<DocObject['kind']>(['drawing', 'picture', 'table', 'textbox', 'note', 'math', 'seq', 'form']);
 /** What refers to the embedded file's own parts (its comments, content controls, bookmarks, sections, character styles, groups of figures). */
 const OWN = new Set(['cmt', 'cc', 'cstyle', 'marks', 'section', 'c4w', 'si', 'group', 'z']);
@@ -138,7 +138,7 @@ const OWN = new Set(['cmt', 'cc', 'cstyle', 'marks', 'section', 'c4w', 'si', 'gr
 export function chunkCopy(t: ChunkText, base: number): { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; next: number; cost: number } {
   const shown = Object.keys(t.objects).length ? fieldTexts(t) : new Map<number, string>();
   const ids = new Map<number, number>();
-  for (const [k, o] of Object.entries(t.objects)) if (KEPT.has(o.kind)) ids.set(Number(k), base + ids.size);
+  for (const [k, o] of Object.entries(t.objects)) if (KEPT.has(o.kind) || chunkKey(o)) ids.set(Number(k), base + ids.size);
   // (a reference to a caption stays one: the caption can get another number here)
   for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'ref' && ids.has(o.target) && t.objects[o.target].kind === 'seq' && !shown.get(Number(k))?.startsWith('Error!')) ids.set(Number(k), base + ids.size);
   let cost = 0;

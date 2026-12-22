@@ -107,11 +107,14 @@ function colourIn(el: Element | null): string | null {
 
 /** What a read picture's settings came to, and what it had that isn't kept here. */
 export interface ReadPictureFx {
+  /** What Office applies as it shows the picture, and the shape it is cut to. */
   fx?: PictureFx;
   /** The settings on the picture itself, without those of its layer, which are worked into the picture shown already: for one shown without its layer. */
   live?: PictureFx;
   /** The layer: the original picture, when the blip has effects worked in (its relationship id). */
   layer?: string;
+  /** The effects listed with the layer: the blip's picture has them worked in already, so they are settings only for the original (withLayerFx). */
+  layerFx?: PictureFx;
   /** Effects Office has that aren't kept here (artistic effects, saturation, colour temperature…). */
   dropped: boolean;
   /** The picture is cut to a shape this program doesn't draw (a preset it doesn't know, or a shape drawn by hand): it shows as a rectangle. */
@@ -121,11 +124,12 @@ export interface ReadPictureFx {
 // (thousandths of a percent, or "50%" as Strict files write them: dmlFraction)
 const num = (el: Element, name: string, dflt = 0) => dmlFraction(el.getAttribute(name), dflt);
 
-/** A picture's settings from its a:blip (and its geometry from spPr). */
-export function readPictureFx(blip: Element | null, spPr: Element | null): ReadPictureFx {
-  const fx: PictureFx = {};
-  /** The settings of the layer. */
-  const worked: PictureFx = {};
+/**
+ * A picture's settings from its a:blip (and its geometry from spPr). `color` reads a duotone's
+ * colors where the file's theme is at hand (theme colors otherwise count as black or white, by name).
+ */
+export function readPictureFx(blip: Element | null, spPr: Element | null, color: (clr: Element) => string | null = colourIn): ReadPictureFx {
+  const fx: PictureFx = {}, layerFx: PictureFx = {};
   let dropped = false;
   let layer: string | undefined;
   for (const el of kids(blip)) {
@@ -139,7 +143,7 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
       case 'grayscl': fx.recolor = { kind: 'grey' }; break;
       case 'biLevel': fx.recolor = { kind: 'bw', ...(num(el, 'thresh', 0.5) !== 0.5 ? { level: num(el, 'thresh', 0.5) } : {}) }; break;
       case 'duotone': {
-        const [a, b] = kids(el).map(colourIn);
+        const [a, b] = kids(el).map((k) => color(k)?.toLowerCase());
         if (a && b) fx.recolor = a === '#000000' && b === SEPIA_LIGHT ? { kind: 'sepia' } : { kind: 'tint', dark: a, light: b };
         else dropped = true;
         break;
@@ -168,15 +172,15 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
           for (const e of kids(lay, 'imgEffect')) {
             const it = kids(e)[0];
             if (!it) continue;
-            if (it.localName === 'sharpenSoften') { const v = num(it, 'amount'); if (v) worked.sharpen = Math.max(-1, Math.min(1, v)); }
-            else if (it.localName === 'brightnessContrast') { const b = num(it, 'bright'), c = num(it, 'contrast'); if (b) worked.bright = b; if (c) worked.contrast = c; }
+            if (it.localName === 'sharpenSoften') { const v = num(it, 'amount'); if (v) layerFx.sharpen = Math.max(-1, Math.min(1, v)); }
+            else if (it.localName === 'brightnessContrast') { const b = num(it, 'bright'), c = num(it, 'contrast'); if (b) layerFx.bright = b; if (c) layerFx.contrast = c; }
             else if (it.localName === 'backgroundRemoval') {
               const bg: BackgroundRemoval = {};
               const pts = (tag: string) => kids(it, tag).map((m) => [num(m, 'x1'), num(m, 'y1')] as [number, number]);
               const keep = pts('foregroundMark'), drop = pts('backgroundMark');
               if (keep.length) bg.keep = keep;
               if (drop.length) bg.drop = drop;
-              worked.bg = bg;
+              layerFx.bg = bg;
             } else dropped = true;
           }
         }
@@ -196,7 +200,17 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
     if (gd) fx.shapeAdj = { prst, gd };
   }
   const reshaped = !!spPr && (!!kid(spPr, 'custGeom') || (!!prst && prst !== 'rect' && prst !== 'roundRect' && !knownShape(prst)));
-  const live = tidyFx(fx), tidy = tidyFx({ ...fx, ...worked });
-  return { ...(tidy ? { fx: tidy } : {}), ...(live ? { live } : {}), ...(layer ? { layer } : {}), dropped, ...(reshaped ? { reshaped } : {}) };
+  const tidy = tidyFx(fx), worked = tidyFx(layerFx);
+  return { ...(tidy ? { fx: tidy } : {}), ...(layer ? { layer } : {}), ...(worked ? { layerFx: worked } : {}), dropped, ...(reshaped ? { reshaped } : {}) };
 }
 
+/**
+ * A picture's settings when the original (its layer) is shown in place of the picture with the
+ * effects worked in: the live ones and the layer's. Null when both change brightness or contrast,
+ * which one setting can't hold: the picture is then shown as Office stored it, with the live ones.
+ */
+export function withLayerFx(got: Pick<ReadPictureFx, 'fx' | 'layerFx'>): PictureFx | null {
+  const { fx, layerFx } = got;
+  if ((fx?.bright || fx?.contrast) && (layerFx?.bright || layerFx?.contrast)) return null;
+  return { ...fx, ...layerFx };
+}
