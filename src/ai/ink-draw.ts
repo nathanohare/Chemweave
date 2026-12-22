@@ -6,6 +6,7 @@ import type { Doc, TextRun } from '../model';
 import { arrowTextFontOf, arrowTextSizeOf } from '../drawing-styles';
 import { atomsBox, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
+import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import type { InkItem } from './ink-read';
 
@@ -36,13 +37,15 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     doc.updateCaption(id, { x: c.x + (to.x === undefined ? 0 : to.x - mid.x), y: c.y + (to.y1 !== undefined ? to.y1 - b.y1 : to.y2 !== undefined ? to.y2 - b.y2 : to.y !== undefined ? to.y - mid.y : 0) });
   };
   const caption = (runs: TextRun[], justify: 'left' | 'center') => { const { id } = doc.addCaption({ x: 0, y: 0, runs, justify }); sel.captions.add(id); return id; };
+  // (made before anything is drawn, so brackets already at the page's corner stay where they are)
+  const move = structureMover(doc);
   // each thing drawn round the page's corner first, to see how much room it takes
   const drawn = things.flatMap(({ item, box: ink, molblock, line }): Drawn[] => {
     const mid = middle(ink);
     if (item.kind === 'structure' && molblock) {
       const ids = addMolfile(doc, molblock, 0, 0), b = atomsBox(doc, ids, m), c = middle(b);
       for (const id of ids) { sel.atoms.add(id); for (const x of doc.adj.get(id) ?? []) sel.bonds.add(x); }
-      return [{ item, ink, mid, box: { x1: b.x1 - c.x, y1: b.y1 - c.y, x2: b.x2 - c.x, y2: b.y2 - c.y }, to: (at: Vec) => doc.moveAtoms(ids, at.x - c.x, at.y - c.y) }];
+      return [{ item, ink, mid, box: { x1: b.x1 - c.x, y1: b.y1 - c.y, x2: b.x2 - c.x, y2: b.y2 - c.y }, to: (at: Vec) => move(ids, { x: at.x - c.x, y: at.y - c.y }) }];
     }
     if (item.kind === 'text') {
       const id = caption(runsOf(item.text), 'left'), b = box(id), c = middle(b);
