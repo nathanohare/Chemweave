@@ -130,6 +130,7 @@ export function thickenLines(doc: Doc, issue: PreflightIssue, ctx: FixContext): 
   doc.edit('Thicken Thin Lines', () => {
     const used = new Set<number>();
     for (const a of [...doc.arrows.values()]) {
+      if (a.hidden) continue;
       const pts = [a.tail, a.head];
       const box = grow({ x1: Math.min(...pts.map((p) => p.x)), y1: Math.min(...pts.map((p) => p.y)), x2: Math.max(...pts.map((p) => p.x)), y2: Math.max(...pts.map((p) => p.y)) }, a.headWidth + 2);
       const w = a.lineWidth ?? doc.style.lineWidth;

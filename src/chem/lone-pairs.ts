@@ -201,12 +201,15 @@ export function pairMoves(doc: Doc, m: Measure, s: Shape): boolean {
 export function pairsClearOf(doc: Doc, m: Measure, r: Arrow, loose: ReadonlySet<number>): void {
   const line = arrowPath(r, 28), close = PAIR_HALF + 0.13 * doc.style.bondLength;
   const hit = [...loose].map((id) => doc.shapes.get(id)!).filter((s) => s && !arrowFromPair(doc, s) && line.some((p) => dist(p, centre(s)) < close));
-  for (const id of new Set(hit.map((s) => pairOwner(doc, s)))) if (id !== null) {
-    const own = pairsOn(doc, id).filter(isLonePair), way = (s: Shape) => pairWay(doc, m, id, s);
-    const move = own.filter((s) => loose.has(s.id) && !arrowFromPair(doc, s)), stay = own.filter((s) => !move.includes(s));
-    const dirs = pairDirs(doc, m, id, move.length, stay.map(way), new Set(own.map((s) => s.id)));
-    for (const { pair, dir } of matched(move, dirs, way)) movePair(doc, m, id, pair, dir);
-  }
+  for (const id of new Set(hit.map((s) => pairOwner(doc, s)))) if (id !== null) rearrangePairs(doc, m, id, loose);
+}
+
+/** Puts an atom's `loose` lone pairs (pairMoves, asked before its bonds or label changed) in standard orientation again, the others staying. Inside an edit. */
+export function rearrangePairs(doc: Doc, m: Measure, id: number, loose: ReadonlySet<number>): void {
+  const own = pairsOn(doc, id).filter(isLonePair), way = (s: Shape) => pairWay(doc, m, id, s);
+  const move = own.filter((s) => loose.has(s.id) && !arrowFromPair(doc, s)), stay = own.filter((s) => !move.includes(s));
+  const dirs = pairDirs(doc, m, id, move.length, stay.map(way), new Set(own.map((s) => s.id)));
+  for (const { pair, dir } of matched(move, dirs, way)) movePair(doc, m, id, pair, dir);
 }
 
 /** Moves a drawn lone pair to point `dir` from its atom, stuck there. */
