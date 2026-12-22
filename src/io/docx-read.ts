@@ -52,6 +52,7 @@ import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/field
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
+import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
@@ -78,6 +79,7 @@ import { chordLocal } from '../objects';
 import { maxOf, minOf } from './min-max';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
+import { linePoints } from '../text/line-spacing';
 
 export interface DocxReadDeps {
   /**
@@ -85,8 +87,8 @@ export interface DocxReadDeps {
    * font's at once, for showing the document where the font isn't installed.
    */
   embeddedFont?(family: string, faces: { bold: boolean; italic: boolean; data: Uint8Array }[]): void;
-  /** A ChemDraw drawing (CDX data) as a drawing in the document's style; null when it can't be read. */
-  chemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
+  /** A ChemDraw object's drawing (CDX data, or CDXML text) in the document's style, with what there is to say about it added to `notes`; null when it can't be read. */
+  chemdraw?(cdx: Uint8Array, style: DocStyle, notes?: ObjectNotes): Contents | null;
   /**
    * Turn ChemDraw objects into drawings as the file opens (redrawn here, in the document's
    * drawing style). Otherwise they are kept as they came, with Word's picture of them, and
@@ -424,6 +426,8 @@ class DocxReader {
   private W = W_NS;
   private main = 'word/document.xml';
   private warnings = new Set<string>();
+  /** What the document's ChemDraw objects had to say when they were read, added up and said once. */
+  private oleNotes = new ObjectNotes();
   private theme = { major: '', minor: '' };
   /** The theme's colours, for showing charts in them (read when the first chart is; null without a theme). */
   private chartTheme: Record<string, string> | null | undefined;
@@ -645,6 +649,7 @@ class DocxReader {
     keepUsedMarks(out);
     const props = this.readProps();
     if (props) out.props = props;
+    for (const n of this.oleNotes.texts()) this.warnings.add(n);
     return { doc: out, warnings: [...this.warnings] };
   }
 
@@ -2185,7 +2190,7 @@ class DocxReader {
       align: p.align && p.align !== 'left' ? p.align : this.displayMath && !p.align ? 'center' : undefined,
       spaceBefore: round(p.before ?? 0), spaceAfter: round(p.after ?? 0),
       // spacing in points stays in points for the paragraph (its style takes the nearest multiple)
-      ...(p.line && p.line.rule !== 'auto' ? { linePt: round(p.line.v / 20), lineRule: p.line.rule === 'exact' ? 'exact' as const : 'atLeast' as const } : { line: this.lineOf(p, size) }),
+      ...(p.line && p.line.rule !== 'auto' ? { linePt: linePoints(round(p.line.v / 20)), lineRule: p.line.rule === 'exact' ? 'exact' as const : 'atLeast' as const } : { line: this.lineOf(p, size) }),
       indent: round(indent), indentRight: p.right ? round(p.right) : undefined, firstLine: list ? undefined : round(p.first ?? 0), keepNext: p.keepNext,
       keepLines: p.keepLines || undefined, noWidow: p.widow === false || undefined, rtl: p.bidi || undefined,
       pageBreak: p.pageBreak, section: brk, list, level: list ? ilvl : undefined, noLineNumbers: p.noLineNumbers, noHyphen: p.noHyphen || undefined,
@@ -4066,12 +4071,16 @@ class DocxReader {
     const cdx = chemdrawCdx(bin);
     if (!cdx) return false;
     let contents: Contents | null = null;
+    const notes = new ObjectNotes();
     try {
-      contents = this.deps.chemdraw(cdx, this.drawingStyle);
+      contents = this.deps.chemdraw(cdx, this.drawingStyle, notes);
     } catch {
       contents = null;
     }
-    return this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
+    const placed = this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
+    // (in a table cell the drawing is left out, which is said: nothing of it to tell of)
+    if (placed && !ctx.cell) this.oleNotes.join(notes);
+    return placed;
   }
 
   /** A drawing in place of a picture, kept at the size the picture had (saved as a ChemDraw object with `ole`, its program name). False when there is none. */

@@ -137,7 +137,7 @@ export function readViewProps(root: Element | null | undefined): SlideView | nul
   const csld = find(find(root, 'slideViewPr'), 'cSldViewPr');
   const grid = find(root, 'gridSpacing');
   if (!csld && !grid) return null;
-  const view: SlideView = { guides: { x: [], y: [] }, showGuides: csld?.getAttribute('showGuides') === '1', snapToGrid: csld?.getAttribute('snapToGrid') !== '0', grid: 7.2 };
+  const view: SlideView = { guides: { x: [], y: [] }, showGuides: /^(1|true)$/.test(csld?.getAttribute('showGuides') ?? ''), snapToGrid: !/^(0|false)$/.test(csld?.getAttribute('snapToGrid') ?? ''), grid: 7.2 };
   for (const g of Array.from(find(csld, 'guideLst')?.children ?? [])) {
     const pos = Number(g.getAttribute('pos') ?? 0) / 8;
     const list = g.getAttribute('orient') === 'horz' ? view.guides.y : view.guides.x;
