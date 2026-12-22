@@ -510,7 +510,8 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
   }
   if (mirror) {
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
-    for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] });
+    // (the dashed line of a triple bond is on the left unless it says otherwise)
+    for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] }); else if (b.order === 3 && b.line2) doc.updateBond(b.id, { dpos: 'right' });
   }
   for (const { c, box, mirroredBox } of snap.captions) {
     // text that turns with the selection turns about its own start, which goes where it is taken

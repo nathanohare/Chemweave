@@ -19922,6 +19922,7 @@ const NO_RESONANCE: Record<NoResonance, string> = {
   none: 'This structure has no other reasonable resonance structures: it has no lone pair, charge or empty orbital next to a π bond.',
   aromatic: 'Draw the ring with alternating single and double bonds first (Chemistry ▸ Aromatic Rings: Circle or Kekulé).',
   metal: 'Resonance structures are found for main-group structures, not through a metal.',
+  folded: 'A label here (such as Ph or CO₂Et) hides a multiple bond. Expand it to see its resonance structures.',
   valence: 'An atom here has more than eight electrons. Fix it first (Chemistry ▸ Check Structure).',
 };
 
@@ -19975,18 +19976,25 @@ let resonanceWatch: (() => void) | null = null;
 /** Practice: a copy of the structure to change, and the card that checks it. */
 function practiceResonance(r: Resonance): void {
   const at = doc;
-  const room = canvasRoom();
+  const room = canvasRoom(), ids = [...r.base.atoms.keys()], picked = r.picked;
+  // The starting structure as it is now: it may have been moved since. Null once it is no longer the same one.
+  const fresh = (): Resonance | null => {
+    if (ids.some((id) => !at.atoms.has(id))) return null;
+    const now = resonanceOf(at, picked), same = (x: Resonance) => JSON.stringify([[...x.base.atoms.values()].map((a) => [a.id, a.z, a.label, a.charge]), x.list.map((c) => [c.nb, c.pi])]);
+    return typeof now !== 'string' && same(now) === same(r) ? now : null;
+  };
   showPracticeCard(r, {
-    room, doc: () => at,
-    addCopy: () => {
-      const c = placePracticeCopy(at, r, measureOf);
+    room, doc: () => at, fresh,
+    changed: () => flash('The structure you started from has changed, so practice has ended. Choose Practice Resonance Structures to start again.', 6000),
+    addCopy: (now) => {
+      const c = placePracticeCopy(at, now, measureOf);
       editor.selectThese({ atoms: new Set(c.map.values()), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
       editor.changed();
       return c.map;
     },
     hint: (flows) => { drawHint(at, flows, measureOf); editor.changed(); },
     point: (atoms) => { editor.selectThese({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }); },
-    answers: () => previewResonance(r),
+    answers: (now) => previewResonance(now),
     closed: () => { resonanceWatch = null; },
   });
   resonanceWatch = () => { if (editor.doc !== at) closeResonanceCard(); };
@@ -20705,14 +20713,14 @@ function groupTipTarget(e: PointerEvent) {
   return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), ...(a.charge ? { charge: a.charge } : {}), x: e.clientX, y: e.clientY };
 }
 // resonance structures on hover (Settings ▸ Structure Drawing; off at first)
-const resonanceTips = new ResonanceTip((atom) => { const r = resonanceOf(doc, [atom]); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
+const resonanceTips = new ResonanceTip((atom) => { const r = resonanceOf(doc, [atom], true); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
 function resonanceTipTarget(e: PointerEvent) {
   if (!resonanceTips.enabled || e.buttons || editor.tool.kind !== 'select') return null;
   const rect = renderer.overlay.getBoundingClientRect();
   const h = editor.hitTest(renderer.toDoc(e.clientX - rect.left, e.clientY - rect.top));
   const atom = h?.kind === 'atom' ? h.id : h?.kind === 'bond' ? editor.doc.bonds.get(h.id)?.a1 : undefined;
   if (atom === undefined) return null;
-  return { atom, key: `${Math.min(...editor.doc.fragmentOf(atom))}|${editor.doc.version}`, x: e.clientX, y: e.clientY };
+  return { atom, key: `${atom}|${editor.doc.version}`, x: e.clientX, y: e.clientY };
 }
 renderer.overlay.addEventListener('pointermove', (e) => resonanceTips.over(groupTipTarget(e) && labelTips.enabled ? null : resonanceTipTarget(e)));
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date

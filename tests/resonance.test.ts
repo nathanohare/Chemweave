@@ -13,14 +13,16 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { dist } from '../src/geom';
+import { implicitHydrogens } from '../src/chem/elements';
 import { headBend } from '../src/objects';
 import { plainMeasure } from '../src/chem/reaction';
 import { endAt, startAt } from '../src/chem/arrow-ends';
 import { pushArrow } from '../src/chem/mechanism';
-import { arrowsBetween, chargeOf, drawLewis, resonanceOf, type NoResonance, type Resonance } from '../src/chem/resonance';
+import { arrowsBetween, chargeOf, drawLewis, gradeOne, resonanceOf, type NoResonance, type Resonance } from '../src/chem/resonance';
 import { checkAttempt, hintFor, matchAtoms } from '../src/chem/resonance-check';
 import { contributorDrawing, hybridDrawing } from '../src/chem/resonance-draw';
 import { drawHint, drawResonance, placePracticeCopy } from '../src/editor/resonance-place';
+import { snapshot, transform, type Selection } from '../src/editor/arrange';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 
@@ -391,5 +393,109 @@ describe('practice', () => {
     const n = doc.arrows.size;
     expect(drawHint(doc, flows, plainMeasure)).toHaveLength(2);
     expect(doc.arrows.size).toBe(n + 2);
+  });
+});
+
+describe('what the reviews found', () => {
+  const text = (d: Doc) => [...d.captions.values()].map((c) => c.runs.map((x) => x.text).join(''));
+  const brackets = (d: Doc) => [...d.shapes.values()].filter((s) => s.kind === 'bracket').length;
+  const hybrid = (d: Doc) => { const r = res(d); return hybridDrawing(r, r.list); };
+  const nitromethane = () => build([[0, 0], [C30, 0.5, 7, { charge: 1 }], [C30, 1.5, 8], [2 * C30, 0, 8, { charge: -1 }]], [[0, 1], [1, 2, 2], [1, 3]]).doc;
+  /** Glycine as its zwitterion: the carboxylate's charge moves, the ammonium's stays. */
+  const glycine = () => build([[0, 0, 7, { charge: 1 }], [C30, 0.5], [2 * C30, 0], [2 * C30, -1, 8], [3 * C30, 0.5, 8, { charge: -1 }]], [[0, 1], [1, 2], [2, 3, 2], [2, 4]]).doc;
+
+  // no source needed: a neutral molecule has no charge to write, and a hybrid has the formula of its structures
+  it('a hybrid of a neutral molecule has no brackets and no charge', () => {
+    const d = hybrid(nitromethane());
+    expect([brackets(d), text(d), [...d.atoms.values()].filter((a) => a.charge).length]).toEqual([0, [], 0]);
+  });
+
+  it('a charge that stays keeps its atom, and the one that moves is written by its own part', () => {
+    const doc = glycine(), d = hybrid(doc), n = [...d.atoms.values()].find((a) => a.z === 7)!;
+    expect([n.charge, text(d)]).toEqual([1, ['−']]);
+    const xs = [...d.shapes.values()].filter((s) => s.kind === 'bracket').flatMap((s) => [s.x1, s.x2]);
+    expect(Math.min(...xs)).toBeGreaterThan(n.x);
+  });
+
+  it('a hybrid gives no atom a hydrogen: methyl isocyanide', () => {
+    const doc = build([[0, 0], [1, 0, 7, { charge: 1 }], [2, 0, 6, { charge: -1 }]], [[0, 1], [1, 2, 3]]).doc, d = hybrid(doc);
+    const c = [...d.atoms.values()].find((a) => d.neighbors(a.id).some((x) => x.z === 7) && a.x > 200 + L)!;
+    expect(c.label ?? implicitHydrogens(6, d.valenceSum(c.id), c.charge)).toBe('C');
+  });
+
+  /** An amide and a methyl ketone's enolate, drawn as its carbanion, in one chain. */
+  const two = () => build([[0, 0, 7], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0], [3 * C30, 0.5], [4 * C30, 0, 6, { charge: -1 }], [5 * C30, 0.5], [5 * C30, 1.5, 8], [6 * C30, 0]],
+    [[0, 1], [1, 2, 2], [1, 3], [3, 4], [4, 5], [5, 6], [6, 7, 2], [6, 8]]).doc;
+  it('grades a structure by all its conjugated parts, the best one with every part at its best', () => {
+    const r = res(two());
+    expect(charges(r)[0]).toBe('C−1');
+    expect(grades(r)[0]).toBe('minor');
+    expect(r.list.filter((c) => c.grade === 'major').map((c) => charges({ ...r, list: [c] })[0])).toEqual(['O−1']);
+    expect(charges(r).filter((q) => q.includes('N+1')).every((q) => q === 'N+1 O−1 O−1')).toBe(true);
+  });
+
+  it('shows 12 structures at most, and says so', () => {
+    // four phenols on one carbon
+    const atoms: A[] = [[0, 0]], bonds: B[] = [];
+    for (const t of [0, 90, 180, 270]) {
+      const at = atoms.length, u = [Math.cos(t * Math.PI / 180), Math.sin(t * Math.PI / 180)], p = (a: number, b: number, z = 6): A => [a * u[0] - b * u[1], a * u[1] + b * u[0], z];
+      atoms.push(p(1, 0), p(1.5, C30), p(2.5, C30), p(3, 0), p(2.5, -C30), p(1.5, -C30), p(4, 0, 8));
+      bonds.push([0, at], [at, at + 1, 2], [at + 1, at + 2], [at + 2, at + 3, 2], [at + 3, at + 4], [at + 4, at + 5, 2], [at + 5, at], [at + 3, at + 6]);
+    }
+    const r = res(build(atoms, bonds).doc);
+    expect(r.list).toHaveLength(12);
+    expect(r.notes.join(' ')).toMatch(/more structures are not shown/);
+  });
+
+  // The para-methoxybenzyl cation's structures put the plus on the benzylic, two ortho and one para carbon and on oxygen
+  // (Clayden, Greeves, Warren, Organic Chemistry, 2nd ed., ch. 15, stable benzylic cations)
+  it('p-methoxybenzyl cation: the plus on four carbons or the oxygen, with no extra pair of charges', () => {
+    const at = (b: B[]): B[] => b;
+    const r = res(build([...hexagon(), [0, 2, 6, { charge: 1 }], [0, -2, 8], [C30, -2.5]], at([...kekule, [1, 6], [4, 7], [7, 8]])).doc);
+    expect(new Set(charges(r))).toEqual(new Set(['C+1', 'O+1']));
+    const on = new Set(r.list.flatMap((c) => r.frame.sites.flatMap((_x, i) => chargeOf(r.frame, c, i) ? [i] : [])));
+    expect(on.size).toBe(5);
+  });
+
+  it('phenoxyl radical: the electron on O and three ring carbons, no charges', () => {
+    const r = res(build([...hexagon(), [0, 2, 8, { radical: 'doublet' }]], [...kekule, [1, 6]]).doc);
+    expect(new Set(charges(r))).toEqual(new Set(['']));
+  });
+
+  it('refuses a five-bond carbon and a carboxylate on a metal, and asks for a label to be expanded', () => {
+    const five = build([[0, 0], [C30, 0.5], [2 * C30, 0], [2 * C30, -1, 8], [3 * C30, 0.5], [2.6 * C30, -0.8]], [[0, 1, 2], [1, 2], [2, 3, 2], [2, 4], [2, 5]]);
+    expect(resonanceOf(five.doc, five.ids)).toBe('valence');
+    const salt = build([[0, 0], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0, 8], [3 * C30, 0.5, 11]], [[0, 1], [1, 2, 2], [1, 3], [3, 4]]);
+    expect(resonanceOf(salt.doc, salt.ids)).toBe('metal');
+    const folded = build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { label: 'CO2Et' }]], [[0, 1, 2], [1, 2]]);
+    expect(resonanceOf(folded.doc, folded.ids)).toBe('folded');
+  });
+
+  it('practice takes a structure with the nitro group drawn from its other side as the one listed', () => {
+    // p-nitroaniline, whose list has N⁺ and a ring C⁻ with one of the two ways to draw the nitro group
+    const r = res(build([...hexagon(), [0, 2, 7], [0, -2, 7, { charge: 1 }], [C30, -2.5, 8], [-C30, -2.5, 8, { charge: -1 }]], [...kekule, [1, 6], [4, 7], [7, 8, 2], [7, 9]]).doc);
+    const k = r.list.findIndex((_c, i) => charges(r)[i] === 'C−1 N+1 N+1 O−1'), c = r.list[k], nb = [...c.nb], pi = [...c.pi];
+    expect(k).toBeGreaterThan(0);
+    const o = r.frame.sites.flatMap((x, i) => x.z === 8 ? [i] : []), l = o.map((i) => r.frame.links.findIndex((x) => x.i === i || x.j === i));
+    [nb[o[0]], nb[o[1]]] = [nb[o[1]], nb[o[0]]]; [pi[l[0]], pi[l[1]]] = [pi[l[1]], pi[l[0]]];
+    const at = gradeOne(r, { nb, pi });
+    expect('match' in at && charges({ ...r, list: [r.list[at.match!]] })[0]).toBe('C−1 N+1 N+1 O−1');
+  });
+
+  it('flipping a triple bond with a dashed line takes the line to the other side', () => {
+    const { doc, ids } = build([[0, 0], [1, 0]], [[0, 1, 3]]), b = doc.bondBetween(ids[0], ids[1])!;
+    doc.edit('t', () => { doc.updateBond(b.id, { line2: 'dash' }); });
+    const all: Selection = { atoms: new Set(ids), bonds: new Set([b.id]), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    doc.edit('Flip', () => transform(doc, snapshot(doc, all, plainMeasure(doc)), (p) => ({ x: 400 - p.x, y: p.y }), true));
+    // (it was above, on the left of a bond drawn to the right: still above, on the right of one that runs to the left)
+    expect(doc.bonds.get(b.id)!.dpos).toBe('right');
+  });
+
+  it('takes under a second for a chain of 60 amides', () => {
+    const atoms: A[] = [[0, 0]], bonds: B[] = [];
+    for (let k = 0; k < 60; k++) { const n = atoms.length, x = 3 * k * C30; atoms.push([x + C30, 0.5], [x + C30, 1.5, 8], [x + 2 * C30, 0, 7], [x + 3 * C30, 0.5]); bonds.push([n - 1, n], [n, n + 1, 2], [n, n + 2], [n + 2, n + 3]); }
+    const { doc, ids } = build(atoms, bonds), from = performance.now();
+    expect(res(doc, ids).list).toHaveLength(12);
+    expect(performance.now() - from).toBeLessThan(1000);
   });
 });

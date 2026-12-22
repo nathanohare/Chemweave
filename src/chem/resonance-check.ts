@@ -80,6 +80,7 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   if (verdict.same) return no('This is the structure you started from. Move a lone pair or a π bond.');
   if (verdict.match !== undefined) return { ok: true, match: verdict.match, atoms: [], text: reasonFor(r.list[verdict.match]) };
   if (!verdict.reached) return no('The electrons are counted right, but no set of curved arrows leads here. Check that each lone pair that moves is next to a π bond or an empty orbital, and not at a right angle to it.');
+  if (verdict.good) return { ok: true, atoms: [], text: 'This is a valid resonance structure, as good as the major ones in the list.' };
   return { ok: true, atoms: [], text: 'This is a valid resonance structure, but a less important one than those in the list.' };
 }
 

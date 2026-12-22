@@ -80,7 +80,8 @@ export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): P
 /** Draw a hint's curved arrows on the starting structure. */
 export function drawHint(doc: Doc, flows: readonly Flow[], measure: MeasureOf): number[] {
   let made: number[] = [];
-  doc.edit('Show Hint', () => { made = addFlows(doc, flows, measure); 
+  doc.edit('Show Hint', () => {
+    made = addFlows(doc, flows, measure);
     // (a charge an arrow now runs over moves to a clear corner)
     const on = new Set(flows.flatMap((f) => [f.from, f.to]).flatMap((e) => e.kind === 'atom' ? [e.id] : e.kind === 'bond' ? [doc.bonds.get(e.id)!.a1, doc.bonds.get(e.id)!.a2] : []));
     chargesByAtoms(doc, measure(doc), on);

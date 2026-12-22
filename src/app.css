@@ -3141,7 +3141,7 @@ dialog.toolbox-dialog { width: min(96vw, 900px); }
 /* Resonance structures: the preview and practice cards (ui/resonance-card.ts) */
 .reso-card { position: fixed; z-index: 60; width: 286px; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); font: var(--fs-sm) var(--ui-font); padding: 5px 8px 8px; display: grid; gap: 5px; outline: none; accent-color: var(--accent); }
 .reso-head { display: flex; align-items: center; gap: 4px; font-weight: 600; }
-.reso-head .reso-x { margin-left: auto; border: none; background: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 2px; }
+.reso-head .reso-x { margin-left: auto; border: none; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 2px; }
 .reso-stage { display: grid; grid-template-columns: 20px 1fr 20px; align-items: stretch; background: #fff; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
 .reso-stage canvas { justify-self: center; display: block; }
 .reso-step { border: none; background: none; color: #5f687b; font-size: 18px; padding: 0; cursor: pointer; }

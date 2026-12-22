@@ -9739,7 +9739,7 @@ export class Editor {
     const b = doc.bonds.get(id);
     if (!b) return false;
     const SET: Record<string, Partial<Bond>> = {
-      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid', line2: undefined }, triple: { order: 3, display: 'solid' },
+      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid', line2: undefined }, triple: { order: 3, display: 'solid', line2: undefined },
       dashed: { order: 1, display: 'dash' }, partial: { order: PARTIAL, display: 'dash' }, 'dashed-double': { order: 1.5, display: 'solid' }, bold: { order: 1, display: 'bold' },
       'bold-double': { order: 2, display: 'bold', line2: undefined }, wavy: { order: 1, display: 'wavy' }, hashed: { order: 1, display: 'hash' },
       left: { dpos: 'left' }, center: { dpos: 'center' }, right: { dpos: 'right' },

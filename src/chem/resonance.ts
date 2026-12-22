@@ -14,7 +14,7 @@ import type { Atom, Doc } from '../model';
 import { Doc as Drawing, isMetalAtom, outsideValence } from '../model';
 import { kekuleDoubles } from './aromatic';
 import { electronsOf, valenceElectrons } from './atom-electrons';
-import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
+import { hasImplicitH, implicitHydrogens, isMetal, SYMBOLS } from './elements';
 import { atomLabelGraph } from './labels';
 import { isAtomSymbol, symbolAtom, type PushEnd } from './mechanism';
 import { productDrawing, type PushReading } from './push-electrons';
@@ -57,10 +57,14 @@ export interface Resonance {
   list: Contributor[];
   /** What the list leaves out, in words for the card (ring alternations, minor structures past the limit, a group to expand). */
   notes: string[];
+  /** The atoms it was asked for. */
+  picked: number[];
 }
 
+/** Some of a frame's sites and links, by their numbers. */
+interface Part { sites: readonly number[]; links: readonly number[] }
 /** The part that stays the same in every structure. */
-export interface Frame { sites: Site[]; links: Link[]; at: Map<number, number>; rings: Rings; drawn: Lewis; charge: number }
+export interface Frame { /** Every site and link. */ whole: Part; sites: Site[]; links: Link[]; at: Map<number, number>; rings: Rings; drawn: Lewis; charge: number; /** Which conjugated part each site is in (-1: none). */ part: number[] }
 interface Rings { /** Rings of 3 to 7 atoms, as links. */ small: number[][]; /** Six-membered rings, as links. */ six: number[][]; bridgeheads: Set<number>; /** Sites in a ring of 7 or fewer. */ inSmall: Set<number>; linkInSmall: Set<number> }
 
 /** Pauling electronegativities (A. L. Allred, J. Inorg. Nucl. Chem. 1961, 17, 215). */
@@ -79,6 +83,8 @@ const MAX_STATES = 600;
 export const MAX_SHOWN = 12;
 /** The most ways to alternate the rings' double bonds that are each shown (phenanthrene has five). */
 const MAX_KEKULE = 5;
+/** The most separate conjugated parts looked at (a peptide has one for each amide). */
+const MAX_PARTS = 12;
 
 const names: Record<number, string> = { 1: 'hydrogen', 5: 'boron', 6: 'carbon', 7: 'nitrogen', 8: 'oxygen', 9: 'fluorine', 14: 'silicon', 15: 'phosphorus', 16: 'sulfur', 17: 'chlorine', 34: 'selenium', 35: 'bromine', 53: 'iodine' };
 export const elementWord = (z: number): string => names[z] ?? SYMBOLS[z] ?? 'atom';
@@ -91,7 +97,7 @@ const deficient = (f: Frame, s: Lewis, i: number): boolean => f.sites[i].z !== 1
 const keyOf = (s: Lewis): string => s.nb.join(',') + '|' + s.pi.join('');
 
 /** Why a structure has no resonance structures to show. */
-export type NoResonance = 'none' | 'aromatic' | 'metal' | 'valence';
+export type NoResonance = 'none' | 'aromatic' | 'metal' | 'valence' | 'folded';
 
 // ------------------------------------------------------------------ the frame
 
@@ -151,6 +157,8 @@ function buildFrame(doc: Doc, /** Take atoms past an octet too (a student's draw
         h = x.h;
       }
     }
+    // (five bonds on a carbon: none of its electrons are left over, and one is missing)
+    if (e && e.nb < 0 && e.z >= 5 && e.z <= 9 && !any) return 'valence';
     if (!e || e.nb < 0 || e.z === 1) continue;
     const i = sites.length;
     at.set(a.id, i);
@@ -173,7 +181,7 @@ function buildFrame(doc: Doc, /** Take atoms past an octet too (a student's draw
     sites[i].nbrs.push({ b: k, to: j });
     sites[j].nbrs.push({ b: k, to: i });
   }
-  const frame: Frame = { sites, links, at, rings: ringsOf(sites, links), drawn: { nb, pi }, charge: 0 };
+  const frame: Frame = { whole: { sites: [...sites.keys()], links: [...links.keys()] }, sites, links, at, rings: ringsOf(sites, links), drawn: { nb, pi }, charge: 0, part: [] };
   sites.forEach((x, i) => {
     const shell = shellOf(frame, frame.drawn, i);
     if (x.limit === 0) x.limit = shell;
@@ -182,6 +190,8 @@ function buildFrame(doc: Doc, /** Take atoms past an octet too (a student's draw
   // (a drawing with a five-bond carbon has no resonance structures until it is put right)
   if (!any && sites.some((x, i) => x.z >= 5 && x.z <= 9 && shellOf(frame, frame.drawn, i) > 8)) return 'valence';
   frame.charge = sites.reduce((t, _x, i) => t + chargeOf(frame, frame.drawn, i), 0);
+  frame.part = sites.map(() => -1);
+  systems(frame).forEach((sys, k) => { for (const i of sys) frame.part[i] = k; });
   return frame;
 }
 
@@ -233,21 +243,22 @@ function ringsOf(sites: Site[], links: Link[]): Rings {
 export interface Fault { rule: 'octet' | 'six' | 'bredt' | 'strain' | 'charge' | 'like' | 'negative'; sites: number[] }
 
 /** The first rule a structure breaks that the drawn one doesn't, or null. */
-export function faultOf(f: Frame, s: Lewis): Fault | null {
+export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can differ from the drawn structure. */ part: Part = f.whole): Fault | null {
   const { sites, rings, drawn } = f;
-  for (let i = 0; i < sites.length; i++) {
+  for (const i of part.sites) {
     if (s.nb[i] < 0) return { rule: 'negative', sites: [i] };
     const x = sites[i], shell = shellOf(f, s, i), was = shellOf(f, drawn, i);
     if (shell > x.limit && !(expands(f, s, i) && shell <= 12)) return { rule: 'octet', sites: [i] };
-    if (shell <= 6 && shell < was && KEEPS_OCTET.has(x.z)) return { rule: 'six', sites: [i] };
+    // (four electrons on a carbon: a second pair taken from one already short, as in C⁺–O⁻ from carbon monoxide)
+    if (shell <= 6 && shell < was && (KEEPS_OCTET.has(x.z) || shell < 6)) return { rule: 'six', sites: [i] };
     const q = chargeOf(f, s, i), q0 = chargeOf(f, drawn, i);
     if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0)) return { rule: 'charge', sites: [i] };
     const pi = piAt(f, s, i), pi0 = piAt(f, drawn, i);
     if (pi > pi0 && rings.bridgeheads.has(i)) return { rule: 'bredt', sites: [i] };
     if (pi >= 2 && pi > pi0 && rings.inSmall.has(i) && x.limit === 8) return { rule: 'strain', sites: [i] };
   }
-  for (const l of f.links) {
-    const a = chargeOf(f, s, l.i), b = chargeOf(f, s, l.j);
+  for (const k of part.links) {
+    const l = f.links[k], a = chargeOf(f, s, l.i), b = chargeOf(f, s, l.j);
     if (a * b > 0 && chargeOf(f, drawn, l.i) * chargeOf(f, drawn, l.j) <= 0) return { rule: 'like', sites: [l.i, l.j] };
   }
   return null;
@@ -267,7 +278,9 @@ function sensible(f: Frame, s: Lewis, least: number): boolean {
   const total = apart(f, s);
   if (total > least + 2) return false;
   // (nor an oxygen with both a plus charge and an unpaired electron, NO2's)
-  if (f.sites.some((x, i) => x.z === 8 && s.nb[i] % 2 && chargeOf(f, s, i) > 0 && !(f.drawn.nb[i] % 2))) return false;
+  if (f.sites.some((x, i) => x.z === 8 && s.nb[i] % 2 && chargeOf(f, s, i) > 0 && !(f.drawn.nb[i] % 2 && chargeOf(f, f.drawn, i) > 0))) return false;
+  // (nor a triple bond from oxygen to sulfur, phosphorus or chlorine)
+  if (f.links.some((l, k) => s.pi[k] >= 2 && f.drawn.pi[k] < 2 && (f.sites[l.i].z > 10 || f.sites[l.j].z > 10))) return false;
   if (total === least) return true;
   const short = f.sites.some((x, i) => x.z !== 5 && deficient(f, s, i) && !deficient(f, f.drawn, i));
   if (short && shortOf(f, s) > shortOf(f, f.drawn) + 1) return false;
@@ -276,15 +289,16 @@ function sensible(f: Frame, s: Lewis, least: number): boolean {
 
 // ------------------------------------------------------------------ the moves
 
-function moves(f: Frame, s: Lewis): Lewis[] {
+function moves(f: Frame, s: Lewis, part: Part): Lewis[] {
   const out: Lewis[] = [];
   const next = (dn: [number, number][], dp: [number, number][]) => {
     const t: Lewis = { nb: [...s.nb], pi: [...s.pi] };
     for (const [i, d] of dn) t.nb[i] += d;
     for (const [b, d] of dp) t.pi[b] += d;
-    if (!faultOf(f, t)) out.push(t);
+    if (!faultOf(f, t, part)) out.push(t);
   };
-  f.sites.forEach((x, i) => {
+  part.sites.forEach((i) => {
+    const x = f.sites[i];
     const pi = piAt(f, s, i);
     for (const n of x.nbrs) {
       const y = n.to, Y = f.sites[y];
@@ -319,15 +333,16 @@ function moves(f: Frame, s: Lewis): Lewis[] {
       }
     }
   });
-  for (const ring of alternating(f, s)) next([], ring.map((b, k): [number, number] => [b, k % 2 ? 1 : -1]));
+  for (const ring of alternating(f, s, part)) next([], ring.map((b, k): [number, number] => [b, k % 2 ? 1 : -1]));
   return out;
 }
 
 /** Closed loops of 6, 10 or 14 bonds, double and single in turn, from a double bond on: shifting them all along gives the other Kekulé form. */
-function alternating(f: Frame, s: Lewis): number[][] {
+function alternating(f: Frame, s: Lewis, part: Part): number[][] {
   const out: number[][] = [];
   let work = 0;
-  f.links.forEach((l, start) => {
+  part.links.forEach((start) => {
+    const l = f.links[start];
     if (!s.pi[start]) return;
     const go = (at: number, path: number[], on: Set<number>): void => {
       if (++work > 20_000) return;
@@ -381,7 +396,7 @@ const openBoron = (f: Frame, s: Lewis, i: number): boolean => f.sites[i].z === 5
 /** Short of an octet, where that counts against a structure. */
 const lacking = (f: Frame, s: Lewis, i: number): boolean => deficient(f, s, i) && (f.sites[i].z !== 5 || openBoron(f, s, i));
 
-/** How many bonds apart the charged atoms are: how near like charges are to each other, and how far opposite ones. */
+/** How many bonds apart the charged atoms of each conjugated part are: how near like charges are to each other, and how far opposite ones. */
 function spread(f: Frame, q: number[]): [number, number] {
   const on = q.flatMap((c, i) => c ? [i] : []);
   let like = 0, opposite = 0;
@@ -389,7 +404,7 @@ function spread(f: Frame, q: number[]): [number, number] {
   for (const start of on) {
     const far = new Map([[start, 0]]), queue = [start];
     for (let k = 0; k < queue.length; k++) for (const n of f.sites[queue[k]].nbrs) if (!far.has(n.to)) { far.set(n.to, far.get(queue[k])! + 1); queue.push(n.to); }
-    for (const i of on) { const d = i > start ? far.get(i) : undefined; if (!d) continue; if (q[i] * q[start] > 0) like += 1 / d; else opposite += d; }
+    for (const i of on) { const d = i > start ? far.get(i) : undefined; if (!d || f.part[i] !== f.part[start]) continue; if (q[i] * q[start] > 0) like += 1 / d; else opposite += d; }
   }
   return [Math.round(like * 1000), opposite];
 }
@@ -509,15 +524,17 @@ function whyMajor(f: Frame, best: Lewis, others: Lewis[]): string {
 
 // ------------------------------------------------------------------ finding them
 
+/** Can a site take part: it has a π bond, a lone pair, an odd electron or an empty orbital? */
+const live = (f: Frame, i: number): boolean => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || (f.sites[i].z === 15 || f.sites[i].z === 16) && chargeOf(f, f.drawn, i) > 0;
 /** The groups of sites that are conjugated with each other: next to one another, each with a π bond, a lone pair, an odd electron or an empty orbital. */
-function systems(f: Frame): Set<number>[] {
-  const live = f.sites.map((x, i) => piAt(f, f.drawn, i) > 0 || f.drawn.nb[i] > 0 || shellOf(f, f.drawn, i) <= 6 || (x.z === 15 || x.z === 16) && chargeOf(f, f.drawn, i) > 0);
+export function systems(f: Frame): Set<number>[] {
+  const on = f.sites.map((_x, i) => live(f, i));
   const seen = new Set<number>(), out: Set<number>[] = [];
-  live.forEach((on, i) => {
-    if (!on || seen.has(i)) return;
+  on.forEach((is, i) => {
+    if (!is || seen.has(i)) return;
     const sys = new Set([i]), stack = [i];
     seen.add(i);
-    while (stack.length) for (const n of f.sites[stack.pop()!].nbrs) if (live[n.to] && !seen.has(n.to)) { seen.add(n.to); sys.add(n.to); stack.push(n.to); }
+    while (stack.length) for (const n of f.sites[stack.pop()!].nbrs) if (on[n.to] && !seen.has(n.to)) { seen.add(n.to); sys.add(n.to); stack.push(n.to); }
     if (sys.size > 1) out.push(sys);
   });
   return out;
@@ -526,22 +543,32 @@ function systems(f: Frame): Set<number>[] {
 /** Every structure reached from the drawn one that keeps the rest of the molecule as it is. */
 function reach(f: Frame, sys: Set<number>): { found: Lewis[]; full: boolean } {
   const start = f.drawn;
+  const part: Part = { sites: [...sys], links: f.whole.links.filter((k) => sys.has(f.links[k].i) || sys.has(f.links[k].j)) };
+  // (a sheet of hundreds of fused rings has more than can be looked at while someone waits)
+  const most = Math.max(20, Math.min(MAX_STATES, Math.round(60_000 / sys.size)));
   // (the least charge separation seen so far sets the limit; the drawn one may be a poor structure)
   let least = apart(f, start);
   const seen = new Map([[keyOf(start), start]]);
   const queue = [start];
-  for (let k = 0; k < queue.length && seen.size < MAX_STATES; k++) {
-    for (const t of moves(f, queue[k])) {
+  for (let k = 0; k < queue.length && seen.size < most; k++) {
+    for (const t of moves(f, queue[k], part)) {
       const key = keyOf(t);
       if (seen.has(key) || !within(f, t, sys)) continue;
       if (!sensible(f, t, least)) continue;
       seen.set(key, t);
       least = Math.min(least, apart(f, t));
       queue.push(t);
-      if (seen.size >= MAX_STATES) break;
+      if (seen.size >= most) break;
     }
   }
-  return { found: [...seen.values()].filter((t) => t === start || sensible(f, t, least)), full: seen.size >= MAX_STATES };
+  let found = [...seen.values()].filter((t) => t === start || sensible(f, t, least));
+  // In an ion or a radical the structures that only move its charge or unpaired electron come first. One that adds a pair of charges to those, and fills
+  // no shell that one of them doesn't, would crowd them out: crystal violet's C⁻ between two N⁺, for its ring C⁺.
+  if (part.sites.reduce((t, i) => t + chargeOf(f, start, i), 0) || part.sites.some((i) => start.nb[i] % 2)) {
+    const lean = found.filter((t) => apart(f, t) === least), short = Math.min(...lean.map((t) => shortOf(f, t)));
+    if (lean.length > 1) found = found.filter((t) => t === start || apart(f, t) === least || shortOf(f, t) < short);
+  }
+  return { found, full: seen.size >= most };
 }
 /** Changes nothing outside these sites. */
 function within(f: Frame, s: Lewis, sys: Set<number>): boolean {
@@ -571,30 +598,73 @@ export function resonanceFrame(doc: Doc, atoms: Iterable<number>): { base: Doc; 
  * The resonance structures of the structure these atoms are in, graded, the drawn one first. Where
  * only some atoms of it are picked, only the conjugated parts they are in are looked at.
  */
-export function resonanceOf(doc: Doc, atoms: Iterable<number>): Resonance | NoResonance {
+export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for atoms outside every conjugated part, rather than the whole structure's. */ strict = false): Resonance | NoResonance {
   const picked = new Set([...atoms].filter((id) => doc.atoms.has(id)));
   const r = resonanceFrame(doc, picked);
   if (typeof r === 'string') return r;
   const { base, frame: f } = r;
   const notes: string[] = [];
-  const out: Contributor[] = [];
   const all = systems(f), on = all.filter((sys) => [...sys].some((i) => picked.has(f.sites[i].id)));
-  for (const sys of on.length ? on : all) {
+  if (strict && !on.length) return 'none';
+  const free = (on.length ? on : all).filter((sys) => !byMetal(base, f, sys));
+  const parts: Contributor[][] = [];
+  for (const sys of free.slice(0, MAX_PARTS)) {
     const { found, full } = reach(f, sys);
-    if (full) notes.push('This structure has too many resonance structures to look at all of them.');
-    out.push(...gradeAll(f, base, choose(f, found, notes), notes));
+    if (full && !notes.length) notes.push('This structure has too many resonance structures to look at all of them.');
+    const graded = gradeAll(f, base, choose(f, found, full, notes));
+    if (graded.length) parts.push(graded);
   }
-  if (!out.length) return [...base.atoms.values()].some((a) => isMetalAtom(a)) ? 'metal' : 'none';
-  const drawn = out.find((c) => keyOf(c) === keyOf(f.drawn))!;
-  const rest = out.filter((c) => keyOf(c) !== keyOf(f.drawn));
-  if (!rest.length) return 'none';
-  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && base.neighbors(a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && all.some((s) => s.has(i)); }));
-  if (folded.length) notes.push(`Expand ${list([...new Set(folded.map((a) => a.label!))])} to let ${folded.length > 1 ? 'them' : 'it'} take part.`);
-  return { base, frame: f, list: inOrder(f, { ...drawn, drawn: true }, rest), notes };
+  if (free.length > MAX_PARTS) notes.push(`This structure has ${free.length} separate conjugated parts, and ${MAX_PARTS} were looked at. Select a part to see its own.`);
+  const folded = [...base.atoms.values()].filter((a) => a.label && !f.at.has(a.id) && foldsPi(a) && base.neighbors(a.id).some((n) => { const i = f.at.get(n.id); return i !== undefined && live(f, i); }));
+  if (!parts.length) return folded.length ? 'folded' : free.length < (on.length ? on : all).length || [...base.atoms.values()].some((a) => isMetalAtom(a)) ? 'metal' : 'none';
+  const { drawn, rest } = together(f, parts);
+  if (rest.length >= MAX_SHOWN) {
+    // (the drawn one's other ring alternations, but for one, are the first to go)
+    const again = rest.filter((c) => c.nb.every((n, i) => n === drawn.nb[i] && piAt(f, c, i) === piAt(f, drawn, i))).slice(1);
+    rest.sort((a, b) => Number(again.includes(a)) - Number(again.includes(b)));
+  }
+  const kept = rest.slice(0, MAX_SHOWN - 1), left = rest.length - kept.length;
+  if (left) notes.push(`${left} more structure${left > 1 ? 's are' : ' is'} not shown.${parts.length > 1 ? ' Select a part of the structure to see its own.' : ''}`);
+  if (folded.length) notes.push(`Expand ${list([...new Set(folded.map((a) => a.label!.replace(/(?<=[A-Za-z)])\d/g, (d) => String.fromCharCode(0x2080 + +d))))])} to let ${folded.length > 1 ? 'them' : 'it'} take part.`);
+  return { base, frame: f, list: inOrder(f, drawn, kept), notes, picked: [...picked] };
+}
+
+/** Is one of these sites, or an atom next to one, on a metal (a bond to it, or a face it sits on)? A salt written with a bond counts. */
+function byMetal(base: Doc, f: Frame, sys: ReadonlySet<number>): boolean {
+  const near = new Set<number>();
+  for (const i of sys) { const id = f.sites[i].id; near.add(id); for (const n of base.neighbors(id)) near.add(n.id); }
+  const metal = (a: Atom) => isMetalAtom(a) || !!a.label && !!atomLabelGraph(a, 1)?.atoms.some((x) => isMetal(x.z));
+  for (const id of near) { const a = base.atoms.get(id)!; if (metal(a) || base.neighbors(id).some(metal)) return true; }
+  for (const a of base.atoms.values()) if (a.multi?.some((id) => near.has(id)) && base.neighbors(a.id).some(metal)) return true;
+  return false;
+}
+
+/**
+ * The conjugated parts of a structure put together. Each structure of a part is drawn with the other parts at their best
+ * (as drawn, where that is as good as any), and the drawn one is as good as its worst part. The best come first, in
+ * turn from each part.
+ */
+function together(f: Frame, parts: Contributor[][]): { drawn: Contributor; rest: Contributor[] } {
+  const own = keyOf(f.drawn), here = parts.map((p) => p.find((c) => keyOf(c) === own)!);
+  if (parts.length === 1) return { drawn: { ...here[0], drawn: true }, rest: parts[0].filter((c) => c !== here[0]) };
+  const best = parts.map((p, k) => here[k].grade === 'minor' ? p[0] : here[k]);
+  const plus = (a: Lewis, b: Lewis): Lewis => ({ nb: a.nb.map((n, i) => n + b.nb[i] - f.drawn.nb[i]), pi: a.pi.map((n, i) => n + b.pi[i] - f.drawn.pi[i]) });
+  const only = (c: Contributor, s: Lewis): Contributor => ({ ...c, nb: s.nb, pi: s.pi });
+  const poor = here.find((c) => c.grade === 'minor');
+  const others: Contributor[] = [];
+  const rows = parts.map((p, k) => p.filter((c) => c !== here[k]).map((c) => only(c, best.reduce<Lewis>((t, b, j) => plus(t, j === k ? c : b), f.drawn))));
+  for (let n = 0; rows.some((r) => n < r.length); n++) for (const r of rows) if (r[n]) others.push(r[n]);
+  const seen = new Set([own]), rest = others.filter((c) => { const k = keyOf(c); if (seen.has(k)) return false; seen.add(k); return true; });
+  const worst = (c: Contributor) => c.grade === 'minor' ? 1 : 0;
+  rest.sort((a, b) => worst(a) - worst(b));
+  // (alike as a pair, but with less important ones beside them, or a major one of another part)
+  const mixed = [...here, ...rest].some((c) => c.grade !== 'equivalent');
+  const say = (c: Contributor): Contributor => c.grade === 'equivalent' && mixed ? { ...c, grade: 'major', why: c.why.replace('equivalent structures', 'equivalent major structures') } : c;
+  return { drawn: { ...say(poor ?? here.find((c) => c.grade === 'major' || c.grade === 'equivalent') ?? here[0]), nb: f.drawn.nb, pi: f.drawn.pi, drawn: true }, rest: rest.map(say) };
 }
 
 /** One structure for each place the electrons can be, and a few of the drawn one's other ring alternations. */
-function choose(f: Frame, found: Lewis[], notes: string[]): Lewis[] {
+function choose(f: Frame, found: Lewis[], full: boolean, notes: string[]): Lewis[] {
   const groups = new Map<string, Lewis[]>();
   for (const s of found) { const k = s.nb.join(',') + f.sites.map((_x, i) => piAt(f, s, i)).join(''); groups.set(k, [...groups.get(k) ?? [], s]); }
   const out: Lewis[] = [];
@@ -604,7 +674,7 @@ function choose(f: Frame, found: Lewis[], notes: string[]): Lewis[] {
       // the nearest first, and of those the ones with the most whole benzene rings
       const near = [...g].sort((a, b) => bondsMoved(a, f.drawn) - bondsMoved(b, f.drawn) || compare(scoreOf(f, a), scoreOf(f, b)));
       out.push(...near.slice(0, MAX_KEKULE));
-      if (g.length > MAX_KEKULE) notes.push(`The rings’ double bonds can alternate in ${g.length} ways; ${MAX_KEKULE} are shown.`);
+      if (g.length > MAX_KEKULE) notes.push(`The rings’ double bonds can alternate in ${full ? 'many' : g.length} ways; ${MAX_KEKULE} are shown.`);
       continue;
     }
     // (the one that moves the fewest bonds; where they tie, the one with the most whole benzene rings)
@@ -641,7 +711,7 @@ function twinKey(f: Frame, s: Lewis): string {
   return parts.join(' ');
 }
 
-function gradeAll(f: Frame, base: Doc, found: Lewis[], notes: string[]): Contributor[] {
+function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
   if (found.length < 2) return [];
   // S⁺–O⁻ against S=O: which is the better drawing is still argued about, so neither is called minor
   const expanded = (s: Lewis) => f.sites.some((x, i) => (x.z === 15 || x.z === 16) && shellOf(f, s, i) > 8);
@@ -654,15 +724,16 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[], notes: string[]): Contrib
   const others = scored.slice(best.length).map((x) => x.s);
   const graded = scored.map(({ s }): Contributor => {
     if (plain.length && scored.length === 1) return { ...s, grade: 'either', why: 'Phosphorus or sulfur is drawn with more than an octet, as many books do.' };
+    // (S⁺–O⁻ for one of several S=O, a sulfonate's: that pair of charges is all it differs by)
+    const split = f.sites.reduce((t, x, i) => t + (x.z === 15 || x.z === 16 ? chargeOf(f, s, i) - chargeOf(f, best[0], i) : 0), 0);
+    if (split > 0 && scoreOf(f, s)[0] === scoreOf(f, best[0])[0] && apart(f, s) === apart(f, best[0]) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= 0 || holds(x.z) >= holds(8))) return { ...s, grade: 'either', why: 'It has S⁺–O⁻ or P⁺–O⁻ where the other has a double bond. Which is the better drawing is still argued about.' };
     if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) + (aromaticRings(f, s) > aromaticRings(f, best[0]) ? ' It makes a ring aromatic, so it matters more than most minor structures.' : '') };
     return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
-  graded.push(...plain.map((s): Contributor => ({ ...s, grade: 'either', why: 'Every atom keeps an octet. Calculations favor this structure over one with an expanded octet.' })));
-  const drawnKey = keyOf(f.drawn);
-  const kept = graded.filter((c, k) => k < MAX_SHOWN || keyOf(c) === drawnKey);
-  const left = graded.length - kept.length;
-  if (left) notes.push(`${left} less important structure${left > 1 ? 's are' : ' is'} not shown.`);
-  return kept;
+  const octets = plain.map((s) => ({ s, score: scoreOf(f, s) })).sort((a, b) => compare(a.score, b.score));
+  graded.push(...octets.map(({ s, score }): Contributor => compare(score, octets[0].score) ? { ...s, grade: 'minor', why: whyMinor(f, s, octets[0].s) }
+    : { ...s, grade: 'either', why: 'Every atom keeps an octet. Calculations favor this structure over one with an expanded octet.' }));
+  return graded;
 }
 
 /** The drawn structure first, then the order that takes the fewest arrows in all from each to the next. */
@@ -803,14 +874,18 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
 }
 
 /** What a structure with the right atoms, charge and electrons is: the drawn one, one of the list, one the arrows reach, or one that breaks a rule. */
-export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: true; match?: number; reached: boolean } {
+export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: true; match?: number; /** As good as the best of the list, though not in it. */ good?: boolean; reached: boolean } {
   const f = r.frame, key = keyOf({ nb: s.nb, pi: s.pi });
   const fault = faultOf(f, s);
   if (fault) return { fault };
   if (key === keyOf(f.drawn)) return { same: true, reached: true };
   const match = r.list.findIndex((c) => keyOf(c) === key);
   if (match >= 0) return { match, reached: true };
-  return { reached: systems(f).some((sys) => reach(f, sys).found.some((t) => keyOf(t) === key)) || arrowsBetween(f, f.drawn, s) !== null && f.sites.every((_x, i) => s.nb[i] >= f.drawn.nb[i] || piAt(f, f.drawn, i) === 0) };
+  // (one of the list's drawn from another side: a nitro group's other oxygen)
+  const shape = shapeOf(f, s, r.base), like = r.list.findIndex((c) => shapeOf(f, c, r.base) === shape);
+  if (like > 0) return { match: like, reached: true };
+  const good = like === 0 || r.list.some((c) => c.grade !== 'minor' && !compare(scoreOf(f, c), scoreOf(f, s)));
+  return { good, reached: systems(f).some((sys) => reach(f, sys).found.some((t) => keyOf(t) === key)) || arrowsBetween(f, f.drawn, s) !== null && f.sites.every((_x, i) => s.nb[i] >= f.drawn.nb[i] || piAt(f, f.drawn, i) === 0) };
 }
 
 /** A structure's grade and why, in a sentence or two. */

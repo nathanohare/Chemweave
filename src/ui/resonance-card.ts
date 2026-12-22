@@ -169,7 +169,8 @@ export function showResonanceCard(r: Resonance, host: CardHost, act: PreviewActi
 
   card.append(stage, cap, strip, foot);
   card.addEventListener('keydown', (e) => {
-    // (its own keys go no further: an arrow key would also move the selected structure)
+    // (its own keys go no further: an arrow key would also move the selected structure. Commands, Ctrl+Z say, do)
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     e.stopPropagation();
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(at + 1); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(at - 1); }
@@ -190,13 +191,17 @@ export interface PracticeHost {
   /** The drawing as it is now. */
   doc: () => Doc;
   /** Add a copy of the starting structure to change: the copy's atoms by the start's. */
-  addCopy: () => AtomMap;
+  addCopy: (now: Resonance) => AtomMap;
+  /** The starting structure as it is now, or null when it has been changed or deleted. */
+  fresh: () => Resonance | null;
+  /** Say that it has changed: the card has closed. */
+  changed: () => void;
   /** Draw a hint's curved arrows on the starting structure. */
   hint: (flows: readonly Flow[]) => void;
   /** Light up these atoms (the ones a message is about). */
   point: (atoms: number[]) => void;
   /** The card with all the answers. */
-  answers: () => void;
+  answers: (now: Resonance) => void;
   room: Rect;
   closed: () => void;
 }
@@ -204,20 +209,23 @@ export interface PracticeHost {
 const PRACTICE_HELP = 'Change the copy beside your structure into another resonance structure, with the usual bond and charge tools, then choose Check.\n\nMove only π bonds, lone pairs, unpaired electrons and charges. Every atom and single bond stays where it is, and the total charge stays the same.';
 
 /** The practice card: a copy to change on the canvas, checked when asked. */
-export function showPracticeCard(r: Resonance, host: PracticeHost): void {
+export function showPracticeCard(start: Resonance, host: PracticeHost): void {
+  let r = start;
+  /** Reads the starting structure again, or ends the practice where it has changed. */
+  const ready = (): boolean => { const now = host.fresh(); if (now) { r = now; return true; } open?.close(); host.changed(); return false; };
   const { card } = shell('Practice Resonance Structures', PRACTICE_HELP, host.closed);
   card.classList.add('practice');
   const want = r.list.length - 1;
   const found = new Set<number>();
   let extra = 0;
-  let map: AtomMap | null = host.addCopy();
+  let map: AtomMap | null = host.addCopy(r);
   let hinted = 0, done = false;
   const count = el('div', 'reso-count'), say = el('div', 'reso-say');
   say.setAttribute('role', 'status');
-  const check = button('Check', 'Check the structure you drew', () => (done ? another() : judge()), 'primary');
-  const hintBtn = button('Hint', 'Say which electrons to move first; choose it again to see the curved arrows', () => hint());
+  const check = button('Check', 'Check the structure you drew', () => { if (ready()) { if (done) another(); else judge(); } }, 'primary');
+  const hintBtn = button('Hint', 'Say which electrons to move first; choose it again to see the curved arrows', () => { if (ready()) hint(); });
   const foot = el('div', 'reso-foot');
-  foot.append(button('Show Answers', 'Show all the resonance structures', () => { open?.close(); host.answers(); }), hintBtn, check);
+  foot.append(button('Show Answers', 'Show all the resonance structures', () => { if (ready()) { open?.close(); host.answers(r); } }), hintBtn, check);
   card.append(count, say, foot);
   const tell = (text: string, kind: '' | 'right' | 'wrong' = '') => { say.textContent = text; say.className = `reso-say ${kind}`; };
   const tally = () => { count.textContent = `Found ${found.size} of ${want}${extra ? `, and ${extra} more` : ''}`; };
@@ -245,7 +253,7 @@ export function showPracticeCard(r: Resonance, host: PracticeHost): void {
     check.title = 'Add another copy to change';
   };
   const another = () => {
-    map = host.addCopy();
+    map = host.addCopy(r);
     done = false; hinted = 0;
     check.textContent = 'Check'; check.title = 'Check the structure you drew';
     tell('Now find another one.');
@@ -260,9 +268,9 @@ export function showPracticeCard(r: Resonance, host: PracticeHost): void {
     });
     const b = best as { flows: Flow[]; k: number } | null;
     if (!b) { tell('Move a lone pair or π bond next to the last one you moved.'); return; }
-    if (hinted === 1) { host.hint(b.flows); tell('The curved arrows on the first structure lead to one you haven’t found.'); }
-    else if (!hinted) tell(hintFor(r, b.flows));
-    hinted = Math.min(2, hinted + 1);
+    if (hinted) { host.hint(b.flows); tell('The curved arrows on the first structure lead to one you haven’t found.'); }
+    else tell(hintFor(r, b.flows));
+    hinted = (hinted + 1) % 2;
   };
   card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); open?.close(); } });
   tally();
@@ -298,7 +306,7 @@ export class ResonanceTip {
     popupHost().append(this.el);
   }
 
-  /** The pointer is over this atom (the structure's lowest id is its `key`), or over nothing. */
+  /** The pointer is over this atom, or over nothing. `key`: the same while the same structures would be shown. */
   over(at: { atom: number; key: string; x: number; y: number } | null): void {
     if (!this.enabled || !at || open) { this.hide(); return; }
     if (at.key === this.key) return;
@@ -315,7 +323,7 @@ export class ResonanceTip {
 
   private show(at: { atom: number; x: number; y: number }): void {
     const r = this.find(at.atom);
-    if (!r) return;
+    if (!r) { this.el.hidden = true; return; }
     const set = layOutResonance(r, r.list.slice(0, 8), { first: true, labels: true, plain: true }, this.host.measure);
     const box = extent(set.add, this.host.measure(set.add)), pic = el('canvas');
     const k = Math.min(1.1, 380 / (box.x2 - box.x1));

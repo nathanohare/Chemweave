@@ -480,7 +480,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const one = b.display === 'dative' || ringed || (b.order === 1.5 && (!!b.circle || !!b.plain));
   const order = one ? 1 : b.order === 1.5 ? 2 : b.order;
   // (an either double bond is two crossed lines, whichever side its second line was on)
-  const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : 0;
+  const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : order === 3 && b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
   const main = ringed ? 'solid' : mainLook(b, order, side);
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
   const label = (a: Atom) => r.atomInfo(doc, a).boxes.length > 0;
@@ -493,7 +493,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
     rungs = marksAlong(main, Math.hypot(e.x - s.x, e.y - s.y), look, bare, farLabel);
   }
   const aromatic = b.order === 1.5 && !one;
-  const second: SecondLook | undefined = order !== 2 || main === 'cross' ? undefined : aromatic || b.line2 === 'dash' ? 'dashed' : b.line2;
+  const second: SecondLook | undefined = (order !== 2 && !(order === 3 && b.line2 === 'dash')) || main === 'cross' ? undefined : aromatic || b.line2 === 'dash' ? 'dashed' : b.line2;
   const multi = b.spokes ? (q.multi ? q : p.multi ? p : null) : null;
   return {
     key: String(b.id), id: b.id, b: String(b.a1), e: String(b.a2),
