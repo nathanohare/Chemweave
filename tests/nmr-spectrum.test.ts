@@ -25,6 +25,14 @@ describe('predicted 1H spectrum', () => {
     });
   }
 
+  it('rounds and bounds a fractional or huge hydrogen count instead of throwing a RangeError', () => {
+    // (no source needed: hydrogen counts from a damaged file, not a chemistry answer; 1.6 is read as 2)
+    const g: JGraph = { atoms: [C(3), C(1.6), C(1e12)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }] };
+    let s: ReturnType<typeof predictSpectrum> | undefined;
+    expect(() => { s = predictSpectrum(g, [0.9, 1.3, 1.5], ['a', 'b', 'c'], 400, 'balanced'); }).not.toThrow();
+    expect(s!.lines.intensity.reduce((t, v) => t + v, 0)).toBeCloseTo(3 + 2 + 8, 3);
+  });
+
   it('splits coupled groups larger than the quality limit at their weakest couplings', () => {
     // hexyl chain: 13 protons coupled in one chain, more than Balanced's 8
     const g: JGraph = { atoms: [C(3), C(2), C(2), C(2), C(2), C(3)], bonds: [0, 1, 2, 3, 4].map((i) => ({ u: i, v: i + 1, o: 1 })) };

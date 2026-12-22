@@ -57,7 +57,12 @@ export function statedHLabel(z: number, stated: number, bondOrderSum: number, ch
   // keep them written, SnH4, PbH4, AlH3, even when the rule would give as many: a bare Sn or Pb is
   // read without them; outside review of PR #1203. A metal of the s, d or f block, where a file's
   // count is more often a guess than a hydride, is left as it was)
-  if (P_BLOCK.has(z) && statedH(z) && stated > 0) return hLabel(z, stated);
+  // (but a tin with the count the app's rule gives an unlabelled one, SnH4 alone or the SnH3 of
+  // CH3SnH3, is that plain Sn: the molfile writer writes a bare tin's valence for the engine, and
+  // reading it back as a typed label changed the drawing; coordinators #1346)
+  // (a tin radical too, the SnH3• of a stannyl radical: the rule's count with its unpaired electron)
+  const plainTin = z === 50 && stated === ruleHydrogens(z, bondOrderSum, charge, radical);
+  if (P_BLOCK.has(z) && statedH(z) && stated > 0 && !plainTin) return hLabel(z, stated);
   // (a bonded lead, aluminum, magnesium, gallium or indium the file says has no hydrogen, Me3Pb•,
   // keeps its bare label, as the molfile writer's shownValence writes one, and as tin already did:
   // left unlabelled, it would gain the hydrogen the engine gives it; review of the #1300 fix)

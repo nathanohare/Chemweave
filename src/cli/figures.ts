@@ -22,7 +22,7 @@ import { shapeBox } from '../objects';
 import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
+import { newPlate, parseMarks, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
@@ -45,6 +45,7 @@ import { figureKind, inFileOrder, structureSets } from './figure-kind';
 export { figureKind };
 import { ask, installDom } from './engine';
 import { svgPng, checkColor } from './png';
+import { colorChannels } from '../render/css-color';
 import { mathProblems } from '../document/math';
 import { modelInWorker, scanInWorker, deadline, MODEL3D_MAX_HEAVY } from './model3d-node';
 import type { Model3d } from '../chem/model3d-build';
@@ -228,9 +229,9 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
   d.w = size(p.width, 'width', d.w);
   d.h = size(p.height, 'height', d.h);
   if (kind === 'tlc') {
-    for (const [i, l] of d.lanes.entries()) for (const part of l.marks.split(/[,;]/)) {
-      const rf = parseFloat(part);
-      if (Number.isFinite(rf) && rf > 1) notes.push(`lane ${i + 1}: Rf ${rf} is past the solvent front (Rf runs from 0 to 1)`);
+    // (read as the plate reads them, 0,45 as 0.45)
+    for (const [i, l] of d.lanes.entries()) for (const { at: rf } of parseMarks(l.marks)) {
+      if (rf > 1) notes.push(`lane ${i + 1}: Rf ${rf} is past the solvent front (Rf runs from 0 to 1)`);
     }
   }
   return { data: d, notes };
@@ -284,6 +285,14 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
 
 // ------------------------------------------------------------------ energy diagrams
 
+/** A color given in any of CSS's ways, as the #rrggbb a drawing keeps (a ChemDraw file has no other), or why it is none. */
+function hexColor(v: unknown, key: string, d: string): string {
+  if (v === undefined || v === null || v === '') return d;
+  const c = typeof v === 'string' ? colorChannels(v) : null;
+  if (!c || c[3] < 1) throw new Error(`"${key}" is a color: give a name such as red, or #rrggbb, not ${JSON.stringify(v)}.`);
+  return '#' + c.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
+}
+
 function energyOf(p: Args, L: number): EnergyData {
   const pathOf = (x: unknown, i: number): EnergyPath => {
     const q = obj(x) ? x : {};
@@ -295,7 +304,7 @@ function energyOf(p: Args, L: number): EnergyData {
       return { label: text(s.label), g: g === null ? null : num(g, `paths[${i}].levels[${j}].energy`) };
     });
     if (!pts.length) throw new Error('A pathway needs at least one level.');
-    return { name: text(q.name), color: text(q.color, PATH_COLOURS[i % PATH_COLOURS.length]), points: pts, ...(q.dash ? { dash: choice(q.dash, 'dash', ['solid', 'dashed', 'dotted'] as const, 'dashed') } : {}) };
+    return { name: text(q.name), color: hexColor(q.color, `paths[${i}].color`, PATH_COLOURS[i % PATH_COLOURS.length]), points: pts, ...(q.dash ? { dash: choice(q.dash, 'dash', ['solid', 'dashed', 'dotted'] as const, 'dashed') } : {}) };
   };
   // (nothing given: the window's Blank starting point, three species to fill in)
   const blank = p.paths === undefined && p.levels === undefined && p.species === undefined;
@@ -597,6 +606,17 @@ async function equationShape(p: Args, at: { x: number; y: number }, notes: strin
   const bad = mathProblems(tex);
   if (bad.braces) throw new Error(`The LaTeX "${tex}" has a { without its } (or a } without its {).`);
   const math: ShapeMath = { tex, size: optNum(p.size, 'size', 18, 4, 200), color, font };
+  // (a width or height asked for: its text made the size that fits it, as an equation is as big as its text)
+  // (as small as text of 4 points is: a line of it is about as high)
+  const w0 = optNum(p.width, 'width', Infinity, 1, 5000), h0 = optNum(p.height, 'height', Infinity, 1, 5000);
+  if (Math.min(w0, h0) < Infinity) {
+    const own = shapeMathSize(math, cliMeasure);
+    const k = Math.min(w0 / own.w, h0 / own.h);
+    const want = Math.round(math.size * k * 100) / 100;
+    math.size = Math.min(200, Math.max(4, want));
+    if (![undefined, null, ''].includes(p.size as string)) notes.push('"size" was not used: the equation is as big as the "width" or "height" given');
+    if (math.size !== want) notes.push(`an equation's text can be 4 to 200 points, so it is not as ${want > 200 ? 'big' : 'small'} as asked`);
+  }
   const { w, h } = shapeMathSize(math, cliMeasure);
   const svg = new TextDecoder().decode(fromDataUrl(shapeMathPicture(math, cliMeasure)).bytes);
   const src = dataUrl(await svgPng(svg, Math.max(1, Math.round((w * 300) / 72))), 'image/png');
@@ -687,7 +707,14 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
     case 'newman': {
       const got = await newmanOf(doc, params, at);
       notes = got.notes;
-      withHeadlessMeasure(doc, (m) => doc.edit('Newman Projection', () => { id = putNewman(doc, m, got.data, got.centre); }));
+      if ([params.width, params.height].some((v) => v !== undefined && v !== null && v !== '')) notes.push('"width" and "height" were not used: a Newman or sawhorse projection is drawn at the size of the drawing\'s bonds');
+      // (the projection is centered on its front atom, so it can reach above the structure it is drawn beside: both go down together, their top at `at`)
+      const top = framedAt(doc, at, (x, m, p) => putNewman(x, m, got.data, p)).y;
+      const dy = Math.max(0, top - got.centre.y);
+      withHeadlessMeasure(doc, (m) => doc.edit('Newman Projection', () => {
+        if (dy) doc.moveAtoms(got.data.link!.atoms, 0, dy);
+        id = putNewman(doc, m, got.data, { x: got.centre.x, y: got.centre.y + dy });
+      }));
       break;
     }
     case 'torsion': {

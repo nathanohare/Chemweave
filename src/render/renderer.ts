@@ -31,6 +31,7 @@ import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
+import { inkLine, inkSteps, plainInk } from '../design/ink';
 import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
@@ -3138,6 +3139,18 @@ export class Renderer {
 
   /** A design shape: its shadow, fill and outline, its details, then its text. */
   private drawGeo(ctx: CanvasRenderingContext2D, s: Shape, x: number, y: number, w: number, h: number, lw: number): void {
+    if (plainInk(s)) {
+      const line = inkLine(s)!, clear = Math.max(0, Math.min(1, s.transparency ?? 0)), c = fillInk(s);
+      ctx.save();
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.lineWidth = line.width;
+      ctx.strokeStyle = clear ? withAlpha(c, 1 - clear) : c;
+      ctx.beginPath();
+      traceSteps(ctx, inkSteps(line.pts));
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     const def = geoDef(s.geo);
     const out = shapeOutline(s, w, h);
     const body = moveSteps(out.body, x, y);

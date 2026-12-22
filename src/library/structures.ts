@@ -3,7 +3,8 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
-import { PASSWORD_NOTE, passwordKind } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind } from '../io/ooxml';
+import { ODF_PASSWORD_NOTE } from '../io/sheet-sniff';
 import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
@@ -14,7 +15,7 @@ import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 export { numberedLeft } from '../chem/polymer';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
-import { cdxToCdxml, isCdx } from '../io/cdx';
+import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
 import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
@@ -246,8 +247,7 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     if (query && r.stats.elementLists) addQueryCounts(query, { queryElementLists: r.stats.elementLists });
     return foundIn(r.doc, { kind: 'drawing' });
   };
-  if (ext === 'cdx' || isCdx(bytes)) return chemdraw(readCdxml(cdxToCdxml(bytes)));
-  if (ext === 'cdxml') return chemdraw(readCdxml(new TextDecoder().decode(bytes)));
+  if (ext === 'cdx' || ext === 'cdxml' || isCdx(bytes)) return chemdraw(readCdxml(chemDrawText(bytes, ext)));
   // an SD file opens as a sheet, a structure to a row; the other chemistry files as a drawing
   if (ext === 'sdf' || ext === 'sd') return foundInWorkbook(await read.sheet(bytes, name, query));
   if (FOREIGN_EXTENSIONS.includes(ext)) {
@@ -260,6 +260,8 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
   // (one saved with a password is a compound file, not a zip: said so, not counted as one with no structures)
   if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
   if (!zip(bytes)) return [];
+  // (and an OpenDocument file saved with a password under an Office name, whatever reader its name picks: workspace.ts openBytes)
+  if (odfWithPassword(bytes)) throw new Error(ODF_PASSWORD_NOTE);
   if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
   if (ext === 'xlsx' || ext === 'xlsm') return foundInWorkbook(await read.sheet(bytes, name));
   if (SLIDE_ZIPS.includes(ext)) {
