@@ -42,7 +42,7 @@ import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canva
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
-import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
+import { drawingInPng, drawingInSvg, svgStartTag, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
@@ -947,7 +947,10 @@ function partSvg(part: Doc, margin = 2): string | null {
       const text = withoutDrawing(new TextDecoder().decode(fromDataUrl(only.src).bytes));
       const w = Math.abs(only.x2 - only.x1), h = Math.abs(only.y2 - only.y1);
       // (sized as placed, in points)
-      return text.replace(/<svg\b([^>]*?)\swidth="[^"]*"([^>]*?)\sheight="[^"]*"/, `<svg$1 width="${+w.toFixed(2)}pt"$2 height="${+h.toFixed(2)}pt"`);
+      const root = svgStartTag(text);
+      if (!root) return text;
+      const size = (tag: string, name: 'width' | 'height', v: number) => tag.replace(name === 'width' ? /\swidth="[^"]*"/ : /\sheight="[^"]*"/, ` ${name}="${+v.toFixed(2)}pt"`);
+      return text.slice(0, root.start) + size(size(text.slice(root.start, root.end), 'width', w), 'height', h) + text.slice(root.end);
     } catch { /* drawn below instead */ }
   }
   const pic = recordPicture(part, margin);

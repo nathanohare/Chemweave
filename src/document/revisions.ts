@@ -85,6 +85,11 @@ export function proofedPlace(at: number[] | null, start: number, end: number): [
   return at ? [at[start], end > start ? at[end - 1] + 1 : at[start]] : [start, end];
 }
 
+/** The text between two places as it reads: without the text tracked as deleted (or ink's anchors, `isAnchor`). */
+export function readsAs(runs: TextRun[], start: number, end: number, isAnchor?: Parameters<typeof proofedRuns>[1]): string {
+  return rt.plainText(proofedRuns(rt.sliceRuns(runs, start, end), isAnchor).runs);
+}
+
 /**
  * A replacement of [start, end) by `text` that leaves the text tracked as deleted in it as it is: the
  * kept stretches round it are replaced, the first by `text` and the others by nothing (a grammar fix

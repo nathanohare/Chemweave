@@ -32,7 +32,7 @@ import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
-import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { dataUrl, fromDataUrl, imageSize, pictureMime } from '../render/images';
 import { drawingInEmf } from '../render/emf';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, splitParagraphs, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
@@ -542,6 +542,9 @@ class DocxReader {
   private lastHf: HeaderFooter = defaultHeaderFooter();
   /** The last linked section with only a first page header and footer of its own, as it looks (none since the last section with its own header and footer). */
   private lastFirst?: HeaderFooter;
+  /** The data URL of each picture file shown, by its path, and each SVG original read (svgOriginal), by its own. */
+  private urls = new Map<string, string>();
+  private svgRead = new Map<string, { bytes: Uint8Array; mime: string; url: string } | null>();
   /** The part each type of header and footer ("header first") was last read from: a section with none of a type takes the one before's (17.10.5). */
   private hfFrom = new Map<string, { path: string; part: ReturnType<DocxReader['hfPart']>; body?: HfBody }>();
   /** Whether a section linked to that one has shown a first page of its own (for one kept by the section it is linked to). */
@@ -4116,10 +4119,14 @@ class DocxReader {
     const got = readPictureFx(blip, kid(pic, 'spPr'));
     if (got.dropped) this.warn('pictureFx');
     if (got.reshaped) this.warn('pictureShape');
-    const fx = got.fx;
+    let fx = got.fx;
     const layer = got.layer && !svg ? this.relTarget(got.layer) : null;
-    if (fx && layer && this.pkg.bytes(layer)) target = layer;
-    else if (fx) { delete fx.sharpen; delete fx.bg; }
+    // (an SVG original, which Word has only a bitmap of, from our part)
+    const svgSrc = fx && layer ? this.svgOriginal(name, layer, target) : null;
+    // (a layer stored in a format not shown here, as Word's own HD Photo (.wdp), is no use: the picture stays as Word shows it,
+    // with the settings of its own, not the layer's, which are in it already)
+    if (fx && layer && (svgSrc || this.showable(layer))) target = layer;
+    else fx = got.live;
     const mine = /^Picture (\d+)$/.exec(name);
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
     if (fx?.bg && typeof tol === 'number' && tol > 0 && tol <= 1) fx.bg.tol = tol;
@@ -4134,7 +4141,42 @@ class DocxReader {
     const own = xfrmTurn(kid(kid(pic, 'spPr'), 'xfrm'));
     const turn = outer ? turnInGroup(own, outer) : own;
     const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
-    this.picture(target, shown, r, ctx, look, float, more);
+    this.picture(target, shown, r, ctx, look, float, more, svgSrc);
+  }
+
+  /** Whether a part is a picture in a format shown here. */
+  private showable(path: string): boolean {
+    const bytes = this.pkg.bytes(path);
+    return !!bytes && !!(EXT_MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? pictureMime(path, bytes));
+  }
+
+  /**
+   * The SVG a picture with effects worked in was made from (`pictureSvg` in our part), while the bitmap of the original
+   * (`layer`) or the picture shown is still the one written: another picture put in its place has neither. Found by the
+   * picture's name, or for a copy Word named afresh, by both prints.
+   */
+  private svgOriginal(name: string, layer: string, shown: string | null): { bytes: Uint8Array; mime: string; url: string } | null {
+    const all = this.model?.pictureSvg;
+    if (!all || typeof all !== 'object') return null;
+    const print = (path: string | null) => { const b = path ? this.pkg.bytes(path) : null; return b ? bytesHash(b) : null; };
+    const l = print(layer), s = print(shown);
+    const id = /^Picture (\d+)$/.exec(name)?.[1];
+    const mine = id !== undefined && Object.hasOwn(all, id) ? all[Number(id)] : undefined;
+    const m = mine && ((l !== null && mine.layer === l) || (s !== null && mine.shown === s)) ? mine
+      : l !== null && s !== null ? Object.values(all).find((x) => x?.layer === l && x.shown === s) : undefined;
+    if (!m) return null;
+    const src = m.src ?? (typeof m.same === 'number' && Object.hasOwn(all, m.same) ? all[m.same]?.src : undefined);
+    if (typeof src !== 'string') return null;
+    // (read once, however many pictures show it: a document can use one large original in thousands of places)
+    let read = this.svgRead.get(src);
+    if (read === undefined) {
+      try {
+        const got = fromDataUrl(src);
+        read = got.mime === 'image/svg+xml' && got.bytes.length ? { ...got, url: dataUrl(got.bytes, got.mime) } : null;
+      } catch { read = null; }
+      this.svgRead.set(src, read);
+    }
+    return read;
   }
 
   /**
@@ -4217,13 +4259,13 @@ class DocxReader {
     return rel && !rel.external ? rel.target : null;
   }
 
-  private picture(path: string | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, more: { wordPr?: WordPane; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; embed?: Embedded; alt?: string; rot?: number; flipH?: boolean; flipV?: boolean } = {}): void {
-    const bytes = path ? this.pkg.bytes(path) : null;
+  private picture(path: string | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, more: { wordPr?: WordPane; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; embed?: Embedded; alt?: string; rot?: number; flipH?: boolean; flipV?: boolean } = {}, /** The picture itself, in place of the file at `path` (svgOriginal). */ from: { bytes: Uint8Array; mime: string; url: string } | null = null): void {
+    const bytes = from?.bytes ?? (path ? this.pkg.bytes(path) : null);
     if (shown.w <= 0 || shown.h <= 0) return;
     // (one whose file is missing, or in a format this program can't show (.emz, .wdp, HEIC): said so)
     if (!bytes) { this.warn('pictureKinds'); return; }
     const ext = (path ?? '').split('.').pop()?.toLowerCase() ?? '';
-    const mime = EXT_MIME[ext] ?? pictureMime(path ?? '', bytes);
+    const mime = from?.mime ?? EXT_MIME[ext] ?? pictureMime(path ?? '', bytes);
     if (!mime) { this.warn('pictureKinds'); return; }
     if (mime === 'image/x-wmf') this.warn('wmf');
     // a picture pasted into Word from Chemweave: the drawing rides inside it
@@ -4234,7 +4276,10 @@ class DocxReader {
     const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
     if (inside && this.drawingAt(this.drawingInside(inside), shown, r, ctx, look, float, undefined, turn, keep)) return;
     const px = imageSize(bytes, mime) ?? undefined;
-    this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
+    // (one file used in many places is one string, not a copy for each)
+    let url = from?.url ?? (path ? this.urls.get(path) : undefined);
+    if (url === undefined) { url = dataUrl(bytes, mime); if (path) this.urls.set(path, url); }
+    this.emitObject(ctx, { kind: 'picture', src: url, w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
 
   /** The drawing a picture from Chemweave carries, or null when it is damaged (the picture is then kept as a picture). */

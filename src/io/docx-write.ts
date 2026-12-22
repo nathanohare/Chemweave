@@ -36,7 +36,7 @@ import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
-import { fromDataUrl } from '../render/images';
+import { dataUrl, fromDataUrl } from '../render/images';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -72,14 +72,24 @@ import {
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
 import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
-import { placeholderPicture, placeholderPng } from './picture-placeholder';
+import { pictureScale, placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
+
+/** What a writer uses of a drawing's picture beside its PNG. */
+export interface PictureWant {
+  /** False: no SVG (an RTF or OpenDocument file, or a ChemDraw object, holds none). */
+  svg?: boolean;
+  /** False: no EMF (only a ChemDraw object holds one). */
+  emf?: boolean;
+  /** How many times its own size the picture is shown at, when more than once: cropped pictures in the SVG are kept sharp enough for it. */
+  scale?: number;
+}
 
 export interface DocxDeps {
   /** A drawing's picture for Word: PNG bytes, an SVG Word shows instead when it can, and its own size in points. */
   /** A drawing's picture: just round what is drawn, or a figure's whole area (`frame`, never cut short of what is drawn). */
-  picture(contents: Contents, style: DocStyle, frame?: FigureFrame): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array; /** What the saved file should say about it (`warn`), such as a cropped picture kept whole in the drawing for editing. */ note?: string } | null>;
+  picture(contents: Contents, style: DocStyle, frame?: FigureFrame, want?: PictureWant): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array; /** What the saved file should say about it (`warn`), such as a cropped picture kept whole in the drawing for editing. */ note?: string } | null>;
   /** A PNG of an SVG picture, for Word versions that can't show SVG (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
@@ -325,6 +335,12 @@ function drawingKey(contents: Contents, frame?: unknown): string | null {
     return k.length <= MAX_KEY ? textKey(k) : null;
   } catch { return null; }
 }
+
+/** The most characters of SVG originals kept in our part (pictureSvg): a part past 256 MB is not opened again (ooxml.ts, MAX_PART), and the drawings are in it too. */
+const MOST_SVG_KEPT = 64 * 1024 * 1024;
+
+/** Whether a drawing holds a cropped picture. */
+const cutsPictures = (c: Contents): boolean => c.shapes.some((s) => s.kind === 'picture' && !!s.crop && (s.crop.l > 0 || s.crop.t > 0 || s.crop.r > 0 || s.crop.b > 0));
 
 class DocxWriter {
   private pkg = new Package();
@@ -1941,20 +1957,23 @@ class DocxWriter {
    * chemistry and opens again here; never an aborted save. Null only for a drawing with nothing in it and no picture.
    */
   private drawingPictures = new WeakMap<object, ReturnType<DocxDeps['picture']>>();
-  private drawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+  private drawingPicture(o: Extract<DocObject, { kind: 'drawing' }>, svg = true): ReturnType<DocxDeps['picture']> {
     // (asked for once for a drawing, whether it goes in as a ChemDraw object or, when that can't be, as a picture: the converter runs once and the note is said once)
     let got = this.drawingPictures.get(o);
-    if (!got) { got = this.makeDrawingPicture(o); this.drawingPictures.set(o, got); }
+    if (!got) { got = this.makeDrawingPicture(o, svg); this.drawingPictures.set(o, got); }
     return got;
   }
 
-  private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+  private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>, svg: boolean): ReturnType<DocxDeps['picture']> {
     let pic: Awaited<ReturnType<DocxDeps['picture']>> = null;
     try {
       // (a structure repeated in the document, its contents and frame the same, is drawn once for this save: the pictures
       // and the EMF are a function of them and the style; each use still gets its own part and relationships. A picture
-      // that failed is not kept: it is asked for again)
-      pic = (await this.drawn.get(drawingKey(o.contents, o.frame), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame))) ?? null;
+      // that failed is not kept: it is asked for again. One enlarged here with a cropped picture in it is a picture of its
+      // own, sharp enough for its size; so is one with no SVG, for a ChemDraw object)
+      const scale = cutsPictures(o.contents) ? Math.max(1, pictureScale(o.scale)) : 1;
+      const want: PictureWant = { ...(svg ? {} : { svg: false }), ...(scale > 1 ? { scale } : {}) };
+      pic = (await this.drawn.get(drawingKey(o.contents, [o.frame, want]), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame, want))) ?? null;
     } catch { pic = null; }
     if (pic) { if (pic.note) this.deps.warn?.(pic.note); return pic; }
     // (a figure still waiting for its structures has nothing to show)
@@ -2026,7 +2045,7 @@ class DocxWriter {
     }
     for (const n of notes) if (n) this.deps.warn?.(`${n[0].toUpperCase()}${n.slice(1).replace(/\.?$/, '.')}`);
     if (!cdx) return null;
-    const pic = await this.drawingPicture(o);
+    const pic = await this.drawingPicture(o, false);
     if (!pic) return null;
     const smiles = await this.smilesOf(o.contents, t.drawingStyle);
     const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
@@ -2125,6 +2144,14 @@ class DocxWriter {
         if (!png) return '';
         blip = this.media(main, png, 'png');
         if (!baked) svgId = this.media(main, bytes, 'svg');
+        // (with effects worked in, Word shows the bitmap made and keeps a bitmap of the original: the SVG goes in our part)
+        // (as many as fit: past MOST_SVG_KEPT the file has the bitmap of the original only)
+        else {
+          const src = dataUrl(bytes, mime), first = this.svgOriginals.get(src);
+          const fits = first !== undefined || this.svgKept + src.length <= MOST_SVG_KEPT;
+          if (first === undefined && fits) { this.svgOriginals.set(src, id); this.svgKept += src.length; }
+          if (fits) (this.model.pictureSvg ??= {})[id] = { ...(first === undefined || first === id ? { src } : { same: first }), layer: bytesHash(png), shown: bytesHash(baked) };
+        }
       } else blip = this.media(main, bytes, ext);
       if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
       fx = o.fx;
@@ -2152,6 +2179,11 @@ class DocxWriter {
     if (group) return `<w:r>${r}<mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing>${this.placed(o, cx, cy, group(docPr))}</w:drawing></mc:Choice><mc:Fallback>${picture}</mc:Fallback></mc:AlternateContent></w:r>`;
     return `<w:r>${r}${picture}</w:r>`;
   }
+
+  /** The SVG originals in our part so far (pictureSvg), by the first picture with each: written once. */
+  private svgOriginals = new Map<string, number>();
+  /** How many characters they come to. */
+  private svgKept = 0;
 
   private mediaCount = 0;
   private mediaFiles = new MediaFiles();
