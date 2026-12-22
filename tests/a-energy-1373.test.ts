@@ -66,11 +66,11 @@ const angle = (doc: Doc, ids: number[]) => { const a = doc.atoms.get(ids[0])!, b
 
 describe('Energy diagrams: a species changed by hand is drawn once when the diagram is drawn again', () => {
   it('a species\' atom bonded into your own molecule elsewhere leaves that molecule where it is', () => {
-    for (const species of [chains([4]), chains([1], 8)]) {
+    for (const species of [chains([4]), chains([1], 8)]) for (const size of [1, 2, 8]) {
       const { doc, frame, drawn, redraw } = drawing(species);
       const mine: number[] = [];
       doc.edit('mine', () => {
-        for (let j = 0; j < 8; j++) {
+        for (let j = 0; j < size; j++) {
           const a = doc.addAtom(700 + j * L, 600 + (j % 2) * 4, 7);
           if (j) doc.addBond(mine[j - 1], a.id, 1);
           mine.push(a.id);
@@ -87,12 +87,13 @@ describe('Energy diagrams: a species changed by hand is drawn once when the diag
     }
   });
 
-  it('a group larger than the species bonded to it at its level is the species\' own', () => {
+  it.each([0, L / 2, 2 * L])('a group larger than the species bonded to it is the species\' own, moved %d across', (dx) => {
     const { doc, frame, drawn, redraw } = drawing(chains([1], 8));
     doc.edit('group', () => {
       const o = doc.atoms.get(drawn()[0])!;
       let last = o.id;
       for (let j = 1; j < 5; j++) { const a = doc.addAtom(o.x + j * L, o.y + (j % 2) * 4, 6); doc.addBond(last, a.id, 1); last = a.id; }
+      for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { x: a.x + dx });
     });
     redraw();
     expect(frame().energy!.paths[0].points[0].drawn!.atoms).toHaveLength(5);

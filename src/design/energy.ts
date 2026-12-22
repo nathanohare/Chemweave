@@ -1304,6 +1304,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // by hand since, turned, moved, cleaned up or an element changed, those atoms are the species')
     const options: Pick1[] = [], matched: Pick1[] = [];
     if (old.energy && f.speciesAtoms?.length === drew.length) {
+      const plot = geo ? { ...(drawnFrom ?? { x: old.x1 + mg!.l, y: old.y1 + mg!.t }), w: before.w, h: before.h } : { x: old.x1, y: old.y1, w: old.x2 - old.x1, h: old.y2 - old.y1 };
+      const atPlot = (p: Vec) => p.x > plot.x - 5 * L && p.x < plot.x + plot.w + 5 * L && p.y > plot.y - 10 * L && p.y < plot.y + plot.h + 10 * L;
       const fragOf = new Map(frags.flatMap((g) => g.atoms.map((x) => [x, g] as const)));
       const held = drew.map(({ q }, i) => heldAtoms(q.drawn!, f.speciesAtoms![i], fragOf));
       // (a structure two species were joined into by hand goes to the one with more atoms in it)
@@ -1311,14 +1313,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       held.forEach((h, i) => {
         const count = new Map<(typeof frags)[number], number>();
         for (const x of h.keys()) { const g = fragOf.get(x)!; count.set(g, (count.get(g) ?? 0) + 1); }
-        // (one mostly of atoms the drawing didn't make is the species' only where the species was drawn: a species'
-        // atom moved onto the person's own molecule elsewhere doesn't make that molecule the species)
-        const { q, k } = drew[i], bb = contentsBox(q.drawn!, L);
-        for (const [g, n] of [...count]) {
-          if (2 * n >= g.atoms.length) continue;
-          const by = shiftOf(doc, q.drawn!, g.atoms.flatMap((x) => { const id = h.get(x); return id === undefined ? [] : [[x, id] as const]; }));
-          if (!nearSpot(q, k, by.x + bb.x1, by.y + bb.y1, bb)) count.delete(g);
-        }
+        // (one at least half of atoms the drawing didn't make is the species' only while it has most of what is left
+        // of the species and is still at the plot, where you may have added to it, turned or moved it: a species' atom
+        // put on your own molecule elsewhere doesn't make that molecule the species)
+        for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && (2 * n <= h.size || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!)))) count.delete(g);
         for (const [g, n] of count) if (n > (most.get(g)?.n ?? 0)) most.set(g, { i, n });
       });
       drew.forEach(({ q, k, pi }, i) => {
@@ -1620,16 +1618,12 @@ function asHeld<F extends { atoms: number[]; sig: string; spec: string; corner: 
       return { found: order, parts, off, edited };
     }
   }
-  const map = new Map<number, number | null>(found.flatMap((g) => g.atoms.map((x) => [x, held.get(x) ?? null] as const)));
-  return { found, parts, off: shiftOf(doc, c, map), edited: true, map };
-}
-
-/** How far atoms on the diagram (each with its stored one's number in `c`, or null) are from the stored ones: the middle of their shifts, that of the atoms left in place when those are most of them. */
-function shiftOf(doc: Doc, c: Contents, held: Iterable<readonly [number, number | null]>): Vec {
   const was = new Map(c.atoms.map((a) => [a.id, a] as const));
+  const map = new Map<number, number | null>(found.flatMap((g) => g.atoms.map((x) => [x, held.get(x) ?? null] as const)));
+  // (the middle of the atoms' shifts: that of the atoms left in place, when those are most of them)
   const middle = (list: number[]) => list.sort((p, q) => p - q)[(list.length - 1) >> 1] ?? 0;
-  const moved = [...held].flatMap(([x, id]) => { const a = id === null ? undefined : was.get(id), live = doc.atoms.get(x); return a && live ? [{ x: live.x - a.x, y: live.y - a.y }] : []; });
-  return { x: middle(moved.map((v) => v.x)), y: middle(moved.map((v) => v.y)) };
+  const moved = [...map].flatMap(([x, id]) => { const a = id === null ? undefined : was.get(id), live = doc.atoms.get(x); return a && live ? [{ x: live.x - a.x, y: live.y - a.y }] : []; });
+  return { found, parts, off: { x: middle(moved.map((v) => v.x)), y: middle(moved.map((v) => v.y)) }, edited: true, map };
 }
 
 /** The energy diagram a thing belongs to (its frame's id), if any. */

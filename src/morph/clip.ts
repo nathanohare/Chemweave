@@ -70,8 +70,8 @@ export function equivSigns(doc: Doc): Vec[] {
     const grp = [a], here = [i];
     mids.forEach((b, j) => {
       if (j === i || used.has(j)) return;
-      // (side by side, within about 20 degrees when drawn by hand, not across each other: a plus drawn as two lines is not one)
-      if (Math.abs(a.dx * b.dy - a.dy * b.dx) > 0.35) return;
+      // (side by side, within about 10 degrees when drawn by hand, not across each other: a plus drawn as two lines is not one)
+      if (Math.abs(a.dx * b.dy - a.dy * b.dx) > 0.2) return;
       if (Math.abs(a.x - b.x) < SIGN_GAP && Math.abs(a.y - b.y) < 2 * SIGN_GAP) { grp.push(b); here.push(j); }
     });
     if (grp.length >= 2) { here.forEach((j) => used.add(j)); out.push({ x: grp.reduce((s, p) => s + p.x, 0) / grp.length, y: grp.reduce((s, p) => s + p.y, 0) / grp.length }); }

@@ -299,3 +299,20 @@ it('a Key View removed or moved leaves the others their own timing', async () =>
   await AnimationUI.prototype.keyViews.call(fake as unknown as AnimationUI);
   expect((setAnims.mock.calls[0][0] as Anim[]).map((x) => x.delay)).toEqual([3, 1, 0]);
 });
+
+it('a Key View removed leaves the others in their places among the other animations', async () => {
+  const doc = new Doc();
+  const [a, caption] = doc.edit('draw', () => [doc.addAtom(20, 20), doc.addCaption({ x: 40, y: 40, runs: [{ text: 'Example' }], justify: 'left' })]);
+  const turn = (delay: number): Anim => ({ ...newAnim({ kind: 'atom', id: a.id }, 'turn3d'), delay });
+  const fade = newAnim({ kind: 'caption', id: caption.id }, 'fade');
+  const anims: Anim[] = [turn(1), fade, turn(2), turn(3)];
+  const sel = noSel(); sel.atoms.add(a.id);
+  const setAnims = vi.fn();
+  const v = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const fake = { picked: 0, anims: () => anims, setAnims, hooks: {
+    deck: () => null, doc: () => doc, selection: () => sel, flash() {},
+    keyViews: async () => ({ dur: anims[0].dur, views: [v, v, v], from: [1, 2, null] }),
+  } };
+  await AnimationUI.prototype.keyViews.call(fake as unknown as AnimationUI);
+  expect((setAnims.mock.calls[0][0] as Anim[]).map((x) => [x.effect, x.delay])).toEqual([['fade', 0], ['turn3d', 2], ['turn3d', 3], ['turn3d', 0]]);
+});

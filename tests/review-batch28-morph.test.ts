@@ -321,6 +321,9 @@ describe('Reaction pairing: odd drawings, large ones and damaged files', () => {
       d.updateShape(line.id, { x1: 5, y1: 3, x2: -5, y2: 3 });
     });
     expect(equivSigns(d)).toEqual([{ x: 0, y: 1.5 }]);
+    // (drawn by hand, some 9 degrees off)
+    d.edit('askew', () => d.updateShape([...d.shapes.values()][1].id, { x1: 5, y1: 3.8, x2: -5, y2: 2.2 }));
+    expect(equivSigns(d)).toHaveLength(1);
   });
 
   it('uses an injective element-compatible correspondence for malformed atom numbers', () => {
@@ -367,8 +370,6 @@ describe('Reaction pairing: odd drawings, large ones and damaged files', () => {
   it('rejects an unknown-only stage and accepts an intentionally empty stage', () => {
     const d = new Doc();
     expect(() => readMapping(d, '{"stages":[{},{"paris":{}}]}', 2)).toThrow(MappingFileError);
-    expect(() => readMapping(d, '{"stages":[{},{"exact":true,"piars":{}}]}', 2)).toThrow('"piars"');
-    expect(() => readMapping(d, '{"pairs":{},"shfits":[]}', 1)).toThrow('"shfits"');
     expect(readMapping(d, '{"stages":[{},{}]}', 2)).toEqual([{}, {}]);
   });
 

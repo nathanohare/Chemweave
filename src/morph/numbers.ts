@@ -68,10 +68,6 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
   // (a file whose steps are not a list, or that has none of a step's settings at all, is not a pairing: reading it as an empty one would clear the saved ones)
   if ('stages' in cfg && !Array.isArray(cfg.stages)) throw new MappingFileError('This is not a mapping file (its steps are not a list).');
   const named = Object.keys(cfg);
-  const only = (keys: string[], known: string[], where: string) => {
-    const odd = keys.find((k) => !known.includes(k));
-    if (odd !== undefined) throw new MappingFileError(`${where} has a setting Chemweave doesn't know: "${odd.slice(0, 40)}".`);
-  };
   if (named.length && !named.some((k) => ['stages', 'pairs', 'shifts', 'slides', 'exact'].includes(k))) throw new MappingFileError('This is not a mapping file (it has no pairs, shifts or slides).');
   let blocks: Block[];
   if (Array.isArray(cfg.stages)) {
@@ -102,10 +98,9 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
   for (const [i, b] of blocks.entries()) {
     const where = blocks.length > 1 ? `Step ${i + 1} of the file` : 'The file';
     if (!b || typeof b !== 'object' || Array.isArray(b)) throw new MappingFileError(`${where} holds no settings for its step.`);
-    // (a step with names a file doesn't have, a misspelled "pairs", would clear that step's saved pairing)
+    // (a step with only names a file doesn't have, a misspelled "pairs", would clear that step's saved pairing)
     const keys = Object.keys(b);
     if (keys.length && !keys.some((k) => ['pairs', 'shifts', 'slides', 'exact'].includes(k))) throw new MappingFileError(`${where} has no pairs, shifts or slides.`);
-    only(keys, blocks === cfg.stages ? ['pairs', 'shifts', 'slides', 'exact'] : ['stages', 'pairs', 'shifts', 'slides', 'exact'], where);
     if (b.pairs !== undefined && (!b.pairs || typeof b.pairs !== 'object' || Array.isArray(b.pairs) || !Object.values(b.pairs).every(word))) throw new MappingFileError(`${where} lists its pairs in the wrong form.`);
     if (b.shifts !== undefined && !twos(b.shifts)) throw new MappingFileError(`${where} lists its shifts in the wrong form.`);
     if (b.slides !== undefined && !twos(b.slides)) throw new MappingFileError(`${where} lists its slides in the wrong form.`);

@@ -365,9 +365,17 @@ it('drops a previous recording when its latest visit is silent even if the old r
 it('keeps a slide\'s time and recording when it is only looked at while recording is paused', () => {
   const blob = new Blob(['example']);
   const rec = { finish: vi.fn().mockResolvedValue(null) };
-  const r = { i: 0, before: 7, paused: 1, rec, times: new Map([[0, 4], [1, 3]]), recordings: new Map([[0, blob]]), pending: [] as Promise<void>[], latest: new Map<number, Promise<void>>() };
+  const r = { i: 0, before: 7, paused: 1, looking: true, rec, times: new Map([[0, 4], [1, 3]]), recordings: new Map([[0, blob]]), pending: [] as Promise<void>[], latest: new Map<number, Promise<void>>() };
   (Presenter.prototype as unknown as { closeSlide(): void }).closeSlide.call({ rehearse: r, elapsed: () => 0 });
   expect(r).toMatchObject({ i: -1, before: 7 });
   expect(r.times.get(0)).toBe(4);
   expect(r.recordings.get(0)).toBe(blob);
+  // Repeat, then left while still paused: started again, so the old ones go
+  const again = { ...r, i: 0, looking: true, rec: { ...rec, start: vi.fn() } };
+  const p = Presenter.prototype as unknown as { repeatSlide(): void; closeSlide(): void };
+  const fake = { rehearse: again, elapsed: () => 0, updateRehearsal() {} };
+  p.repeatSlide.call(fake);
+  p.closeSlide.call(fake);
+  expect(again.times.get(0)).toBe(0);
+  expect(again.recordings.has(0)).toBe(false);
 });

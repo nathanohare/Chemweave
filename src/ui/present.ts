@@ -118,7 +118,7 @@ export class Presenter {
   /** Rehearse Timings and Record: the bar at the top, when each slide started, the times so far. */
   private rehearse: {
     bar: HTMLDivElement; slide: HTMLSpanElement; total: HTMLSpanElement; pause: HTMLButtonElement;
-    i: number; t0: number; paused: number | null; before: number; times: Map<number, number>; recordings: Map<number, Blob>;
+    i: number; t0: number; paused: number | null; /** Paused since this slide came on: only looked at. */ looking?: boolean; before: number; times: Map<number, number>; recordings: Map<number, Blob>;
     rec: Recorder | null; tick: number; pending: Promise<void>[]; latest: Map<number, Promise<void>>;
     /** Your notes for the slide showing, under the slide (Record's teleprompter); null when turned off. */
     notes: HTMLDivElement; notesBtn: HTMLButtonElement;
@@ -419,7 +419,7 @@ export class Presenter {
     const t = this.elapsed();
     r.slide.textContent = clockText(t);
     // (a slide visited again counts its new time in place of the old)
-    r.total.textContent = clockText(r.before + t - (r.i >= 0 ? r.times.get(r.i) ?? 0 : 0));
+    r.total.textContent = clockText(r.before + t - (r.i >= 0 && !r.looking ? r.times.get(r.i) ?? 0 : 0));
   }
 
   /** A slide came on: the one before gets its time (and recording). */
@@ -430,6 +430,7 @@ export class Presenter {
     r.i = i;
     r.t0 = performance.now();
     if (r.paused !== null) r.paused = r.t0;
+    r.looking = r.paused !== null;
     if (r.rec) r.rec.start(r.paused !== null);
     this.fillNotes();
   }
@@ -440,8 +441,8 @@ export class Presenter {
     if (!r || r.i < 0) return;
     const t = +this.elapsed().toFixed(1);
     // (a slide come back to and left while paused was only looked at: its time and recording stay)
-    if (r.paused !== null && t === 0 && r.times.has(r.i)) {
-      void r.rec?.finish();
+    if (r.looking && r.times.has(r.i)) {
+      if (r.rec) r.pending.push(r.rec.finish().then(() => undefined));
       r.i = -1;
       return;
     }
@@ -464,7 +465,7 @@ export class Presenter {
     const r = this.rehearse;
     if (!r) return;
     if (r.paused === null) { r.paused = performance.now(); r.pause.textContent = '▶ Resume'; r.rec?.pause(true); }
-    else { r.t0 += performance.now() - r.paused; r.paused = null; r.pause.textContent = '❚❚ Pause'; r.rec?.pause(false); }
+    else { r.t0 += performance.now() - r.paused; r.paused = null; r.looking = false; r.pause.textContent = '❚❚ Pause'; r.rec?.pause(false); }
     this.updateRehearsal();
   }
 
@@ -474,6 +475,7 @@ export class Presenter {
     if (!r || r.i < 0) return;
     r.t0 = performance.now();
     if (r.paused !== null) r.paused = r.t0;
+    r.looking = false;
     if (r.rec) { void r.rec.finish(); r.rec.start(r.paused !== null); }
     this.updateRehearsal();
   }

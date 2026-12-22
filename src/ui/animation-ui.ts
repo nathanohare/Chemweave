@@ -763,15 +763,17 @@ export class AnimationUI {
       ...(old(i) ?? { target, effect: 'turn3d', start: 'click', delay: 0, ...(lastTrigger ? { trigger: lastTrigger } : {}) }),
       dur: got.dur === dur ? old(i)?.dur ?? dur : got.dur, view,
     }));
-    // each view in the place of the one it was, new ones after the last (or at the end)
+    // each view in the place of the one it was, new ones after the one before them; views put in another order take
+    // the places there were, in turn (new ones after the last)
+    const from = fresh.map((_, i) => { const k = got.from ? got.from[i] : i; return k !== null && k !== undefined && k < had.length ? k : null; });
+    const kept = from.filter((k): k is number => k !== null);
+    const inOrder = kept.length > 0 && kept.every((k, i) => !i || k > kept[i - 1]);
+    const place = had.map((): Anim[] => []);
+    let at = kept[0] ?? 0;
+    fresh.forEach((a, i) => { if (inOrder) at = from[i] ?? at; else at = Math.min(i, had.length - 1); place[at]?.push(a); });
     const last = all.lastIndexOf(had[had.length - 1]);
     let n = 0;
-    const anims = all.flatMap((a, i) => {
-      if (!mine(a)) return [a];
-      const replacement = fresh.slice(n, i === last ? fresh.length : n + 1);
-      n++;
-      return replacement;
-    });
+    const anims = all.flatMap((a) => (mine(a) ? place[n++] : [a]));
     if (last < 0) anims.push(...fresh);
     this.picked = fresh.length ? anims.indexOf(fresh[0]) : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
