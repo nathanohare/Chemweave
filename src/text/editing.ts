@@ -9,7 +9,7 @@ import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
+import { cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, samePara, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -800,10 +800,15 @@ export class TextEditing {
   /** Tab and Shift+Tab: a list item goes a level deeper or back out; other paragraphs indent. */
   indent(delta: 1 | -1): void {
     const [a, b] = this.selectedParas();
+    let changed = false;
     const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => {
       if (i < a || i > b) return p;
-      return cleanPara({ ...p, ...indentPatch(p, delta, this.indentStep) });
+      const next = cleanPara({ ...p, ...indentPatch(p, delta, this.indentStep) });
+      changed ||= !samePara(p, next);
+      return next;
     });
+    // (no indent to take off, or the deepest level already: no step of Undo, and Redo stays)
+    if (!changed) return;
     this.commit('indent', { ...this.t, paras }, this.anchor, this.focus);
   }
 

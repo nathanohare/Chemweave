@@ -36,7 +36,7 @@ import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } fr
 import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, carriedPara, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, carriedPara, cleanPara, fitParas, indentPatch, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs, wholeParas } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, canFold, changeLevel, withHeadings, continuous, firstLineOf, foldHeadings, hiddenParas, lastLineOf, levelsOf, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -89,7 +89,7 @@ import { traceImage } from './trace';
 import { OriginalNotes } from './doc-original-notes';
 import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
-import { floatTop, shownSize, type DocLayout } from '../document/doc-layout';
+import { docCellAlign, floatTop, shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
 import { checkChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
@@ -284,7 +284,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first), or say there why they can't (a footnote). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|bulletlib-|multilevel-|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|para-border-last$|border-|borders-shading$|shading-none$|word-count$|insert-(footnote|endnote)$|(accept|reject)-change$|(next|prev)-change$)/;
+const BOX_COMMANDS = /^(format-painter$|thesaurus$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|bulletlib-|multilevel-|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|para-border-last$|border-|borders-shading$|shading-none$|word-count$|insert-(footnote|endnote)$|(accept|reject)-change$|(next|prev)-change$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -1856,7 +1856,8 @@ export class DocumentMode {
       const id = styles[cmd] ?? cmd.slice(9);
       t = withStyle(t, id);
       const done = new Set<number>();
-      for (const [a] of sim.ranges) { const p = paraAt(f.ed.text, a); if (!done.has(p)) { done.add(p); t = setParaStyle(t, p, p, id); } }
+      // (a line after a line break takes the style with the rest of its paragraph)
+      for (const [a] of sim.ranges) { const p = paraAt(f.ed.text, a); if (!done.has(p)) { const [x, y] = wholeParas(f.t.paras, p, p); for (let q = x; q <= y; q++) done.add(q); t = setParaStyle(t, x, y, id); } }
     } else return false;
     const ranges = sim.ranges;
     // (tracked as formatting by hand is: each place's look before kept, to accept or reject)
@@ -4505,18 +4506,25 @@ export class DocumentMode {
 
   /** How a table is aligned between the margins, or in the cell or box it is in (centered, both sides move when its right edge is moved). */
   private tableAlign(f: DocFile, id: number): ParaStyle['align'] {
-    const within = (runs: TextRun[], paras: ParaStyle[] | undefined): ParaStyle['align'] | null => {
+    const within = (runs: TextRun[], paras: ParaStyle[] | undefined, cell?: ParaStyle['align']): ParaStyle['align'] | null => {
       const at = objectOffsets(runs).get(id);
       if (at === undefined) return null;
       const ps = paras?.[paraAt(rt.plainText(runs), at)] ?? {};
-      return ps.align ?? styleOf(f.t, ps).align;
+      return ps.align ?? cell ?? styleOf(f.t, ps).align;
     };
     const own = within(f.t.runs, f.t.paras);
     if (own !== null) return own;
-    // (a table in a cell, text box or note is aligned as its paragraph there)
+    // (a table in a cell, text box or note is aligned as its paragraph there; in a cell, as the cell or its column where the paragraph isn't)
     for (const o of Object.values(f.t.objects)) {
-      for (const x of o.kind === 'table' ? o.table.rows.flat() : o.kind === 'textbox' || o.kind === 'note' ? [o] : []) {
-        const there = within(x.runs, x.paras);
+      if (o.kind === 'table') {
+        for (const [r, row] of o.table.rows.entries()) {
+          for (const [c, x] of row.entries()) {
+            const there = within(x.runs, x.paras, docCellAlign(o.table, r, c));
+            if (there !== null) return there;
+          }
+        }
+      } else if (o.kind === 'textbox' || o.kind === 'note') {
+        const there = within(o.runs, o.paras);
         if (there !== null) return there;
       }
     }
@@ -5370,6 +5378,8 @@ export class DocumentMode {
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))
       && !(!f.box.hf && (MARK_COMMANDS.test(cmd) || (PICKED_COMMANDS.test(cmd) && this.pickedObject() !== null))) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
+    // (checked here, where the cells dragged across are still known)
+    if (cmd === 'doc-indent' && !this.blockEd && !this.roomToIndent()) { this.focus(); return true; }
     if (BLOCK_COMMANDS.test(cmd)) {
       let ran = false;
       if (this.onBlock(() => { ran = this.run(cmd); })) return ran;
@@ -5381,7 +5391,7 @@ export class DocumentMode {
     if (this.applySimilar(cmd)) { this.focus(); return true; }
     const ed = this.ed;
     const style = (id: string) => {
-      const [a, b] = ed.selectedParas();
+      const [a, b] = wholeParas(f.t.paras, ...ed.selectedParas());
       ed.update(setParaStyle(withStyle(f.t, id), a, b, id), 'Style');
     };
     const line = (v: number) => ed.setSelectedParas({ line: Math.abs(v - 1) < 1e-6 ? undefined : v }, 'spacing');
@@ -7281,8 +7291,7 @@ export class DocumentMode {
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert Equation');
     if (f.t === was) return;
     // (in a cell, its text joins the step of Undo just made)
-    if (cell) cell.recorded = true;
-    this.placeEquation(ed, id, style, got.display);
+    f.joinBox(() => this.placeEquation(ed, id, style, got.display));
     if (cell) { cell.recorded = false; this.cellAgain(); }
   }
 
@@ -7446,8 +7455,18 @@ export class DocumentMode {
     const atStart = ed.collapsed && ed.start === paraRange(ed.text, a).start;
     // (a line selected with its line break indents, as several paragraphs do: a tab would take its place)
     const lines = a !== b || ed.text.slice(ed.start, ed.end).includes('\n');
-    if (shift || lines || (para.list && (atStart || !ed.collapsed))) ed.indent(shift ? -1 : 1);
-    else ed.type('\t');
+    if (shift || lines || (para.list && (atStart || !ed.collapsed))) {
+      if (shift || this.roomToIndent()) ed.indent(shift ? -1 : 1);
+    } else ed.type('\t');
+  }
+
+  /** Whether the selected paragraphs can be indented one step more and still have room for their text (as an indent typed in the panel is checked); says so when not. */
+  private roomToIndent(): boolean {
+    const f = this.file;
+    const step = this.ed?.indentStep;
+    if (!f || this.panel.indentsOk(f, (p) => indentPatch(p, 1, step))) return true;
+    this.host.flash('There is no room here to indent the text further.');
+    return false;
   }
 
   /** The ribbon's lists of choices: Change Case, the bullet library, Multilevel List and Watermark. */

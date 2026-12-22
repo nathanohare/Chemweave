@@ -18,7 +18,7 @@ import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numbe
 import { cleanBorders } from '../document/para-borders';
 import { spanOf } from '../table';
 import * as rt from '../richtext';
-import { fitParas, paraAt, paraCount } from '../text/paragraphs';
+import { fitParas, paraAt, paraCount, wholeParas } from '../text/paragraphs';
 import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
 
 export interface DocPanelHost {
@@ -338,7 +338,7 @@ export class DocPanel {
     this.row(s, 'Style', this.select('p-style', [], (id) => {
       const f = this.host.file();
       if (!f) return;
-      const [a, b] = f.ed.selectedParas();
+      const [a, b] = wholeParas(f.t.paras, ...f.ed.selectedParas());
       this.change('Style', (t) => setParaStyle(t, a, b, id));
     }), 'Normal, headings, and Caption (Home ▸ Styles); edit style formatting below');
     // Word's Paragraph settings, shared with the SI's Live Preview (para-rows.ts)
@@ -443,14 +443,15 @@ export class DocPanel {
   }
 
   /** Whether these indents leave each selected paragraph room for its text where it is: a column, or the table cell, text box, note, header or footer typed into. */
-  indentsOk(f: DocFile, patch: Partial<ParaStyle>): boolean {
+  indentsOk(f: DocFile, patch: Partial<ParaStyle> | ((p: ParaStyle) => Partial<ParaStyle>)): boolean {
+    const then = (p: ParaStyle): ParaStyle => ({ ...p, ...(typeof patch === 'function' ? patch(p) : patch) });
     const block = this.host.block?.(), o = block ? f.t.objects[block.id] : undefined;
     if (block && o?.kind === 'table') {
-      return block.cells.every(({ r, c }) => { const width = this.cellRoom(f, block.id, r, c), x = o.table.rows[r][c]; return width === null || fitParas(x.paras, paraCount(rt.plainText(x.runs))).every((p) => indentsFit(width, p, { ...p, ...patch })); });
+      return block.cells.every(({ r, c }) => { const width = this.cellRoom(f, block.id, r, c), x = o.table.rows[r][c]; return width === null || fitParas(x.paras, paraCount(rt.plainText(x.runs))).every((p) => indentsFit(width, p, then(p))); });
     }
     const ed = f.textEd, width = this.textRoom(f);
     const [a, b] = ed.selectedParas();
-    return ed.t.paras.slice(a, b + 1).every((p) => indentsFit(width, p, { ...p, ...patch }));
+    return ed.t.paras.slice(a, b + 1).every((p) => indentsFit(width, p, then(p)));
   }
 
   /** How wide the text typed into is: the column's, or the table cell's, text box's, note's, header's or footer's. */

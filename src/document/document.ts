@@ -18,7 +18,7 @@ import type { RichText } from '../text/editing';
 import { DEFAULT_TAB, type Measure } from '../text/layout';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { cleanPara, fitParas, paraCount, paraRange } from '../text/paragraphs';
+import { cleanPara, fitParas, paraCount, paraRange, wholeParas } from '../text/paragraphs';
 import { cleanBorders } from './para-borders';
 import { citationTexts, type CiteStyle, type Reference } from './references';
 import type { CiteFormat } from './cite-styles';
@@ -1073,10 +1073,12 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
     // (the paragraph's lines and shading, as it shows)
     border: cleanBorders(p.border), shade: p.shade,
   };
-  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, para, para, id);
+  // (the whole paragraph, its lines after line breaks too)
+  const [first, last] = wholeParas(t.paras, para, para);
+  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, first, last, id);
   // (its right indent and its spacing in points, which a style here doesn't hold, stay its own)
   const { indentRight, linePt, lineRule } = p;
-  return { t: { ...made, paras: made.paras.map((q, i) => (i === para ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
+  return { t: { ...made, paras: made.paras.map((q, i) => (i >= first && i <= last ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
 }
 
 /** Delete a style made here: its paragraphs go back to Normal (and its text to the paragraph's look). */
