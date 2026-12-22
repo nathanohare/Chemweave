@@ -32,12 +32,29 @@ function ligandElement(a: Atom): number {
   return z || a.z;
 }
 
+/** How many of these atoms each is joined to. */
+function degrees(doc: Doc, atoms: readonly number[]): Map<number, number> {
+  const among = new Set(atoms);
+  return new Map(atoms.map((id) => [id, (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return !outsideValence(b) && among.has(b.a1 === id ? b.a2 : b.a1); }).length]));
+}
+
+/** The atoms of a ligand without the saturated ones that hang from its ring; all of them when it has no ring. */
+function withoutBesides(doc: Doc, atoms: number[]): number[] {
+  const deg = degrees(doc, atoms);
+  const beside = new Set(atoms.filter((id) => deg.get(id) === 1 && (doc.adj.get(id) ?? []).every((bid) => doc.bonds.get(bid)!.order <= 1)));
+  const ring = atoms.filter((id) => !beside.has(id));
+  return beside.size && ring.length >= 3 && [...degrees(doc, ring).values()].every((d) => d >= 2) ? ring : atoms;
+}
+
 /**
  * The ligands drawn with a line from a metal to each of three or more of their atoms that are joined
  * to one another (a cyclopentadienyl, an arene, an allyl, a diene), among the atoms of `inSet`. A line
  * is a single bond of any look, or a dative, ionic, hydrogen or partial one. Not two atoms, which may
  * be an alkene or a metallacyclopropene's own bonds, and not the face of a cage (a carborane), whose
- * atoms have four or more bonds without the metal's.
+ * atoms have four or more bonds without the metal's. Lines that count as a bond and lines that don't
+ * (dative, ionic, partial) are never one ligand together: a phenyl on a solid bond with contacts drawn to
+ * the carbons beside it is a phenyl. Nor is a saturated atom beside a ring that has a line to every
+ * atom (the CH2 of a tuck-in cyclopentadienyl): its line is a bond of its own.
  */
 export function lineLigands(doc: Doc, metals: Iterable<number>, inSet: { has(id: number): boolean }): LineLigand[] {
   const out: LineLigand[] = [];
@@ -62,11 +79,12 @@ export function lineLigands(doc: Doc, metals: Iterable<number>, inSet: { has(id:
       const atoms = [start];
       for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
-        if (outsideValence(b) || !lines.has(o) || seen.has(o)) continue;
+        if (outsideValence(b) || !lines.has(o) || seen.has(o) || outsideValence(lines.get(o)!) !== outsideValence(lines.get(start)!)) continue;
         seen.add(o);
         atoms.push(o);
       }
-      if (atoms.length >= 3) out.push({ atoms, metal, lines: new Map(atoms.map((id) => [id, lines.get(id)!])) });
+      const own = withoutBesides(doc, atoms);
+      if (own.length >= 3) out.push({ atoms: own, metal, lines: new Map(own.map((id) => [id, lines.get(id)!])) });
     }
   }
   return out;
@@ -343,6 +361,8 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
   for (const l of drawnOn) {
     const full: number[] = [];
     let gives = false;
+    // (a ring of an even number of atoms, an arene or a 1,2-azaborine, has no atom with a bond of its own to the metal)
+    const whole = l.atoms.length % 2 === 0 && [...degrees(doc, l.atoms).values()].every((d) => d >= 2);
     for (const [m, b] of l.lines) {
       const x = ligandAtom(m);
       let used = labelUses(x) ?? 0, multiple = false;
@@ -355,7 +375,7 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
       }
       const donor = multiple || anions.has(m) || !!x.charge;
       if (donor) gives = true;
-      if (donor || used >= (VALENCE[x.z] ?? 0)) full.push(b.id);
+      if (donor || whole || used >= (VALENCE[x.z] ?? 0)) full.push(b.id);
     }
     if (gives) for (const id of full) spokes.add(id);
   }

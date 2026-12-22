@@ -18,7 +18,7 @@
 // Anything worked out here can be set by hand on the metal (Atom.ecount, from the Side Panel's
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
-import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -705,6 +705,21 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     if (![...l.lines.values()].some((b) => spokes?.has(b.id))) continue;
     eta(l.atoms, [l.metal]);
     for (const b of l.lines.values()) onLines.add(b.id);
+  }
+
+  // (two joined atoms on partial bonds to the metal, an agostic C–H or an η²-arene split: they give it one pair,
+  // as one bond to their middle does; not two atoms parting in a transition state, on a partial bond themselves)
+  for (const m of metals) {
+    const partial = new Map<number, number>();
+    for (const bid of doc.adj.get(m) ?? []) { const b = doc.bonds.get(bid)!; if (b.order === PARTIAL && !onLines.has(bid)) partial.set(b.a1 === m ? b.a2 : b.a1, bid); }
+    for (const id of partial.keys()) {
+      const mates = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((o) => partial.has(o));
+      if (mates.length !== 1 || mates[0] < id) continue;
+      const back = (doc.adj.get(mates[0]) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && partial.has(b.a1 === mates[0] ? b.a2 : b.a1));
+      if (back.length !== 1) continue;
+      eta([id, mates[0]], [m]);
+      onLines.add(partial.get(id)!); onLines.add(partial.get(mates[0])!);
+    }
   }
 
   // bonds to the metals, atom by atom (in order, so a bridging ligand's X goes to the metal with fewest so far)

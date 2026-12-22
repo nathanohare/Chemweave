@@ -291,6 +291,22 @@ function statedLabel(m: FMol, i: number, z: number | undefined, sums: Map<number
 }
 
 /**
+ * A ring or allyl on a line from the metal to each of its atoms, once it is drawn: its atoms count no
+ * bond for the lines (chem/hapto-kekule.ts), so one labelled with the hydrogens the file states (CH) for having
+ * a line, as statedLabel counts it, is plain again where the drawing gives it those hydrogens by itself.
+ */
+function plainOnLines(doc: Doc, m: FMol, ids: readonly number[]): void {
+  for (const [i, a] of m.atoms.entries()) {
+    if (a.hCount === undefined || a.label || a.showH) continue;
+    const atom = doc.atoms.get(ids[i]);
+    if (!atom?.label || atom.multi) continue;
+    const spokes = doc.haptoWritten(atom.id)?.spokes;
+    if (!spokes || !doc.adj.get(atom.id)?.some((bid) => spokes.has(bid))) continue;
+    if (implicitHydrogens(atom.z, doc.valenceSum(atom.id), atom.charge) === a.hCount) doc.updateAtom(atom.id, { label: null });
+  }
+}
+
+/**
  * The molecule of a molfile (V2000 or V3000), or null when it can't be read. Abbreviations
  * (superatom S-groups) come back as one atom with the label, unless `keepSup` (for writing a
  * drawing out again: the atoms stay, with the groups in `sup`).
@@ -2603,6 +2619,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
         stats.bonds++;
       }
       drawMulticentres(doc, centres, ids);
+      plainOnLines(doc, m, ids);
       addRepeatBrackets(doc, m, P);
       // a chiral flag of 1 (the wedges show the absolute configuration) comes in as an Abs flag on
       // each structure it applies to (review F1-R02, F1c-R03); a flag of 0 becomes a Rac flag only
@@ -2720,6 +2737,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
     doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), circles.has(b) ? { circle: true } : {});
   }
   drawMulticentres(doc, centres, ids);
+  plainOnLines(doc, m, ids);
   const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
   opts.shapes?.push(...brackets);
   // a chiral flag of 1 comes in as an Abs flag beside each structure it applies to, so saving it again keeps it

@@ -7,6 +7,7 @@ import type { Atom, Bond, BondDisplay, Doc } from '../model';
 import { PARTIAL, isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment, inPolygon } from '../geom';
 import { ringsThroughBond } from './aromatic';
+import { ETA_LIGAND_VALENCE, implicitHydrogens } from './elements';
 
 /**
  * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C, or
@@ -302,6 +303,9 @@ export function haptoEnd(doc: Doc, b: Bond): Atom | null {
   return c && !c.variable ? c : null;
 }
 
+/** How each atom beside a metal counts its bonds (Doc.valenceSum), the ligands' own atoms among `ids` too. */
+const counts = (doc: Doc, ids: readonly number[]): string => ids.map((id) => implicitHydrogens(doc.atoms.get(id)!.z, doc.valenceSum(id), doc.atoms.get(id)!.charge)).join();
+
 /**
  * Turn a hapto bond into one bond to each of its atoms (some draw ferrocene that way). The
  * ligand keeps its formula. Call inside an edit.
@@ -309,27 +313,50 @@ export function haptoEnd(doc: Doc, b: Bond): Atom | null {
 export function splitHapto(doc: Doc, bondId: number): number[] {
   const b = doc.bonds.get(bondId);
   if (!b) return [];
-  // (a variable attachment's bond goes to one of its atoms, not to all of them)
-  const c = haptoEnd(doc, b);
+  const c = centreEnd(doc, b);
+  // (a variable attachment point's bond says where a group may be: it isn't a hapto bond to split)
   if (!c) return [];
   const metal = c.id === b.a1 ? b.a2 : b.a1;
-  const out: number[] = [];
   const display = b.display === 'dative' ? 'solid' : b.display;
   const atoms = c.multi!, free = atoms.filter((id) => !doc.bondBetween(metal, id));
+  // (the atoms whose hydrogens are to stay: the ligand's, and those joined to it)
+  const near = [...new Set(atoms.flatMap((id) => [id, ...(doc.adj.get(id) ?? []).map((x) => { const y = doc.bonds.get(x)!; return y.a1 === id ? y.a2 : y.a1; })]))].filter((id) => { const a = doc.atoms.get(id)!; return !a.multi && !isMetalAtom(a); });
+  const was = counts(doc, near);
   // The two atoms of an alkene or alkyne each get a bond of their own, so their double or triple bond is
   // drawn with one bond less, a metallacyclopropane or -propene: the ligand keeps its hydrogens.
   const pi = atoms.length === 2 && free.length === 2 && !outsideValence({ order: 1, display }) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
-  const lower = pi && (pi.order === 2 || pi.order === 3);
-  if (lower) doc.updateBond(pi.id, { order: pi.order === 3 ? 2 : 1 });
+  const order = pi?.order;
   doc.removeBond(bondId);
-  for (const id of free) out.push(doc.addBond(metal, id, 1, display, b.s ? { s: b.s } : {}).id);
-  // The lines to a ring, an allyl or a diene take none of its atoms' valence (lineLigands). One that would
-  // take a hydrogen's place (an agostic C–H, two atoms of a benzene ring) is a partial bond, which doesn't.
-  if (!lower) {
-    const taking = out.filter((id) => { const x = doc.bonds.get(id)!; return !outsideValence(x) && !doc.haptoWritten(x.a2)?.spokes.has(id); });
-    for (const id of taking) doc.updateBond(id, { order: PARTIAL });
+  if (pi && (order === 2 || order === 3)) doc.updateBond(pi.id, { order: order === 3 ? 2 : 1 });
+  const out = free.map((id) => doc.addBond(metal, id, 1, display, b.s ? { s: b.s } : {}).id);
+  // The lines to a ring, an allyl or a diene take none of its atoms' valence (lineLigands). Where they would
+  // take a hydrogen's place (an agostic C–H, two atoms of a benzene ring, an alkyne beside a carbon with a bond
+  // of its own to the metal) they are partial bonds, which don't.
+  if (counts(doc, near) !== was) {
+    if (pi && order !== undefined) doc.updateBond(pi.id, { order });
+    for (const id of out) doc.updateBond(id, { order: PARTIAL });
   }
   return out;
+}
+
+/**
+ * The metal bonded to the middle of these atoms by one hapto bond, in place of any bonds it had to each
+ * of them. A metallacyclopropane's two atoms, whose bonds to the metal go, are the alkene it was split
+ * from again (splitHapto), with its hydrogens kept. Call inside an edit.
+ */
+export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): void {
+  const own = atoms.map((id) => doc.bondBetween(metal, id));
+  const pi = atoms.length === 2 && own.every((b) => b?.order === 1 && !outsideValence(b) && !doc.haptoWritten(b.a1)?.spokes.has(b.id)) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
+  // (only where both atoms have room for the double bond: not between the nitrogens of a hydrazine or a pyrazolate)
+  const room = (id: number) => {
+    const a = doc.atoms.get(id)!;
+    const used = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((y) => !outsideValence(y) && !own.includes(y)).reduce((t, y) => t + y.order, 0);
+    return used + 1 <= (ETA_LIGAND_VALENCE[a.z] ?? 0);
+  };
+  const raise = pi?.order === 1 && atoms.every(room);
+  for (const b of own) if (b) doc.removeBond(b.id);
+  if (raise) doc.updateBond(pi.id, { order: 2 });
+  bondHapto(doc, metal, [...atoms]);
 }
 
 /**

@@ -25,7 +25,7 @@ import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, sha
 import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
-import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
+import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -3353,13 +3353,7 @@ export class Editor {
     if (metals.length !== 1 || rest.length < 2) return WHY.hapto;
     const m = metals[0];
     doc.edit('Add Hapto Bond', () => {
-      const own = rest.map((a) => doc.bondBetween(m.id, a.id));
-      // (a metallacyclopropane or -propene, whose two bonds to the metal become one, is the alkene or alkyne it
-      // was split from, with its hydrogens kept: see splitHapto)
-      const pi = rest.length === 2 && rest.every((a) => a.z !== 1) && own.every((b) => b?.order === 1 && !outsideValence(b)) ? doc.bondBetween(rest[0].id, rest[1].id) : undefined;
-      if (pi && (pi.order === 1 || pi.order === 2)) doc.updateBond(pi.id, { order: pi.order + 1 });
-      for (const b of own) if (b) doc.removeBond(b.id);
-      bondHapto(doc, m.id, rest.map((a) => a.id));
+      joinHapto(doc, m.id, rest.map((a) => a.id));
     });
     this.changed();
     return `Bonded ${haptoText(rest.length)} to the middle of the ${rest.length} atoms.`;
@@ -3670,7 +3664,7 @@ export class Editor {
     if (h?.kind === 'atom') {
       const picked = [...this.sel.atoms].filter((id) => id !== h.id && !doc.atoms.get(id)?.multi);
       if (picked.length >= 2) {
-        doc.edit('Add Hapto Bond', () => { bondHapto(doc, h.id, picked); });
+        doc.edit('Add Hapto Bond', () => joinHapto(doc, h.id, picked));
         this.sel = emptySel();
         this.changed();
       }

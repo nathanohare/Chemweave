@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, isMetalAtom, type Atom, type BondDisplay } from '../src/model';
 import { TEMPLATES, freePlacement, placeTemplate } from '../src/chem/templates';
-import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
+import { bondHapto, haptoEnd, joinHapto, splitHapto } from '../src/chem/hapto';
 import { toMolfile } from '../src/chem/molfile';
 import { hasImplicitH, implicitHydrogens } from '../src/chem/elements';
 import { Editor } from '../src/editor/editor';
@@ -13,6 +13,7 @@ import { Renderer } from '../src/render/renderer';
 import { countElectrons } from '../src/chem/electrons';
 import { StructureChecks } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
+import { writeCml } from '../src/io/cml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readScene, sceneToDoc, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, type ChemFormat } from '../src/io/chem-formats';
 
@@ -124,19 +125,54 @@ describe('Split Hapto Bond', () => {
       expect(doc.bonds.get(pi.id)!.order).toBe(order);
     }
   });
-  it('is taken back by Add Hapto Bond: the alkene or alkyne has its double or triple bond again', () => {
-    for (const [order, formula] of [[2, 'C2H4Fe'], [3, 'C2H2Fe']] as const) {
-      const doc = onMiddle({ n: 2, orders: [order], open: true });
-      const scene = document.createElement('canvas'), ed = new Editor(doc, new Renderer(scene, document.createElement('canvas')), document.createElement('div'));
-      ed.paused = true;
+  /** Add Hapto Bond on the metal and these atoms, from the menu or with the Hapto Bond tool. */
+  const join = (doc: Doc, metal: number, ids: number[], tool = false) => {
+    if (tool) { doc.edit('Add Hapto Bond', () => joinHapto(doc, metal, ids)); return; }
+    const ed = new Editor(doc, new Renderer(document.createElement('canvas'), document.createElement('canvas')), document.createElement('div'));
+    ed.paused = true;
+    for (const id of [metal, ...ids]) ed.sel.atoms.add(id);
+    ed.bondMetalToRing();
+  };
+  it('is taken back by Add Hapto Bond: the alkene has its double bond again', () => {
+    for (const tool of [false, true]) {
+      const { doc, ids, metal } = ligand({ n: 2, orders: [2], open: true });
+      doc.edit('Draw', () => bondHapto(doc, metal, ids));
       split(doc);
-      for (const a of doc.atoms.values()) ed.sel.atoms.add(a.id);
-      ed.bondMetalToRing();
-      expect(hapto(doc)).toHaveLength(1);
-      const pi = [...doc.bonds.values()].find((b) => [b.a1, b.a2].every((id) => doc.atoms.get(id)!.z === 6 && !doc.atoms.get(id)!.multi))!;
-      expect(pi.order).toBe(order);
-      expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
+      join(doc, metal, ids, tool);
+      expect([hapto(doc).length, doc.bondBetween(ids[0], ids[1])!.order]).toEqual([1, 2]);
+      expect(exactMass(doc)).toBeCloseTo(massOf('C2H4Fe'), 2);
     }
+  });
+  it('Add Hapto Bond raises no other bond: a double bond drawn with lines, one of a split ring, the nitrogens of a hydrazine', () => {
+    const cases: { doc: Doc; metal: number; pair: number[]; order: number }[] = [];
+    const ene = ligand({ n: 2, orders: [2], open: true });
+    ene.doc.edit('Draw', () => { for (const id of ene.ids) ene.doc.addBond(ene.metal, id); });
+    cases.push({ doc: ene.doc, metal: ene.metal, pair: ene.ids, order: 2 });
+    const cp = ligand({ n: 5, orders: CP });
+    cp.doc.edit('Draw', () => bondHapto(cp.doc, cp.metal, cp.ids));
+    split(cp.doc);
+    cases.push({ doc: cp.doc, metal: cp.metal, pair: [cp.ids[0], cp.ids[1]], order: 2 }, { doc: cp.doc, metal: cp.metal, pair: [cp.ids[1], cp.ids[2]], order: 1 });
+    const n = ligand({ n: 4, orders: 1, open: true, atoms: { 1: { z: 7 }, 2: { z: 7 } } });
+    n.doc.edit('Draw', () => { for (const i of [1, 2]) { n.doc.addBond(n.metal, n.ids[i]); n.doc.addBond(n.ids[i], n.doc.addAtom(150, 40 * i).id); } });
+    cases.push({ doc: n.doc, metal: n.metal, pair: [n.ids[1], n.ids[2]], order: 1 });
+    for (const c of cases) { join(c.doc, c.metal, c.pair); expect(c.doc.bondBetween(c.pair[0], c.pair[1])!.order).toBe(c.order); }
+  });
+  it('keeps the formula beside an atom with a bond of its own to the metal: a tuck-in cyclopentadienyl, an alkyne and its CH2', () => {
+    for (const orders of [CP, 1.5]) {
+      const { doc, ids, metal } = ligand({ n: 5, orders, on: { 0: [6, 1] } });
+      const ch2 = [...doc.atoms.values()].find((a) => a.id !== metal && !ids.includes(a.id))!.id;
+      doc.edit('Draw', () => { bondHapto(doc, metal, ids); doc.addBond(metal, ch2); });
+      expect(exactMass(doc)).toBeCloseTo(massOf('C6H6Fe'), 2);
+      split(doc);
+      expect(exactMass(doc)).toBeCloseTo(massOf('C6H6Fe'), 2);
+      expect(drawnH(doc)).toBe(6);
+    }
+    const yne = ligand({ n: 3, orders: [3, 1], open: true });
+    yne.doc.edit('Draw', () => { bondHapto(yne.doc, yne.metal, yne.ids.slice(0, 2)); yne.doc.addBond(yne.metal, yne.ids[2]); });
+    expect(exactMass(yne.doc)).toBeCloseTo(massOf('C3H3Fe'), 2);
+    split(yne.doc);
+    expect(exactMass(yne.doc)).toBeCloseTo(massOf('C3H3Fe'), 2);
+    expect(drawnH(yne.doc)).toBe(3);
   });
   it('gives partial bonds, which take no hydrogen, where a line would take one: an agostic C–H, two atoms of a benzene ring', () => {
     const cases: [Doc, string][] = [];
@@ -154,6 +190,8 @@ describe('Split Hapto Bond', () => {
       expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
       expect(hapto(doc)).toEqual([]);
     }
+    // (the metal still has their pair: the covalent bond classification's L; M. L. H. Green, J. Organomet. Chem. 1995, 500, 127)
+    for (const [doc] of cases) expect(electrons(doc)).toEqual([expect.objectContaining({ l: 1, x: 0 })]);
   });
 });
 
@@ -222,6 +260,30 @@ describe('a ligand with a line from the metal to each of its atoms', () => {
     const before = ids.map((id) => doc.valenceSum(id));
     doc.edit('Draw', () => { for (const id of ids) doc.addBond(metal, id); });
     expect([before, doc.haptoWritten(ids[0])?.spokes.size ?? 0, doc.degree(top)]).toEqual([[3, 3, 3, 3], 0, 4]);
+  });
+  it('is not made of a phenyl on a solid bond and contacts drawn to the carbons beside it', () => {
+    for (const display of ['dative', 'ionic', 'hydrogen'] as const) {
+      const { doc, ids, metal } = ligand({ n: 6, orders: ARENE });
+      doc.edit('Draw', () => { doc.addBond(metal, ids[0]); for (const i of [1, 5]) doc.addBond(metal, ids[i], 1, display); });
+      expect(drawnH(doc)).toBe(5);
+    }
+  });
+  it('keeps the hydrogens on the boron and nitrogen of a 1,2-azaborine', () => {
+    const doc = onLines({ n: 6, orders: [1, 1, 2, 1, 2, 1], atoms: { 0: { z: 5 }, 1: { z: 7 } }, metal: 24 });
+    expect(drawnH(doc)).toBe(6);
+    expect(exactMass(doc)).toBeCloseTo(exactMass(onMiddle({ n: 6, orders: [1, 1, 2, 1, 2, 1], atoms: { 0: { z: 5 }, 1: { z: 7 } }, metal: 24 })), 3);
+  });
+  it('has its hydrogens stated in CML, and no CH label once opened from CML or a molfile', () => {
+    for (const o of [{ n: 5, orders: CP }, { n: 5, orders: 1.5 }, { n: 6, orders: ARENE, metal: 24 }]) {
+      const doc = onLines(o), cml = writeCml(doc.contents(), 'x');
+      const stated = [...cml.matchAll(/<[^>]*elementType="C"[^>]*>/g)].map(([tag]) => /hydrogenCount="(\d)"/.exec(tag)?.[1]);
+      // (an aromatic atom's count is left to its ring, as for any aromatic ring there)
+      expect(stated).toEqual(Array(o.n).fill(o.orders === 1.5 ? undefined : '1'));
+      for (const [format, text] of [['cml', writeCmlFile(doc).text], ['mol', writeMolFile(doc).text]] as const) {
+        const back = sceneToDoc(readScene(format, text)!, doc.style).doc;
+        expect([...back.atoms.values()].filter((a) => a.z === 6 && a.label)).toEqual([]);
+      }
+    }
   });
   it('has no warning about its aromatic bonds where they are right', () => {
     const lines = (o: Ligand) => warnings(onLines(o));
