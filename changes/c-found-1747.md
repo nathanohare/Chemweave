@@ -1,6 +1,8 @@
 Fixed: Analysis: a counterion typed as text inside a polymer's brackets, such as Cl⁻ beside each unit's cation, now counts in the repeat unit's formula and mass, not in the end groups'. In a numbered group, such as ×3, it counts once for each unit.
 Fixed: MOL files: a counterion typed as text inside the brackets of a numbered group, such as ×3, is saved once for each unit, so the file's charges balance.
 Fixed: Warnings: a salt drawn as one unit in the brackets of a numbered group, with its counterion typed inside them, is no longer said to be missing counterions.
+Fixed: SI Project: an ion of several atoms, such as BF₄⁻, typed in the brackets of a numbered group is in every unit of the compound, so its formula and mass are right. Before, they were those of one unit.
+Fixed: Compound Library: a salt with a charged end group that balances the one unit drawn in a numbered group's brackets keeps its typed counterions.
 Fixed: NMR: an imported table of shifts with the heading 1H twice gives every peak its impurity's name. Those from the second column were named 2.
 Fixed: NMR: Check NMR Data no longer reads a temperature given in both units after the δ, as in (δ 20 (293 K)), as a proton signal.
 Fixed: SI Project: Manuscript Check reads a diastereomer ratio of four parts in a table cell whole when its colons are spaced unevenly.
