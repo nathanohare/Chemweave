@@ -87,6 +87,7 @@ describe('a ring drawn with a circle, in 3-D', () => {
     const ring = m.bonds.filter((b) => b.a < 6 && b.b < 6);
     expect(ring).toHaveLength(6);
     for (const b of ring) expect(Math.abs(distance(m, b) - 1.395)).toBeLessThan(0.02);
+    // (no source needed: benzene)
     const back = RDKit.get_mol(molfile3d(m, 0), JSON.stringify({ removeHs: true }));
     expect(back.get_smiles()).toBe('c1ccccc1');
     back.delete();
