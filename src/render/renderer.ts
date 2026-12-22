@@ -20,7 +20,7 @@ import { chainSide } from '../chem/double-bond-side';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
@@ -1210,7 +1210,7 @@ export class Renderer {
     const st = doc.style;
     for (const s of list) {
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
-      const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s);
+      const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s, st.lineWidth);
       if (b.x2 < vis.x1 || b.x1 > vis.x2 || b.y2 < vis.y1 || b.y1 > vis.y2) continue;
       // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
       const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
@@ -2105,8 +2105,8 @@ export class Renderer {
     ctx.miterLimit = 10;
     const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
     const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
-    // (a design shape's outline, and a box or oval's from a PowerPoint file: its own width)
-    const own = s.kind === 'geo' ? geoLineWidth(s, lw) : (s.kind === 'rect' || s.kind === 'oval') && s.lineWidth !== undefined ? s.lineWidth : undefined;
+    // (a design shape's outline, and any other's own width: a graphic's from a ChemDraw file, an outline's from a PowerPoint file, or one kept when the drawing style changed)
+    const own = s.kind === 'geo' ? geoLineWidth(s, lw) : s.kind !== 'table' && s.kind !== 'ring' && s.kind !== 'picture' ? s.lineWidth : undefined;
     ctx.lineWidth = own ?? (s.bold ? lw * 2.5 : lw);
     ctx.strokeStyle = s.color ?? '#000';
     ctx.fillStyle = s.color ?? '#000';
@@ -2131,7 +2131,7 @@ export class Renderer {
         const r = s.rounded ? Math.max(0, Math.min(s.radius ?? 6 * lw, w / 2, h / 2)) : 0;
         if (s.shadow) {
           // the shadow shows only where it sticks out, so anything under the box stays visible
-          const d = Math.max(0, s.shadowSize ?? 4 * lw);
+          const d = boxShadow(s, lw);
           ctx.save();
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
@@ -2157,7 +2157,7 @@ export class Renderer {
           ctx.save();
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
-          ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, s.shadowSize ?? 4 * lw);
+          ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, boxShadow(s, lw));
           ctx.fill();
           ctx.restore();
           ctx.beginPath();

@@ -92,7 +92,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, movedCuts, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -141,6 +141,7 @@ import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
+import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
@@ -306,7 +307,7 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
-import { pageSizeFields } from './ui/page-size-fields';
+import { followTypedSize, pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
@@ -405,7 +406,7 @@ import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
-import { arrowBox, paintedBox, shapeBox, shapeRect } from './objects';
+import { shapeBox } from './objects';
 import { SlideComparePane } from './ui/slide-compare';
 import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templateChem } from './ui/file-templates';
 import { unitPrefs } from './sheet/template-units';
@@ -1222,7 +1223,12 @@ function showInk(): void {
   for (const [cmd, tool] of Object.entries(DRAW_TOOLS)) for (const b of document.querySelectorAll(`:is(.ribbon, .toolbox) button[data-cmd="${cmd}"]`)) b.setAttribute('aria-pressed', String(editor.toolName === tool));
   for (const [cmd, on] of [['pen-draws-ink', editor.options.penInk], ['ink-snap', editor.inkSnap]] as const) for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.setAttribute(b.closest('.ribbon, .toolbox') ? 'aria-pressed' : 'aria-checked', String(on));
 }
+/** The Newman tool's "Click a single bond" banner, while it waits for one (startBondPick). */
+let bondPick: { chartFirst: boolean; close(restoreSelect: boolean): void } | null = null;
+
 editor.onToolChange = (name) => {
+  // (another tool, picked by a key too: the banner has nothing to wait for)
+  if (name !== 'newman') bondPick?.close(false);
   toolbar.setActive(name);
   showInk();
   if (pageModeUp) { docMode?.inkTool(); sheetMode?.inkTool(); }
@@ -1611,7 +1617,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
         // (measured for each file: one before it may have opened a tab and moved the drawing)
         const p = pointIn(host, at);
         const spot = p ? renderer.toDoc(p.x, p.y) : null;
-        if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
+        if (!(await placeDrawingInside(bytes, mime!, spot))) await placePicture(bytes, mime!, spot);
       }
       else {
         await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined, f.name, stamp);
@@ -1814,17 +1820,17 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     editor.sel = done.sel;
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
     // says them: those of the drawing pasted, the CDXML copy's when that went in instead)
-    const said = [done.note, done.listNote].filter(Boolean).join(' ');
+    let said = [done.note, done.listNote].filter(Boolean).join(' ');
     if (said) flash(said, 8000);
     editor.changed();
-    await keepPasteInside();
+    said = await keepPasteInside(false, false, said);
     // (a picture with its drawing inside: the message offers the picture itself, where the drawing went; not when another tab has come to the front meanwhile)
     if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);
     // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
     return 'handled';
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
-  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
-  else if (got.kind === 'table') pasteTable(got.rows);
+  else if (got.kind === 'picture') await placePicture(got.bytes, got.mime, null);
+  else if (got.kind === 'table') await pasteTable(got.rows);
   else flash('There is nothing to paste.');
 }
 
@@ -1867,12 +1873,14 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
-function pasteTable(rows: PastedRows): void {
+async function pasteTable(rows: PastedRows): Promise<void> {
   const t = tableFromCells(rows, textMeasure, doc.style.captionSize);
   placeTable(t, 'Paste Table');
   // (rows left out to stay within the paste's limits are said; review of PR #1085)
   const cut = rowsLeftOutNote(rows);
-  flash(`Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`, cut ? 10000 : 7000);
+  const note = `Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`;
+  flash(note, cut ? 10000 : 7000);
+  await keepPasteInside(false, false, note);
 }
 
 const textMeasure = (t: string, size: number, family: string, style: string) => measureText(t, size, family, style);
@@ -1925,6 +1933,7 @@ function electronCountTable(metal: number, rows: string[][]): void {
   const at = editor.spotBesideStructure(metal, lay.width, lay.height, placingPage());
   if (!at) return;
   placeTable(t, 'Insert Electron Count Table', { x: at.x + lay.width / 2, y: at.y });
+  void keepPasteInside();
 }
 
 /** The table style last picked for a slide table (PowerPoint's default, Medium Style 2 – Accent 1, at first). */
@@ -1947,6 +1956,7 @@ async function insertTable(): Promise<void> {
   // columns centred (the Style panel lines up each column its own way)
   const t0 = { ...emptyTable(rows, cols, doc.style.captionSize), align: Array(cols).fill('center') };
   const id = placeTable(onSlide && got.style ? { ...t0, style: got.style } : t0, 'Insert Table');
+  await keepPasteInside();
   editor.editTable(id, { r: 0, c: 0 });
 }
 
@@ -2061,7 +2071,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
     if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
     if (notes.length) flash(notes.join(' '), 8000);
-    await keepPasteInside();
+    await keepPasteInside(false, false, notes.join(' '));
   } catch (err) {
     // (prose that only contains "M  END" isn't a molfile: on a quiet paste, with nothing placed, it is left for a text box, said nothing of)
     if (quiet && !ids.length && !molfileText) return false;
@@ -2077,6 +2087,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
  */
 async function pasteText(text: string, html?: string, plain = false): Promise<void> {
   const here = sameDrawing('The pasted text');
+  let note = '';
   if (!plain && looksLikeChemistry(text)) {
     if (chem.ready) { if (await pasteChemistry(text, true)) {
       // (text that reads as a structure, copied from a document together with a drawn one: that one is left out)
@@ -2087,7 +2098,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     // (while the engine loads, a molfile or reaction waits to be pasted again; a word that might be
     // SMILES becomes a text box at once, and the user is told how to get the structure)
     else if (text.includes('M  END') || isRxn(text) || isReactionSmiles(text)) { flash(engineDownText(' paste again in a moment')); return; }
-    else flash(`Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
+    else flash(note = `Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
   }
   if (here.left()) return;
   const rich = html ? htmlToRich(html) : null;
@@ -2114,7 +2125,8 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     editor.placeClear(placingPage(), !under);
   });
   editor.changed();
-  if (left) flash(left, 8000);
+  if (left) flash(note = [note, left].filter(Boolean).join(' '), 8000);
+  await keepPasteInside(false, false, note);
 }
 
 /** How a cycle from the gallery starts out (its species list changes each of these afterwards). */
@@ -3883,8 +3895,6 @@ function hasValidNewmanBond(d: Doc): boolean {
   }
   return false;
 }
-
-let bondPick: { chartFirst: boolean; close(restoreSelect: boolean): void } | null = null;
 
 function startBondPick(chartFirst: boolean): void {
   bondPick?.close(false);
@@ -5663,7 +5673,8 @@ async function expandLabel(full = false): Promise<void> {
     const mbs = new Map<number, string>();
     for (const x of list) {
       if (x.template) continue;
-      const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)) : null;
+      // (with the engine down, the labels that don't need it are still expanded)
+      const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)).catch(() => null) : null;
       if (here.left()) return;
       if (mb) mbs.set(x.id, mb);
       else failed.push(doc.atoms.get(x.id)?.label ?? '');
@@ -5676,9 +5687,15 @@ async function expandLabel(full = false): Promise<void> {
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
+  if (failed.length) flash(notExpanded([...new Set(failed)]), 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
+
+/** What Expand Label says of the labels it left: that the engine isn't there to read them, or that they aren't chemistry. */
+const notExpanded = (labels: string[]): string => {
+  const list = labels.map((f) => `“${f}”`).join(', ');
+  return chem.ready ? `Not expanded (not read as chemistry): ${list}` : `Not expanded: ${list}. ${engineDownText('')}`;
+};
 
 /**
  * Expand Label on text boxes read as chemistry (DMAP, BF4⁻): each drawn as its structure, where
@@ -5717,7 +5734,7 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
     editor.selectThese({ atoms: new Set(made), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
     editor.changed();
   }
-  if (failed.length) flash(chem.ready ? `Not expanded (not read as chemistry): ${failed.map((f) => `“${f}”`).join(', ')}` : engineDownText(''), 6000);
+  if (failed.length) flash(notExpanded(failed), 6000);
   return made;
 }
 
@@ -6798,6 +6815,8 @@ function finishTab(): void {
 
 /** Set the window up for a tab that has just come to the front. */
 function enterTab(tab: Tab, opened: boolean): void {
+  // (the banner asks for a bond of the drawing it was opened on)
+  bondPick?.close(false);
   // (after this tab is showing: a linked SI changed meanwhile is read again, as when the window comes to the front)
   if (tab.document?.t.siLink) window.setTimeout(() => checkLinkedSi(), 0);
   // another file, of the same kind or another, shows at once: fading a new mode's page in over the
@@ -9792,12 +9811,14 @@ async function insertReference(): Promise<void> {
   });
   editor.changed();
   if (id >= 0) editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set([id]), arrows: new Set(), shapes: new Set() };
-  flash('Inserted as text: move it, or double-click it to edit.');
+  const note = 'Inserted as text: move it, or double-click it to edit.';
+  flash(note);
+  await keepPasteInside(false, false, note);
 }
 
 async function insertPicture(): Promise<void> {
   const p = await pickPicture();
-  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) placePicture(p.bytes, p.mime, null);
+  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) await placePicture(p.bytes, p.mime, null);
 }
 
 /**
@@ -9847,21 +9868,20 @@ function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: 
   flash(`${note ? `${note} ` : ''}Pasted the drawing kept inside the picture, ready to edit.`, 8000, { label: 'Insert as Picture', run: () => {
     if (!still()) { flash('Not changed: something else has changed since the drawing was pasted. Use Undo until it is taken back.', 6000); return; }
     for (let k = 0; k < n; k++) undo();
-    placePicture(picture.bytes, picture.mime, at);
+    void placePicture(picture.bytes, picture.mime, at);
   } });
 }
 
 /**
  * Put a picture on the drawing or slide, centred at `at` (the middle of the slide or window
- * when null), at its own size (96 pixels to the inch) or smaller to fit.
+ * when null), at its own size (96 pixels to the inch) or smaller to fit, inside a page's fixed edges.
  */
-function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): void {
+function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): Promise<void> {
   // WebP goes in as PNG, so it can be saved in Word and PowerPoint files
   if (mime === 'image/webp') {
     // (read while another slide or tab can come up: the picture goes only where it was asked for)
     const here = sameDrawing('The picture', 'inserted');
-    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at); else flash('Could not read this WebP picture.'); });
-    return;
+    return webpToPng(bytes).then((png) => { if (here.left()) return undefined; if (png) return placePicture(png, 'image/png', at); flash('Could not read this WebP picture.'); return undefined; });
   }
   finishTyping();
   const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
@@ -9878,7 +9898,9 @@ function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: numbe
     if (!at && !deck) editor.placeClear();
   });
   editor.changed();
-  if (mime === 'image/tiff' || mime === 'image/x-wmf' || !showableSrc(made!.src ?? '')) flash('This picture type shows as a gray box here for now; it is kept, and saved with the file.', 8000);
+  let note = '';
+  if (mime === 'image/tiff' || mime === 'image/x-wmf' || !showableSrc(made!.src ?? '')) flash(note = 'This picture type shows as a gray box here for now; it is kept, and saved with the file.', 8000);
+  return keepPasteInside(false, false, note).then(() => {});
 }
 
 /**
@@ -10205,7 +10227,7 @@ async function drawingStyleDialog(): Promise<void> {
     file.ed.update(changed, 'Drawing Style');
     docMode?.fontsChanged();
   } else {
-    doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, next, got.how));
+    doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, next, got.how, ownStyles));
     editor.changed();
   }
   flash(`Structures are now drawn in ${next.name}${got.forNew ? `, and new ${STYLE_KINDS[mode].plural} will start in it` : ''}.`, 4000);
@@ -14096,6 +14118,16 @@ function goToIssue(p: IssuePlace): void {
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);
   editor.selectThese({ atoms: new Set(p.atoms ?? []), bonds: new Set(), captions: new Set(p.captions ?? []), arrows: new Set(), shapes: new Set(p.shapes ?? []) });
+  // (a picture or chart: at the zoom it is at, moved only when it isn't all in the window)
+  if (!p.atoms?.length && !p.captions?.length && !selectionInView()) editor.goToSelection();
+}
+
+/** Whether all that is selected shows in the window (true with nothing selected). */
+function selectionInView(): boolean {
+  const b = editor.selBox();
+  if (!b) return true;
+  const p = renderer.toScreen({ x: b.x1, y: b.y1 }), q = renderer.toScreen({ x: b.x2, y: b.y2 });
+  return p.x >= 0 && p.y >= 0 && q.x <= renderer.width && q.y <= renderer.height;
 }
 
 /** Alt Text… in a drawing, on a slide or in a design: for the picture or chart picked, or else the structure picked. */
@@ -14182,7 +14214,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
     fix: (issue, r) => {
       finishTyping();
       // measured afresh for each step (text made bigger has a bigger box)
-      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!) }; };
+      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!) }; };
       let scaled = 1;
       const apply = (i: typeof issue): boolean => {
         if (i.fix === 'fit' && i.want) {
@@ -14228,7 +14260,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       finishTyping();
       const deck = deckNow();
       if (deck) deck.setDrawingStyle({ ...next }, 'restyle');
-      else { doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle')); editor.changed(); }
+      else { doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle', ownStyles)); editor.changed(); }
       flash(`Structures are now drawn in ${next.name}.`, 4000);
     },
     exportFor: (r) => {
@@ -19198,26 +19230,22 @@ async function setStereoGroup(): Promise<void> {
 async function setRepeatGroup(): Promise<void> {
   const br = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => s?.kind === 'bracket');
   if (!br.length) { flash(WHY.repeat); return; }
-  // the label goes on the closing bracket (lips pointing back to the left), as ChemDraw puts it
-  const closing = br.find((s) => lipDirection(s).x < -0.5) ?? br[br.length - 1];
-  const now = br.find((s) => s.repeat)?.repeat ?? 'n';
+  const now = pairsOf(doc, br).map((p) => p.find((s) => s.repeat)?.repeat).find((t) => t) ?? 'n';
   const here = sameDrawing('The bracket label', 'set');
   const got = await ask('Polymer or Repeat Brackets', [{ name: 'text', label: 'Label', value: now }], {
     ok: 'Set', note: 'Type n (or another letter) for a polymer repeat unit, or a number for a repeated group. Leave empty to remove the label. The atoms inside the brackets form the unit.',
   });
   if (!got || here.left()) return;
   const text = got.text.trim();
-  doc.edit('Repeat Brackets', () => {
-    for (const s of br) if (s.repeat && s.id !== closing.id) doc.updateShape(s.id, { repeat: undefined });
-    doc.updateShape(closing.id, { repeat: text || undefined });
-  });
+  let on: number[] = [];
+  doc.edit('Repeat Brackets', () => { on = labelBrackets(doc, br.map((s) => s.id), text); });
   editor.changed();
-  if (text) {
-    const g = repeatGroups(doc).find((x) => x.label.id === closing.id);
-    if (!g) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
-    else if (!g.inner.length) flash('There are no atoms between these brackets.');
-    else flash(`${g.inner.length} atom${g.inner.length === 1 ? '' : 's'} in the repeat unit, joined by ${g.crossing.length} bond${g.crossing.length === 1 ? '' : 's'} crossing the brackets.`);
-  }
+  if (!text) return;
+  const groups = repeatGroups(doc).filter((x) => on.includes(x.label.id));
+  if (groups.length < on.length) flash('Couldn\'t find the bracket facing this one. Draw both brackets, facing each other, around the repeat unit.');
+  else if (groups.some((g) => !g.inner.length)) flash('There are no atoms between these brackets.');
+  else if (groups.length > 1) flash(`Labeled ${groups.length} repeat units.`);
+  else flash(`${groups[0].inner.length} atom${groups[0].inner.length === 1 ? '' : 's'} in the repeat unit, joined by ${groups[0].crossing.length} bond${groups[0].crossing.length === 1 ? '' : 's'} crossing the brackets.`);
 }
 
 let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
@@ -19270,11 +19298,13 @@ async function rGroupTable(): Promise<void> {
   const top = { x: (Math.min(...atoms.map((a) => a.x)) + Math.max(...atoms.map((a) => a.x))) / 2, y: Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2 };
   placeTable(t, 'R-group table', top);
   const bad = masses.filter((m) => !m).length;
-  flash(cols.formula && bad
+  const note = cols.formula && bad
     ? (bad === 1
       ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
       : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
-    : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.', 8000);
+    : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.';
+  flash(note, 8000);
+  await keepPasteInside(false, false, note);
 }
 
 /** Expand Generic Structure stops past this many structures (a few lists multiply fast). */
@@ -19389,8 +19419,10 @@ async function expandGeneric(): Promise<void> {
   // the source's box with its labels, so the copies start clear of it and level with its top
   const coreAtoms = new Set(ids);
   const coreBox = structureBox(doc, coreAtoms, editor.measure()) ?? { x1: 0, y1: 0, x2: 0, y2: 0 };
-  // to the right of everything on the page at the structure's height, so nothing is drawn over
-  const right = Math.max(coreBox.x2, ...[...doc.atoms.values()].map((a) => a.x), ...[...doc.arrows.values()].flatMap((a) => [a.tail.x, a.head.x]), ...[...doc.captions.values()].map((c) => c.x));
+  // to the right of everything on the page at the heights the copies take, so nothing is drawn over (worked out before
+  // the copies are on the page)
+  const reach = rightOfEverything(doc, editor.measure());
+  const right = (rows: { y1: number; y2: number }) => Math.max(coreBox.x2, reach(rows));
   const numbers = rowNumbers(keep.length, got.prefix);
   let made: number[][] = [];
   doc.edit('Expand Generic Structure', () => {
@@ -21939,19 +21971,8 @@ const drawingShown = () => !deckNow() && !editor.paused;
 let targetsCache: { version: number; to: OrientPrefs['arrowsTo']; list: Target[] } | null = null;
 function arrowTargets(): Target[] {
   if (targetsCache && (targetsCache.version === doc.version || editor.dragging) && targetsCache.to === orientPrefs.arrowsTo) return targetsCache.list;
-  const list: Target[] = [];
-  const box = (pts: { x: number; y: number }[]) => {
-    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-    for (const p of pts) { if (p.x < x1) x1 = p.x; if (p.y < y1) y1 = p.y; if (p.x > x2) x2 = p.x; if (p.y > y2) y2 = p.y; }
-    return { x1, y1, x2, y2 };
-  };
-  for (const f of doc.fragments()) list.push({ what: 'structure', box: box([...f].map((id) => doc.atoms.get(id)!)) });
-  if (orientPrefs.arrowsTo === 'everything') {
-    for (const c of doc.captions.values()) list.push({ what: 'text', box: { x1: c.x, y1: c.y - 10, x2: c.x + (c.width ?? 40), y2: c.y + 4 } });
-    for (const r of doc.arrows.values()) list.push({ what: 'arrow', box: box([r.tail, r.head]) });
-    // (a turned shape by its box as it shows, turned with it; coordinators #1151)
-    for (const sh of doc.shapes.values()) list.push({ what: 'shape', box: shapeRect(sh) });
-  }
+  // (only what is shown, each with the box it is painted in)
+  const list: Target[] = edgeTargets(doc, orientPrefs.arrowsTo === 'everything');
   targetsCache = { version: doc.version, to: orientPrefs.arrowsTo, list };
   return list;
 }
@@ -22016,11 +22037,9 @@ function pagesInUse(p: PageSetup): Set<string> {
   const r = doc.style.labelSize * 0.5;
   const boxes: Rect[] = [];
   for (const a of doc.atoms.values()) boxes.push({ x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r });
-  // (a text box as tall as its lines, an arrow as far as it curves: what reaches onto a page is printed there)
-  for (const c of doc.captions.values()) boxes.push(doc.captionExtent(c));
-  for (const a of doc.arrows.values()) boxes.push(arrowBox(a));
-  // (a shape as painted, turned too: a picture turned onto another page is printed there; #797, from #753)
-  for (const sh of doc.shapes.values()) boxes.push(paintedBox(sh));
+  // (a text box as tall as its lines, an arrow as far as it curves, a shape as painted, turned too: what
+  // reaches onto a page is printed there; #797, from #753)
+  for (const o of paintedObjects(doc)) boxes.push(o.box);
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
   if (!set.size) set.add(pageKey(0, 0));
@@ -22067,10 +22086,14 @@ function pageEdgesMenu(): MenuItem | null {
  * in Settings ▸ Page Grid). The change joins the paste, so one undo takes both back.
  */
 // (quiet: never asks; an assistant's Live Link insert adds pages, as "Adding pages" does)
-// (inPlace: put in place of something, so it stays there and isn't moved clear of what is around it)
-async function keepPasteInside(quiet = false, inPlace = false): Promise<void> {
+// (inPlace: put in place of something, so it stays there and isn't moved clear of what is around it; note: what the
+// paste has already said, which a message from here is joined to, so neither replaces the other; what is showing then is given back)
+async function keepPasteInside(quiet = false, inPlace = false, note = ''): Promise<string> {
   const told = await keepPasteInsideTold(quiet, inPlace);
-  if (told) flash(told, 7000);
+  if (!told) return note;
+  const said = note ? `${note} ${told}` : told;
+  flash(said, note ? 10000 : 7000);
+  return said;
 }
 
 /** keepPasteInside, giving back what it would flash (the paste is larger than the room) instead of flashing it, so a caller can join it to its own note; null when there is nothing to say. */
@@ -22084,8 +22107,8 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
   const inner = insetWalls(walls, PASTE_MARGIN, box);
   if (!crossesWalls(box, inner)) return null;
   let how: 'pages' | 'wrap' = pageLook.pasteAtWall === 'wrap' ? 'wrap' : 'pages';
-  // only near the edge, not past it: moved in, without asking
-  if (!crossesWalls(box, walls)) how = 'pages';
+  // only near the edge, not past it, or one piece alone (a picture, a table), which has nothing to wrap: moved in, without asking
+  if (!crossesWalls(box, walls) || joinLoose(units(doc, editor.sel, editor.measure())).length < 2) how = 'pages';
   else if (pageLook.pasteAtWall === 'ask' && quiet) how = 'pages';
   else if (pageLook.pasteAtWall === 'ask') {
     const got = await ask('Pasted Past a Fixed Edge', [
@@ -22406,7 +22429,7 @@ async function pageSetup(): Promise<void> {
   const count = p ? pageCount(pageExtent(p, doc.bounds())) : { across: 1, down: 1 };
   const got = await ask('Page Setup', [
     { name: 'paper', label: 'Paper', value: !p ? 'none' : paper?.name ?? 'custom', options: [...PAPER.map((x) => ({ value: x.name, label: x.label })), { value: 'custom', label: 'Custom Size' }, { value: 'none', label: 'No page (infinite canvas)' }] },
-    { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
+    { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }], follow: followTypedSize },
     ...pageSizeFields(p?.w ?? 540, p?.h ?? 720, !p ? 'none' : paper?.name ?? 'custom'),
     { name: 'grow', label: 'Pages', value: !p || p.grow ? 'grow' : 'keep', options: [{ value: 'grow', label: 'Add pages as the drawing grows' }, { value: 'keep', label: 'Fixed number of pages (as in ChemDraw)' }] },
     { name: 'across', label: 'Pages across', value: String(count.across), type: 'number' },
@@ -22417,12 +22440,9 @@ async function pageSetup(): Promise<void> {
   if (!got) return;
   let next: PageSetup | null = null;
   if (got.paper !== 'none') {
-    const pp = PAPER.find((x) => x.name === got.paper);
-    let w = pp ? pp.w : Math.max(1, Number(got.w) || 8.5) * 72 - 72, h = pp ? pp.h : Math.max(1, Number(got.h) || 11) * 72 - 72;
-    if ((got.way === 'landscape') !== (w > h)) [w, h] = [h, w];
     const grow = got.grow !== 'keep';
     const pages = (v: string) => Math.max(1, Math.min(200, Math.round(Number(v) || 1)));
-    next = { w: Math.max(72, w), h: Math.max(72, h), grow, ...(pp ? { name: pp.name } : {}) };
+    next = { ...pageSizeOf(got), grow };
     if (!grow) {
       next.across = pages(got.across);
       next.down = pages(got.down);

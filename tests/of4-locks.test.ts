@@ -491,7 +491,7 @@ describe('Paste Reaction ▸ the pasted-reaction note is said before the page-ed
     const told = mainBody('async function keepPasteInsideTold(');
     expect(told).not.toContain('flash(');
     expect(told).toContain('larger than the room');
-    expect(mainBody('async function keepPasteInside(')).toContain('flash(told, 7000)');
+    expect(mainBody('async function keepPasteInside(')).toContain('note ? `${note} ${told}` : told');
   });
 });
 

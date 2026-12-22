@@ -188,7 +188,7 @@ describe('what is put down without a click', () => {
     const { doc, ed } = onPages();
     const { placePicture } = fromMain(['placePicture'], {
       doc, editor: ed, finishTyping: () => {}, deckNow: () => null, pasteCentre: () => ({ x: 250, y: 300 }), renderer: { width: 1000, height: 700, view: { scale: 1 } },
-      imageSize: () => ({ w: 100, h: 80 }), dataUrl: () => 'data:image/png;base64,', showableSrc: () => true, flash: () => {},
+      imageSize: () => ({ w: 100, h: 80 }), dataUrl: () => 'data:image/png;base64,', showableSrc: () => true, flash: () => {}, keepPasteInside: async () => '',
     });
     for (const at of [null, null, { x: 250, y: 300 }]) placePicture(new Uint8Array(), 'image/png', at);
     const [a, b, c] = [...doc.shapes.values()] as Rect[];

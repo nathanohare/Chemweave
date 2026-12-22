@@ -539,10 +539,11 @@ export function shapeBox(s: Shape): Rect {
 /**
  * Everything a shape paints, as it shows on the page: its box (a bracket's lips, and the other
  * half of a pair), its glow and shadow round it and its reflection below it (Shape Effects), all
- * turned with it. What is drawn where a tile or an edit reaches is found with this.
+ * turned with it. What is drawn where a tile or an edit reaches is found with this. `lineWidth`:
+ * the drawing's (Doc.style), which a box's or oval's shadow goes by when it has no size of its own.
  */
-export function paintedBox(s: Shape): Rect {
-  let r = flatBox(s);
+export function paintedBox(s: Shape, lineWidth: number): Rect {
+  let r = flatBox(s, lineWidth);
   if (s.kind === 'bracket' && s.pair) {
     // the other half mirrors this one, 0.6 of its length to the right of it (as drawn)
     const l = Math.hypot(s.x2 - s.x1, s.y2 - s.y1), reach = bracketReach(s);
@@ -560,11 +561,14 @@ export function paintedBox(s: Shape): Rect {
   return rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r;
 }
 
+/** How far a box's or an oval's shadow sticks out, as drawn: its own size, else four of the drawing's line widths (ChemDraw's). */
+export const boxShadow = (s: Pick<Shape, 'shadowSize'>, lineWidth: number): number => Math.max(0, s.shadowSize ?? 4 * lineWidth);
+
 /** A shape's box before it is turned (with its shadow and frame). */
-function flatBox(s: Shape): Rect {
+function flatBox(s: Shape, lineWidth = 0.6): Rect {
   const r = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
   if (s.kind === 'bracket') return padRect(r, bracketReach(s));
-  if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow) return { ...r, x2: r.x2 + (s.shadowSize ?? 2.4), y2: r.y2 + (s.shadowSize ?? 2.4) };
+  if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow) return { ...r, x2: r.x2 + boxShadow(s, lineWidth), y2: r.y2 + boxShadow(s, lineWidth) };
   if (s.kind === 'picture' && s.look) {
     // half the frame's line sits outside the picture; the shadow reaches down and right
     const f = (s.look.line ?? 0) / 2, sh = s.look.shadow ? PICTURE_SHADOWS[s.look.shadow] : null;
@@ -656,7 +660,8 @@ export function shapeHandles(s: Shape): Handle[] {
   const rot = shapeTurn(s), mid = shapeMid(s);
   const h = (which: HandleId, x: number, y: number): Handle => ({ kind: 'shape', id: s.id, which, at: turnAbout({ x, y }, mid, rot) });
   if (s.kind === 'line' || s.kind === 'bracket') return [h('p1', s.x1, s.y1), h('p2', s.x2, s.y2)];
-  if (s.kind === 'symbol' || s.kind === 'table' || s.picture || s.smart) return [];
+  // (a ring's fill follows its ring: the ring is what is resized)
+  if (s.kind === 'symbol' || s.kind === 'table' || s.picture || s.smart || (s.kind === 'ring' && s.ring)) return [];
   const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
   const corners = [h('nw', x1, y1), h('ne', x2, y1), h('se', x2, y2), h('sw', x1, y2)];

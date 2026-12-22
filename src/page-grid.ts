@@ -301,11 +301,15 @@ export function atFirstPage<T>(doc: Doc, fn: () => T): T {
   p.down = Math.max(down ?? 1, n.down);
   doc.begin('Save');
   shiftDrawing(doc, d.x, d.y);
+  // (the guides are saved with the drawing, so they move with it)
+  const guides = doc.guides;
+  if (guides) doc.guides = { ...guides, list: guides.list.map((g) => ({ ...g, x: g.x + d.x, y: g.y + d.y })) };
   if (p.grow) p.walls = shiftWalls(wallsOf(p), Math.round(d.x / p.w), Math.round(d.y / p.h));
   try {
     return fn();
   } finally {
     doc.abandon();
+    doc.guides = guides;
     if (was) p.walls = was; else delete p.walls;
     if (across === undefined) delete p.across; else p.across = across;
     if (down === undefined) delete p.down; else p.down = down;

@@ -135,7 +135,11 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     for (const [k, f] of inCells(doc, oldT, layoutOf(oldT), oldAt, frags, (f) => !movedNow(f))) {
       const [r0, c0] = k.split(',').map(Number);
       const to = cellMovedTo(oldT, t, r0, c0);
-      if (to) kept.set(`${to.r},${to.c}`, f); else gone.push(f);
+      if (!to) { gone.push(f); continue; }
+      // (two cells joined, each with a structure: the joined cell holds both)
+      const at = `${to.r},${to.c}`, had = kept.get(at);
+      if (had) for (const id of f) had.add(id);
+      else kept.set(at, f);
     }
     for (const f of gone) {
       for (const id of f) {
