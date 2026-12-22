@@ -12,7 +12,7 @@
 //   picture (a structure's, which Excel moves with its cell), or after a sort by the same value
 //   in its column (a structure's SMILES, a property column's numbers).
 
-import { Sheet, Filter, Condition, makeStructure, type CellStyle } from '../sheet/workbook';
+import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
 import { formulaRefs, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
@@ -559,9 +559,9 @@ const relativeHere = (r: RefToken, sheet: string): boolean => r.kind !== 'cols' 
 
 /**
  * What the cells of this sheet a formula reads by a relative row hold, as one number: the same formula with its
- * references moved to where those cells went gives the same. Null for none, a reference that is broken, or too many cells.
+ * references moved to where those cells went gives the same (`hashAt`: a cell's value as spillHash gives it). Null for none, a reference that is broken, or too many cells.
  */
-export function readsKey(formula: string, sheet: string, at: (r: number, c: number) => Wrote): number | null {
+export function readsKey(formula: string, sheet: string, hashAt: (r: number, c: number) => number): number | null {
   let h = 0, n = 0;
   for (const r of formulaRefs(formula)) {
     if (!relativeHere(r, sheet)) continue;
@@ -569,7 +569,7 @@ export function readsKey(formula: string, sheet: string, at: (r: number, c: numb
     const b = r.b ?? r.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
     n += (r2 - r1 + 1) * (c2 - c1 + 1);
     if (n > MAX_READ_CELLS) return null;
-    for (let y = r1; y <= r2; y++) for (let x = c1; x <= c2; x++) h = (Math.imul(h, 0x01000193) ^ spillHash(at(y, x))) >>> 0;
+    for (let y = r1; y <= r2; y++) for (let x = c1; x <= c2; x++) h = (Math.imul(h, 0x01000193) ^ hashAt(y, x)) >>> 0;
   }
   return n ? h : null;
 }
@@ -695,7 +695,7 @@ function wentFinder(ms: ModelSheet, sheet: string, m: Mover, at: Map<number, { r
     if (typeof x.reads === 'number') {
       const found = (went: Went): boolean => {
         const f = moveFormula(x.formula!, sheet, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, false, went);
-        return f !== null && readsKey(f, sheet, (r, c) => raw.get(keyOf(r, c)) ?? null) === x.reads;
+        return f !== null && readsKey(f, sheet, (r, c) => spillHash(raw.get(keyOf(r, c)) ?? null)) === x.reads;
       };
       const there = found('stay'), along = found('with');
       if (along && !there) return 'with';
@@ -731,9 +731,138 @@ function wentFinder(ms: ModelSheet, sheet: string, m: Mover, at: Map<number, { r
   };
 }
 
+/** The most cells noted for a workbook (heldCells): past it none are, and a cell cut away from a formula is not told. */
+const MAX_HELD = 100_000;
+
+/** A sheet as written, for heldCells: its cells' keys and what each holds in the file. */
+export interface WrittenSheet { ms: ModelSheet; name: string; keys: Iterable<number>; at: (k: number) => Wrote }
+
+/**
+ * Notes on each sheet's part what the cells chemistry formulas read hold (spillHash), and how many cells of the workbook
+ * hold the same (ModelSheet.held): Excel is given those formulas as values, so when it moves a cell one of them reads (cut
+ * and pasted) nothing in the file says so but these (cutAway).
+ */
+export function heldCells(sheets: WrittenSheet[]): void {
+  /** By sheet and column, the rows read, as blocks. */
+  const read = new Map<string, Map<number, [number, number][]>>();
+  let wide = 0;
+  for (const { ms, name } of sheets) for (const x of ms.cells) {
+    if (!x.formula) continue;
+    for (const r of formulaRefs(x.formula)) {
+      if (r.broken || (r.kind !== 'cell' && r.kind !== 'range')) continue;
+      const b = r.b ?? r.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+      if ((wide += c2 - c1 + 1) > 10 * MAX_HELD) return;
+      const key = (r.sheet ?? name).toLowerCase();
+      let cols = read.get(key);
+      if (!cols) read.set(key, (cols = new Map()));
+      for (let c = c1; c <= c2; c++) { const l = cols.get(c); if (l) l.push([r1, r2]); else cols.set(c, [[r1, r2]]); }
+    }
+  }
+  if (!read.size) return;
+  const held = new Map<WrittenSheet, [number, number][]>();
+  let n = 0;
+  for (const s of sheets) {
+    const cols = read.get(s.name.toLowerCase());
+    if (!cols) continue;
+    for (const l of cols.values()) {
+      // (blocks that meet as one, so a cell is looked for once in each column's list)
+      l.sort((a, b) => a[0] - b[0]);
+      let to = 0;
+      for (const b of l) { if (b[0] <= l[to][1] + 1) l[to][1] = Math.max(l[to][1], b[1]); else l[++to] = [b[0], b[1]]; }
+      l.length = to + 1;
+    }
+    const list: [number, number][] = [];
+    for (const k of s.keys) {
+      const l = cols.get(colOf(k)), r = rowOf(k);
+      if (!l) continue;
+      let lo = 0, hi = l.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid][1] < r) lo = mid + 1; else hi = mid; }
+      if (lo === l.length || l[lo][0] > r) continue;
+      const h = spillHash(s.at(k));
+      if (!h) continue;
+      if (++n > MAX_HELD) return;
+      list.push([k, h]);
+    }
+    held.set(s, list);
+  }
+  const counts = countOf(new Set([...held.values()].flatMap((l) => l.map((x) => x[1]))), sheets.map((s) => ({ keys: s.keys, at: s.at })));
+  for (const [s, list] of held) if (list.length) s.ms.held = list.sort((a, b) => a[0] - b[0]).map(([k, h]) => [rowOf(k), colOf(k), h, counts.get(h) ?? 1]);
+}
+
+/** How many cells hold each of these hashes. */
+function countOf(wanted: Set<number>, sheets: { keys: Iterable<number>; at: (k: number) => Wrote }[]): Map<number, number> {
+  const out = new Map<number, number>();
+  if (wanted.size) for (const s of sheets) for (const k of s.keys) { const h = spillHash(s.at(k)); if (h && wanted.has(h)) out.set(h, (out.get(h) ?? 0) + 1); }
+  return out;
+}
+
+/** A chemistry formula put back by restoreSheet: as saved, as it is now, and what its cell (and those its array took) held before. */
+export interface PutBack { x: ModelSheet['cells'][number]; r: number; c: number; formula: string; was: Cell | undefined; cleared: [number, Cell][] }
+
+/**
+ * Chemistry formulas that read a cell which was cut and pasted elsewhere in Excel: their cells keep the value Excel shows
+ * (the number given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
+ * place is empty and as many cells of the workbook hold its value as when it was saved. Not looked for in a block that
+ * rows or columns were put into or taken out of, where a cell's place is not known.
+ */
+export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[], raws: Map<number, Wrote>[]): number {
+  const empty = (v: Wrote | undefined) => v === undefined || v === null || v === '';
+  /** The cells whose place is empty now, by sheet (its name now) and column as saved, rows in order. */
+  const left = new Map<string, Map<number, { row: number; h: number; n: number }[]>>();
+  const gone = new Map<number, number>();
+  for (const { s, ms, m, raw } of sheets) {
+    if (!Array.isArray(ms.held)) continue;
+    const cols = new Map<number, { row: number; h: number; n: number }[]>();
+    for (const [row, col, h, n] of ms.held) {
+      const r = m.row(row), c = m.col(col);
+      if (r === null || c === null || !empty(raw.get(keyOf(r, c)))) continue;
+      const l = cols.get(col), e = { row, h, n };
+      if (l) l.push(e); else cols.set(col, [e]);
+      gone.set(h, (gone.get(h) ?? 0) + 1);
+    }
+    if (cols.size) left.set(s.name.toLowerCase(), cols);
+  }
+  if (!gone.size) return 0;
+  const now = countOf(new Set(gone.keys()), raws.map((raw) => ({ keys: raw.keys(), at: (k) => raw.get(k) ?? null })));
+  for (const cols of left.values()) for (const [c, l] of cols) {
+    const cut = l.filter((e) => (now.get(e.h) ?? 0) > e.n - gone.get(e.h)!).sort((a, b) => a.row - b.row);
+    if (cut.length) cols.set(c, cut); else cols.delete(c);
+  }
+  const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
+  let kept = 0;
+  for (const { s, put, raw } of sheets) for (const f of put) {
+    const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
+    if (was.length !== is.length) continue;
+    const reads = was.some((r, i) => {
+      const cols = left.get((r.sheet ?? s.name).toLowerCase()), t = is[i];
+      if (!cols?.size || r.broken || t.broken || (r.kind !== 'cell' && r.kind !== 'range')) return false;
+      const b = r.b ?? r.a, tb = t.b ?? t.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+      const to1 = Math.min(t.a.row, tb.row), at1 = Math.min(t.a.col, tb.col);
+      if (Math.abs(t.a.row - tb.row) !== r2 - r1 || Math.abs(t.a.col - tb.col) !== c2 - c1) return false;
+      const there = rawOf.get((t.sheet ?? s.name).toLowerCase());
+      for (const [c, l] of cols) {
+        if (c < c1 || c > c2) continue;
+        let lo = 0, hi = l.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid].row < r1) lo = mid + 1; else hi = mid; }
+        // (a formula that moved with its row reads another place, where the value may be)
+        for (; lo < l.length && l[lo].row <= r2; lo++) if (empty(there?.get(keyOf(l[lo].row - r1 + to1, c - c1 + at1)))) return true;
+      }
+      return false;
+    });
+    // (what it reads is as it was saved: a sort took all of it along)
+    if (!reads || (typeof f.x.reads === 'number' && f.x.reads === readsKey(f.formula, s.name, (r, c) => spillHash(raw.get(keyOf(r, c)) ?? null)))) continue;
+    s.setCell(f.r, f.c, f.was);
+    for (const [k, cell] of f.cleared) s.setCell(rowOf(k), colOf(k), cell);
+    kept++;
+  }
+  return kept;
+}
+
 /** What restoring a sheet's part did. */
 export interface Restored {
   structures: number;
+  /** The chemistry formulas put back (cutAway looks through them once every sheet is read). */
+  put: PutBack[];
   /** Structures, calculated cells and chemistry formulas changed (or taken out) in Excel: they show what Excel saved. */
   changed: number;
 }
@@ -748,7 +877,7 @@ export function restoreSheet(
   same: (a: Wrote, b: Wrote) => boolean, hidden: string,
   inArray: (r: number, c: number) => boolean = () => false,
 ): Restored {
-  const out: Restored = { structures: 0, changed: 0 };
+  const out: Restored = { structures: 0, changed: 0, put: [] };
   for (const col of ms.chemCols) {
     const c = m.col(col);
     if (c !== null) s.patchColumn(c, { chem: true });
@@ -951,6 +1080,8 @@ export function restoreSheet(
       const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, went);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
+      const put: PutBack = { x, r: p.r, c: p.c, formula, was: cur, cleared: [] };
+      out.put.push(put);
       // the array it spilled was saved as values: the formula fills those cells again
       // (only a cell holding one of the values saved there, whichever place it is in now, so a sort or a
       // row put in among them in Excel still lets the formula fill them: a value that isn't one of them
@@ -1004,6 +1135,7 @@ export function restoreSheet(
             if (!n) continue;
             left.set(key, n - 1);
           }
+          put.cleared.push([k, y]);
           s.setCell(r, c, { style: y.style });
         }
       }

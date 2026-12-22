@@ -21,7 +21,7 @@ import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, wri
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
 import { isoSerial } from '../sheet/dates';
-import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, readsKey, restoreSheet, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
+import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreSheet, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
@@ -712,6 +712,11 @@ export interface ModelSheet {
    */
   grid?: Grid;
   cells: ModelCell[];
+  /**
+   * What the cells chemistry formulas read held when saved, each as its row, its column, its value as a number (spillHash)
+   * and how many cells of the workbook held the same: a cell cut and pasted in Excel is told by them (cutAway).
+   */
+  held?: [number, number, number, number][];
   defs: { col: number; def: ColumnDef }[];
   /** Columns formatted as chemistry. */
   chemCols: number[];
@@ -1134,7 +1139,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const printTitleNames: string[] = [];
   const gridNames: string[] = [];
   /** Each sheet's part, to write its grid once every part is known. */
-  const gridSheets: { ms: ModelSheet; name: string; si: number }[] = [];
+  const gridSheets: { ms: ModelSheet; name: string; si: number; keys: Set<number>; at: (k: number) => Wrote }[] = [];
   let imageNo = 0, drawingNo = 0, tableNo = 0, chartNo = 0, notesNo = 0, pivotNo = 0, vmlNo = 0;
   // embedded objects kept from the file read (their parts are numbered across the workbook)
   const oleState: OleWriteState = { embedNo: 0, mediaNo: 0 };
@@ -1556,9 +1561,17 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     for (const { entry, hashes } of bigSpills) entry.spillHashes = spillHashText(hashes);
     // (what each chemistry formula reads, and what else is in its row, as saved)
     const valueNow = (k: number): Wrote => wroteOf(headerName.get(k) ?? saved(s, k) ?? s.values.get(k) ?? null);
+    // (each cell's number made once, however many formulas read it)
+    const hashes = new Map<number, number>();
+    const hashNow = (r: number, c: number): number => {
+      const k = keyOf(r, c);
+      let h = hashes.get(k);
+      if (h === undefined) hashes.set(k, (h = spillHash(valueNow(k))));
+      return h;
+    };
     for (const e of ms.cells) {
       if (!e.formula) continue;
-      const reads = readsKey(e.formula, s.name, (r, c) => valueNow(keyOf(r, c)));
+      const reads = readsKey(e.formula, s.name, hashNow);
       if (reads === null) continue;
       e.reads = reads;
       e.row = rowKey(byRow.get(e.r) ?? [], e.c, valueNow);
@@ -1828,11 +1841,12 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const rid = pkg.relate('xl/workbook.xml', RELS.worksheet, `worksheets/sheet${si + 1}.xml`);
     sheetEntries.push(`<sheet name="${xml(s.name)}" sheetId="${si + 1}" r:id="${rid}"/>`);
     model.sheets.push(ms);
-    gridSheets.push({ ms, name: s.name, si });
+    gridSheets.push({ ms, name: s.name, si, keys, at: valueNow });
   }
   // the columns and rows each part points at, in a hidden name Excel moves when rows and columns are
   // put in or taken out (with the cells other sheets' parts point at: coordinators #771)
   const cross = crossRefs(gridSheets);
+  heldCells(gridSheets);
   for (const { ms, name, si } of gridSheets) {
     const grid = gridOf(ms, name, cross.get(name.toLowerCase()));
     if (grid) { ms.grid = grid; gridNames.push(gridNameXml(grid, name, si)); }
@@ -2559,6 +2573,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   /** Formulas the file saved no value for. */
   let unvalued = 0;
   const restored = { structures: 0, changed: 0 };
+  /** Each sheet with a part of ours, and every sheet's values, for the formulas whose cells were cut away in Excel (cutAway). */
+  const parts: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[] = [], raws: Map<number, Wrote>[] = [];
   const oleObjects: KeptSheetOle[] = [];
   /** Embedded objects that can't be kept (their data isn't in the file: linked objects), by program. */
   const lostOle: string[] = [];
@@ -2621,6 +2637,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (!doc) return;
       const ws = doc.documentElement;
       const raw = new Map<number, Wrote>();
+      raws.push(raw);
       const codeName = kid(ws, 'sheetPr')?.getAttribute('codeName');
       if (codeName) s.codeName = codeName;
       // protection and the like, for Excel
@@ -2912,6 +2929,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
         restored.structures += got.structures;
         restored.changed += got.changed;
+        parts.push({ s, ms, m: full, raw, put: got.put });
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
@@ -3305,6 +3323,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
     });
+    restored.changed += cutAway(parts, raws);
     // defined names (Excel's own, for print areas and filters, are its business)
     const names: DefinedName[] = [];
     for (const d of kids(kid(root, 'definedNames'), 'definedName')) {

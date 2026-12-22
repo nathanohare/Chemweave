@@ -120,6 +120,55 @@ describe('A chemistry formula moved in Excel', () => {
     expect(await opened(f, 3, 1)).toEqual({ input: '=A4*MW("CCO")', said: false });
   });
 
+  it('keeps the value Excel shows, and says so, when a cell it reads was cut and pasted elsewhere', async () => {
+    for (const [inputs, from, to, r] of [
+      [{ A1: '5', B1: '=A1*MW("CCO")' }, 'A1', 'A5', 0],
+      [{ A1: '5', B1: '=$A$1*MW("CCO")', D9: '5' }, 'A1', 'C7', 0],
+      [{ A1: '5', A2: '6', B1: '=SUM(A1:A2)*MW("CCO")' }, 'A2', 'C5', 0],
+      [{ A3: 'CCO', B4: '=MW(A3)' }, 'A3', 'A9', 3],
+    ] as [Record<string, string>, string, string, number][]) {
+      const wb = await sheetOf(inputs), was = wb.sheet.value(r, 1) as number;
+      expect(was).toBeGreaterThan(40);
+      const got = await opened(moved(await saved(wb), cut(from, to)), r, 1);
+      expect(Number(got.input), JSON.stringify(inputs)).toBeCloseTo(was, 6);
+      expect(got.said).toBe(true);
+    }
+  });
+
+  it('reads the empty place of a cell cleared in Excel, or a number typed there', async () => {
+    const wb = await sheetOf({ A1: '5', B1: '=A1*MW("CCO")', D9: '5' }), f = await saved(wb);
+    const with1 = (cell: string) => ({ ...f, [SHEET]: strToU8(text(f, SHEET).replace(/<c r="A1"[^>]*><v>5<\/v><\/c>/, cell)) });
+    expect(text(with1(''), SHEET)).not.toContain('r="A1"');
+    for (const cell of ['', '<c r="A1"/>', '<c r="A1"><v>7</v></c>']) expect(await opened(with1(cell), 0, 1), cell).toEqual({ input: '=A1*MW("CCO")', said: false });
+    expect(await opened(f, 0, 1)).toEqual({ input: '=A1*MW("CCO")', said: false });
+  });
+
+  it('keeps the value Excel shows when the cell it reads was cut from another sheet, or to another', async () => {
+    const build = async () => {
+      const wb = await sheetOf({ A1: '5', B1: '=A1*MW("CCO")', B2: '=Other!A1*MW("CCO")' });
+      return wb;
+    };
+    const two = new Workbook(['Data', 'Other']);
+    two.chem = (await build()).chem;
+    two.build(() => { two.sheets[1].setInput(0, 0, '4'); two.sheets[1].setInput(5, 5, '1'); two.sheet.setInput(0, 0, '5'); two.sheet.setInput(0, 1, '=A1*MW("CCO")'); two.sheet.setInput(1, 1, '=Other!A1*MW("CCO")'); });
+    two.recalc();
+    await (two.chem as SheetChem).settled();
+    two.recalc();
+    const was = [0, 1].map((r) => two.sheet.value(r, 1) as number);
+    expect(was[1]).toBeCloseTo(4 * 46.069, 1);
+    const f = await saved(two), OTHER = 'xl/worksheets/sheet2.xml';
+    const a1 = /<c r="A1"[^>]*><v>5<\/v><\/c>/, o1 = /<c r="A1"[^>]*><v>4<\/v><\/c>/;
+    expect(text(f, SHEET)).toMatch(a1);
+    expect(text(f, OTHER)).toMatch(o1);
+    f[SHEET] = strToU8(text(f, SHEET).replace(a1, ''));
+    f[OTHER] = strToU8(text(f, OTHER).replace(o1, '').replace(/(<c r="F6")/, '<c r="B6"><v>5</v></c><c r="C6"><v>4</v></c>$1'));
+    for (const r of [0, 1]) {
+      const got = await opened(f, r, 1);
+      expect(Number(got.input)).toBeCloseTo(was[r], 6);
+      expect(got.said).toBe(true);
+    }
+  });
+
   it('stays a formula when it reads no cell by a relative row', async () => {
     const wb = await sheetOf({ A1: '1', A2: '2', A3: '3', B3: '=SUM($A$1:$A$3)*MW("CCO")' });
     expect(await opened(moved(await saved(wb), cut('B3', 'B6')), 5, 1)).toEqual({ input: '=SUM($A$1:$A$3)*MW("CCO")', said: false });
