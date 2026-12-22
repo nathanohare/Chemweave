@@ -94,7 +94,7 @@ export function aiModel(p: AiPrefs): string {
 /** "Claude (Anthropic), claude-sonnet-5-5", for messages. */
 export function aiName(p: AiPrefs): string {
   if (p.provider === 'none') return 'No AI model';
-  const name = p.provider === 'compatible' ? (safeHost(p.base) || 'Other') : PROVIDERS[p.provider].name;
+  const name = p.provider === 'compatible' ? (webHost(p.base) || 'Other') : PROVIDERS[p.provider].name;
   return `${name}, ${aiModel(p)}`;
 }
 

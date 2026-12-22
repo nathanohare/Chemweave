@@ -166,6 +166,8 @@ export class Recovery {
   private tabs = new Map<number, CopiedTab>();
   /** Each copied tab's token when it was copied. */
   private tokens = new Map<number, number>();
+  /** The tabs reopened from a copy and not saved since: the copy is all there is of their changes, so it stays with recovery copies switched off too. */
+  readonly reopened = new Set<number>();
   private locks: string[] = [];
   /** The tabs the last round of copies couldn't copy, and why (Keeper tells the person). */
   failed: ReadonlyMap<number, unknown> = new Map();
@@ -246,8 +248,7 @@ export class Recovery {
       for (const [id, c] of [...this.tabs]) {
         if (live.has(id)) continue;
         await this.store.remove(this.key(c.file));
-        this.tabs.delete(id);
-        this.tokens.delete(id);
+        this.forgetTab(id);
       }
       await this.writeManifest();
       // (said after the others are copied and the list is written)
@@ -270,6 +271,7 @@ export class Recovery {
       if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
       this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now(), ...flagsOf(t) });
       this.tokens.set(t.id, t.token);
+      this.reopened.add(t.id);
       await this.writeManifest();
     });
   }
@@ -284,13 +286,34 @@ export class Recovery {
     });
   }
 
+  /**
+   * The tab has another file now (Save As, Work on a Copy): its copy, made before that, stops naming the
+   * first one at once. What it holds is not that file's any more, so reopened after a crash it is a file
+   * never saved, whose Save asks where. The next round of copies gives a tab with unsaved changes a copy
+   * with its new file's place.
+   */
+  unfile(id: number, name: string): Promise<void> {
+    return this.serial(async () => {
+      const had = this.tabs.get(id);
+      if (!had || (had.path === null && had.name === name)) return;
+      Object.assign(had, { name, path: null, stamp: null });
+      await this.writeManifest();
+    });
+  }
+
+  private forgetTab(id: number): void {
+    this.tabs.delete(id);
+    this.tokens.delete(id);
+    this.reopened.delete(id);
+  }
+
   /** Another tab holds what tab `from` held (a window that takes over a document as its first window closes): the copy is that tab's now. */
   move(from: number, to: number): Promise<void> {
     return this.serial(async () => {
       const had = this.tabs.get(from), token = this.tokens.get(from);
       if (!had || this.tabs.has(to)) return;
-      this.tabs.delete(from);
-      this.tokens.delete(from);
+      if (this.reopened.has(from)) this.reopened.add(to);
+      this.forgetTab(from);
       this.tabs.set(to, { ...had, id: to });
       if (token !== undefined) this.tokens.set(to, token);
       await this.writeManifest();
@@ -308,14 +331,14 @@ export class Recovery {
       if (this.tabs.size === gone.length && !this.locks.length) {
         this.tabs.clear();
         this.tokens.clear();
+        this.reopened.clear();
         await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
         return;
       }
       if (!gone.length) return;
       for (const [id, c] of gone) {
         await this.store.remove(this.key(c.file));
-        this.tabs.delete(id);
-        this.tokens.delete(id);
+        this.forgetTab(id);
       }
       await this.writeManifest();
     });

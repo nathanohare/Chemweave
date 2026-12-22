@@ -304,8 +304,9 @@ export class Keeper {
     } else if (this.lastCopy) {
       // switched off: the copies made so far go
       // (the list of lock files stays: the files are still open)
+      // (but for those of tabs reopened from one and not saved since)
       this.lastCopy = 0;
-      await this.recovery.dropCopies().catch(() => {});
+      await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty && this.recovery.reopened.has(t.id)).map((t) => t.id))).catch(() => {});
     } else if (this.recovery.count) {
       // (a tab reopened from a copy keeps it with copies switched off too, until it is saved or closed)
       await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty).map((t) => t.id))).catch(() => {});
@@ -420,18 +421,24 @@ export class Keeper {
 
   /** Whether AutoSave is holding off a tab until it is saved by hand. */
   isPaused(t: Tab): boolean {
-    return this.paused.has(t.id);
+    return this.paused.has(this.own(t).id);
+  }
+
+  /** The tab that owns a tab's file: AutoSave is the document's, whichever of its windows is asked about. */
+  private own(t: Tab): Tab {
+    return this.ws.mainOf?.(t) ?? t;
   }
 
   /** Hold AutoSave off a tab until it is saved by hand (a tab reopened after an update whose file has moved, or that was held off before). */
   pause(t: Tab): void {
+    t = this.own(t);
     this.paused.add(t.id);
     this.missingPaused.delete(t.id);
   }
 
-  /** Whether AutoSave is on for a tab (its own switch, or the option), whatever else stops it. */
+  /** Whether AutoSave is on for a tab's document (its own switch, or the option), whatever else stops it. */
   autoSaveWanted(t: Tab): boolean {
-    return t.autoSave ?? this.prefs.autoSave;
+    return this.own(t).autoSave ?? this.prefs.autoSave;
   }
 
   private autoOn(t: Tab): boolean {
@@ -449,8 +456,9 @@ export class Keeper {
     return keeps && `AutoSave is off for .${ext} files, which ${keeps}. Save as .${instead} (File ▸ Save As) to use AutoSave.`;
   }
 
-  /** File > AutoSave: switch it for the tab showing. A tab never saved is saved first. */
-  async toggleAutoSave(tab: Tab): Promise<void> {
+  /** File > AutoSave: switch it for the document of the tab showing, in all its windows. A tab never saved is saved first. */
+  async toggleAutoSave(shown: Tab): Promise<void> {
+    let tab = this.own(shown);
     const on = !this.autoSaveWanted(tab);
     if (on && !this.ws.canAutoSave(tab)) {
       const why = this.whyNoAutoSave(tab);
@@ -461,6 +469,8 @@ export class Keeper {
       }
       this.host.flash('Choose where to save the file; AutoSave then keeps it saved.', 5000);
       if (!(await this.ws.saveAs(tab))) return;
+      // (another window may own the file by now)
+      tab = this.own(shown);
       if (!this.ws.canAutoSave(tab)) {
         // (saved in a kind of file AutoSave leaves alone)
         const now = this.whyNoAutoSave(tab);
@@ -604,10 +614,10 @@ export class Keeper {
     // (a save whose stamp couldn't be taken stays unknown: the workspace has set it)
     if (tab.stamp) tab.stampUnknown = false;
     // (changed again while it was written, it still needs one)
-    if (!tab.dirty) this.copyNotNeeded(tab);
+    if (!tab.dirty) { this.copyNotNeeded(tab); this.recovery.reopened.delete(tab.id); }
     // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
     // until the file is seen back, or the tab is saved by hand)
-    if (how === 'saved' || this.told.get(tab.id) !== MISSING) {
+    if (how === 'saved' || !this.isMissing(tab)) {
       if (how === 'saved') { this.paused.delete(tab.id); closeNotice(`autosave-${tab.id}`); }
       // a changed-on-disk notice this save has settled (the file is now what the tab holds): AutoSave goes on
       else if (this.told.has(tab.id)) this.paused.delete(tab.id);
@@ -619,11 +629,22 @@ export class Keeper {
     // Save As somewhere else: the lock moves with it
     // (and who had the old file open says nothing about the new one: no "no longer open" notice for it)
     if (!sameRef(was, tab.ref)) {
+      this.newFile(tab);
       this.holders.delete(tab.id);
       closeNotice(`lock-${tab.id}`);
       void this.unlock(tab, was).then(() => this.checkLocks(tab));
       this.conflicts.delete(tab.id);
     }
+  }
+
+  /** The tab has another file than before: its recovery copy stops naming that one (Recovery.unfile). */
+  private newFile(tab: Tab): void {
+    if (!this.ended) void this.recovery.unfile(tab.id, tab.name).catch(() => {});
+  }
+
+  /** Whether the tab's file was missing when last looked at (also as the window that had the file before it found it). */
+  private isMissing(t: Tab): boolean {
+    return this.told.get(t.id) === MISSING || this.missingPaused.has(t.id);
   }
 
   autoSaveFailed(tab: Tab, message: string): void {
@@ -681,7 +702,7 @@ export class Keeper {
     if (sameStamp(disk, t.stamp)) {
       // back as it was after being missing for a while (a sync putting it back): AutoSave goes on
       // again, unless it was held off for another reason too (a failed AutoSave, say)
-      if (this.told.get(t.id) === MISSING) {
+      if (this.isMissing(t)) {
         this.told.delete(t.id);
         if (this.missingPaused.delete(t.id)) this.paused.delete(t.id);
         closeNotice(`disk-${t.id}`);
@@ -990,6 +1011,7 @@ export class Keeper {
     if (t.deck || t.book || t.document) t.savedEdits = -1;
     // (every window of the document is one of the copy: one still tied to the original would be taken for it when that is opened)
     this.ws.syncWindows?.(t);
+    this.newFile(t);
     this.holders.delete(t.id);
     this.host.refresh();
     this.host.flash(`Working on a copy: Save asks where to put ${t.name}.`, 6000);
@@ -1083,7 +1105,7 @@ export class Keeper {
         return;
       }
     }
-    let opened = 0, unread = 0;
+    let opened = 0, unread = 0, waiting = 0;
     for (const [i, s] of left.entries()) {
       const mine = r.picked.filter((x) => x.session === shown[i]).map((x) => x.tab);
       // only the copies that are open in a tab now go: one that couldn't be read or opened stays to be tried again
@@ -1101,9 +1123,12 @@ export class Keeper {
             // written as its file was: a V3000 molfile, a Ketcher .json (the copy is a .cdxml, which can't say)
             if (t.v3000) tab.v3000 = true;
             if (t.ketJson) tab.ketJson = true;
-            // (and AutoSave as it was for it: off, or holding off until it is saved by hand)
             if (t.autoSave !== undefined) tab.autoSave = t.autoSave;
-            if (t.paused) this.pause(tab);
+            // (a copy says what its tab held some time before the app stopped, and the file may have been left
+            // as it was on purpose, by a Save As just after: AutoSave never writes a reopened copy over it. It
+            // waits for a Save by hand)
+            this.pause(tab);
+            if (this.autoSaveWanted(tab) && this.ws.canAutoSave(tab)) waiting++;
             opened++;
             // the copy it opened from is its recovery copy until the next one is made, as a tab reopened
             // after an update has it (adopt): its old copy is deleted below, and the app may stop again first
@@ -1121,7 +1146,7 @@ export class Keeper {
       if (atStart && done.length < all) await this.recovery.markOffered(s).catch(() => {});
     }
     const kept = unread ? ` ${unread === 1 ? 'One copy' : `${unread} copies`} couldn’t be opened; ${unread === 1 ? 'it is' : 'they are'} kept, and File ▸ Versions and Recovery ▸ Recover Unsaved Work can try again.` : '';
-    if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved are saved to their original location).` : 'The copies couldn’t be read.') + kept, 8000);
+    if (r.action === 'reopen') this.host.flash((opened ? `Recovered ${opened} file${opened === 1 ? '' : 's'}, not saved yet: Save keeps ${opened === 1 ? 'it' : 'them'} (files that had been saved are saved to their original location).${waiting ? ` AutoSave waits until you save ${opened === 1 ? 'it' : 'them'} yourself (Ctrl+S).` : ''}` : 'The copies couldn’t be read.') + kept, 8000);
     else this.host.flash('Deleted the copies.');
   }
 

@@ -204,3 +204,16 @@ describe('Import Structures from PDF', () => {
     expect(said(2)).toBe('Found 2 drawings.');
   });
 });
+
+describe('an SI project reopened after a crash', () => {
+  it('is not AutoSaved over its file until it is saved by hand', async () => {
+    const src = part('async function recoverSiCopies(', '\n}\n').replace("await import('./si/packed')", 'packed');
+    const project = {}, st = { autoPaused: false };
+    await runnable<() => Promise<void>>(src, 'recoverSiCopies', {
+      isTauri: () => true, packed: { recoveryAction: () => 'offer' }, ws: { tabs: [] }, siFileStates: new Map([[project, st]]), baseName: (p: string) => p, samePath: () => false, askChoice: async () => 'open',
+      siFiles: async () => ({ leftOver: async () => [{ working: '/w/1', root: '/w/1/Example SI' }], source: async () => ({ file: '/w/Example.chemsi', title: 'Example', stamp: { modified: 1, size: 1 } }) }),
+      openSiWorking: async () => project,
+    })();
+    expect(st.autoPaused).toBe(true);
+  });
+});

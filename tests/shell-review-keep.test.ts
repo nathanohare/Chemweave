@@ -30,7 +30,8 @@ import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
 import { Keeper } from '../src/keep/keeper';
 import { Recovery, parseSession, type Copyable } from '../src/keep/recovery';
-import { memoryStore } from '../src/keep/store';
+import { reopenAfterRestart } from '../src/keep/restart';
+import { memoryStore, putText } from '../src/keep/store';
 import * as storeModule from '../src/keep/store';
 import { DEFAULT_KEEP, type KeepPrefs } from '../src/keep/prefs';
 import { parseOfficeOwner, lockPath, lockText } from '../src/keep/shared';
@@ -95,6 +96,21 @@ describe('recovery copies switched off', () => {
     expect([...store.files.keys()].filter((f) => f.startsWith('recovery/'))).toEqual([]);
   });
 
+  it('switching them off keeps the copy of a tab reopened from one and not saved since, and no other', async () => {
+    const a = tabAt(1, '/w/a.cdxml', { dirty: true }), b = tabAt(2, '/w/b.cdxml', { dirty: true });
+    const { keeper, k, store, prefs } = keeperOf([a, b], { recoveryMinutes: 1, changedOnDisk: 'ignore', lockFiles: false });
+    keeper.adopt(a, 'x.cdxml', text('a'));
+    await quiet(k);
+    await vi.waitFor(() => expect(copies(store)).toHaveLength(2));
+    prefs.recoveryMinutes = 0;
+    await quiet(k);
+    await quiet(k);
+    expect(copies(store)).toEqual([expect.stringMatching(/tab-1\.cdxml$/)]);
+    a.dirty = false;
+    await quiet(k);
+    expect(copies(store)).toEqual([]);
+  });
+
   it('the copy goes with the document when the first of its two windows is closed', async () => {
     const a = tabAt(1, '/w/notes.docx', { dirty: true, mode: 'document' }), b = tabAt(2, '/w/notes.docx', { dirty: true, mode: 'document' });
     const tabs = [a];
@@ -157,7 +173,7 @@ describe('recovery copies switched off', () => {
 });
 
 describe('AutoSave', () => {
-  it('stays off after a crash for the file it was switched off for, and paused where it was paused', async () => {
+  it('stays off after a crash for the file it was switched off for, and waits for a save by hand for every other', async () => {
     const store = memoryStore();
     const old = [tabAt(1, '/w/off.cdxml', { dirty: true, autoSave: false }), tabAt(2, '/w/held.cdxml', { dirty: true }), tabAt(3, '/w/as-option.cdxml', { dirty: true })];
     const before = keeperOf(old, { autoSave: true }, { canAutoSave: () => true }, store);
@@ -173,10 +189,13 @@ describe('AutoSave', () => {
     expect(opened).toHaveLength(3);
     expect(after.keeper.autoSaveWanted(by('off.cdxml'))).toBe(false);
     expect(after.keeper.isPaused(by('held.cdxml'))).toBe(true);
-    expect([after.keeper.autoSaveWanted(by('as-option.cdxml')), after.keeper.isPaused(by('as-option.cdxml'))]).toEqual([true, false]);
+    expect([after.keeper.autoSaveWanted(by('as-option.cdxml')), after.keeper.isPaused(by('as-option.cdxml'))]).toEqual([true, true]);
+    expect(after.said.at(-1)).toContain('AutoSave waits until you save them yourself');
     // (and the copies the reopened tabs have now say so too, should it stop again)
     const lists = [...store.files].filter(([f]) => f.endsWith('session.json')).map(([, v]) => parseSession(new TextDecoder().decode(v.data))!);
     expect(lists.flatMap((s) => s.tabs).find((t) => t.name === 'off.cdxml')).toMatchObject({ autoSave: false });
+    after.keeper.saved(by('as-option.cdxml'), text('x'), 'saved', by('as-option.cdxml').ref);
+    expect(after.keeper.isPaused(by('as-option.cdxml'))).toBe(false);
   });
 
   it('switched off after the last copy was made is in the list at the next beat', async () => {
@@ -187,6 +206,125 @@ describe('AutoSave', () => {
     await (r.beat as (now?: unknown[]) => Promise<void>)([{ id: 1, name: 'a.cdxml', path: '/w/a.cdxml', autoSave: false }, { id: 9, name: 'z.cdxml', path: null, autoSave: true }]);
     const s = parseSession(new TextDecoder().decode((await store.get('recovery/s1/session.json'))!))!;
     expect(s.tabs).toEqual([expect.objectContaining({ id: 1, autoSave: false })]);
+  });
+
+  /** The next start after this one stopped, over the same store: the tabs it reopens, and what AutoSave then writes. */
+  const nextStart = async (store: ReturnType<typeof memoryStore>) => {
+    const opened: Tab[] = [], wrote: string[] = [];
+    const after = keeperOf(opened, { autoSave: true, autoSaveSeconds: 0, lockFiles: false }, { canAutoSave: (t: Tab) => t.ref.kind === 'path', save: async (t: Tab) => { wrote.push(t.name); return true; },
+      openAs: async (_b: Uint8Array, _f: string, as: Partial<Tab>) => { const t = { ...tabAt(10 + opened.length, '/w/x'), autoSave: null, ...as } as Tab; opened.push(t); return t; } }, store);
+    after.keeper.recovery.oneCopy = true;
+    picks = (left) => ({ action: 'reopen', picked: left.flatMap((s) => s.tabs.map((tab) => ({ session: s, tab }))) });
+    await after.k.offer(await after.keeper.recovery.leftOver(30), true);
+    for (let i = 0; i < 3; i++) { after.k.lastInput = 0; await after.k.tick(); }
+    return { opened, wrote };
+  };
+
+  it.each([true, null])('never writes over the first file after a crash soon after Save As (its own switch: %s)', async (autoSave) => {
+    disk.set('/w/a.cdxml', { data: text('one'), modified: 1 });
+    // the app stops before the list says anything of the new file, or just after
+    for (const told of [false, true]) {
+      const store = memoryStore();
+      const t = tabAt(1, '/w/a.cdxml', { dirty: true, changes: 1, autoSave });
+      const { keeper } = keeperOf([t], { autoSave: true, recoveryMinutes: 60, changedOnDisk: 'ignore', lockFiles: false }, { canAutoSave: () => true }, store);
+      await keeper.copyNow();
+      const was = t.ref;
+      Object.assign(t, { name: 'b.cdxml', ref: { kind: 'path', path: '/w/b.cdxml' }, dirty: false });
+      if (told) { keeper.saved(t, text('two'), 'saved', was); await vi.waitFor(() => expect(listed(store)[0].path).toBeNull()); }
+      const { opened, wrote } = await nextStart(store);
+      expect(wrote).toEqual([]);
+      // (the copy is offered all the same: nothing unsaved is lost; once told, it is no longer the first file's)
+      expect(opened.map((x) => [x.name, x.ref.kind, x.dirty])).toEqual([told ? ['b.cdxml', 'none', true] : ['a.cdxml', 'path', true]]);
+    }
+  });
+
+  it('waits too for a tab an update reopens from a copy kept since an earlier start, whose file may have been left by a Save As then', async () => {
+    const paused: string[] = [];
+    disk.set('/w/a.cdxml', { data: text('one'), modified: 1 });
+    for (const unsecured of [true, undefined]) {
+      const store = memoryStore(), name = unsecured ? 'kept.cdxml' : 'now.cdxml';
+      await store.put('restart/t1-0.cdxml', text('drawing'));
+      await putText(store, 'restart/tabs.json', JSON.stringify({ kind: 'restart', made: 1, active: 0, tabs: [{ name, mode: 'drawing', path: '/w/a.cdxml', stamp: { modified: 1, size: 3 }, copy: 't1-0.cdxml', unsecured }] }));
+      const tabs: Tab[] = [];
+      const ws = { tabs, get active() { return tabs[0]; }, pane: null, quietly: async (f: () => Promise<void>) => f(), hold: () => () => {}, activate: () => {}, reshow: () => {}, spareShowing: () => null, dropUntouched: () => false,
+        openAs: async (_b: unknown, _f: string, as: Partial<Tab>) => { const t = { ...tabAt(1, '/w/a.cdxml'), ...as } as Tab; tabs.push(t); return t; } } as unknown as Workspace;
+      await reopenAfterRestart(ws, store, { liveView: () => null, pause: (t) => { paused.push(t.name); } });
+      expect(tabs).toHaveLength(1);
+    }
+    expect(paused).toEqual(['kept.cdxml']);
+  });
+
+  it('a copy made while Save As was writing, or before Work on a Copy, does not name the first file either', async () => {
+    const store = memoryStore();
+    const t = tabAt(1, '/w/a.cdxml', { dirty: true, changes: 1 });
+    let go!: () => void;
+    const slow = new Promise<void>((r) => { go = r; });
+    const { keeper, k } = keeperOf([t], { recoveryMinutes: 60, lockFiles: false }, { copyOf: async () => { await slow; return { name: 'x.cdxml', data: text('one') }; } }, store);
+    const copying = keeper.copyNow();
+    await new Promise((r) => setTimeout(r, 5));
+    const was = t.ref;
+    // (typed on meanwhile: the tab still has unsaved changes)
+    Object.assign(t, { name: 'b.cdxml', ref: { kind: 'path', path: '/w/b.cdxml' }, changes: 2 });
+    keeper.saved(t, text('two'), 'saved', was);
+    go();
+    await copying;
+    await vi.waitFor(() => expect(listed(store)).toEqual([expect.objectContaining({ name: 'b.cdxml', path: null })]));
+    // the next copy is of the tab as it is, and has its place
+    await keeper.copyNow();
+    expect(listed(store)).toEqual([expect.objectContaining({ name: 'b.cdxml', path: '/w/b.cdxml' })]);
+    k.workOnCopy(t);
+    await vi.waitFor(() => expect(listed(store)).toEqual([expect.objectContaining({ name: 'b (copy).cdxml', path: null, stamp: null })]));
+  });
+
+  it('is the document\'s: switched, shown and written alike in each of its windows, whichever closes first', async () => {
+    let keeper: Keeper | undefined;
+    const hooks = { leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, dropped: (t: Tab, heir?: Tab) => keeper?.dropped(t, heir),
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } }, measure: (t: string, s: number) => t.length * s * 0.5,
+      sheets: { read: async () => { throw new Error('no'); }, write: async () => '' }, documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array([1]) } } as unknown as WorkspaceHooks;
+    for (const closed of ['main', 'window'] as const) {
+      const ws = new Workspace(new Doc(), hooks);
+      ws.newDocument();
+      const main = ws.active;
+      Object.assign(main, { ref: { kind: 'path', path: '/w/notes.docx' }, name: 'notes.docx', stamp: { modified: 1, size: 3 } });
+      const second = ws.newWindow()!, third = ws.newWindow()!;
+      const wrote: string[] = [];
+      vi.spyOn(ws, 'save').mockImplementation(async (t) => { wrote.push(t!.name); return true; });
+      const prefs = { ...DEFAULT_KEEP, autoSave: true, autoSaveSeconds: 0, recoveryMinutes: 0, versionsKeep: 0, changedOnDisk: 'ignore', lockFiles: false } as KeepPrefs;
+      const now = keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+      const k = inside(now), windows = () => ws.tabs.filter((t) => t.document);
+      const ticks = async () => { wrote.length = 0; for (let i = 0; i < 3; i++) { for (const t of windows()) t.dirty = true; k.lastInput = 0; await k.tick(); } return wrote.length > 0; };
+      expect(await ticks()).toBe(true);
+      await now.toggleAutoSave(second);
+      expect(windows().map((t) => now.autoSaveWanted(t))).toEqual([false, false, false]);
+      expect(await ticks()).toBe(false);
+      ws.activate(third);
+      await ws.close(closed === 'main' ? main : second);
+      expect(windows().map((t) => now.autoSaveWanted(t))).toEqual([false, false]);
+      expect(await ticks()).toBe(false);
+      await now.toggleAutoSave(third);
+      expect(windows().map((t) => now.autoSaveWanted(t))).toEqual([true, true]);
+      expect(await ticks()).toBe(true);
+      now.pause(third);
+      expect(windows().map((t) => now.isPaused(t))).toEqual([true, true]);
+      expect(await ticks()).toBe(false);
+    }
+  });
+
+  it('goes on once a missing file is back, also when the window that found it missing was closed meanwhile', async () => {
+    const a = tabAt(1, '/w/notes.docx', { mode: 'document' }), b = tabAt(2, '/w/notes.docx', { mode: 'document' }), tabs = [a];
+    const { keeper, k } = keeperOf(tabs, { lockFiles: false });
+    await k.checkDisk(a);
+    expect(keeper.isPaused(a)).toBe(true);
+    tabs[0] = b;
+    keeper.dropped(a, b);
+    expect(keeper.isPaused(b)).toBe(true);
+    disk.set('/w/notes.docx', { data: text('one'), modified: 1 });
+    await k.checkDisk(b);
+    expect(keeper.isPaused(b)).toBe(false);
+    // (held off for another reason, it stays so)
+    keeper.autoSaveFailed(b, 'The disk is full.');
+    await k.checkDisk(b);
+    expect(keeper.isPaused(b)).toBe(true);
   });
 
   const listed = (s: ReturnType<typeof memoryStore>) => [...s.files].filter(([f]) => f.endsWith('session.json')).flatMap(([, v]) => parseSession(new TextDecoder().decode(v.data))!.tabs);
