@@ -3159,6 +3159,7 @@ dialog.toolbox-dialog { width: min(96vw, 900px); }
 .reso-foot button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
 .reso-foot button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .reso-foot button:disabled { opacity: 0.5; cursor: default; }
+.reso-card:focus-visible { outline: 2px solid transparent; }
 .reso-card :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .reso-say { line-height: 1.35; border-left: 3px solid var(--line); padding: 1px 0 1px 7px; }
 .reso-say.right { border-color: #2e8b57; }
