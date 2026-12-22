@@ -16,6 +16,7 @@ import type { Measure } from '../editor/arrange';
 import { type ArcSpan, arcSpan, bezPathAt, bezPoints, boxOf, chordLocal, chordPoint, isElbow, padRect, spanArrow } from '../objects';
 import { pairMoves, pairsMissing } from './lone-pairs';
 import { makePin, shapeAxis } from './pins';
+import { pushAll } from '../io/min-max';
 import { SYMBOLS } from './elements';
 import { inkReach, type Ink } from './label-ink';
 import { arrowDrawn, atomDrawn, atomPickable } from '../editor/frames';
@@ -725,11 +726,11 @@ function pairStarts(doc: Doc, m: Measure, id: number, c1: Vec): ArrowStart[] {
       : square.map((d) => ({ d, more: 0 }));
     // (a ring N–H has no other room on one side)
     sides = used.map((x) => ({ d: x.d, more: x.more + (inside(x.d) ? 0.6 : 0) }));
-    if (bonds.length === 2 && labelParts(doc, withoutCharge(m), id).length) sides.push(...spaces.map((x) => fromAngle(x.from + x.width / 2)).filter((d) => inside(d)).map((d) => ({ d, more: 0 })));
+    if (bonds.length === 2 && labelParts(doc, withoutCharge(m), id).length) pushAll(sides, spaces.map((x) => fromAngle(x.from + x.width / 2)).filter((d) => inside(d)).map((d) => ({ d, more: 0 })));
     const bent = hybridPair(doc, id);
     if (bent) sides = [{ d: bent, more: 0 }];
     // (to another atom: tilted toward it where an arrow from a side would have to go a long way round)
-    if (!own) sides.push(...Array.from({ length: 24 }, (_, k) => fromAngle(k * 15 * DEG)).filter((d) => !sides.some((x) => angleBetween(d, x.d) < 10 * DEG) && !inside(d) && way(d).open > 60 * DEG).map((d) => ({ d, more: bent && bonds.length === 2 ? 0.3 : 0.12 })));
+    if (!own) pushAll(sides, Array.from({ length: 24 }, (_, k) => fromAngle(k * 15 * DEG)).filter((d) => !sides.some((x) => angleBetween(d, x.d) < 10 * DEG) && !inside(d) && way(d).open > 60 * DEG).map((d) => ({ d, more: bent && bonds.length === 2 ? 0.3 : 0.12 })));
   }
   const middles = sides.length ? [] : spaces.filter((x) => x.width > wide - 30 * DEG).map((x) => ({ d: fromAngle(x.from + x.width / 2), more: 0 }));
   const ends = !sides.length && walls.length === 1 ? [90, 120, 240, 270].map((d) => ({ d: fromAngle(walls[0] + d * DEG), more: 0 })) : [];

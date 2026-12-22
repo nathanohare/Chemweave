@@ -9,7 +9,6 @@ Fixed: Files: a table of contents, table of figures, index or table of authoriti
 Fixed: Files: index entries marked in an RTF file the way the format itself marks them are read, instead of being left out or shown as text.
 Fixed: Document: the alignment commands change a table column that came from an RTF or OpenDocument (.odt) file.
 Fixed: Files: an OpenDocument (.odt) file keeps the table of contents, instead of leaving it out. One that lists more than headings 1 to 3 opens as its lines.
-Fixed: Files: an OpenDocument (.odt) file keeps a list's number format, such as I, II, III, and the bullets of the bullet library, instead of changing them to the usual ones.
 Fixed: Files: an OpenDocument (.odt) file keeps caption numbers as numbers that count, instead of as plain text.
 Fixed: Files: an OpenDocument (.odt) file keeps index entries, with their subentries. A note says when a cross-reference (See…) can't be saved.
 Fixed: Files: an OpenDocument (.odt) file keeps the page number a section starts at, and the number the document's pages start at, also where a table comes first.
