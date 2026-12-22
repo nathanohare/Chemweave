@@ -229,6 +229,10 @@ describe('isotopes on a sawhorse projection', () => {
     expect(toMolfile(doc, doc.atoms.keys()).generic).toHaveLength(1);
   });
 
+  it('gives Ar no meaning from a file either: it is the aryl group, not argon', () => {
+    for (const label of ['OAr', 'NHAr', 'CO2Ar', 'COAr', 'Ar2N']) expect(addFileNicknames({ [label]: '[O]c1ccc([N+](=O)[O-])cc1' }).added, label).toEqual([]);
+  });
+
   it('a name that is no formula is still learned from the file', () => {
     expect(addFileNicknames({ Qxz: '[13CH2][CH3]' }).added).toEqual(['Qxz']);
     removeNickname('Qxz');

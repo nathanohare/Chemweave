@@ -309,7 +309,7 @@ const FORMULA_SIGN = /^[0-9⁰¹²³⁴⁵⁶⁷⁸⁹()[\]=≡+−*'-]/;
 /**
  * Can a name be read as a formula from one end to the other, in elements (D and T too) and the
  * program's own abbreviations (CH2iPr, CO2CH3, N(CH3)3+), and with `generic` in R, Ar and Het
- * groups too (NR, CH2N+R)? Nicknames from files and the person's own don't count.
+ * groups too (NR, CH2N+R)? Ar is always the aryl group here, never argon. Nicknames from files and the person's own don't count.
  */
 function readsAsFormula(name: string, generic: boolean): boolean {
   if (name.length > 60) return false;
@@ -321,7 +321,7 @@ function readsAsFormula(name: string, generic: boolean): boolean {
     if (FORMULA_SIGN.test(name[i])) at[i + 1] = true;
     for (let j = i + 1; j <= name.length; j++) {
       const part = name.slice(i, j);
-      if (part === 'D' || part === 'T' || elementNumber(part) !== undefined || (BUILT_IN.has(part) && NICKNAMES[part] !== '*') || (generic && /^(?:R|Ar|Het)$/.test(part))) at[j] = true;
+      if (part === 'D' || part === 'T' || (part !== 'Ar' && elementNumber(part) !== undefined) || (BUILT_IN.has(part) && NICKNAMES[part] !== '*') || (generic && /^(?:R|Ar|Het)$/.test(part))) at[j] = true;
     }
   }
   return at[name.length];
