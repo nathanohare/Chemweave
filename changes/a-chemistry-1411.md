@@ -6,7 +6,7 @@ Fixed: Canvas: the picture in a label's tooltip shows a cyclooctadiene or norbor
 Fixed: Canvas: two numbered repeat groups side by side, such as CH3–[CH2]3–[CF2]2–CH3, are both drawn out for the formula, mass, name, SMILES and saved files; before, such a structure got none of them.
 Fixed: Canvas: a repeat group labeled 0 is no longer weighed as if it had one unit. The structure gets no formula or mass, with a note saying why.
 Fixed: Canvas: 3-D Model of a structure with a numbered repeat group shows the whole molecule (CH3–[CH2]4–CH3 as hexane), not only the atoms drawn. That model can't be placed on the page over the shorter drawing, and a message says so.
-Fixed: Canvas: a Newman projection of a structure with a numbered repeat group is calculated from the whole molecule. A bond next to a unit that isn't drawn is refused with a message. One linked to its structure is worked out again when the number of units changes.
+Fixed: Canvas: a Newman projection of a structure with a numbered repeat group is calculated from the whole molecule. A bond next to a unit that isn't drawn is refused with a message. One linked to its structure is calculated again when the number of units changes.
 Fixed: Canvas: Mass Fragmentation says that a structure with a numbered repeat group must be drawn out first, rather than giving the masses of the pieces of the shorter drawing.
 Fixed: Canvas: Expand Generic Structure lists a racemate once when two choices of its R groups give the same racemate drawn as either mirror image, whether it is marked with an &1 group or with the Rac flag.
 Fixed: Files: Find Structure in Files keeps its saved index when the index can't be read for a moment, instead of replacing it with one for the current folder only.
