@@ -214,6 +214,8 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   const fixed = (t: string) => [...t].reduce((n, ch) => n + (/[\p{L}\p{N}]/u.test(ch) ? 5 : 0.5), 1);
   const cost = (prog: Piece[]) => prog.reduce((s, p) => s + ('text' in p ? fixed(p.text) : 1 + costOf(best(p)!)), 0);
   const ranked = candidates.map((prog) => ({ prog, cost: cost(prog) })).sort((a, b) => a.cost - b.cost);
+  // one example that takes nothing from its row shows no pattern (a column heading, copied down every row)
+  if (ex.length === 1 && ranked[0].prog.every((p) => 'text' in p)) return null;
   const prog = ranked[0].prog.map((p) => ('text' in p ? p : { atoms: [best(p)!] }));
   const values = rows.map((row) => {
     let s = '';
