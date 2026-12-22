@@ -65,7 +65,7 @@ describe('an attachment point on a label with a hydrogen', () => {
   // (no source needed: label text with one H taken out of it, not SMILES)
   it.each([
     ['NHBoc', 7, 'NBoc'], ['BocHN', 6, 'NBoc'], ['AcNH', 6, 'NAc'], ['NHMe', 7, 'NMe'], ['OH', 8, null], ['HO', 8, null], ['NH2', 7, null], ['H2N', 7, null], ['SH', 16, null],
-    ['NHtBu', 7, 'NtBu'], ['HNBoc', 7, 'NBoc'], ['N(H)Boc', 7, 'NBoc'], ['N(Boc)H', 7, 'N(Boc)'], ['PhCH2HN', 6, 'PhCH2N'], ['TMSHN', 6, 'TMSN'],
+    ['NHtBu', 7, 'NtBu'], ['HNBoc', 7, 'NBoc'], ['N(H)Boc', 7, 'NBoc'], ['N(Boc)H', 7, 'N(Boc)'], ['PhCH2HN', 6, 'PhCH2N'], ['TMSHN', 6, 'TMSN'], ['H3N+', 1, 'H2N+'],
   ] as const)('%s gives it up to the point, with no warning', (label, z, after) => {
     const { doc, click } = setup();
     const x = ethyl(doc, z, { label });
@@ -124,6 +124,14 @@ describe('an attachment point on a label with a hydrogen', () => {
       expect(doc.atoms.get(x)!.labelMarks).toBe(was.labelMarks);
       expect(problems(doc)).toEqual([]);
     }
+  });
+  it('leaves an atom made another element since as it is when the point is clicked off', () => {
+    const { doc, ed, click } = setup();
+    const x = ethyl(doc, 8);
+    click('attach-point-star', atom(x));
+    doc.edit('Element', () => ed.applyLabel(x, 'S'));
+    click('attach-point-star', atom(points(doc)[0].id));
+    expect(doc.atoms.get(x)!.z).toBe(16);
   });
   it('takes the hydrogen of HgH, not the H of Hg', () => {
     expect(labelLessOneH('HgH', 80)).toEqual({ label: 'Hg', group: false });
@@ -302,6 +310,7 @@ describe('an H-Dot after an edit', () => {
     ['a deleted neighbor', (t: T) => t.doc.edit('Delete', () => t.doc.removeAtom(t.doc.neighbors(t.c)[0].id))],
     ['the Chain tool', (t: T) => t.ed.drawChain(t.c, { x: 100, y: 130 }, 2)],
     ['a ring drawn on it', (t: T) => t.click('ring-6', atom(t.c))],
+    ['a neighbor made an H', (t: T) => t.doc.edit('Element', () => t.ed.applyLabel(t.doc.neighbors(t.c)[0].id, 'H'))],
     ['a charge', (t: T) => t.doc.edit('Charge', () => t.doc.updateAtom(t.c, { charge: 1 }))],
     ['a label', (t: T) => t.doc.edit('Label', () => t.ed.applyLabel(t.c, 'N'))],
     ['a mass number', (t: T) => t.doc.edit('Isotope', () => t.doc.updateAtom(t.c, { isotope: 13 }))],

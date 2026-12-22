@@ -8555,7 +8555,7 @@ export class Editor {
   /** The points of attachment put on a new bond, which the tools and the key take off with it. */
   // (by the drawing the document holds now: another tab's atoms can have the same numbers)
   // (with what the atom it hangs on was, and the label it was left with, to give its hydrogen back)
-  private readonly ownBondPoints = new WeakMap<object, Map<number, { was: Partial<Atom>; left: string | null }>>();
+  private readonly ownBondPoints = new WeakMap<object, Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>>();
 
   /** Whether a point of attachment would be one bond too many for this atom: says so. */
   private noRoomForPoint(id: number): boolean {
@@ -8588,7 +8588,7 @@ export class Editor {
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
     const keepsAtom = less?.group || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
-    const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: string | null }>();
+    const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>();
     this.ownBondPoints.set(doc.contentsKey, own);
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) {
@@ -8596,7 +8596,7 @@ export class Editor {
         const [host] = doc.neighbors(id), { was, left } = own.get(id)!;
         doc.removeAtom(id);
         // (the hydrogen it took the place of comes back, unless the atom was changed since)
-        if (host.label === left && host.charge === was.charge) doc.updateAtom(host.id, was);
+        if (host.label === left.label && host.z === left.z && host.charge === was.charge) doc.updateAtom(host.id, was);
         return host.id;
       }
       doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
@@ -8612,7 +8612,8 @@ export class Editor {
       if (less && a.z === 6 && !less.group) doc.updateAtom(id, { label: less.label, fileLabel: false, hByRule: undefined });
       else if (less) this.applyLabel(id, less.label);
       if (less && was.labelMarks) doc.updateAtom(id, { labelMarks: marksWithout(was.label!, was.labelMarks, doc.atoms.get(id)!.label) });
-      own.set(t.id, { was, left: doc.atoms.get(id)!.label });
+      const { label, z } = doc.atoms.get(id)!;
+      own.set(t.id, { was, left: { label, z } });
       return t.id;
     }
     return id;

@@ -157,6 +157,8 @@ export function dropStaleHMarks(doc: Doc, before: ReadonlyMap<string, unknown>):
     const id = Number(key.slice(1));
     if (key[0] === 'a') {
       const a = doc.atoms.get(id), old = was as Atom | null;
+      // (a neighbor made a drawn H is the carbon's hydrogen)
+      if (a && old && a.z !== old.z) for (const n of doc.neighbors(id)) look.add(n.id);
       if (a?.hDot && old && (['z', 'label', 'charge', 'radical', 'isotope', 'showCarbon', 'attach'] as const).some((k) => (a[k] || null) !== (old[k] || null))) look.add(id);
     } else if (key[0] === 'b') {
       const b = doc.bonds.get(id), old = was as Bond | null;

@@ -3579,7 +3579,10 @@ export function labelOverValent(label: string, ext = 1, charge = 0): OverValent[
  * to give (OMe, NO2), or what would be left can't be read as the same group (labelKeepsNH tells the two apart).
  */
 export function labelLessOneH(label: string, z: number): { label: string; group: boolean } | null {
-  const t = label.trim(), bare = labelWithoutCharge(t, z), own = labelHydrogens(bare, z);
+  const t = label.trim();
+  // (a typed HN or H3N+ is kept under its first letter, the H: it is the nitrogen's)
+  if (z === 1) z = elementNumber(/^H\d*([A-Z][a-z]?)[+\-−\d]*$/.exec(t)?.[1] ?? 'H') ?? 1;
+  const bare = labelWithoutCharge(t, z), own = labelHydrogens(bare, z);
   if (own !== null) {
     if (!own) return null;
     const sym = SYMBOLS[z], sign = t.slice(bare.length);
