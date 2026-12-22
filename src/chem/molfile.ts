@@ -1371,7 +1371,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       attach.set(id, atoms.length);
       // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
       // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
-      pushWritten((files && ligandsAsFiled(a.label!, lone.graph)) || lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
+      pushWritten(((files || opts.coordination) && ligandsAsFiled(a.label!, lone.graph)) || lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
       continue;
     }
     // (SO4 with a 2− beside it is sulfate, as typed with it)
@@ -1415,7 +1415,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (and one inside a contracted label's group, the [NH3], [OH2] or [PH3] of [Pd](Cl)[NH3], which its
       // SMILES can only join by an ordinary bond: else it would lose a hydrogen. Written as a drawn line from such a
       // ligand is, a coordination bond, for the engine too; #1503)
-      if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files, ext: own - later, later: laterAt })) ?? g;
+      if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files: files || opts.coordination, ext: own - later, later: laterAt })) ?? g;
       if (!g) unknown.push(a.label);
       const bridge = charged.has(id) ? null : diatomicBridge(doc, a);
       if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge.second); }
@@ -1617,7 +1617,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // Label draws it (Species.drawn): a side-on ligand (cod, nbd), which it draws free, is free in
   // the file too, and dppf is bonded by both P. The engine gets them free, as it gets a drawn dative bond)
   // (species given with only their text read as a label's are)
-  for (const sp of opts.species ?? []) pushWritten((files && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+  for (const sp of opts.species ?? []) pushWritten(((files || opts.coordination) && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
   const bondAt = new Map<number, [number, number]>();
   const seen = new Set<number>();
   for (const id of ids) {

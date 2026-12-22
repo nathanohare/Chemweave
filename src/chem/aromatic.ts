@@ -8,6 +8,7 @@ import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValenc
 import { atomCharge } from '../label-charge';
 import { laterJoinValence } from './later-joins';
 import type { Vec } from '../geom';
+import { maximumMatching } from './matching';
 import { ringKey as key, ringsThroughBond } from './rings-through-bond';
 
 export { ringsThroughBond };
@@ -426,55 +427,6 @@ function matchedBonds(doc: Doc, todo: Set<number>, part: number[], optional: (id
   const out: number[] = [];
   for (let i = 0; i < n; i++) if (match[i] >= 0 && match[i] < n && match[i] > i) out.push(bondOf.get(i * n + match[i])!);
   return out;
-}
-
-/** A largest matching of a graph (any graph, odd rings too): each vertex's partner, or −1. Edmonds' blossom method. */
-function maximumMatching(adj: number[][]): number[] {
-  const n = adj.length;
-  const match = new Array<number>(n).fill(-1), p = new Array<number>(n).fill(-1), base = new Array<number>(n).fill(0);
-  const used = new Array<boolean>(n).fill(false), blossom = new Array<boolean>(n).fill(false);
-  const lca = (a: number, b: number) => {
-    const seen = new Array<boolean>(n).fill(false);
-    for (;;) { a = base[a]; seen[a] = true; if (match[a] < 0) break; a = p[match[a]]; }
-    for (;;) { b = base[b]; if (seen[b]) return b; b = p[match[b]]; }
-  };
-  const markPath = (v: number, b: number, child: number) => {
-    while (base[v] !== b) {
-      blossom[base[v]] = blossom[base[match[v]]] = true;
-      p[v] = child; child = match[v]; v = p[match[v]];
-    }
-  };
-  const findPath = (root: number): number => {
-    used.fill(false); p.fill(-1);
-    for (let i = 0; i < n; i++) base[i] = i;
-    used[root] = true;
-    const q = [root];
-    for (let h = 0; h < q.length; h++) {
-      const v = q[h];
-      for (const to of adj[v]) {
-        if (base[v] === base[to] || match[v] === to) continue;
-        if (to === root || (match[to] >= 0 && p[match[to]] >= 0)) {
-          const cur = lca(v, to);
-          blossom.fill(false);
-          markPath(v, cur, to); markPath(to, cur, v);
-          for (let i = 0; i < n; i++) if (blossom[base[i]]) { base[i] = cur; if (!used[i]) { used[i] = true; q.push(i); } }
-        } else if (p[to] < 0) {
-          p[to] = v;
-          if (match[to] < 0) return to;
-          used[match[to]] = true; q.push(match[to]);
-        }
-      }
-    }
-    return -1;
-  };
-  // a quick start: each vertex with a free neighbour paired with it
-  for (let v = 0; v < n; v++) if (match[v] < 0) for (const to of adj[v]) if (match[to] < 0) { match[v] = to; match[to] = v; break; }
-  for (let v = 0; v < n; v++) {
-    if (match[v] >= 0) continue;
-    let u = findPath(v);
-    while (u >= 0) { const pv = p[u], ppv = match[pv]; match[u] = pv; match[pv] = u; u = ppv; }
-  }
-  return match;
 }
 
 /**
