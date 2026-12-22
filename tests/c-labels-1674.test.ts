@@ -26,15 +26,15 @@ const ctx: unknown = new Proxy({}, {
 });
 (HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
 
-/** Anisole with a point of attachment para to its OMe, and another kind of point on a ring carbon beside that. */
-function anisole(para: { attach: string; attachNum?: number }, beside: { attach: string; attachNum?: number }): Doc {
+/** Anisole with a point of attachment para to its OMe, and perhaps another on the ring carbon beside that. */
+function anisole(para: { attach: string; attachNum?: number }, beside?: { attach: string; attachNum?: number }): Doc {
   const doc = new Doc();
   doc.edit('d', () => {
     const ring = Array.from({ length: 6 }, (_, i) => doc.addAtom(14.4 * Math.cos((i * Math.PI) / 3), 14.4 * Math.sin((i * Math.PI) / 3)));
     ring.forEach((a, i) => doc.addBond(a.id, ring[(i + 1) % 6].id, i % 2 ? 1 : 2));
     const at = (i: number, z: number, more = {}) => { const a = doc.addAtom(2 * ring[i].x, 2 * ring[i].y, z, more); doc.addBond(ring[i].id, a.id, 1); return a; };
     at(0, 0, para);
-    at(1, 0, beside);
+    if (beside) at(1, 0, beside);
     const o = at(3, 8), me = doc.addAtom(-43.2, 0);
     doc.addBond(o.id, me.id, 1);
   });
@@ -48,14 +48,11 @@ describe('a polymer bead as the reference position', () => {
     expect(refAtoms(doc, 'bead').map((a) => a.attach)).toEqual(['PolymerBead']);
     expect(refAtoms(doc, 'numbered').map((a) => a.attach)).toEqual(['Unspecified']);
     expect(refLabel('bead')).toContain('Polymer bead');
-    const { molblock } = toMolfile(doc, doc.atoms.keys(), '', { attachKinds: true });
-    // (the OMe is para to the bead, meta to the diamond)
-    for (const [ref, position] of [['bead', 'para'], ['Polymer bead', 'para'], ['numbered', 'meta']]) {
-      const got = hammettSites(RDKit, molblock!, ref) as { sites: { place: string }[] };
-      expect(got.sites.map((s) => s.place), ref).toContain(position);
-    }
-    const plain = toMolfile(anisole({ attach: 'Star' }, { attach: 'Wavy' }), doc.atoms.keys(), '', { attachKinds: true }).molblock!;
-    expect(hammettSites(RDKit, plain, 'bead')).toEqual({ error: expect.stringMatching(/no polymer bead attachment point/) });
+    // (each drawn alone, as a second point on the ring is no group with a σ: the OMe is para to it)
+    const alone = (attach: string) => toMolfile(anisole({ attach }), doc.atoms.keys(), '', { attachKinds: true }).molblock!;
+    for (const ref of ['bead', 'Polymer bead']) expect(hammettSites(RDKit, alone('PolymerBead'), ref), ref).toMatchObject({ sites: [{ place: 'para' }] });
+    expect(hammettSites(RDKit, alone('PolymerBead'), 'numbered')).toHaveProperty('error');
+    expect(hammettSites(RDKit, alone('Star'), 'bead')).toEqual({ error: expect.stringMatching(/no polymer bead attachment point/) });
   });
 });
 
