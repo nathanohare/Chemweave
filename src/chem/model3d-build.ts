@@ -8,6 +8,7 @@
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
 import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
+import { withDoubleBonds } from './model3d-rings';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
 
@@ -214,7 +215,7 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
  * once, lowest energy first, within `opts.window` of the lowest, with their populations.
  */
 export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Model3d | null {
-  const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+  const mol = withDoubleBonds(Molecule.fromMolfile(absoluteMolfile(molblock)));
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
   const gen = new ConformerGenerator(seed);
@@ -368,7 +369,7 @@ function drawnMultiplicity(mol: Molecule): { multiplicity?: number } {
 
 /** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
 export function buildModel(molblock: string, count: number, seed: number): Model3d | null {
-  const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+  const mol = withDoubleBonds(Molecule.fromMolfile(absoluteMolfile(molblock)));
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
   const gen = new ConformerGenerator(seed);
