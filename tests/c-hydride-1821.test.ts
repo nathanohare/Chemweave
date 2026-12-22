@@ -22,7 +22,7 @@ const push = (doc: Doc, from: PushEnd, to: PushEnd) => {
 const next = (doc: Doc) => { const r = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())); return { out: productDrawing(doc, r)!, errors: r.issues.filter((i) => i.level === 'error').map((i) => i.text) }; };
 
 /** What is said when an arrow goes from this label to the carbon of formaldehyde. `on`: an element drawn on the label. */
-const attack = (label: string, z: number, on?: number, display?: 'dative'): string[] => {
+const attack = (label: string, z: number, on?: number, display?: 'dative' | 'hydrogen' | 'ionic'): string[] => {
   const doc = new Doc();
   const [a, c, o] = doc.edit('x', () => {
     const p = doc.addAtom(100, 100, z, { label }).id, q = doc.addAtom(100 + 4 * L, 100, 6).id, r = doc.addAtom(100 + 5 * L, 100, 8).id;
@@ -39,12 +39,15 @@ const DRAW = 'Draw the reagent with that bond', EXPAND = 'Use Expand Label on it
 
 describe('a hydride reagent typed as one label', () => {
   it('known by name is said to give the pair of its B–H or Al–H bond', () => {
-    for (const [label, z] of [['DIBAL-H', 66], ['DIBAL', 66], ['DIBALH', 66], ['Red-Al', 75]] as const) expect(attack(label, z)).toEqual(said(label, 'an Al–H', DRAW));
-    for (const [label, z] of [['Super-Hydride', 16], ['K-Selectride', 19], ['L-Selectride', 6], ['9-BBN', 5]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
+    for (const [label, z] of [['DIBAL-H', 66], ['DIBAL', 66], ['DIBALH', 66], ['Red-Al', 75], ['LTBA', 3]] as const) expect(attack(label, z)).toEqual(said(label, 'an Al–H', DRAW));
+    for (const [label, z] of [['Super-Hydride', 16], ['K-Selectride', 19], ['L-Selectride', 6], ['Li-Selectride', 3], ['9-BBN', 5]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
+    expect(attack('DIBAL-D', 66)).toEqual(said('DIBAL-D', 'an Al–D', DRAW));
+    expect(attack('Me4NBH(OAc)3', 7).join()).toMatch(/gives are in a B–H bond/);
+    expect(attack('Bu4NBH4', 7).join()).toMatch(/gives are in a B–H bond/);
     expect(attack('LAH', 57)).toEqual(said('LAH', 'an Al–H', EXPAND));
     expect(attack('iBu2AlH', 13)).toEqual(said('iBu2AlH', 'an Al–H', EXPAND));
     // (a base or an organolithium known by name is no hydride)
-    for (const [label, z] of [['KHMDS', 19], ['BuLi', 3], ['NaOMe', 11]] as const) expect(attack(label, z).join()).not.toMatch(/The electrons/);
+    for (const [label, z] of [['KHMDS', 19], ['BuLi', 3], ['NaOMe', 11], ['BHT', 5]] as const) expect(attack(label, z).join()).not.toMatch(/The electrons/);
   });
 
   it('with its deuterium written last, or with a bond drawn on it, is said to give that pair', () => {
@@ -69,18 +72,33 @@ describe('a typed amine', () => {
     // (one on its own has a pair, and so has an amino group on a carbon)
     expect(attack('NMe3', 7)).toEqual([]);
     expect(attack('NMe2', 7, 6)).toEqual([]);
+    // (a hydrogen or ionic bond leaves it the pair)
+    expect(attack('NEt3', 7, 8, 'hydrogen')).toEqual([]);
+    expect(attack('NEt3', 7, 11, 'ionic')).toEqual([]);
   });
 });
 
 describe('a leaving group whose charge is typed in its label', () => {
   it('has no charge left when water leaves a C–OH2+', () => {
-    for (const [label, charge] of [['OH2+', 0], ['OH2', 1]] as const) {
+    // (the sign alone comes off, never the 2 of N2+, which counts atoms)
+    for (const [label, charge, z, left] of [['OH2+', 0, 8, 'OH2'], ['OH2', 1, 8, 'OH2'], ['OH2+', 1, 8, 'OH2'], ['NMe3+', 0, 7, 'NMe3'], ['NH3+', 0, 7, 'NH3']] as const) {
       const doc = new Doc();
-      const [c, w] = doc.edit('x', () => { const p = doc.addAtom(100, 100, 6).id, q = doc.addAtom(100 + L, 100, 8, { label, charge }).id; doc.addBond(p, q, 1); return [p, q]; });
+      const [c, w] = doc.edit('x', () => { const p = doc.addAtom(100, 100, 6).id, q = doc.addAtom(100 + L, 100, z, { label, charge }).id; doc.addBond(p, q, 1); return [p, q]; });
       push(doc, { kind: 'bond', id: doc.bondBetween(c, w)!.id }, atom(w));
       const { out, errors } = next(doc), x = out.atoms.get(w)!;
       expect(errors).toEqual([]);
-      expect([x.label, x.charge, out.atoms.get(c)!.charge]).toEqual(['OH2', 0, 1]);
+      expect([x.label, x.charge, out.atoms.get(c)!.charge]).toEqual([left, 0, 1]);
     }
+  });
+  it('keeps all its atoms: N3− attacking a carbon, N2 leaving one', () => {
+    const doc = new Doc();
+    const [n, c, o] = doc.edit('x', () => { const p = doc.addAtom(100, 100, 7, { label: 'N3-' }).id, q = doc.addAtom(100 + 4 * L, 100, 6).id, r = doc.addAtom(100 + 5 * L, 100, 8).id; doc.addBond(q, r, 2); return [p, q, r]; });
+    push(doc, atom(n), atom(c));
+    push(doc, { kind: 'bond', id: doc.bondBetween(c, o)!.id }, atom(o));
+    expect(next(doc).out.atoms.get(n)).toMatchObject({ label: 'N3', charge: 0 });
+    const salt = new Doc();
+    const [k, d] = salt.edit('x', () => { const p = salt.addAtom(100, 100, 6).id, q = salt.addAtom(100 + L, 100, 7, { label: 'N2+' }).id; salt.addBond(p, q, 1); return [p, q]; });
+    push(salt, { kind: 'bond', id: salt.bondBetween(k, d)!.id }, atom(d));
+    expect(next(salt).out.atoms.get(d)).toMatchObject({ label: 'N2', charge: 0 });
   });
 });
