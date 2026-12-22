@@ -37,7 +37,7 @@ export const RULES: EntryRule[] = [
     raw: 'cdxToCdxml',
     scope: ['src/'],
     // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
-    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts'],
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts', 'src/si/ms-read.ts'],
     known: {},
     why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
   },
@@ -115,6 +115,17 @@ export const RULES: EntryRule[] = [
     owners: ['src/chem/labels.ts'],
     known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/molfile.ts': 1 },
     why: 'which atom of a label a bond joins, and whether a line from a metal is a lone pair given to it, was read one way by the writer and another by the reader and the H count (#1133, #1168)',
+  },
+  {
+    use: 'pictureSvgToShare',
+    home: 'src/render/picture.ts',
+    raw: 'pictureSvg',
+    scope: ['src/'],
+    owners: ['src/render/picture.ts'],
+    // (previews in the app's own windows; png.ts makes a bitmap, which holds only what shows; office-options.ts
+    // cuts the picture itself first, and says when it couldn't)
+    known: { 'src/cli/png.ts': 1, 'src/io/clipboard.ts': 1, 'src/io/office-options.ts': 3, 'src/main.ts': 6, 'src/ui/format-favorites.ts': 1, 'src/ui/import-review.ts': 1 },
+    why: 'an SVG given to others must have the cropped-away part of a picture cut out, not only hidden: Copy as SVG and Export did it, Word and PowerPoint pictures did not (#810, #1137)',
   },
   {
     use: 'cxLeftOutNote',

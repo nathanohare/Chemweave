@@ -1,7 +1,7 @@
 // Opened embedded object files: the watch for their saves ends with the document's tab, and an
 // SVG file (which can hold scripts) is asked about like a program.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, WATCH_EVERY_MS, downloadObjectFile, watchObjectFile } from '../src/ui/watch-object-file';
+import { LOOK_LIMIT_MS, SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, WATCH_EVERY_MS, downloadObjectFile, watchObjectFile } from '../src/ui/watch-object-file';
 
 describe('an embedded file downloaded in a browser', () => {
   it('is saved, and named in the message, without characters that show nothing or turn the name around', async () => {
@@ -52,6 +52,26 @@ describe('the watch for saves of an opened object file', () => {
     expect(st.changed).toHaveLength(0);
     await tick(1);
     expect(st.changed).toHaveLength(1);
+  });
+
+  it('a look that never ends is given up after a while, and saves are seen again', async () => {
+    let looks = 0;
+    let late = (_: string) => {};
+    const changed: number[] = [];
+    const stop = watchObjectFile({
+      // (the first look: the share has stopped answering)
+      stamp: () => (++looks === 1 ? new Promise((r) => { late = r; }) : Promise.resolve('s2')),
+      read: async () => new Uint8Array([1]), changed: (b) => changed.push(b.length), alive: () => true,
+    }, 's1');
+    await tick(3);
+    expect(looks).toBe(1);
+    await vi.advanceTimersByTimeAsync(LOOK_LIMIT_MS + 3 * WATCH_EVERY_MS);
+    expect(changed).toEqual([1]);
+    // (its answer, come after all, changes nothing)
+    late('s0');
+    await tick(3);
+    expect(changed).toEqual([1]);
+    stop();
   });
 
   it('stops looking once the tab is closed', async () => {

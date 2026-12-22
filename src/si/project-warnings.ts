@@ -94,9 +94,9 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
   return out;
 }
 
-/** The captions of the figures a text places, one a line ("" when none); not of one whose picture is gone, left out of the document. */
+/** The captions of the figures a text places, one a line ("" when none); also of one whose picture is gone, as its caption still prints. */
 function figureCaptions(t: string, figs: Json): string {
-  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f) && !!text(dict(figs[f]).file)));
+  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
   return [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim()).join('\n');
 }
 
@@ -177,14 +177,14 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     // (a line meant to place one, whose marker isn't read where it stands: said, as it prints as typed)
     for (const m of misplacedObjects(body)) {
       const marker = `!${m.kind}{${short(m.id)}}`;
-      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right}, one space, and then ${marker}.`, place));
+      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place));
     }
     for (const obj of textObjects(body)) {
       if (obj.kind === 'figure') {
         figures ??= await p.ownerFigures(o.section ?? 'general');
         const file = text(dict(ownValue(figures, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
-          out.push(pw('object', `${o.name}: a figure's picture is missing, so the figure is omitted from the SI. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
+          out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
         }
       } else if (obj.kind === 'table' && !(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
         out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place));

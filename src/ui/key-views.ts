@@ -71,6 +71,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     const views = o.views.map((v) => [...v]);
     let picked: number | null = null;
     let real = false;
+    /** The real shape is ticked and still being built. */
+    let building = false;
     let playing = 0;
     $<HTMLInputElement>('input[name=dur]').value = String(o.dur);
 
@@ -183,8 +185,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
         box.disabled = true;
         note.hidden = false;
         note.textContent = 'Building its 3-D shape…';
-        const got = await o.real!();
-        box.disabled = false;
+        building = true;
+        const got = await o.real!().finally(() => { building = false; box.disabled = false; });
         if ('note' in got) { box.checked = false; note.textContent = got.note; return; }
         note.hidden = true;
         real = true;
@@ -203,7 +205,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       d.close();
-      finish({ views, dur: typedDur(), real });
+      // (a shape still being built here is built for the slide by whoever asked)
+      finish({ views, dur: typedDur(), real: real || building });
     });
     d.showModal();
     requestAnimationFrame(() => { show(); drawStrip(); canvas.focus(); });

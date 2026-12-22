@@ -32,6 +32,7 @@ export type ShowMessage =
   | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean } // a zoom, its box in the slide's points
   | { kind: 'tap'; x: number; y: number } // a click on a video, sound or trigger, in the slide's points (each window has its own margins round the slide)
   | { kind: 'fly'; key: number; go: boolean } // a canvas slide's view flown to a keyframe: to look (back on the next click), or to go on from there
+  | { kind: 'look'; view: { x1: number; y1: number; x2: number; y2: number } | null } // a canvas slide looked round by hand: the part in view (canvas points), or null: back to the show
   | { kind: 'ink'; i: number; strokes: { tool: 'pen' | 'highlighter'; color: string; width: number; pts: { x: number; y: number }[] }[] }
   | { kind: 'laser'; p: { x: number; y: number } | null }
   | { kind: 'key'; key: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } // audience → presenter: a key pressed (with Ctrl, Shift, Alt or Cmd held) or a click there

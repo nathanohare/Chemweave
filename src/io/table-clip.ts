@@ -4,7 +4,7 @@
 
 import type { Contents, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { htmlToRich, parasHtml, runsHtml } from '../text/html';
+import { htmlToRich, leftOutNote, parasHtml, runsHtml } from '../text/html';
 import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
@@ -63,6 +63,9 @@ export type PastedRows = PastedCell[][];
 /** Rows of a pasted table left out to stay within the paste's limits, by the rows kept. */
 const leftOut = new WeakMap<PastedRows, number>();
 
+/** What a table copied from a document held that its cells couldn't bring (a structure, an equation), said, by the rows. */
+const objectsLeftOut = new WeakMap<PastedRows, string>();
+
 /**
  * How many rows of the copied table were left out to keep the paste within its limits (100,000
  * cells, 1,048,576 rows), so the paste can say so; 0 when none were (review of PR #1085).
@@ -86,10 +89,14 @@ export function copyMarkIn(html: string | null): { copyId?: string; foreign?: bo
   return id ? { copyId: id } : { foreign: true };
 }
 
+/** The attribute a table copied from a drawing, slide or document here carries: its empty rows at the end are part of it. */
+export const OWN_TABLE = 'data-cw-table';
+
 /** A line saying how many rows of a pasted table were left out, or '' when none were. */
 export function rowsLeftOutNote(rows: PastedRows): string {
-  const n = rowsLeftOut(rows);
-  return n ? `${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} of the copied table ${n > 1 ? 'were' : 'was'} left out: a pasted table holds up to ${MAX_PASTE_CELLS.toLocaleString('en-US')} cells.` : '';
+  const n = rowsLeftOut(rows), objects = objectsLeftOut.get(rows) ?? '';
+  const cut = n ? `${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} of the copied table ${n > 1 ? 'were' : 'was'} left out: a pasted table holds up to ${MAX_PASTE_CELLS.toLocaleString('en-US')} cells.` : '';
+  return [cut, objects].filter(Boolean).join(' ');
 }
 
 /** The cells of the first table in some HTML, or null when there is none. */
@@ -155,9 +162,9 @@ export function parseHtmlTable(html: string): PastedRows | null {
   }
   // (rows never read, past the limits, are said to have been left out)
   const unread = allTrs.length - rows.length;
-  // Excel ends some rows early; rows of nothing at the end are dropped
   withDrawings(rows, table.getAttribute(COPY_MARK));
-  while (rows.length && rows[rows.length - 1].every((x) => !x.drawing && !x.runs.some((t) => t.text.trim()))) rows.pop();
+  // Excel ends some rows early; rows of nothing at the end are dropped (not a table copied here, whose rows are all its own)
+  if (!table.hasAttribute(OWN_TABLE)) while (rows.length && rows[rows.length - 1].every((x) => !x.drawing && !x.runs.some((t) => t.text.trim()))) rows.pop();
   if (!rows.length) return null;
   // (a merge down ends at the last row kept, counted once the rows are held to the cell limit)
   const kept = withinCells(rows);
@@ -221,7 +228,7 @@ export function tableHtml(t: TableData, opts: { document?: boolean } = {}): stri
   const look = { font: null, defaultSize: size };
   const out: string[] = [];
   if (t.title?.length) out.push(`<p>${runsHtml(t.title, look)}</p>`);
-  out.push('<table border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse">');
+  out.push(`<table ${OWN_TABLE}="1" border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse">`);
   // cells a cell above is merged down over, by row and column
   const below = new Set<string>();
   t.rows.forEach((row, r) => {
@@ -288,6 +295,8 @@ export function tableTsv(t: TableData): string {
 export function pastedTable(html: string | null | undefined, text: string | null | undefined): PastedRows | null {
   const rows = (html ? parseHtmlTable(html) : null) ?? (text ? parseTextTable(text) : null);
   if (!rows) return null;
+  const left = leftOutNote(html);
+  if (left) objectsLeftOut.set(rows, left);
   const cells = rows.reduce((n, r) => n + r.length, 0);
   return cells >= 2 ? rows : null;
 }

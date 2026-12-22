@@ -509,8 +509,34 @@ export function partHolds(part: Part, t: AnimTarget): boolean {
 
 /** The part an animation moves (none when its object has been deleted). */
 export function partOf(parts: Part[], t: AnimTarget): Part | undefined {
-  if (t.para !== undefined) return parts.find((p) => partHolds(p, t)) ?? parts.find((p) => p.para === undefined && partHolds(p, { ...t, para: undefined }));
-  return parts.find((p) => partHolds(p, t));
+  if (parts.length <= FEW_PARTS) return parts.find((p) => partHolds(p, t));
+  if (t.kind === 'keyframe') return undefined;
+  let index = partIndex.get(parts);
+  if (!index) partIndex.set(parts, (index = indexParts(parts)));
+  const whole = index.get(holderKey(t));
+  const own = t.kind === 'caption' && t.para !== undefined ? index.get(`${holderKey(t)}|${t.para}`) : undefined;
+  const at = Math.min(whole ?? Infinity, own ?? Infinity);
+  return at < Infinity ? parts[at] : undefined;
+}
+
+/** So few parts are gone through one by one. */
+const FEW_PARTS = 16;
+/** Which part holds each thing, for a slide in many (a text box of 1,000 paragraphs, each with its animation, asks for every one of them). */
+const partIndex = new WeakMap<Part[], Map<string, number>>();
+const holderKey = (t: AnimTarget): string => (t.kind === 'highlight' ? (t.bond ? 'hb' : 'ha') : t.kind) + t.id;
+function indexParts(parts: Part[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const add = (k: string, i: number) => { if (!out.has(k)) out.set(k, i); };
+  parts.forEach((p, i) => {
+    if (p.para !== undefined) { for (const id of p.sel.captions) add(`caption${id}|${p.para}`, i); return; }
+    const hl = p.kind === 'highlight';
+    for (const id of p.sel.atoms) add((hl ? 'ha' : 'atom') + id, i);
+    if (hl) { for (const id of p.sel.bonds) add(`hb${id}`, i); return; }
+    for (const id of p.sel.captions) add(`caption${id}`, i);
+    for (const id of p.sel.shapes) add(`shape${id}`, i);
+    for (const id of p.sel.arrows) add(`arrow${id}`, i);
+  });
+  return out;
 }
 
 /**

@@ -8,6 +8,7 @@
 import { FloatBox } from './float-box';
 import { addInfo, setInfo } from './info-tip';
 import { JOURNALS, journalById, preflight, preflightSummary, type PreflightIssue, type PreflightResult, type PrintSize } from '../preflight';
+import { findingNow } from '../preflight-fix';
 import type { Item } from '../render/vector';
 import type { Rect } from '../geom';
 
@@ -24,7 +25,7 @@ export interface PreflightHost {
   figure(): PreflightFigure | null;
   /** Select (and show) what lies in these places. */
   select(where: Rect[]): void;
-  /** Put a finding right; true when something changed. */
+  /** Put a finding right; true when the figure is to be checked again (something changed, or the finding is not as it was). */
   fix(issue: PreflightIssue, result: PreflightResult): boolean;
   /** The journal's drawing style, by name, when there is one. */
   styleFor(journalId: string): string | undefined;
@@ -82,6 +83,10 @@ export class PreflightPane {
   last: PreflightResult | null = null;
   /** What the last check was of (host.whose() then). */
   private lastWho: unknown = undefined;
+  /** The last check, when it was of the figure at the front now (another drawing's or slide's asks for nothing here). */
+  get lastHere(): PreflightResult | null {
+    return !this.host.whose || this.host.whose() === this.lastWho ? this.last : null;
+  }
 
   constructor(private host: PreflightHost) {
     this.box = new FloatBox('Check Figure for Journal', () => {});
@@ -215,7 +220,12 @@ export class PreflightPane {
     ex.className = 'primary';
     ex.textContent = 'Export for Journal…';
     ex.title = r.journal.vectorPreferred ? 'Save it as a PDF (shapes, not dots), as the journal asks' : `Save it as a picture at ${r.dpi} dpi, as the journal asks for this figure type`;
-    ex.addEventListener('click', () => { if (this.current()) this.host.exportFor(r); });
+    // (a figure that can't be checked now is not exported by the old check: the pane says why instead)
+    ex.addEventListener('click', () => {
+      if (!this.current()) return;
+      const now = this.check();
+      if (now) this.host.exportFor(now); else this.refresh();
+    });
     btns.append(ex);
     const src = document.createElement('p');
     src.className = 'muted small pf-source';
@@ -239,6 +249,13 @@ export class PreflightPane {
     return false;
   }
 
+  /** The figure checked again as it is now, without showing it (null when it can't be). */
+  private check(): PreflightResult | null {
+    const fig = this.host.figure();
+    const j = journalById(this.choice.journal) ?? JOURNALS[0];
+    try { return fig && preflight(fig.items, fig.box, j, this.choice.size, this.choice.how); } catch { return null; }
+  }
+
   private item(i: PreflightIssue, r: PreflightResult, page: boolean): HTMLElement {
     const row = document.createElement('div');
     row.className = `a11y-item pf-item pf-${i.level}`;
@@ -252,7 +269,12 @@ export class PreflightPane {
       go.className = 'a11y-go';
       go.textContent = 'Select';
       go.title = 'Select what this is about on the drawing';
-      go.addEventListener('click', () => { if (this.current()) this.host.select(i.where!); });
+      go.addEventListener('click', () => {
+        if (!this.current()) return;
+        // (where it is now: the drawing may have been edited since the check. One no longer there, or a figure that can't be checked, is shown so)
+        const now = findingNow(i, this.check());
+        if (now?.where?.length) this.host.select(now.where); else this.refresh();
+      });
       row.append(go);
     }
     if (i.fix && !(i.fix === 'fit' && page)) {
