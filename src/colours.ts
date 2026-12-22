@@ -25,8 +25,22 @@ export function usedColours(doc: Doc): string[] {
   for (const a of doc.atoms.values()) add(a.color);
   for (const b of doc.bonds.values()) add(b.color);
   for (const r of doc.arrows.values()) add(r.color);
-  for (const s of doc.shapes.values()) { add(s.color); add(s.fillColor); }
-  for (const c of doc.captions.values()) for (const r of c.runs) add(r.color);
+  const text = (runs: { color?: string }[] | undefined) => { for (const r of runs ?? []) add(r.color); };
+  for (const s of doc.shapes.values()) {
+    add(s.color);
+    add(s.fillColor);
+    // (the second color only while it shows: turning a gradient or pattern off keeps the color it had)
+    if (s.filled && s.fill === 'gradient') add(s.fill2);
+    if (s.pattern) add(s.patternColor);
+    if (s.shadow) add(s.shadowColor);
+    add(s.glow?.color);
+    if (s.repeat) add(s.repeatLook?.color);
+    text(s.text?.runs);
+    text(s.table?.title);
+    for (const row of s.table?.rows ?? []) for (const cell of row) { add(cell.fill); text(cell.runs); }
+    text(s.table?.notes);
+  }
+  for (const c of doc.captions.values()) text(c.runs);
   return out;
 }
 
@@ -51,6 +65,8 @@ export function tint(colour: string, amount: number): string {
 
 /** How light a faded fill is (the colour mixed with this much white). */
 export const FADE = 0.7;
+/** How light the light end of a shaded fill is. */
+export const SHADE = 0.85;
 
 /** Lighten (tint > 0) or darken a colour as Excel does, by its lightness (ECMA-376 part 1, 18.8.19). */
 export function applyTint(hex: string, tint: number): string {
