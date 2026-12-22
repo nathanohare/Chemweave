@@ -37,7 +37,7 @@ import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './ui/chart-pane-hub';
 import { RETIRED_COMMANDS } from './retired';
-import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
+import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, withRenamedTools, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
@@ -142,7 +142,7 @@ import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, pref
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
 import { drawnAtomIds } from './editor/frames';
-import { counterionPartner } from './chem/counterion';
+import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
@@ -249,7 +249,7 @@ import { defaultOptions } from './print-job';
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
 import { slideOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
-import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, pictureMime, showableSrc, webpToPng } from './render/images';
+import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
 import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
@@ -263,7 +263,7 @@ import { applyIconSet } from './ui/icon-set';
 import { RibbonLive } from './ui/ribbon-live';
 import { installRibbonFlyouts, markRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
-import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
+import { RENAMED_TOOLS, TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
@@ -410,7 +410,8 @@ import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templ
 import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
-import { rowsLeftOutNote, copyMarkIn, type PastedRows } from './io/table-clip';
+import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
+import { tableWithStructures } from './ui/pasted-cell-drawings';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
@@ -1820,7 +1821,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
     return 'handled';
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
-  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
+  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null, got.size);
   else if (got.kind === 'table') pasteTable(got.rows);
   else flash('There is nothing to paste.');
 }
@@ -1863,8 +1864,13 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
 function pasteTable(rows: PastedRows): void {
-  const t = tableFromCells(rows, textMeasure, doc.style.captionSize);
-  placeTable(t, 'Paste Table');
+  renderer.useStyle(doc);
+  // (the structures of cells copied from a spreadsheet here are drawn in their cells, at the slide master's bond length as a structure pasted alone is)
+  const deck = deckNow();
+  const { table: t, place } = tableWithStructures(rows, doc.style, {
+    text: textMeasure, measure: plainMeasure, layoutOf: (x) => renderer.tableLayout(x), area: slideContentArea(), ...(deck?.master.fitPasted ? { bond: deck.master.drawing.bondLength } : {}),
+  });
+  placeTable(t, 'Paste Table', undefined, place);
   // (rows left out to stay within the paste's limits are said; review of PR #1085)
   const cut = rowsLeftOutNote(rows);
   flash(`Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`, cut ? 10000 : 7000);
@@ -1873,14 +1879,14 @@ function pasteTable(rows: PastedRows): void {
 const textMeasure = (t: string, size: number, family: string, style: string) => measureText(t, size, family, style);
 
 /** Put a table in the middle of the window (or slide), selected. */
-function placeTable(t: TableData, label: string, top?: Vec): number {
+function placeTable(t: TableData, label: string, top?: Vec, inside?: (doc: Doc, at: Vec) => void): number {
   finishTyping();
   renderer.useStyle(doc);
   const lay = renderer.tableLayout(t);
   const c = top ?? pasteCentre();
   const x1 = c.x - lay.width / 2, y1 = top ? top.y : c.y - lay.height / 2;
   let id = 0;
-  doc.edit(label, () => { id = doc.addShape({ kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table: t }).id; });
+  doc.edit(label, () => { id = doc.addShape({ kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table: t }).id; inside?.(doc, { x: x1, y: y1 }); });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) };
   editor.tablePart = { id, part: { r: 0, c: 0 } };
   editor.changed();
@@ -5403,9 +5409,9 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
   // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a
-  // structure, text set to Chemical, or ions that balance its charge, the charge of the structures
-  // written, a hidden figure's left out; a picked text box always counts)
-  if (!any) return { atoms, species: drawingSpecies(doc, editor.measure(), undefined, atoms) };
+  // structure, text set to Chemical, or the ions typed beside a charged structure,
+  // a hidden figure's left out; a picked text box always counts)
+  if (!any) return { atoms, species: drawingSpecies(doc, editor.measure(), atoms) };
   const caps = new Set<Caption>([...chosen, ...groupedIons(doc, atoms, editor.measure())]);
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
@@ -5413,8 +5419,21 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
 function chemMark(c: Caption): 'chem' | 'warn' | null {
-  if (!captionSpecies(doc, c, editor.measure()) && !(!c.ignoreWarnings && captionChemWarning(doc, c, editor.measure()))) return null;
-  return !c.ignoreWarnings && captionChemWarning(doc, c, editor.measure()) ? 'warn' : 'chem';
+  if (!c.ignoreWarnings && captionWarning(c)) return 'warn';
+  return captionSpecies(doc, c, editor.measure()) ? 'chem' : null;
+}
+/** The salts whose typed ions leave a charge (unbalancedIons), found once for each change of the drawing. */
+let saltsLeft: { doc: Doc; version: number; found: Map<number, number> } | null = null;
+/** The chemistry warning of a text box: its own (captionChemWarning), or that it leaves its salt with a charge. */
+function captionWarning(c: Caption): string | null {
+  const m = editor.measure();
+  const own = captionChemWarning(doc, c, m);
+  if (own) return own;
+  if (saltsLeft?.doc !== doc || saltsLeft.version !== doc.version) {
+    saltsLeft = { doc, version: doc.version, found: unbalancedIons(doc, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null) };
+  }
+  const q = saltsLeft.found.get(c.id);
+  return q ? unbalancedText(q) : null;
 }
 renderer.chemMarks = chemMark;
 renderer.holderHints = true;
@@ -9817,22 +9836,21 @@ function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: 
 
 /**
  * Put a picture on the drawing or slide, centred at `at` (the middle of the slide or window
- * when null), at its own size (96 pixels to the inch) or smaller to fit.
+ * when null), at its own size (`own`, else 96 pixels to the inch) or smaller to fit.
  */
-function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): void {
+function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null, /** The size in points it was copied at here. */ own?: { w: number; h: number }): void {
   // WebP goes in as PNG, so it can be saved in Word and PowerPoint files
   if (mime === 'image/webp') {
     // (read while another slide or tab can come up: the picture goes only where it was asked for)
     const here = sameDrawing('The picture', 'inserted');
-    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at); else flash('Could not read this WebP picture.'); });
+    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at, own); else flash('Could not read this WebP picture.'); });
     return;
   }
   finishTyping();
   const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
   const deck = deckNow();
   const room = deck ? { w: deck.size.w * 0.8, h: deck.size.h * 0.8 } : { w: (renderer.width * 0.8) / renderer.view.scale, h: (renderer.height * 0.8) / renderer.view.scale };
-  const k = Math.min(0.75, room.w / px.w, room.h / px.h);
-  const w = px.w * k, h = px.h * k;
+  const { w, h } = placedSize(px, room, own);
   const c = at ?? pasteCentre();
   let made: Shape | null = null;
   doc.edit('Insert Picture', () => {
@@ -11447,6 +11465,7 @@ function loadSheetMode(): Promise<SheetMode> {
       askName: () => askReviewName(() => storeSettings()),
       pickPicture: () => pickPicture(),
       print: () => void printNow(),
+      openPanel: () => { if (sideIsFolded() || sideHiddenEmpty()) command('fold-side'); sideSections.show('cell-section'); },
     }, sheetChem);
     modeLoaded('sheet');
     return sheetMode;
@@ -13863,7 +13882,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     const html = h ? fromCfHtml(h[1]) : undefined;
     if (text || html) return { text, html };
     const p = await readNativeClipboard();
-    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime } } : {};
+    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {};
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
@@ -13874,8 +13893,10 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
-  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}) };
-  if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
+  // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
+  const cells = e ? null : copiedCellsHtml(text);
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
+  if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return {};
 }
 
@@ -14230,12 +14251,12 @@ function offerTemplates(kind: 'document' | 'sheet' | 'slides', always = false): 
   };
   const note = 'Choose a template, or press Enter or click outside this window to keep the blank file. Type over the text in [brackets].';
   if (kind === 'document') {
-    showTemplateWindow({ mode: 'document', title: 'New Document', note, showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: documentCategories((t) => {
+    showTemplateWindow({ mode: 'document', title: 'New Document', note, showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: documentCategories((t) => {
       ws.newDocument(t.make(), blank);
       flash(`Started from the ${t.name} template: type over the text in [brackets].`);
     }) });
   } else if (kind === 'sheet') {
-    showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', note, showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: sheetCategories((t) => {
+    showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', note, showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: sheetCategories((t) => {
       ws.newSheet(t.make(unitPrefs.place), blank);
       flash(`Started from the ${t.name} template: type over the text in [brackets].`);
     }) });
@@ -14243,7 +14264,7 @@ function offerTemplates(kind: 'document' | 'sheet' | 'slides', always = false): 
     const d = blank.deck;
     if (!d) return;
     const fresh = () => ws.active === blank && d.edits === 0;
-    showTemplateWindow({ mode: 'slides', title: 'New Presentation', note: 'Choose a theme or a starter deck, or press Enter or click outside this window to keep the blank presentation. Design ▸ Templates changes the theme later.', showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: slideCategories({
+    showTemplateWindow({ mode: 'slides', title: 'New Presentation', note: 'Choose a theme or a starter deck, or press Enter or click outside this window to keep the blank presentation. Design ▸ Templates changes the theme later.', showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: slideCategories({
       master: d.master, size: d.size, mine: slideThemes,
       paint: (c, m, size, w, h, stacked) => { void import('./ui/slide-templates').then((x) => x.paintTemplate(c, m, size, w, h, stacked)); },
       useTheme: (t) => {
@@ -18141,7 +18162,7 @@ function applySettings(s: Settings): void {
   for (const r of favoriteStrips) r.refresh();
   renderRecent();
   setPalettes(s.palettes);
-  toolboxState = withoutRetired(s.toolboxes);
+  toolboxState = withoutRetired(withRenamedTools(s.toolboxes, RENAMED_TOOLS));
   ribbonPrefs = s.ribbons;
   applyRibbons();
   quickPrefs = s.quickBar;
@@ -19448,10 +19469,10 @@ let warnKey = '';
 function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] {
   const list: { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] = checks.list();
   for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
-  // text boxes read as chemistry: an ion without its charge, text set to Chemical that can't be read
+  // text boxes read as chemistry: an ion without its charge or that leaves its salt with one, text set to Chemical that can't be read
   for (const c of doc.captions.values()) {
     if (c.ignoreWarnings) continue;
-    const w = captionChemWarning(doc, c, editor.measure());
+    const w = captionWarning(c);
     if (w) list.push({ kind: 'caption', id: c.id, text: [w] });
   }
   for (const s of doc.shapes.values()) {
@@ -19481,7 +19502,7 @@ function updateWarnings(): void {
     if (a) { tip = checks.forAtom(a); at = a; }
   } else if (h?.kind === 'caption') {
     const c = doc.captions.get(h.id);
-    const w = c && !c.ignoreWarnings ? captionChemWarning(doc, c, editor.measure()) : null;
+    const w = c && !c.ignoreWarnings ? captionWarning(c) : null;
     if (c && w) { tip = [w]; const b = renderer.captionBox(c); at = { x: b.x1, y: b.y2 }; }
   } else if (h?.kind === 'bond') {
     const b = doc.bonds.get(h.id);
@@ -20812,7 +20833,6 @@ function pickTool(name: string): void {
   if (name === 'element') periodicTable.open();
 }
 
-/** A tool's button in a toolbox: picks the tool, and shows when it is the one in use. */
 /** Saved toolboxes without the tools and palettes taken off the tool bar since (they left empty cells). */
 function withoutRetired(saved: ToolboxState): ToolboxState {
   // the select button became a fly-out (with the lasso): a layout saved before keeps its place
@@ -20829,6 +20849,7 @@ function withoutRetired(saved: ToolboxState): ToolboxState {
   return withoutGoneItems(st, item, (pal, n) => (PALETTES.has(pal) || ownFly(pal)) && (pal === 'tpl-own' || isTool(n)), (pal) => PALETTES.has(pal) || ownFly(pal));
 }
 
+/** A tool's button in a toolbox: picks the tool, and shows when it is the one in use. */
 function toolButton(name: string): HTMLButtonElement | null {
   const t = ALL_TOOLS.get(name);
   if (!t) return null;

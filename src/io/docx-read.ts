@@ -23,7 +23,7 @@ import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, P
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
-import { readPictureFx } from './picture-xml';
+import { readPictureFx, withLayerFx } from './picture-xml';
 import { DEFAULT_MARGINS, builtInStyle, resolveTable, type TableStyleDef } from '../document/table-styles';
 import { keepDirectBorders, readBorder, readBorders, readLook as readTableLook, readMargins, readRowHeight, readTableFloat, readTableStyle, readTableWidth, sameStyle, styleIsRich } from './docx-table-styles';
 import { cleanBorders } from '../document/para-borders';
@@ -4158,10 +4158,13 @@ class DocxReader {
     const got = readPictureFx(blip, kid(pic, 'spPr'));
     if (got.dropped) this.warn('pictureFx');
     if (got.reshaped) this.warn('pictureShape');
-    const fx = got.fx;
-    const layer = got.layer && !svg ? this.relTarget(got.layer) : null;
-    if (fx && layer && this.pkg.bytes(layer)) target = layer;
-    else if (fx) { delete fx.sharpen; delete fx.bg; }
+    // (without the original, the layer's effects stay worked in and are not done again)
+    let fx = got.fx;
+    const layer = got.layerFx && got.layer && !svg ? this.relTarget(got.layer) : null;
+    // (an HD Photo (.wdp), which Office usually keeps the original as, isn't shown here: the picture with the effects worked in is)
+    const kept = layer ? this.pkg.bytes(layer) : null;
+    const whole = layer && kept && /^image\/(png|jpeg|gif|bmp|webp|x-emf)$/.test(pictureMime(layer, kept) ?? EXT_MIME[layer.split('.').pop()?.toLowerCase() ?? ''] ?? '') ? withLayerFx(got) : null;
+    if (layer && whole) { target = layer; fx = whole; }
     const mine = /^Picture (\d+)$/.exec(name);
     const tol = mine ? this.model?.pictureTol?.[Number(mine[1])] : undefined;
     if (fx?.bg && typeof tol === 'number' && tol > 0 && tol <= 1) fx.bg.tol = tol;

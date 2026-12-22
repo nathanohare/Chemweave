@@ -130,7 +130,7 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
     return [n.text, ...(n.replies ?? []).map((x) => x.text)].join('\n');
   }
   const cell = s.cell(r, c);
-  const input = s.effectiveInput(r, c);
+  const input = s.editInput(r, c);
   const v = s.values.get(keyOf(r, c));
   if (!input && !cell?.structure && (v === undefined || v === null)) return null;
   if (lookIn === 'formulas' && input) return input;
@@ -168,9 +168,10 @@ export function replaceIn(text: string, o: FindOptions, by: string): string {
 export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: string, m: FindMatcher = findMatcher(o)): boolean {
   const cell = s.cell(r, c);
   if (!cell?.input || cell.structure) return false;
-  if (!m.test(cell.input)) return false;
-  const next = m.replace(cell.input, by);
-  if (next === cell.input) return false;
+  const was = s.editInput(r, c)!;
+  if (!m.test(was)) return false;
+  const next = m.replace(was, by);
+  if (next === was) return false;
   s.setInput(r, c, next);
   return true;
 }

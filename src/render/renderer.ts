@@ -2683,7 +2683,21 @@ export class Renderer {
     ctx.restore();
   }
 
+  /** Only the lines of text whose ink can reach here are drawn (text not turned): for one paragraph of a long text box. */
+  lineBand: { y1: number; y2: number } | null = null;
+
   drawCaption(ctx: CanvasRenderingContext2D, c: Caption): void {
+    const band = this.lineBand;
+    if (band && !c.rot) {
+      const lay = this.captionLayout(c);
+      // (a line's own height of room each way, for accents, shadows and glows)
+      const lines = lay.lines.filter((l) => {
+        const y = c.y + l.y, up = Math.max(l.ascent, l.above ?? 0), down = Math.max(l.descent, l.below ?? 0), room = up + down;
+        return y - up - room <= band.y2 && y + down + room >= band.y1;
+      });
+      drawLayout(ctx, { ...lay, lines }, c.x, c.y);
+      return;
+    }
     if (!c.rot) { drawLayout(ctx, this.captionLayout(c), c.x, c.y); return; }
     ctx.save();
     turnAt(ctx, c, c.rot);
