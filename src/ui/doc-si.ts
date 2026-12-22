@@ -11,7 +11,8 @@ import type { TextRun } from '../model';
 import type { TextLayout } from '../text/layout';
 import type { TextEditing } from '../text/editing';
 import type { RunStyle } from '../richtext';
-import { COMPOUND } from '../document/document';
+import { COMPOUND, compoundStandIns, flatRuns, objectsInText } from '../document/document';
+import { allHf, hfObjectIds } from '../document/hf-bodies';
 import { checkAgainstSi, mentionCounts, compoundNumbers, isCompoundNumber, linkNumber, linkTypedIds, manuscriptIds, nextLetter, numberKey, renumberClashes, renumberPlan, siField, updateSiFields, useSiValue, type SiFinding, type SiView } from '../si/manuscript';
 import { ask, askChoice } from './ask';
 import { shownPath } from './confirm';
@@ -54,9 +55,10 @@ export interface DocSiHost {
  * The number a new compound number at the caret would get: the compound numbers shown (`shown`)
  * before it, in the order numbering counts them (each table's cells, and each text box's text,
  * just after its place in the text, as flatRuns has them), plus one. `box`: the table cell or text
- * box typed into, with the text typed there so far and the caret in it.
+ * box typed into, with the text typed there so far and the caret in it. `gone`: text the markup view
+ * leaves out.
  */
-export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: ReadonlySet<number>, caret: number, box: { id: number; cell?: { r: number; c: number }; runs: readonly TextRun[]; caret: number } | null = null): number {
+export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: ReadonlySet<number>, caret: number, box: { id: number; cell?: { r: number; c: number }; runs: readonly TextRun[]; caret: number } | null = null, gone?: (r: TextRun) => boolean): number {
   let before = 0;
   const seen = new Set<number>();
   // (true once the caret is reached)
@@ -64,6 +66,7 @@ export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: Readonl
     let pos = 0;
     for (const r of runs) {
       if (stop !== null && pos >= stop) return true;
+      if (gone?.(r)) { pos += r.text.length; continue; }
       if (r.obj !== undefined && shown.has(r.obj)) before++;
       const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
       if (o && !seen.has(r.obj!)) {
@@ -87,6 +90,22 @@ export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: Readonl
   };
   walk(t.runs, box ? null : caret);
   return before + 1;
+}
+
+/** The commands that put a compound number or an SI field in, and what each puts in. */
+const HEADERLESS = new Map([['compound-number', 'A compound number'], ['si-compound', 'A compound number'], ['si-reference', 'An SI reference']]);
+
+/**
+ * Why a compound number or an SI field can't go where typing goes now: null when it can, undefined
+ * for another command. They are numbered and brought up to date in the document's text only, so
+ * one in a header or footer (or in the cell of a table there) would show nothing.
+ */
+export function whyNotInHeader(cmd: string, f: DocFile | null): string | null | undefined {
+  const what = HEADERLESS.get(cmd);
+  if (what === undefined) return undefined;
+  const b = f?.box;
+  const inHeader = !!b && (!!b.hf || (!!b.cell && hfObjectIds(allHf(f!.t), f!.t.objects).includes(b.id)));
+  return inHeader ? `${what} can’t go in a header or footer. Double-click the document’s text, then insert it there.` : null;
 }
 
 const short = (s: string, n = 48): string => (s.length > n ? s.slice(0, n - 2).trimEnd() + '…' : s);
@@ -185,7 +204,7 @@ export class DocSiUI {
     }
     if (got.which === 'other') link = await si.pick();
     else if (got.which.startsWith('open:')) link = open.find((l) => 'open:' + l.path === got.which) ?? null;
-    if (!link) return;
+    if (!link || this.f !== f) return;
     // the link the document brought is asked about first, as Update from SI does; one picked here is the person's own
     if (got.which === 'keep') { if (!(await this.mayRead(link)) || this.f !== f) return; }
     else allowSiRead(link.path);
@@ -208,7 +227,7 @@ export class DocSiUI {
     if (!got || this.f !== f || !f) return;
     let t = f.t, made = 0, changed: { from: string; to: string }[] = [];
     if (typed) {
-      const r = linkTypedIds(t, got.view);
+      const r = linkTypedIds(t, got.view, f.gone);
       if (r.made) {
         // what will become compound numbers, shown first: a bold number that isn't a compound can be left out by cancelling
         const shown = [...new Set(r.typed)];
@@ -219,7 +238,7 @@ export class DocSiUI {
         this.host.focus();
         if (this.f !== f) return;
         // (the document may have been typed into meanwhile: worked out again from it as it is now)
-        if (pick === 'yes') ({ t, made, changed } = linkTypedIds(f.t, got.view)); else t = f.t;
+        if (pick === 'yes') ({ t, made, changed } = linkTypedIds(f.t, got.view, f.gone)); else t = f.t;
       }
     }
     const up = updateSiFields(t, got.view);
@@ -230,18 +249,26 @@ export class DocSiUI {
     this.host.flash(`Linked to “${short(got.link.title, 40)}”${parts.length ? ': ' + parts.join('; ') : ': up to date'}.`, 8000);
   }
 
+  /** Whether `cmd` can't run as a header or footer is typed into, said (the ribbon's button is greyed; the Linked SI panel's isn't). */
+  private refused(cmd: string): boolean {
+    const why = whyNotInHeader(cmd, this.f);
+    if (why) this.host.flash(why, 7000);
+    return !!why;
+  }
+
   /**
    * References ▸ SI Compound: a compound number for one of the SI's compounds. One the manuscript
    * has numbered already is mentioned again; else it gets a new number (by first mention) or the
    * next letter of a number (2d after 2a–2c), and the number learns which SI compound it is.
    */
   async insertCompound(): Promise<void> {
+    if (this.refused('si-compound')) return;
     const f = this.f;
     const got = await this.view();
     if (!got || !f || this.f !== f) return;
     const compounds = got.view.targets.filter((x) => x.kind === 'compound');
     if (!compounds.length) { this.host.flash('The SI has no compounds yet.'); return; }
-    const have = manuscriptIds(f.t, got.view);
+    const have = manuscriptIds(f.t, got.view, f.gone);
     const pick = await ask('SI Compound', [{
       name: 'key', label: 'Compound', value: compounds[0].key,
       options: compounds.map((c) => ({ value: c.key, label: `${have.has(c.key) ? `${[...have.get(c.key)!].join(', ')} here` : `${c.label} in the SI`}  ${short(c.caption, 56)}` })),
@@ -249,7 +276,7 @@ export class DocSiUI {
     this.host.focus();
     const target = compounds.find((c) => c.key === pick?.key);
     if (!target || this.f !== f) return;
-    const nums = compoundNumbers(f.t);
+    const nums = compoundNumbers(f.t, f.gone);
     // numbered already: that number and its letter again
     for (const n of nums) {
       const letter = Object.entries(n.si).find(([, k]) => k === target.key)?.[0];
@@ -279,10 +306,13 @@ export class DocSiUI {
   /** The number a new compound number at the caret would get. */
   private newNumberAt(): number {
     const f = this.f!;
-    const shown = new Set(compoundNumbers(f.t).map((n) => n.seq));
+    const gone = f.gone;
+    // (a number deleted while mentions of it are left counts where the first of them is)
+    const standIns = compoundStandIns(f.t, objectsInText(flatRuns(f.t, false, gone)));
+    const shown = new Set(compoundNumbers(f.t, gone).map((n) => standIns.get(n.seq) ?? n.seq));
     // (in a table cell or a text box: its own text, with its own caret; a header or footer counts as before)
     const b = f.box && !f.box.hf ? f.box : null;
-    return newNumberAt(f.t, shown, f.ed.start, b ? { id: b.id, cell: b.cell, runs: b.ed.t.runs, caret: b.ed.start } : null);
+    return newNumberAt(f.t, shown, f.ed.start, b ? { id: b.id, cell: b.cell, runs: b.ed.t.runs, caret: b.ed.start } : null, gone);
   }
 
   /** A mention of compound number `seq` with `letters` after it (linking that letter to `key` when `link`). */
@@ -311,8 +341,9 @@ export class DocSiUI {
     const f = this.f, si = this.host.si();
     const got = await this.view(true);
     if (!got || !f || !si || this.f !== f) return;
-    const plan = renumberPlan(f.t, got.view);
-    const clash = [...manuscriptIds(f.t, got.view)].filter(([, ids]) => ids.size > 1);
+    const gone = f.gone;
+    const plan = renumberPlan(f.t, got.view, gone);
+    const clash = [...manuscriptIds(f.t, got.view, gone)].filter(([, ids]) => ids.size > 1);
     if (!plan.length) { this.host.flash(clash.length ? `Nothing to change, but ${clash.length} SI compound${clash.length === 1 ? ' has' : 's have'} two IDs here: see Check Against SI.` : 'The SI’s IDs already match the manuscript.', 6000); return; }
     // IDs two SI compounds would share afterwards (a compound the manuscript doesn't mention keeps its ID): said first, never stopped
     const twice = renumberClashes(plan, got.view);
@@ -323,13 +354,17 @@ export class DocSiUI {
       [{ value: 'yes', label: twice.length ? 'Renumber SI Anyway' : 'Renumber SI', primary: true }, { value: 'no', label: 'Cancel' }], 'no',
       'Each becomes the compound’s Manual ID in the SI project. The ID table remains unchanged; clear a Manual ID on the compound’s page to revert to it.');
     this.host.focus();
-    if (sure !== 'yes') return;
+    if (sure !== 'yes' || this.f !== f) return;
     const n = await si.renumber(got.link, plan);
-    if (n !== null) { this.host.flash(`${n} SI compound${n === 1 ? '' : 's'} renumbered.`, 5000); await this.update(); }
+    if (n === null) return;
+    this.host.flash(`${n} SI compound${n === 1 ? '' : 's'} renumbered.`, 5000);
+    // (another document shown meanwhile brings its own SI fields up to date, not this one's)
+    if (this.f === f) await this.update();
   }
 
   /** References ▸ SI Reference: a table's, figure's or scheme's label in the SI, or the SI page it or a compound is on. */
   async insertReference(): Promise<void> {
+    if (this.refused('si-reference')) return;
     const f0 = this.f;
     const got = await this.view();
     if (!got || this.f !== f0) return;
@@ -372,7 +407,7 @@ export class DocSiUI {
     const f = this.f;
     const got = await this.view(true);
     if (!got || !f || this.f !== f) return null;
-    this.findings = checkAgainstSi(f.t, got.view);
+    this.findings = checkAgainstSi(f.t, got.view, f.gone);
     return this.findings;
   }
 
@@ -390,8 +425,9 @@ export class DocSiUI {
 
   /** The check shown in a window (until the panel it belongs in is built): problems, then notes. */
   async showCheck(): Promise<void> {
+    const f = this.f;
     const found = await this.check();
-    if (!found) return;
+    if (!found || this.f !== f) return;
     const problems = found.filter((x) => x.level === 'problem');
     const notes = found.filter((x) => x.level === 'note');
     const fixable = problems.filter((x) => x.at);
@@ -402,13 +438,18 @@ export class DocSiUI {
       fixable.length ? [{ value: 'fix', label: `Use SI Values (${fixable.length})`, primary: true }, { value: 'close', label: 'Close' }] : [{ value: 'close', label: 'Close', primary: true }], 'close',
       'Compounds the manuscript gives values for must be in the SI, with the same yield, ee and dr. Values in sentences are notes only.');
     this.host.focus();
+    // (the places found are this document's: not another one's shown while the window was open)
+    if (this.f !== f) return;
     // (all the values replaced are one step of Undo)
     if (pick === 'fix') {
       let n = 0;
       // (from the last place in a cell to the first, so a value of another length doesn't move the places still to come)
       const last = [...fixable].sort((a, b) => (a.at?.table ?? 0) - (b.at?.table ?? 0) || (a.at?.row ?? 0) - (b.at?.row ?? 0) || (a.at?.col ?? 0) - (b.at?.col ?? 0) || (b.at?.start ?? 0) - (a.at?.start ?? 0));
       if (this.f?.box) this.host.stopBox?.();
-      this.f?.ed.together(() => { for (const x of last) if (this.useSiValue(x)) n++; }); this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.`); }
+      this.f?.ed.together(() => { for (const x of last) if (this.useSiValue(x)) n++; });
+      const left = last.length - n;
+      this.host.flash(`${n} value${n === 1 ? '' : 's'} replaced by the SI’s.${left ? ` ${left} left as ${left === 1 ? 'it was' : 'they were'}: the table changed after it was checked.` : ''}`);
+    }
   }
 
   /** The SI field, or compound number linked to an SI compound, under a point (its object id), from the laid-out text. */
@@ -434,7 +475,7 @@ export class DocSiUI {
     if (!si || !link) { this.host.flash('This document isn’t linked to its SI project (References ▸ Linked SI).'); return; }
     // (a link the document brought: asked first, with where it is)
     if (!siReadAllowed(link, si)) { void this.mayRead(link).then((ok) => { if (ok && this.f === f) this.follow(id); }); return; }
-    const num = o.kind !== 'si' ? numberKey(f.t, id) : null;
+    const num = o.kind !== 'si' ? numberKey(f.t, id, f.gone) : null;
     if (num) si.openCompound(link, num.key);
     else if (o.kind === 'si' && o.what === 'id') si.openCompound(link, o.key);
     else si.openProject(link);
@@ -445,7 +486,7 @@ export class DocSiUI {
     const f = this.f;
     const o = f?.t.objects[id];
     if (!f || !o) return '';
-    const num = o.kind !== 'si' ? numberKey(f.t, id) : null;
+    const num = o.kind !== 'si' ? numberKey(f.t, id, f.gone) : null;
     if (num) return `Compound ${num.id}, linked to the SI. Ctrl+click to open it in the SI.`;
     if (o.kind !== 'si') return '';
     const what = o.what === 'id' ? `Compound ${o.text} in the SI` : o.what === 'page' ? `Page ${o.text} of the SI` : `${o.text} in the SI`;
@@ -458,8 +499,27 @@ export class DocSiUI {
 /** One row of the panel: an SI compound the manuscript mentions, or a compound the SI doesn't have. */
 /** A yield as printed, with its % sign. */
 const pc = (v: string, what: string): string => (what === 'yield' && /^\d+(\.\d+)?$/.test(v.trim()) ? v.trim() + '%' : v);
-/** The Use SI Value button's label: the SI's value as the panel shows it (a yield's % added only to a bare number: "85%" or "quant." stay as they are). */
-export const useSiLabel = (x: { si: string; what: string }): string => `Use ${pc(x.si, x.what)} Here`;
+/**
+ * The Use SI Value button's label: what it writes in `t`'s cell, which keeps its own form ("85" in a
+ * cell that holds a bare number), else the SI's value as the panel shows it (a yield's % added only
+ * to a bare number: "85%" or "quant." stay as they are).
+ */
+export const useSiLabel = (x: { si: string; what: string }, t?: DocText): string => `Use ${(t && writtenBy(t, x as SiFinding)) ?? pc(x.si, x.what)} Here`;
+
+/** Said when the table is no longer as it was checked, so a value is not put in what may be another compound's row. */
+const SI_MOVED = 'Not replaced: the table changed after it was checked. Check the values again.';
+
+/** The value Use SI Value puts in the finding's place (undefined when it can't). */
+function writtenBy(t: DocText, x: SiFinding): string | undefined {
+  const at = x.at, next = useSiValue(t, x);
+  if (!at || !next) return undefined;
+  const textIn = (d: DocText): string => {
+    const o = d.objects[at.table!];
+    return o?.kind === 'table' ? o.table.rows[at.row!][at.col!].runs.map((r) => r.text).join('') : '';
+  };
+  const after = textIn(next);
+  return after.slice(at.start, after.length - (textIn(t).length - at.end));
+}
 
 /** A finding in a few words, for a row of the panel. */
 function shortFinding(x: SiFinding): string {
@@ -514,18 +574,18 @@ export class DocSiPanel {
     // a link the document came with is read only when the person asks (see allowedSi)
     if (!siReadAllowed(link, si)) {
       const p = el('p', 'muted', `Linked to the SI project at ${short(link.path, 80)}, not read yet. `);
-      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { void this.ui.mayRead(link).then((ok) => (ok ? this.ui.update(false, false, true) : undefined)).then(() => this.refresh()); }));
+      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { void this.ui.mayRead(link).then((ok) => (ok && this.host.file() === f ? this.ui.update(false, false, true) : undefined)).then(() => this.refresh()); }));
       this.body.replaceChildren(p);
       return;
     }
     const view = await si.view(link);
     if (seq !== this.seq || this.host.file() !== f) return;
     if (!view) { this.body.replaceChildren(el('p', 'muted', `The SI project “${short(link.title || link.path)}” can’t be read here. Open it (File ▸ Open SI Project…) and it links again.`)); return; }
-    const t = f.t;
-    const findings = checkAgainstSi(t, view);
+    const t = f.t, gone = f.gone;
+    const findings = checkAgainstSi(t, view, gone);
     this.ui.findings = findings;
-    const counts = mentionCountsOf(t, view);
-    const ids = manuscriptIds(t, view);
+    const counts = mentionCounts(t, view, gone);
+    const ids = manuscriptIds(t, view, gone);
     const rows: PanelRow[] = [];
     for (const c of view.targets.filter((x) => x.kind === 'compound')) {
       if (!ids.has(c.key)) continue;
@@ -538,7 +598,7 @@ export class DocSiPanel {
     for (const x of findings.filter((y) => !y.key && y.what === 'compound')) rows.push({ key: '', id: x.id, name: '', state: x.level === 'problem' ? 'missing' : 'note', text: x.level === 'problem' ? 'Has values; not in the SI' : 'Not in the SI', findings: [x] });
     rows.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
     const unmentioned = view.targets.filter((x) => x.kind === 'compound' && !ids.has(x.key)).map((x) => x.label);
-    const plan = renumberPlan(t, view);
+    const plan = renumberPlan(t, view, gone);
 
     // the project
     const head = el('div', 'msi-proj');
@@ -579,7 +639,11 @@ export class DocSiPanel {
         const box = el('div', 'msi-finding');
         box.append(el('div', 'muted', `${cur.id}${x.where ? ' · ' + x.where : ''}`), el('div', '', x.message));
         const btns = el('div', 'msi-btns');
-        if (x.at) btns.append(button(useSiLabel(x), 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
+        // (not offered for a value that can't be put in: the button would do nothing)
+        if (x.at && writtenBy(f.t, x) !== undefined) btns.append(button(useSiLabel(x, f.t), 'Put the SI’s value in the manuscript', () => {
+          if (!this.ui.useSiValue(x)) this.host.flash(SI_MOVED, 5000);
+          this.refresh();
+        }));
         if (x.what === 'id') btns.append(button('Renumber SI', 'Give the SI’s compounds the manuscript’s IDs', () => void this.ui.renumberSi().then(() => this.refresh())));
         if (x.key) btns.append(button('Open in SI', 'Show the compound’s page in the SI', () => si.openCompound(link, x.key)));
         if (btns.childElementCount) box.append(btns);
@@ -609,5 +673,3 @@ export class DocSiPanel {
   /** The SI changed: structures may have too. */
   forget(): void { this.pictures.clear(); }
 }
-
-const mentionCountsOf = (t: DocText, view: SiView): Map<string, number> => mentionCounts(t, view);

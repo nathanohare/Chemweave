@@ -327,7 +327,10 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
   it('Ctrl+C keeps the whole drawing in Embed Source, ChemDraw\'s copy and the private formats, and only what is shown in the metafile', () => {
     const src = fnSource('export async function copyDrawing(', readFileSync(join(__dirname, '..', 'src/io/clipboard.ts'), 'utf8').replace(/\r\n/g, '\n'));
     expect(src).toContain('embedDrawingOf(doc, sel)');
-    expect(src).toContain('const shownPart = holdsHidden(doc) ? embedDrawingOf(doc, sel) : part;');
+    // (what is shown is read before the copy waits for its pictures, so a change made meanwhile is not in it)
+    expect(src).toContain('const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;');
+    expect(src.indexOf('const hiddenOut =')).toBeLessThan(src.indexOf('await fxDrawingReady(part)'));
+    expect(src).toContain('const shownPart = hiddenOut ?? part;');
     expect(src).toContain('withDrawing(plainEmf, shownOwn)');
     expect(src).toContain("['Embed Source', enc.encode(own)]");
     expect(src).toContain('const cdxml = hasPictures(part) ? writeCdxml(part,');
@@ -503,7 +506,7 @@ describe('pasting a picture with a drawing inside', () => {
   it('pasteFrom offers it only while this tab is in front, at the point the drawing went, and Insert Picture and drops share it', () => {
     const src = fnSource('async function pasteFrom(');
     expect(src).toContain('if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);');
-    expect(src).toContain('const said = [done.note, listNote].filter(Boolean).join(\' \');');
+    expect(src).toContain('const said = [done.note, done.listNote].filter(Boolean).join(\' \');');
     expect(src.indexOf('await keepPasteInside()')).toBeLessThan(src.indexOf('offerInsertAsPicture('));
     const inside = fnSource('async function placeDrawingInside(');
     expect(inside).toContain('picture: { mime, bytes }');

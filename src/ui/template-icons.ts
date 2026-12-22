@@ -5,11 +5,12 @@
 
 import { placedHDot, templateEnhStereo, type Template } from '../chem/templates';
 import { Doc, enhancedText, outsideValence } from '../model';
-import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
+import { chargeInk, labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
-import { exitParam, type Rect } from '../geom';
+import { inkCut, ownInk, placeInk, type Ink } from '../chem/label-ink';
 import { ACS_1996 } from '../style';
+import { passParam } from '../geom';
 import { circleIn, ellipseAxes } from '../chem/aromatic';
 import { chainArc, chainOrder } from '../chem/hapto';
 
@@ -105,7 +106,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     if (!spec) return null;
     const dirs = [...nbrs[i].map((j) => ({ x: t.atoms[j][0], y: t.atoms[j][1] })), ...toMiddle[i]].map((o) => {
       const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy) || 1;
-      return { x: dx / d, y: dy / d };
+      return { x: dx / d, y: dy / d, len: d, spread: 0.5 * ACS_1996.lineWidth / ACS_1996.bondLength };
     });
     return layoutLabel(spec, dirs, FONT, (s, sz) => arialWidth(s, sz));
   });
@@ -173,15 +174,25 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   const P = (i: number) => ({ x: t.atoms[i][0] * k + ox, y: t.atoms[i][1] * k + oy });
 
   // Bonds stop short of labels, with the drawing's clearance.
-  const clear: Rect[][] = t.atoms.map((_, i) => {
-    const p = P(i), m = MARGIN * k;
-    return (layouts[i]?.boxes ?? []).map((b) => ({ x1: p.x + b.x1 * k - m, y1: p.y + b.y1 * k - m, x2: p.x + b.x2 * k + m, y2: p.y + b.y2 * k + m }));
+  const clear: Ink[][] = t.atoms.map((_, i) => {
+    const lay = layouts[i], p = P(i);
+    return lay ? ownInk(lay, MARGIN).map((r) => placeInk(r, p, k)) : [];
   });
+  // (past the charge too where it would touch the sign, as the drawing's bonds are)
+  const signs = t.atoms.map((_, i) => {
+    const lay = layouts[i], run = lay?.charge !== undefined ? lay.runs[lay.charge] : undefined, p = P(i);
+    if (!run) return null;
+    const boxes = chargeInk(run.text, run.dx, run.dy, run.size, (s, sz) => arialWidth(s, sz));
+    const grow = (m: number) => boxes.map((b) => ({ x1: p.x + (b.x1 - m) * k, y1: p.y + (b.y1 - m) * k, x2: p.x + (b.x2 + m) * k, y2: p.y + (b.y2 + m) * k }));
+    return { hit: grow(0.05 * FONT), cut: grow(0.75 * MARGIN) };
+  });
+  const cutOf = (i: number, p: { x: number; y: number }, to: { x: number; y: number }) => {
+    const s = signs[i], t = inkCut(p, to, clear[i], MARGIN * k);
+    return s?.hit.some((r) => passParam(p, to, r) > 0) ? Math.max(t, ...s.cut.map((r) => passParam(p, to, r))) : t;
+  };
   const ends = (a: number, b: number) => {
     const p = P(a), q = P(b);
-    let t1 = 0, t2 = 0;
-    for (const r of clear[a]) t1 = Math.max(t1, exitParam(p, q, r));
-    for (const r of clear[b]) t2 = Math.max(t2, exitParam(q, p, r));
+    let t1 = cutOf(a, p, q), t2 = cutOf(b, q, p);
     if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
     return [{ x: p.x + (q.x - p.x) * t1, y: p.y + (q.y - p.y) * t1 }, { x: q.x + (p.x - q.x) * t2, y: q.y + (p.y - q.y) * t2 }];
   };
@@ -225,7 +236,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     }
     return null;
   };
-  const wedge = Math.max(1.6, 0.12 * k);
+  const wedge = Math.max(1.6, 0.12 * k), boldWidth = Math.max(2.4, 0.14 * k);
   // a highlighted bond's lines go in a group of their own color (its fill is for the solid wedge: a
   // shape left open says fill="none" itself)
   const hl = t.highlight;
@@ -235,8 +246,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     drawBond(bd);
     if (hl && hlBonds.has(bi)) parts.splice(start, parts.length - start, `<g stroke="${esc(hl.color)}" fill="${esc(hl.color)}">${parts.slice(start).join('').replace(/ fill="currentColor"/g, '')}</g>`);
   });
-  function drawBond([a, b, o, disp]: Template['bonds'][number]): void {
-    const [p, q] = ends(a, b);
+  /** One line of a bond from p to q, in the bond's style (its only line, or a multiple bond's main one). */
+  function drawLine(disp: Template['bonds'][number][3], p: { x: number; y: number }, q: { x: number; y: number }): void {
     const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
     const nx = -dy / d, ny = dx / d;
     if (disp === 'wedge' || disp === 'hashWedge') {
@@ -259,7 +270,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       parts.push(`<path d="${path}" fill="none" stroke-width="1"/>`);
       return;
     }
-    if (disp === 'bold') { line(p, q, Math.max(2.4, 0.14 * k)); return; }
+    if (disp === 'bold') { line(p, q, boldWidth); return; }
     if (disp === 'dash' || disp === 'hash' || disp === 'ionic') { line(p, q, 1, true); return; }
     if (disp === 'hydrogen') {
       // round dots spread evenly end to end, as the drawing shows a hydrogen bond
@@ -275,20 +286,42 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       parts.push(`<polygon points="${f(q.x)},${f(q.y)} ${f(back.x + nx * head * 0.45)},${f(back.y + ny * head * 0.45)} ${f(back.x - nx * head * 0.45)},${f(back.y - ny * head * 0.45)}" fill="currentColor" stroke="none"/>`);
       return;
     }
+    line(p, q);
+  }
+  /**
+   * A bond as the drawing shows it (renderer.ts, bondPaths): the style is a single bond's whole line and a
+   * double bond's main line, beside a plain one; a triple bond is bold in its middle line or plain, and a
+   * quadruple one is always plain.
+   */
+  function drawBond([a, b, o, disp]: Template['bonds'][number]): void {
+    const [p, q] = ends(a, b);
+    if (o < 2 || disp === 'dative') { drawLine(disp, p, q); return; }
+    const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+    const nx = -dy / d, ny = dx / d;
     if (o === 4) {
       // a metal–metal quadruple bond: four lines
       for (const u of [-1.5, -0.5, 0.5, 1.5]) line({ x: p.x + nx * off * u, y: p.y + ny * off * u }, { x: q.x + nx * off * u, y: q.y + ny * off * u });
       return;
     }
-    if (onArc.has(key(a, b))) { line(p, q); return; }
-    if (o === 2 && !nbrs[a].some((i) => i !== b) !== !nbrs[b].some((i) => i !== a)) {
-      // C=O and the like: two lines either side of the bond line, as in a drawing
-      line({ x: p.x + (nx * off) / 2, y: p.y + (ny * off) / 2 }, { x: q.x + (nx * off) / 2, y: q.y + (ny * off) / 2 });
-      line({ x: p.x - (nx * off) / 2, y: p.y - (ny * off) / 2 }, { x: q.x - (nx * off) / 2, y: q.y - (ny * off) / 2 });
+    // (a style no double or triple bond is drawn in is plain; so is a triple bond's middle line, unless bold)
+    const main = disp === 'bold' || (o === 2 && disp !== 'hydrogen' && disp !== 'ionic') ? disp : undefined;
+    if (onArc.has(key(a, b))) { drawLine(main, p, q); return; }
+    // (the lines beside a bold one stand clear of its width)
+    const gap = off + (disp === 'bold' ? (boldWidth - 1) / 2 : 0);
+    if (o === 2 && disp === 'wavy') {
+      // Double (Either): two lines that cross
+      line({ x: p.x + (nx * gap) / 2, y: p.y + (ny * gap) / 2 }, { x: q.x - (nx * gap) / 2, y: q.y - (ny * gap) / 2 });
+      line({ x: p.x - (nx * gap) / 2, y: p.y - (ny * gap) / 2 }, { x: q.x + (nx * gap) / 2, y: q.y + (ny * gap) / 2 });
       return;
     }
-    line(p, q);
-    if (o < 2) return;
+    if (o === 2 && !nbrs[a].some((i) => i !== b) !== !nbrs[b].some((i) => i !== a)) {
+      // C=O and the like: two lines either side of the bond line, as in a drawing
+      drawLine(main, { x: p.x + (nx * gap) / 2, y: p.y + (ny * gap) / 2 }, { x: q.x + (nx * gap) / 2, y: q.y + (ny * gap) / 2 });
+      line({ x: p.x - (nx * gap) / 2, y: p.y - (ny * gap) / 2 }, { x: q.x - (nx * gap) / 2, y: q.y - (ny * gap) / 2 });
+      return;
+    }
+    // (a hollow or wavy wedge with its second line beside it is a plain line, as in a drawing)
+    drawLine(main === 'hollowWedge' || main === 'wavyWedge' ? undefined : main, p, q);
     // the second line goes inside its ring, else on the side where the neighbours are
     const others = [...nbrs[a], ...nbrs[b]].filter((i) => i !== a && i !== b);
     const ring = ringThrough(a, b);
@@ -296,12 +329,12 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     for (const i of ring ?? others) { const r = P(i); side += (r.x - p.x) * nx + (r.y - p.y) * ny; }
     const sgn = side >= 0 ? 1 : -1;
     if (o === 3 || !others.length) {
-      line({ x: p.x + nx * off, y: p.y + ny * off }, { x: q.x + nx * off, y: q.y + ny * off });
-      if (o === 3) line({ x: p.x - nx * off, y: p.y - ny * off }, { x: q.x - nx * off, y: q.y - ny * off });
+      line({ x: p.x + nx * gap, y: p.y + ny * gap }, { x: q.x + nx * gap, y: q.y + ny * gap });
+      if (o === 3) line({ x: p.x - nx * gap, y: p.y - ny * gap }, { x: q.x - nx * gap, y: q.y - ny * gap });
     } else {
       // inner line shortened at ring atoms (not at a labelled end, which is already cut back)
       const sa = clear[a].length ? 0 : 0.16, sb = clear[b].length ? 0 : 0.16;
-      line({ x: p.x + dx * sa + nx * off * sgn, y: p.y + dy * sa + ny * off * sgn }, { x: q.x - dx * sb + nx * off * sgn, y: q.y - dy * sb + ny * off * sgn });
+      line({ x: p.x + dx * sa + nx * gap * sgn, y: p.y + dy * sa + ny * gap * sgn }, { x: q.x - dx * sb + nx * gap * sgn, y: q.y - dy * sb + ny * gap * sgn });
     }
   }
   // attachment points: a wavy line across the bond, where the group joins the molecule
@@ -322,14 +355,14 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const c = arcEnd.get(members.join(' ')) ?? members.reduce((acc, i) => ({ x: acc.x + P(i).x / members.length, y: acc.y + P(i).y / members.length }), { x: 0, y: 0 });
     const p = P(m);
     let u = 0;
-    for (const r of clear[m]) u = Math.max(u, exitParam(p, c, r));
+    u = Math.max(u, cutOf(m, p, c));
     line({ x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, c, 1, disp === 'dash');
   }
   // variable attachments: from the group (clear of its label) to the middle of its ring
   for (const [from, , ring, disp, , bo] of t.variable ?? []) {
     const m = middle(ring), c = { x: m.x * k + ox, y: m.y * k + oy }, p = P(from);
     let u = 0;
-    for (const r of clear[from]) u = Math.max(u, exitParam(p, c, r));
+    u = Math.max(u, cutOf(from, p, c));
     const s = { x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, dash = disp === 'dash' || disp === 'hash';
     // (a double or triple one, an =O on any ring atom, as lines side by side; an aromatic one as
     // two, a quadruple one as four: #321 on #1145)

@@ -54,7 +54,8 @@ import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
+import { addInkPart, contentPartInk, inkChoice } from './inkml';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
@@ -75,8 +76,9 @@ import { keepFileValues, fileValues, keptBlockCells, blockFinder, type FileValue
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
+import type { ObjectNotes } from './chemdraw-object';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
-import { maxOf } from './min-max';
+import { minOf, maxOf } from './min-max';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
@@ -91,13 +93,13 @@ export interface XlsxPictures {
    */
   picture(s: Structure, style: DocStyle, cell: { w: number; h: number; fill?: string; align?: CellStyle['align']; valign?: CellStyle['valign'] }): Promise<Uint8Array | null>;
   /** Heights of rows that grow to fit wrapped text, in pixels (the grid measures the text). */
-  rowHeights?(s: Sheet): Map<number, number>;
+  rowHeights?(s: Sheet, book: Workbook): Map<number, number>;
   /** Structures saved as ChemDraw objects (Settings ▸ General), not pictures. */
   chemdrawObjects?: boolean;
   /** A structure as ChemDraw's data (CDX) and its picture as an EMF, with its size in points, for a ChemDraw object. */
   chemdraw?(s: Structure, style: DocStyle, notes?: string[]): Promise<{ cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null> | { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null;
-  /** ChemDraw's data (CDX) as a structure, for one changed in ChemDraw from Excel. */
-  readChemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
+  /** ChemDraw's data (CDX) as a structure, for one changed in ChemDraw from Excel, with what there is to say about it given to `say`. */
+  readChemdraw?(cdx: Uint8Array, style: DocStyle, say?: (notes: ObjectNotes) => void): Contents | null;
 }
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -1076,7 +1078,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
 
     // sizes: set by hand, else grown to fit structures (and wrapped text, measured by the grid)
     const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
-    const auto = new Map<number, number>(deps.rowHeights?.(s) ?? []);
+    const auto = new Map<number, number>(deps.rowHeights?.(s, book) ?? []);
     // rows Excel fitted itself, unchanged since, go back at the height Excel showed them, marked as
     // set (customHeight): Excel fits rows without it again when it opens our save, and a row it
     // showed at 40 pt came back at the default height (laptop check 51)
@@ -1515,7 +1517,29 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       anchors.push(chartAnchorXml({ ...ch, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, rid));
     }
     // pictures, shapes and text boxes, above the charts
-    for (const o of standIn ? [] : s.objects) {
+    const objectAt = (o: SheetObject) => ({ x: cols.place(o.at.col, o.at.dx, o.w).pos, y: rows.place(o.at.row, o.at.dy, o.h).pos });
+    /** Where an object is written: the anchor its place gives. */
+    const anchorOf = (o: SheetObject, n: number, pic?: string) => {
+      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
+      const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
+      return objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, n, { x: pc.pos, y: pr.pos }, pic);
+    };
+    // (the ids of the lines inside ink objects, past every anchor's own)
+    let inner = anchors.length + s.objects.length + 2; // (and of the group each ink object's are in)
+    // (as it was read, before rows grew here to fit what is in them)
+    const asRead = cellFinder(colW, (r) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H));
+    const inks = standIn ? null : sheetKeptInks(s.objects, objectAt, (o) => asRead.place({ col: o.at.col, colOff: o.at.dx, row: o.at.row, rowOff: o.at.dy }));
+    for (let i = 0; i < (standIn ? 0 : s.objects.length); i++) {
+      const o = s.objects[i];
+      const ink = inks?.get(i);
+      if (ink) {
+        // an ink object of Excel's, still as it was read
+        const from = cols.place(0, ink.x / 0.75, ink.ink.box.w / 0.75), down = rows.place(0, ink.y / 0.75, ink.ink.box.h / 0.75);
+        const lines = s.objects.slice(i, i + ink.lines.length).map((l) => anchorOf(l, inner++));
+        anchors.push(inkAnchorXml(ink, lines, { col: from.from.i, colOff: from.from.off, row: down.from.i, rowOff: down.from.off }, { col: from.to.i, colOff: from.to.off, row: down.to.i, rowOff: down.to.off }, anchors.length + 2, inner++, addInkPart(pkg, 'xl', drawingPath, ink.ink), o.placement));
+        i += ink.lines.length - 1;
+        continue;
+      }
       let pic: string | undefined;
       if (o.kind === 'picture') {
         const img = o.src ? dataUrlBytes(o.src) : null;
@@ -1527,9 +1551,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media, ...(img.byDefault ? {} : { type: img.mime }) });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
-      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
-      const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
-      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos }, pic));
+      anchors.push(anchorOf(o, anchors.length + 2, pic));
     }
     // notes and comments (a dashboard's stand-in has none), and objects embedded in the sheet kept
     // from the file read, which share the notes' VML drawing (their shapes numbered after the notes')
@@ -2100,6 +2122,13 @@ const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const sameWrote = (a: Wrote, b: Wrote) =>
   typeof a === 'number' && typeof b === 'number' ? a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) : a === b;
 
+/** One object's notes added to those of the ones before it. */
+function added(all: ObjectNotes | null, more: ObjectNotes | null): ObjectNotes | null {
+  if (!all || !more) return all ?? more;
+  all.join(more);
+  return all;
+}
+
 /** Open an Excel file. */
 export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
   let pkg: PackageReader;
@@ -2114,6 +2143,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const root = wbDoc.documentElement;
   const rels = pkg.rels(wbPath);
   const warnings: string[] = [];
+  /** What the ChemDraw objects made structures had to say when they were read, added up over the workbook. */
+  let oleNotes: ObjectNotes | null = null;
   const notKept = new Set<string>();
   // dates counted from 1904 (the old Mac default) are held here counting from 1900, and saved back as they were
   const date1904 = isOn(kid(root, 'workbookPr')?.getAttribute('date1904'));
@@ -2129,10 +2160,18 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const leftOut = new LeftOut();
 
   const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type)?.target ?? null;
-  const themeDoc = relTarget(RELS.theme) ? pkg.xml(relTarget(RELS.theme)!) : null;
+  // (an optional part that is damaged, an unclosed element, an entity or nested too deep, costs what it holds, said with `note`, not the
+  // workbook, as Word's are read: docx-read.ts optionalXml; the part is dropped, so it is not read again or saved back)
+  const optionalXml = (path: string | null, note: string): Document | null => {
+    if (!path) return null;
+    try { return pkg.xml(path); } catch { pkg.drop(path); warnings.push(note); return null; }
+  };
+  const themeDoc = optionalXml(relTarget(RELS.theme), 'The theme of this file (its theme fonts and colors) was damaged and was left out; the cells were read.');
   const theme = readTheme(themeDoc);
   const workbookTheme = readWorkbookTheme(themeDoc);
-  const stylesDoc = relTarget(RELS.styles) ? pkg.xml(relTarget(RELS.styles)!) : null;
+  const stylesDoc = optionalXml(relTarget(RELS.styles), 'The cell styles of this file (its number formats, fonts, fills and borders) were damaged and were left out; the cells were read.');
+  // (only a cell's number format tells a date from a number: without them the 1462 days a 1904 workbook's dates are lower by can't be put back)
+  if (date1904 && !stylesDoc && relTarget(RELS.styles)) warnings.push('This workbook counts its dates from 1904. Without its cell styles, dates in it can\'t be told from other numbers: its dates, and formulas that use them, may be about four years (1,462 days) too early.');
   const excelStyles: ExcelStyles = {};
   const xfs = readStyles(stylesDoc, theme, themeOf(workbookTheme), excelStyles);
   // the font cells show with none of their own (the theme's body font), which a run of rich text in one isn't set apart by
@@ -2141,7 +2180,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const dxfs = readDxfs(stylesDoc, colourOf);
   const dxfEls = stylesDoc ? kids(kid(stylesDoc.documentElement, 'dxfs'), 'dxf') : [];
   const personsPath = relTarget(NOTES_REL.persons);
-  const personsDoc = personsPath ? pkg.xml(personsPath) : null;
+  const personsDoc = optionalXml(personsPath, 'The list of people who wrote this file\'s threaded comments was damaged and was left out; the comments were read without their authors\' names.');
   const ssPath = relTarget(RELS.sharedStrings);
   const shared = ssPath ? kids(pkg.xml(ssPath)?.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
@@ -2779,6 +2818,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (dr) {
         const colPx = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
         const rowPx = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H);
+        const cells = cellFinder(colPx, rowPx);
         // pictures, shapes and text boxes (not our structures' pictures, which are their cells)
         const drawRels = pkg.rels(drawingPath!);
         // the cells our structures' pictures were saved over, by name (found once, not per picture)
@@ -2787,11 +2827,22 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const t = drawRels.get(rid)?.target;
           const bytes = t ? pkg.bytes(t) : null;
           return bytes ? bytesDataUrl(bytes, t!, pkg.contentType(t!)) : null;
-        }, (a) => anchorPlace(a, colPx, rowPx), theme, (name, el) => {
+        }, (a) => anchorPlace(a, colPx, rowPx, cells), theme, (name, el) => {
           // (only a structure's own picture, named for its cell as saved here: another object called
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
           return !!m && ownPictures.has(m[1]);
+        }, (el, place) => {
+          const part = el.localName === 'contentPart' ? el : inkChoice(el), xfrm = part && kid(part, 'xfrm');
+          // (hidden ink stays hidden: nothing on a sheet here can be there and not shown)
+          const at = part && !/^(1|true)$/.test(kid(part, 'nvContentPartPr', 'cNvPr')?.getAttribute('hidden') ?? '') ? place() : null;
+          if (!part || !at) return null;
+          const rot = Number(xfrm?.getAttribute('rot') ?? 0) / 60000, on = (name: string) => /^(1|true)$/.test(xfrm?.getAttribute(name) ?? '');
+          const ink = contentPartInk(pkg, drawingPath!, part, { w: at.w * 0.75, h: at.h * 0.75, ...(rot ? { rot } : {}), ...(on('flipH') ? { flipH: true } : {}), ...(on('flipV') ? { flipV: true } : {}) });
+          if (!ink) return null;
+          // (a line's box, with room for its width, can begin before the sheet does: all of them go in by as much)
+          const o = cells.place(at.from), x = Math.max(o.x, -minOf(ink.pieces.map((p) => p.x)) / 0.75), y = Math.max(o.y, -minOf(ink.pieces.map((p) => p.y)) / 0.75);
+          return { ink, placement: at.placement, at: ink.pieces.map((p) => cells.cell(x + p.x / 0.75, y + p.y / 0.75)) };
         });
         foreignPictures += got.skipped;
         reshapedPictures += got.reshaped;
@@ -2808,7 +2859,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const cdoc = target ? pkg.xml(target) : null;
           const from = kid(anchor, 'from'), to = kid(anchor, 'to');
           // (an absoluteAnchor has a place on the sheet and a size instead of cells)
-          const abs = anchor?.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx) : null;
+          const abs = anchor?.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx, cells) : null;
           if (!cdoc || (!from && !abs)) { foreignPictures++; continue; }
           const a = abs ? abs.from : anchorPos(from);
           let w = 480, h = 290;
@@ -2937,7 +2988,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           return false;
         }
         // changed in ChemDraw from Excel: the cell's structure as ChemDraw saved it, where it can be read
-        const contents = cdx && home ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle) ?? null; } catch { return null; } })() : null;
+        let said: ObjectNotes | null = null;
+        const contents = cdx && home ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle, (n) => { said = n; }) ?? null; } catch { return null; } })() : null;
         if (!contents || !home || !contents.atoms.length) { keptOver.add(o); o.over = true; return true; }
         const [c, r] = home;
         // text typed in the cell in Excel, apart from the object, is kept: the object stays over it, as it was kept
@@ -2948,6 +3000,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); keptOverTyped.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
         restored.changed++;
+        oleNotes = added(oleNotes, said);
         return false;
       });
       // (a dashboard holds no embedded objects: those Excel added go to the sheet beside it with the cells)
@@ -3148,6 +3201,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   }
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
+  for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
   if (oleSaid) warnings.push(oleSaid);
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
@@ -3276,7 +3330,7 @@ function anchorPos(el: Element | null): { col: number; colOff: number; row: numb
 }
 
 /** Where a drawing's anchor puts its object: the top-left corner in cells and the size in pixels. */
-function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: number) => number): ReadAnchor | null {
+function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: number) => number, cells = cellFinder(colPx, rowPx)): ReadAnchor | null {
   const ext = kid(anchor, 'ext');
   const extSize = ext ? { w: Number(ext.getAttribute('cx') ?? 0) / PX, h: Number(ext.getAttribute('cy') ?? 0) / PX } : null;
   if (anchor.localName === 'absoluteAnchor') {
@@ -3298,8 +3352,10 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
   const to = kid(anchor, 'to');
   if (anchor.localName === 'twoCellAnchor' && to) {
     const b = anchorPos(to);
-    w = b.colOff - a.colOff; for (let c = a.col; c < b.col; c++) w += colPx(c);
-    h = b.rowOff - a.rowOff; for (let r = a.row; r < b.row; r++) h += rowPx(r);
+    const p = cells.place(a), q = cells.place(b);
+    // (one that ends before it begins is as big as its offsets say)
+    w = b.col < a.col ? b.colOff - a.colOff : q.x - p.x;
+    h = b.row < a.row ? b.rowOff - a.rowOff : q.y - p.y;
   } else if (extSize) ({ w, h } = extSize);
   else return null;
   const editAs = anchor.getAttribute('editAs');

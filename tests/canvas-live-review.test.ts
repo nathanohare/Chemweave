@@ -14,6 +14,7 @@ import { Editor } from '../src/editor/editor';
 import { clearOffset, moveUnit, joinLoose, units } from '../src/editor/arrange';
 import { type PageLook, DEFAULT_PAGE_LOOK, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces } from '../src/page-grid';
 import * as grid from '../src/page-grid';
+import type { Rect } from '../src/geom';
 import { emptyTable } from '../src/table';
 import { labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { readCdxml } from '../src/io/cdxml';
@@ -117,6 +118,23 @@ describe('where a paste goes on the page grid', () => {
     expect(doc.atoms.size).toBe(5);
   });
 
+  it('something put in place of a structure stays there, clear or not, when it is kept inside the edge', async () => {
+    for (const inPlace of [true, false]) {
+      const { doc, ed } = onPages();
+      let beside: number[] = [], ids: number[] = [];
+      doc.edit('Build', () => { beside = chain(doc, 5, 200, 24); });
+      doc.edit('Replace', () => { ids = chain(doc, 5, 200, 12); });
+      pick(ed, ids);
+      const { keepPasteInsideTold } = fromMain(['keepPasteInsideTold'], {
+        doc, editor: ed, units, joinLoose, moveUnit, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces,
+        PASTE_MARGIN: 18, pageLook: DEFAULT_PAGE_LOOK, gridPage: () => doc.page, sameDrawing: () => ({ left: () => false }), placingPage: () => undefined, ask: () => null,
+      });
+      await keepPasteInsideTold(true, inPlace);
+      expect(over(boxOf(ed, ids), boxOf(ed, beside))).toBe(inPlace);
+      expect(crossesWalls(boxOf(ed, ids), wallRect(doc.page!))).toBe(false);
+    }
+  });
+
   it('something that has to move off another object stays on its own page when that has room', () => {
     const { doc, ed } = onPages();
     let ids: number[] = [];
@@ -142,7 +160,7 @@ describe('what is put down without a click', () => {
   const placing = (at: { x: number; y: number }, pages = true) => {
     const { doc, ed } = onPages();
     const deps = {
-      doc, editor: ed, slideContentArea: () => null, gridPage: () => (pages ? doc.page : null), ontoOnePage: (grid as Record<string, unknown>).ontoOnePage, finishTyping: () => {},
+      doc, editor: ed, slideContentArea: () => null, gridPage: () => (pages ? doc.page : null), ontoOnePage: (grid as Record<string, unknown>).ontoOnePage, finishTyping: () => {}, deckNow: () => null,
       renderer: { width: 0, height: 0, toDoc: () => at, useStyle: () => {}, tableLayout: () => ({ width: 130, height: 60 }) },
     };
     return { doc, ...fromMain(['pasteCentre', 'placeTable'], deps) } as { doc: Doc; placeTable: (t: unknown, label: string, top?: unknown) => number };
@@ -156,6 +174,25 @@ describe('what is put down without a click', () => {
       expect(Math.floor(s.y1 / H)).toBe(Math.floor(s.y2 / H));
       expect(Math.min(s.x1, s.y1)).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it('a second table goes clear of the first, not on top of it', () => {
+    const { doc, placeTable } = placing({ x: 250, y: 300 });
+    const [a, b] = [0, 1].map(() => doc.shapes.get(placeTable(emptyTable(3, 3, 10), 'Paste Table'))!);
+    expect(over(a as Rect, b as Rect)).toBe(false);
+    doc.undo();
+    expect(doc.shapes.size).toBe(1);
+  });
+
+  it('a second picture goes clear of the first, unless it was given a place', () => {
+    const { doc, ed } = onPages();
+    const { placePicture } = fromMain(['placePicture'], {
+      doc, editor: ed, finishTyping: () => {}, deckNow: () => null, pasteCentre: () => ({ x: 250, y: 300 }), renderer: { width: 1000, height: 700, view: { scale: 1 } },
+      imageSize: () => ({ w: 100, h: 80 }), dataUrl: () => 'data:image/png;base64,', showableSrc: () => true, flash: () => {},
+    });
+    for (const at of [null, null, { x: 250, y: 300 }]) placePicture(new Uint8Array(), 'image/png', at);
+    const [a, b, c] = [...doc.shapes.values()] as Rect[];
+    expect([over(a, b), over(a, c)]).toEqual([false, true]);
   });
 
   it('a table clear of the page lines, or with no page grid showing, stays in the middle of the window', () => {
@@ -331,7 +368,7 @@ describe('floating toolboxes', () => {
     let st: any = { places };
     const work = { getBoundingClientRect: () => new DOMRect(0, 60, size.right, 600) };
     const self: any = Object.assign(Object.create(Toolboxes.prototype), {
-      frames, watchRows() {}, render() { for (const [id, f] of frames) if (!st.places[id].corner) { f.style.left = `${st.places[id].x}px`; f.style.top = `${st.places[id].y}px`; } self.keepOnScreen(); },
+      frames, found: new Set(), watchRows() {}, render() { for (const [id, f] of frames) if (!st.places[id].corner) { f.style.left = `${st.places[id].x}px`; f.style.top = `${st.places[id].y}px`; } self.keepOnScreen(); },
       hooks: { get: () => st, set: (x: unknown) => { st = x; }, work: () => work, folded: () => undefined },
     });
     const resize = (right: number, window: number) => { size.right = right; vi.stubGlobal('innerWidth', window); self.keepOnScreen(); };
@@ -373,6 +410,19 @@ describe('floating toolboxes', () => {
     const st = defaultToolboxes();
     const read = (past: unknown) => parseToolboxes(JSON.parse(JSON.stringify({ ...st, places: { ...st.places, structure: { ...at(1240, 70), past } } }))).places.structure.past;
     expect([read(true), read('yes'), read(undefined)]).toEqual([true, undefined, undefined]);
+  });
+
+  it('one of your own put over a dock stays there too when the settings are read again', () => {
+    const st = parseToolboxes(JSON.parse(JSON.stringify({ own: [{ id: 'own-1', title: 'Mine' }], places: { 'own-1': at(1240, 70, { past: true }) } })));
+    expect(st.places['own-1']).toMatchObject({ x: 1240, past: true });
+  });
+
+  it('the side panel, dragged by hand, goes as little as it has to when the window is narrower', () => {
+    const t = floating({ details: [304, 340] }, { details: at(1000, 90) }, { right: 1300, window: 1300 });
+    t.self.render();
+    t.self.frames.get('details').classList.remove('ss-empty');
+    t.resize(1100, 1100);
+    expect(t.rect('details').x1).toBe(1100 - 304);
   });
 
   it('clearSpot says when nothing is free', () => {
@@ -462,6 +512,14 @@ describe('dashed lines after saving and opening', () => {
     const xml = writeCdxml(doc, { name: 'a.cdxml' });
     expect(dashes(readCdxml(xml).doc)).toEqual([undefined, 5, undefined, undefined]);
     expect(dashes(readCdxml(cdxToCdxml(cdxmlToCdx(xml))).doc)).toEqual([undefined, 5, undefined, undefined]);
+  });
+
+  it('keep them when the hash spacing of the drawing changes, too', () => {
+    const doc = new Doc();
+    build(doc);
+    const again = readCdxml(writeCdxml(doc, { name: 'a.cdxml' }));
+    again.doc.edit('Style', () => { again.doc.style = { ...again.doc.style, hashSpacing: 4 }; });
+    expect(dashes(readCdxml(writeCdxml(again.doc, { name: 'a.cdxml' })).doc)).toEqual(dashes(again.doc));
   });
 
   it("keep them too when drawn in another program's file, whose own dashed lines follow its Hash Spacing", () => {

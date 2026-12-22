@@ -13,9 +13,13 @@ name: Fix tests
 # editing the description or changing the base branch (but not editing the title). The
 # concurrency group is on the job, so a run that is skipped never cancels one that is running.
 # The 30 minutes allow for a base run that hangs and is then run again one file at a time.
+# A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
+# marked ready for review, which starts the real run (ready_for_review). Why (2026-12-21): about 300 runs of draft
+# pull requests filled the queue and held up every merge; builders run `npm run precheck` before
+# each push anyway. See tests/ci-workflows.test.ts, "draft pull requests".
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited, ready_for_review]
 
 permissions:
   contents: read
@@ -27,7 +31,8 @@ jobs:
     # than "no failing test" changes nothing here, and an edit matters only when the description
     # changed or the base branch did (not the title)
     if: >-
-      !(github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository)
+      !github.event.pull_request.draft
+      && !(github.head_ref == 'staging' && github.event.pull_request.head.repo.full_name == github.repository)
       && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'no failing test')
       && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
     # on the job, not the workflow: a run whose job is skipped above never joins the group, so a

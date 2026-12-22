@@ -22,6 +22,7 @@ import { baseName } from './path-name';
 import { PASSWORD_NOTE, passwordKind, odfWithPassword } from './ooxml';
 import { sdHeader, sdTitle, sdValue } from './sd-text';
 import { withoutBom } from '../text/bom';
+import { guessCodePage } from '../text/code-page';
 
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
@@ -176,25 +177,6 @@ function decodeWith(bytes: Uint8Array, encoding: string | undefined, guess: bool
   } catch {
     return new TextDecoder(guess ? guessCodePage(bytes) : 'windows-1252').decode(bytes);
   }
-}
-
-/**
- * The Windows code page of 8-bit text that isn't UTF-8: Cyrillic (windows-1251) when most of the
- * letters past ASCII are in runs of three or more made mostly of the bytes C0 to FF (whole words:
- * А to я are those bytes there), else Western European (windows-1252), whose accented letters
- * sit one or two at a time among ASCII ones (café, Größe). Bytes 80 to A0 are punctuation and
- * spaces in both (“ ” … and the no-break space), not letters, and part of no word.
- */
-function guessCodePage(bytes: Uint8Array): string {
-  let letters = 0, inRuns = 0, run = 0, upper = 0;
-  for (let i = 0; i <= bytes.length; i++) {
-    const b = i < bytes.length ? bytes[i] : 0;
-    if (b > 0xa0) { letters++; run++; if (b >= 0xc0) upper++; continue; }
-    if (run >= 3 && upper * 3 >= run * 2) inRuns += run;
-    run = 0;
-    upper = 0;
-  }
-  return letters && inRuns * 2 >= letters ? 'windows-1251' : 'windows-1252';
 }
 
 // ---------------------------------------------------------------- CSV
@@ -553,16 +535,30 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
     names.push([c, h || `Column ${c + 1}`]);
   }
   const titleCol = names.find(([, h]) => TITLE_HEAD.test(h))?.[0];
+  // the structure column's own header, for text typed there in place of a structure ("pending"). A
+  // text alone in its row over the first structure is a note or a renamed header, unless the column is headed Structure
+  const colHead = headRow >= 0 ? s.shownText(headRow, col).trim() : '', headed = headRow >= 0 && isHead(headRow, col);
   const out: string[] = [];
   // (as Save As MOL writes a drawing: writeMolFile)
   const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
   const last = Math.max(s.lastRow, s.lastDataRow);
   // (from under the header: records with no structure above the first drawn one are records too)
+  const items = (r: number) => names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
+  // (the row of the last record written)
+  let lastRecord = -1;
+  // (and of the last one that is a record whatever is in the structure column: one with a structure or another item)
+  let lastSure = last;
+  while (lastSure > headRow && !s.cell(lastSure, col)?.structure && !items(lastSure).length) lastSure--;
   for (let r = headRow + 1; r <= last; r++) {
     const st = s.cell(r, col)?.structure;
     // (the title column's text is the record's title, not a data item; another column of the same header is one)
-    const data = names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
+    const data = items(r);
+    // (nor is one alone in its row under the table, with an empty row between it and the last record: a footnote)
+    const note = !data.length && ((r < first && !headed) || (lastRecord >= 0 && r > lastRecord + 1 && r > lastSure));
+    const instead = st || note ? '' : sdValue(sdfItemText(s, r, col));
+    if (instead) data.push([colHead || 'Structure', instead]);
     if (!st && !data.length) continue;
+    lastRecord = r;
     // a record read from an SD file goes back as it was while its drawing is unchanged; any other
     // is written as a file molfile (labels kept as aliases, abbreviations as superatom groups)
     let mb = st?.source && structurePrint(st.contents) === st.source.print ? st.source.molblock

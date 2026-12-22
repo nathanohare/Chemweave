@@ -14,12 +14,13 @@ A design is a single page. For several pages, use [Presentation](slides.md) inst
 
 <!-- index: Design ribbon -->
 
-The ribbon over the page has three tabs, and two more that show only while their kind of object is selected.
+The ribbon over the page has four tabs, and two more that show only while their kind of object is selected.
 
 | Tab | Groups |
 |---|---|
 | **Home** | **Clipboard**, **Shapes and Icons** (opens the library on the left), **Format Favorites**, **Shape Styles** (styles, **Effects** and **Fill**) and **Arrange** (rotate, flip, group, order, align, distribute and the Selection Pane) |
 | **Insert** | **Insert** (Text Box, Picture, Table, Chart, Diagram, Symbol and References), **Connect** (Connector and Elbow) and **Chemistry** (Smart Scheme and Energy Diagram) |
+| **Draw** | A pen and a highlighter: [Drawing and highlighting by hand](drawing.md#drawing-and-highlighting-by-hand) |
 | **Page** | **Page** (Page Size, Background, Grid and Guides), **Show** (Warnings and Analysis in the side panel) and **Share** (Export PDF, Export Picture and Check for Journal) |
 | **Shape Format** | Shows while a shape is selected: Shape Styles, Effects, Fill and Picture Fill |
 | **Picture Format** | Shows while a picture is selected: Crop, Picture Format and Alt Text |

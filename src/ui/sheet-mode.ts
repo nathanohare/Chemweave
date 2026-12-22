@@ -5,12 +5,14 @@
 // cell holds and how its value was worked out.
 
 import { cssEscape, tickMenuItems } from './escape';
+import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
+import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
@@ -61,7 +63,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
-import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
+import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
@@ -76,6 +78,8 @@ import type { Tab } from '../workspace';
 import { paintCells, type RunLook } from '../format-painter';
 import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favorites';
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
+import { isSheetInk, recolorSheetInk, sheetInkLine, sheetInkLook, sheetInkOf, turnedInk, type SheetInk } from '../sheet/sheet-ink';
+import { PageInk, type InkPens } from './page-ink';
 import { SheetLook, themeColourGrid } from './sheet-look-ui';
 import { SheetOutline } from './sheet-outline-ui';
 import { SheetSparklines } from './sheet-sparkline-ui';
@@ -123,6 +127,8 @@ export interface ClipboardCells {
 
 export interface SheetModeHost {
   flash(msg: string, ms?: number): void;
+  /** The Draw tab's pens. */
+  ink?: InkPens;
   /** Open the drawing tools on a structure (null to draw a new one). `done` gets the drawing, or null when cancelled. */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void): void;
   /** A key the sheet doesn't use itself (menu commands, hotkeys). True when it did something. */
@@ -222,7 +228,7 @@ export class SheetMode {
     // the shared Font group in the ribbon (done once for the page; main.ts usually has already)
     installFontGroups();
     this.chem = chem;
-    this.pictures = new StructurePictures(() => this.book?.drawingStyle ?? ({} as DocStyle));
+    this.pictures = new StructurePictures(() => this.book?.drawingStyle);
     const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
     this.nameBox = $('#sh-name');
     this.bar = $('#sh-formula');
@@ -337,7 +343,57 @@ export class SheetMode {
     this.dashUi = new DashboardUi({ view: this.view, charts: this.charts, flash: (m, ms) => this.host.flash(m, ms) });
     this.wireFormulaBar();
     this.wireRibbon();
+    if (this.host.ink) this.pageInk = this.inkOn(this.host.ink);
   }
+
+  /** The Draw tab's tools on the cells. */
+  pageInk: PageInk | null = null;
+
+  /** Whether the sheet can be drawn on (a dashboard is made of tiles). */
+  canInk(): boolean { return !!this.view.sheet && !this.view.sheet.dashboard; }
+
+  private inkOn(pens: InkPens): PageInk {
+    const v = this.view, PT = 0.75;
+    // (a line is measured in the pane it starts in, frozen or scrolled, all the way)
+    let pane: { row: number; col: number } | undefined, drawnIn = pane;
+    const inks = (ids: number[], label: string, change: (o: SheetInk) => SheetObject | null) => {
+      const which = new Set(ids);
+      v.setObjects(label, (list) => list.flatMap((o) => { if (!which.has(o.id) || !isSheetInk(o)) return [o]; const got = change(o); return got ? [got] : []; }));
+    };
+    const at = (x: number, y: number) => v.anchorAt(x * v.zoom, y * v.zoom);
+    return new PageInk({
+      el: v.scroller,
+      ready: () => this.canInk(),
+      page: () => v.sheet,
+      waiting: () => !!v.painter,
+      begin: (x, y, tool) => { v.commitEdit(); v.pickObject(null); v.focus(); pane = tool === 'eraser' ? undefined : v.paneCell(x, y); },
+      on: (x, y) => v.onCells(x, y) && v.objectPane(x, y) !== null,
+      pane: (x, y) => v.objectPane(x, y),
+      toPage: (x, y) => { const p = v.sheetPoint(x, y, pane); return { x: p.x * PT, y: p.y * PT }; },
+      toClient: (p) => v.windowPoint(p.x / PT, p.y / PT),
+      scale: () => v.zoom / PT,
+      lines: () => (v.sheet?.objects ?? []).filter(isSheetInk).map((o) => { const p = v.placeOf(o); return { id: o.id, width: sheetInkLine(o).width, pts: turnedInk(o).map((q) => ({ x: q.x + p.x * PT, y: q.y + p.y * PT })) }; }),
+      add: (s, pasted) => {
+        const got = s.flatMap((x) => sheetInkOf(x, at) ?? []);
+        if (got.length) v.setObjects(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (list) => [...list, ...got]);
+        return got.map((o) => o.id);
+      },
+      snap: (stroke, look) => {
+        const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => { const q = { x: p.x / PT, y: p.y / PT }; return drawnIn ? v.pointSeen(q, drawnIn) : q; })) : [];
+        if (cells.length) this.edit('Fill Color', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
+        return cells.length > 0;
+      },
+      remove: (ids) => inks(ids, 'Erase Ink', () => null),
+      move: (ids, dx, dy) => inks(ids, 'Move', (o) => ({ ...o, at: v.anchorMoved(o, dx / PT, dy / PT) })),
+      recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch, (dx, dy) => v.anchorMoved(o, dx, dy))),
+      lookOf: (id) => { const o = v.sheet?.objects.find((x) => x.id === id); return isSheetInk(o) ? sheetInkLook(o) : null; },
+      preview: (p) => { if (!p) { drawnIn = pane; pane = undefined; } v.inkPreview = p; v.render(); },
+      zoom: (k) => v.setZoom(v.zoom * k),
+    }, pens);
+  }
+
+  /** The Draw tab's tool changed. */
+  inkTool(): void { this.pageInk?.refresh(); }
 
   get book(): Workbook | null {
     return this.tab?.book ?? null;
@@ -350,12 +406,14 @@ export class SheetMode {
     if (this.tab && this.tab !== tab) this.leave();
     // a PivotTable's Fields window belongs to the sheet it was opened on
     if (!tab?.book) this.pivots.hideFields();
+    if (this.tab !== tab) this.pageInk?.clear();
     this.tab = tab;
     const wb = tab?.book ?? null;
     if (wb) {
       wb.chem = this.chem;
       wb.onChange = () => {
         this.view.refresh();
+        this.pageInk?.update();
         this.host.changed();
         this.schedulePanel();
       };
@@ -858,7 +916,7 @@ export class SheetMode {
           else this.host.flash('Dashboard tiles support scatter, line, column, bar, area, pie, Sankey, treemap and decomposition tree charts. Insert this chart type on a sheet instead.', 5000);
         } else this.charts.insert(name.slice(6) as ChartKind);
         break;
-      case 'chart-gallery': this.chartGallery.toggle(this.ribbon.querySelector<HTMLElement>('[data-sh="chart-gallery"]')); break;
+      case 'chart-gallery': this.chartGallery.toggle(buttonFor('chart-gallery', { kind: 'sh' }) ?? this.ribbon.querySelector<HTMLElement>('[data-sh="chart-gallery"]')); break;
       case 'dash-add-chart': void this.dashUi.addTile('chart'); break;
       case 'dash-add-kpi': void this.dashUi.addTile('kpi'); break;
       case 'dash-add-table': void this.dashUi.addTile('table'); break;
@@ -876,11 +934,11 @@ export class SheetMode {
       case 'chart-copy': void this.charts.copyPicture(); break;
       case 'chart-save': void this.charts.savePicture(); break;
       case 'chart-delete': this.charts.deleteChart(); break;
-      case 'copy': if (this.charts.chart) void this.charts.copyPicture(); else if (v.selectedObject) this.host.flash('Use Duplicate on the right-click menu to copy a picture or shape.'); else void this.copy(); break;
+      case 'copy': if (this.pageInk?.copy(null, false)) break; if (this.charts.chart) void this.charts.copyPicture(); else if (v.selectedObject) this.host.flash('Use Duplicate on the right-click menu to copy a picture or shape.'); else void this.copy(); break;
       // a chart or picture isn't cut (a paste can't bring it back): cells under it aren't either
-      case 'cut': if (this.charts.chart || v.selectedObject) this.host.flash('Cut works on cells. Use Copy for a picture of this, or Delete to remove it.'); else void this.copy(true); break;
+      case 'cut': if (this.pageInk?.copy(null, true)) break; if (this.charts.chart || v.selectedObject) this.host.flash('Cut works on cells. Use Copy for a picture of this, or Delete to remove it.'); else void this.copy(true); break;
       case 'paste': void this.paste(null); break;
-      case 'clear-contents': v.clearSelection(); break;
+      case 'clear-contents': if (!this.pageInk?.erase()) v.clearSelection(); break;
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
       // (as in Excel, an edit ends a pending Cut)
       // (every area of the selection, in one step, as the formatting commands go over them)
@@ -1429,7 +1487,7 @@ export class SheetMode {
     const v = this.view;
     const R = v.sel.range;
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
-    if (!kind) { const b = this.ribbon.querySelector('[data-sh=insert]')!.getBoundingClientRect(); this.insertMenu(b.left, b.bottom + 2); return; }
+    if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
     const n = kind === 'row' ? Math.min(R.r2, R.r1 + 999) - R.r1 + 1 : Math.min(R.c2, R.c1 + 199) - R.c1 + 1;
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
     if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
@@ -1443,7 +1501,7 @@ export class SheetMode {
     const v = this.view;
     const R = v.sel.range;
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
-    if (!kind) { const b = this.ribbon.querySelector('[data-sh=delete]')!.getBoundingClientRect(); this.deleteMenu(b.left, b.bottom + 2); return; }
+    if (!kind) { const b = under('delete', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.deleteMenu(b.left, b.bottom); return; }
     const s = v.sheet!;
     const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
     const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
@@ -2601,9 +2659,11 @@ export class SheetMode {
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
-    const pick = () => objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
-    const on = opts.selection && !sel ? [] : opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
-    return cropSheetPictures(on, pixels, s, progress);
+    const what = { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' };
+    // (which objects are on the pages, and which pieces are, both worked out with that sheet the one measured)
+    const pick = () => ({ on: opts.selection && !sel ? [] : objectsPrinted(s, this.printDeps(), what), printed: onPrintedPage(s, this.printDeps(), what) });
+    const { on, printed } = opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
+    return cropSheetPictures(on, pixels, s, progress, printed);
   }
 
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */
@@ -2647,7 +2707,12 @@ export class SheetMode {
     } else if (got.own) {
       try {
         const o = JSON.parse(got.own);
-        if (o?.kind === OWN_KIND) block = reviveBlock(o.block, o.book, wb);
+        if (o?.kind === OWN_KIND) {
+          block = reviveBlock(o.block, o.book, wb);
+          const drawn = (x: CellBlock) => x.cells.reduce((n, row) => n + row.filter((c) => c?.structure).length, 0);
+          const lost = drawn(o.block) - drawn(block);
+          if (lost) this.host.flash(`${lost === 1 ? 'A structure' : `${lost} structures`} on the clipboard could not be read, so ${lost === 1 ? 'its cell is' : 'their cells are'} pasted without ${lost === 1 ? 'it' : 'them'}.`, 7000);
+        }
       } catch {
         block = null;
       }
@@ -2694,6 +2759,9 @@ export class SheetMode {
     const wb = this.book;
     if (!s || !wb) return;
     v.commitEdit();
+    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
+    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
+    if (v.sheet !== s) return;
     // (the cell and range asked for: reading the clipboard can take a while, and another sheet be showing by then)
     const at = { ...v.sel.active };
     const R = { ...v.sel.range };
@@ -3025,6 +3093,7 @@ export class SheetMode {
   // ---------------------------------------------------------------- the side panel and ribbon state
 
   private selectionChanged(): void {
+    this.pageInk?.update();
     this.showActive();
     this.analysis.selectionChanged();
     this.pivots.selectionChanged();
@@ -3051,6 +3120,7 @@ export class SheetMode {
     document.querySelector<HTMLElement>('#formula-bar')!.hidden = on || !formulaBarPrefs.shown;
     tab('home').hidden = on;
     tab('formulas').hidden = on;
+    tab('draw').hidden = on;
     tab('data').hidden = on;
     tab('dashboard').hidden = !on;
     if (!on) {
@@ -3063,7 +3133,7 @@ export class SheetMode {
     const t = this.view.dash.pickedTile;
     const chart = t?.kind === 'chart';
     tab('chart').hidden = !chart;
-    if (this.dashShown !== s || selected === 'home' || selected === 'formulas' || selected === 'data' || selected === 'pivot' || selected === 'table' || (selected === 'chart' && !chart)) this.showRibbonTab('dashboard');
+    if (this.dashShown !== s || selected === 'home' || selected === 'formulas' || selected === 'draw' || selected === 'data' || selected === 'pivot' || selected === 'table' || (selected === 'chart' && !chart)) this.showRibbonTab('dashboard');
     if (chart && this.chartShown !== t.id) this.showRibbonTab('chart');
     this.chartShown = chart ? t.id : null;
     this.dashShown = s;
@@ -3451,11 +3521,17 @@ export function ownClipText(block: CellBlock, wb: Workbook): string {
  * is pasted with it, as from a copy that never left the program.
  */
 export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+  // (another program can write to the clipboard under this name: cells that aren't laid out as ours are not taken)
+  const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1;
+  if (!count(b.rows) || !count(b.cols) || b.cells.length > b.rows || b.cells.some((row) => !Array.isArray(row) || row.length > b.cols)) throw new Error('not cells copied here');
   const out: CellBlock = {
     ...b,
     cells: b.cells.map((row) => row.map((c) => {
-      if (!c) return undefined;
-      const out = { ...c, structure: c.structure ? makeStructure(c.structure.contents, c.structure.source) : undefined };
+      if (!c || typeof c !== 'object') return undefined;
+      // (a structure only when every object in it is sound, as a drawing pasted is checked)
+      const drawn = c.structure ? soundContents(c.structure.contents) : null;
+      const out = { ...c, structure: drawn ? makeStructure(drawn, c.structure!.source) : undefined };
+      if (out.input !== undefined && typeof out.input !== 'string') delete out.input;
       // (a rich value's pointer only as a whole number from 1, and its input only as text)
       const rich = c.rich as { vm?: unknown; input?: unknown } | undefined;
       if (rich !== undefined && !(rich && typeof rich === 'object' && Number.isInteger(rich.vm) && (rich.vm as number) >= 1 && (rich.input === undefined || typeof rich.input === 'string'))) delete out.rich;

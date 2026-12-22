@@ -16,7 +16,7 @@
 // data by its Word integration's source, EndNote's record by its XML export format.
 
 import { parseNoDoctype } from '../io/xml';
-import { cleanRef, newRefId, surname, type RefType, type Reference } from './references';
+import { cleanRef, findDuplicate, newRefId, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -74,7 +74,7 @@ export interface CiteLive {
  */
 export interface BibLive {
   code?: string;
-  entries?: { label: string; pieces: { text: string; italic?: boolean; bold?: boolean; underline?: boolean; sup?: boolean; sub?: boolean; link?: string }[] }[];
+  entries?: { label: string; pieces: { text: string; italic?: boolean; bold?: boolean; underline?: boolean; smallCaps?: boolean; sup?: boolean; sub?: boolean; link?: string }[] }[];
   for?: string;
 }
 
@@ -140,6 +140,11 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
   });
 }
 
+/** Whether a reference has any detail (a title, authors, a year…), not only its type and its manager's link. */
+export function hasDetails({ id: _i, type: _t, live: _l, ...said }: Reference): boolean {
+  return Object.values(said).some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
+}
+
 /** A family and given name for CSL ("Fulmer, Gregory R." → family Fulmer, given Gregory R.). */
 function cslName(a: string): Json {
   if (!a.includes(',')) return { literal: a };
@@ -194,7 +199,10 @@ function fromCslCitation(app: CiteManager, json: Json): ManagerCite {
     const id = str(it.id) || str(data.id) || newRefId();
     const uris = (Array.isArray(it.uris) ? it.uris : Array.isArray(it.uri) ? it.uri : []).map(str).filter(Boolean);
     const ref = refFromCsl(data);
-    ref.live = { app, id, ...(uris.length ? { uris } : {}), item: data };
+    // (a code that names its item without its details says nothing of them: no details are kept, rather than empty ones that would stand for them)
+    // (nor does one with only empty values; one that says only what no field here holds, an ISBN say, is kept to go back as it came)
+    const says = Object.entries(data).some(([k, v]) => k !== 'id' && k !== 'type' && v !== undefined && v !== null && v !== '' && !(typeof v === 'object' && !Object.keys(v).length));
+    ref.live = { app, id, ...(uris.length ? { uris } : {}), ...(says ? { item: data } : {}) };
     const { id: _i, itemData: _d, uris: _u, uri: _u2, ...extra } = it;
     items.push({ ref, extra });
   }
@@ -366,8 +374,7 @@ export function placeRef(refs: Reference[], got: Reference): string {
   // one of ours, written for the manager under its own id
   const ours = refs.find((r) => !r.live && r.id === link.id && !otherWork(r, got));
   if (ours) return ours.id;
-  const doi = got.doi.toLowerCase();
-  const same = refs.find((r) => (doi ? r.doi.toLowerCase() === doi : !!got.title && r.title.trim().toLowerCase() === got.title.trim().toLowerCase() && r.year === got.year));
+  const same = findDuplicate(refs, got);
   if (same) { same.live ??= link; return same.id; }
   if (refs.some((r) => r.id === got.id)) got.id = newRefId(refs.map((r) => r.id));
   refs.push(got);
@@ -375,6 +382,19 @@ export function placeRef(refs: Reference[], got: Reference): string {
 }
 
 // ---------------------------------------------------------------- fields: writing
+
+/**
+ * A citation changed to cite `refs`, with what it said of each reference it still cites kept (its page
+ * numbers, and the words before and after it). Its manager's own code and text go with the change, and stay
+ * where it cites the same references as before.
+ */
+export function citeRefs(was: { refs?: string[]; live?: CiteLive }, refs: string[]): { kind: 'cite'; refs: string[]; live?: CiteLive } {
+  if (!was.live) return { kind: 'cite', refs };
+  if (was.refs?.join('\n') === refs.join('\n')) return { kind: 'cite', refs, live: was.live };
+  const { app, id, items } = was.live;
+  const kept = Object.fromEntries(Object.entries(items ?? {}).filter(([k]) => refs.includes(k)));
+  return { kind: 'cite', refs, live: { app, ...(id ? { id } : {}), ...(Object.keys(kept).length ? { items: kept } : {}) } };
+}
 
 /** How a citation is written for a manager: the field's instruction, and (EndNote) its data. */
 export interface CiteOut { instr: string; data?: string; tag?: string }

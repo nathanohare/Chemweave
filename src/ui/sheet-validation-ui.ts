@@ -92,7 +92,7 @@ export class SheetValidation {
       const input = src ? valueInput(src.sheet.value(src.row, src.col)) : asInput(t);
       this.host.edit('Pick From Drop-down List', (sh) => sh.setTyped(r, c, input));
       this.host.view.focus();
-    }] as [string, () => void]));
+    }] as [string, () => void]), { asTyped: true });
     m.classList.add('sh-drop');
     m.style.minWidth = `${Math.max(80, (this.host.view.screenRect(r, c)?.width ?? 80))}px`;
     // the cell's own value starts picked

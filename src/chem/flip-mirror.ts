@@ -33,17 +33,23 @@ const showsStereo = (smi: string): boolean => /[@/\\]/.test(smi);
  * SMILES differ. Also true when the engine can't read either (`smiles` gives null or fails), so
  * the warning is given as before, never lost, and when the engine reads no configuration at all
  * before the flip: the chirality is then one it can't read (an allene drawn with a wedge, a biaryl
- * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image; and so
- * when the structures show such an axis beside a configuration the engine does read.
+ * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image. An axis
+ * whose Ra or Sa is worked out here (axial.ts) is compared instead, beside any the engine reads:
+ * 'axis' when only such an axis changed (with stereocentres kept, a diastereomer).
  */
-export async function flipMadeOtherMolecule(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<boolean> {
+export async function flipMadeOtherMolecule(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<boolean | 'axis'> {
   const [a, b] = await read(before, after, smiles);
-  return !a || !b || a !== b || !showsStereo(a) || hasAxis(before);
+  if (!a || !b || a !== b) return true;
+  // (one ring of a biaryl flipped on its own, the ring with the wedge, leaves the axis as it was)
+  const was = axesOf(before);
+  if (was === '') return !showsStereo(a);
+  const now = axesOf(after);
+  return was === null || now === null || (was !== now && 'axis');
 }
 
-/** Whether the structures show an axis of chirality the engine can't read (an allene or a biaryl drawn with a wedge), beside any it can. */
-function hasAxis(molblock: string): boolean {
-  try { const t = axialTags(molblock); return t.atoms.length > 0 || t.bonds.length > 0; } catch { return true; }
+/** The axes of chirality the engine can't read (an allene's or a biaryl's, drawn with a wedge) and their labels, as one text: empty for none, null when they can't be read. */
+function axesOf(molblock: string): string | null {
+  try { const t = axialTags(molblock, [], true); return [...t.atoms, ...t.bonds].map((x) => x.join(' ')).join(';'); } catch { return null; }
 }
 
 /**

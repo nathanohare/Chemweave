@@ -5,9 +5,8 @@
 // Count (Ctrl+Shift+G) with pages, words, characters, paragraphs and lines.
 
 import * as rt from '../richtext';
-import type { TextRun } from '../model';
 import type { DocFile } from '../document/doc-file';
-import { countDocument } from '../document/word-count';
+import { countDocument, countText } from '../document/word-count';
 import { keepDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
@@ -21,6 +20,8 @@ export interface DocProofingHost {
   speller(): Speller | null;
   /** The misspelled words and chemistry slips in the document's text (offsets in its text). */
   checks(): { spell: [number, number][]; issues: Issue[] };
+  /** The text selected another way than in the editor (table cells dragged across, text with similar formatting), as counted; null for none. */
+  pickedText?(): string | null;
   addWord(word: string): void;
   ignoreWord(word: string): void;
   /** Select some of the document's text and scroll it into view. */
@@ -41,9 +42,9 @@ export interface ProofProblem {
   issue?: Issue;
 }
 
-/** The text between two places as it reads: without the text tracked as deleted. */
-function readsAs(runs: TextRun[], start: number, end: number): string {
-  return rt.plainText(proofedRuns(rt.sliceRuns(runs, start, end)).runs);
+/** The text between two places as it reads: without the text tracked as deleted (or ink's anchors). */
+function readsAs(f: DocFile, start: number, end: number): string {
+  return rt.plainText(proofedRuns(rt.sliceRuns(f.t.runs, start, end), f.ed.isAnchor).runs);
 }
 
 /** Every problem in the document's text, in order: spelling, grammar and chemistry formatting. */
@@ -137,18 +138,20 @@ export class DocProofingUI {
     // a selection in a text box, a note or a table cell counts as one in the body does (one in a header or footer, the document)
     const ed = f.textEd;
     const sel: [number, number] | undefined = !f.box?.hf && !ed.collapsed ? [ed.start, ed.end] : undefined;
-    const c = countDocument(sel && f.box ? { runs: ed.t.runs, objects: f.t.objects } : f.t, extras, sel, f.review);
+    const wide = this.host.pickedText?.() ?? null;
+    const picked = !!sel || wide !== null;
+    const c = wide !== null ? countText(wide) : countDocument(sel && f.box ? { runs: ed.t.runs, objects: f.t.objects } : f.t, extras, sel, f.review);
     const row = (label: string, v: number | string) => `<tr><th scope="row">${label}</th><td>${typeof v === 'number' ? v.toLocaleString() : v}</td></tr>`;
-    box.title = sel ? 'Word Count (selection)' : 'Word Count';
+    box.title = picked ? 'Word Count (selection)' : 'Word Count';
     box.body.innerHTML = `<table class="wc-table">
-      ${sel ? '' : row('Pages', pages)}
+      ${picked ? '' : row('Pages', pages)}
       ${row('Words', c.words)}
       ${row('Characters (no spaces)', c.chars)}
       ${row('Characters (with spaces)', c.charsWithSpaces)}
       ${row('Paragraphs', c.paras)}
-      ${sel ? '' : row('Lines', lines)}
+      ${picked ? '' : row('Lines', lines)}
     </table>
-    <label class="wc-extras"><input type="checkbox" name="extras" ${extras ? 'checked' : ''} ${sel ? 'disabled' : ''}/> Include text boxes, footnotes and endnotes</label>
+    <label class="wc-extras"><input type="checkbox" name="extras" ${extras ? 'checked' : ''} ${picked ? 'disabled' : ''}/> Include text boxes, footnotes and endnotes</label>
     <div class="wc-buttons"><button type="button" class="wc-close">Close</button></div>`;
     box.body.querySelector('input[name="extras"]')!.addEventListener('change', () => this.wordCount(pages, lines));
     box.body.querySelector('.wc-close')!.addEventListener('click', () => { box.close(); this.host.focus(); });
@@ -167,7 +170,7 @@ export class DocProofingUI {
     const speller = this.host.speller();
     if (this.grammar && this.grammarOf?.t !== f.t) {
       // (without the text tracked as deleted, so a word replaced reads as the new word)
-      const read = proofedRuns(f.t.runs);
+      const read = proofedRuns(f.t.runs, f.ed.isAnchor);
       const plain = rt.plainText(f.t.runs);
       this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : plain).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
     }
@@ -387,7 +390,7 @@ export class DocProofingUI {
   private change(p: ProofProblem, to: string | undefined): void {
     const f = this.host.file();
     if (!f || to === undefined || !this.stillThere(p)) return;
-    const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f.t.runs, p.start, p.end)) : to }]);
+    const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f, p.start, p.end)) : to }]);
     const shift = this.shiftFor(f, edits);
     f.ed.fix(edits, p.issue ? 'fix' : 'spell');
     this.moveSkipped(shift);
@@ -400,8 +403,8 @@ export class DocProofingUI {
     const f = this.host.file();
     if (!f || to === undefined || !this.stillThere(p)) return;
     // (the words as they read, without letters deleted with Track Changes)
-    const word = readsAs(f.t.runs, p.start, p.end);
-    const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f.t.runs, q.start, q.end) === word && q.message === p.message);
+    const word = readsAs(f, p.start, p.end);
+    const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f, q.start, q.end) === word && q.message === p.message);
     const edits = keepDeleted(f.t.runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
     const shift = this.shiftFor(f, edits);
     f.ed.fix(edits, 'spell');

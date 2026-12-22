@@ -125,6 +125,39 @@ describe('the structure box put above a spectrum it fits no blank space on', () 
     expect(placeOf()).toBe('beside');
     expect(spectra[1].pages).toBeUndefined();
   });
+
+  it('names each setting’s × as a command, with the setting’s name', async () => {
+    const f = fixture();
+    const p = await SiProject.open(f);
+    const c = p.compounds[0];
+    const spectra = (c.data.values as { spectra: Record<string, unknown>[] }).spectra;
+    spectra.splice(0, spectra.length, { file: 'moved.pdf', type: 'IR', layout: { struct_place: 'beside' }, pages: { 1: { per_page: 2, x: 0.3, y: 0.4 } } });
+    f.files.set(`${c.folder}/spectra/moved.pdf`, new Uint8Array([37, 80, 68, 70, 5]));
+    const page = new SiSpectraPage({
+      project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+      pdfPages: async () => [{ src: 'data:image/png;base64,AAAC', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => null,
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
+    });
+    const found = (): HTMLElement[] => [...page.el.querySelectorAll<HTMLElement>('.si-spectra-reset')];
+    for (let i = 0; i < 100 && found().length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(found().map((x) => [x.getAttribute('aria-label'), x.title])).toEqual([
+      ['Reset Per Page', 'Use the Spectra section’s setting'],
+      ['Reset Place', 'Put the box back in its automatic position'],
+    ]);
+    // (every setting set for this spectrum: each × has a name of its own, in Title Case)
+    spectra[0].pages = { 1: {
+      per_page: 2, orientation: 'landscape', header_line: true, auto_crop: true, spectrum_frame: true, spectrum_frame_width: 1, spectrum_frame_color: '#111111',
+      struct_box: true, struct_place: 'on', corner: 'top-left', struct_scale: 1, auto_shrink: true, auto_min_scale: 0.5, id_size: 9, id_bold: true,
+      caption: true, caption_size: 9, struct_bg: '#ffffff', struct_frame: true, struct_frame_width: 1, struct_frame_color: '#111111',
+    } };
+    delete spectra[0].layout;
+    (page as unknown as { renderSettings(): void }).renderSettings();
+    const names = found().map((x) => x.getAttribute('aria-label')!);
+    expect(names).toHaveLength(21);
+    expect(new Set(names).size).toBe(21);
+    for (const n of names) expect(n).toMatch(/^Reset [A-Z][A-Za-z]*(?:[ -](?:to|and|[A-Z][A-Za-z]*))*$/);
+    expect(names).toEqual(expect.arrayContaining(['Reset Auto-Crop', 'Reset Frame Width', 'Reset Box Frame Width', 'Reset Frame Color', 'Reset Box Frame Color']));
+  });
 });
 
 describe('the spectra page’s Go To Data Page button', () => {

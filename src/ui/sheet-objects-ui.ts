@@ -9,6 +9,8 @@ import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet } from '../sheet/workbook';
 import { SheetObject, ShapeKind, SHAPE_NAMES, newObjectId, objectLook, isLine } from '../sheet/sheet-objects';
+import { isSheetInk, recolorSheetInk } from '../sheet/sheet-ink';
+import { INK_WIDTH_MAX, INK_WIDTH_MIN } from '../design/ink';
 import { dataUrl, imageSize, webpToPng } from '../render/images';
 
 export interface ObjectsHost {
@@ -29,6 +31,9 @@ export const SHAPE_MENU: ShapeKind[][] = [
 
 /** Pictures the sheet keeps as they are (Excel shows these); others are turned into PNG. */
 const KEPT = new Set(['image/png', 'image/jpeg', 'image/gif']);
+
+/** Whether text can be typed in an object (not a picture, a line or ink). */
+export const takesText = (o: SheetObject): boolean => o.kind !== 'picture' && !isLine(o) && !isSheetInk(o);
 
 export class SheetObjects {
   private typing: HTMLTextAreaElement | null = null;
@@ -121,8 +126,10 @@ export class SheetObjects {
 
   /** Type in a shape or text box, in a box over it (Esc or a click elsewhere ends it). */
   editText(id: number): void {
-    const o = this.sheet.objects.find((x) => x.id === id);
-    if (!o || o.kind === 'picture' || isLine(o)) return;
+    const sheet = this.sheet, wb = this.view.wb;
+    const o = sheet.objects.find((x) => x.id === id);
+    if (!o || !takesText(o)) return;
+    const place = this.view.place();
     this.typing?.remove();
     const b = this.view.chartBox(o);
     const host = this.view.scroller.getBoundingClientRect();
@@ -149,9 +156,16 @@ export class SheetObjects {
       done = true;
       ta.remove();
       if (this.typing === ta) this.typing = null;
-      const cur = this.view.sheet?.objects.find((x) => x.id === id);
+      // (on the sheet it was typed on, which may no longer show: another sheet's or workbook's object can have the same number)
+      const here = this.view.sheet === sheet;
+      const cur = here || wb?.sheets.includes(sheet) ? sheet.objects.find((x) => x.id === id) : undefined;
       const text = ta.value.trimEnd();
-      if (keep && cur && text !== (cur.text ?? '')) this.view.replaceObject({ ...cur, text: text || undefined }, o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape');
+      if (keep && cur && text !== (cur.text ?? '')) {
+        const now = { ...cur, text: text || undefined }, label = o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape';
+        if (here) this.view.replaceObject(now, label);
+        // (Undo goes back to the sheet it was typed on)
+        else wb!.edit(label, () => sheet.setObjects(sheet.objects.map((x) => (x.id === id ? now : x))), place, () => place);
+      }
       this.view.focus();
     };
     ta.addEventListener('keydown', (e) => {
@@ -160,11 +174,13 @@ export class SheetObjects {
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(true); }
     });
     ta.addEventListener('blur', () => finish(true));
+    // (Save's shortcut sends it, so what is typed is in the file)
+    ta.addEventListener('change', () => finish(true));
   }
 
   /** A key typed while an object is picked: letters start typing in a shape, as in Excel. */
   typeInto(o: SheetObject, key: string): boolean {
-    if (o.kind === 'picture' || isLine(o) || key.length !== 1) return false;
+    if (!takesText(o) || key.length !== 1) return false;
     this.editText(o.id);
     if (this.typing) { this.typing.value = key; this.typing.setSelectionRange(1, 1); }
     return true;
@@ -174,15 +190,16 @@ export class SheetObjects {
   async format(o = this.picked): Promise<void> {
     if (!o) return;
     const look = objectLook(o);
-    const pic = o.kind === 'picture', line = isLine(o);
+    const pic = o.kind === 'picture', ink = isSheetInk(o), line = isLine(o) || ink;
     const fields = [
       ...(!pic && !line ? [
         { name: 'fill', label: 'Fill color', value: look.fill === 'none' ? '#ffffff' : look.fill, type: 'color' as const },
         { name: 'noFill', label: 'No fill', value: String(look.fill === 'none'), type: 'checkbox' as const },
       ] : []),
       { name: 'line', label: pic ? 'Border color' : 'Line color', value: look.line === 'none' ? '#000000' : look.line, type: 'color' as const },
-      { name: 'noLine', label: pic ? 'No border' : 'No line', value: String(look.line === 'none'), type: 'checkbox' as const },
+      ...(ink ? [] : [{ name: 'noLine', label: pic ? 'No border' : 'No line', value: String(look.line === 'none'), type: 'checkbox' as const }]),
       { name: 'lineW', label: 'Line width', value: String(look.lineW), type: 'number' as const, unit: 'pt' },
+      ...(ink ? [{ name: 'clear', label: 'Transparency', value: String(Math.round((o.clear ?? 0) * 100)), type: 'number' as const, unit: '%' }] : []),
       ...(!pic && !line ? [
         { name: 'size', label: 'Text size', value: String(o.size ?? 11), type: 'number' as const, unit: 'pt' },
         { name: 'color', label: 'Text color', value: look.color, type: 'color' as const },
@@ -199,16 +216,19 @@ export class SheetObjects {
       ] },
       { name: 'descr', label: 'Alt text', value: o.descr ?? '', type: 'textarea' as const, placeholder: 'What it shows, for screen readers' },
     ];
-    const got = await ask(pic ? 'Format Picture' : o.kind === 'text' ? 'Format Text Box' : 'Format Shape', fields, { ok: 'Apply' });
+    const got = await ask(pic ? 'Format Picture' : ink ? 'Format Ink' : o.kind === 'text' ? 'Format Text Box' : 'Format Shape', fields, { ok: 'Apply' });
     const cur = this.view.sheet?.objects.find((x) => x.id === o.id);
     if (!got || !cur) return;
     const n = (v: string | undefined, d: number, lo: number, hi: number) => { const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
-    const next: SheetObject = { ...cur };
+    let next: SheetObject = { ...cur };
     const dflt = objectLook({ ...cur, fill: undefined, line: undefined, lineW: undefined, color: undefined });
     const put = <K extends keyof SheetObject>(k: K, v: SheetObject[K] | undefined, d?: unknown) => { if (v === undefined || v === d) delete next[k]; else next[k] = v; };
     if ('fill' in got) put('fill', got.noFill === 'true' ? 'none' : got.fill, dflt.fill);
     put('line', got.noLine === 'true' ? 'none' : got.line, dflt.line);
-    put('lineW', n(got.lineW, dflt.lineW, 0, 20), dflt.lineW);
+    if (isSheetInk(cur)) {
+      const width = n(got.lineW, look.lineW, INK_WIDTH_MIN, INK_WIDTH_MAX);
+      next = recolorSheetInk(cur, { color: got.line, transparency: n(got.clear, 0, 0, 95) / 100, ...(width !== look.lineW ? { width } : {}) }, (dx, dy) => this.view.anchorMoved(cur, dx, dy));
+    } else put('lineW', n(got.lineW, dflt.lineW, 0, 20), dflt.lineW);
     if ('size' in got) {
       put('size', n(got.size, 11, 4, 200), 11);
       put('color', got.color, dflt.color);
@@ -217,12 +237,13 @@ export class SheetObjects {
       put('align', got.align as SheetObject['align'], cur.kind === 'text' ? 'left' : 'center');
       put('valign', got.valign as SheetObject['valign'], cur.kind === 'text' ? 'top' : 'middle');
     }
-    next.w = Math.round(n(got.w, cur.w, 1, 5000));
-    next.h = Math.round(n(got.h, cur.h, line ? 0 : 1, 5000));
+    // (ink's size has parts of a pixel, and a new thickness changes it: only a size typed is taken)
+    if (!ink || got.w !== String(o.w)) next.w = Math.round(n(got.w, cur.w, 1, 5000));
+    if (!ink || got.h !== String(o.h)) next.h = Math.round(n(got.h, cur.h, line && !ink ? 0 : 1, 5000));
     if ('rot' in got) put('rot', ((n(got.rot, 0, -3600, 3600) % 360) + 360) % 360 || undefined);
     put('placement', got.placement as SheetObject['placement'], pic ? 'oneCell' : 'twoCell');
     put('descr', got.descr.trim() || undefined);
-    this.view.replaceObject(next, pic ? 'Format Picture' : 'Format Shape');
+    this.view.replaceObject(next, pic ? 'Format Picture' : ink ? 'Format Ink' : 'Format Shape');
   }
 
   async altText(o = this.picked): Promise<void> {
@@ -253,17 +274,17 @@ export class SheetObjects {
   menuItems(): ([string, () => void, boolean?] | null)[] {
     const o = this.picked;
     if (!o) return [];
-    const text = o.kind !== 'picture' && !isLine(o);
+    const text = takesText(o);
     return [
       ...(text ? [['Edit Text', () => this.editText(o.id)] as [string, () => void]] : []),
-      [o.kind === 'picture' ? 'Format Picture…' : 'Format Shape…', () => void this.format(o)],
+      [o.kind === 'picture' ? 'Format Picture…' : isSheetInk(o) ? 'Format Ink…' : 'Format Shape…', () => void this.format(o)],
       ['Alt Text…', () => void this.altText(o)],
       null,
       ['Bring to Front', () => this.restack(1), this.sheet.objects.length > 1],
       ['Send to Back', () => this.restack(-1), this.sheet.objects.length > 1],
       ['Duplicate', () => this.duplicate()],
       null,
-      [`Delete ${o.kind === 'picture' ? 'Picture' : o.kind === 'text' ? 'Text Box' : 'Shape'}`, () => this.view.deleteObject(o.id)],
+      [`Delete ${o.kind === 'picture' ? 'Picture' : o.kind === 'text' ? 'Text Box' : isSheetInk(o) ? 'Ink' : 'Shape'}`, () => this.view.deleteObject(o.id)],
     ];
   }
 
@@ -281,7 +302,7 @@ export class SheetObjects {
       b.addEventListener('click', fn);
       return b;
     };
-    const what = o.kind === 'picture' ? 'A picture' : o.kind === 'text' ? 'A text box' : `A ${SHAPE_NAMES[o.shape ?? 'rect'].toLowerCase()}`;
+    const what = o.kind === 'picture' ? 'A picture' : o.kind === 'text' ? 'A text box' : isSheetInk(o) ? 'Ink' : `A ${SHAPE_NAMES[o.shape ?? 'rect'].toLowerCase()}`;
     // the how-to sits in an "i" beside the size line, not lines of its own (UI rule 2)
     const head = para(`${what}, ${Math.round(o.w)} × ${Math.round(o.h)} pixels`);
     addInfo(head, 'Floats over the cells. Drag it to move it, its handles to size it; arrow keys nudge it. Saved in .xlsx files as Excel\'s own pictures and shapes.');
@@ -289,8 +310,8 @@ export class SheetObjects {
     if (o.descr) out.push(para(`Alt text: ${o.descr}`, 'muted'));
     const row = document.createElement('div');
     row.className = 'cp-buttons';
-    if (o.kind !== 'picture' && !isLine(o)) row.append(button('Edit Text', () => this.editText(o.id)));
-    row.append(button(o.kind === 'picture' ? 'Format Picture…' : 'Format Shape…', () => void this.format(o)), button('Alt Text…', () => void this.altText(o)), button('Delete', () => this.view.deleteObject(o.id)));
+    if (takesText(o)) row.append(button('Edit Text', () => this.editText(o.id)));
+    row.append(button(o.kind === 'picture' ? 'Format Picture…' : isSheetInk(o) ? 'Format Ink…' : 'Format Shape…', () => void this.format(o)), button('Alt Text…', () => void this.altText(o)), button('Delete', () => this.view.deleteObject(o.id)));
     out.push(row);
     return out;
   }
