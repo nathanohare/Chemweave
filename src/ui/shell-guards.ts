@@ -1,6 +1,7 @@
 // Small checks the app shell makes around a wait: what was true before it, and whether it still is.
 
 import { savedOverCheck } from '../keep/shared';
+import { NOT_RELAXED } from '../chem/conformer-rank';
 import type { FileStamp } from '../keep/recovery';
 
 /**
@@ -39,7 +40,8 @@ export function replaceTargetKey(selected: Iterable<number>, structures: Iterabl
 export function newmanMethodOf(made: unknown, preferred: 'mmff' | 'xtb'): 'mmff' | 'xtb' {
   // (a method that is not text, from a damaged file, is no method)
   if (made === 'GFN2-xTB') return 'xtb';
-  if (typeof made === 'string' && made.startsWith('MMFF')) return 'mmff';
+  // (NOT_RELAXED is what the MMFF94s+ search gives a molecule it has no parameters for)
+  if (typeof made === 'string' && (made.startsWith('MMFF') || made === NOT_RELAXED)) return 'mmff';
   return preferred;
 }
 

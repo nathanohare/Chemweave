@@ -23,7 +23,7 @@ import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
 import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
-import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
+import { fxSrc, fxSrcToShare, showsFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles } from '../chem/reaction-io';
@@ -35,7 +35,7 @@ import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } fro
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { markupRuns } from '../render/chart-draw';
-import { boxData } from '../sheet/chart-box';
+import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -742,17 +742,21 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   // (pictures with picture corrections, which the command line can't work in, having no browser to
   // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
   // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
-  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && showsFx(s));
   const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
+  // (shapes filled with a picture, which is cut to the shape: left out the same way, counted as the picture is made)
+  let fillsLeft = 0;
   const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
   const fxNotes = (): string[] => [
+    ...(fillsLeft ? [`the picture filling ${fillsLeft === 1 ? 'a shape' : `${fillsLeft} shapes`} was left out, as the command line can't cut it to the shape: export it from the app`] : []),
     ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
     ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
   ];
   const picture = () => {
     const p = recordPicture(doc, 4, undefined, cliMeasure);
     if (!p) throw new Error(fxHidden ? `${d.name}: ${fxNotes()[0]}.` : `${d.name}: the drawing is empty.`);
+    fillsLeft = Math.max(0, (p.missed ?? 0) - fxHidden);
     return p;
   };
   /** A note for pictures in the drawing that a format here can't hold. */
@@ -1098,6 +1102,7 @@ export function emptyNote(file: string, empty: readonly number[] | undefined): s
 /** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes, tables (a table's title, each cell and its notes), TLC plates and gels (lane names and the line under them) and charts (titles and series names). */
 export function captionTexts(doc: Doc): string[] {
   const texts = [...doc.captions.values()].map((c) => c.runs);
+  const seen = { cells: 0, chars: 0 };
   for (const { text, table, plate, chart } of doc.shapes.values()) {
     if (text) texts.push(text.runs);
     // (lane names only where the plate shows them)
@@ -1106,8 +1111,8 @@ export function captionTexts(doc: Doc): string[] {
     if (chart) try {
       const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
       for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title)]) texts.push([{ text: t }]);
-      // (the titles first: the series of a chart with no axes can't be worked out)
-      for (const s of boxData(chart)) texts.push([{ text: s.name ?? '' }]);
+      // (the names alone: the data they are of is not text, and can be far more of it than the file has)
+      for (const name of boxSeriesNames(chart, seen)) texts.push([{ text: name }]);
     } catch { /* what was read of it */ }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)
