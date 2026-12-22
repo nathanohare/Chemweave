@@ -106,6 +106,9 @@ describe('PowerPoint animations ▸ one paragraph', () => {
   it('keeps PowerPoint\'s Reverse Order, last paragraph first', async () => {
     const r = await readTimed(textDoc('One\nTwo\nThree'), [2, 1, 0].map((st) => [{ st, node: 'click' }]));
     expect(played(r.doc, r.anims)).toEqual([[2], [1], [0]]);
+    // (one animation of the whole text box, as PowerPoint shows it)
+    expect(r.anims).toHaveLength(1);
+    expect(r.anims[0]).toMatchObject({ byPara: true, lastFirst: true });
     const back = again(await r.resave());
     expect(back.anims).toEqual(r.anims);
     expect(played(back.doc, back.anims)).toEqual([[2], [1], [0]]);

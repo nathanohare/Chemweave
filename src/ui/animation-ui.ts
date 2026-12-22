@@ -263,7 +263,7 @@ export class AnimationUI {
     ribbon.querySelector('[data-an="reverse-path"]')!.addEventListener('click', () => this.reversePaths());
     // by paragraph, and triggers
     const seq = this.$<HTMLSelectElement>('#an-seq');
-    seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
+    seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined, lastFirst: undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
     const trig = this.$<HTMLSelectElement>('#an-trigger');
     trig.addEventListener('change', () => {
       const t = this.triggerChoices.get(trig.value);
@@ -377,7 +377,7 @@ export class AnimationUI {
     const added = to.flatMap((p, k) => pt.anims.map((a, j) => {
       const t = targetOf(p);
       const copy: Anim = { ...structuredClone(a), target: t, ...(k && !j ? { start: 'with' as const } : {}) };
-      if (t.kind !== 'caption') delete copy.byPara;
+      if (t.kind !== 'caption') { delete copy.byPara; delete copy.lastFirst; }
       return copy;
     }));
     this.setAnims([...kept, ...added], 'Animation Painter');
@@ -693,7 +693,7 @@ export class AnimationUI {
       anims[this.picked!] = {
         ...fresh, start: picked.start, delay: picked.delay, dur: effect === 'appear' ? 0 : picked.dur || fresh.dur, ...(fresh.from ? { from: picked.from ?? fresh.from } : {}),
         // what sets it off and (for text) whether it comes in a paragraph at a time stay as they were
-        ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true } : {}),
+        ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true, ...(picked.lastFirst ? { lastFirst: true } : {}) } : {}),
       };
       this.setAnims(anims, `${animName(anims[this.picked!])} animation`);
       return;
@@ -884,7 +884,7 @@ export class AnimationUI {
       icon.innerHTML = EFFECT_ICONS[a.effect].replace(/width="22" height="22"/, 'width="16" height="16"');
       const name = document.createElement('span');
       name.className = 'an-name';
-      name.textContent = cam ? this.moveName(a) : partName(doc, part, a.target.para) + (a.byPara ? ' (by paragraph)' : '');
+      name.textContent = cam ? this.moveName(a) : partName(doc, part, a.target.para) + (a.byPara ? (a.lastFirst ? ' (by paragraph, reverse order)' : ' (by paragraph)') : '');
       name.title = cam ? `${animName(a)} ${this.moveName(a).replace(/^(Back to keyframe|Keyframe) /, '').replace(/ \(.*/, '')}, ${this.timed(i).dur} s${a.byDistance ? ' (by distance)' : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}. It is tied to its keyframe` : `${animName(a)}${a.trigger ? `, when ${partName(doc, partOf(parts, a.trigger))} is clicked` : ''}${a.effect !== 'appear' ? `, ${a.dur} s` : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}${part ? '' : '. Its object has been deleted: this animation is omitted when saving'}`;
       const del = document.createElement('button');
       del.type = 'button';

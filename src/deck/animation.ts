@@ -169,6 +169,8 @@ export interface Anim {
   trigger?: AnimTarget;
   /** Text: each paragraph comes in (or goes, or is emphasised) on its own, one after another. */
   byPara?: boolean;
+  /** The last paragraph first (PowerPoint's Reverse Order), with byPara. */
+  lastFirst?: boolean;
   /** A keyframe move (`camera`): how the view gets there, and whether its time follows the distance. */
   move?: CameraMove;
   byDistance?: boolean;
@@ -367,7 +369,8 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
     if (!texts) return [a];
     const full = [...new Set(texts.map((t, k) => (t.trim() ? at(a.target.id, k) : -1)).filter((k) => k >= 0))];
     if (!full.length) return [a];
-    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
+    if (a.lastFirst) full.reverse();
+    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
   });
 }
 
@@ -1133,10 +1136,12 @@ function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf
     void _p;
     // (a text box not built by paragraph, all its paragraphs at once: the text box as one object)
     if (all && !info.built && run.every((a, k) => !k || (a.start === 'with' && a.delay === first.delay))) { out.push({ ...first, target }); continue; }
-    // (listed first to last; last to first, PowerPoint's Reverse Order, they stay one for each paragraph, in that order)
+    // (listed first to last, or last to first: PowerPoint's Reverse Order. A paragraph with line breaks comes in whole, so
+    // in reverse, where its lines would each come in before the one above, it stays one for each paragraph)
     const up = run.every((a, k) => !k || a.target.para! > run[k - 1].target.para!);
-    if (all && up && run.every((a, k) => !k || (a.start === first.start && a.delay === (first.start === 'with' ? first.delay : 0)))) {
-      out.push({ ...first, target, byPara: true });
+    const down = !up && run.every((a, k) => !k || a.target.para! < run[k - 1].target.para!) && !lines?.some((l) => l.text && l.at.length > 1);
+    if (all && (up || down) && run.every((a, k) => !k || (a.start === first.start && a.delay === (first.start === 'with' ? first.delay : 0)))) {
+      out.push({ ...first, target, byPara: true, ...(down ? { lastFirst: true } : {}) });
       continue;
     }
     for (const a of run) {
