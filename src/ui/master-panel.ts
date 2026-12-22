@@ -120,7 +120,9 @@ export class MasterPanel {
       const typed = i.value;
       onChange(typed);
       for (const f of this.fills) f();
-      if (i.value !== typed && typed.trim() && Math.abs(Number(i.value) - Number(typed)) <= 0.05 + 1e-9) i.value = typed;
+      // (one outside the box's limits was refused or brought within them: never kept, however near)
+      const n = Number(typed), taken = !(i.min && n < Number(i.min)) && !(i.max && n > Number(i.max));
+      if (i.value !== typed && typed.trim() && taken && Math.abs(Number(i.value) - n) <= 0.05 + 1e-9) i.value = typed;
     });
     return i;
   }

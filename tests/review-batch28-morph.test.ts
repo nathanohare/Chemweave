@@ -30,9 +30,12 @@ import { MScene, type MBond, type MNode, type MStyle } from '../src/morph/scene'
 import { matchBonds, matchConnectivity, matchEquivalent, matchNodes, SEEDS } from '../src/morph/match';
 import { resolve } from '../src/morph/mapping';
 import { turnPlan } from '../src/morph/turn';
-import { buildSteps, planOf, type Step } from '../src/morph/clip';
+import { buildSteps, equivSigns, planOf, type Step } from '../src/morph/clip';
+import { pairSolid } from '../src/morph/rotate';
+import { kindIn } from '../src/morph/kind';
+import { AnimateDialog } from '../src/ui/animate-dialog';
 import { bondChanges } from '../src/morph/scheme-clip';
-import { mapAtoms } from '../src/morph/atom-map';
+import { chemMap, mapAtoms } from '../src/morph/atom-map';
 import { readMapping, MappingFileError } from '../src/morph/numbers';
 import { encodeMp4 } from '../src/morph/mp4';
 
@@ -302,5 +305,97 @@ describe('F649: an MP4 encoder that fails reports its own error and is closed', 
     await expect(encodeMp4(3, canvas, (i) => { if (i === 1) throw new Error('no frame'); }, 10)).rejects.toThrow('no frame');
     expect(made[0].closed).toBe(1);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('Reaction pairing: odd drawings, large ones and damaged files', () => {
+  it('distinguishes a plus from parallel bars', () => {
+    const d = new Doc();
+    d.edit('sign', () => {
+      d.addShape({ kind: 'line', x1: -5, y1: 0, x2: 5, y2: 0 });
+      d.addShape({ kind: 'line', x1: 0, y1: -5, x2: 0, y2: 5 });
+    });
+    expect(equivSigns(d)).toEqual([]);
+    d.edit('parallel', () => {
+      const line = [...d.shapes.values()][1];
+      d.updateShape(line.id, { x1: 5, y1: 3, x2: -5, y2: 3 });
+    });
+    expect(equivSigns(d)).toEqual([{ x: 0, y: 1.5 }]);
+    // (drawn by hand, some 9 degrees off)
+    d.edit('askew', () => d.updateShape([...d.shapes.values()][1].id, { x1: 5, y1: 3.8, x2: -5, y2: 2.2 }));
+    expect(equivSigns(d)).toHaveLength(1);
+  });
+
+  it('uses an injective element-compatible correspondence for malformed atom numbers', () => {
+    const A = scene(chain(3), chainBonds(3));
+    const B = scene(chain(3), chainBonds(3));
+    for (const [i, sc] of [A, B].entries()) {
+      [...sc.nodes.values()].forEach((n, k) => {
+        n.xyz = [k, 0, 0];
+        n.anum = i === 0 ? '1' : String(k + 1);
+      });
+    }
+    const [m] = pairSolid(A, B);
+    expect(m.size).toBe(3);
+    expect(new Set(m.values()).size).toBe(3);
+  });
+
+  it('maps a chain of thousands of atoms without walking all of it for each bond', () => {
+    const n = 3000;
+    const d = new Doc();
+    const A = scene(chain(n), chainBonds(n)), B = scene(chain(n, 100), chainBonds(n));
+    const same = new Map([...A.nodes.keys()].map((k) => [k, k]));
+    const reads = vi.spyOn(A.nbr, 'get');
+    expect(chemMap(d, A, B, same, same).size).toBe(n);
+    // (a walk of the chain for each of its bonds is nine million)
+    expect(reads.mock.calls.length).toBeLessThan(200 * n);
+  });
+
+  it('reads a label by the valence its bonds give it, not by how many they are', () => {
+    // a ketone's carbon has a C=O, its enol's a single C-O and a C=C (IUPAC Gold Book, "ketones" and "enols"): a
+    // CO on two single bonds is the first; on a single and a double bond, as on three single ones, the second
+    const kindOn = (orders: number[]) => {
+      const doc = new Doc();
+      const co = doc.edit('draw', () => {
+        const at = doc.addAtom(14, 0, 6, { label: 'CO' });
+        orders.forEach((o, i) => doc.addBond(doc.addAtom(28 * i, 0).id, at.id, o));
+        return at.id;
+      });
+      return kindIn(doc, doc.atoms.get(co)!);
+    };
+    expect(kindOn([1, 2])).toEqual(kindOn([1, 1, 1]));
+    expect(kindOn([1, 2]).key).not.toBe(kindOn([1, 1]).key);
+  });
+
+  it('rejects an unknown-only stage and accepts an intentionally empty stage', () => {
+    const d = new Doc();
+    expect(() => readMapping(d, '{"stages":[{},{"paris":{}}]}', 2)).toThrow(MappingFileError);
+    expect(readMapping(d, '{"stages":[{},{}]}', 2)).toEqual([{}, {}]);
+  });
+
+  it('redraws a pairing without iterating its map for every product atom', () => {
+    const n = 80;
+    const A = scene(chain(n), chainBonds(n));
+    const B = scene(chain(n, 2000), chainBonds(n), Array.from({ length: n }, (_, i) => String(i + n + 1)));
+    const pairs: [number, number][] = Array.from({ length: n }, (_, i) => [i + 1, i + n + 1]);
+    const map = resolve({ pairs: pairs.map(([a, b]) => [String(a), String(b)]), exact: true }, A, B);
+    const pane = document.createElement('div');
+    const fake = {
+      pause() {}, steps: [{ A, B, map, opt: {}, kind: 'morph' }], morphs: [{ pairs, exact: true }],
+      pairPane: pane, previewPane: document.createElement('div'), side: document.createElement('div'),
+      plan: { arrows: [1] }, nums: new Map(),
+    };
+    const ctx = new Proxy({}, { get: (_t, k) => k === 'measureText' ? () => ({ width: 10 }) : () => undefined, set: () => true });
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const iterations = vi.spyOn(Map.prototype, Symbol.iterator);
+    try {
+      (AnimateDialog.prototype as unknown as { editPairing(i: number): void }).editPairing.call(fake, 0);
+      const scans = iterations.mock.contexts.filter((m) => m instanceof Map && m.size === n && m.get('1') === String(n + 1));
+      expect(scans.length).toBeLessThan(20);
+    } finally {
+      iterations.mockRestore();
+      canvas.mockRestore();
+      pane.remove();
+    }
   });
 });

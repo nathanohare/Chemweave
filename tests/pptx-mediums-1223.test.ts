@@ -418,6 +418,23 @@ describe('review: a canvas keyframe slide\'s transition and animations as writte
     expect(readPptx(edited(files, P2, (x) => x.replaceAll('<p:transition ', '<p:transition advClick="0" '))).canvasEdited).toBe(1);
   });
 
+  it('keeps After 0 s in its print: unchanged as written, and a change when set or taken off in PowerPoint', async () => {
+    // ECMA-376 Part 1, 19.3.1.50 (transition advTm, in milliseconds): After 0 s is advTm="0", no After is no advTm
+    // (the canvas slide's After goes on its last keyframe's slide, the third: the slide moves on from there)
+    const P3 = 'ppt/slides/slide3.xml';
+    const files = await canvasDeck({ transition: { kind: 'none', dur: 0, advanceAfter: 0 } });
+    expect(strFromU8(files[P3])).toContain('advTm="0"');
+    expect(readPptx(zipSync(files)).canvasEdited).toBeUndefined();
+    // (After 0 s taken off in PowerPoint, or made 1 s, is a change)
+    expect(readPptx(edited(files, P3, (x) => x.replaceAll(' advTm="0"', ''))).canvasEdited).toBe(1);
+    expect(readPptx(edited(files, P3, (x) => x.replaceAll(' advTm="0"', ' advTm="1000"'))).canvasEdited).toBe(1);
+    // and After 0 s set in PowerPoint on a slide that had no After
+    const plain = await canvasDeck({ transition: { kind: 'fade', dur: 1 } });
+    expect(strFromU8(plain[P3])).not.toContain('advTm');
+    expect(readPptx(zipSync(plain)).canvasEdited).toBeUndefined();
+    expect(readPptx(edited(plain, P3, (x) => x.replaceAll('<p:transition ', '<p:transition advTm="0" '))).canvasEdited).toBe(1);
+  });
+
   it('counts a transition sound, or an animation added in PowerPoint, as changes', async () => {
     const files = await canvasDeck({ transition: { kind: 'fade', dur: 1 } });
     // ECMA-376 Part 1, 19.3.1.47 (sndAc) with 19.3.1.49 (stSnd): a sound whose file is a picture part here
