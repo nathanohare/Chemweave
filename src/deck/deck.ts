@@ -1120,6 +1120,8 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
       // (an energy diagram's, TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes, which the next edit draws it from)
       ...(k !== 1 ? scaleFigure(s, k, (c) => scaleDrawn(c, k)) : {}),
+      // (an equation's letters, as its box)
+      ...(k !== 1 && s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
     });
   }
 }
@@ -2941,7 +2943,7 @@ export class Deck {
     if (!from.slides.length) return 0;
     const { slides, master } = this.adopt(from, keep);
     const at = Math.max(0, Math.min(this.slides.length, after + 1));
-    this.insert(at, slides, slides.length > 1 ? 'Paste Slides' : 'Paste Slide', master, this.adoptRefs(from, slides));
+    this.insert(at, slides, slides.length > 1 ? 'Paste Slides' : 'Paste Slide', master, this.adoptRefs(from, slides).refs);
     return slides.length;
   }
 
@@ -2962,7 +2964,7 @@ export class Deck {
     const beforeMaster = this.master;
     const beforeIndex = this.index;
     // the references the slide shows come with it (as when it is pasted), and its lines point at this deck's
-    const refs = this.adoptRefs(from, [made]);
+    const refs = this.wholeList(from, made, old, this.adoptRefs(from, [made]));
     const beforeRefs = this.settings.refs;
     const useRefs = (r: DeckRefs | undefined) => { if (refs) { if (r) this.settings.refs = r; else delete this.settings.refs; } };
     const useMaster = (m: Master) => { if (this.master !== m) { this.master = m; this.restyleAll(); } };
@@ -2979,6 +2981,36 @@ export class Deck {
     const undoIt = () => put(old, beforeMaster, beforeIndex, beforeRefs);
     doIt();
     this.record(label, undoIt, doIt, made);
+    return true;
+  }
+
+  /**
+   * Links in these slides to slides numbered as `to`'s keys go to those of its values instead (a slide accepted
+   * in Compare before the one its link means). One undo step of the deck's; false when no link changes.
+   */
+  relinkTo(slides: Slide[], to: ReadonlyMap<number, number>, label = 'Accept Change'): boolean {
+    type Links = Pick<Shape, 'link' | 'zoom' | 'text' | 'table'>;
+    const linksOf = (s: Shape): Links => ({ link: s.link, zoom: s.zoom, text: s.text, table: s.table });
+    // (the slide being edited put back in its own document first)
+    const steps: { s: Slide; texts: { id: number; was: Caption['runs']; now: Caption['runs'] }[]; boxes: { id: number; was: Links; now: Links }[] }[] = [];
+    this.detachKeep(() => { for (const s of slides) {
+      const d = s.doc, captions = [...d.captions.values()].map((c) => ({ id: c.id, was: c.runs })), shapes = [...d.shapes.values()].map((x) => ({ id: x.id, was: linksOf(x) }));
+      d.bulk(() => relinkSlides(d, (link) => { const n = slideOfLink(link), k = n === null ? undefined : to.get(n); return k === undefined ? link : `#slide=${k}`; }));
+      const texts = captions.flatMap((c) => { const now = d.captions.get(c.id)!.runs; return now === c.was ? [] : [{ ...c, now }]; });
+      const boxes = shapes.flatMap((x) => { const now = linksOf(d.shapes.get(x.id)!); return (Object.keys(now) as (keyof Links)[]).every((k) => now[k] === x.was[k]) ? [] : [{ ...x, now }]; });
+      if (texts.length || boxes.length) steps.push({ s, texts, boxes });
+    } });
+    if (!steps.length) return false;
+    const put = (k: 'was' | 'now') => {
+      this.detachKeep(() => { for (const { s, texts, boxes } of steps) s.doc.bulk(() => {
+        for (const t of texts) if (s.doc.captions.has(t.id)) s.doc.updateCaption(t.id, { runs: t[k] });
+        for (const b of boxes) if (s.doc.shapes.has(b.id)) s.doc.updateShape(b.id, b[k]);
+      }); });
+      this.looks++;
+      this.goFresh(this.index);
+    };
+    this.looks++;
+    this.record(label, () => put('was'), () => put('now'), steps[0].s);
     return true;
   }
 
@@ -3080,6 +3112,7 @@ export class Deck {
           if (titleOnBand(from.master) !== titleOnBand(target)) this.titlesOnBand(made.doc, lay, target);
         });
       }
+      if (from.version && from.origin !== undefined) this.takenFrom.set(made, from.origin);
       return made;
     });
     // links to slides (#slide=id) name a slide by its number in the deck they came from: those go to the pasted copies, or stay as they were
@@ -3094,8 +3127,8 @@ export class Deck {
         if (sameDeck && here) return link;
         const copy = copyOf.get(n) ?? from.ids?.get(n) ?? from.links?.get(n);
         if (copy !== undefined) return `#slide=${copy}`;
-        // (another version of this presentation numbers its slides as this one does: links to slides here stay,
-        // unless the number is one of its own slides that isn't matched with that slide here)
+        // (from another version of this presentation, a number none of its own slides has stays when a slide here has it;
+        // one of its slides with no slide here to stand for it is let go)
         return sameDeck || (from.version && here && !from.theirs?.includes(n)) ? link : null;
       }));
     }
@@ -3792,10 +3825,10 @@ export class Deck {
    * The references pasted slides bring (from another deck): those this deck has (the same DOI, or
    * title and year) are used, the rest are added; the slides' lines point at this deck's
    * references (from another version of this file, those it changed take its details). Returns the
-   * deck's references to use, or undefined when nothing changes.
+   * deck's references to use (`refs`, undefined when nothing changes), and what each of theirs is here (`ids`).
    */
-  private adoptRefs(from: SlideSource, slides: Slide[]): DeckRefs | undefined {
-    if (!from.refs?.length) return undefined;
+  private adoptRefs(from: SlideSource, slides: Slide[]): { refs?: DeckRefs; ids: ReadonlyMap<string, string> } {
+    if (!from.refs?.length) return { ids: new Map() };
     const mine = this.settings.refs?.list ?? [];
     // (another version of this file: a reference it has corrected comes in corrected, as Compare lists it)
     const { list, added, ids, updated } = mergeReferences(mine, from.refs, !!from.version);
@@ -3807,6 +3840,41 @@ export class Deck {
       const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
       if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
     }
-    return added.length || updated.length ? { ...(this.settings.refs ?? {}), list } : undefined;
+    return { ids, ...(added.length || updated.length ? { refs: { ...(this.settings.refs ?? {}), list } } : {}) };
+  }
+
+  /** The deck (its uid) each slide accepted from another version came from. */
+  private takenFrom = new WeakMap<Slide, number>();
+
+  /**
+   * Compare's Accept on a References slide that lists every reference: the deck's list as the other
+   * version has it, in its order, without those it took out. A reference is one it took out only when
+   * the two versions share one listed after it: new references go in at the end of the list, so one
+   * after the last they share may as well have been added here since, and stays. So does any that
+   * another slide here cites, or lists on a References slide of its own that lists them all.
+   * `refs` and `ids`: what adoptRefs gave (not merged a second time here: a reference with no title or DOI
+   * is not found again by either). Any other slide: `refs` as it is.
+   */
+  private wholeList(from: SlideSource, made: Slide, old: Slide, { refs, ids }: { refs?: DeckRefs; ids: ReadonlyMap<string, string> }): DeckRefs | undefined {
+    if (!from.version || made.refList?.which !== 'all') return refs;
+    const had = this.settings.refs?.list ?? [];
+    const list = refs?.list ?? had;
+    const theirs = [...new Set((from.refs ?? []).map((r) => ids.get(r.id) ?? r.id))];
+    // (one accepted from the same version lists what that version does)
+    const listed = this.slides.some((s) => s !== old && s.refList?.which === 'all' && this.takenFrom.get(s) !== from.origin);
+    const used = new Set(this.slides.flatMap((s, i) => (s === old ? [] : [...(s.refs ?? []), ...this.citedOn(i)])));
+    const shared = new Set(theirs);
+    let last = -1;
+    had.forEach((r, k) => { if (shared.has(r.id)) last = k; });
+    // (each that stays keeps its place, after the one it followed)
+    const after = new Map<string, Reference[]>();
+    let prev = '';
+    had.forEach((r, k) => {
+      if (shared.has(r.id)) prev = r.id;
+      else if (listed || used.has(r.id) || k > last) after.set(prev, [...(after.get(prev) ?? []), r]);
+    });
+    const next = [...(after.get('') ?? []), ...theirs.flatMap((id) => [...list.filter((r) => r.id === id), ...(after.get(id) ?? [])])];
+    const same = next.length === list.length && next.every((r, k) => r === list[k]);
+    return same ? refs : { ...(this.settings.refs ?? {}), list: next };
   }
 }

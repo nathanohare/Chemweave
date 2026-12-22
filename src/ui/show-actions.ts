@@ -14,7 +14,7 @@ interface Return { slide: number; rect: Rect; from: number; until: number }
 
 export interface ShowActionHooks {
   /** Go to slide i (without its transition, as a link does). */
-  go(i: number): void;
+  go(i: number, pos?: number): void;
   /** The show's own next and back (the next animation or slide). */
   next(): void;
   prev(): void;
@@ -122,7 +122,7 @@ export class ShowActions {
       if (link === '#next') this.hooks.next();
       else if (link === '#prev') this.hooks.prev();
       else if (link === '#first') this.goTo(this.player.first);
-      else if (link === '#last') this.goTo(this.player.last);
+      else if (link === '#last') this.goTo(this.player.last, this.player.lastPos);
       else if (link === '#end') this.hooks.end();
       else if (link === '#return') {
         // the slide before this one in the order they were shown
@@ -138,9 +138,9 @@ export class ShowActions {
    * Go to slide i by a link or jump. A zoom to come back from is forgotten when this leaves the
    * slides it zoomed into: the next click then goes on from where the link led, not back out.
    */
-  private goTo(i: number): void {
+  private goTo(i: number, pos?: number): void {
     this.leaveReturns(i);
-    this.hooks.go(i);
+    if (pos === undefined) this.hooks.go(i); else this.hooks.go(i, pos);
   }
 
   /** Forget the zooms to come back from whose slides don't include slide i (a link or a zoom that stays there goes to it). */

@@ -161,7 +161,8 @@ export function editCustomShows(shows: CustomShow[], slides: SlideName[]): Promi
       for (const x of [edit, remove, copy, play]) x.disabled = !box.value;
     };
     const picked = () => list.find((c) => String(c.id) === box.value);
-    const nextId = () => Math.max(-1, ...list.map((c) => c.id)) + 1;
+    let next = Math.max(-1, ...list.map((c) => c.id)) + 1;
+    const nextId = () => next++;
     add.addEventListener('click', async () => {
       const got = await editCustomShow({ id: nextId(), name: `Custom Show ${list.length + 1}`, slides: [] }, slides);
       if (got) { list = [...list, got]; fill(got.id); }

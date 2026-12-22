@@ -400,7 +400,7 @@ export function fitEntries(entries: RefEntry[], width: number, height: number, s
  * same title and year) are not added again, and each new one gets an id the list doesn't use.
  * `ids` maps each copied reference's id to its id in the list (the one already there or the new copy).
  * With `update` (another version of the same file: Compare's Accept), one already there (or one
- * under the same id with the same DOI or title, its year or DOI corrected) takes the
+ * under the same id with the same DOI or title, its year or DOI corrected, or all the same with neither) takes the
  * copied one's details (a corrected year, say), keeping its id and its link to a library item; those
  * are in `updated`.
  */
@@ -418,7 +418,7 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
     const sameId = update ? list.find((x) => x.id === r.id) : undefined;
     const kin = (x: Reference) => (!!x.doi && !!r.doi && normaliseDoi(x.doi).toLowerCase() === normaliseDoi(r.doi).toLowerCase())
       || (!!r.title.trim() && x.title.trim().toLowerCase() === r.title.trim().toLowerCase());
-    const same = findDuplicate(list, r) ?? (sameId && kin(sameId) ? sameId : null);
+    const same = findDuplicate(list, r) ?? (sameId && (kin(sameId) || details(cleanRef(structuredClone(sameId))) === details(r)) ? sameId : null);
     if (same) {
       ids.set(raw.id, same.id);
       if (update && details(cleanRef(structuredClone(same))) !== details(r)) {

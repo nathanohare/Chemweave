@@ -192,7 +192,7 @@ function distanceSig(doc: Doc, atoms: Set<number>): string {
   const tok: string[] = [];
   for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
   if (ids.length > DISTANCE_MAX_ATOMS) return 'big';
-  const key = `${doc.version}|${ids.join(',')}`;
+  const key = `${doc.stamp}|${ids.join(',')}`;
   const kept = distanceKept.get(doc) ?? distanceKept.set(doc, new Map()).get(doc)!;
   const hit = kept.get(key);
   if (hit !== undefined) { kept.delete(key); kept.set(key, hit); return hit; }
@@ -277,7 +277,7 @@ function distanceSigV1(doc: Doc, atoms: Set<number>): string {
   const ids: number[] = [];
   const tok: string[] = [];
   for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
-  const key = `${doc.version}|${ids.join(',')}`;
+  const key = `${doc.stamp}|${ids.join(',')}`;
   const kept = distanceKeptV1.get(doc);
   if (kept?.key === key) return kept.sig;
   const n = ids.length;

@@ -30,10 +30,16 @@ export function slideOutline(doc: Doc): SlideOutline {
 /** Body lines as the outline's text: one a line, a tab in for each level. */
 export const outlineText = (lines: OutlineLine[]): string => lines.map((l) => '\t'.repeat(l.level) + l.text).join('\n');
 
-/** The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels). */
-export function parseOutline(text: string): OutlineLine[] {
+/**
+ * The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels).
+ * `had`: the lines it was made from; one still as it was shown is that line, so spaces its text starts with stay text.
+ */
+export function parseOutline(text: string, had: OutlineLine[] = []): OutlineLine[] {
   if (!text) return [];
-  return text.split('\n').map((line) => {
+  const shown = had.map((l) => outlineText([l])), known = new Map(had.map((l, i) => [shown[i], l]));
+  return text.split('\n').map((line, i) => {
+    const same = shown[i] === line ? had[i] : known.get(line);
+    if (same) return { ...same };
     const m = /^((?:\t| {4})*)/.exec(line)![1];
     const level = Math.min(8, (m.match(/\t/g)?.length ?? 0) + (m.match(/ {4}/g)?.length ?? 0));
     return { text: line.slice(m.length), level };

@@ -17,6 +17,7 @@ import { clockText } from '../deck/show-link';
 import { EASE_OUT, fadeContent, motionMs, moving } from './motion';
 import type { Doc } from '../model';
 import type { Deck } from '../deck/deck';
+import { keptHash } from '../long-hash';
 import { paintSlide } from '../deck/slide-view';
 import { MASTER_PAGE } from '../deck/master-view';
 
@@ -67,24 +68,6 @@ export interface SlideListOptions {
 const ids = new WeakMap<object, number>();
 let lastId = 0;
 /**
- * Each long text's hash, kept on the object that holds it (a background, a picture) under its key,
- * so a text is hashed once while its object lasts, however many rebuilds stamp it, and is let go
- * with it.
- */
-const longHashes = new WeakMap<object, Map<string, { text: string; hash: string }>>();
-
-/** Two 32-bit hashes of every character (FNV-1a and multiply-by-31), with the length. */
-function hashLong(v: string): string {
-  let a = 0x811c9dc5, b = 0;
-  for (let k = 0; k < v.length; k++) {
-    const c = v.charCodeAt(k);
-    a = Math.imul(a ^ c, 0x01000193);
-    b = (Math.imul(b, 31) + c) | 0;
-  }
-  return `${v.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
-}
-
-/**
  * JSON.stringify's replacer for a stamp: a long text (a picture background's data URL) stands for
  * itself by its length and a hash of every character, not whole (a stamp is made for every slide
  * on every rebuild). Two hashes of the whole text, so two pictures alike in their ends and most
@@ -92,16 +75,7 @@ function hashLong(v: string): string {
  */
 function shortLong(this: unknown, key: string, v: unknown): unknown {
   if (typeof v !== 'string' || v.length <= 200) return v;
-  const holder = typeof this === 'object' && this !== null ? this : null;
-  const kept = holder ? longHashes.get(holder)?.get(key) : undefined;
-  if (kept && kept.text === v) return kept.hash;
-  const hash = hashLong(v);
-  if (holder) {
-    let m = longHashes.get(holder);
-    if (!m) longHashes.set(holder, (m = new Map()));
-    m.set(key, { text: v, hash });
-  }
-  return hash;
+  return keptHash(typeof this === 'object' && this !== null ? this : null, key, v);
 }
 
 function identity(o: object): number {
@@ -129,6 +103,8 @@ export class SlideList {
   /** Picked slides (by index), for deleting, duplicating or moving several. */
   picked = new Set<number>();
   private anchor = 0;
+  /** The ids of the slides as last listed: what `picked` and `anchor` number. */
+  private pickedIds: number[] = [];
   private list: HTMLDivElement;
   /** Each slide's item (by index); slides in folded sections have none. */
   private items: (HTMLDivElement | undefined)[] = [];
@@ -212,6 +188,11 @@ export class SlideList {
   show(deck: Deck | null): void {
     this.deck = deck;
     this.painted.clear();
+    this.thumbPending.clear();
+    this.paintQueue = [];
+    clearTimeout(this.thumbTimer);
+    if (this.paintTimer) { this.cancelFrame(this.paintTimer); this.paintTimer = 0; }
+    this.pickedIds = deck?.slides.map((s) => s.id) ?? [];
     this.picked = new Set(deck ? [deck.index] : []);
     this.anchor = deck?.index ?? 0;
     this.rebuild();
@@ -220,19 +201,28 @@ export class SlideList {
   /** The slides were added, removed, reordered or switched. */
   rebuild(): void {
     const deck = this.deck;
-    if (!deck) { this.list.replaceChildren(); this.items = []; this.heads = []; return; }
+    if (!deck) {
+      this.list.replaceChildren(); this.items = []; this.heads = [];
+      // (nothing here keeps the deck last shown, or its pictures)
+      this.shownDeck = null; this.shownAt.clear(); this.keyLists.clear();
+      this.openedFor = { deck: null, slide: null };
+      this.pickedIds = [];
+      return;
+    }
     const add = this.el.querySelector<HTMLButtonElement>('.sl-add');
     if (add) add.textContent = deck.inMasterView ? '+ Insert Layout' : '+ New Slide';
     this.list.setAttribute('aria-label', deck.inMasterView ? 'Slide Master and layouts' : this.grid ? 'Slide Sorter' : 'Slides');
     // Slide Master view opened or closed: the picks were places among the other pages
-    if (this.masterPages !== deck.inMasterView) {
-      this.masterPages = deck.inMasterView;
-      this.picked = new Set([deck.index]);
-      this.anchor = deck.index;
-    }
-    // keep picked slides that still exist, and always the one being edited
-    this.picked = new Set([...this.picked].filter((i) => i < deck.slides.length));
+    const turned = this.masterPages !== deck.inMasterView;
+    this.masterPages = deck.inMasterView;
+    // the picked slides that still exist stay picked (by id: deleting one renumbers those after it), and always the one being edited
+    const ids = turned ? new Set<number>() : new Set([...this.picked].map((i) => this.pickedIds[i]));
+    const anchorId = turned ? -1 : this.pickedIds[this.anchor];
+    this.pickedIds = deck.slides.map((s) => s.id);
+    this.picked = new Set(this.pickedIds.flatMap((id, i) => ids.has(id) ? [i] : []));
     if (!this.picked.has(deck.index)) this.picked = new Set([deck.index]);
+    const anchor = this.pickedIds.indexOf(anchorId);
+    this.anchor = anchor >= 0 ? anchor : deck.index;
     // going to a slide that sits in a folded section opens the section, but only then: the
     // section holding the slide being edited can be folded like any other (F838)
     // (the slide itself is remembered, not its number: deleting a slide before it moves its number)

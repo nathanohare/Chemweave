@@ -75,7 +75,7 @@ export function stepPieces(doc: Doc, m: Measure, scope: Scope): StepPiece[] | nu
     for (const it of items) {
       for (const a of it.atoms) {
         // the whole structure, with its bonds
-        for (const id of doc.fragmentOf(a)) s.atoms.add(id);
+        if (!s.atoms.has(a)) for (const id of doc.fragmentOf(a)) s.atoms.add(id);
       }
       if (it.caption !== undefined) s.captions.add(it.caption);
       if (it.shape !== undefined) s.shapes.add(it.shape);

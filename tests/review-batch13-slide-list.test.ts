@@ -200,3 +200,26 @@ describe('F186: pictures loading one after another', () => {
     expect(painted.length).toBe(6);
   });
 });
+
+describe('Slide list: slides deleted, and slides left', () => {
+  it('selects only the current slide after deleting the selected slides', () => {
+    const d = deckWith(6);
+    d.go(1);
+    const list = listFor(d);
+    list.picked = new Set([1, 2, 3]);
+    d.remove(list.pickedList());
+    list.rebuild();
+    expect(list.pickedList()).toEqual([1]);
+  });
+
+  it('releases the deck and detached thumbnails when leaving slides', () => {
+    const d = deckWith(3);
+    const list = listFor(d);
+    list.show(null);
+    const state = list as unknown as { shownDeck: Deck | null; shownAt: Map<unknown, unknown>; keyLists: Map<unknown, unknown>; openedFor: { deck: Deck | null } };
+    expect(state.shownDeck).toBeNull();
+    expect(state.shownAt.size).toBe(0);
+    expect(state.keyLists.size).toBe(0);
+    expect(state.openedFor.deck).toBeNull();
+  });
+});

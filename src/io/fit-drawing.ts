@@ -156,6 +156,8 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
         // its text as captions' text is, keeping its size as its own (shapeRun)
         ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(shapeRun), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),
         ...(s.pin ? { pin: scalePin(s.pin) } : {}),
+        // an equation's letters grow or shrink with its box
+        ...(s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
         // its effects and pattern, measured in points, grow or shrink with it as its box does
         shadowBlur: len(s.shadowBlur), softEdge: len(s.softEdge), patternSize: len(s.patternSize),
         ...(s.glow ? { glow: { ...s.glow, size: s.glow.size * k } } : {}),

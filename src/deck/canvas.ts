@@ -378,6 +378,12 @@ export function cameraAt(steps: { items: { anim: Anim; start: number; end: numbe
  */
 type MoveRow = [number, number, Anim['start'], number, number, CameraMove, 0 | 1, 0 | 1];
 
+/** A keyframe with its places and zoom as closely as a file keeps them (canvasTag). */
+export function keyAsSaved(k: Keyframe): Keyframe {
+  const at = (v: number) => +v.toFixed(3);
+  return { ...k, x: at(k.x), y: at(k.y), zoom: +k.zoom.toFixed(5), ...(k.spot ? { spot: { x1: at(k.spot.x1), y1: at(k.spot.y1), x2: at(k.spot.x2), y2: at(k.spot.y2) } } : {}) };
+}
+
 /**
  * A canvas as kept in a tag of its slide in a PowerPoint file, with its keyframe moves (which
  * move nothing in PowerPoint, so its animations can't hold them) and their places among the
@@ -391,11 +397,11 @@ export function canvasTag(c: CanvasData, anims: Anim[] = [], saved: (a: Anim) =>
     // (only the animations the file gets: one whose object or trigger was deleted is left out when saved, so it is not counted when the file is read)
     else if (saved(a)) others++;
   }
-  const keys = c.keys.map((k) => {
+  const keys = c.keys.map(keyAsSaved).map((k) => {
     // a spotlight and a detour in a seventh place
-    const more = { ...(k.spot ? { s: [k.spot.x1, k.spot.y1, k.spot.x2, k.spot.y2].map((v) => +v.toFixed(3)) } : {}), ...(k.detour ? { d: 1 } : {}) };
+    const more = { ...(k.spot ? { s: [k.spot.x1, k.spot.y1, k.spot.x2, k.spot.y2] } : {}), ...(k.detour ? { d: 1 } : {}) };
     const extra = Object.keys(more).length ? [k.title ?? '', k.tint ?? '', more] : k.title || k.tint ? [k.title ?? '', k.tint ?? ''] : [];
-    return [k.id, +k.x.toFixed(3), +k.y.toFixed(3), +k.zoom.toFixed(5), ...extra];
+    return [k.id, k.x, k.y, k.zoom, ...extra];
   });
   return JSON.stringify({
     v: 1, keys, ...(moves.length ? { moves } : {}), ...(c.look && Object.keys(c.look).length ? { look: c.look } : {}),

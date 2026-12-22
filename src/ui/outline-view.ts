@@ -7,7 +7,7 @@
 
 import type { Deck } from '../deck/deck';
 import type { Doc } from '../model';
-import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLook, type TitleKept } from '../deck/outline';
+import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
 import { RichInput } from './rich-input';
 import type { RunLook, ToggleLook } from '../sheet/rich-text';
 
@@ -298,8 +298,9 @@ export class OutlineView {
     const doc = d.docOf(i), o = slideOutline(doc);
     // (a title is one line: a line break pasted in is a space)
     const t = o.title === null || !newTitle ? null : title.value.replace(/\n/g, ' ');
-    const b = o.body === null || !newBody ? null : parseOutline(body.value);
-    const looks = { title: title.lookList(), body: bodyLooks(body.value, body.lookList()) };
+    const lines = parseOutline(body.value, o.body ?? []);
+    const b = o.body === null || !newBody ? null : lines;
+    const looks = { title: title.lookList(), body: bodyLooks(body.value, body.lookList(), lines) };
     const now = outlineLooks(doc);
     const kept = title.edits();
     title.settle();
@@ -406,12 +407,12 @@ function boxTexts(doc: Doc): { title: string; titleLooks: (OutlineLook | undefin
   };
 }
 
-/** Each body line's characters' looks, its level's tabs (or four spaces) at its start left out (as parseOutline reads it). */
-function bodyLooks(text: string, looks: OutlineLook[]): OutlineLook[][] {
+/** Each body line's characters' looks, its level's tabs (or four spaces) at its start left out (`lines`: as parseOutline reads it). */
+function bodyLooks(text: string, looks: OutlineLook[], lines: OutlineLine[]): OutlineLook[][] {
   if (!text) return [];
   let at = 0;
-  return text.split('\n').map((line) => {
-    const lead = /^((?:\t| {4})*)/.exec(line)![1].length;
+  return text.split('\n').map((line, i) => {
+    const lead = line.length - lines[i].text.length;
     const l = looks.slice(at + lead, at + line.length);
     at += line.length + 1;
     return l;
