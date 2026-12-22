@@ -11,6 +11,7 @@ import * as rt from '../richtext';
 import type { TextFormat } from '../text/format';
 import { FONT_LOOK, FONT_SIZE_LIST } from './font-group';
 import { chargeNote } from '../text/charge-digits';
+import { FIRST_HIGHLIGHT, HIGHLIGHT_LOOK, showHighlightMenu } from './highlight-menu';
 
 /** Sizes offered in the size box. */
 export const TEXT_SIZES = [5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
@@ -304,6 +305,17 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   colorBox.appendChild(color);
   g.appendChild(colorBox);
   inputs.color = color;
+  // Text Highlight Color, as in Document mode: the color under the letters, or off again; ▾ picks another
+  let hlColor = FIRST_HIGHLIGHT;
+  const highlight = (c: string | undefined) => {
+    if (c) { hlColor = c; hl.querySelector<HTMLElement>('.hl-bar')!.style.background = c; }
+    run({ kind: 'style', patch: { highlight: c } });
+  };
+  const hl = button(g, 'highlight', HIGHLIGHT_LOOK, 'Text Highlight Color', () => highlight(ops.state()?.style.highlight === hlColor ? undefined : hlColor));
+  hl.classList.add('rb-hl');
+  const hlMore = button(g, 'highlight-colors', '▾', 'Highlight Colors', () => showHighlightMenu(hlMore, { now: ops.state()?.style.highlight, other: hlColor }, (c) => { highlight(c); after(); }));
+  hlMore.classList.add('rb-drop');
+  hlMore.setAttribute('aria-haspopup', 'menu');
   // (what only the Canvas has, at the end)
   button(g, 'stereo', '(<i>R</i>)', 'Stereodescriptors in italics: (2R,3S)-, (E)-, cis-, tert-, n-Bu, p- (again: back to upright)', () => run({ kind: 'stereo' }));
 
@@ -398,6 +410,7 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     const s = ops.state();
     const st = s?.style ?? {};
     for (const k of ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'formula'] as const) press(k, !!st[k]);
+    press('highlight', !!st.highlight);
     press('link', !!s?.link);
     for (const j of ['left', 'center', 'right', 'justify'] as const) press(j, !!s && s.align === j);
     press('bullet', s?.list === 'bullet');
