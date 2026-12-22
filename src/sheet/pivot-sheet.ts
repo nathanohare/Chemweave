@@ -78,7 +78,7 @@ export function withoutExcelFields(wb: Workbook, s: Sheet, pt: PivotTable): Pivo
   const stays = (f: string) => !gone.has(f);
   const hidden: Record<string, string[]> = Object.create(null);
   for (const f of Object.keys(pt.hidden).filter(stays)) {
-    const items = made.includes(f) ? new Set(fieldItems(src, f).map((it) => it.text)) : null;
+    const items = made.includes(f) ? new Set(fieldItems(src, f).flatMap((it) => [it.text, it.key])) : null;
     const list = items ? pt.hidden[f].filter((t) => items.has(t)) : pt.hidden[f];
     if (list.length) hidden[f] = list;
   }
@@ -191,7 +191,9 @@ export function pivotChart(c: Chart, series: { name: string; x: string; y: strin
   return {
     ...c,
     series: series.map((sr, i) => {
-      const was = c.series.find((x) => x.name === sr.name) ?? c.series[i];
+      // (two series can have one name, the number 1's and the text "1"'s: the first of a name takes the first's look, and so on)
+      const nth = series.slice(0, i).filter((x) => x.name === sr.name).length;
+      const was = c.series.filter((x) => x.name === sr.name)[nth] ?? c.series[i];
       return { ...(was ?? {}), name: sr.name, x: sr.x, y: sr.y };
     }),
   };
