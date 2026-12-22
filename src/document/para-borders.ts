@@ -23,11 +23,19 @@ export function cleanBorders(b: ParaBorders | undefined): ParaBorders | undefine
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Whether two paragraphs share one box: the same borders and the same indents. */
-export function sameBox(a: ParaStyle | undefined, b: ParaStyle | undefined): boolean {
-  if (!a?.border || !b?.border) return false;
-  return JSON.stringify(cleanBorders(a.border)) === JSON.stringify(cleanBorders(b.border)) &&
-    (a.indent ?? 0) === (b.indent ?? 0) && (a.indentRight ?? 0) === (b.indentRight ?? 0) && (a.firstLine ?? 0) === (b.firstLine ?? 0);
+/**
+ * Whether paragraph `i` is in the box of the one before it: the same borders and the same indents. A line
+ * after a line break (`soft`) is the same paragraph, whatever its indents; the paragraph after it is
+ * compared with that paragraph's first line, which has the first-line indent.
+ */
+function joinsBox(paras: ParaStyle[], i: number): boolean {
+  const a = paras[i - 1], b = paras[i];
+  if (!a?.border || !b?.border || JSON.stringify(cleanBorders(a.border)) !== JSON.stringify(cleanBorders(b.border))) return false;
+  if (b.soft) return true;
+  let k = i - 1;
+  while (k > 0 && paras[k].soft) k--;
+  const h = paras[k];
+  return (h.indent ?? 0) === (b.indent ?? 0) && (h.indentRight ?? 0) === (b.indentRight ?? 0) && (h.firstLine ?? 0) === (b.firstLine ?? 0);
 }
 
 /**
@@ -40,10 +48,10 @@ export function borderRoom(paras: ParaStyle[]): { above: number[]; below: number
   paras.forEach((p, i) => {
     const b = cleanBorders(p.border);
     if (!b) return;
-    const joinsPrev = i > 0 && sameBox(paras[i - 1], p);
-    const joinsNext = i + 1 < paras.length && sameBox(p, paras[i + 1]);
+    const joinsPrev = joinsBox(paras, i);
+    const joinsNext = joinsBox(paras, i + 1);
     if (!joinsPrev && b.top) above[i] = b.top.w + BORDER_SPACE.y;
-    if (joinsPrev && b.between) above[i] = b.between.w + 2 * BORDER_SPACE.y;
+    if (joinsPrev && b.between && !p.soft) above[i] = b.between.w + 2 * BORDER_SPACE.y;
     if (!joinsNext && b.bottom) below[i] = b.bottom.w + BORDER_SPACE.y;
   });
   return { above, below };
@@ -85,10 +93,10 @@ export function paraFrames(spans: ParaSpan[], paras: ParaStyle[]): ParaFrame[] {
     if (!b) { i++; continue; }
     let j = i + 1;
     while (j < spans.length && spans[j].page === s.page && spans[j].col === s.col &&
-      (spans[j].para === spans[j - 1].para || (spans[j].para === spans[j - 1].para + 1 && sameBox(paras[spans[j - 1].para], paras[spans[j].para])))) j++;
+      (spans[j].para === spans[j - 1].para || (spans[j].para === spans[j - 1].para + 1 && joinsBox(paras, spans[j].para)))) j++;
     const run = spans.slice(i, j);
     const first = run[0], last = run[run.length - 1];
-    const startsBox = isFirstSpan(spans, i) && (first.para === 0 || !sameBox(paras[first.para - 1], paras[first.para]));
+    const startsBox = isFirstSpan(spans, i) && !joinsBox(paras, first.para);
     const endsBox = !boxGoesOn(spans, j - 1, paras);
     const f: ParaFrame = {
       page: s.page,
@@ -102,7 +110,7 @@ export function paraFrames(spans: ParaSpan[], paras: ParaStyle[]): ParaFrame[] {
     if (b.right) f.right = b.right;
     if (b.between) {
       const ys: number[] = [];
-      for (let k = 1; k < run.length; k++) if (run[k].para !== run[k - 1].para) ys.push(run[k].y1 + b.between.w / 2 + BORDER_SPACE.y / 2);
+      for (let k = 1; k < run.length; k++) if (run[k].para !== run[k - 1].para && !paras[run[k].para].soft) ys.push(run[k].y1 + b.between.w / 2 + BORDER_SPACE.y / 2);
       if (ys.length) f.between = { line: b.between, ys };
     }
     // the line's middle on the box's edge, so it sits outside the room kept for the text
@@ -142,7 +150,7 @@ function isFirstSpan(spans: ParaSpan[], i: number): boolean {
 function boxGoesOn(spans: ParaSpan[], i: number, paras: ParaStyle[]): boolean {
   const next = spans[i + 1];
   if (!next) return false;
-  return next.para === spans[i].para || (next.para === spans[i].para + 1 && sameBox(paras[spans[i].para], paras[next.para]));
+  return next.para === spans[i].para || (next.para === spans[i].para + 1 && joinsBox(paras, next.para));
 }
 
 /** Draw the shading of the frames on a page (under the text). */

@@ -25,7 +25,7 @@ import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocEntries, tocLevelStyle, tocLines, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedParas, toaItems, type ListItem } from './index-toa';
-import { ALL_MARKUP, authorColours, changesIn, goneInView, hasChanges, hasChangesAnywhere, showChanges, type ReviewView } from './revisions';
+import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
@@ -170,6 +170,8 @@ export interface PlacedObject {
   line: number;
   /** How text wraps round it, when it floats on the page instead of sitting in its line. */
   wrap?: WrapKind;
+  /** The text box or note it is in: it is drawn with that, not on its own. */
+  box?: number;
 }
 
 /** A table in the text: its columns and rows, each cell's text, and where each row went. */
@@ -362,6 +364,20 @@ const INK_ON_PAGE = 6;
 /** (ink-objects.ts, which knows ink's points, imports this file's types: only the shape's id is looked at here) */
 const isInk = (o: DocObject | undefined): boolean => o?.kind === 'textbox' && isInkId(o.geo);
 
+/**
+ * Where a floating figure's box (its frame's or shadow's room `ext` included) goes, from the page's
+ * top left corner: lined up in the margins or on the page whatever its width (Word's Alignment),
+ * else at its place, kept on the page whole (ink drawn over the page's edge stays where it was drawn, some of it on the page). `paraTop` is the top of its paragraph, from the page's.
+ */
+function floatSpot(fl: Float, s: { w: number; h: number }, ext: number[], page: PageSetup, paraTop: number, ink = false): { bx: number; by: number; bw: number; bh: number } {
+  const bw = s.w + ext[0] + ext[2], bh = s.h + ext[1] + ext[3];
+  const roomX = fl.xFrom === 'page' ? page.w : page.w - page.left - page.right;
+  const bx = (fl.xFrom === 'page' ? 0 : page.left) + (fl.align === 'center' ? (roomX - bw) / 2 : fl.align === 'right' ? roomX - bw : fl.align === 'left' ? 0 : fl.x);
+  const by = (fl.yFrom === 'page' ? 0 : fl.yFrom === 'margin' ? page.top : paraTop) + fl.y;
+  const kept = (at: number, size: number, room: number) => (ink ? Math.max(Math.min(0, INK_ON_PAGE - size), Math.min(at, room - Math.min(size, INK_ON_PAGE))) : Math.max(0, Math.min(at, room - size)));
+  return { bx: kept(bx, bw, page.w), by: kept(by, bh, page.h), bw, bh };
+}
+
 /** How far left of the text the bar by a changed line is (Word's is in the margin, about a fifth of an inch out). */
 const CHANGE_BAR_GAP = 14;
 
@@ -394,6 +410,9 @@ export class DocLayouter {
   private laidText(f: TextFrame, size: number, measure: Measure): TextLayout {
     return layoutText(this.tab !== DEFAULT_TAB ? { ...f, defaultTab: this.tab } : f, size, measure);
   }
+
+  /** Each reviewer's colour, the same everywhere in the document (undefined: no changes), as the last layout had them. */
+  private colours: Map<string, string> | undefined;
 
   /** Lay out with a document's default tab stops from now on: every cached layout is forgotten when they changed. */
   private tabsOf(t: DocText): void {
@@ -580,6 +599,8 @@ export class DocLayouter {
   private layoutOnce(t: DocText, only?: ShownParas): DocLayout {
     this.tabsOf(t);
     this.used.clear();
+    const tracked = hasChangesAnywhere(t);
+    this.colours = tracked ? documentColours(t) : undefined;
     const text = rt.plainText(t.runs);
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
@@ -588,7 +609,7 @@ export class DocLayouter {
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
-    const colours = hasChanges(t.runs) ? authorColours(t.runs) : null;
+    const colours = hasChanges(t.runs) ? this.colours : undefined;
     // the sections, each with its own paper, margins and columns (in columns, text is set in a column's width)
     const secs = sectionsOf({ ...t, paras });
     const secOf = sectionOfParas(secs);
@@ -646,11 +667,25 @@ export class DocLayouter {
         }
       }
     }
+    // structures and pictures in a box, a cell or a note fit the room there, with their frame's or shadow's
+    const fitIn = (runs: TextRun[], room: number) => {
+      for (const x of runs) {
+        const n = x.obj !== undefined ? t.objects[x.obj] : undefined;
+        if (n?.kind !== 'drawing' && n?.kind !== 'picture') continue;
+        const [l, , r] = lookExtent(lookOf(n));
+        const own = n.kind === 'drawing' ? drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)) : { w: n.w, h: n.h };
+        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, Math.max(6, room - l - r)));
+      }
+    };
+    // (in a text box, between its inner margins)
+    for (const o of Object.values(t.objects)) {
+      if (o.kind === 'textbox') fitIn(o.runs, o.w - 2 * BOX_PAD.x);
+    }
     // text boxes: their text laid out in the box, which grows to fit it
     const boxes = new Map<number, TextLayout>();
     for (const [k, o] of Object.entries(t.objects)) {
       if (o.kind !== 'textbox') continue;
-      const lay = this.boxText(t, o.runs, o.paras, o.w, fields, maths);
+      const lay = this.boxText(t, o.runs, o.paras, o.w, fields, maths, sizes);
       boxes.set(Number(k), lay);
       // (ink, or a shape with nothing written in it, has no line of text to be as tall as)
       const own = o.h !== undefined && (isInk(o) || (o.geo && rt.plainText(o.runs) === ''));
@@ -665,12 +700,7 @@ export class DocLayouter {
       tb.rows.forEach((row, r) => row.forEach((cell, c) => {
         if (isCovered(tb, r, c)) return;
         const m = cellMargins(tb, r, c);
-        const room = Math.max(6, xs[c + spanOf(tb, r, c)] - xs[c] - m.left - m.right);
-        for (const x of cell.runs) {
-          const n = x.obj !== undefined ? t.objects[x.obj] : undefined;
-          if (n?.kind === 'drawing') sizes.set(x.obj!, shownSize(drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)), n.scale ?? 1, room));
-          else if (n?.kind === 'picture') sizes.set(x.obj!, shownSize({ w: n.w, h: n.h }, n.scale ?? 1, room));
-        }
+        fitIn(cell.runs, xs[c + spanOf(tb, r, c)] - xs[c] - m.left - m.right);
       }));
     }
     // the bibliography's entries (worked out once: every bibliography in the text shows them)
@@ -697,6 +727,12 @@ export class DocLayouter {
     };
     for (const o of Object.values(t.objects)) if (o.kind === 'index' || o.kind === 'toa') listOf(o);
     const tocKey = tocs.size || tofs.size || lists.size ? JSON.stringify([listKey(tocs), listKey(tofs), [...lists]]) : 0;
+    // the settings a block is drawn with: its own, and for the contents the look of each level (its TOC 1 to 3 styles)
+    const blockLook = (id: number) => {
+      const o = t.objects[id];
+      if (o?.kind === 'toc') return [id, o.levels, !!o.noLinks, Array.from({ length: Math.min(9, o.levels) }, (_, i) => tocLevelStyle(t, o, i + 1) ?? null)];
+      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
+    };
     const isBib = (r: { obj?: number }) => r.obj !== undefined && ['bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind);
     const blockLines = (id: number, st: NamedStyle, ps: ParaStyle, wrap: number): LaidLine[] | null => {
       const o = t.objects[id];
@@ -786,7 +822,7 @@ export class DocLayouter {
       const tabs = runs.filter((r) => isTable(r) && !goneInView(r, this.review)).map((r) => tableOf(r.obj!)!);
       const bib = runs.some(isBib) || tabs.length > 0;
       const W = widthOf(p);
-      const key = JSON.stringify([resolved, ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, entries.map((e) => [e.label, e.pieces]), st.font, tocKey] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
+      const key = JSON.stringify([resolved, ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, entries.map((e) => [e.label, e.pieces]), st.font, tocKey, runs.filter(isBib).map((r) => blockLook(r.obj!))] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
       const hy = hyph && !ps.noHyphen ? { hyphenate: hyph } : {};
       let lay = this.cache.get(key);
       if (!lay) {
@@ -852,7 +888,13 @@ export class DocLayouter {
       let l = noteLays.get(k);
       if (l === undefined) {
         const o = t.objects[id];
-        l = o?.kind === 'note' ? this.noteText(t, o.runs, o.paras, fields.get(id) ?? '', w, fields, maths) : null;
+        l = null;
+        if (o?.kind === 'note') {
+          const label = fields.get(id) ?? '';
+          // (beside its number, in the width of the section it is in)
+          fitIn(o.runs, w - this.noteLabelRoom(label, nst));
+          l = this.noteText(t, o.runs, o.paras, label, w, fields, maths, sizes);
+        }
         noteLays.set(k, l);
       }
       return l;
@@ -1166,16 +1208,8 @@ export class DocLayouter {
           // (hidden in the Selection Pane: not on the page, and the text doesn't go round it)
           // (and a figure in text the markup view leaves out, as deleted text in No Markup, is not on the page either)
           if (!fl || !s || fl.hidden || goneInView(r, this.review)) continue;
-          const [el, et, er, eb] = extentOf(r.obj!);
-          const bw = s.w + el + er, bh = s.h + et + eb;
-          // (lined up in the margins or on the page whatever its width, as Word's Alignment, else at x)
-          const roomX = fl.xFrom === 'page' ? page.w : page.w - page.left - page.right;
-          let bx = (fl.xFrom === 'page' ? 0 : page.left) + (fl.align === 'center' ? (roomX - bw) / 2 : fl.align === 'right' ? roomX - bw : fl.align === 'left' ? 0 : fl.x);
-          let by = (fl.yFrom === 'page' ? 0 : fl.yFrom === 'margin' ? page.top : page.top + cursor) + fl.y;
-          // (kept on the page whole; ink drawn over the page's edge stays where it was drawn, some of it on the page)
-          const over = isInk(t.objects[r.obj!]) ? INK_ON_PAGE : null;
-          bx = Math.max(over === null ? 0 : Math.min(0, over - bw), Math.min(bx, page.w - (over === null ? bw : Math.min(bw, over))));
-          by = Math.max(over === null ? 0 : Math.min(0, over - bh), Math.min(by, page.h - (over === null ? bh : Math.min(bh, over))));
+          const [el, et] = extentOf(r.obj!);
+          const { bx, by, bw, bh } = floatSpot(fl, s, extentOf(r.obj!), page, page.top + cursor, isInk(t.objects[r.obj!]));
           objects.push({ id: r.obj!, page: pageIdx, x: ox + bx + el, y: pageTop(pageIdx) + by + et, w: s.w, h: s.h, line: lines.length, wrap: fl.wrap });
           const g = floatGaps(fl);
           // (text keeps clear of Word's effects round it too: a border Word drew on a group)
@@ -1376,9 +1410,11 @@ export class DocLayouter {
     const g0 = geoms[0];
     const textLayout: TextLayout = { lines, boxWidth: g0.textW, box, length: text.length, measure: this.deps.measure };
     const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines, maths, fields);
-    const changeBars = colours ? this.changeBars(t, lines, pages) : [];
     placeInk(objects, t, lines, pages);
+    const changeBars = tracked ? this.changeBars(t, lines, pages, { tables, boxes, notes, objects, hfs }) : [];
     stackFloats(objects, t);
+    // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
+    for (const o of objects.slice()) objects.push(...boxObjects(t, { boxes, sizes, notes }, o));
     return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
   }
 
@@ -1421,10 +1457,11 @@ export class DocLayouter {
         const ownKey = (id: number) => { const o = t.objects[id]; return o?.kind === 'field' ? `=${fieldShown(id, o)}` : objKey(id); };
         const parts: ({ lay: TextLayout } | { id: number; tb: TableBox; align: Justify })[] = [];
         // (as in the text: what the view leaves out is hidden, and a hidden table has no rows)
-        const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review) : body.runs;
+        const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review, this.colours) : body.runs;
         const runsOf = splitParagraphs(shownBody);
         const hfMarks = paragraphMarks(shownBody);
-        const ps = fitParas(body.paras, runsOf.length);
+        // (a line after a line break, Shift+Enter, has no space above it, as in the text)
+        const ps = laidParas(fitParas(body.paras, runsOf.length));
         let h = 0;
         runsOf.forEach((runs, p) => {
           const solo = runs.filter((r) => r.obj !== undefined || r.text);
@@ -1459,10 +1496,19 @@ export class DocLayouter {
         const starts: number[] = [];
         runsOf.reduce((at, runs) => { starts.push(at); return at + rt.plainText(runs).length + 1; }, 0);
         let p = 0;
-        const picsIn = (lay: TextLayout, dx: number, dy: number) => {
+        // (`top`: the paragraph's top from the page's, which the figures floating from it are placed from; in a cell they stay in their line)
+        const picsIn = (lay: TextLayout, dx: number, dy: number, top?: number) => {
           for (const l of lay.lines) for (const g of l.pieces) {
             const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
             if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
+            const fl = floatOf(t.objects[g.obj!]);
+            if (fl?.hidden) continue;
+            if (fl && top !== undefined) {
+              const ext = extentOf(g.obj!);
+              const { bx, by } = floatSpot(fl, s, ext, pg.setup, top, isInk(t.objects[g.obj!]));
+              placed.objects.push({ id: g.obj!, page: pg.index, x: pg.x + bx + ext[0], y: pg.top + by + ext[1], w: s.w, h: s.h, line: -1, wrap: fl.wrap });
+              continue;
+            }
             placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: -1 });
           }
         };
@@ -1471,7 +1517,7 @@ export class DocLayouter {
             const moved = movedLayout(part.lay, x0, y - part.lay.box.y1);
             placed.texts.push(moved);
             for (const l of moved.lines) placed.whole.lines.push(shiftLine(l, 0, 0, starts[p], p));
-            picsIn(part.lay, x0, y - part.lay.box.y1);
+            picsIn(part.lay, x0, y - part.lay.box.y1, y - pg.top);
             y += part.lay.box.y2 - part.lay.box.y1 + (ps[p].spaceAfter ?? 0);
             p++;
             continue;
@@ -1495,6 +1541,7 @@ export class DocLayouter {
           y += sum(tb.hs);
         }
         placed.whole.box.y2 = y;
+        stackFloats(placed.objects, t);
         out.push(placed);
       }
     }
@@ -1506,35 +1553,77 @@ export class DocLayouter {
    * tables, contents or bibliographies, nor paragraphs that turn them off), starting again on
    * each page, in each section, or never; every nth shown, at the left of its column.
    */
-  /** A bar in the left margin by each line holding a tracked change (a reviewer's hidden or not), as Word marks them. */
-  private changeBars(t: DocText, lines: LaidLine[], pages: PageBox[]): DocLayout['changeBars'] {
+  /**
+   * A bar in the left margin by each line holding a tracked change (a reviewer's hidden or not), as Word marks them:
+   * lines of the text, of table cells, text boxes and notes, and of headers and footers.
+   */
+  private changeBars(t: DocText, lines: LaidLine[], pages: PageBox[], at: Pick<DocLayout, 'tables' | 'boxes' | 'notes' | 'objects' | 'hfs'>): DocLayout['changeBars'] {
     const mode = this.review.mode;
     if (mode !== 'all' && mode !== 'simple') return [];
-    const changes = changesIn(t.runs);
-    if (!changes.length) return [];
-    const out: DocLayout['changeBars'] = [];
-    // (the changes are in text order, and so are the lines, page after page: one walk over both)
-    let k = 0, lastStart = -1;
+    const raw: { page: number; x: number; y1: number; y2: number }[] = [];
+    // (each text's changes found once, though a header is on every page)
+    const found = new Map<TextRun[], Change[]>();
+    const changesOf = (runs: TextRun[]) => { let c = found.get(runs); if (!c) { c = changesIn(runs); found.set(runs, c); } return c; };
+    const marginOf = (pg: PageBox) => pg.x + pg.setup.left;
+    /** The bars by a laid-out text's changed lines, drawn at (dy down the page), no lower than `end`. */
+    const inText = (runs: TextRun[], lay: TextLayout, dy: number, page: number, left: number, end = Infinity) => {
+      const hit = changedLines(changesOf(runs));
+      for (const l of changesOf(runs).length ? lay.lines : []) {
+        const y1 = dy + l.y - (l.above ?? l.ascent), y2 = Math.min(end, dy + l.y + (l.below ?? l.descent));
+        if (hit(l) && y2 > y1) raw.push({ page, x: left, y1, y2 });
+      }
+    };
+    /** The bars by a row of a table. */
+    const inRow = (id: number, tb: TableBox, r: number, left: number) => {
+      const o = t.objects[id], row = tb.rows[r];
+      if (o?.kind !== 'table' || !row) return;
+      tb.cells[r]?.forEach((cl, c) => {
+        const cell = o.table.rows[r]?.[c];
+        if (cl && cell) inText(cell.runs, cl, row.y + tb.pads[r][c].top + tb.drop[r][c] - cl.box.y1, row.page, left, row.y + sum(tb.hs.slice(r, r + rowSpanOf(o.table, r, c))));
+      });
+    };
+    const inBox = (o: PlacedObject, left: number) => {
+      const b = t.objects[o.id], bl = at.boxes.get(o.id);
+      if (b?.kind === 'textbox' && bl) inText(b.runs, bl, boxTextTop(b, o, bl), o.page, left, o.y + o.h);
+    };
+    // the text's lines, and the rows of its tables (the changes are in text order, and so are the lines, page after page)
+    const body = changedLines(changesOf(t.runs));
+    const rowNo = new Map<number, number>();
     for (const pg of pages) {
       for (let i = pg.first; i < pg.end; i++) {
         const l = lines[i];
-        if (l.start < lastStart) k = 0;
-        lastStart = l.start;
-        while (k < changes.length && changes[k].end < l.start) k++;
-        // a change ending at the line's start belongs to the line before (unless it is empty, a paragraph mark)
-        const stop = l.end + (l.last ? 1 : 0);
-        let hit = false;
-        for (let j = k; j < changes.length && changes[j].start < stop && !hit; j++) {
-          const c = changes[j];
-          hit = c.end > l.start || (c.start === c.end && c.start === l.start);
-        }
-        if (!hit) continue;
-        const left = (l.band?.[0] ?? pg.x + pg.setup.left) - CHANGE_BAR_GAP;
-        const y1 = l.y - (l.above ?? l.ascent), y2 = l.y + (l.below ?? l.descent);
-        const prev = out[out.length - 1];
-        if (prev && prev.page === pg.index && Math.abs(prev.x - left) < 0.5 && y1 - prev.y2 < 0.5) prev.y2 = y2;
-        else out.push({ page: pg.index, x: left, y1, y2, simple: mode === 'simple' });
+        const left = l.band?.[0] ?? marginOf(pg);
+        if (body(l)) raw.push({ page: pg.index, x: left, y1: l.y - (l.above ?? l.ascent), y2: l.y + (l.below ?? l.descent) });
+        const tb = l.block !== undefined ? at.tables.get(l.block) : undefined;
+        if (!tb) continue;
+        const r = rowNo.get(l.block!) ?? 0;
+        rowNo.set(l.block!, r + 1);
+        inRow(l.block!, tb, r, left);
       }
+    }
+    // text boxes and tables in cells, by the column they are in; notes, by their own text
+    for (const o of at.objects) {
+      const kind = t.objects[o.id]?.kind;
+      if (kind !== 'textbox' && kind !== 'table') continue;
+      const left = lines[o.line]?.band?.[0] ?? marginOf(pages[o.page]);
+      if (kind === 'textbox') { inBox(o, left); continue; }
+      const tb = at.tables.get(o.id);
+      if (tb?.depth) tb.rows.forEach((_row, r) => inRow(o.id, tb, r, left));
+    }
+    for (const n of at.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note') inText(o.runs, n.lay, 0, n.page, n.x); }
+    for (const h of at.hfs) {
+      const pg = pages[h.page], runs = pg.hf.bodies?.[h.key]?.runs;
+      if (runs) inText(runs, h.whole, 0, h.page, marginOf(pg));
+      for (const { id, tb } of h.tables) tb.rows.forEach((_row, r) => inRow(id, tb, r, marginOf(pg)));
+      for (const o of h.objects) inBox(o, marginOf(pg));
+    }
+    // bars that touch are one
+    raw.sort((a, b) => a.page - b.page || a.x - b.x || a.y1 - b.y1);
+    const out: DocLayout['changeBars'] = [];
+    for (const b of raw) {
+      const prev = out[out.length - 1], x = b.x - CHANGE_BAR_GAP;
+      if (prev && prev.page === b.page && Math.abs(prev.x - x) < 0.5 && b.y1 - prev.y2 < 0.5) prev.y2 = Math.max(prev.y2, b.y2);
+      else out.push({ page: b.page, x, y1: b.y1, y2: b.y2, simple: mode === 'simple' });
     }
     return out;
   }
@@ -1630,7 +1719,7 @@ export class DocLayouter {
 
   /** A table cell's text laid out in its width (`w`, the inner margins taken off). */
   cellText(N: NamedStyle, runs: TextRun[], paras: ParaStyle[] | undefined, w: number, align: Justify, inline: (id: number, room: number) => InlineBox | null, objKey: (id: number) => string, pad: CellMargins = { top: CELL_PAD.y, bottom: CELL_PAD.y, left: CELL_PAD.x, right: CELL_PAD.x }, look?: CellText): TextLayout {
-    if (hasChanges(runs)) runs = showChanges(runs, this.review);
+    if (hasChanges(runs)) runs = showChanges(runs, this.review, this.colours);
     // the table style's bold, italic and colour, where the text has none of its own
     if (look) runs = runs.map((r) => ({ ...r, bold: r.bold ?? look.bold, italic: r.italic ?? look.italic, color: r.color ?? look.color }));
     const n = paraCount(rt.plainText(runs));
@@ -1666,23 +1755,28 @@ export class DocLayouter {
     return lay;
   }
 
+  /** The room a note's number takes before its first line. */
+  private noteLabelRoom(label: string, st: NamedStyle): number {
+    return this.deps.measure(label, 0.75 * st.size, withStack(st.font), '') + 0.3 * st.size;
+  }
+
   /**
    * A footnote's or endnote's text laid out `w` wide, in the notes' style: its number (`label`)
    * in superscript before the first line, which starts after it (the number is shown, not typed).
    */
-  noteText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, label: string, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>): TextLayout {
+  noteText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, label: string, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>, sizes?: Map<number, { w: number; h: number }>): TextLayout {
     this.tabsOf(t);
     const st = noteStyle(t);
-    if (hasChanges(runs)) runs = showChanges(runs, this.review);
+    if (hasChanges(runs)) runs = showChanges(runs, this.review, this.colours);
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? st.font, size: r.size ?? st.size }));
     const ps = fitParas(paras, paraCount(rt.plainText(runs)));
     const family = withStack(st.font);
     const small = 0.75 * st.size;
-    const lw = this.deps.measure(label, small, family, '') + 0.3 * st.size;
+    const lw = this.noteLabelRoom(label, st);
     const first = ps.map((p, i) => (i === 0 ? { ...p, firstLine: (p.firstLine ?? 0) + lw } : p));
     // fields in the note (a citation, as note styles put them) show their text
-    // (and equations take their laid-out room, sitting on the baseline like a letter)
-    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : null); });
+    // (and equations, structures and pictures take their laid-out room, sitting on the baseline like a letter)
+    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : figureRoom(t, sizes, r.obj!)); });
     const key = `note|${JSON.stringify([resolved, first, w, label, shownIn])}`;
     let lay = this.cache.get(key);
     if (!lay) {
@@ -1690,7 +1784,7 @@ export class DocLayouter {
         const f = fields?.get(x);
         if (f !== undefined) return { text: f };
         const m = maths?.get(x);
-        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : null;
+        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : figureRoom(t, sizes, x);
       };
       lay = this.laidText({ runs: resolved, paras: first, justify: 'left', wrap: Math.max(6, w), boxes: true, markers: listMarkers(first), markerStyles: first.map((x) => numberStyle(t, x)), inline }, st.size, this.deps.measure);
       const l0 = lay.lines[0];
@@ -1705,14 +1799,14 @@ export class DocLayouter {
   }
 
   /** A text box's text laid out inside it (`w` the box's width), from the top left of its inner margins. */
-  boxText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>): TextLayout {
+  boxText(t: DocText, runs: TextRun[], paras: ParaStyle[] | undefined, w: number, fields?: Map<number, string>, maths?: Map<number, PlacedMath>, sizes?: Map<number, { w: number; h: number }>): TextLayout {
     this.tabsOf(t);
     const N = t.styles.Normal ?? styleOf(t, {});
-    if (hasChanges(runs)) runs = showChanges(runs, this.review);
+    if (hasChanges(runs)) runs = showChanges(runs, this.review, this.colours);
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
     const n = paraCount(rt.plainText(runs));
     const ps = fitParas(paras, n);
-    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : null); });
+    const shownIn = resolved.filter((r) => r.obj !== undefined).map((r) => { const m = maths?.get(r.obj!); return fields?.get(r.obj!) ?? (m ? [m.w, m.ascent, m.descent] : figureRoom(t, sizes, r.obj!)); });
     const key = `box|${JSON.stringify([resolved, ps, w, N.font, shownIn])}`;
     let lay = this.cache.get(key);
     if (!lay) {
@@ -1720,7 +1814,7 @@ export class DocLayouter {
         const f = fields?.get(x);
         if (f !== undefined) return { text: f };
         const m = maths?.get(x);
-        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : null;
+        return m ? { w: m.w, ascent: m.ascent, descent: m.descent } : figureRoom(t, sizes, x);
       };
       const frame: TextFrame = { runs: resolved, paras: ps, justify: 'left', wrap: Math.max(6, w - 2 * BOX_PAD.x), boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline };
       lay = this.laidText(frame, N.size, this.deps.measure);
@@ -1783,11 +1877,52 @@ function shiftLine(l: LaidLine, dx: number, dy: number, offset: number, para: nu
   };
 }
 
+/** Whether each line asked about holds one of the changes (both in text order, so one walk over the two). */
+function changedLines(changes: Change[]): (l: LaidLine) => boolean {
+  let k = 0, lastStart = -1;
+  return (l) => {
+    if (l.start < lastStart) k = 0;
+    lastStart = l.start;
+    while (k < changes.length && changes[k].end < l.start) k++;
+    // a change ending at the line's start belongs to the line before (unless it is empty, a paragraph mark)
+    const stop = l.end + (l.last ? 1 : 0);
+    for (let j = k; j < changes.length && changes[j].start < stop; j++) {
+      const c = changes[j];
+      if (c.end > l.start || (c.start === c.end && c.start === l.start)) return true;
+    }
+    return false;
+  };
+}
+
 /** Where a text box's text starts down the page: at its top, or a shape's in its middle (as PowerPoint puts it). */
 export function boxTextTop(o: { geo?: string }, at: { y: number; h: number }, bl: TextLayout): number {
   const textH = bl.box.y2 - bl.box.y1;
   const top = o.geo ? at.y + Math.max(BOX_PAD.y, (at.h - textH) / 2) : at.y + BOX_PAD.y;
   return top - bl.box.y1;
+}
+
+/** The room a structure or picture in a text box or note takes in its line, with its frame's or shadow's (one said to float too: nothing floats in there); null for anything else. */
+function figureRoom(t: Pick<DocText, 'objects'>, sizes: Map<number, { w: number; h: number }> | undefined, id: number): InlineBox | null {
+  const o = t.objects[id], s = sizes?.get(id);
+  if (!s || (o?.kind !== 'drawing' && o?.kind !== 'picture')) return null;
+  const [l, tp, r, b] = lookExtent(lookOf(o));
+  return { w: s.w + l + r, ascent: s.h + tp, descent: b };
+}
+
+/** The structures and pictures in a text box's or note's text, each where it sits when the box is at `at` (its top left corner and size on a page); none for anything else. */
+export function boxObjects(t: Pick<DocText, 'objects'>, lay: Pick<DocLayout, 'boxes' | 'sizes' | 'notes'>, at: PlacedObject): PlacedObject[] {
+  const o = t.objects[at.id];
+  // (a note's lines are laid out in place)
+  const bl = o?.kind === 'textbox' ? lay.boxes.get(at.id) : o?.kind === 'note' ? lay.notes.get(at.id)?.lay : undefined;
+  if (!o || !bl) return [];
+  const out: PlacedObject[] = [];
+  const bx = o.kind === 'textbox' ? at.x + BOX_PAD.x : 0, by = o.kind === 'textbox' ? boxTextTop(o, at, bl) : 0;
+  for (const l of bl.lines) for (const g of l.pieces) {
+    const x = g.obj !== undefined && !g.hidden ? t.objects[g.obj] : undefined;
+    const s = x?.kind === 'drawing' || x?.kind === 'picture' ? lay.sizes.get(g.obj!) : undefined;
+    if (s) out.push({ id: g.obj!, page: at.page, x: bx + g.x + lookExtent(lookOf(x))[0], y: by + l.y - s.h, w: s.w, h: s.h, line: at.line, box: at.id });
+  }
+  return out;
 }
 
 /** The equations in a laid-out text (a footnote's): each with where its baseline starts, for drawing it there. */

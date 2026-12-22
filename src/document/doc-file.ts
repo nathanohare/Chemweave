@@ -126,7 +126,8 @@ export class DocFile {
     this.ed.guard = (before, after) => allowedEdit(before as DocText, after as DocText);
     this.ed.refused = () => this.onRefused();
     this.ed.onChange = (kind) => {
-      if (kind === 'text') this.edits++;
+      // (a cell, box or note typed into may have moved, whatever changed)
+      if (kind === 'text') { this.edits++; this.box?.ed.relayout(); }
       this.listener(kind);
     };
   }
@@ -140,7 +141,13 @@ export class DocFile {
     if (this.printer) { this.printer.layouter.review = v; this.printer.memo = null; }
     this.numbers = null;
     this.memo = null;
+    this.relayoutEditing();
+  }
+
+  /** The text's layout forgotten, and that of the box, note or cell being typed into (its caret is where the page now has it). */
+  private relayoutEditing(): void {
     this.ed.relayout();
+    this.box?.ed.relayout();
   }
 
   /** Which text the markup view shown leaves out, for numbers given to people as the page shows them (none when nothing is tracked). */
@@ -173,7 +180,7 @@ export class DocFile {
     ed.layoutWith = (frame) => {
       const cur = this.t.objects[id];
       const docLay = this.layout();
-      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w, docLay.fields, docLay.maths);
+      const lay = this.layouter.boxText(this.t, frame.runs, frame.paras, cur?.kind === 'textbox' ? cur.w : o.w, docLay.fields, docLay.maths, docLay.sizes);
       const at = docLay.objects.find((x) => x.id === id);
       // the same top as the painter: a shape's text sits in its middle (boxTextTop)
       return at ? movedLayout(lay, at.x + BOX_PAD.x, boxTextTop(cur?.kind === 'textbox' ? cur : o, at, lay)) : lay;
@@ -212,7 +219,7 @@ export class DocFile {
     ed.layoutWith = (frame) => {
       const lay = this.layout();
       const at = lay.notes.get(id);
-      const nl = this.layouter.noteText(this.t, frame.runs, frame.paras, lay.fields.get(id) ?? '', at?.w ?? lay.textW, lay.fields, lay.maths);
+      const nl = this.layouter.noteText(this.t, frame.runs, frame.paras, lay.fields.get(id) ?? '', at?.w ?? lay.textW, lay.fields, lay.maths, lay.sizes);
       return at ? movedLayout(nl, at.x, at.y - nl.box.y1) : nl;
     };
     // tracked like the document's own text, and protected with it
@@ -258,7 +265,8 @@ export class DocFile {
       const cl = this.layouter.cellNow(tab, r, c, frame.runs, frame.paras) ?? tb?.cells[r]?.[c];
       const at = tb?.rows[r];
       if (!cl) return this.layouter.boxText(this.t, frame.runs, frame.paras, 100, lay.fields, lay.maths);
-      const m = cellMargins(tab, r, c);
+      // (the margins the page draws it with: the row's top line adds its width)
+      const m = tb?.pads[r]?.[c] ?? cellMargins(tab, r, c);
       return at && tb ? movedLayout(cl, at.x + tb.xs[c] + m.left, at.y + m.top + (tb.drop[r]?.[c] ?? 0) - cl.box.y1) : cl;
     };
     // tracked like the document's own text, and protected with it
@@ -466,7 +474,7 @@ export class DocFile {
     this.numbers = null;
     this.markupPrinter = null;
     this.memo = null;
-    this.ed.relayout();
+    this.relayoutEditing();
   }
 
   /** The view the document is shown in (View > Views). */
@@ -478,7 +486,7 @@ export class DocFile {
   set view(v: ScreenView) {
     if (v === this.shown) return;
     this.shown = v;
-    this.ed.relayout();
+    this.relayoutEditing();
   }
 
   /**

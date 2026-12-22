@@ -14,7 +14,7 @@ import { geoDef, moveSteps, traceSteps } from '../design/geo';
 import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from './ink-objects';
 import type { DocLayout, PageBox, PlacedHf, PlacedObject, TableBox } from './doc-layout';
-import { boxTextTop, mathsIn } from './doc-layout';
+import { boxObjects, boxTextTop, mathsIn } from './doc-layout';
 import type { BorderLine, TableData } from '../model';
 import { coveringCell, rowSpanOf, spanOf } from '../table';
 import { DEFAULT_MARGINS, hasLines, resolveTable, strokeOf, type TableStyleDef } from './table-styles';
@@ -79,17 +79,18 @@ export function drawHeaderFooter(ctx: CanvasRenderingContext2D, t: DocText, p: P
 
 /**
  * Draw a page's headers and footers that have pictures, tables or formatted text: their text,
- * their tables, then their pictures (`object` draws one, as the page's own figures are drawn).
+ * their tables, then their pictures, those behind the text first (`object` draws one, as the page's own figures are drawn).
  */
 export function drawHfBodies(ctx: CanvasRenderingContext2D, t: DocText, lay: DocLayout, page: number, object: (o: PlacedObject) => void): void {
   for (const h of lay.hfs) {
     if (h.page !== page) continue;
+    for (const o of h.objects) if (o.wrap === 'behind') object(o);
     for (const l of h.texts) drawLayout(ctx, l, 0, 0);
     for (const { id, tb } of h.tables) {
       const o = t.objects[id];
       if (o?.kind === 'table') drawDocTable(ctx, o.table, tb, page, null, t.tableStyles);
     }
-    for (const o of h.objects) object(o);
+    for (const o of h.objects) if (o.wrap !== 'behind') object(o);
   }
 }
 
@@ -390,7 +391,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
     // tables go under the figures in their cells
     // (a table in a cell after the table holding it)
     const depth = (id: number) => (t.objects[id]?.kind === 'table' ? lay.tables.get(id)?.depth ?? 0 : 1e9);
-    const mine = lay.objects.filter((o) => o.page === p.index).sort((a, b) => depth(a.id) - depth(b.id));
+    const mine = lay.objects.filter((o) => o.page === p.index && o.box === undefined).sort((a, b) => depth(a.id) - depth(b.id));
     const order = [...mine.filter((o) => o.wrap === 'behind'), null, ...mine.filter((o) => o.wrap !== 'behind')];
     const drawObject = (o: PlacedObject) => {
       const obj = t.objects[o.id];
@@ -399,6 +400,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (n) {
           drawLayout(c, n.lay, 0, 0);
           for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
+          for (const q of boxObjects(t, lay, o)) drawObject(q);
         }
         return;
       }
@@ -442,6 +444,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
           const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
           drawLayout(c, bl, bx, by);
           for (const q of mathsIn(bl, lay.maths)) drawMath(c, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
+          for (const q of boxObjects(t, lay, o)) drawObject(q);
         }
       } else if (obj?.kind === 'math') {
         const m = lay.maths.get(o.id);

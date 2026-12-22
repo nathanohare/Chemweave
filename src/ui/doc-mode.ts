@@ -138,7 +138,7 @@ import { BREAK_NAMES, changeSection, differentFirstPage, firstPageOf, hasOddEven
 import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, savedFieldTexts, flatRuns, objectOffsets, usedObjects, inlineMove,
-  floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
+  floatOf, lookExtent, lookOf, cellHolding, inBoxOrNote, innerObjects, emptyContents, traceOf, type TraceLook,
   WATERMARKS, applyCharStyle, charStylesOf, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, pageRefusal, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
@@ -1848,7 +1848,7 @@ export class DocumentMode {
     const v = f.review;
     const tick = (on: boolean, label: string) => `${on ? '✓' : '\u2003'} ${label}`;
     const set = (patch: Partial<ReviewView>) => { f.review = { ...f.review, ...patch }; this.view.paint(); };
-    const people = reviewers(f.t.runs);
+    const people = reviewers(f.t);
     const hidden = v.hidden ?? [];
     popupMenu(x, y, [
       [tick(v.insDel !== false, 'Insertions and Deletions'), () => set({ insDel: v.insDel === false })],
@@ -2106,7 +2106,7 @@ export class DocumentMode {
       if (!isInkObject(po)) item(look?.frame ? 'Remove Frame' : 'Add Frame', () => this.setLook(picked, { frame: look?.frame ? undefined : 0.75, frameColor: undefined }), 'A thin black line around it (Format in the panel sets its width and color)');
       if (!isInkObject(po)) item(look?.shadow ? 'Remove Shadow' : 'Add Shadow', () => this.setLook(picked, { shadow: look?.shadow ? undefined : 'soft' }), 'A soft shadow down and to the right');
       // Wrap Text opens beside its row, as in Word
-      const nested = this.file ? cellHolding(this.file.t, picked) !== null : false;
+      const nested = this.file ? cellHolding(this.file.t, picked) !== null || inBoxOrNote(this.file.t, picked) : false;
       const now = floatOf(this.file?.t.objects[picked])?.wrap ?? 'inline';
       const wraps: MenuItem[] = [];
       for (const [v, label, title] of WRAPS) {
@@ -3551,10 +3551,11 @@ export class DocumentMode {
       if (id !== null && f.t.objects[id]?.kind === 'index') { e.preventDefault(); void this.indexes.indexOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'toa') { e.preventDefault(); void this.indexes.toaOptions(id); return; }
       if (id !== null && f.t.objects[id]?.kind === 'math') { e.preventDefault(); void this.editEquation(id); return; }
-      if (f.box?.cell && id !== null && id !== f.box.id) {
-        // (a structure, a chart or an embedded file in the cell opens as it does in the text)
-        const here = f.t.objects[id];
-        if (here?.kind === 'drawing' || (here?.kind === 'picture' && (here.chart || here.embed))) { e.preventDefault(); this.editFigure(id); return; }
+      const inner = f.box?.cell ? id : this.figureInBox(e.clientX, e.clientY);
+      if (f.box && inner !== null && inner !== f.box.id) {
+        // (a structure, a chart or an embedded file in the cell or text box opens as it does in the text)
+        const here = f.t.objects[inner];
+        if (here?.kind === 'drawing' || (here?.kind === 'picture' && (here.chart || here.embed))) { e.preventDefault(); this.editFigure(inner); return; }
       }
       // a word: the system's double-click (its own speed and distance) picks it when the clicks counted were too slow
       const word = (ed: TextEditing, o: number) => {
@@ -3628,7 +3629,9 @@ export class DocumentMode {
     const lay = this.file.layout();
     // (ink is clicked on its line, so what is under its box can still be clicked)
     const t = this.file.t, near = 4 / this.view.zoom;
+    // (those in a text box: figureInBox)
     const hit = lay.objects.filter((o) => {
+      if (o.box !== undefined) return false;
       // (nor does a shape a point or two thin have to be hit to the pixel)
       const ink = t.objects[o.id], m = isInkObject(ink) || (ink?.kind === 'textbox' && ink.geo && Math.min(o.w, o.h) < 2 * near) ? near : 0;
       if (p.x < o.x - m || p.x > o.x + o.w + m || p.y < o.y - m || p.y > o.y + o.h + m) return false;
@@ -3642,6 +3645,14 @@ export class DocumentMode {
     const behind = hit.find((o) => o.wrap === 'behind');
     if (behind && !lay.text.lines.some((l) => p.y >= l.y - (l.above ?? l.ascent) && p.y <= l.y + (l.below ?? l.descent) && p.x >= l.x && p.x <= l.x + l.width)) return behind.id;
     return null;
+  }
+
+  /** The structure or picture under a point (client coordinates) in the text box or note being typed into. */
+  private figureInBox(clientX: number, clientY: number): number | null {
+    const f = this.file;
+    if (!f?.box) return null;
+    const p = this.view.toDoc(clientX, clientY), id = f.box.id;
+    return f.layout().objects.find((o) => o.box === id && p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h)?.id ?? null;
   }
 
   /** Which of a picked structure's corner handles is under a point (only structures have all four). */
@@ -3796,7 +3807,7 @@ export class DocumentMode {
     const inBox = () => {
       Object.assign(c0, { n, time: now0, at: { x: e.clientX, y: e.clientY } });
       const bed = f.box!.ed;
-      const under = this.objectAt(e.clientX, e.clientY);
+      const under = this.figureInBox(e.clientX, e.clientY) ?? this.objectAt(e.clientX, e.clientY);
       const at = under !== null && under !== f.box!.id ? objectOffsets(bed.t.runs).get(under) : undefined;
       if (at !== undefined) { bed.select(at, at + 1); this.changed('selection'); return; }
       const hit = placeAt(bed.layout(), p.x, p.y), o = hit.offset;
@@ -3871,7 +3882,7 @@ export class DocumentMode {
     const d = this.dragging;
     if (!f) return;
     if (!d) {
-      const id = this.objectAt(e.clientX, e.clientY);
+      const id = this.figureInBox(e.clientX, e.clientY) ?? this.objectAt(e.clientX, e.clientY);
       const p = this.view.toDoc(e.clientX, e.clientY);
       const o = id !== null ? f.t.objects[id] : undefined;
       if (this.figureOffer.previewing) { this.view.scroller.style.cursor = this.figureOffer.hover(p); return; }
@@ -4469,6 +4480,7 @@ export class DocumentMode {
     if (!o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) return;
     if (!fl && o.kind === 'textbox') return;
     if (fl && cellHolding(f.t, id)) { this.host.flash('A structure or picture in a table cell stays in its line.'); return; }
+    if (fl && inBoxOrNote(f.t, id)) { this.host.flash('A structure or picture in a text box or note stays in its line.'); return; }
     // already so (Wrap Text's choice it has): no step of Undo
     const cur = floatOf(o);
     if (JSON.stringify(cur ?? null) === JSON.stringify(fl)) return;
