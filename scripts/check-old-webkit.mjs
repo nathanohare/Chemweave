@@ -46,7 +46,9 @@ const SKIP = /^(?:pyodide|ort-)/;
 
 function main(dir) {
   const bad = [];
-  for (const f of readdirSync(dir)) {
+  // (PDF.js's decoders in a folder of their own: the JavaScript forms are the ones old WebKit runs)
+  const names = readdirSync(dir).flatMap((f) => (/^pdfjs-/.test(f) ? readdirSync(join(dir, f)).map((g) => join(f, g)) : [f]));
+  for (const f of names) {
     if (!/\.m?js$/.test(f) || SKIP.test(f)) continue;
     for (const p of problems(readFileSync(join(dir, f), 'utf8'), f)) bad.push(`${f}: ${p}`);
   }
