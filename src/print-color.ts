@@ -54,7 +54,7 @@ function isTint(v: string): boolean {
 
 /** Whether a style attribute paints a light color behind something (a cell's or a box's background). */
 function lightInCss(css: string): boolean {
-  const last = [...css.matchAll(/(?:^|;)\s*(?:background(?:-color)?|fill)\s*:\s*([^;]+)/gi)].pop();
+  const last = [...css.matchAll(/(?:^|;)\s*(?:background(?:-color)?|fill)\s*:\s*([^;\s][^;]*)/gi)].pop();
   return !!last && (last[1].match(/#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-zA-Z]+\b/g) ?? []).some(isTint);
 }
 
