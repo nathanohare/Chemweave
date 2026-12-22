@@ -37,7 +37,7 @@ import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './ui/chart-pane-hub';
 import { RETIRED_COMMANDS } from './retired';
-import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
+import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, withRenamedTools, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
@@ -142,7 +142,7 @@ import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, pref
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
 import { drawnAtomIds } from './editor/frames';
-import { counterionPartner } from './chem/counterion';
+import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
@@ -263,7 +263,7 @@ import { applyIconSet } from './ui/icon-set';
 import { RibbonLive } from './ui/ribbon-live';
 import { installRibbonFlyouts, markRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
-import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
+import { RENAMED_TOOLS, TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
@@ -5410,9 +5410,9 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
   // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a
-  // structure, text set to Chemical, or ions that balance its charge, the charge of the structures
-  // written, a hidden figure's left out; a picked text box always counts)
-  if (!any) return { atoms, species: drawingSpecies(doc, editor.measure(), undefined, atoms) };
+  // structure, text set to Chemical, or the ions typed beside a charged structure,
+  // a hidden figure's left out; a picked text box always counts)
+  if (!any) return { atoms, species: drawingSpecies(doc, editor.measure(), atoms) };
   const caps = new Set<Caption>([...chosen, ...groupedIons(doc, atoms, editor.measure())]);
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
@@ -5420,8 +5420,21 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
 function chemMark(c: Caption): 'chem' | 'warn' | null {
-  if (!captionSpecies(doc, c, editor.measure()) && !(!c.ignoreWarnings && captionChemWarning(doc, c, editor.measure()))) return null;
-  return !c.ignoreWarnings && captionChemWarning(doc, c, editor.measure()) ? 'warn' : 'chem';
+  if (!c.ignoreWarnings && captionWarning(c)) return 'warn';
+  return captionSpecies(doc, c, editor.measure()) ? 'chem' : null;
+}
+/** The salts whose typed ions leave a charge (unbalancedIons), found once for each change of the drawing. */
+let saltsLeft: { doc: Doc; version: number; found: Map<number, number> } | null = null;
+/** The chemistry warning of a text box: its own (captionChemWarning), or that it leaves its salt with a charge. */
+function captionWarning(c: Caption): string | null {
+  const m = editor.measure();
+  const own = captionChemWarning(doc, c, m);
+  if (own) return own;
+  if (saltsLeft?.doc !== doc || saltsLeft.version !== doc.version) {
+    saltsLeft = { doc, version: doc.version, found: unbalancedIons(doc, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null) };
+  }
+  const q = saltsLeft.found.get(c.id);
+  return q ? unbalancedText(q) : null;
 }
 renderer.chemMarks = chemMark;
 renderer.holderHints = true;
@@ -18176,7 +18189,7 @@ function applySettings(s: Settings): void {
   for (const r of favoriteStrips) r.refresh();
   renderRecent();
   setPalettes(s.palettes);
-  toolboxState = withoutRetired(s.toolboxes);
+  toolboxState = withoutRetired(withRenamedTools(s.toolboxes, RENAMED_TOOLS));
   ribbonPrefs = s.ribbons;
   applyRibbons();
   quickPrefs = s.quickBar;
@@ -19483,10 +19496,10 @@ let warnKey = '';
 function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] {
   const list: { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] = checks.list();
   for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
-  // text boxes read as chemistry: an ion without its charge, text set to Chemical that can't be read
+  // text boxes read as chemistry: an ion without its charge or that leaves its salt with one, text set to Chemical that can't be read
   for (const c of doc.captions.values()) {
     if (c.ignoreWarnings) continue;
-    const w = captionChemWarning(doc, c, editor.measure());
+    const w = captionWarning(c);
     if (w) list.push({ kind: 'caption', id: c.id, text: [w] });
   }
   for (const s of doc.shapes.values()) {
@@ -19516,7 +19529,7 @@ function updateWarnings(): void {
     if (a) { tip = checks.forAtom(a); at = a; }
   } else if (h?.kind === 'caption') {
     const c = doc.captions.get(h.id);
-    const w = c && !c.ignoreWarnings ? captionChemWarning(doc, c, editor.measure()) : null;
+    const w = c && !c.ignoreWarnings ? captionWarning(c) : null;
     if (c && w) { tip = [w]; const b = renderer.captionBox(c); at = { x: b.x1, y: b.y2 }; }
   } else if (h?.kind === 'bond') {
     const b = doc.bonds.get(h.id);
@@ -20847,7 +20860,6 @@ function pickTool(name: string): void {
   if (name === 'element') periodicTable.open();
 }
 
-/** A tool's button in a toolbox: picks the tool, and shows when it is the one in use. */
 /** Saved toolboxes without the tools and palettes taken off the tool bar since (they left empty cells). */
 function withoutRetired(saved: ToolboxState): ToolboxState {
   // the select button became a fly-out (with the lasso): a layout saved before keeps its place
@@ -20864,6 +20876,7 @@ function withoutRetired(saved: ToolboxState): ToolboxState {
   return withoutGoneItems(st, item, (pal, n) => (PALETTES.has(pal) || ownFly(pal)) && (pal === 'tpl-own' || isTool(n)), (pal) => PALETTES.has(pal) || ownFly(pal));
 }
 
+/** A tool's button in a toolbox: picks the tool, and shows when it is the one in use. */
 function toolButton(name: string): HTMLButtonElement | null {
   const t = ALL_TOOLS.get(name);
   if (!t) return null;
