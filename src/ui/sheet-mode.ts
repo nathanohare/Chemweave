@@ -2904,7 +2904,7 @@ export class SheetMode {
       try {
         const o = JSON.parse(got.own);
         if (o?.kind === OWN_KIND) {
-          block = reviveBlock(o.block, o.book, wb);
+          block = reviveBlock(o.block, o.book, wb, o.rich);
           const drawn = (x: CellBlock) => x.cells.reduce((n, row) => n + row.filter((c) => c?.structure).length, 0);
           const lost = drawn(o.block) - drawn(block);
           if (lost) this.host.flash(`${lost === 1 ? 'A structure' : `${lost} structures`} on the clipboard could not be read, so ${lost === 1 ? 'its cell is' : 'their cells are'} pasted without ${lost === 1 ? 'it' : 'them'}.`, 7000);
@@ -3745,17 +3745,52 @@ function clipBookId(wb: Workbook): string {
   return id;
 }
 
-/** Our own clipboard copy of some cells, as text: the cells, and the id of the workbook they came from. */
+/** Prints of workbooks' rich values (pictures placed in cells), each worked out once. */
+const richPrints = new WeakMap<object, string>();
+/**
+ * A print of a workbook's rich values: the same for the same file opened again, in another window or after the program
+ * was closed, where a cell's pointer means the same picture. Undefined for a workbook with none.
+ */
+function richPrint(wb: Workbook): string | undefined {
+  const rich = wb.excel?.richValues;
+  if (!rich) return undefined;
+  let print = richPrints.get(rich);
+  if (print === undefined) {
+    // (each part's text gone through on its own, not all of them put together: many big pictures would make a text too
+    // long to hold, and the copy would fail)
+    let h1 = 0x811c9dc5, h2 = 0x01000193, n = 0;
+    const take = (c: number) => { n++; h1 = Math.imul(h1 ^ c, 0x01000193); h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 13); };
+    const add = (v: unknown): void => {
+      if (v && typeof v === 'object') {
+        // (names and values in turn, and where each object ends)
+        for (const [k, x] of Object.entries(v)) if (x !== undefined) { add(k); add(x); }
+        take(1);
+        return;
+      }
+      const text = String(v);
+      for (let i = 0; i < text.length; i++) take(text.charCodeAt(i));
+      take(0);
+    };
+    // (two 32-bit FNV-1a runs, as attached.ts's; none to be had, and the cells are copied without their pictures)
+    try { add(rich); print = `${n}.${(h1 >>> 0).toString(36)}.${(h2 >>> 0).toString(36)}`; } catch { print = ''; }
+    richPrints.set(rich, print);
+  }
+  return print || undefined;
+}
+
+/** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, and (for cells with pictures placed in them) its print. */
 export function ownClipText(block: CellBlock, wb: Workbook): string {
-  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb) });
+  const rich = wb.excel?.richValues && block.cells.some((row) => row.some((c) => c?.rich)) ? richPrint(wb) : undefined;
+  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb), ...(rich ? { rich } : {}) });
 }
 
 /**
  * Cells read back from our own clipboard copy (structures get ids of their own). Copied from the workbook pasted into
- * (`book`, the id ownClipText wrote), they are known as its own again (CellBlock.from), so a picture placed in a cell
- * is pasted with it, as from a copy that never left the program.
+ * (`book`, the id ownClipText wrote, or `rich`, its print: the same file opened in another window or after a restart),
+ * they are known as its own again (CellBlock.from), so a picture placed in a cell is pasted with it, as from a copy
+ * that never left the program.
  */
-export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null, rich?: unknown): CellBlock {
   // (another program can write to the clipboard under this name: cells that aren't laid out as ours are not taken)
   const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1;
   if (!count(b.rows) || !count(b.cols) || b.cells.length > b.rows || b.cells.some((row) => !Array.isArray(row) || row.length > b.cols)) throw new Error('not cells copied here');
@@ -3777,7 +3812,7 @@ export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null
   const empty = <T,>(grid: (T | null | undefined)[][] | undefined) => grid?.map((row) => row.map((x) => x ?? undefined));
   if (b.shown) out.shown = empty(b.shown);
   if (b.notes) out.notes = empty(b.notes);
-  if (into && typeof book === 'string' && clipBooks.get(into) === book) Object.defineProperty(out, 'from', { value: into, enumerable: false });
+  if (into && ((typeof book === 'string' && clipBooks.get(into) === book) || (typeof rich === 'string' && richPrint(into) === rich))) Object.defineProperty(out, 'from', { value: into, enumerable: false });
   return out;
 }
 

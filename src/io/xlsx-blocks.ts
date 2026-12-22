@@ -4,21 +4,28 @@
 // cells opens without a million cells.
 
 import { SMALL_BLOCK, type CellStyle, type RangeStyle, type Sheet } from '../sheet/workbook';
-import type { Range } from '../sheet/refs';
+import { keyOf, type Range } from '../sheet/refs';
 
 /** Blocks at least this large are kept as blocks (smaller ones are cells, as for a sheet with few). */
 const MIN_BLOCK = 1000;
 /** The plain look (no format of its own, in a formatted column), the same for every such cell. */
 const PLAIN: CellStyle = {};
 
+/** What is left of the separate runs of cells, and of the cells, that may be kept (one count for all of a workbook's sheets). */
+export interface BlankRoom { pieces: number; cells: number }
+
 export class BlankBlocks {
   private count = 0;
+  /** Cells whose format there was no room for. */
+  private left = 0;
   private ids = new Map<CellStyle, number>();
   /** Blocks still growing down, by their columns and format. */
   private open = new Map<string, RangeStyle>();
   private done: RangeStyle[] = [];
   /** The cells side by side in the row being read. */
   private run: { r: number; c1: number; c2: number; style: CellStyle } | null = null;
+
+  constructor(private room: BlankRoom = { pieces: Infinity, cells: Infinity }) {}
 
   /** An empty cell with this format (the same object for the same format), in the file's order: by rows, then columns. */
   add(r: number, c: number, cellStyle: CellStyle): void {
@@ -39,24 +46,37 @@ export class BlankBlocks {
     const key = `${run.c1},${run.c2},${id}`;
     const o = this.open.get(key);
     if (o && o.range.r2 === run.r - 1) { o.range.r2 = run.r; return; }
+    if (this.room.pieces <= 0) { this.left += run.c2 - run.c1 + 1; return; }
+    this.room.pieces--;
     if (o) this.done.push(o);
     this.open.set(key, { range: { r1: run.r, c1: run.c1, r2: run.r, c2: run.c2 }, style: run.style });
   }
 
-  /** Put them in the sheet: as cells, or (when there are more than SMALL_BLOCK) large blocks as formatted blocks. */
-  finish(s: Sheet): void {
+  /** Put them in the sheet: as cells, or (when there are more than SMALL_BLOCK) large blocks as formatted blocks. Gives how many cells' formats there was no room for. */
+  finish(s: Sheet): number {
     this.flush();
     const many = this.count > SMALL_BLOCK;
     const kept: RangeStyle[] = [];
     const area = (R: Range) => (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
-    for (const b of [...this.done, ...this.open.values()]) {
+    const pieces = [...this.done, ...this.open.values()];
+    // (with only so much room, the first ones in the sheet are kept)
+    if (this.room.cells !== Infinity) pieces.sort((a, b) => a.range.r1 - b.range.r1 || a.range.c1 - b.range.c1);
+    for (const b of pieces) {
       if (many && area(b.range) >= MIN_BLOCK) { kept.push(b); continue; }
-      for (let r = b.range.r1; r <= b.range.r2; r++) for (let c = b.range.c1; c <= b.range.c2; c++) s.setCell(r, c, { style: b.style });
+      if (area(b.range) > this.room.cells) { this.left += area(b.range); continue; }
+      this.room.cells -= area(b.range);
+      for (let r = b.range.r1; r <= b.range.r2; r++) for (let c = b.range.c1; c <= b.range.c2; c++) {
+        // (a cell a damaged file has twice, once with a value: the value stays)
+        if (s.cells.get(keyOf(r, c))?.input === undefined) s.setCell(r, c, { style: b.style });
+      }
     }
     if (kept.length) s.setRangeStyles([...s.rangeStyles, ...kept]);
     this.done = [];
     this.open.clear();
     this.count = 0;
+    const left = this.left;
+    this.left = 0;
+    return left;
   }
 }
 
