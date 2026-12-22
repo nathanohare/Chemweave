@@ -59,6 +59,7 @@ describe('a counterion typed as text inside repeat brackets', () => {
     const atoms = (mb: string) => [...mb.matchAll(/^ +-?[\d.]+ +-?[\d.]+ +-?[\d.]+ ([A-Z][a-z]?) /gm)].map((m) => m[1]).sort().join('');
     for (const write of [(d: Doc) => molfileToSave(d, [...d.atoms.keys()]).molblock, (d: Doc) => drawingMolfileToKeep(d), (d: Doc) => libraryForms(d, { atoms: [...d.atoms.keys()], ions: [...d.captions.values()] }).molfile]) {
       const mb = write(salt('3', 18));
+      // (no source needed: counted by hand from the drawing, a C at each end, and the N and Cl of each of the three units)
       expect(atoms(mb)).toBe('CCClClClNNN');
       const back = keptMolfileDoc(mb, new Doc().style)!;
       expect([...back.atoms.values()].map((a) => a.z).sort((a, b) => a - b)).toEqual([6, 6, 7, 17]);
