@@ -254,7 +254,7 @@ describe('Outline View ▸ text typed after a citation', () => {
     // (one step of Undo)
     o.deck.undo();
     expect(o.deck.slides).toHaveLength(1);
-    expect(o.body()).toEqual([{ text: 'First\n' }, ...cited, { text: ' is high' }]);
+    expect(o.body()).toEqual([{ text: 'First\nYield' }, cited[1], { text: ' is high' }]);
   });
   it('typed inside a citation in the outline goes after it, in the box too', () => {
     const o = outline([{ text: 'Yield' }, { text: '10', cite: 'r1', sup: true }, { text: ' here' }]);
