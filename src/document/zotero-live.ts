@@ -52,6 +52,8 @@ export interface ZoteroHost {
   picked(): number | null;
   /** Whether a citation can go where the caret is. */
   canInsert(): boolean;
+  /** Whether typing is in a table's cell, which can't hold a footnote. */
+  inCell?(): boolean;
   /** Put a new object at the caret, in the citation's look (raised when `sup`, as a footnote's number is); its id. */
   insert(o: DocObject, sup?: boolean): number;
   /** Give a bibliography a paragraph of its own. */
@@ -400,6 +402,7 @@ class DocStore implements ZoteroStore {
     const cite: DocObject = { kind: 'cite', refs: [], live: { app: 'zotero', code: 'TEMP', text: PLACEHOLDER, for: '' } };
     if (note > 0) {
       // a note style: the citation in a new footnote (or endnote) at the caret
+      if (this.host.inCell?.()) throw new Error('This citation style puts citations in footnotes or endnotes, which go in the document\'s text: click in the text first (not in a table cell).');
       const t = this.t;
       const id = nextObjectId(t);
       this.host.change({ ...t, objects: { ...t.objects, [id]: cite } });

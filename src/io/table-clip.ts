@@ -249,14 +249,17 @@ export function tableTsv(t: TableData): string {
 }
 
 /** Whether HTML holds a list: a web page's items, or Word's paragraphs in a list (mso-list:l0 level1 lfo1). */
-const holdsList = (html: string): boolean => /<li[\s>]|mso-list\s*:\s*l\d/i.test(html);
+export const holdsList = (html: string | null | undefined): boolean => !!html && !/<table[\s>]/i.test(html) && /<li[\s>]|mso-list\s*:\s*l\d/i.test(html);
+
+/** Whether each line of a list's plain text with a tab in it has it after a bullet or number (•, o, 1., a), (iv), 1.2), not between cells, as a page's text beside its menu may. */
+const tabsAfterMarks = (text: string): boolean => text.split(/\r?\n/).every((l) => !l.includes('\t') || /^\s*(?:o|[^\s\w]{1,2}|\(?[\w.]{1,12}[.)]|\d{1,3}(?:\.\d{1,3}){1,8})\t/.test(l));
 
 /**
  * A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a
  * single cell or none, or for a list, whose plain text has a tab after each bullet or number.
  */
 export function pastedTable(html: string | null | undefined, text: string | null | undefined): PastedRows | null {
-  const rows = (html ? parseHtmlTable(html) : null) ?? (text && !holdsList(html ?? '') ? parseTextTable(text) : null);
+  const rows = (html ? parseHtmlTable(html) : null) ?? (text && !(holdsList(html) && tabsAfterMarks(text)) ? parseTextTable(text) : null);
   if (!rows) return null;
   const cells = rows.reduce((n, r) => n + r.length, 0);
   return cells >= 2 ? rows : null;

@@ -13,6 +13,8 @@ import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { readOdt, writeOdt } from '../src/io/odt';
 import { pastedTable } from '../src/io/table-clip';
+import { readPasteEvent } from '../src/io/clipboard';
+import { htmlToRich } from '../src/text/html';
 import { Speller } from '../src/text/spelling';
 import type { ParaStyle, TextRun } from '../src/model';
 
@@ -174,6 +176,13 @@ describe("a Word file's plain header", () => {
     expect(doc.hf.bodies?.header?.runs.filter((r) => r.text.trim()).map((r) => r.size)).toEqual([11, 10]);
   });
 
+  it('is plain though a space in it has another size', async () => {
+    const { doc } = await readDocx(wordFile('<w:p><w:r><w:t>Example</w:t></w:r><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r><w:r><w:t>Lab</w:t></w:r></w:p>'));
+    expect(doc.hf.bodies?.header).toBeUndefined();
+    expect(doc.hf.header[0]).toBe('Example Lab');
+    expect(sizes(doc)).toEqual([11]);
+  });
+
   it('keeps its size in RTF and OpenDocument files too', async () => {
     const { doc } = await readDocx(wordFile(line('Esterification')));
     for (const back of [readRtf(await writeRtf(doc)).doc, readOdt(await writeOdt(doc)).doc]) {
@@ -216,6 +225,20 @@ describe('a list on the clipboard', () => {
     // (a paragraph Word marks as in no list, and a table whose cell holds a list)
     expect(got('<p style="mso-list:none">a</p>', 'a\tb\nc\td')).toEqual(cells);
     expect(pastedTable('<table><tr><td><ul><li>a</li></ul></td><td>b</td></tr></table>', 'a\tb')?.[0].length).toBe(2);
+  });
+
+  it('leaves tab-separated text beside a page\'s menu a table', () => {
+    expect(pastedTable('<ul><li>Home</li></ul><pre>Entry\tYield\n1\t85</pre>', 'Home\nEntry\tYield\n1\t85')).not.toBeNull();
+  });
+
+  it('pastes as text with its list, though a picture of it is beside it', async () => {
+    const html = '<ul><li>ethanol</li><li>acetic acid</li></ul>', text = '•\tethanol\n•\tacetic acid';
+    const file = new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' });
+    const data = { getData: (t: string) => (t === 'text/html' ? html : t === 'text/plain' ? text : ''), files: [file], items: [], types: ['text/plain', 'text/html', 'Files'] };
+    expect(await readPasteEvent({ clipboardData: data } as unknown as ClipboardEvent)).toEqual({ kind: 'text', text, html });
+    const rich = htmlToRich(html)!;
+    expect(rich.paras.map((x) => x.list)).toEqual(['bullet', 'bullet']);
+    expect(rich.runs.map((r) => r.text).join('')).toBe('ethanol\nacetic acid');
   });
 });
 

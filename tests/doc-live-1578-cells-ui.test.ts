@@ -117,9 +117,34 @@ describe('a header opened and closed with nothing typed', () => {
     s.dm.run('hf-close');
     expect(s.f.edits).toBeGreaterThan(edits);
   }, 60000);
+
+  it('does not mark it changed when Undo closed it and Redo opened it again', async () => {
+    const s = await open({ runs: [{ text: 'Words' }] });
+    const edits = s.f.edits;
+    s.dm.run('header-edit');
+    undo(s);
+    expect(s.f.box).toBeNull();
+    redo(s);
+    expect(s.f.box?.hf?.kind).toBe('header');
+    s.dm.run('hf-close');
+    expect(s.f.edits).toBe(edits);
+  }, 60000);
 });
 
 describe('inserting while typing in a table cell', () => {
+  it('puts no Zotero footnote in a cell, and leaves the document as it was', async () => {
+    const steps: [string, unknown[]][] = [['Application.getActiveDocument', []], ['Document.insertField', ['doc-1', 'Http', 1]], ['Document.complete', ['doc-1']]];
+    let i = 0;
+    const got: string[] = [];
+    const zoteroPost = async (_e: string, b: string) => { got.push(b); const [command, args] = steps[Math.min(i++, steps.length - 1)]; return { status: 200, text: JSON.stringify({ command, arguments: args }) }; };
+    const { dm, f } = await docMode(doc(grid([['a', 'b']])), { zoteroPost, flash: () => {} });
+    (dm as unknown as { startCell(id: number, r: number, c: number): boolean }).startCell(1, 0, 0);
+    await (dm as unknown as { zotero(c: string): Promise<void> }).zotero('addEditCitation');
+    expect(got[2]).toContain('not in a table cell');
+    expect(Object.values(f.t.objects).map((o) => o.kind)).toEqual(['table']);
+    expect(words(f)).toEqual([['a', 'b']]);
+  }, 60000);
+
   const start = async () => { const s = await open(doc(grid([['Date: ', 'b'], ['c', 'd']]))); into(s, 0, 0); return s; };
 
   it('puts a date in the cell, one step of Undo', async () => {
@@ -460,6 +485,29 @@ describe('a column\'s border dragged with the mouse', () => {
     expect(edge(s.f, 0, 2)[0]).toBeCloseTo(at[0] + 20, 6);
   }, 60000);
 
+  it('leaves the right edge of a table at the right margin where it is', async () => {
+    const s = await start();
+    s.f.ed.update({ ...s.f.t, paras: [{}, { align: 'right' }, {}] } as DocText);
+    const at = edge(s.f, 0, 2);
+    expect(cursor(s, ...at)).not.toBe('col-resize');
+    by(s, at, -40);
+    expect(table(s.f).cols).toEqual([100, 100, 100]);
+    by(s, edge(s.f, 0, 1), -40);
+    expect(table(s.f).cols).toEqual([100, 60, 140]);
+  }, 60000);
+
+  it('leaves typing in a text box or footnote where it was', async () => {
+    for (const o of [{ kind: 'note', runs: [{ text: 'a note' }] }, { kind: 'textbox', runs: [{ text: 'a box here' }], w: 100, h: 40 }]) {
+      const d = doc(grid([['a', 'b', 'c']]));
+      const s = await open({ ...d, runs: [...d.runs!, { text: CH, obj: 2 }], objects: { ...d.objects, 2: o } } as Partial<DocText>);
+      (s.dm as unknown as { startBox(id: number): boolean }).startBox(2);
+      s.f.box!.ed.select(2, 4);
+      by(s, edge(s.f, 0, 0), 30);
+      expect(table(s.f).cols).toEqual([130, 70, 100]);
+      expect([s.f.box?.id, s.f.box?.ed.start, s.f.box?.ed.end]).toEqual([2, 2, 4]);
+    }
+  }, 60000);
+
   it('is not found inside a merged cell, but in the rows above and below it', async () => {
     const s = await start([100, 100, 100], [[cellOf('wide', { span: 2 }), '', 'c'], ['d', 'e', 'f']]);
     expect(cursor(s, ...edge(s.f, 0, 0))).not.toBe('col-resize');
@@ -535,6 +583,24 @@ describe('a block of cells chosen by dragging across them', () => {
     expect(aligns).toEqual([['', '', ''], ['right,right', 'right', ''], ['right', 'right', '']]);
     s.dm.run('case-upper');
     expect(words(s.f)).toEqual([['a', 'b', 'c'], ['ONE\nTWO', '', 'x'], ['THREE', 'FOUR', 'y']]);
+  }, 60000);
+
+  it('takes a command\'s key with no Ctrl in it, as Shift+F3', async () => {
+    const s = await start({}, [['x', 'y'], ['aa', 'bb'], ['cc', 'dd']]);
+    press(s.ta, 'F3', { shiftKey: true });
+    expect(words(s.f)).toEqual([['x', 'y'], ['Aa', 'Bb'], ['Cc', 'Dd']]);
+  }, 60000);
+
+  it('is let go by a right-click outside it, and kept by one inside', async () => {
+    const s = await start();
+    mouse(s.v, 'contextmenu', ...mid(s.f, 2, 0));
+    s.dm.run('doc-bold');
+    expect(which(s.f, (r) => r.bold)).toEqual(['...', 'xx.', 'xx.']);
+    s.dm.run('doc-bold');
+    mouse(s.v, 'contextmenu', ...mid(s.f, 0, 2));
+    s.f.box!.ed.selectAll();
+    s.dm.run('doc-bold');
+    expect(which(s.f, (r) => r.bold)).toEqual(['..x', '...', '...']);
   }, 60000);
 
   it('is cleared by Delete, Backspace and the Delete command, in one step of Undo, the cells kept', async () => {

@@ -1359,7 +1359,7 @@ export class DocumentMode {
     const again = redo && !b ? this.hfRedo : null;
     this.hfRedo = null;
     if (again && f.ed.nextRedo === again.step) {
-      f.ed.redo();
+      f.reopen();
       if (!this.startHf(again.page, again.kind)) this.changed('selection');
       return;
     }
@@ -2415,8 +2415,7 @@ export class DocumentMode {
     if (e.key === 'Escape' && this.tables.painting) { e.preventDefault(); this.tables.setPainting(false); return; }
     if (e.key === 'Escape' && this.cellRange) { e.preventDefault(); this.cellRange = null; this.redraw(); this.updateStatus(); return; }
     if (this.cellRange && (e.key === 'Delete' || e.key === 'Backspace') && !this.reading && this.clearBlock()) { e.preventDefault(); return; }
-    if (this.cellRange && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey || e.metaKey)) { this.cellRange = null; this.redraw(); }
-    if (this.reading) { this.readingKey(e); return; }
+    if (this.reading) { this.cellRange = null; this.readingKey(e); return; }
     const ed = this.ed;
     const run = (f: () => void) => { e.preventDefault(); f(); };
     const chord = chordOf(e);
@@ -2431,6 +2430,8 @@ export class DocumentMode {
       if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
       if (action) return run(() => { const key = parseAction(action).arg as rt.Toggle; if (!this.onBlock((x) => x.toggle(key))) ed.toggle(key); });
     }
+    // (cells dragged across are let go by a key that types or moves, not by one that runs a command on them, as Shift+F3 does)
+    if (this.cellRange && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey || e.metaKey)) { this.cellRange = null; this.redraw(); }
     const shift = e.shiftKey;
     const ctrl = isMac ? e.metaKey : e.ctrlKey;
     const word = isMac ? e.altKey : e.ctrlKey;
@@ -3825,6 +3826,9 @@ export class DocumentMode {
       // in a table: into the cell clicked (unless a structure in the cell typed into is picked)
       const cell = this.cellAt(p);
       const b = this.file.box;
+      // (cells dragged across stay chosen only when it is one of them that is clicked)
+      const range = this.rangeNow();
+      if (range && !(cell?.id === this.cellRange!.id && cell.r >= range.r0 && cell.r <= range.r1 && cell.c >= range.c0 && cell.c <= range.c1)) { this.cellRange = null; this.redraw(); }
       if (cell && !(b?.cell && b.id === cell.id && b.cell.r === cell.r && b.cell.c === cell.c)) this.startCell(cell.id, cell.r, cell.c, p);
       // in a footnote: typing there, so the menu is about it
       const hit = this.objectAt(e.clientX, e.clientY);
@@ -4043,7 +4047,7 @@ export class DocumentMode {
     const edge = click || e.shiftKey ? null : this.columnEdge(e, p);
     const edged = edge ? f.t.objects[edge.id] : undefined;
     if (edge && edged?.kind === 'table') {
-      const last = edge.c + 1 >= edged.table.cols.length, by = last && this.centered(f, edge.id) ? 2 : 1;
+      const last = edge.c + 1 >= edged.table.cols.length, by = last && this.tableAlign(f, edge.id) === 'center' ? 2 : 1;
       const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id));
       this.dragging = { kind: 'column', edge, press: e, from: p.x, dx: 0, reach: [a / by, b / by], by, moved: false };
       s.setPointerCapture(e.pointerId);
@@ -4275,15 +4279,18 @@ export class DocumentMode {
     if (!f || this.reading || this.painter || this.tables.painting || f.box?.hf) return null;
     const edge = columnEdgeAt(f.layout(), f.t.objects, p, (e.pointerType === 'touch' ? 10 : 4) / this.view.zoom);
     if (!edge) return null;
+    // (the right edge of a table at the right margin stays there: nothing to drag)
+    const o = f.t.objects[edge.id];
+    if (o?.kind === 'table' && edge.c + 1 >= o.table.cols.length && this.tableAlign(f, edge.id) === 'right') return null;
     const over = this.objectAt(e.clientX, e.clientY);
     return over !== null && floatOf(f.t.objects[over]) ? null : edge;
   }
 
-  /** Whether a table in the text is centered between the margins (its right edge moved, both sides move). */
-  private centered(f: DocFile, id: number): boolean {
+  /** How a table in the text is aligned between the margins (centered, both sides move when its right edge is moved); undefined for one that isn't in the text itself. */
+  private tableAlign(f: DocFile, id: number): ParaStyle['align'] {
     const at = objectOffsets(f.t.runs).get(id);
     const ps = at === undefined ? undefined : f.t.paras[paraAt(f.ed.text, at)] ?? {};
-    return !!ps && (ps.align ?? styleOf(f.t, ps).align) === 'center';
+    return ps && (ps.align ?? styleOf(f.t, ps).align);
   }
 
   /** A column's border dragged and let go: the columns beside it changed, in one step of Undo, with typing left where it was. */
@@ -4292,10 +4299,11 @@ export class DocumentMode {
     const o = f?.t.objects[edge.id];
     if (!f || o?.kind !== 'table' || edge.c >= o.table.cols.length) return;
     const cols = withEdgeMoved(o.table.cols, edge.c, dx);
-    const spot = this.cellSpot();
+    const spot = this.cellSpot(), b = f.box;
+    const inBox = b && !b.cell && !b.hf ? { id: b.id, anchor: b.ed.anchor, focus: b.ed.focus } : null;
     if (cols.every((w, i) => w === o.table.cols[i])) { this.redraw(); return; }
     this.setTable(edge.id, { ...o.table, cols }, 'Column Width');
-    if (spot?.id === edge.id) f.box?.ed.select(spot.start, spot.end); else this.backToCell(spot);
+    if (inBox) { if (this.startBox(inBox.id)) f.box?.ed.select(inBox.anchor, inBox.focus); } else if (spot?.id === edge.id) f.box?.ed.select(spot.start, spot.end); else this.backToCell(spot);
   }
 
   /** Border Painter: the edge of the cell under a point nearest it gets the pen's line (each edge once a drag; the drag one step of Undo). */
@@ -6617,6 +6625,7 @@ export class DocumentMode {
       picked: () => (cite !== undefined && f.t.objects[cite]?.kind === 'cite' ? cite : this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
       // (nor in a protected document that would turn the citation away)
       canInsert: () => this.file === f && !(f.box && !f.box.cell) && (!f.t.protect || (f.t.protect.edit === 'trackedChanges' && !!f.t.track)),
+      inCell: () => !!f.box?.cell,
       insert: (o, sup) => {
         // (the text typed in: the table cell's, when it is being typed in)
         const before = f.textEd.typingStyle();

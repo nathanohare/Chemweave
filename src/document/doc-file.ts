@@ -141,6 +141,12 @@ export class DocFile {
     try { this.ed.update(t, kind); } finally { this.quiet = false; }
   }
 
+  /** Redo of a header's or footer's opening, which is no change made either (the caller goes on typing there). */
+  reopen(): void {
+    this.quiet = true;
+    try { this.ed.redo(); } finally { this.quiet = false; }
+  }
+
   /** How tracked changes show (Review > Display for Review), on the screen and when printed. */
   get review(): ReviewView {
     return this.layouter.review;

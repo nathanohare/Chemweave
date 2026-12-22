@@ -5005,8 +5005,10 @@ class DocxReader {
           // text or put a page number in the three places: kept as Word's paragraphs, where it stays hidden)
           if (own.hidden) { rich = true; break; }
           if (!kid(r, 't')) continue;
-          const full = sizeKind(own.size ?? WORD_SIZE, normalSize);
-          if ((own.font ?? WORD_FONT) !== zoneFont || full === null || !size1.takes(full) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || own.hidden) { rich = true; break; }
+          // (spaces look the same in another font or size, near enough: they decide nothing)
+          const seen = kids(r, 't').some((x) => x.textContent?.trim());
+          const full = seen ? sizeKind(own.size ?? WORD_SIZE, normalSize) : undefined;
+          if ((seen && (own.font ?? WORD_FONT) !== zoneFont) || full === null || !size1.takes(full) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || own.hidden) { rich = true; break; }
         }
       }
       const texts: [string, string, string] = ['', '', ''];
