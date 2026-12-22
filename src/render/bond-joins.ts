@@ -117,3 +117,29 @@ export function endTip(path: Path2D, end: Vec, out: Vec, h: number, r: number): 
   path.moveTo(end.x + n.x, end.y + n.y);
   path.lineTo(end.x - n.x, end.y - n.y);
 }
+
+/**
+ * Where a line running through `pt` along `u` (away from the atom at `at`) meets the nearest of the
+ * bonds from that atom to `beside` on its own side, carried back from `pt`; null when it meets none.
+ */
+export function meetBeside(at: Vec, pt: Vec, u: Vec, beside: readonly Vec[]): Vec | null {
+  const off = sub(pt, at);
+  if (len(off) < 1e-9) return null;
+  let best: Vec | null = null, bestT = -Infinity;
+  for (const n of beside) {
+    const nl = len(sub(n, at));
+    if (nl < 1e-9) continue;
+    const dn = mul(sub(n, at), 1 / nl);
+    if (dn.x * off.x + dn.y * off.y <= 1e-9) continue;
+    // pt + t·u = at + w·dn
+    const den = u.x * dn.y - u.y * dn.x;
+    if (Math.abs(den) < 1e-6) continue;
+    const w0 = sub(at, pt);
+    const t = (w0.x * dn.y - w0.y * dn.x) / den;
+    const w = (w0.x * u.y - w0.y * u.x) / den;
+    // (back toward the atom, not too far: a bond almost along the line would be met a long way off)
+    if (t > 1e-9 || w <= 0 || w > nl / 2 || -t > len(off) * 3) continue;
+    if (t > bestT) { bestT = t; best = add(pt, mul(u, t)); }
+  }
+  return best;
+}

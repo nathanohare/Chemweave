@@ -4169,8 +4169,9 @@ dialog.show-setup { width: min(94vw, 600px); }
 .notes-pages { position: absolute; inset: 0; z-index: 5; overflow: auto; background: var(--surround, #d9dbe0); display: flex; flex-direction: column; align-items: center; padding: 10px 0 40px; }
 .notes-pages[hidden] { display: none; }
 .np-label { font: var(--fs-sm) var(--ui-font, system-ui), sans-serif; color: var(--muted); margin: 14px 0 4px; }
-.np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
-.np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* (only in this view: the Newman Projection window's pages have the same class) */
+.notes-pages .np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
+.notes-pages .np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
 .notes-pages .np-page > * { position: absolute; box-sizing: border-box; }
 #canvas-host .notes-pages canvas.np-slide { position: absolute; border: 1px solid #000; cursor: pointer; }
 .np-notes { border: 1px dashed transparent; background: transparent; color: #000; resize: none; padding: 2px; line-height: 1.25; }
@@ -4635,13 +4636,14 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .crystal-canvas { display: block; width: 100%; height: min(64vh, 500px); border: 1px solid var(--line); border-radius: var(--r-tab); background: #fff; cursor: grab; touch-action: none; }
 .crystal-canvas:focus-visible { outline: 2px solid var(--accent, #1a7f8e); outline-offset: 1px; }
 .crystal-status { margin: 4px 0 0; min-height: 1.2em; }
-.crystal-side { width: 230px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
-.crystal-side fieldset { border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
+.crystal-side { width: 248px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
+/* (never wider than the column, which hides what hangs over its side: a fieldset is by itself as wide as its widest row) */
+.crystal-side fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
 .crystal-side legend { font-size: 11px; font-weight: 600; padding: 0 4px; }
 .crystal-side label.ask-check { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
 .crystal-row { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
 .crystal-row > span:first-child { flex: none; min-width: 72px; }
-.crystal-row input[type=number] { width: 56px; }
+.crystal-row input[type=number] { width: 56px; min-width: 36px; }
 .crystal-row select { flex: 1; min-width: 0; }
 .crystal-row .crystal-fill { flex: 1; }
 .crystal-row label.ask-check { margin: 0; }
@@ -7044,6 +7046,7 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
 .diagram-pane .dp-inline { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 4px; align-items: center; }
 .diagram-pane .dp-seg { display: flex; width: 100%; }
 .diagram-pane .dp-seg button { flex: 1 1 0; min-height: 0; height: 22px; padding: 0 4px; font-size: var(--fs-xs); }
+.diagram-pane .dp-seg button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
 .diagram-pane .dp-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
 .diagram-pane .dp-status { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .diagram-pane .dp-status sub, .diagram-pane .dp-status sup { font-size: 0.78em; }
@@ -7277,7 +7280,8 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-text-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .diagram-studio .dg-text-title { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); }
 .diagram-studio .dg-rows { flex: 1; min-height: 120px; max-height: 265px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: color-mix(in srgb, var(--text) 2.5%, var(--panel)); }
-.diagram-studio .dg-card { display: flex; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
+/* (a card with a lane, shape or date box puts its last buttons on a second line, not past its edge) */
+.diagram-studio .dg-card { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
 .diagram-studio .dg-card.is-focused { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
 .diagram-studio .dg-card.is-dragging { opacity: 0.45; }
 .diagram-studio .dg-card.is-drop-target { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
@@ -7294,7 +7298,7 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-date-chip { width: 78px; }
 .diagram-studio .dg-card .dg-row { flex: 1; min-width: 60px; margin: 0 !important; border: 0; background: transparent; padding: 1px 3px; min-height: 20px; }
 .diagram-studio .dg-card .dg-row:focus { box-shadow: none; }
-.diagram-studio .dg-del { flex: none; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.diagram-studio .dg-del { flex: none; margin-left: auto; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .diagram-studio .dg-del:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .diagram-studio .dg-outline-foot { display: grid; gap: 3px; }
 .diagram-studio .dg-outline-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -7558,6 +7562,9 @@ input.combo:hover:not(:disabled) { border-color: var(--accent); }
 /* (a number box with a list, such as Line spacing: the list's arrow stands in for the spin buttons, which sat on it; the arrow keys still step) */
 input.combo[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* (a stepped box showing its placeholder, Auto: the browser's own arrows would go from the smallest number, not from the size in use; the arrow keys and − + buttons do) */
+input[data-stepped]:placeholder-shown { -moz-appearance: textfield; appearance: textfield; }
+input[data-stepped]:placeholder-shown::-webkit-inner-spin-button, input[data-stepped]:placeholder-shown::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: none; appearance: none; padding: 2px 18px 2px 5px; background-color: var(--panel); background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
 .ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
 @media (forced-colors: active) {
