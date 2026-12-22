@@ -435,7 +435,7 @@ describe('Settings that change how labels are drawn', () => {
     'setMotion', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
-    'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
+    'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
     'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
     'slidePanes', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
     'toolboxes', 'unitPrefs', 'useOwnTemplates', 'withoutRetired', 'ws'
@@ -679,7 +679,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
-      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
+      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
     return { text: copied[0], said, reaction, v3000Builds };
@@ -752,7 +752,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
       placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
       pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
-      moveWithBrackets: runnable(mainBody('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape: (await later('chem/reaction')).moveItemShape }),
+      moveStructure: (await later('chem/move-structure')).moveStructure,
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);

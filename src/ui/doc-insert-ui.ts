@@ -265,11 +265,13 @@ export class DocInsertUI {
     const f = this.f;
     if (!f) return;
     const counts = new Map<number, number>();
-    const shown = fieldTexts(f.t, undefined, undefined, undefined, counts);
+    // (as the page shows them: a caption deleted in text the markup view hides takes no number and is not offered)
+    const gone = f.gone;
+    const shown = fieldTexts(f.t, undefined, undefined, gone, counts);
     // (a hidden caption number shows nothing in the text, but the list names the number it counts to)
-    for (const [id, o] of Object.entries(f.t.objects)) if (o.kind === 'seq' && o.hidden) shown.set(Number(id), o.text?.trim() || String(counts.get(Number(id)) ?? ''));
+    for (const [id, o] of Object.entries(f.t.objects)) if (o.kind === 'seq' && o.hidden && shown.has(Number(id))) shown.set(Number(id), o.text?.trim() || String(counts.get(Number(id)) ?? ''));
     // (the text with each table's cells after the table, a break round each: captions in cells are offered too)
-    const lined = flatRuns(f.t, true);
+    const lined = flatRuns(f.t, true, gone);
     const at = objectOffsets(lined);
     const text = rt.plainText(lined);
     const shownByOffset = new Map([...at.entries()].map(([id, o]) => [o, shown.get(id)]));

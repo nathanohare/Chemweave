@@ -14,6 +14,7 @@ import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
 import { atomsOf, moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { isNumberedList, STEP_MARK } from './step-list';
+import { structureMover } from './move-structure';
 
 export { isNumberedList };
 import { alignFor, alignOn, fittedLength, justifyFor, labelsOf, lineStart, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
@@ -277,7 +278,8 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     const together = atomsOf(moving);
-    for (const it of moving) moveItem(doc, it, d, together);
+    const move = structureMover(doc);
+    for (const it of moving) moveItem(doc, it, d, together, move);
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }
@@ -285,8 +287,9 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
 /** The captions of a list still in the drawing, as they are now. */
 const live = (doc: Doc, cs: Caption[]): Caption[] => cs.map((c) => doc.captions.get(c.id)).filter((c): c is Caption => !!c);
 
-function moveItem(doc: Doc, it: Item, d: Vec, together: ReadonlySet<number>): void {
-  if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
+/** (`move`: a structure with its repeat brackets, or the product slides out of them and is another compound.) */
+function moveItem(doc: Doc, it: Item, d: Vec, together: ReadonlySet<number>, move: ReturnType<typeof structureMover>): void {
+  if (it.atoms.length) move(it.atoms, d, together);
   else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
   else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
 }

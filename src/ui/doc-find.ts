@@ -9,7 +9,7 @@ import { OBJECT_CHAR } from '../document/document';
 import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
-import { findIn, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
+import { type Skip, findIn, findToReplace, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
 import { addInfo } from './info-tip';
 
 export interface DocFindHost {
@@ -51,13 +51,13 @@ export class DocFind {
   /** Finding only: no Replace row, and Ctrl+H does nothing. */
   private findOnly: boolean;
   /** Replacing done by the host (SI mode's Live Preview writes the fields the words come from): no look buttons. */
-  private replacer: ((ranges: [number, number][], with_: string) => Promise<number>) | null;
+  private replacer: ((ranges: [number, number][], with_: string, also?: string) => Promise<number>) | null;
   /** The host's text shown is its stored text again (false: it said why not). */
   private ready: () => Promise<boolean>;
   /** A host Replace is under way: another waits for it, never acting on text it has changed. */
   private busy = false;
 
-  constructor(parent: HTMLElement, private host: DocFindHost, opts: { findOnly?: boolean; replace?: (ranges: [number, number][], with_: string) => Promise<number>; ready?: () => Promise<boolean> } = {}) {
+  constructor(parent: HTMLElement, private host: DocFindHost, opts: { findOnly?: boolean; replace?: (ranges: [number, number][], with_: string, also?: string) => Promise<number>; ready?: () => Promise<boolean> } = {}) {
     this.findOnly = !!opts.findOnly;
     this.replacer = opts.replace ?? null;
     this.ready = opts.ready ?? (async () => true);
@@ -257,9 +257,13 @@ export class DocFind {
       if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
       const with_ = this.withBox.value;
       if (all) {
-        await this.replacer([...this.hits], with_);
+        const { hits, left } = this.toReplace(f.t.runs, f.ed.text, f.ed.isAnchor);
+        if (!hits.length) { this.host.flash(`Nothing replaced. ${left}`, 6000); return; }
+        const n = await this.replacer(hits, with_, left);
         await this.ready();
         this.refresh();
+        // (the host says so itself, with this, when it left any of these)
+        if (left && n === hits.length) this.host.flash(`Replaced ${n === 1 ? 'one match' : `${n} matches`}. ${left}`, 6000);
         return;
       }
       const i = this.current();
@@ -282,21 +286,33 @@ export class DocFind {
     }
   }
 
+  /** What Replace All changes, and what to say of the matches it leaves (Replace still changes those, one at a time). */
+  private toReplace(runs: TextRun[], text: string, skip?: Skip): { hits: [number, number][]; left: string } {
+    const hits = findToReplace(runs, text, this.findBox.value, this.options(), skip);
+    // (left: those found that nothing replaced overlaps; both lists are in text order)
+    let k = 0;
+    const n = this.hits.filter(([a, b]) => { while (k < hits.length && hits[k][1] <= a) k++; return !(k < hits.length && hits[k][0] < b); }).length;
+    return { hits, left: !n ? '' : `${n === 1 ? 'One match with a raised or lowered letter was' : `${n} matches with raised or lowered letters were`} left as ${n === 1 ? 'it is' : 'they are'}: use Replace to change ${n === 1 ? 'it' : 'them one at a time'}.` };
+  }
+
   private replaceAll(): void {
     if (this.findOnly) return;
     const f = this.host.file();
     if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
-    const n = this.hits.length;
     const with_ = this.withBox.value;
     if (this.replacer) { void this.hostReplace(true); return; }
+    const { hits, left } = this.toReplace(f.t.runs, f.ed.text, f.ed.isAnchor), n = hits.length;
+    if (!n) { this.host.flash(`Nothing replaced. ${left}`, 6000); return; }
     const keep = !with_ && lookPatch(this.look) !== null;
     const who = keep ? null : f.ed.track?.();
-    const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who, f.ed.isAnchor).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults, f.ed.isAnchor), this.hits, keep) } as DocText);
+    const next = who ? trackedReplaceRanges(f.t, hits, with_, this.look, f.ed.defaults, who, f.ed.isAnchor).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, hits, with_, this.look, f.ed.defaults, f.ed.isAnchor), hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
     this.refresh();
     const what = n === 1 ? 'one match' : `${n} matches`, them = n === 1 ? 'it' : 'them';
-    this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores ${them}.` : with_ ? `Replaced ${what}. Ctrl+Z restores ${them}.` : `Deleted ${what}. Ctrl+Z restores ${them}.`);
+    const said = `${keep ? 'Changed the style of' : with_ ? 'Replaced' : 'Deleted'} ${what}. Ctrl+Z restores ${them}.`;
+    if (left) this.host.flash(`${said} ${left}`, 8000);
+    else this.host.flash(said);
   }
 
   private key(e: KeyboardEvent): void {
