@@ -4054,7 +4054,7 @@ export class Editor {
     for (const id of new Set([over, was, ...close])) {
       if (id === null || !doc.atoms.has(id) || !shown(id)) continue;
       const a = doc.atoms.get(id)!, L = bondLength(doc, a), from = originOf(doc, m, id), toward = d ? sub(d.start, from) : undefined;
-      const key = `${doc.version}|${id}|${doc.style.labelSize}|${toward ? `${toward.x},${toward.y}` : ''}`;
+      const key = `${doc.stamp}|${id}|${doc.style.labelSize}|${toward ? `${toward.x},${toward.y}` : ''}`;
       if (this.hydrogenKept?.key !== key) this.hydrogenKept = { key, ways: undrawnWays(doc, m, id, toward, d ? [] : pairDirs(doc, m, id, pairsMissing(doc, id), pairsOn(doc, id).filter(isLonePair).map((s) => pairWay(doc, m, id, s)))) };
       const ways = this.hydrogenKept.ways, near = ways.map((way) => ({ way, off: offUndrawn(doc, m, { atom: id, way }, p) })).sort((x, y) => x.off - y.off)[0];
       // (on another atom, bond or object, that is what the pointer is on)
@@ -4072,11 +4072,11 @@ export class Editor {
 
   /** The copies made for the drawing as it is now, by the hydrogens drawn in them (those offered, and the one an arrow goes to). */
   private hydrogenCopies = new Map<string, HydrogenCopy>();
-  private copiesOf = -1;
+  private copiesOf = '';
 
   /** A copy of the drawing with these undrawn hydrogens drawn, to work out an arrow in before it is let go. */
   private withHydrogens(hs: readonly UndrawnH[]): HydrogenCopy {
-    if (this.copiesOf !== this.doc.version || this.hydrogenCopies.size > 12) { this.hydrogenCopies.clear(); this.copiesOf = this.doc.version; }
+    if (this.copiesOf !== this.doc.stamp || this.hydrogenCopies.size > 12) { this.hydrogenCopies.clear(); this.copiesOf = this.doc.stamp; }
     const key = hs.map((x) => `${x.atom},${x.way.x},${x.way.y}`).join('|'), known = this.hydrogenCopies.get(key);
     if (known) return known;
     const doc = new Doc();
