@@ -13,6 +13,7 @@ import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, 
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { COMPOUND, emptyContents, fieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -2026,6 +2027,8 @@ export function dttmOf(date: string): number | null {
   return mi + (h << 6) + (d << 11) + (mo << 16) + (y - 1900) * (1 << 20);
 }
 
+/** Said when ink is left out of a saved RTF file. */
+export const RTF_INK_NOTE = 'Ink was left out of the RTF file: save as .docx to keep it.';
 /** Said when a note, a text box or a table is inside another one: RTF keeps one level. */
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
@@ -2582,6 +2585,7 @@ class RtfWriter {
 
   /** A text box as a shape with its text (RTF 1.9.1, Drawing Object Properties: \shp, \shpinst, \shptxt). */
   private async textBox(o: Extract<DocObject, { kind: 'textbox' }>, anchor: TextRun): Promise<string> {
+    if (isInkObject(o)) { this.deps.warn?.(RTF_INK_NOTE); return ''; }
     if (this.nested) { this.deps.warn?.(RTF_NESTED_NOTE); return ''; }
     this.nested++;
     let body = '';

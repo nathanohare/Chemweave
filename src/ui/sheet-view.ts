@@ -28,6 +28,9 @@ import { Validation, passes, invalidCells } from '../sheet/validation';
 import { followLink, linkTip } from './links-ui';
 import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
+import type { InkPreview } from './page-ink';
+import { isSheetInk, sheetInkLine, sheetInkPath, turnedInk } from '../sheet/sheet-ink';
+import { lineNear } from '../design/ink';
 import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
 import { traceShape } from '../render/picture-fx';
 import { sheetPages, sheetSizes } from '../sheet/print-range';
@@ -1213,10 +1216,13 @@ export class SheetView {
     ctx.beginPath();
     ctx.rect(g.x, g.y, g.w, g.h);
     ctx.clip();
+    const ink = this.inkPreview;
     for (const o of list) {
       const b = this.boxIn(g, o);
+      // ink being dragged, or rubbed out
+      if (ink?.ids.has(o.id)) { if (ink.hide) continue; b.x += (ink.dx / 0.75) * z; b.y += (ink.dy / 0.75) * z; }
       if (b.x > g.x + g.w + 50 || b.y > g.y + g.h + 50 || b.x + b.w < g.x - 50 || b.y + b.h < g.y - 50) continue;
-      ctx.save();
+     ctx.save();
       ctx.translate(b.x, b.y);
       if (o.rot) { ctx.translate(b.w / 2, b.h / 2); ctx.rotate((o.rot * Math.PI) / 180); ctx.translate(-b.w / 2, -b.h / 2); }
       this.paintObject(ctx, o, z);
@@ -1271,6 +1277,14 @@ export class SheetView {
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       const head = arrowHead(o, w, h, lw);
       if (head) { ctx.fillStyle = look.line; ctx.fill(new Path2D(head)); }
+      return;
+    }
+    if (isSheetInk(o)) {
+      ctx.globalAlpha *= 1 - (o.clear ?? 0);
+      ctx.strokeStyle = look.line;
+      ctx.lineWidth = (look.lineW * 4) / 3 * z;
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.stroke(new Path2D(sheetInkPath(o, z)));
       return;
     }
     const path = new Path2D(shapePath(o.shape ?? 'rect', w, h));
@@ -1341,6 +1355,12 @@ export class SheetView {
         if (Math.hypot(b.x + x1 + t * dx - x, b.y + y1 + t * dy - y) <= 5) return { o, how: 'move' };
         continue;
       }
+      // (ink is clicked on its line, so the cells under its box can still be clicked)
+      if (isSheetInk(o)) {
+        const k = 0.75 / this.zoom, at = { x: (x - b.x) * k, y: (y - b.y) * k };
+        if (lineNear(turnedInk(o), sheetInkLine(o).width, at, 4 * k)) return { o, how: 'move' };
+        continue;
+      }
       // a point turned back by the object's turn, to test against its box
       let px = x, py = y;
       if (o.rot) {
@@ -1351,6 +1371,54 @@ export class SheetView {
       if (px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h) return { o, how: 'move' };
     }
     return null;
+  }
+
+  /** Lines of ink shown moved, or not at all, while the Draw tab's tools drag or rub them out. */
+  inkPreview: InkPreview | null = null;
+
+  /** Whether a point in the window is on the cells (not on the headers). */
+  onCells(clientX: number, clientY: number): boolean {
+    const b = this.scroller.getBoundingClientRect();
+    return clientX - b.left > this.HW && clientY - b.top > this.HH;
+  }
+
+  /** The pane a point in the window is in (frozen or scrolled, or a split window's), as `sheetPoint` takes it. */
+  paneAt(clientX: number, clientY: number): number {
+    const b = this.scroller.getBoundingClientRect(), all = this.regions();
+    return all.indexOf(this.regionAt(clientX - b.left, clientY - b.top, all));
+  }
+
+  /** A point in the window as a point on the sheet (pixels at 100%), measured in the pane it is in, or in `pane`. */
+  sheetPoint(clientX: number, clientY: number, pane = this.paneAt(clientX, clientY)): { x: number; y: number } {
+    const b = this.scroller.getBoundingClientRect(), all = this.regions(), g = all[pane] ?? all[0];
+    return { x: (clientX - b.left - g.x + g.ox) / this.zoom, y: (clientY - b.top - g.y + g.oy) / this.zoom };
+  }
+
+  /** A point on the sheet (pixels at 100%) in the window: in the pane that shows it, else where the scrolled one would. */
+  windowPoint(x: number, y: number): { x: number; y: number } {
+    const b = this.scroller.getBoundingClientRect(), all = this.regions();
+    const on = (g: Region) => ({ x: x * this.zoom - g.ox + g.x, y: y * this.zoom - g.oy + g.y });
+    const g = all.find((q) => { const p = on(q); return p.x >= q.x && p.x < q.x + q.w && p.y >= q.y && p.y < q.y + q.h; }) ?? all[0];
+    return { x: b.left + on(g).x, y: b.top + on(g).y };
+  }
+
+  /** Where an object's top left corner is on the sheet (pixels at 100%). */
+  placeOf(o: Pick<SheetObject, 'at'>): { x: number; y: number } {
+    return { x: this.cols.pos(o.at.col) / this.zoom + o.at.dx, y: this.rows.pos(o.at.row) / this.zoom + o.at.dy };
+  }
+
+  /** The cell an object's top left corner is in once it has moved so far (pixels at 100%). */
+  anchorMoved(o: Pick<SheetObject, 'at'>, dx: number, dy: number): SheetObject['at'] {
+    const p = this.placeOf(o);
+    return this.anchorAt((p.x + dx) * this.zoom, (p.y + dy) * this.zoom);
+  }
+
+  /** Every object on the sheet changed as one step of Undo. */
+  setObjects(label: string, change: (list: SheetObject[]) => SheetObject[]): void {
+    const s = this.sheet;
+    if (!s) return;
+    this.wb!.edit(label, () => s.setObjects(change(s.objects)), this.place());
+    this.render();
   }
 
   private dragObject(d: Extract<Drag, { kind: 'object' }>, x: number, y: number, shift: boolean): void {
@@ -1403,7 +1471,7 @@ export class SheetView {
     const s = this.sheet;
     if (id === null || !s) return;
     const o = s.objects.find((x) => x.id === id);
-    this.wb!.edit(`Delete ${o?.kind === 'picture' ? 'Picture' : o?.kind === 'text' ? 'Text Box' : 'Shape'}`, () => s.setObjects(s.objects.filter((x) => x.id !== id)), this.place());
+    this.wb!.edit(`Delete ${o?.kind === 'picture' ? 'Picture' : o?.kind === 'text' ? 'Text Box' : isSheetInk(o) ? 'Ink' : 'Shape'}`, () => s.setObjects(s.objects.filter((x) => x.id !== id)), this.place());
     if (this.objSel === id) this.objSel = null;
     this.render();
     this.host.changed();
@@ -1424,7 +1492,7 @@ export class SheetView {
       this.replaceObject({ ...o, at: this.anchorAt(b.x + arrows[k][0] * step, b.y + arrows[k][1] * step) }, 'Move');
       return true;
     }
-    if ((k === 'Enter' || k === 'F2') && o.kind !== 'picture' && !isLine(o)) { e.preventDefault(); this.host.editObject?.(o.id); return true; }
+    if ((k === 'Enter' || k === 'F2') && o.kind !== 'picture' && !isLine(o) && !isSheetInk(o)) { e.preventDefault(); this.host.editObject?.(o.id); return true; }
     if (this.host.key(e)) { e.preventDefault(); return true; }
     if (k.length === 1 && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();

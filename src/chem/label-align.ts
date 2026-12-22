@@ -31,7 +31,7 @@ function stackedBox(doc: Doc, a: Atom, side: 'up' | 'down'): Rect {
 }
 
 /** Whether a point is inside a polygon (even-odd rule). */
-function insidePolygon(p: { x: number; y: number }, pts: { x: number; y: number }[]): boolean {
+export function insidePolygon(p: { x: number; y: number }, pts: { x: number; y: number }[]): boolean {
   let inside = false;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const a = pts[i], b = pts[j];

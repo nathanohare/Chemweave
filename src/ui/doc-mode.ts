@@ -59,6 +59,9 @@ import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { countText, documentText, rangeText } from '../document/word-count';
 import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { PageInk, type InkPens } from './page-ink';
+import { addInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
+import { lineNear } from '../design/ink';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -141,6 +144,8 @@ import { trimEndNewlines } from '../text/space-runs';
 
 export interface DocModeHost {
   flash(msg: string, ms?: number): void;
+  /** The Draw tab's pens. */
+  ink?: InkPens;
   /** SI projects, for manuscripts linked to their SI (the desktop app). */
   si?(): SiAccess | null;
   /** An SI compound's structure as an SVG picture (for the Linked SI panel). */
@@ -461,7 +466,7 @@ export class DocumentMode {
     const q = this.navFound.q;
     const k = this.navHits;
     if (k && k.t === f.t && k.q === q) return k.hits;
-    const hits = findIn(f.t.runs, f.ed.text, q);
+    const hits = findIn(f.t.runs, f.ed.text, q, {}, f.ed.isAnchor);
     this.navHits = { t: f.t, q, hits };
     return hits;
   }
@@ -770,6 +775,8 @@ export class DocumentMode {
   private startBox(id: number, at?: { x: number; y: number }): boolean {
     const f = this.file;
     if (!f) return false;
+    // (ink takes no text)
+    if (isInkObject(f.t.objects[id])) return false;
     const ed = f.editBox(id);
     if (!ed) return false;
     ed.onTyped = (typed) => afterTyping(ed, typed);
@@ -1284,6 +1291,7 @@ export class DocumentMode {
   show(tab: Tab | null): void {
     if (this.tab && this.tab !== tab) { this.leave(); this.figureOffer.leave(); }
     this.tab?.document?.endBox();
+    if (this.tab !== tab) for (const i of this.inks.values()) i.clear();
     this.tab = tab;
     const f = tab?.document ?? null;
     for (const v of this.views) v.file = f;
@@ -1421,7 +1429,7 @@ export class DocumentMode {
       if (!ok) f.endBox();
     }
     this.caretOn = true;
-    if (kind === 'text') this.keepFolds();
+    if (kind === 'text') { this.keepFolds(); for (const i of this.inks.values()) i.update(); }
     // Outline: off text folded out of sight (this comes back here once moved)
     if (this.snapShown()) {
       if (kind === 'text') { this.sizeSpaces(); this.host.changed(); }
@@ -1853,7 +1861,7 @@ export class DocumentMode {
       for (const runs of splitParagraphs(f.t.runs)) {
         const text = runs.map((r) => r.text).join('');
         // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
-        const read = proofedRuns(runs);
+        const read = proofedRuns(runs, f.ed.isAnchor);
         const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
         let got = this.checkCache.get(key);
         if (!got) {
@@ -1925,7 +1933,7 @@ export class DocumentMode {
       if (issue) line();
       const [a, b] = word;
       // (the word as it reads, without text tracked as deleted in it, which a suggestion leaves as it is)
-      const text = rt.plainText(proofedRuns(rt.sliceRuns(ed.t.runs, a, b)).runs);
+      const text = rt.plainText(proofedRuns(rt.sliceRuns(ed.t.runs, a, b), ed.isAnchor).runs);
       const sugg = this.speller?.suggestions(text) ?? [];
       for (const w of sugg) item(w, () => ed.fix(keepDeleted(ed.t.runs, [{ start: a, end: b, text: w }]), 'spell'));
       if (!sugg.length) item('No Suggestions', null);
@@ -2019,8 +2027,9 @@ export class DocumentMode {
       if (po?.kind === 'drawing' || po?.kind === 'picture') cmd('Alt Text…', 'alt-text', 'What it shows, for people who can\'t see it (screen readers); kept as its alt text in Word');
       cmd('Insert Caption…', 'insert-caption');
       const look = this.lookOf(picked);
-      item(look?.frame ? 'Remove Frame' : 'Add Frame', () => this.setLook(picked, { frame: look?.frame ? undefined : 0.75, frameColor: undefined }), 'A thin black line around it (Format in the panel sets its width and color)');
-      item(look?.shadow ? 'Remove Shadow' : 'Add Shadow', () => this.setLook(picked, { shadow: look?.shadow ? undefined : 'soft' }), 'A soft shadow down and to the right');
+      // (ink has no box for a frame or a shadow)
+      if (!isInkObject(po)) item(look?.frame ? 'Remove Frame' : 'Add Frame', () => this.setLook(picked, { frame: look?.frame ? undefined : 0.75, frameColor: undefined }), 'A thin black line around it (Format in the panel sets its width and color)');
+      if (!isInkObject(po)) item(look?.shadow ? 'Remove Shadow' : 'Add Shadow', () => this.setLook(picked, { shadow: look?.shadow ? undefined : 'soft' }), 'A soft shadow down and to the right');
       // Wrap Text opens beside its row, as in Word
       const nested = this.file ? cellHolding(this.file.t, picked) !== null : false;
       const now = floatOf(this.file?.t.objects[picked])?.wrap ?? 'inline';
@@ -2272,6 +2281,8 @@ export class DocumentMode {
       const picked = this.file.box ? null : this.pickedObject();
       const po = picked !== null ? this.file.t.objects[picked] : undefined;
       if (po?.kind === 'textbox' && po.geo && e.data && this.startBox(picked!)) { this.ed.type(e.data); return; }
+      // (ink holds no text: typed after it, not in place of it)
+      if (isInkObject(po)) ed.setCaret(ed.end);
       if (e.data) ed.type(e.data);
     }
     else if (t === 'insertLineBreak' || t === 'insertParagraph') this.enter(t === 'insertLineBreak');
@@ -2551,6 +2562,9 @@ export class DocumentMode {
     if (!f) return;
     const plain = this.plainPaste;
     this.plainPaste = false;
+    const ink = plain ? false : this.pageInk?.paste(e) ?? false;
+    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn in Print Layout view (View ▸ Print Layout).'); return; }
+    if (this.file !== f) return;
     // (a figure copied or cut here that the browser would not put on the clipboard: that, from readPaste, not this document's older copy the clipboard still holds)
     const refusedCopy = !!this.host.copyRefused?.(), refused = !plain && refusedCopy;
     // our own copy (with figures and fields): in the event in a browser, else the last copy made here
@@ -2797,7 +2811,54 @@ export class DocumentMode {
     // (the Convert to Figures preview, when it shows, in a pane split off too)
     v.proposals = this.views[0]?.proposals ?? null;
     this.views.push(v);
+    if (this.host.ink) this.inks.set(v, this.inkOn(v, this.host.ink));
   }
+
+  /** The Draw tab's tools on each pane's pages. */
+  private inks = new Map<DocView, PageInk>();
+
+  /** The ink of the pane worked in (null: this can't be drawn on). */
+  get pageInk(): PageInk | null { return this.inks.get(this.view) ?? null; }
+
+  /** Whether the pages can be drawn on: in Print Layout, which has the places ink is kept at. */
+  canInk(): boolean { return !!this.file && !this.reading && !this.inPlace && !continuous(this.file.view.kind); }
+
+  private inkOn(v: DocView, pens: InkPens): PageInk {
+    const change = (label: string, how: (d: WithCaret, lay: DocLayout) => WithCaret | null) => {
+      const f = this.file;
+      if (!f) return;
+      const lay = f.layout(), ed = f.ed;
+      const d = how({ t: f.t, anchor: ed.anchor, focus: ed.focus }, lay);
+      // (the page stays where it is, wherever the caret is in the text)
+      if (d && d.t !== f.t) this.stayPut(() => ed.update(d.t, label, d.anchor, d.focus));
+    };
+    return new PageInk({
+      el: v.scroller,
+      ready: () => this.canInk(),
+      page: () => this.file,
+      waiting: () => !!this.painter || !!this.placeNext || !!this.tables.painting,
+      begin: () => { this.closeMenu(); this.activate(v); this.stopBox(); this.focus(); },
+      on: (x, y) => v.onPage(x, y),
+      toPage: (x, y) => v.toDoc(x, y),
+      toClient: (p) => { const at = v.toScreen(p.x, p.y), r = v.scroller.getBoundingClientRect(); return { x: at.x + r.left, y: at.y + r.top }; },
+      scale: () => v.zoom,
+      lines: () => (this.file ? inkOnPages(this.file.t, this.file.layout()) : []),
+      add: (s, pasted) => {
+        const had = new Set(Object.keys(this.file?.t.objects ?? {}));
+        change(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (d, lay) => addInk(d, lay, ...s));
+        return Object.keys(this.file?.t.objects ?? {}).filter((id) => !had.has(id)).map(Number);
+      },
+      remove: (ids) => change('Erase Ink', (d) => removeInk(d, ids)),
+      move: (ids, dx, dy) => change('Move', (d, lay) => moveInk(d, lay, ids, dx, dy)),
+      recolor: (ids, patch) => change(patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (d) => ({ ...d, t: recolorInk(d.t, ids, patch) })),
+      lookOf: (id) => { const o = this.file?.t.objects[id]; return isInkObject(o) ? inkObjectLook(o) : null; },
+      preview: (p) => { v.inkPreview = p; v.redraw(); },
+      zoom: (k, x, y) => { const r = v.scroller.getBoundingClientRect(); v.setZoom(v.zoom * k, { x: x - r.left, y: y - r.top }); },
+    }, pens);
+  }
+
+  /** The Draw tab's tool changed. */
+  inkTool(): void { for (const i of this.inks.values()) i.refresh(); }
 
   /** Work in this pane (the other one of a split keeps its place). */
   private activate(v: DocView): void {
@@ -2964,6 +3025,7 @@ export class DocumentMode {
       const sp = this.split!;
       if (this.view === sp.view) this.activate(main);
       this.views = this.views.filter((x) => x !== sp.view);
+      this.inks.delete(sp.view);
       sp.view.file = null;
       sp.view.destroy();
       sp.bar.remove();
@@ -3435,7 +3497,15 @@ export class DocumentMode {
     if (!this.file) return null;
     const p = this.view.toDoc(clientX, clientY);
     const lay = this.file.layout();
-    const hit = lay.objects.filter((o) => p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h);
+    // (ink is clicked on its line, so what is under its box can still be clicked)
+    const t = this.file.t, near = 4 / this.view.zoom;
+    const hit = lay.objects.filter((o) => {
+      const ink = t.objects[o.id], m = isInkObject(ink) ? near : 0;
+      if (p.x < o.x - m || p.x > o.x + o.w + m || p.y < o.y - m || p.y > o.y + o.h + m) return false;
+      if (!isInkObject(ink)) return true;
+      const l = inkObjectLine(ink, o);
+      return lineNear(l.pts, l.width, p, near);
+    });
     // floating ones are on top of the text; one behind the text is picked only away from any text
     const top = hit.filter((o) => o.wrap && o.wrap !== 'behind').pop() ?? hit.find((o) => !o.wrap);
     if (top) return top.id;
@@ -4221,7 +4291,7 @@ export class DocumentMode {
   setLook(id: number, patch: Partial<FigureLook>): void {
     const f = this.file!;
     const o = f.t.objects[id];
-    if (!o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) return;
+    if (!o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox') || isInkObject(o)) return;
     const look: FigureLook = { ...o.look, ...patch };
     for (const k of Object.keys(look) as (keyof FigureLook)[]) if (look[k] === undefined) delete look[k];
     const next: DocObject = { ...o, look: Object.keys(look).length ? look : undefined };
@@ -4737,7 +4807,7 @@ export class DocumentMode {
       case 'find': case 'replace': this.find(cmd === 'replace'); return true;
       case 'paste': void this.paste(null); break;
       case 'copy': case 'cut': this.focus(); document.execCommand(cmd); break;
-      case 'delete': this.focus(); this.ed.deleteForward(); break;
+      case 'delete': this.focus(); if (!this.pageInk?.erase()) this.ed.deleteForward(); break;
       case 'font-box': {
         this.fontBox ??= new FontBox({
           look: () => (this.file ? this.ed.currentStyle() : null),

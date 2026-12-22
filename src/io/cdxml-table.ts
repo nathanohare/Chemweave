@@ -9,6 +9,7 @@
 // table, and its title and footnotes are captions grouped with it, each tagged with its part.
 
 import type { Justify, TableCell, TableData } from '../model';
+import { lastStart } from '../text/paragraphs';
 import { coveringCell, rowSpanOf } from '../table';
 import { kids } from './xml';
 import { safeColor } from '../render/css-string';
@@ -329,15 +330,9 @@ export function gridOf(cells: ReadCell[]): { rows: ReadCell[][]; cols: number[] 
   // (cells that don't make a grid, each in a row and column of its own, would make one of every
   // row and column pair: millions from a few thousand cells; such a table isn't read)
   if (xs.length * ys.length > MAX_TABLE_SLOTS) return null;
-  // (the last start at or before v)
-  const find = (list: number[], v: number) => {
-    let lo = 0, hi = list.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (list[mid] <= v) lo = mid; else hi = mid - 1; }
-    return lo;
-  };
   const rows: (ReadCell | null)[][] = ys.map(() => xs.map(() => null));
   for (const c of cells) {
-    const r = find(ys, c.y1), k = find(xs, c.x1);
+    const r = lastStart(ys, c.y1), k = lastStart(xs, c.x1);
     if (!rows[r][k]) rows[r][k] = c;
   }
   const cols = xs.map((x, k) => {

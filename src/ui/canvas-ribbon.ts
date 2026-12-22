@@ -84,6 +84,7 @@ export const INK_TIPS = {
   pen: 'Pen: write or draw freehand with a stylus, a mouse, or a finger until a stylus is used',
   highlighter: 'Highlighter: mark over anything with see-through ink',
   eraser: 'Ink Eraser: click or drag over ink to remove it, a stroke at a time',
+  toolbox: 'Ink Toolbox: these pens and options in a bar that floats over the page, in every mode',
   always: 'Pen Always Draws Ink: a stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool',
 };
 
@@ -160,7 +161,7 @@ export const CANVAS_TABS: RibbonTab[] = [
         { ...c('ink-highlighter', 'Highlighter', true), tip: INK_TIPS.highlighter },
       ] },
       { name: 'Ink', items: [], special: 'ink' },
-      { name: 'Stylus', items: [{ ...c('pen-draws-ink', 'Pen Always Draws Ink', true), tip: INK_TIPS.always }] },
+      { name: 'Stylus', items: [{ ...c('pen-draws-ink', 'Pen Always Draws Ink', true), tip: INK_TIPS.always }, { ...c('toolbox-ink', 'Ink Toolbox', true), tip: INK_TIPS.toolbox }] },
     ],
   },
   {
