@@ -23,6 +23,7 @@ import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
+import type { RepeatGroup } from './polymer';
 import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
@@ -785,6 +786,28 @@ export function saltFragment(doc: Doc, atomId: number): Set<number> {
   const f = doc.fragmentOf(atomId);
   for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
   return new Set([...f].sort((x, y) => x - y));
+}
+
+/**
+ * Whether a structure (`atoms`) is charged, as drawn or with each unit of its repeat groups counted: the ends of
+ * a chain can balance the one unit drawn, a CO₂⁻ and a [CH2CH2NH2⁺]3, and not the molecule. A polymer's charged
+ * unit, repeated n times, is balanced by no end.
+ */
+export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean {
+  const q = new Map<number, number>();
+  for (const id of atoms) { const a = doc.atoms.get(id), c = a ? ionCharge(a) : 0; if (c) q.set(id, c); }
+  let drawn = 0;
+  for (const c of q.values()) drawn += c;
+  if (drawn || !q.size) return !!drawn;
+  for (const g of groups) {
+    let unit = 0;
+    for (const id of g.inner) unit += q.get(id) ?? 0;
+    if (g.count === null && unit) return true;
+    if (g.count !== null) for (const id of g.inner) { const c = q.get(id); if (c) q.set(id, c * g.count); }
+  }
+  let all = 0;
+  for (const c of q.values()) all += c;
+  return !!all;
 }
 
 /**

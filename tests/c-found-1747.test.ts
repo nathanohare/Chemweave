@@ -14,13 +14,17 @@ import { DocLayouter } from '../src/document/doc-layout';
 import { newDocument, type DocText } from '../src/document/document';
 import { compileSi, type CompileHost } from '../src/si/compile-doc';
 import { unbalancedIons } from '../src/chem/counterion';
-import { repeatGroups } from '../src/chem/polymer';
+import { expandNumbered, repeatGroups, speciesDrawnOut } from '../src/chem/polymer';
+import { inPolygon } from '../src/geom';
+import { chargedWithRepeats } from '../src/chem/species';
 import { plainMeasure } from '../src/chem/reaction';
-import { drawingMolfileToKeep, keptMolfileDoc, molfileToSave } from '../src/io/chem-formats';
+import { drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileToSave, readMolfile } from '../src/io/chem-formats';
 import { insertText } from '../src/si/custom-text';
 import { MemoryFolder } from '../src/si/folder';
 import { rowFields } from '../src/si/ms-parse';
 import { SiProject } from '../src/si/project';
+
+const formula = async (doc: Doc): Promise<string> => (await structures(doc))[0].formula;
 
 describe('a counterion typed as text inside repeat brackets', () => {
   /** CH3–[NH2⁺]–CH3 with brackets labeled `repeat` round the N, and Cl⁻ typed at a height, all one group. */
@@ -36,7 +40,6 @@ describe('a counterion typed as text inside repeat brackets', () => {
     });
     return doc;
   }
-  const formula = async (doc: Doc): Promise<string> => (await structures(doc))[0].formula;
 
   // no source needed: atoms counted by hand from the drawing (the unit: N, 2 H and Cl; the ends: two CH3)
   it('counts in the unit, or once for each unit of a numbered group', async () => {
@@ -78,6 +81,87 @@ describe('a counterion typed as text inside repeat brackets', () => {
   });
 });
 
+describe('a counterion typed inside repeat brackets, in the harder cases', () => {
+  /** CH3–[CH2CH2NH2⁺]–CH3 with brackets labeled `repeat`, `ion` typed in them, all one group; `end`: a carboxylate on the last carbon. */
+  function amine(repeat: string, ion: string, end = false): Doc {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const ids = [0, 14, 28, 42, 56].map((x, i) => doc.addAtom(x, 0, i === 3 ? 7 : 6, i === 3 ? { charge: 1 } : {}).id);
+      if (end) ids.push(doc.addAtom(70, 0).id, doc.addAtom(84, 0, 8, { charge: -1 }).id);
+      ids.slice(1).forEach((b, i) => doc.addBond(ids[i], b));
+      if (end) { const o = doc.addAtom(70, -14, 8).id; doc.addBond(ids[5], o, 2); ids.push(o); }
+      for (const id of ids) doc.updateAtom(id, { grp: 1 });
+      doc.addCaption({ x: 26, y: 18, runs: [{ text: ion }, { text: '−', script: 'super' }], grp: 1 } as never);
+      if (end) doc.addCaption({ x: 90, y: 18, runs: [{ text: 'Na' }, { text: '+', script: 'super' }], grp: 1 } as never);
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: 7, y1: 24, x2: 7, y2: -10 } as never);
+      doc.addShape({ kind: 'bracket', bracket: 'square', x1: 49, y1: -10, x2: 49, y2: 24, repeat } as never);
+    });
+    return doc;
+  }
+  /** How many atoms of each element a molfile (V2000 or V3000) has, hydrogens left out. */
+  const count = (mb: string): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const a of readMolfile(mb, { keepSup: true })!.atoms) if (a.sym !== 'H') out[a.sym] = (out[a.sym] ?? 0) + 1;
+    return out;
+  };
+
+  // no source needed: atoms counted by hand (two CH3 ends; C2, N and the ion in each unit)
+  it.each([['BF4', { B: 1, F: 4 }], ['PF6', { P: 1, F: 6 }], ['OTf', { C: 1, S: 1, O: 3, F: 3 }], ['NO3', { N: 1, O: 3 }], ['OAc', { C: 2, O: 2 }], ['ClO4', { Cl: 1, O: 4 }], ['HSO4', { S: 1, O: 4 }]] as [string, Record<string, number>][])('an ion of several atoms, %s, is in every unit of an SI compound, also once it is edited', (ion, own) => {
+    const style = new Doc().style, want: Record<string, number> = { C: 2 };
+    for (const [el, n] of [['C', 2], ['N', 1], ...Object.entries(own)] as [string, number][]) want[el] = (want[el] ?? 0) + 3 * n;
+    const kept = drawingMolfileToKeep(amine('3', ion));
+    expect(count(engineMolfileOf(kept, style))).toEqual(want);
+    // (read back as drawn, the ion one label inside the brackets, and kept again)
+    const back = keptMolfileDoc(kept, style)!;
+    expect(repeatGroups(back).map((g) => [g.text, g.inner.length, g.crossing.length])).toEqual([['3', 4, 2]]);
+    expect(count(engineMolfileOf(drawingMolfileToKeep(back), style))).toEqual(want);
+  });
+
+  it('is in every unit of an SI compound with 600 units, whose drawing is not drawn out again', () => {
+    // no source needed: atoms counted by hand (600 units of C2, N and Cl, and two CH3)
+    expect(count(engineMolfileOf(drawingMolfileToKeep(amine('600', 'Cl')), new Doc().style))).toEqual({ C: 1202, N: 600, Cl: 600 });
+  });
+
+  it('is counted, with the others, beside a charged end that balances the one unit drawn', async () => {
+    // no source needed: atoms counted by hand (CH3, three C2H4NH2 and Cl, CH2, CO2 and Na)
+    expect((await structures(amine('3', 'Cl', true)))[0].formula).toBe('C9H23Cl3N3NaO2');
+    vi.stubGlobal('window', globalThis);
+    const { withSalts } = await import('../src/library/structures');
+    vi.unstubAllGlobals();
+    const doc = amine('3', 'Cl', true);
+    expect(withSalts(doc, [{ atoms: [...doc.atoms.keys()] }])[0].ions.length).toBe(2);
+    // (a structure with no charge once every unit is counted takes none)
+    expect(chargedWithRepeats(doc, [...doc.atoms.keys()], [])).toBe(false);
+  }, 60_000);
+
+  /** Two units side by side in a chain, N⁺ in the first, their brackets lying over each other, and Cl⁻ typed at `x`. */
+  function pair(first: string, second: string, x = 28): Doc {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const ids = [0, 14, 28, 42, 56, 70].map((at, i) => doc.addAtom(at, 0, i === 1 ? 7 : 6, i === 1 ? { charge: 1 } : {}).id);
+      ids.slice(1).forEach((b, i) => doc.addBond(ids[i], b));
+      for (const id of ids) doc.updateAtom(id, { grp: 1 });
+      doc.addCaption({ x, y: 18, runs: [{ text: 'Cl' }, { text: '−', script: 'super' }], grp: 1 } as never);
+      // (each pair one shape, its other half 0.6 of its height to the left: x 2 to 38 and 30 to 66)
+      for (const [at, repeat] of [[38, first], [66, second]] as [number, string][]) doc.addShape({ kind: 'bracket', bracket: 'square', pair: true, x1: at, y1: -20, x2: at, y2: 40, repeat } as never);
+    });
+    return doc;
+  }
+
+  it('belongs to one of two units whose brackets lie over each other', async () => {
+    for (const x of [31, 34, 37]) {
+      const doc = pair('3', '4'), groups = repeatGroups(doc);
+      expect(groups.map((g) => g.inner.length)).toEqual([2, 2]);
+      const at = { x, y: 14 };
+      expect(groups.filter((g) => inPolygon(at, g.poly)).length).toBe(2);
+      // (once for each unit of one group, 3 or 4, never the 12 of both)
+      expect([3, 4]).toContain(speciesDrawnOut([at], expandNumbered(doc, doc.atoms.keys(), groups)).length);
+    }
+    // no source needed: counted by hand (the ends: two CH3; the Cl in one unit)
+    expect(await formula(pair('m', 'n'))).toMatch(/^C2H6\(/);
+  }, 60_000);
+});
+
 describe('an imported table with the heading 1H twice', () => {
   // (ethyl acetate in CDCl3: 2.05 and 4.12; acetone 2.17: Organometallics 2010, 29, 2176, Table 1)
   it('names every peak by its impurity', () => {
@@ -87,6 +171,11 @@ describe('an imported table with the heading 1H twice', () => {
     // (a number of the heading's own stays)
     const own = parseUserTable('Solvent\t1H Adduct (2)\t1H Adduct (3)\nCDCl3\t2.05\t4.12', 'Mine', 'mine')!;
     expect(importedPeaks(JSON.stringify([own]), 'CDCl3', '1H').map((p) => p.name)).toEqual(['Adduct (2)', 'Adduct (3)']);
+    const names = (a: string, b: string) => importedPeaks(JSON.stringify([parseUserTable(`Solvent\tImpurity\t${a}\t${b}\nCDCl3\tUnknown A\t2.05\t4.12`, 'Mine', 'mine')!]), 'CDCl3', '1H').map((p) => p.name);
+    expect(names('1H NMR', '1H nmr')).toEqual(['Unknown A', 'Unknown A']);
+    // (also beside the same heading without a number)
+    const both = parseUserTable('Solvent\t1H Adduct\t1H Adduct (5)\nCDCl3\t2.05\t4.12', 'Mine', 'mine')!;
+    expect(importedPeaks(JSON.stringify([both]), 'CDCl3', '1H').map((p) => p.name)).toEqual(['Adduct', 'Adduct (5)']);
   });
 });
 
@@ -94,6 +183,7 @@ describe('numbers in reports', () => {
   const checkNmrText = (t: string) => parsePeakLists(t)[0].peaks.map((p) => p.value);
   it('Check NMR Data does not read a temperature given in both units as a proton shift', () => {
     expect(checkNmrText('1H NMR (400 MHz, CDCl3) (δ 20 (293 K)): 7.26 (s, 1H)')).toEqual([7.26]);
+    for (const t of ['20.0 (293.15 K)', '20.0 (293 K)', '5.0 (278.15 K)']) expect(checkNmrText(`1H NMR (400 MHz, CDCl3) (δ ${t}): 7.26 (s, 1H)`), t).toEqual([7.26]);
     // (a shift with the temperature it was measured at is one)
     expect(checkNmrText('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.95 (280 K)')).toEqual([7.26, 6.95]);
   });
@@ -102,6 +192,8 @@ describe('numbers in reports', () => {
     for (const t of ['70:20:5 : 5', '70:20:5: 5', '70:20:5 :5', '70 : 20 : 5:5', '70: 20: 5:5', '70: 20: 5 :5']) expect(rowFields({ dr: t }).dr, t).toBe('70:20:5:5');
     expect(rowFields({ dr: '90 : 5:5' }).dr).toBe('90:5:5');
     expect(rowFields({ dr: '90:5:5a' }).dr).toBe('90:5:5');
+    // (what comes after its last colon is no part when it has a unit or a word)
+    for (const t of ['23 mg', '5%', '85 %', '2 h', '1H NMR']) expect(rowFields({ dr: `90:5:5 : ${t}` }).dr, t).toBe('90:5:5');
   });
 });
 

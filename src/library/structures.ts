@@ -13,7 +13,7 @@ import { toMolfile } from '../chem/molfile';
 import { expandNumbered, numberedLeft, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 export { numberedLeft } from '../chem/polymer';
-import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
@@ -96,12 +96,13 @@ export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
  */
 export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): (P & { ions: Caption[] })[] {
   const taken = new Set<number>();
+  let groups: RepeatGroup[] | undefined;
   const out: (P & { ions: Caption[] })[] = [];
   for (const p of parts) {
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
-    if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
+    if (chargedWithRepeats(doc, p.atoms, (groups ??= repeatGroups(doc)))) {
       // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
       // one can see; rule 6 review of the follow-up to PR #1202)
       const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });

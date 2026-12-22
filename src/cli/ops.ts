@@ -16,7 +16,7 @@ import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, read
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
-import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
 import { repeatGroups, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
@@ -950,9 +950,9 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       const seen = new Set<number>();
       for (const id of ids) {
         if (seen.has(id)) continue;
-        let q = 0;
-        for (const x of doc.fragmentOf(id)) { seen.add(x); const a = doc.atoms.get(x); if (a && ids.has(x)) q += ionCharge(a); }
-        if (q) return true;
+        const one: number[] = [];
+        for (const x of doc.fragmentOf(id)) { seen.add(x); if (ids.has(x)) one.push(x); }
+        if (chargedWithRepeats(doc, one, groups)) return true;
       }
       return false;
     })();

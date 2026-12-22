@@ -184,6 +184,22 @@ export function repeatGroupOf(doc: Doc, s: Shape): RepeatGroup | null {
   return { label: s, other: pr.other, text: s.repeat, count: repeatCount(s.repeat), poly, spines: [a, b], inner, crossing };
 }
 
+/**
+ * The groups a text box's middle is in, each repeating it: the group whose region it is in, and those round that
+ * one. In brackets that lie across each other, with atoms of their own (two units side by side, their brackets
+ * drawn over one another), it is one unit's, as an atom is: the one whose middle is nearest.
+ */
+export function groupsRound(groups: readonly RepeatGroup[], p: Vec): RepeatGroup[] {
+  const at = groups.filter((g) => inPolygon(p, g.poly));
+  if (at.length < 2) return at;
+  const sets = new Map(at.map((g) => [g, new Set(g.inner)]));
+  const holds = (g: RepeatGroup, h: RepeatGroup) => h.inner.every((id) => sets.get(g)!.has(id));
+  const far = (g: RepeatGroup) => Math.hypot(g.poly.reduce((t, q) => t + q.x, 0) / g.poly.length - p.x, g.poly.reduce((t, q) => t + q.y, 0) / g.poly.length - p.y);
+  const inmost = at.filter((g) => !at.some((h) => h.inner.length < g.inner.length && holds(g, h)));
+  const own = inmost.reduce((a, b) => (far(b) < far(a) ? b : a));
+  return at.filter((g) => g === own || holds(g, own));
+}
+
 /** Where a bracket's label goes: by its lower end, outside the brackets. Returns the text's left baseline point. */
 export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   const lip = lipDirection(s);
@@ -454,13 +470,15 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
  * inside the brackets of a group, a Cl⁻ typed beside each unit's cation, is there once for each unit, as a drawn
  * counterion there is. A copy goes where its unit does, and says where the text box itself is (`from`).
  */
-export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonly T[], x: Pick<RepeatExpansion, 'doc' | 'drawn'> | null): T[] {
+export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonly T[], x: Pick<RepeatExpansion, 'doc' | 'drawn' | 'left'> | null): T[] {
   if (!x) return [...species];
+  const groups = [...x.drawn.map((d) => d.group), ...x.left];
   return species.flatMap((sp) => {
     let all: T[] = [sp];
+    const round = new Set(groupsRound(groups, sp.from ?? sp));
     // (the groups inside others come first, so an outer one copies what an inner one made)
     for (const { group, units } of x.drawn) {
-      if (!inPolygon(sp.from ?? sp, group.poly)) continue;
+      if (!round.has(group)) continue;
       const at = (k: number) => x.doc.atoms.get(units[k].get(group.inner[0])!)!;
       const from = at(0), one = all;
       all = units.flatMap((_, k) => one.map((s): T => (k ? { ...s, x: s.x + at(k).x - from.x, y: s.y + at(k).y - from.y, from: sp.from ?? { x: sp.x, y: sp.y } } : s)));
@@ -574,6 +592,9 @@ export async function weighLeftUnits(
   const index = new Map<number, number>();
   ex.map.forEach((id, k) => { if (id >= 0) index.set(id, k); });
   const units: (WeighedUnit | null)[] = [];
+  // (each text box's own groups, by the labeled bracket: repeatGroups makes new objects each time it is asked)
+  const groups = ex.typed?.length ? repeatGroups(doc).filter((g) => g.count !== 1 && g.inner.some((id) => index.has(id))) : [];
+  const typedIn = (ex.typed ?? []).map((t) => ({ atoms: t.atoms, groups: new Set(groupsRound(groups, t).map((g) => g.label.id)) }));
   for (const g of left) {
     const cuts = g.crossing.flatMap((c) => {
       const m = ex.moved?.get(c.bond), b = doc.bonds.get(c.bond);
@@ -589,7 +610,7 @@ export async function weighLeftUnits(
     // (each atom inside is asked for as well, by a cut of the atom with itself, which breaks nothing and only
     // starts a piece there: a counterion has no broken bond, and the engine gives only the pieces it is asked for)
     // (and a counterion typed as text inside the brackets, Cl⁻, is there in every unit just as a drawn one is)
-    const typed = new Set((ex.typed ?? []).filter((t) => inPolygon(t, g.poly)).flatMap((t) => t.atoms));
+    const typed = new Set(typedIn.filter((t) => t.groups.has(g.label.id)).flatMap((t) => t.atoms));
     const starts = cuts.length ? [...inside, ...typed].map((k): [number, number] => [k, k]) : [];
     // (a request the engine stopped on before is skipped each time it is asked again: an answer, not a miss to try again)
     const pieces = cuts.length ? await fragments(ex.molblock, [...cuts, ...starts], joins).catch((e: unknown) => (e instanceof Error && e.message === ENGINE_SKIPPED ? { error: e.message } : null)) : null;

@@ -20,8 +20,8 @@ import { loneIon, readSpecies } from './species';
 import { diatomicBridge } from './diatomic-bridge';
 import { givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
-import { inPolygon, type Vec } from '../geom';
-import { expandNumbered, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
+import type { Vec } from '../geom';
+import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
@@ -231,7 +231,7 @@ export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number
  * the same order in each (the first unit the drawn one; one unit only for a group not drawn out),
  * its count (MUL) or label (SRU), and its brackets' ends as drawn (the labelled bracket last).
  */
-export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean; /** The labeled bracket, of one not drawn out. */ id?: number; /** The region between the brackets: a text box in it read as chemistry is in the group too. */ poly?: Vec[] }
+export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean; /** The labeled bracket, of one not drawn out. */ id?: number; /** Whether a text box read as chemistry, its middle here, is in the group too (groupsRound). */ holds?: (p: Vec) => boolean }
 
 /** What a connection table holds besides atoms and bonds. */
 export interface CtabExtra {
@@ -624,16 +624,18 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
   const drawn = new Map((x?.drawn ?? []).map((d) => [d.group.label.id, d]));
   const spine = (s: Shape) => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }] as [{ x: number; y: number }, { x: number; y: number }];
   const out: RepeatToWrite[] = [];
+  const repeated = groups.filter((g) => g.count !== 1 && g.inner.some((id) => mine.has(id)));
   for (const g of groups) {
     if (!g.inner.length || !g.inner.every((id) => mine.has(id))) continue;
     const brackets = g.other === g.label ? [spine(g.label)] : [spine(g.other), spine(g.label)];
     const round = g.label.bracket === 'round' ? { round: true } : {};
+    const holds = (p: Vec) => (g.count === 1 ? !groupsRound(repeated, p).length && !!groupsRound([g], p).length : groupsRound(repeated, p).includes(g));
     const d = drawn.get(g.label.id);
     if (d) {
       if (d.nested) continue;
       const order = [...d.units[0].keys()];
-      out.push({ kind: 'MUL', units: d.units.map((u) => order.map((id) => u.get(id)!)), mult: d.units.length, label: g.text, brackets, poly: g.poly, ...round });
-    } else if (g.count === 1) out.push({ kind: 'MUL', units: [g.inner], mult: 1, label: g.text, brackets, poly: g.poly, ...round });
+      out.push({ kind: 'MUL', units: d.units.map((u) => order.map((id) => u.get(id)!)), mult: d.units.length, label: g.text, brackets, holds, ...round });
+    } else if (g.count === 1) out.push({ kind: 'MUL', units: [g.inner], mult: 1, label: g.text, brackets, holds, ...round });
     else {
       // (inside a group drawn out, its copies made: not written as one unit. One round groups drawn
       // out (a polymer's n, or a count too large, round a numbered group) is written with every atom
@@ -644,7 +646,7 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
       // (one partly in a group drawn out has no unit of its own to keep: written as one unit, and said)
       if ([...drawn.values()].some((o) => !held.includes(o) && g.inner.some((id) => o.group.inner.includes(id)))) { dropped?.push(g); continue; }
       const all = [...new Set([...g.inner, ...held.flatMap((o) => o.units.flatMap((u) => [...u.values()]))])];
-      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, poly: g.poly, ...round, id: g.label.id });
+      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, holds, ...round, id: g.label.id });
     }
   }
   return out;
@@ -1389,7 +1391,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const sp of opts.species ?? []) {
     const base = atoms.length;
     pushWritten(((files || opts.coordination) && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
-    typed.push({ x: sp.from?.x ?? sp.x, y: sp.from?.y ?? sp.y, atoms: atoms.slice(base).map((_, k) => base + k), ...(sp.from ? { copy: true as const } : {}) });
+    const at = sp.from ?? sp, own = atoms.slice(base).map((_, k) => base + k);
+    typed.push({ x: at.x, y: at.y, atoms: own, ...(sp.from ? { copy: true as const } : {}) });
+    // (one of several atoms, BF4−, inside a repeat group's brackets is a group with its text for its label: read back
+    // as that label at its place inside them, where its atoms laid out would lie across a bracket and be left out of the unit)
+    if (files && own.length > 1 && sp.text && opts.repeats?.some((r) => r.holds?.(at))) sgroups.push({ atoms: own, label: sp.text });
   }
   const bondAt = new Map<number, [number, number]>();
   const seen = new Set<number>();
@@ -1713,7 +1719,7 @@ function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup
     // (a counterion typed as text inside the brackets, once for each unit: with its unit, as a drawn one is)
     const boxes: number[][][] = [];
     for (const t of typed) {
-      if (!g.poly || !inPolygon(t, g.poly)) continue;
+      if (!g.holds?.(t)) continue;
       if (t.copy) boxes.at(-1)!.push(t.atoms); else boxes.push([t.atoms]);
     }
     if (g.kind === 'SRU') for (const b of boxes) for (const a of b) flat[0] = [...flat[0], ...a];

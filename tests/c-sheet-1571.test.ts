@@ -289,6 +289,13 @@ describe('picking from a list, after the first version', () => {
     expect(o.s.shownText(1, 0)).toBe('1.0 mL');
     expect(o.pick(1, 1)).toBe('500 µL');
     o.priv.undo(); o.priv.undo();
+    // (and in one emptied since, which keeps the format of what was in it)
+    expect(o.pick(2, 1)).toBe('500 µL');
+    o.wb.edit('Clear Contents', () => o.s.setInput(2, 0, ''));
+    expect(o.pick(2, 2)).toBe('50%');
+    // (its own format stays there too)
+    o.wb.edit('Grams', () => { o.s.setInput(2, 0, ''); o.s.patchStyle(block(2, 0), { numFmt: '0.0" g"' }); });
+    expect(o.pick(2, 1)).toBe('500.0 g');
     // a cell's own format stays, also when the list has an item with the same one
     o.wb.edit('Percent', () => o.s.patchStyle(block(1, 0), { numFmt: '0%' }));
     o.wb.edit('Plain', () => { o.s.setInput(0, 3, '0.12'); });

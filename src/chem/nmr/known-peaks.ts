@@ -438,9 +438,16 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
  *  ("Chemical shift, 1H (ppm)"). */
 function columnName(c: KbColumn, columns: readonly KbColumn[] = []): string {
   if (typeof c.label !== 'string') return '';
-  // (a heading the table has twice is numbered when it is imported, "1H (2)": the number names nothing)
+  // (a heading the table has twice is numbered when it is imported, "1H (2)": the number names nothing. A table
+  // imported before that was kept with it: one with nothing but the number left to name it)
   const own = c.label, first = own.replace(/ \(\d{1,4}\)$/, '');
-  let l = trimChars((first !== own && columns.some((x) => x.label === first) ? first : own).normalize('NFKC')
+  if (c.heading === undefined && first !== own && columns.some((x) => typeof x.label === 'string' && x.label.toLowerCase() === first.toLowerCase()) && !headingName(first)) return '';
+  return headingName(typeof c.heading === 'string' ? c.heading : own);
+}
+
+/** What a shift column's heading names besides the nucleus, the unit and "chemical shift" (columnName). */
+function headingName(heading: string): string {
+  let l = trimChars(heading.normalize('NFKC')
     .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
     .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' '), ' :,;-–/').trim();
   const outer = /^\((.*)\)$/.exec(l);
