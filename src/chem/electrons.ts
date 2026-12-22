@@ -191,9 +191,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
     if (/\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
     label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
+    // (an ion in brackets of its own, [PtCl4]2−; not [Pd]+, a metal whose ligands aren't said)
+    label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   }
-  // (an ion in brackets of its own, [PtCl4]2−)
-  label = /^\[([^[\]]+)\]$/.exec(label)?.[1] ?? label;
   if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));

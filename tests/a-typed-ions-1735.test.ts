@@ -109,6 +109,6 @@ describe('digits before a sign that count atoms', () => {
   });
 
   it('are said to be unread in a cluster, not read as so many atoms', () => {
-    for (const label of ['Sn94-', 'Bi53+', 'I42+', 'C602-', 'ReH92-']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
+    for (const label of ['Sn94-', 'Bi53+', 'I42+', 'C602-', 'B12H122-', 'ReH92-']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
   });
 });
