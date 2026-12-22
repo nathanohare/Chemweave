@@ -53,6 +53,12 @@ describe('Find: raised and lowered letters', () => {
     const text = rt.plainText(line);
     expect(findToReplace(line, text, 'x').map(([a]) => a)).toEqual([14]);
   });
+  it('Replace All finds words across the anchor of ink on the page', () => {
+    const runs: TextRun[] = [{ text: 'an a' }, { text: '\uFFFC', obj: 7 }, { text: 'cid' }, { text: 'a', sup: true }];
+    const ink = (r: TextRun) => r.obj === 7;
+    expect(findToReplace(runs, rt.plainText(runs), 'acid', {}, ink)).toEqual([[3, 8]]);
+    expect(findToReplace(runs, rt.plainText(runs), 'a', {}, ink)).toEqual([[0, 1], [3, 4]]);
+  });
   it('a raised k does not find the Kelvin sign', () => {
     expect(find([{ text: '5 \u212A' }], 'ᵏ')).toEqual([]);
   });

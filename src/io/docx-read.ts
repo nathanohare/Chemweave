@@ -12,6 +12,7 @@
 // Footnotes and endnotes come in as notes
 // typed into here, and a table of figures (a TOC field for captions) as one worked out here.
 
+import { readInkXml } from './ink-xml';
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
 import { readDefaultTab, readKeptSettings } from './docx-settings';
 import { Doc } from '../model';
@@ -3580,6 +3581,12 @@ class DocxReader {
     const content = kid(wsp, 'txbx', 'txbxContent');
     const ext = kid(spPr, 'xfrm', 'ext');
     const emu = { w: emuOf(ext?.getAttribute('cx')) || 0, h: emuOf(ext?.getAttribute('cy')) || 0 };
+    // ink drawn here: ink again, as Word has it now (one turned in Word, or with text put in it, is read as Word's own shape)
+    const ink = content || groupTurn || Number(kid(spPr, 'xfrm')?.getAttribute('rot')) ? null : readInkXml(name, spPr, shown.w, shown.h, (f) => this.colourOf(kids(f)[0]), xfrmTurn(kid(spPr, 'xfrm')));
+    if (ink) {
+      this.emitObject(ctx, { kind: 'textbox', geo: ink.geo, runs: [], w: round(shown.w), h: round(shown.h), float: place(null), fill: ink.look.color, ...(ink.look.transparency ? { clear: ink.look.transparency } : {}) }, r);
+      return true;
+    }
     if (content) {
       // a text box: its text, fill, line and place (what it has none of its own of, from the shape style)
       const st = this.shapeStyle(wsp, spPr);

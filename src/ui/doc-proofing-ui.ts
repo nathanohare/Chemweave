@@ -5,7 +5,6 @@
 // Count (Ctrl+Shift+G) with pages, words, characters, paragraphs and lines.
 
 import * as rt from '../richtext';
-import type { TextRun } from '../model';
 import type { DocFile } from '../document/doc-file';
 import { countDocument, countText } from '../document/word-count';
 import { keepDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
@@ -43,9 +42,9 @@ export interface ProofProblem {
   issue?: Issue;
 }
 
-/** The text between two places as it reads: without the text tracked as deleted. */
-function readsAs(runs: TextRun[], start: number, end: number): string {
-  return rt.plainText(proofedRuns(rt.sliceRuns(runs, start, end)).runs);
+/** The text between two places as it reads: without the text tracked as deleted (or ink's anchors). */
+function readsAs(f: DocFile, start: number, end: number): string {
+  return rt.plainText(proofedRuns(rt.sliceRuns(f.t.runs, start, end), f.ed.isAnchor).runs);
 }
 
 /** Every problem in the document's text, in order: spelling, grammar and chemistry formatting. */
@@ -171,7 +170,7 @@ export class DocProofingUI {
     const speller = this.host.speller();
     if (this.grammar && this.grammarOf?.t !== f.t) {
       // (without the text tracked as deleted, so a word replaced reads as the new word)
-      const read = proofedRuns(f.t.runs);
+      const read = proofedRuns(f.t.runs, f.ed.isAnchor);
       const plain = rt.plainText(f.t.runs);
       this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : plain).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
     }
@@ -391,7 +390,7 @@ export class DocProofingUI {
   private change(p: ProofProblem, to: string | undefined): void {
     const f = this.host.file();
     if (!f || to === undefined || !this.stillThere(p)) return;
-    const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f.t.runs, p.start, p.end)) : to }]);
+    const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, readsAs(f, p.start, p.end)) : to }]);
     const shift = this.shiftFor(f, edits);
     f.ed.fix(edits, p.issue ? 'fix' : 'spell');
     this.moveSkipped(shift);
@@ -404,8 +403,8 @@ export class DocProofingUI {
     const f = this.host.file();
     if (!f || to === undefined || !this.stillThere(p)) return;
     // (the words as they read, without letters deleted with Track Changes)
-    const word = readsAs(f.t.runs, p.start, p.end);
-    const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f.t.runs, q.start, q.end) === word && q.message === p.message);
+    const word = readsAs(f, p.start, p.end);
+    const same = this.problems().filter((q) => q.kind === p.kind && readsAs(f, q.start, q.end) === word && q.message === p.message);
     const edits = keepDeleted(f.t.runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
     const shift = this.shiftFor(f, edits);
     f.ed.fix(edits, 'spell');

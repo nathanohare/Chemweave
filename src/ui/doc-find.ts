@@ -9,7 +9,7 @@ import { OBJECT_CHAR } from '../document/document';
 import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
-import { findIn, findToReplace, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
+import { type Skip, findIn, findToReplace, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
 import { addInfo } from './info-tip';
 
 export interface DocFindHost {
@@ -165,7 +165,7 @@ export class DocFind {
   /** Look again (the words or the text changed). */
   refresh(): void {
     const f = this.host.file();
-    this.hits = f && this.open ? findIn(f.t.runs, f.ed.text, this.findBox.value, this.options()) : [];
+    this.hits = f && this.open ? findIn(f.t.runs, f.ed.text, this.findBox.value, this.options(), f.ed.isAnchor) : [];
     this.showCount();
     this.host.redraw();
   }
@@ -226,11 +226,11 @@ export class DocFind {
     let after: number;
     if (who) {
       // tracked: the old words stay, struck through, with the new ones after them
-      const got = trackedReplaceRanges(f.t, [[a, b]], with_, this.look, f.ed.defaults, who);
+      const got = trackedReplaceRanges(f.t, [[a, b]], with_, this.look, f.ed.defaults, who, f.ed.isAnchor);
       after = got.caret;
       f.ed.update(got.t, 'Replace', after, after);
     } else {
-      const runs = this.formatTracked(f.t.runs, replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults), [[a, b]], keep);
+      const runs = this.formatTracked(f.t.runs, replaceRanges(f.t.runs, [[a, b]], with_, this.look, f.ed.defaults, f.ed.isAnchor), [[a, b]], keep);
       after = keep ? b : a + with_.length;
       f.ed.update({ ...f.t, runs } as DocText, 'Replace', after, after);
     }
@@ -257,7 +257,7 @@ export class DocFind {
       if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
       const with_ = this.withBox.value;
       if (all) {
-        const { hits, left } = this.toReplace(f.t.runs, f.ed.text);
+        const { hits, left } = this.toReplace(f.t.runs, f.ed.text, f.ed.isAnchor);
         if (!hits.length) { this.host.flash(`Nothing replaced. ${left}`, 6000); return; }
         const n = await this.replacer(hits, with_, left);
         await this.ready();
@@ -287,8 +287,8 @@ export class DocFind {
   }
 
   /** What Replace All changes, and what to say of the matches it leaves (Replace still changes those, one at a time). */
-  private toReplace(runs: TextRun[], text: string): { hits: [number, number][]; left: string } {
-    const hits = findToReplace(runs, text, this.findBox.value, this.options());
+  private toReplace(runs: TextRun[], text: string, skip?: Skip): { hits: [number, number][]; left: string } {
+    const hits = findToReplace(runs, text, this.findBox.value, this.options(), skip);
     // (left: those found that nothing replaced overlaps; both lists are in text order)
     let k = 0;
     const n = this.hits.filter(([a, b]) => { while (k < hits.length && hits[k][1] <= a) k++; return !(k < hits.length && hits[k][0] < b); }).length;
@@ -301,11 +301,11 @@ export class DocFind {
     if (!f || !this.hits.length) { this.host.flash('Nothing to replace: no matches found.'); return; }
     const with_ = this.withBox.value;
     if (this.replacer) { void this.hostReplace(true); return; }
-    const { hits, left } = this.toReplace(f.t.runs, f.ed.text), n = hits.length;
+    const { hits, left } = this.toReplace(f.t.runs, f.ed.text, f.ed.isAnchor), n = hits.length;
     if (!n) { this.host.flash(`Nothing replaced. ${left}`, 6000); return; }
     const keep = !with_ && lookPatch(this.look) !== null;
     const who = keep ? null : f.ed.track?.();
-    const next = who ? trackedReplaceRanges(f.t, hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, hits, with_, this.look, f.ed.defaults), hits, keep) } as DocText);
+    const next = who ? trackedReplaceRanges(f.t, hits, with_, this.look, f.ed.defaults, who, f.ed.isAnchor).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, hits, with_, this.look, f.ed.defaults, f.ed.isAnchor), hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
     this.refresh();
