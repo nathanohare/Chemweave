@@ -15,7 +15,7 @@ import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import type { EnergyData } from '../design/energy';
+import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
@@ -1116,33 +1116,22 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
-      // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
-      ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
+      // (an energy diagram's, TLC plate's, MO diagram's, torsion chart's and layout diagram's sizes, which the next edit draws it from)
+      ...(k !== 1 ? scaleFigure(s, k, (c) => scaleDrawn(c, k)) : {}),
     });
   }
 }
 
 /**
- * An energy diagram scaled by k, as its frame and what it drew are: its plot's size and margins,
- * and the structures drawn for its species (kept as drawn, so they are found again on the diagram
- * when it is next drawn, not drawn a second time beside the scaled ones).
+ * A structure kept with a figure (an energy diagram's species) scaled by k, as what is on the slide is: its atoms,
+ * bonds and their own widths, and its text, arrows, shapes and what is pinned to it, about its own origin.
  */
-function scaleEnergy(e: EnergyData, k: number): EnergyData {
-  // (everything in it, as on the slide: its atoms, bonds and their own widths, and its text,
-  // arrows, shapes and what is pinned to it, about its own origin)
-  const scaled = (c: Contents): Contents => {
-    const t = new Doc();
-    t.restoreContents(c);
-    const o = { w: 0, h: 0 };
-    t.bulk(() => scaleContents(t, o, o, k, true));
-    return t.contents();
-  };
-  const mg = e.margins;
-  return {
-    ...e, w: e.w * k, h: e.h * k,
-    ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}),
-    paths: e.paths.map((pa) => ({ ...pa, points: pa.points.map((q) => (q.drawn ? { ...q, drawn: scaled(q.drawn) } : q)) })),
-  };
+export function scaleDrawn(c: Contents, k: number): Contents {
+  const t = new Doc();
+  t.restoreContents(c);
+  const o = { w: 0, h: 0 };
+  t.bulk(() => scaleContents(t, o, o, k, true));
+  return t.contents();
 }
 
 /** The links in a slide's text and shapes pointed somewhere else by `f` (null: no link). Call inside a change. */
@@ -1562,7 +1551,8 @@ interface MasterView {
 type HistoryEntry =
   /** (`anims`: the slide's animations before and after, where an edit of its text moved those of single paragraphs) */
   | { kind: 'slide'; slide: Slide; anims?: { was: Anim[]; now: Anim[] } }
-  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
+  /** `own`: how many steps of the slide's own drawing it holds (joinSlideSteps). */
+  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide; own?: number; /** The slides it changed, when several. */ slides?: Slide[] };
 
 /** A text box's paragraphs before and after an edit, for followParas; null when its text is the same, or it is new or gone. */
 function textChange(was: TextRun[] | undefined, now: TextRun[] | undefined): { was: string[]; now: string[] } | null {
@@ -1839,9 +1829,12 @@ export class Deck {
     this.onMotion();
   }
 
-  /** Record a change to the deck; `slide` is the one slide it changed, gone to on undo and redo so the change is seen. */
-  private record(label: string, undo: () => void, redo: () => void, slide?: Slide): void {
-    this.undoList.push({ kind: 'deck', label, undo, redo, slide });
+  /**
+   * Record a change to the deck; `slide` is the one slide it changed, gone to on undo and redo so the change is seen
+   * (`slides`: the several it changed, the first of them gone to unless one of them shows).
+   */
+  private record(label: string, undo: () => void, redo: () => void, slide?: Slide, slides?: Slide[]): void {
+    this.undoList.push({ kind: 'deck', label, undo, redo, slide, ...(slides ? { slides } : {}) });
     this.redoList.length = 0;
     this.edits++;
     this.onChange();
@@ -1890,6 +1883,28 @@ export class Deck {
   }
 
   /**
+   * The steps made since `token` (topStep then) become one, named `label`, when they are all on one
+   * slide: a change to its drawing and one to its animations that goes with it (3-D Rotation gives a
+   * structure its real shape, then turns it). The drawing's step stays in the drawing's own history.
+   */
+  joinSlideSteps(token: object | undefined, label: string): void {
+    const n = this.stepsSince(token);
+    if (n < 2) return;
+    const parts = this.undoList.slice(-n);
+    const slide = parts[0].slide;
+    if (!slide || parts.some((e) => e.slide !== slide)) return;
+    const own = parts.reduce((c, e) => c + (e.kind === 'slide' ? 1 : e.own ?? 0), 0);
+    const doc = () => this.docOf(this.slides.indexOf(slide));
+    this.undoList.length -= n;
+    this.undoList.push({
+      kind: 'deck', label, slide, own,
+      // (a step of the drawing takes the animations its text moved with it, as undone by itself)
+      undo: () => { for (const e of [...parts].reverse()) if (e.kind === 'deck') e.undo(); else { doc().undo(); if (e.anims) this.putAnims(slide, e.anims.was); } },
+      redo: () => { for (const e of parts) if (e.kind === 'deck') e.redo(); else { doc().redo(); if (e.anims) this.putAnims(slide, e.anims.now); } },
+    });
+  }
+
+  /**
    * Take back `step`, the newest step and one of the deck's own, as if it had never been made, with
    * nothing to redo (Cancel in the Add Section window). False, with nothing changed, when it is not
    * the newest.
@@ -1898,7 +1913,7 @@ export class Deck {
     const e = this.undoList[this.undoList.length - 1];
     if (!step || e !== step || e.kind !== 'deck') return false;
     this.undoList.pop();
-    this.showSlide(e.slide);
+    this.showSlide(e);
     e.undo();
     this.edits--;
     if (this.view) this.syncView();
@@ -1925,7 +1940,8 @@ export class Deck {
     const out: string[] = [];
     for (let i = list.length - 1; i >= 0; i--) {
       const e = list[i];
-      if (e.kind === 'deck') { out.push(e.label); continue; }
+      // (one that joins steps of the slide's drawing takes as many of that history's: joinSlideSteps)
+      if (e.kind === 'deck') { out.push(e.label); if (e.own && e.slide) seen.set(e.slide, (seen.get(e.slide) ?? 0) + e.own); continue; }
       const n = seen.get(e.slide) ?? 0;
       seen.set(e.slide, n + 1);
       const d = e.slide === this.current && this.attached ? this.host : e.slide.doc;
@@ -1981,7 +1997,9 @@ export class Deck {
       }
       if (e.anims) this.putAnims(e.slide, e.anims.was);
     } else {
-      this.showSlide(e.slide);
+      this.showSlide(e);
+      // (a step of the drawing in it waits while another is still being made, as the slide's own do)
+      if (e.own && this.host.inStep) { this.undoList.push(e); return false; }
       e.undo();
     }
     this.redoList.push(e);
@@ -2001,7 +2019,8 @@ export class Deck {
       if (!this.host.redo()) { this.redoList.push(e); return false; }
       if (e.anims) this.putAnims(e.slide, e.anims.now);
     } else {
-      this.showSlide(e.slide);
+      this.showSlide(e);
+      if (e.own && this.host.inStep) { this.redoList.push(e); return false; }
       e.redo();
     }
     this.undoList.push(e);
@@ -2012,7 +2031,8 @@ export class Deck {
   }
 
   /** Go to a slide (if it is still in the deck) before its change is undone or redone. */
-  private showSlide(s: Slide | undefined): void {
+  private showSlide({ slide, slides }: { slide?: Slide; slides?: Slide[] }): void {
+    const s = slide ?? (slides && !slides.includes(this.slides[this.index]) ? slides[0] : undefined);
     const i = s ? this.slides.indexOf(s) : -1;
     if (i >= 0 && i !== this.index) this.go(i);
   }
@@ -2413,21 +2433,24 @@ export class Deck {
     this.onChange();
   }
 
-  /** Change the layout of the current slide: its placeholders move to the new layout's places. */
-  setLayout(layout: LayoutId, i = this.index): void {
-    const slide = this.slides[i];
-    if (!slide || slide.layout === layout) return;
-    const old = slide.layout;
-    this.contentEdit('Change Layout', [i], () => {
-      slide.layout = layout;
-      const d = this.docOf(i);
-      this.styleDoc(d, layout, slide.background);
-      d.bulk(() => {
-        this.fitPlaceholders(d, layout, this.master, { master: this.master, layout: old });
-        // a slide with its own copies of the layout items gets the new layout's instead
-        if (slide.ownItems) { dropItems(d, this.master, old, false); copyItems(d, this.master, layout, false); }
+  /** Change the layout of slides (the current one by default): their placeholders move to the new layout's places. One undo step. */
+  setLayout(layout: LayoutId, at: number | number[] = this.index): void {
+    const indices = [...new Set(typeof at === 'number' ? [at] : at)].filter((i) => this.slides[i] && this.slides[i].layout !== layout).sort((a, b) => a - b);
+    if (!indices.length) return;
+    const slides = indices.map((i) => this.slides[i]);
+    const old = slides.map((s) => s.layout);
+    const put = (lays: LayoutId[]) => slides.forEach((s, k) => { s.layout = lays[k]; this.styleDoc(this.docOf(this.slides.indexOf(s)), lays[k], s.background); });
+    this.contentEdit('Change Layout', indices, () => {
+      put(old.map(() => layout));
+      slides.forEach((s, k) => {
+        const d = this.docOf(indices[k]);
+        d.bulk(() => {
+          this.fitPlaceholders(d, layout, this.master, { master: this.master, layout: old[k] });
+          // a slide with its own copies of the layout items gets the new layout's instead
+          if (s.ownItems) { dropItems(d, this.master, old[k], false); copyItems(d, this.master, layout, false); }
+        });
       });
-    }, () => { slide.layout = old; this.styleDoc(this.docOf(this.slides.indexOf(slide)), old, slide.background); }, () => { slide.layout = layout; this.styleDoc(this.docOf(this.slides.indexOf(slide)), layout, slide.background); });
+    }, () => put(old), () => put(old.map(() => layout)));
   }
 
   /**
@@ -2608,7 +2631,7 @@ export class Deck {
       this.onSwitch();
     };
     this.onSwitch();
-    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /** Change the master (fonts, colours, background, logo, numbers, drawing style). */
@@ -3526,13 +3549,19 @@ export class Deck {
     this.onChange();
   }
 
-  /** Do `fn` with the deck's own slides in place of Slide Master view's pages (saving while the view is open). */
+  /**
+   * Do `fn` with the deck's own slides in place of Slide Master view's pages (saving while the view is
+   * open). A step it makes goes in the slides' own history, there to undo once the view closes; the
+   * screen, which goes on showing the view, isn't told of it.
+   */
   outOfView<T>(fn: () => T): T {
     const v = this.view;
     if (!v) return fn();
-    const now = { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: this.master, attached: this.attached };
+    const now = { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: this.master, attached: this.attached, onChange: this.onChange, onSwitch: this.onSwitch, onMotion: this.onMotion };
     this.view = null;
     this.slides = v.real.slides; this.index = v.real.index; this.sections = v.real.sections; this.master = v.real.master;
+    this.undoList = v.real.undo; this.redoList = v.real.redo;
+    this.onChange = this.onSwitch = this.onMotion = () => {};
     // the deck's own slides are all in their own drawings while the view is open
     this.attached = false;
     try {
@@ -3541,6 +3570,7 @@ export class Deck {
       this.view = v;
       this.slides = now.slides; this.index = now.index; this.undoList = now.undo; this.redoList = now.redo; this.sections = now.sections; this.master = now.master;
       this.attached = now.attached;
+      this.onChange = now.onChange; this.onSwitch = now.onSwitch; this.onMotion = now.onMotion;
     }
   }
 

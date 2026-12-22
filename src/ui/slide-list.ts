@@ -220,6 +220,12 @@ export class SlideList {
     const add = this.el.querySelector<HTMLButtonElement>('.sl-add');
     if (add) add.textContent = deck.inMasterView ? '+ Insert Layout' : '+ New Slide';
     this.list.setAttribute('aria-label', deck.inMasterView ? 'Slide Master and layouts' : this.grid ? 'Slide Sorter' : 'Slides');
+    // Slide Master view opened or closed: the picks were places among the other pages
+    if (this.masterPages !== deck.inMasterView) {
+      this.masterPages = deck.inMasterView;
+      this.picked = new Set([deck.index]);
+      this.anchor = deck.index;
+    }
     // keep picked slides that still exist, and always the one being edited
     this.picked = new Set([...this.picked].filter((i) => i < deck.slides.length));
     if (!this.picked.has(deck.index)) this.picked = new Set([deck.index]);
@@ -277,6 +283,8 @@ export class SlideList {
 
   /** The deck last listed and each of its slides' items (by slide id), for the moves above. */
   private shownDeck: Deck | null = null;
+  /** Whether the pages last listed were Slide Master view's. */
+  private masterPages = false;
   private shownAt = new Map<string, HTMLElement>();
 
   private heading(id: number, name: string, count: number, folded: boolean, start: number): HTMLDivElement {
@@ -631,6 +639,11 @@ export class SlideList {
       if (this.picked.has(i) && this.picked.size > 1) this.picked.delete(i);
       else this.picked.add(i);
       this.anchor = i;
+      // the slide showing taken out of the picks: the next one picked shows instead (else the one before), so the one showing is always among them
+      if (i === deck.index && !this.picked.has(i)) {
+        const left = this.pickedList();
+        this.hooks.go(left.find((x) => x > i) ?? left[left.length - 1]);
+      }
     } else {
       this.picked = new Set([i]);
       this.anchor = i;

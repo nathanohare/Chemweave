@@ -108,7 +108,6 @@ import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text-molfile';
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
-import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
@@ -149,7 +148,7 @@ import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWe
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills } from './deck/deck';
-import { NOTE_BULLET, bulletEdits, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
+import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
@@ -157,7 +156,7 @@ import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation
 import { solid } from './deck/background';
 import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
-import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
+import { captionBoxesOn, drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { blockWindowInput } from './ui/window-guard';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
@@ -7365,13 +7364,16 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
     });
     if (!got) return null;
     if (same.left()) return null;
+    let since: { step: object | undefined } | undefined;
     if (got.real) {
       // (another slide may have come up while the shape was made: neither the shape nor the views are set on it, and that is said)
-      const why = await editor.realShape(atom, undefined, () => !same.left());
+      // (asked just before the shape is put on the drawing: the newest step then, which the views join from)
+      const still = () => { if (same.left()) return false; since = { step: deckNow()?.topStep }; return true; };
+      const why = await editor.realShape(atom, undefined, still);
       if (same.left()) { flash('The key views were not set: another slide came up while the 3-D shape was being built.', 6000); return null; }
-      if (why) flash(`${why} It turns as a flat sheet.`, 6000);
+      if (why) { since = undefined; flash(`${why} It turns as a flat sheet.`, 6000); }
     }
-    return { views: got.views, dur: got.dur };
+    return { views: got.views, dur: got.dur, ...(since ? { since } : {}) };
   },
 });
 
@@ -7476,14 +7478,25 @@ function slideViewOf(d: Deck): SlideView {
 }
 
 
-/** Drag a guide (or a copy of it): its place shown by the pointer; let go off the slide to take it away. One undo step. */
+/**
+ * Drag a guide (or a copy of it): its place shown by the pointer; let go off the slide to take it away. One undo step.
+ * A press let go where it was moves nothing, and neither that nor a new guide let go off the slide is a step.
+ */
 function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: number }, e: PointerEvent, label: string, before = slideViewOf(d)): void {
   finishTyping();
-  guideDrag = { which, view };
   const el = renderer.overlay;
   el.style.cursor = which.axis === 'x' ? 'col-resize' : 'row-resize';
   const hostBox = host.getBoundingClientRect();
+  // (it follows the pointer once that has gone a few pixels, a finger a little more)
+  const slack = e.pointerType === 'mouse' ? 3 : 8;
+  let dragged = false;
   const move = (ev: PointerEvent) => {
+    // (another finger put down meanwhile is not the one dragging)
+    if (ev.pointerId !== e.pointerId) return;
+    if (!dragged && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < slack) return;
+    dragged = true;
+    // (shown only from here: a press on a ruler does not bring hidden guides up)
+    guideDrag = { which, view };
     const p = { x: (ev.clientX - hostBox.left - renderer.view.ox) / renderer.view.scale, y: (ev.clientY - hostBox.top - renderer.view.oy) / renderer.view.scale };
     let v = which.axis === 'x' ? p.x : p.y;
     // to a sixteenth of an inch (or a millimetre), Alt: anywhere
@@ -7495,7 +7508,8 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     editor.requestScene();
   };
   // the system took the pointer (a gesture of its own): the guide stays where it was, nothing is kept
-  const cancel = () => {
+  const cancel = (ev: PointerEvent) => {
+    if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', move, true);
     removeEventListener('pointerup', up, true);
     removeEventListener('pointercancel', cancel, true);
@@ -7505,7 +7519,8 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     renderer.repaintAll();
     editor.requestScene();
   };
-  const up = () => {
+  const up = (ev: PointerEvent) => {
+    if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', move, true);
     removeEventListener('pointerup', up, true);
     removeEventListener('pointercancel', cancel, true);
@@ -7514,6 +7529,8 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
     guideDrag = null;
     const v = view.guides[which.axis][which.i];
     const off = v < 0 || v > (which.axis === 'x' ? d.size.w : d.size.h);
+    // (nothing dragged, or a guide or copy that was not there before let go off the slide: all stays as it was)
+    if (!dragged || (off && which.i >= before.guides[which.axis].length)) { renderer.repaintAll(); editor.requestScene(); return; }
     if (off) view.guides[which.axis].splice(which.i, 1);
     d.settings.view = before;
     d.setSettings({ ...d.settings, view }, off ? 'Remove Guide' : label);
@@ -7523,7 +7540,6 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
   addEventListener('pointermove', move, true);
   addEventListener('pointerup', up, true);
   addEventListener('pointercancel', cancel, true);
-  move(e);
 }
 
 // on the slide, a guide is picked up where nothing else is: a drag moves it, Ctrl+drag copies it
@@ -7778,7 +7794,8 @@ function setSlideView(v: 'normal' | 'outline' | 'sorter' | 'notes'): void {
   if (v !== 'notes' && notesView.shown) { notesView.show(false); $('#notes-pane').classList.remove('np-hidden'); editor.paused = false; }
   if (v !== 'outline' && outlineView.shown) { outlineView.show(false); $('#slide-list').hidden = ws.active.mode !== 'slides'; if (d) slideList.show(d); }
   if (v === 'sorter') setSorter(true);
-  if (v === 'outline' && !outlineView.shown) { $('#slide-list').hidden = true; outlineView.show(true); }
+  // (the outline has no picks: those of the list it hides are let go, not left for a command to change unseen)
+  if (v === 'outline' && !outlineView.shown) { if (d) slideList.show(d); $('#slide-list').hidden = true; outlineView.show(true); }
   if (v === 'notes' && !notesView.shown) {
     $('#notes-pane').classList.add('np-hidden');
     editor.paused = true;
@@ -8023,7 +8040,7 @@ function setLayout(l: LayoutId): void {
   if (!d) return;
   leaveSlideBox();
   finishTyping();
-  d.setLayout(l);
+  d.setLayout(l, pickedSlides());
 }
 
 function setSlideSize(size: { w: number; h: number }, fit: SizeFit = 'centre'): void {
@@ -8097,11 +8114,9 @@ notesBox.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !mod && !e.altKey) {
     e.preventDefault();
     const start = notesBox.selectionStart, end = notesBox.selectionEnd, text = notesBox.value;
-    const lineAt = lineStart(text, start);
-    const lineEnd = text.indexOf('\n', start) < 0 ? text.length : text.indexOf('\n', start);
-    if (e.shiftKey || start !== end || !text.startsWith(NOTE_BULLET, lineAt)) notesBox.setRangeText('\n', start, end, 'end');
-    else if (text.slice(lineAt, lineEnd) === NOTE_BULLET) notesBox.setRangeText('', lineAt, lineEnd, 'end');
-    else notesBox.setRangeText(`\n${NOTE_BULLET}`, start, start, 'end');
+    const on = e.shiftKey || start !== end ? null : enterOnBullet(text, start);
+    if (on) { notesBox.setRangeText(on.insert, on.at, on.end, 'end'); notesBox.setSelectionRange(on.caret, on.caret); }
+    else notesBox.setRangeText('\n', start, end, 'end');
     notesTyped();
   }
 });
@@ -10929,8 +10944,10 @@ async function exportMolfile(): Promise<void> {
 function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
   const s = deck.slides[i];
   if (!s?.canvas) return [{ page: deck.page(i), doc: deck.docOf(i) }];
+  // (its reference lines, and whether its layout items are its own, as on the canvas slide's own page)
+  const { refs, ownItems } = deck.page(i);
   const split = splitCanvas<SplitSlide>({ id: s.id, layout: s.layout, doc: deck.docOf(i), notes: s.notes, transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas }, deck.master, deck.size, i);
-  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, own: x.background, hideGraphics: x.hideGraphics, hf: s.hf }, doc: x.doc }));
+  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
 }
 
 /**
@@ -14060,11 +14077,13 @@ function accessibilityIssues(): Issue[] {
   if (docActive()) { const f = docMode.file; return f ? checkDocument(f.t, f.t.pageColor, f.printLayout().pages) : []; }
   const deck = deckNow();
   if (deck && ws.active.mode === 'slides') {
+    // (in Slide Master view the deck's slides are the layout pages: its own slides are checked, with the master and layouts as the view has them now)
+    if (deck.inMasterView) return deck.asSaved(accessibilityIssues);
     const out: Issue[] = [];
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });
@@ -17266,25 +17285,25 @@ function deckChemdrawObjects(deck: Deck): Set<number> {
   return ids;
 }
 
-/** Save As with structures saved as pictures: a deck's ChemDraw objects made plain structures, saved as pictures (each slide one step to undo). */
+/** Save As with structures saved as pictures: a deck's ChemDraw objects made plain structures, saved as pictures (one step to undo, whichever slides they are on). */
 function convertDeckChemdraw(deck: Deck): void {
   deck.outOfView(() => convertSlidesChemdraw(deck));
 }
 function convertSlidesChemdraw(deck: Deck): void {
-  deck.slides.forEach((_, i) => {
+  const marked = (x: { ole?: OleMark }) => !!x.ole && !x.ole.plain;
+  // (one hidden or named in PowerPoint's Selection Pane keeps both, as a plain structure's mark: OleMark.plain)
+  const plain = (o: OleMark | undefined): OleMark | undefined => (o && (o.hidden || o.name) ? { ...o, plain: true } : undefined);
+  const on = deck.slides.map((_, i) => i).filter((i) => {
     const d = deck.docOf(i);
-    const marked = (x: { ole?: OleMark }) => !!x.ole && !x.ole.plain;
-    if (![...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()].some(marked)) return;
-    // (one hidden or named in PowerPoint's Selection Pane keeps both, as a plain structure's mark: OleMark.plain)
-    const plain = (o: OleMark | undefined): OleMark | undefined => (o && (o.hidden || o.name) ? { ...o, plain: true } : undefined);
-    d.edit('Convert ChemDraw Objects to Pictures', () => {
-      for (const a of [...d.atoms.values()]) if (marked(a)) d.updateAtom(a.id, { ole: plain(a.ole) });
-      for (const c of [...d.captions.values()]) if (marked(c)) d.updateCaption(c.id, { ole: plain(c.ole) });
-      for (const r of [...d.arrows.values()]) if (marked(r)) d.updateArrow(r.id, { ole: plain(r.ole) });
-      for (const sh of [...d.shapes.values()]) if (marked(sh)) d.updateShape(sh.id, { ole: plain(sh.ole) });
-    });
+    return [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()].some(marked);
   });
-  deck.edits++;
+  if (!on.length) return;
+  deck.editSlides('Convert ChemDraw Objects to Pictures', on, (d) => {
+    for (const a of [...d.atoms.values()]) if (marked(a)) d.updateAtom(a.id, { ole: plain(a.ole) });
+    for (const c of [...d.captions.values()]) if (marked(c)) d.updateCaption(c.id, { ole: plain(c.ole) });
+    for (const r of [...d.arrows.values()]) if (marked(r)) d.updateArrow(r.id, { ole: plain(r.ole) });
+    for (const sh of [...d.shapes.values()]) if (marked(sh)) d.updateShape(sh.id, { ole: plain(sh.ole) });
+  });
 }
 
 /** Settings ▸ General: how structures are saved in Word and PowerPoint files. */
