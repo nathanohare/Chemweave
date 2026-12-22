@@ -55,6 +55,8 @@ export function hammettSigma(group: string, position = 'para'): number | null {
   if (listed) return i === 0 ? listed.sm : i === 1 ? listed.sp : listed.spMinus ?? listed.sp;
   if (!key || key === 'H') return 0;
   const row = SIGMA[key];
+  // (the short table repeats σp where it has no σp⁻: the Knowledge Base's table may have a measured one)
+  if (row && i === 2 && row[2] === row[1]) return TABLE_GROUPS.get(plainGroup(group))?.spMinus ?? row[2];
   return row ? row[i as 0 | 1 | 2] : null;
 }
 

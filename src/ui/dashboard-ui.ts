@@ -440,7 +440,7 @@ export class DashboardUi {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s } as Partial<KpiTile>)));
         // (a title that only named the old statistic and column, as one added before gets, goes: the automatic one follows)
         const autoTitle = t.title !== undefined && t.title === `${AGGREGATE_NAMES[t.agg]}${t.agg === 'count' ? '' : ` ${t.column}`}` ? { title: undefined } : {};
-        out.push(row('Show the', select(AGGS.map((a) => [a, AGGREGATE_NAMES[a]]), t.agg, (v) => this.update(t.id, { agg: v as Aggregate, ...autoTitle } as Partial<KpiTile>))));
+        out.push(row('Show the', select([...(AGGS.includes(t.agg) ? [] : [[t.agg, 'Unknown statistic'] as [string, string]]), ...AGGS.map((a): [string, string] => [a, AGGREGATE_NAMES[a]])], t.agg, (v) => this.update(t.id, { agg: v as Aggregate, ...autoTitle } as Partial<KpiTile>))));
         out.push(row('Of', select(names, t.column ?? '', (v) => this.update(t.id, { column: v, ...autoTitle } as Partial<KpiTile>))));
         out.push(row('Or a formula', text(t.formula ?? '', (v) => this.update(t.id, { formula: v ? (v.startsWith('=') ? v : '=' + v) : undefined } as Partial<KpiTile>, 'Tile Formula'), '=AVERAGE(Sheet1!C2:C30)', true)));
         out.push(row('Number format', text(t.numFmt ?? '', (v) => this.update(t.id, { numFmt: v || undefined } as Partial<KpiTile>), 'automatic')));

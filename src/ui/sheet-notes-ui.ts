@@ -211,7 +211,8 @@ export class SheetNotes {
       const draft = this.draft && this.draft.sheet === s && this.draft.r === r && this.draft.c === c;
       this.draft = null;
       const next = fn(copyNote(n));
-      if (s !== this.view.sheet) return;
+      // (another sheet shown while a name was asked for: the answer still goes on its comment)
+      if (s !== this.view.sheet) { if (s.wb.sheets.includes(s)) s.wb.edit(label, () => s.setNote(r, c, next)); return; }
       this.host.edit(draft ? 'New Comment' : label, (sh) => sh.setNote(r, c, next));
       this.reopen(s, r, c);
     };

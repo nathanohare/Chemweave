@@ -237,7 +237,7 @@ export class SheetMode {
   private dashShown: Sheet | null = null;
   /** The last cells copied here: pasting the same text back uses these (formulas, structures and formats kept). */
   /** `edits`: the workbook's count of changes when it was copied (a change since ends a cut). */
-  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean; cells: Map<number, Cell>; edits: number } | null = null;
+  private clip: { text: string; own: string; id: string; block: CellBlock; sheet: Sheet; range: Range; cut: boolean; cells: Map<number, Cell>; edits: number; sort: Range | null } | null = null;
   /** Why commands cannot run here, the costly answers kept until the sheet or selection changes. */
   readonly canRun = new SheetCanRun();
 
@@ -1203,8 +1203,7 @@ export class SheetMode {
    */
   private raiseCharges(): void {
     const v = this.view, s = v.sheet;
-    if (!s) return;
-    v.commitEdit();
+    if (!s || !this.finishTyping()) return;
     const changes: { r: number; c: number; runs: TextRun[] | undefined }[] = [];
     const notes: string[] = [];
     // (only the cells in use, each once and in reading order over every selected area: a whole column or a big
@@ -1251,8 +1250,7 @@ export class SheetMode {
   /** Insert > Link (Ctrl+K): link the selected cells to a web page, DOI, file, e-mail address or cell. */
   private async editLink(): Promise<void> {
     const v = this.view, wb = this.book, s = v.sheet;
-    if (!wb || !s) return;
-    v.commitEdit();
+    if (!wb || !s || !this.finishTyping()) return;
     const { r, c } = v.sel.active;
     const cell = s.cell(r, c);
     const formula = !!cell?.input?.startsWith('=');
@@ -1585,8 +1583,12 @@ export class SheetMode {
     const c = this.clip, edits = c?.sheet.wb.edits;
     if (!c?.cut || edits === c.edits) return;
     c.edits = edits!;
-    if (c.sheet.wb.sheets.includes(c.sheet) && sameCells(c.cells, cellsIn(c.sheet, c.range))) return;
+    // (a sort of these rows moves them even where equal values change places)
+    const sorted = c.sheet.lastSort !== c.sort && !!c.sheet.lastSort && rangesOverlap(c.sheet.lastSort, c.range);
+    if (!sorted && c.sheet.wb.sheets.includes(c.sheet) && sameCells(c.cells, cellsIn(c.sheet, c.range))) return;
     this.endCut();
+    // (kept as a copy, so a browser whose clipboard holds only text still pastes the formulas rather than what they showed)
+    this.clip = { ...c, cut: false };
     this.endedCut = c;
   }
   /** The last Cut ended by a change to its cells: pasting it only copies, which is then said. */
@@ -1949,7 +1951,7 @@ export class SheetMode {
 
   private filterByStructure(col: number): void {
     const s = this.view.sheet!;
-    this.view.commitEdit();
+    if (!this.finishTyping()) return;
     // (nothing changes until a part is drawn: the filter is turned on with its condition, as one step)
     const on = s.filter && col >= s.filter.range.c1 && col <= s.filter.range.c2 ? s.filter : null;
     const range = on ? on.range : this.filterRegion(col);
@@ -2140,8 +2142,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
-    if (!s || !wb) return;
-    v.commitEdit();
+    if (!s || !wb || !this.finishTyping()) return;
     const at = this.cellToDrawIn(s, row, col);
     if (!at) return;
     const { r, c } = at;
@@ -2312,7 +2313,8 @@ export class SheetMode {
   selectedCellsText(): { at: string; text: string } | null {
     const v = this.view;
     const s = v.sheet;
-    if (!s) return null;
+    // (what is still being typed goes in first; nothing is read while its cell's rule refuses it)
+    if (!s || !this.finishTyping()) return null;
     const sel = growToMerges(s, v.sel.range);
     const R = s.clip(sel) ?? { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
     const rows: string[][] = [];
@@ -2600,8 +2602,7 @@ export class SheetMode {
   private reagentTable(): void {
     const wb = this.book;
     const v = this.view;
-    if (!wb) return;
-    v.commitEdit();
+    if (!wb || !this.finishTyping()) return;
     const names = new Set(wb.sheets.map((x) => x.name.toLowerCase()));
     let name = 'Reagents';
     for (let i = 2; names.has(name.toLowerCase()); i++) name = `Reagents ${i}`;
@@ -2708,7 +2709,7 @@ export class SheetMode {
     const text = toDelimited(rows, '\t').replace(/\r\n$/, '') + '\r\n';
     const own = ownClipText(block, s.wb);
     const id = `${Date.now().toString(36)}${(++copyCount).toString(36)}`;
-    this.clip = { text, own, id, block, sheet: s, range: R, cut, cells: cut ? cellsIn(s, R) : new Map(), edits: s.wb.edits };
+    this.clip = { text, own, id, block, sheet: s, range: R, cut, cells: cut ? cellsIn(s, R) : new Map(), edits: s.wb.edits, sort: s.lastSort };
     this.endedCut = null;
     v.copied = { sheet: s, range: R };
     v.refresh();
@@ -2901,8 +2902,7 @@ export class SheetMode {
   putStructure(contents: Contents): void {
     const v = this.view;
     const s = v.sheet;
-    if (!s || !this.book) return;
-    v.commitEdit();
+    if (!s || !this.book || !this.finishTyping()) return;
     if (isBlankDrawing(contents)) { this.host.flash('There is nothing to insert into the cell.'); return; }
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
@@ -3045,7 +3045,8 @@ export class SheetMode {
     // the old place of what isn't pasted (review: Cut then Paste Formatting deleted the values)
     if (cutClip && what !== 'all') { this.host.flash(`${what === 'values' ? 'Paste Values' : 'Paste Formatting'} works on copied cells: copy them (Ctrl+C) rather than cut them.`, 6000); return; }
     const cut = cutClip && cutClip.sheet.wb === wb && wb.sheets.includes(cutClip.sheet) ? cutClip : null;
-    const b = block;
+    // (cut in another workbook: the cells as they are now, a note changed since the cut with them, since they are emptied there)
+    const b = cutClip && !cut && cutClip.sheet.wb.sheets.includes(cutClip.sheet) ? cutClip.sheet.copy(cutClip.range) : block;
     // cut cells that would run off the sheet aren't moved (as in Excel), so none are lost (#372);
     // from another workbook too, where they would be emptied there after the paste
     if (cutClip && !moveFits(cutClip.range, { row: top, col: left })) {
@@ -3059,7 +3060,9 @@ export class SheetMode {
     }
     // several cells pasted over a merged block: what would sit unseen under it is shown by unmerging it, as
     // Excel does (Paste Values changes no cells' layout: it says why it can't)
-    const covered = cut || what === 'formats' || b.rows * b.cols === 1 ? [] : coveredMerges(s, target, (i, j) => blockHolds(b, i % b.rows, j % b.cols));
+    // (cells moved take their own merged cells along, so those are not in the way)
+    const covered = what === 'formats' || b.rows * b.cols === 1 ? [] : coveredMerges(s, target, (i, j) => blockHolds(b, i % b.rows, j % b.cols))
+      .filter((m) => !(cut?.sheet === s && m.r1 >= cut.range.r1 && m.r2 <= cut.range.r2 && m.c1 >= cut.range.c1 && m.c2 <= cut.range.c2));
     if (covered.length && what === 'values') { this.host.flash(underMergeText(covered[0]), 7000); return; }
     // (one cell pasted over a filtered list goes in the records that show)
     const out = b.rows === 1 && timesR > 1 ? s.filteredOut() : () => false;
@@ -3086,7 +3089,7 @@ export class SheetMode {
     }
     if (cutClip) { this.clip = null; v.copied = null; }
     const ended = this.endedCut;
-    if (ended && !fromClip && (got.own !== undefined ? got.own === ended.own : got.copyId === ended.id)) this.host.flash('The cells were copied here, not moved: they were changed after they were cut.', 6000);
+    if (ended && !cutClip && (got.own !== undefined ? got.own === ended.own : got.copyId === ended.id || (fromClip && this.clip?.id === ended.id))) this.host.flash('The cells were copied here, not moved: they were changed after they were cut.', 6000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: top, c: left }, { r: top, c: left });
     // text from elsewhere (not cells copied here): SMILES in it is drawn
     if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target, out);

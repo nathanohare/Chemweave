@@ -1962,7 +1962,16 @@ export class Sheet {
     // every formatted column in the range, also those past the cells in use
     if (what !== 'contents' && r.r1 === 0 && r.r2 >= MAX_ROWS - 1) for (const c of [...this.colStyles.keys()]) if (c >= r.c1 && c <= r.c2) this.setColStyle(c, undefined);
     // and the formatting kept for empty cells there
-    if (what !== 'contents') this.cutLayer(r);
+    // (kept in the rows left as they are: an empty cell a filter hides has its look there)
+    if (what !== 'contents') {
+      const hidden = skip ? this.rangeStyles.flatMap((x) => {
+        const r1 = Math.max(x.range.r1, r.r1), r2 = Math.min(x.range.r2, r.r2), c1 = Math.max(x.range.c1, r.c1), c2 = Math.min(x.range.c2, r.c2);
+        if (r1 > r2 || c1 > c2) return [];
+        return runsIn([...this.hiddenRows.keys()].filter((row) => row >= r1 && row <= r2 && skip(row)).sort((a, b) => a - b)).map(([a, b]) => ({ range: { r1: a, c1, r2: b, c2 }, style: x.style }));
+      }) : [];
+      this.cutLayer(r);
+      if (hidden.length) this.setRangeStyles([...this.rangeStyles, ...hidden]);
+    }
     // and every formatted row
     if (what !== 'contents' && r.c1 === 0 && r.c2 >= MAX_COLS - 1) for (const row of [...this.rowStyles.keys()]) if (row >= r.r1 && row <= r.r2 && !skip?.(row)) this.setRowStyle(row, undefined);
     for (const k of this.keysIn(r)) {
@@ -2836,6 +2845,7 @@ export class Sheet {
     const before = (line: number) => { let lo = 0, hi = keyedLines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keyedLines[m] < line) lo = m + 1; else hi = m; } return lo; };
     const dest = keyed.map((x, i) => (!sparse || i < keyedLines.length ? first + i : first + keyedLines.length + (x.line - first) - before(x.line)));
     if (keyed.every((x, i) => x.line === dest[i])) return;
+    this.lastSort = { ...r };
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
     const at = (line: number, j: number): [number, number] => (across ? [r.r1 + j, line] : [line, r.c1 + j]);
     const blocks = keyed.map(({ line }) => {
@@ -2870,6 +2880,9 @@ export class Sheet {
       });
     });
   }
+
+  /** The block of the last sort that moved something, a new object each time (a pending Cut of its cells ends, also where equal values changed places). */
+  lastSort: Range | null = null;
 
   /** Turn the filter on for a table (its first row holding the headers), or off with null. */
   setFilter(f: Filter | null): void {
@@ -5018,10 +5031,26 @@ export class Workbook {
     return cell(rows[0][0]);
   }
 
-  /** Does a formula use a defined name that calls one of the given volatile functions? */
+  /** The defined names that call a volatile function, themselves or through other names, by the functions asked about (`of`: the names they were found among). */
+  private volatileNames = new Map<RegExp, { of: DefinedName[]; found: DefinedName[] }>();
+  /** Does a formula use a defined name that calls one of the given volatile functions, itself or through the names it uses? */
   private usesVolatileName(text: string, functions: RegExp): boolean {
-    for (const n of this.names) if (functions.test(n.formula) && notAfter(new RegExp(`${n.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.\\\\?])`, 'i'), /[\w.\\?]/).test(text)) return true;
-    return false;
+    const uses = (n: DefinedName, t: string) => notAfter(new RegExp(`${n.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.\\\\?])`, 'i'), /[\w.\\?]/).test(t);
+    // the names that call one themselves, then those that use one of them, and so on (kept until the names change)
+    let kept = this.volatileNames.get(functions);
+    if (kept?.of !== this.names) {
+      const found = this.names.filter((n) => functions.test(n.formula));
+      let left = this.names.filter((n) => !found.includes(n));
+      for (let i = 0; i < found.length && left.length; i++) {
+        const more = left.filter((n) => uses(found[i], n.formula));
+        if (!more.length) continue;
+        for (const n of more) found.push(n);
+        left = left.filter((n) => !more.includes(n));
+      }
+      kept = { of: this.names, found };
+      this.volatileNames.set(functions, kept);
+    }
+    return kept.found.some((n) => uses(n, text));
   }
 
   private hosts = new WeakMap<Sheet, EvalHost>();

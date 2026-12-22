@@ -664,8 +664,11 @@ export class SheetFormatting {
     this.host.edit(label, (s) => s.setTables(s.tables.map((x) => (x.id === t.id ? { ...x, ...patch } : x))));
   }
 
-  /** The tables whose totals row was put in as a whole sheet row since the workbook was opened, so taking it out puts everything back. */
-  private rowPutIn = new WeakMap<Sheet, Set<number>>();
+  /**
+   * The tables whose totals row was put in as a whole sheet row since the workbook was opened, each with where the formatting
+   * beside it was then: while it is still there, taking the row out puts everything back (also after Undo of taking it out).
+   */
+  private rowPutIn = new WeakMap<Sheet, Map<number, string>>();
 
   /**
    * Turn the totals row on or off: a row under the table with a sum for each column of numbers.
@@ -675,7 +678,7 @@ export class SheetFormatting {
    * beside it, turning on changes nothing (a message says why) and turning off only clears the row.
    */
   toggleTotals(t: TableDef): void {
-    const moved = (s: Sheet) => { let of = this.rowPutIn.get(s); if (!of) this.rowPutIn.set(s, (of = new Set())); return of; };
+    const moved = (s: Sheet) => { let of = this.rowPutIn.get(s); if (!of) this.rowPutIn.set(s, (of = new Map())); return of; };
     const s = this.host.view.sheet;
     if (!s) return;
     const cur0 = s.tables.find((x) => x.id === t.id);
@@ -700,11 +703,10 @@ export class SheetFormatting {
       // (a note counts here: deleting the row would take a note beside the table with it)
       if (!holdsAnything(s, { r1: row + 1, c1: R0.c1, r2: row + 1, c2: R0.c2 }, t.id, true)) mode = 'clear';
       // (nor formatting, rules and sparklines, which would shift up from their cells, unless turning the row on moved them down)
-      else if (!besideTable(s, row, R0.c1, R0.c2, true) && (moved(s).has(t.id) || !looksBeside(s, row, R0.c1, R0.c2))) mode = 'delete';
+      else if (!besideTable(s, row, R0.c1, R0.c2, true) && (!looksBeside(s, row, R0.c1, R0.c2) || moved(s).get(t.id) === looksBeside(s, row, R0.c1, R0.c2))) mode = 'delete';
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    if (mode === 'shift') moved(s).add(t.id); else moved(s).delete(t.id);
     this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
       const x0 = sh.tables.find((x) => x.id === t.id)!, R = x0.range;
       if (on) {
@@ -726,6 +728,8 @@ export class SheetFormatting {
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
     });
+    if (mode === 'shift') moved(s).set(t.id, looksBeside(s, R0.r2 + 1, R0.c1, R0.c2));
+    else if (on) moved(s).delete(t.id);
     if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data or formatting.', 6000);
   }
 
@@ -784,17 +788,22 @@ function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = fal
 }
 
 /**
- * Whether cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
- * formatting rule, or a sparkline of their own, which taking a row out would shift. (A block that reaches
- * the sheet's last row covers whole columns: it stays over its cells.)
+ * Where cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
+ * formatting rule, or a sparkline of their own, which taking a row out would shift: '' for nowhere, else the places counted
+ * from that row and column. (A block that reaches the sheet's last row covers whole columns: it stays over its cells.)
  */
-function looksBeside(s: Sheet, from: number, c1: number, c2: number): boolean {
+function looksBeside(s: Sheet, from: number, c1: number, c2: number): string {
   const out = (c: number) => c < c1 || c > c2;
   const beside = (r: Range) => r.r2 >= from && r.r2 < MAX_ROWS - 1 && (out(r.c1) || out(r.c2));
-  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) return true;
-  for (const r of s.rowStyles.keys()) if (r >= from) return true;
-  return s.rangeStyles.some((x) => beside(x.range)) || s.validations.some((v) => v.ranges.some(beside)) || s.condFormats.some((cf) => cf.ranges.some(beside))
-    || s.sparklines.some((g) => g.items.some((it) => it.row >= from && out(it.col)));
+  const at: string[] = [];
+  const block = (kind: string, r: Range) => { if (beside(r)) at.push(`${kind}${r.r1 - from},${r.c1 - c1},${r.r2 - from},${r.c2 - c1}`); };
+  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) at.push(`c${rowOf(k) - from},${colOf(k) - c1}`);
+  for (const r of s.rowStyles.keys()) if (r >= from) at.push(`r${r - from}`);
+  for (const x of s.rangeStyles) block('s', x.range);
+  for (const v of s.validations) for (const r of v.ranges) block('v', r);
+  for (const f of s.condFormats) for (const r of f.ranges) block('f', r);
+  for (const g of s.sparklines) for (const it of g.items) if (it.row >= from && out(it.col)) at.push(`l${it.row - from},${it.col - c1}`);
+  return at.sort().join(' ');
 }
 
 /** The parts of range a outside range b. */
