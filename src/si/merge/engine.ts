@@ -601,13 +601,17 @@ export class View {
     for (const v of this.s.versions(key)) {
       if (v.undo || this.#out.has(v)) continue;
       let at = -1;
-      if (out.length) out = out.filter((h, i) => { if (!replaces(v, h)) return true; if (at < 0) at = i; return false; });
+      if (out.length) out = out.filter((h, i) => { if (!replaces(v, h)) return true; if (at < 0) at = i; return this.#isPutBack(v, h); });
       if (at < 0) out.push(v); else out.splice(at, 0, v);
     }
     const strong = out.filter((v) => !v.weak && !(v.value?.startsWith('=') && v.reg.type === 'value'));
     if (strong.length) out = strong;
     this.#heads.set(key, out);
     return out;
+  }
+  /** Whether `h` was in a cell that someone emptied and `v` was typed in then, while whoever emptied it took that back: both are put there. */
+  #isPutBack(v: Ver, h: Ver): boolean {
+    return v.reg.type === 'cell' && !!v.entry && !isBlank(v.value) && !isBlank(h.value) && !v.over.includes(h) && v.over.every((x) => this.#back.has(x) && isBlank(x.value) && x.over.includes(h) && this.s.versions(v.key).some((u) => u.undo === x && !this.#out.has(u) && apart(u.entry, v.entry)));
   }
   /** The version there is of a register. */
   shown(key: string): Ver | undefined {

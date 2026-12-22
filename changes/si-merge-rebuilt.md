@@ -1,1 +1,2 @@
 Under the hood: SI Project: the engine that will put several people's changes to one project together was rebuilt, so that nothing anyone typed can be lost when two people change the same thing, and it checks every merge itself (not used by the app yet).
+Under the hood: SI Project: a table's rows and columns keep an ID of their own in the project's files as they are added, deleted or pasted, so that what two people changed in one table apart can be put together.

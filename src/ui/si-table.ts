@@ -510,6 +510,8 @@ export class SiTableEditor {
     let ok = true;
     this.pending = this.pending.then(async () => {
       try {
+        // (its rows and columns are the same ones from now on, whatever is typed in them: said in the table)
+        tableIds(this.t!);
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined);
         this.base = saved;
@@ -533,8 +535,6 @@ export class SiTableEditor {
     if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     for (const b of this.boxes) b.commit();
     const n0 = rowsOf(this.t).length, m0 = colCount(this.t);
-    // (its rows and columns are the same ones whatever is typed in them)
-    tableIds(this.t);
     const changed = (): void => { squareUp(this.t!); this.cache = null; };
     if (label) {
       await this.pending;

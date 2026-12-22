@@ -1399,9 +1399,10 @@ export class SiProject {
         // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
         const disk = cloneJson(current);
         squareUp(disk);
+        // (what its rows and columns are called goes with its rows)
+        const isRowsKept = same(table.rows, base.rows);
         for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
-          // (what its rows and columns are called goes with them)
-          if (k === CAPTION_KEY || k === 'id' || !same(table[k === IDS_KEY ? 'rows' : k], base[k === IDS_KEY ? 'rows' : k]) || same(table[k], disk[k])) continue;
+          if (k === CAPTION_KEY || k === 'id' || !(k === IDS_KEY ? isRowsKept : same(table[k], base[k])) || same(table[k], disk[k])) continue;
           if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json);
           else { delete next[k]; delete table[k]; }
         }

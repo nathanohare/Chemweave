@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import type { Files } from '../src/si/merge/items';
 import { addEntry } from '../src/si/merge/history';
 import { undoing } from '../src/si/merge/record';
+import { MemoryFolder } from '../src/si/folder';
+import { SiProject } from '../src/si/project';
 import { deleteColumn, deleteRow, insertColumn, insertRow, pasteCells, squareUp } from '../src/si/tables';
 import { fixture } from './si-merge-fixture';
 import { Person, read, shared } from './si-merge-helpers';
@@ -52,6 +54,17 @@ describe('what rows and columns are called', () => {
     insertRow(t, 1);
     expect(t.chemweave_ids).toEqual({ rows: ['0', '0', '1'], cols: ['0'] });
   });
+});
+
+it('a table the editor saves with the rows it has now on disk has their IDs too', async () => {
+  const folder = new MemoryFolder(); folder.files = new Map(fixture());
+  const p = await SiProject.open(folder), s = p.sections.find((x) => x.id === TEXT)!, id = 't-1ece4eb2';
+  const base = (await p.readTable(s, id))! as Table; insertRow(base, 1); await p.writeTable(s, base);
+  const mine = JSON.parse(JSON.stringify(base)), disk = JSON.parse(JSON.stringify(base));
+  insertRow(disk, 2); insertColumn(disk, 0); await p.writeTable(s, disk);
+  mine.label = 'S9';
+  const got = (await p.saveTableEdits(s, id, mine, undefined, base)) as Table;
+  expect([got.label, got.rows, got.chemweave_ids]).toEqual(['S9', disk.rows, disk.chemweave_ids]);
 });
 
 describe('changes made with the table commands', () => {
@@ -181,6 +194,19 @@ describe('tables where no one column says which row it is', () => {
       expect(textsOf(shared(s)).slice(1).sort()).toEqual([['Benzene', '1 h', '', ''], ['Furan', '6 h', '75', ''], ['Indole', '6 h', '', '85']]);
     }
   });
+});
+
+it('what comes back in a cell that someone emptied, and a colleague typed in meanwhile, waits beside that', () => {
+  const files = withTable(['Substrate', 'Yield', 'Conversion'], ['Toluene', '', '']);
+  for (const order of [0, 1]) {
+    const [a, c, s] = team(files, 'a', 'c', 's');
+    edit(c, type(1, 1, '91')); edit(c, (t) => { t.rows[1][1].text = ''; t.rows[1][2].text = '91'; });
+    a.get(c); edit(a, type(1, 1, '64')); undo(c);
+    s.get(...(order ? [c, a] : [a, c]));
+    expect([textsOf(shared(s))[1], s.open.map((x) => x.kind)]).toEqual([['Toluene', '64', ''], ['part']]);
+    a.get(s); a.decide(a.open[0], 'accept');
+    expect([textsOf(a.files)[1], a.open]).toEqual([['Toluene', '91', ''], []]);
+  }
 });
 
 it('a deletion that someone takes instead of their own value, while its maker had typed there again, is merged in every order', () => {
