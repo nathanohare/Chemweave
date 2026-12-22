@@ -1850,7 +1850,7 @@ function pastePoint(): { x: number; y: number } {
 async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!chem.ready) { flash(engineDownText('')); return true; }
   const c = pastePoint(), under = !!editor.mouseOnPage;
-  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c, quiet, !under);
+  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c, quiet);
   let mb: string | null = text.includes('M  END') ? text : null;
   // (a real molfile, its fourth line the V2000 or V3000 counts line, or SD records, is answered even
   // on a quiet paste when it can't be read; other text that only contains "M  END" is left for a text box)
@@ -4793,7 +4793,9 @@ function moveWithBrackets(atoms: number[], shapes: number[], dx: number, dy: num
   for (const id of shapes) moveItemShape(doc, id, { x: dx, y: dy });
 }
 
-async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false, onto = false): Promise<boolean> {
+async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false): Promise<boolean> {
+  // (a paste under the mouse stays there; any other goes onto one page)
+  const onto = !editor.mouseOnPage;
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)

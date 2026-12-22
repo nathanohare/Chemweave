@@ -48,8 +48,10 @@ function editor(drawn: { op: string; args: number[] }[] = []): { doc: Doc; ed: a
   const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
   host.append(scene, overlay);
   document.body.append(host);
-  onTestFinished(() => { proto.getContext = was; host.remove(); });
-  return { doc, ed: new Editor(doc, new Renderer(scene, overlay), host), host, overlay };
+  const ed = new Editor(doc, new Renderer(scene, overlay), host);
+  // (its listeners stay on the window: paused, it leaves the next test's keys alone)
+  onTestFinished(() => { proto.getContext = was; ed.paused = true; host.remove(); });
+  return { doc, ed, host, overlay };
 }
 
 /** A chain of `n` carbons a bond apart, from (x, y) to the right; its atoms' ids. */
@@ -173,5 +175,62 @@ describe('what is put down without a click', () => {
     const { doc, placeTable } = placing({ x: W, y: 300 });
     void placeTable;
     expect((grid as any).ontoOnePage(doc.page!, { x1: 100, y1: 100, x2: 900, y2: 160 })).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe('what stays selected when typing', () => {
+  it('new text typed on the drawing lets go of what was selected before', () => {
+    const { doc, ed } = editor();
+    let ids: number[] = [];
+    doc.edit('Build', () => { ids = chain(doc, 4, 100, 100); });
+    pick(ed, ids);
+    ed.typeNew('note');
+    expect(ed.hasSelection()).toBe(false);
+  });
+
+  it('a click with the Text tool on another atom lets go of the selection', () => {
+    const { doc, ed, overlay } = editor();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Build', () => { a = chain(doc, 4, 100, 100); b = chain(doc, 2, 100, 300); });
+    ed.setTool('text');
+    pick(ed, a);
+    const at = { clientX: doc.atoms.get(b[0])!.x, clientY: doc.atoms.get(b[0])!.y, button: 0, pointerId: 1, pointerType: 'mouse', bubbles: true };
+    overlay.setPointerCapture = () => {};
+    for (const t of ['pointermove', 'pointerdown', 'pointerup']) overlay.dispatchEvent(Object.assign(new MouseEvent(t, at), { pointerId: 1, pointerType: 'mouse' }));
+    expect(ed.sel.atoms.size).toBe(0);
+  });
+});
+
+describe('the mouse and the keys after another part of the window', () => {
+  it('a paste after a card closes under the mouse goes to the middle, not to where the mouse was last seen', () => {
+    const { ed, overlay } = editor();
+    overlay.dispatchEvent(new MouseEvent('pointerenter'));
+    expect(ed.mouseOnPage).toBeNull();
+    overlay.dispatchEvent(Object.assign(new MouseEvent('pointermove', { clientX: 40, clientY: 50, bubbles: true }), { pointerId: 1, pointerType: 'mouse' }));
+    expect(ed.mouseOnPage).not.toBeNull();
+    overlay.dispatchEvent(new MouseEvent('pointerleave'));
+    overlay.dispatchEvent(new MouseEvent('pointerenter'));
+    expect(ed.mouseOnPage).toBeNull();
+  });
+
+  it('keys from a ticked check box go to the drawing, all but the ones that work the box', () => {
+    const { doc, ed, host } = editor();
+    const box = (type: string) => { const b = document.createElement('input'); b.type = type; host.append(b); return b; };
+    const press = (on: HTMLElement, key: string, code = key) => { const e = new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }); on.dispatchEvent(e); return e.defaultPrevented; };
+    let ids: number[] = [];
+    doc.edit('Build', () => { ids = chain(doc, 4, 100, 100); });
+    // (the app does the nudging: here only what reaches it is noted)
+    const ran: string[] = [], real = ed.runAction.bind(ed);
+    ed.runAction = (a: string, hs: unknown) => (a.includes('nudge') ? !!ran.push(a) : real(a, hs));
+    pick(ed, ids);
+    expect(press(box('checkbox'), ' ', 'Space')).toBe(false);
+    for (const type of ['text', 'number', 'range']) { press(box(type), 'ArrowRight'); press(box(type), 'Delete'); }
+    press(box('radio'), 'ArrowRight');
+    expect(ran).toEqual([]);
+    expect(doc.atoms.size).toBe(4);
+    press(box('checkbox'), 'ArrowRight');
+    expect(ran.length).toBe(1);
+    press(box('checkbox'), 'Delete');
+    expect(doc.atoms.size).toBe(0);
   });
 });

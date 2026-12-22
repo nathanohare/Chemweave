@@ -52,6 +52,7 @@ import {
 } from '../chem/chemgeom';
 import { displayForOrder, dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
+import { boxKeepsKey } from './field-keys';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
@@ -720,6 +721,8 @@ export class Editor {
   private labelTyping: { format(f: TextFormat): boolean; look(): rt.RunStyle } | null = null;
   /** The mouse is over the drawing, so keys are for the drawing even if a button has the focus. */
   private pointerInside = false;
+  /** The mouse has moved over the drawing since it was last over something else, so `pointer` is where it is. */
+  private pointerCame = false;
   /** Keys don't reach the drawing (while presenting slides). */
   paused = false;
   /** Slides are showing: the keys for slides come before the ones for anywhere. */
@@ -785,7 +788,9 @@ export class Editor {
     };
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('lostpointercapture', cancel);
-    el.addEventListener('pointerenter', () => { this.pointerInside = true; });
+    // (a card or window closing puts the mouse over the drawing without its having moved there: a paste then
+    // goes in the middle of the window, not to where the mouse was last seen, or to the corner)
+    el.addEventListener('pointerenter', () => { this.pointerInside = true; this.pointerCame = false; });
     el.addEventListener('pointerleave', () => { this.pointerInside = false; this.setSmartHover(null); if (!this.drag) { this.hover = null; this.helperHover = null; this.requestOverlay(); } });
     el.addEventListener('dblclick', (e) => this.onDoubleClick(e));
     el.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
@@ -1456,6 +1461,8 @@ export class Editor {
     if (e.pointerType === 'mouse' && (e.button === 3 || e.button === 4)) return;
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
+    // (a touch comes with no move before it)
+    this.pointerCame = true;
     this.commitLabel();
     // Control-click on a Mac is that system's right-click (dragPress; Ctrl+click elsewhere is a
     // drawing modifier, as before): no click, drag or ink here, only the menu the contextmenu event
@@ -1661,7 +1668,7 @@ export class Editor {
     this.setMods(e, false);
     this.lastClient = { x: e.clientX, y: e.clientY };
     // (a card or menu closing over the drawing leaves the mouse on it without a pointerenter)
-    this.pointerInside = true;
+    this.pointerInside = this.pointerCame = true;
     this.setSmartHover(p, e.timeStamp);
     const d = this.drag;
     if (d?.mode === 'text') {
@@ -2535,6 +2542,8 @@ export class Editor {
         return;
       }
       case 'text': {
+        // (a click on something else lets go of the selection, as one with the Selection tool does)
+        if (h && this.hasSelection() && !this.isSelected(h)) this.clearSelection();
         if (h && h.kind === 'atom') this.editLabel(h.id);
         else if (h && h.kind === 'caption') this.editCaption(h.id, this.clientPoint(p));
         else if (h && h.kind === 'shape' && doc.shapes.get(h.id)?.kind === 'table') this.editTableAt(h.id, p);
@@ -7466,7 +7475,7 @@ export class Editor {
 
   /** Where the mouse is on the drawing, or null when it is somewhere else (a menu, a panel). */
   get mouseOnPage(): Vec | null {
-    return this.pointerInside ? { ...this.pointer } : null;
+    return this.pointerInside && this.pointerCame ? { ...this.pointer } : null;
   }
 
   /**
@@ -8303,7 +8312,7 @@ export class Editor {
     if (e.type === 'keyup' && e.code === 'Space') this.spaceHeld = false;
     if (this.paused) return false;
     const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return false;
+    if (boxKeepsKey(target, e)) return false;
     const space = e.code === 'Space';
     if (space) this.spaceHeld = e.type === 'keydown';
     if (e.key !== 'Alt' && !space) return false;
@@ -8325,7 +8334,7 @@ export class Editor {
   private onKey(e: KeyboardEvent): void {
     if (this.paused) return;
     const target = e.target as HTMLElement;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+    if (boxKeepsKey(target, e)) return;
     const inOwnDialogHost = this.allowDialogHost && (this.pointerInside || (target instanceof Node && this.host.contains(target)));
     if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
     // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
@@ -9640,6 +9649,8 @@ export class Editor {
   private openCaption(c: Caption | null, at: Vec, click?: Vec, wrap?: number, opts?: { justify?: Justify; size?: number; font?: string; done?: (id: number) => void }): void {
     this.closeCaption();
     this.commitLabel();
+    // (what was selected isn't what is typed now: left selected, Delete after typing would take it away)
+    if (!c && this.hasSelection()) this.clearSelection();
     const doc = this.doc;
     const st = doc.style;
     // a slide's title and text placeholders take the slide master's formatting
