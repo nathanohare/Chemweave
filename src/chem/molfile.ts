@@ -4,7 +4,7 @@
 
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
-import { Doc, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isOxideBond, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule } from './hapto-kekule';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
@@ -1082,6 +1082,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     else charged.set(donor, (charged.get(donor) ?? 0) + 1);
     charged.set(acceptor, (charged.get(acceptor) ?? 0) - 1);
   }
+  // An N-oxide, sulfoxide or phosphine oxide drawn R3N→O is R3N⁺–O⁻ to the engine, one molecule (a file
+  // keeps the coordination bond that is drawn)
+  const oxides = new Set<number>();
+  if (!files) for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a2 !== id || !inSet.has(b.a1) || !isOxideBond(doc, b)) continue;
+    oxides.add(bid);
+    charged.set(b.a1, (charged.get(b.a1) ?? 0) + 1);
+    charged.set(b.a2, (charged.get(b.a2) ?? 0) - 1);
+  }
   /**
    * Atoms and bonds with their hydrogens as written (a text box read as chemistry, or a label on
    * its own): written out as single and double bonds, and an atom shown without hydrogens it
@@ -1405,7 +1415,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // A dative bond joins two molecules that are each whole (the formula is the same), so the
       // engine gets none; a file keeps it as a coordination bond from the donor (a1), and a
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
-      if (outsideValence(b)) {
+      if (outsideValence(b) && !oxides.has(b.id)) {
       if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
