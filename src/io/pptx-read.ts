@@ -27,7 +27,8 @@ import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY }
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
 import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
 import { PartRefused } from './xml';
-import { SLIDE_SIZE_TYPES } from '../deck/deck';
+import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
+import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
@@ -524,6 +525,9 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 /** Said when some of Chemweave's data kept in the file's tags was cut short by PowerPoint, or a piece of it is missing. */
 const CUT_TAG_WARNING = 'Some Chemweave data kept in this file (structures, text or picture settings saved with the slides) was cut short when PowerPoint saved it, as PowerPoint keeps at most about 5 million characters in each tag. What it belonged to came in as PowerPoint shows it.';
 
+/** PowerPoint's kinds of layout for the five built in here. */
+const FIVE_TYPES: Record<string, BuiltinLayout | undefined> = { title: 'title', obj: 'title-content', twoObj: 'two-content', titleOnly: 'title-only', blank: 'blank' };
+
 const SKIP_PH = new Set(['dt', 'ftr', 'sldNum', 'hdr', 'sldImg']);
 
 interface PhInfo { type: string; idx: string | null }
@@ -585,7 +589,7 @@ class Reader {
   private masterOut!: Master;
   private size: SlideSize = { w: 960, h: 540 };
   /** The slide's tables, placed once their titles and footnotes (separate text boxes) are known (`seq`: where the table is in the slide's order). */
-  private tables: { key: string | null; table: TableData; frame: Rect; color?: string; seq?: number; name?: string; hidden?: boolean }[] = [];
+  private tables: { key: string | null; table: TableData; frame: Rect; color?: string; own?: string; seq?: number; name?: string; hidden?: boolean }[] = [];
   /**
    * Where the objects read from each shape on the slide came from (ids `from` to `to`), in the
    * order the slide lists its shapes, back to front; and the tables' places, which come in last.
@@ -719,6 +723,7 @@ class Reader {
     this.slideAt = -1;
     this.unusedLayouts();
     this.finishArt();
+    this.missingLayouts();
     // canvas slides saved as a slide for each keyframe, together again
     const joined = joinCanvases(slides, this.partsRead, this.options.edited ?? 'canvas');
     slides = joined.slides;
@@ -947,9 +952,176 @@ class Reader {
       else if (fld) m.dateFormat = 'datetime1';
       else m.dateFixed = this.plain(date);
     }
+    this.masterPlaces(m);
     m.drawing = slideDrawingStyle();
     m.logo = logo;
     return m;
+  }
+
+  /** Where the master's own title and text are, and the rest of their look (their bullets, spacing, bold and italic), put on `m`. */
+  private masterPlaces(m: Master): void {
+    const tx = kid(this.master.doc.documentElement, 'txStyles');
+    const title = this.lookIn([kid(tx, 'titleStyle')], true), body = this.lookIn([kid(tx, 'bodyStyle')], false);
+    // (only what isn't as it comes; the title's bold is titleBold)
+    const own = (f: PlaceholderFmt, usual: 'bullet' | 'none') => ({
+      ...(f.bold && usual === 'bullet' ? { bold: true } : {}), ...(f.italic ? { italic: true } : {}), ...(f.lineSpacing !== 1 ? { lineSpacing: f.lineSpacing } : {}),
+      ...(f.spaceBefore ? { spaceBefore: f.spaceBefore } : {}), ...(f.spaceAfter ? { spaceAfter: f.spaceAfter } : {}), ...(f.bullet !== usual ? { bullet: f.bullet } : {}),
+    });
+    const t = own(title, 'none'), b = own(body, 'bullet');
+    // (a subtitle's styles are the text's in PowerPoint, its bullets taken off by its layout)
+    const { bullet: _bullet, ...s } = b;
+    const phFmt = { ...(Object.keys(t).length ? { title: t } : {}), ...(Object.keys(b).length ? { body: b } : {}), ...(Object.keys(s).length ? { subtitle: s } : {}) };
+    if (Object.keys(phFmt).length) m.phFmt = phFmt;
+    if (body.size) m.subtitleSize = m.bodySize;
+    const boxes = (['title', 'body'] as const).map((kind) => {
+      const sp = kids(this.master.tree, 'sp').find((x) => { const p = phOf(x); return !!p && (kind === 'title' ? isTitle(p.type) : p.type === 'body'); });
+      return (sp && this.phBox(sp, { type: kind, idx: null }, true)) ?? null;
+    });
+    // (a master without one of them has it where it comes here)
+    if (boxes.some((x) => x)) m.phBoxes = boxes.map((x, i) => x ?? builtinLayout('title-content').boxes[i]);
+  }
+
+  /**
+   * How the first level of text looks along these styles (a layout's placeholder's, the master's),
+   * with the usual values where they say nothing; its size is left out where they give none.
+   */
+  private lookIn(chain: Chain, title: boolean): PlaceholderFmt {
+    const get = (a: string) => inherit(null, chain, 0, (e) => e.getAttribute(a), true);
+    const sz = get('sz'), size = runSizePt(sz);
+    const spc = inheritEl(null, chain, 0, ['lnSpc']), pct = kid(spc, 'spcPct')?.getAttribute('val');
+    const space = (name: string) => {
+      const el = inheritEl(null, chain, 0, [name]);
+      const v = kid(el, 'spcPts')?.getAttribute('val'), p = kid(el, 'spcPct')?.getAttribute('val');
+      return v ? spacingPt(v) : p ? Math.round(Math.min(132, Math.max(0, dmlFraction(p, 0))) * size * 1.2 * 100) / 100 : 0;
+    };
+    const bullet = inheritEl(null, chain, 0, ['buNone', 'buChar', 'buAutoNum', 'buBlip'])?.localName;
+    return {
+      font: this.font(inheritEl(null, chain, 0, ['latin'], true)?.getAttribute('typeface') ?? null, title),
+      ...(sz ? { size } : {}), color: colorIn(inheritEl(null, chain, 0, ['solidFill'], true), this.theme, this.clrMap) ?? '#000000',
+      bold: isOn(get('b')), italic: isOn(get('i')),
+      lineSpacing: pct ? +Math.min(132, Math.max(0.01, dmlFraction(pct, 1))).toFixed(3) : 1,
+      spaceBefore: space('spcBef'), spaceAfter: space('spcAft'),
+      bullet: bullet === 'buAutoNum' ? 'number' : bullet === 'buChar' || bullet === 'buBlip' ? 'bullet' : 'none',
+    };
+  }
+
+  /**
+   * A layout's or the master's title or text placeholder as a box of ours: where it is (its own
+   * place, or the master's), its margins and which way its text is lined up in it, across and up
+   * and down, each its own or the master's.
+   */
+  private phBox(sp: Element, ph: PhInfo, onMaster = false): PlaceholderBox | null {
+    const from = [sp, ...(onMaster ? [] : this.inherited(null, ph))];
+    const b = boxOf(from.map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null, IDENTITY, () => this.warnings.add(BOX_WARNING));
+    if (!b) return null;
+    // (as fine as the file's EMU, so it is saved where it was)
+    const r = (v: number) => +v.toFixed(8);
+    const kind = phKind(ph.type);
+    const algn = lvlOf(kid(sp, 'txBody', 'lstStyle'), 0)?.getAttribute('algn') ?? kid(sp, 'txBody', 'p', 'pPr')?.getAttribute('algn') ??
+      inherit(null, [...from.slice(1).map((e) => kid(e, 'txBody', 'lstStyle')), this.txStyle(kind)], 0, (e) => e.getAttribute('algn'));
+    const bp = (k: string) => from.map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute(k) ?? null).find((v) => v !== null) ?? null;
+    const ins = (k: string, d: number) => { const v = bp(k); return v === null ? d : fromEmu(v); };
+    const anchor = bp('anchor');
+    // (a text placeholder's kind, and the layout's text styles for it, kept)
+    const lst = lstXml(sp);
+    return {
+      ph: kind, x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h),
+      justify: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'dist' ? 'justify' : 'left',
+      ...(ph.type === 'body' && !onMaster ? { pptType: 'body' as const } : {}), ...(lst ? { lst } : {}),
+      text: { l: ins('lIns', 7.2), t: ins('tIns', 3.6), r: ins('rIns', 7.2), b: ins('bIns', 3.6), ...(anchor === 'ctr' || anchor === 'b' ? { anchor } : {}) },
+    };
+  }
+
+  /** The master's text style for a kind of placeholder. */
+  private txStyle(kind: Placeholder): Element | null {
+    return kid(this.styleMaster.doc.documentElement, 'txStyles', kind === 'title' ? 'titleStyle' : 'bodyStyle');
+  }
+
+  /** What each layout was read as (layoutParts), by its part. */
+  private partsOf = new Map<string, Pick<LayoutDef, 'boxes' | 'pics' | 'fmt' | 'fmtRead'>>();
+
+  /**
+   * A layout's title and text boxes and its picture placeholders where it (or the master) has
+   * them, and the looks its own text styles give them over the deck's master's.
+   */
+  private layoutParts(layout: Part): Pick<LayoutDef, 'boxes' | 'pics' | 'fmt' | 'fmtRead'> {
+    const had = this.partsOf.get(layout.path);
+    if (had) return had;
+    const boxes: PlaceholderBox[] = [], from: Element[] = [];
+    const pics: PicturePlaceholder[] = [];
+    const r = (v: number) => +v.toFixed(8);
+    for (const sp of kids(layout.tree, 'sp')) {
+      const ph = phOf(sp);
+      // picture placeholders (Picture with Caption's picture), in order (see picSlot)
+      if (ph?.type === 'pic') {
+        const b = this.layoutPicBox(sp, ph, () => this.warnings.add(BOX_WARNING));
+        const lst = lstXml(sp);
+        if (b) pics.push({ x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h), ...(lst ? { lst } : {}) });
+        continue;
+      }
+      if (!ph || SKIP_PH.has(ph.type) || !(isTitle(ph.type) || ph.type === 'subTitle' || ph.type === 'body' || ph.type === 'obj')) continue;
+      const b = this.phBox(sp, ph);
+      if (!b || (b.ph === 'title' && boxes.some((x) => x.ph === 'title'))) continue;
+      boxes.push(b);
+      from.push(sp);
+    }
+    const fmt = this.withMap(this.slideMap(layout, null), () => this.layoutFmt(boxes, from));
+    // (another master's layout is saved under the deck's: with its whole look, not its own styles over that master's)
+    const out = { boxes, ...(pics.length ? { pics } : {}), ...(fmt ? { fmt, ...(this.slideMaster ? {} : { fmtRead: structuredClone(fmt) }) } : {}) };
+    this.partsOf.set(layout.path, out);
+    return out;
+  }
+
+  /** The looks a layout's text styles set, or that differ from the deck master's: for each kind of placeholder, what all its boxes of that kind share. */
+  private layoutFmt(boxes: PlaceholderBox[], from: Element[]): LayoutDef['fmt'] {
+    const out: NonNullable<LayoutDef['fmt']> = {};
+    for (const kind of ['title', 'subtitle', 'body'] as const) {
+      const sps = from.filter((_, i) => boxes[i].ph === kind);
+      if (!sps.length) continue;
+      const master = masterFmt(this.masterOut, kind);
+      const looks = sps.map((sp) => this.lookIn([kid(sp, 'txBody', 'lstStyle'), ...this.inherited(null, phOf(sp)!).map((e) => kid(e, 'txBody', 'lstStyle')), this.txStyle(kind)], kind === 'title'));
+      const own = sps.map((sp) => lvlOf(kid(sp, 'txBody', 'lstStyle'), 0));
+      const said: Record<string, (l: Element) => boolean> = {
+        font: (l) => !!kid(l, 'defRPr', 'latin'), color: (l) => !!kid(l, 'defRPr', 'solidFill'), size: (l) => kid(l, 'defRPr')?.hasAttribute('sz') === true,
+        bold: (l) => kid(l, 'defRPr')?.hasAttribute('b') === true, italic: (l) => kid(l, 'defRPr')?.hasAttribute('i') === true,
+        lineSpacing: (l) => !!kid(l, 'lnSpc', 'spcPct'), spaceBefore: (l) => !!kid(l, 'spcBef'), spaceAfter: (l) => !!kid(l, 'spcAft'),
+        bullet: (l) => kids(l).some((k) => /^bu(None|Char|AutoNum|Blip)$/.test(k.localName)),
+      };
+      const f: PlaceholderFmt = {};
+      for (const k of [...FMT_TEXT, ...FMT_PARA]) {
+        const v = looks[0][k];
+        if (v === undefined || looks.some((x) => x[k] !== v)) continue;
+        if (v !== master[k] || own.some((l) => l && said[k](l))) (f as Record<string, unknown>)[k] = v;
+      }
+      if (Object.keys(f).length) out[kind] = f;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  /** One of the five built-in layouts as the file has it (its name, boxes and looks). */
+  private takeLayout(id: LayoutId, layout: Part): void {
+    if (this.ourMaster || !isBuiltinLayout(id)) return;
+    const parts = this.layoutParts(layout);
+    // (a layout of no kind of its own, stood in for by the nearest of the five, has no boxes to take)
+    if (!parts.boxes.length && !FIVE_TYPES[layout.doc.documentElement.getAttribute('type') ?? '']) return;
+    const usual = builtinLayout(id);
+    const def: LayoutDef = { ...usual, name: kid(layout.doc.documentElement, 'cSld')?.getAttribute('name') || usual.name, ...parts };
+    if (sameData(def, usual)) return;
+    this.masterOut.layouts = [...(this.masterOut.layouts ?? []).filter((l) => l.id !== id), def];
+  }
+
+  /** Where the file has no layout of one of the five kinds, that one's title and text go in the master's boxes. */
+  private missingLayouts(): void {
+    const m = this.masterOut;
+    if (this.ourMaster || !m.phBoxes) return;
+    const has = (id: LayoutId) => m.layouts?.some((l) => l.id === id) || [...this.artFrom.keys()].includes(id);
+    const [title, body] = m.phBoxes.map(({ lst: _lst, ...b }) => b);
+    const put = (id: BuiltinLayout, boxes: PlaceholderBox[]) => { if (!has(id)) m.layouts = [...(m.layouts ?? []), { ...builtinLayout(id), boxes }]; };
+    put('title-content', [title, body]);
+    // (side by side, a fiftieth of the width between them, as here)
+    const w = (body.w - 0.02) / 2;
+    if (w > 0.05) put('two-content', [title, { ...body, w }, { ...body, x: body.x + w + 0.02, w }]);
+    put('title-only', [title]);
   }
 
   /** The master's fonts, title and text sizes and colors, and background color, as PowerPoint has them. */
@@ -1100,13 +1272,12 @@ class Reader {
    */
   private unusedLayouts(): void {
     if (this.ourMaster) return;
-    const five: Record<string, LayoutId> = { title: 'title', obj: 'title-content', twoObj: 'two-content', titleOnly: 'title-only', blank: 'blank' };
     const taken = new Set(this.layoutOf.values());
     const rels = this.r.rels(this.master.path);
     for (const x of kids(kid(this.master.doc.documentElement, 'sldLayoutIdLst'), 'sldLayoutId')) {
       const part = this.part(rels.get(rAttr(x, 'id') ?? '')?.target ?? null);
       if (!part || this.layoutOf.has(part.path)) continue;
-      const builtin = five[part.doc.documentElement.getAttribute('type') ?? ''];
+      const builtin = FIVE_TYPES[part.doc.documentElement.getAttribute('type') ?? ''];
       if (builtin && !taken.has(builtin)) {
         taken.add(builtin);
         this.layoutOf.set(part.path, builtin);
@@ -1132,10 +1303,9 @@ class Reader {
     const art = this.art;
     if (!art) return;
     if (!this.ourMaster) {
-      const known: Record<string, LayoutId> = { title: 'title', obj: 'title-content', twoObj: 'two-content', titleOnly: 'title-only', blank: 'blank' };
       for (const rel of this.r.rels(this.master.path).values()) {
         const part = rel.type === REL.slideLayout ? this.part(rel.target) : null;
-        const id = part ? known[part.doc.documentElement.getAttribute('type') ?? ''] : undefined;
+        const id = part ? FIVE_TYPES[part.doc.documentElement.getAttribute('type') ?? ''] : undefined;
         if (!part || !id || this.artFrom.has(id)) continue;
         this.claimArt(id, part);
       }
@@ -1148,7 +1318,8 @@ class Reader {
   /**
    * The layout a slide gets, given the artwork of its PowerPoint layout: the layout found for it,
    * unless another PowerPoint layout of the same kind (a second Title and Content with a picture
-   * on it) gave that one other artwork, when it becomes a layout of its own.
+   * on it, or another master's with its boxes elsewhere) gave that one other artwork, boxes or
+   * looks, when it becomes a layout of its own.
    */
   private artLayout(layout: Part | null, id: LayoutId): LayoutId {
     if (!this.art || this.ourMaster || !layout) return id;
@@ -1164,12 +1335,18 @@ class Reader {
   /** One of our layouts takes a PowerPoint layout's artwork. */
   private claimArt(id: LayoutId, layout: Part): void {
     this.artFrom.set(id, { path: layout.path, key: this.artKey(layout) });
+    this.takeLayout(id, layout);
     const layer = this.layoutLayer(layout);
     if (layer && this.art) this.art.layouts = { ...this.art.layouts, [id]: layer };
   }
 
   private artKey(layout: Part): string {
     const l = this.layoutLayer(layout);
+    const { boxes, pics, fmt } = this.layoutParts(layout);
+    return JSON.stringify([boxes.map(({ lst: _lst, ...b }) => b), pics ?? [], fmt ?? {}]) + this.layerKey(l);
+  }
+
+  private layerKey(l: ArtLayer | null): string {
     return l ? JSON.stringify([l.xml, !!l.hideMaster, l.clrMap ?? null]) : '';
   }
 
@@ -1526,7 +1703,8 @@ class Reader {
     const ours = tags[TAG.layout] !== undefined;
     if (ours) doc.reserveIds(READING_IDS - 1);
     // files saved here say which layout each slide has; a title slide can have its own colours
-    this.curLayout = tags[TAG.layout] as LayoutId | undefined;
+    // (a PowerPoint file's, by its layout: its text is read over that layout's look)
+    this.curLayout = (tags[TAG.layout] as LayoutId | undefined) ?? this.layoutBefore(layout);
     this.tables = [];
     this.tableParts.clear();
     this.geoIds.clear();
@@ -1687,33 +1865,8 @@ class Reader {
   private customLayout(layout: Part, force = false): LayoutId | null {
     const got = this.ownLayouts.get(layout.path);
     if (got !== undefined && (!force || got !== 'blank')) return got;
-    const boxes: PlaceholderBox[] = [];
-    const pics: PicturePlaceholder[] = [];
-    const r = (v: number) => +v.toFixed(4);
-    for (const sp of kids(layout.tree, 'sp')) {
-      const ph = phOf(sp);
-      // picture placeholders (Picture with Caption's picture), in order (see picSlot)
-      if (ph?.type === 'pic') {
-        const b = this.layoutPicBox(sp, ph, () => this.warnings.add(BOX_WARNING));
-        const lst = lstXml(sp);
-        if (b) pics.push({ x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h), ...(lst ? { lst } : {}) });
-        continue;
-      }
-      if (!ph || SKIP_PH.has(ph.type) || !(isTitle(ph.type) || ph.type === 'subTitle' || ph.type === 'body' || ph.type === 'obj')) continue;
-      const own = kid(sp, 'spPr', 'xfrm');
-      const xf = own ?? this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
-      const b = boxOf(xf, IDENTITY, () => this.warnings.add(BOX_WARNING));
-      if (!b) continue;
-      const kind = phKind(ph.type);
-      if (kind === 'title' && boxes.some((x) => x.ph === 'title')) continue;
-      const algn = kid(sp, 'txBody', 'lstStyle', 'lvl1pPr')?.getAttribute('algn') ?? kid(sp, 'txBody', 'p', 'pPr')?.getAttribute('algn');
-      // (a text placeholder's kind, and the layout's text styles for it, kept)
-      const lst = lstXml(sp);
-      boxes.push({
-        ph: kind, x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h), justify: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : 'left',
-        ...(ph.type === 'body' ? { pptType: 'body' as const } : {}), ...(lst ? { lst } : {}),
-      });
-    }
+    const { boxes, ...more } = this.layoutParts(layout);
+    const { pics = [] } = more;
     if (!force && !boxes.length && !pics.length && !kids(layout.tree, 'sp').length) { this.ownLayouts.set(layout.path, 'blank'); return 'blank'; }
     if (!force && !boxes.length && !pics.length) return null;
     const m = this.masterOut;
@@ -1722,11 +1875,17 @@ class Reader {
     const def: LayoutDef = {
       id: newLayoutId(list), name: kid(layout.doc.documentElement, 'cSld')?.getAttribute('name') || 'Custom Layout', boxes,
       // (its kind, unless it is another layout of one of the five's kinds, made one of its own for its artwork)
-      ...(!force && t && t !== 'cust' && /^[A-Za-z]+$/.test(t) ? { pptType: t } : {}), ...(pics.length ? { pics } : {}),
+      ...(!force && t && t !== 'cust' && /^[A-Za-z]+$/.test(t) ? { pptType: t } : {}), ...more,
     };
     m.layouts = [...(m.layouts ?? []), def];
     this.ownLayouts.set(layout.path, def.id);
     return def.id;
+  }
+
+  /** A PowerPoint slide's layout before it is read, when that can be told from the layout alone. */
+  private layoutBefore(layout: Part | null): LayoutId | undefined {
+    const id = this.ourMaster || !layout ? null : this.knownLayout(layout);
+    return id ? this.artLayout(layout, id) : undefined;
   }
 
   /** Our layout for PowerPoint's, by its type or else by the text boxes on the slide. */
@@ -1739,6 +1898,17 @@ class Reader {
   }
 
   private layoutId(layout: Part | null, doc: Doc): LayoutId {
+    const known = this.knownLayout(layout);
+    if (known) return known;
+    const phs = [...doc.captions.values()].map((c) => c.ph);
+    const bodies = phs.filter((p) => p === 'body').length;
+    const id = phs.includes('subtitle') ? 'title' : bodies >= 2 ? 'two-content' : bodies === 1 ? 'title-content' : phs.includes('title') ? 'title-only' : 'blank';
+    // (its text was read with no layout's look: where the nearest of the five has one, a layout of its own)
+    return (layout && layoutDef(this.masterOut, id).fmt && this.customLayout(layout, true)) || id;
+  }
+
+  /** Our layout for PowerPoint's by its kind, or as a layout of its own; null when only what is on the slide can tell. */
+  private knownLayout(layout: Part | null): LayoutId | null {
     const t = layout?.doc.documentElement.getAttribute('type') ?? '';
     const known: Record<string, LayoutId> = {
       title: 'title', secHead: 'title', obj: 'title-content', tx: 'title-content', txAndObj: 'two-content', objAndTx: 'two-content',
@@ -1752,13 +1922,7 @@ class Reader {
       const own = this.customLayout(layout);
       if (own) return own;
     }
-    if (known[t]) return known[t];
-    const phs = [...doc.captions.values()].map((c) => c.ph);
-    const bodies = phs.filter((p) => p === 'body').length;
-    if (phs.includes('subtitle')) return 'title';
-    if (bodies >= 2) return 'two-content';
-    if (bodies === 1) return 'title-content';
-    return phs.includes('title') ? 'title-only' : 'blank';
+    return known[t] ?? null;
   }
 
   /**
@@ -3591,7 +3755,7 @@ class Reader {
     if (size !== undefined) read.size = size;
     // (what was saved here, for a table of ours)
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
-    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown; tc?: unknown } | null = null;
+    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown; lc?: unknown; tc?: unknown } | null = null;
     try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
     // (JSON that isn't a table of ours is no table of ours)
     if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
@@ -3643,6 +3807,9 @@ class Reader {
         }
       }
     }
+    // a styled table's own line color, while its cells' lines still have it (the lines of one without
+    // are its style's, or, changed cell by cell in PowerPoint, no color of the whole table)
+    const lineOwn = typeof saved?.lc === 'string' && color?.toLowerCase() === saved.lc.toLowerCase() ? { own: color } : {};
     // what was saved here, when the table still has its rows and columns (and its text, for its formatting):
     // prints of the table as written (files from before them have none): its cells' text and how
     // it looks, and its cells' lines and fills (native-print.ts)
@@ -3682,7 +3849,7 @@ class Reader {
       return rowH ? { ...rest, rowH } : rest;
     };
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
-      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...read, ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...shown });
+      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...read, ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
@@ -3711,7 +3878,7 @@ class Reader {
       const { title: _t, notes: _n, ...rest } = saved.table;
       const table = { ...rest, cols: widths, rows: own };
       // text changed in PowerPoint carries the style's colours written out on it
-      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, textColor, oldBlack))), frame, color, ...shown });
+      this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, textColor, oldBlack))), frame, color, ...lineOwn, ...shown });
       return;
     }
     // a table made in PowerPoint (or one of ours whose rows were added or taken away there): each
@@ -3729,7 +3896,7 @@ class Reader {
       }));
     }
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
-    this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...shown });
+    this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
   }
 
   /**
@@ -3848,7 +4015,8 @@ class Reader {
       const lay = layoutTable(table, doc.style.captionSize, arialMeasure);
       const x1 = tb.frame.x1, y1 = tb.frame.y1 - lay.ys[0];
       const sh: Omit<Shape, 'id'> = { kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table };
-      if (tb.color && tb.color.toLowerCase() !== '#000000') sh.color = tb.color;
+      if (slideCellLook(table, 0, 0)) { if (tb.own) sh.color = tb.own; }
+      else if (tb.color && tb.color.toLowerCase() !== '#000000') sh.color = tb.color;
       if (tb.name) sh.name = tb.name;
       if (tb.hidden) sh.hidden = true;
       const made = doc.addShape(sh);
@@ -4053,6 +4221,7 @@ class Reader {
     }
     const c: Omit<Caption, 'id'> & { id?: number } = { ...saved.c };
     delete c.id;
+    const high = c.boxH;
     // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
     paneNow(c, sp);
     this.savedCaptions.add(c);
@@ -4068,8 +4237,10 @@ class Reader {
       if (rot) c.rot = rot; else delete c.rot;
       const nw = box.x2 - box.x1, nh = box.y2 - box.y1;
       // (a kept frame's text is narrower than the frame by its insets: widened by as much as the frame)
-      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox ? c.wrap + nw - w : nw;
-      if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = c.pbox && c.boxH !== undefined ? c.boxH + nh - h : nh;
+      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? c.wrap + nw - w : nw;
+      if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = (c.pbox || c.inBox) && c.boxH !== undefined ? c.boxH + nh - h : nh;
+      // (text in the middle or at the bottom of a box made taller or shorter there)
+      if (c.inBox && c.boxH !== high) return this.reAnchored(c, ph);
     } else if (saved.at?.length === 4) {
       const [x, y, w, h] = saved.at;
       c.x += box.x1 - x;
@@ -4079,6 +4250,13 @@ class Reader {
       if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = nh;
     }
     return c;
+  }
+
+  /** Text saved here put in its box again, the box resized in PowerPoint since. */
+  private reAnchored(c: Omit<Caption, 'id'>, ph: PhInfo | null): Omit<Caption, 'id'> {
+    const next = putInBox(c, ph ? textStyles(this.masterOut, this.curLayout)[phKind(ph.type)] : undefined, this.masterOut.drawing.captionSize);
+    if (next !== c && this.savedCaptions.has(c)) this.savedCaptions.add(next);
+    return next;
   }
 
   /** How a shape is filled and outlined (its own settings, else its theme style). */
@@ -4464,6 +4642,14 @@ class Reader {
     const height = lay.lines.length ? lay.box.y2 - lay.box.y1 : 0;
     const shift = anchor === 'ctr' ? (room - height) / 2 : anchor === 'b' ? room - height : 0;
     c.y = box.y1 + tI + shift + PPT_ASCENT * first;
+    // where it is in its box, for the text to be put there again when it changes: a placeholder's
+    // margins, and the middle or bottom of a box that keeps its size (its height here is inside them)
+    const at: BoxText = { l, t: tI, r: rI, b: bI, ...(anchor === 'ctr' || anchor === 'b' ? { anchor } : {}) };
+    if (kind) {
+      // (with no text, where its first line will be)
+      if (!c.runs.length) c.y = box.y1 + inBoxDy(c, at, base, sizeFor);
+      c.inBox = { ...at, dy: c.y - box.y1 };
+    } else if (c.boxH !== undefined && at.anchor) c.inBox = { l: 0, t: 0, r: 0, b: 0, anchor: at.anchor, dy: c.y - box.y1 - tI };
     if (this.inlineMath && lay.lines.length) {
       for (const { at: n, i } of mathAt) {
         const at = caretPos(lay, n), line = lay.lines[at.line];
