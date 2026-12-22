@@ -368,16 +368,18 @@ export function shownSize(own: { w: number; h: number }, scale: number | undefin
   return { w, h };
 }
 
+/** How many pages are left out of the document (ParaStyle.leftOut): counted in its number of pages. */
+const pagesLeftOut = (t: DocText): number => t.paras.reduce((n, p) => n + (p?.leftOut?.pages ?? 0), 0);
+
 /** Which heading on pages left out of the document an entry of its contents is. */
 const leftKey = (e: TocEntry): string => `${e.para}:${e.left!.after ? 1 : 0}:${e.left!.at}`;
-/** Its page number: before its paragraph's page, whose own number has gone on past the pages left out (or will, on the next page), or after the last page. */
+/** Its page number: before its paragraph's page, whose own number has gone on past the pages left out, or after the last page. */
 function leftPage(t: DocText, lay: DocLayout, e: TocEntry): string {
   const { at, pages, after } = e.left!;
   const i = after ? lay.pages.length - 1 : lay.paraTops[e.para]?.page ?? 0;
-  const pg = lay.pages[i], prev = lay.pages[i - 1];
+  const pg = lay.pages[i];
   if (!pg) return '';
-  const past = !after && !!prev && (pg.n ?? 0) > (prev.n ?? 0) + pages;
-  return `${pg.hf.prefix ?? ''}${pageNumText((pg.n ?? i + 1) + (past ? -pages : 1) + at, sectionsOf(t)[pg.section]?.format)}`;
+  return `${pg.hf.prefix ?? ''}${pageNumText((pg.n ?? i + 1) + (after ? 1 : -pages) + at, sectionsOf(t)[pg.section]?.format)}`;
 }
 
 export class DocLayouter {
@@ -562,12 +564,12 @@ export class DocLayouter {
       const ends = this.endPages(t, lay);
       const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocWithLeftOut(t, o.levels) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
       const left = new Map(heads.filter((e) => e.left).map((e) => [leftKey(e), leftPage(t, lay, e)]));
-      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : this.tocPages[e.para] === now[e.para])) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length));
+      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : this.tocPages[e.para] === now[e.para])) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
       if (settled) break;
       this.tocPages = now;
       this.leftPages = left;
       this.notePages = ends;
-      this.pageCount = lay.pages.length;
+      this.pageCount = lay.pages.length + pagesLeftOut(t);
       lay = this.layoutOnce(t, only);
     }
     return lay;
@@ -876,7 +878,7 @@ export class DocLayouter {
     };
 
     // page numbers: carried on from page to page, started again where a section says
-    let num = secs[0].restart ?? 1;
+    let num = (secs[0].restart ?? 1) + (paras[0]?.leftOut && !paras[0].leftOut.after ? paras[0].leftOut.pages : 0);
     let restartAt: number | undefined;
     // (pages left out before the next page: its number goes on past them)
     let leftOut = 0;
@@ -983,7 +985,7 @@ export class DocLayouter {
     for (let p = 0; p < n; p++) {
       const ps = paras[p];
       const lay = laid[p];
-      if (ps.leftOut && !ps.leftOut.after) leftOut += ps.leftOut.pages;
+      if (p && ps.leftOut && !ps.leftOut.after) leftOut += ps.leftOut.pages;
       // a new section: on a new page (in its page setup), or on this one below what is there
       const si = secOf[p] ?? 0;
       if (si !== sec) {
@@ -1016,7 +1018,7 @@ export class DocLayouter {
       }
       let pl = only?.firstLine?.has(p) ? lay.lines.slice(0, 1) : lay.lines;
       let hs = pl.map(heightOf);
-      if (ps.pageBreak && (hasContent || col > 0)) newPage();
+      if ((ps.pageBreak || (ps.leftOut && !ps.leftOut.after)) && (hasContent || col > 0)) newPage();
       else if (ps.colBreak && hasContent) nextColumn();
       // a paragraph that clears the figures floating beside it starts below them
       if (ps.clear && hasContent) for (const r of rects) if ((r.wrap === 'square' || r.wrap === 'topBottom') && r.y2 > cursor && r.x2 > colX[col] && r.x1 < colX[col] + textW) cursor = r.y2;
@@ -1313,7 +1315,7 @@ export class DocLayouter {
         const shown = new Map<number, string>();
         const fieldShown = (id: number, o: FieldObj): string => {
           let s = shown.get(id);
-          if (s === undefined) { s = hfFieldText(o, t, num, pages.length, pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
+          if (s === undefined) { s = hfFieldText(o, t, num, pages.length + pagesLeftOut(t), pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
           return s;
         };
         const own = (id: number, room: number): InlineBox | null => {

@@ -404,7 +404,7 @@ export class SiSpectraPage {
     this.entries.forEach((e, i) => {
       const b = el('button', 'si-spectra-item');
       b.type = 'button';
-      const type = nucleusLabel(String(e.item.type || e.file));
+      const type = e.item.type ? nucleusLabel(String(e.item.type)) : e.file;
       b.append(el('span', 'si-spectra-type', type), el('span', 'si-spectra-file', e.pages > 1 ? `${e.file} · page ${e.page}` : e.file));
       const has = Object.keys(this.pageOwn(e)).length + Object.keys(this.fileOwn(e)).length > 0;
       if (has) { const m = el('span', 'si-spectra-own', '•'); m.title = 'Has settings of its own'; b.append(m); }

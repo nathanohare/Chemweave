@@ -4859,7 +4859,7 @@ export class SiMode {
       editPicture: (name, b, e) => import('./si-crop').then((m) => m.editedPicture(name, b, e)),
       cellWidths: (d, t) => import('../document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
       counts: {
-        pdf: (b) => this.pdfCount(b),
+        pages: (b) => import('../render/pdf-page').then((m) => m.pdfPageStandIns(b)),
         laid: async (d) => { const { DocFile } = await import('../document/doc-file'); return new DocFile({ ...d, drawingStyle: { ...this.host.siStyle() } }).layout().pages.length; },
       },
     };

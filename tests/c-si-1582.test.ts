@@ -59,6 +59,8 @@ describe('Undo from the Find and Replace boxes', () => {
     o.withBox.dispatchEvent(key('y', { ctrlKey: true }));
     expect(o.reached).toEqual(['z', 'y']);
     input(o.withBox, 'CaCl2');
+    // (Enter only looks for the next place)
+    o.withBox.dispatchEvent(new Event('change', { bubbles: true }));
     o.withBox.dispatchEvent(key('z', { ctrlKey: true }));
     expect(o.reached).toEqual(['z', 'y']);
   });
@@ -106,8 +108,13 @@ describe('Undo after moving a row of an ID Table', () => {
     input(box, '3ab');
     expect(fieldKeys.fieldKeepsUndo(box)).toBe(true);
     // (undone back to what it held: its Redo is still its own, its Undo isn't)
-    input(box, '3a');
+    box.value = '3a';
+    box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' }));
     expect([fieldKeys.fieldKeepsUndo(box), fieldKeys.fieldKeepsUndo(box, true)]).toEqual([false, true]);
+    // (put back with Backspace, there is still typing to undo)
+    input(box, '3ab');
+    input(box, '3a');
+    expect(fieldKeys.fieldKeepsUndo(box)).toBe(true);
     // (Enter took the value: the next Undo is the project's)
     input(box, '3c');
     box.dispatchEvent(new Event('change', { bubbles: true }));

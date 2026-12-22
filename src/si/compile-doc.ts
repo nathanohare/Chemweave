@@ -81,8 +81,8 @@ export interface CompileHost {
    * shares the text's width out by. Without it, a table fitting its text keeps even shares.
    */
   cellWidths?(doc: DocText, tables: TableData[]): Promise<((CellWidthRange | null)[][] | null)[] | null>;
-  /** The live preview of the whole SI, which leaves the Spectra section out: how many pages a PDF has (null: it can't be read), and how many a document lays out to, so the pages after the section are numbered past it. Without it, they aren't. */
-  counts?: { pdf(bytes: Uint8Array): Promise<number | null>; laid(doc: DocText): Promise<number> };
+  /** The live preview of the whole SI, which leaves the Spectra section out: a PDF's pages as stand-ins of their sizes, nothing drawn (null: it can't be read), and how many pages a document lays out to, so the pages after the section are numbered past it. Without it, they aren't. */
+  counts?: { pages(bytes: Uint8Array): Promise<PagePicture[] | null>; laid(doc: DocText): Promise<number> };
   /** How far along the compile is (Compile's progress window): `done` of `total` compounds, then spectra. A rejection stops the compile. */
   progress?(done: number, total: number, text: string): Promise<void>;
 }
@@ -376,7 +376,7 @@ class Compiler {
   /** What the project itself leaves out of the SI, before the live preview leaves out the Spectra section too (whose id may be "spectra"). */
   private spectraHidden: ReadonlySet<string> = new Set();
   /** Where in the paragraphs the Spectra section was left out, and what it prints. */
-  private spectraOut: { para: number; what: NonNullable<ParaStyle['leftOut']> } | null = null;
+  private spectraOut: { para: number; reports: boolean; what: NonNullable<ParaStyle['leftOut']> } | null = null;
   /** Compiling only the Spectra section's HRMS reports, to count their pages (`headed`: spectra pages carry the section's heading). */
   private reportsOnly: { headed: boolean } | null = null;
   /** Compiling one page for the live preview (PDFs show their first page). */
@@ -791,7 +791,8 @@ class Compiler {
 
   /** noteUndrawn for a PDF just drawn by pdfPictures, when it was drawn or could not be read (not when PDFs can't be placed here). */
   private noteUndrawnAt(at: UndrawnPlace | undefined): void {
-    if (at && (this.lastPdf.drawn || this.lastPdf.failed === 'all')) this.noteUndrawn(at.owner, at.field, at.file);
+    // (reports only counted, from stand-ins: nothing was drawn)
+    if (at && !this.reportsOnly && (this.lastPdf.drawn || this.lastPdf.failed === 'all')) this.noteUndrawn(at.owner, at.field, at.file);
   }
 
   /** A note for the pages of a PDF that could not be drawn (each printed as a box saying so, keeping its place). */
@@ -1283,11 +1284,11 @@ class Compiler {
     this.spectraToCount = false;
     const counts = this.host.counts!;
     const para = this.b.paraCount;
-    const spectra = await this.spectraPagesBefore(null, (_file, bytes) => counts.pdf(bytes));
+    const spectra = await this.spectraPagesBefore(null, (_file, bytes) => counts.pages(bytes).then((x) => x?.length ?? null));
     const defaults = sectionDefaults(s, this.p.settings);
     let reports = 0;
     if (!this.excluded.has('hrms_reports') && this.includedCompounds(this.p.top).some((c) => printsReports(c, defaults))) {
-      const c = new Compiler(this.p, this.host, this.words, this.styleLooks);
+      const c = new Compiler(this.p, { ...this.host, pdfPages: (b) => counts.pages(b) }, this.words, this.styleLooks);
       c.reportsOnly = { headed: spectra > 0 };
       const doc = await c.build({ kind: 'section', id: s?.id ?? '' });
       applyStyleLooks(doc.styles, this.styleLooks);
@@ -1302,14 +1303,17 @@ class Compiler {
       const text = `${this.numbered(level + 1)}HRMS reports`;
       if (this.lists.hrms) heads.push({ level: level + 1, text, at: spectra });
     }
-    this.spectraOut = { para, what: { pages: spectra + reports, heads } };
+    this.spectraOut = { para, reports: reports > 0, what: { pages: spectra + reports, heads } };
   }
 
   /** The Spectra section left out of the live preview, said on the paragraph after it (or on the last one: `after`). */
   private withLeftOut(t: DocText): DocText {
     if (!this.spectraOut || !t.paras.length) return t;
-    const { para, what } = this.spectraOut;
+    const { para, reports } = this.spectraOut;
+    let { what } = this.spectraOut;
     const after = para >= t.paras.length;
+    // (what comes next goes on below the last report, on its page, unless it starts a page of its own: that page is not past)
+    if (!after && reports && !t.paras[para].pageBreak && !t.paras[para].section) what = { ...what, pages: what.pages - 1 };
     const at = after ? t.paras.length - 1 : para;
     return { ...t, paras: t.paras.map((ps, i) => (i === at ? { ...ps, leftOut: after ? { ...what, after } : what } : ps)) };
   }
@@ -1325,12 +1329,15 @@ class Compiler {
     const defaults = sectionDefaults(s, this.p.settings);
     let pages = 0;
     let last: { orientation: SpectrumLayout['orientation']; per: number; n: number } | null = null;
+    // (each compound's folder listed once)
+    const listed = new Map<string, Promise<Awaited<ReturnType<SiProject['folder']['entries']>>>>();
+    const entriesOf = (dir: string) => { let got = listed.get(dir); if (!got) listed.set(dir, got = this.p.folder.entries(dir).catch(() => [])); return got; };
     for (const c of this.includedCompounds(this.p.top)) {
       if (c.id === id) return pages;
       for (const [key, item] of spectrumItems(c)) {
         const file = partText(item.file);
         if (!file) continue;
-        const n = await this.spectrumPages(joinPath(c.folder, attachmentDir(c, key)), file, pagesOf);
+        const n = await this.spectrumPages(joinPath(c.folder, attachmentDir(c, key)), file, pagesOf, entriesOf);
         for (let i = 0; i < (n ?? 0); i++) {
           const eff = effective(defaults, item, String(i + 1));
           if (!last || last.orientation !== eff.orientation || last.per !== eff.per_page || last.n >= last.per) { last = { orientation: eff.orientation, per: eff.per_page, n: 0 }; pages++; }
@@ -1347,9 +1354,9 @@ class Compiler {
    * once for each file while its size and time of change stay the same (the live preview asks on
    * each change), so its bytes aren't read again.
    */
-  private async spectrumPages(dir: string, file: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>): Promise<number | null> {
+  private async spectrumPages(dir: string, file: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>, entriesOf: (dir: string) => ReturnType<SiProject['folder']['entries']>): Promise<number | null> {
     const folder = this.p.folder;
-    const entry = (await folder.entries(dir).catch(() => [])).find((e) => e.name === file && !e.folder);
+    const entry = (await entriesOf(dir)).find((e) => e.name === file && !e.folder);
     const key = entry?.modified !== undefined && entry.size !== undefined ? `${joinPath(dir, file)}\n${entry.size}\n${entry.modified}` : null;
     let counts = spectrumPageCounts.get(folder);
     if (key && counts?.has(key)) return counts.get(key)!;
@@ -1794,7 +1801,7 @@ class Compiler {
 
   /** The compounds the document (or the preview's page) prints. */
   private printedCompounds(only?: SiPreviewTarget): SiCompound[] {
-    if (!only || only.kind === 'whole') return this.includedCompounds(this.p.top);
+    if (!only || only.kind === 'whole' || this.reportsOnly) return this.includedCompounds(this.p.top);
     if (only.kind === 'compound') return this.p.compounds.filter((c) => c.id === only.id);
     if (only.kind === 'scheme') return this.p.schemes.find((k) => k.id === only.id)?.children ?? [];
     if (only.kind === 'spectra') return this.p.compounds.filter((c) => c.id === only.id);

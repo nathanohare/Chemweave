@@ -37,7 +37,7 @@ const pdf = { src: 'data:image/png;base64,AAAA', w: 792, h: 612 };
 const host = (): CompileHost => ({
   contentsOf: () => null, sizeOf: () => ({ w: 108, h: 79.2 }), facts: async (mols) => mols.map(() => null),
   pdfPages: async () => [pdf, pdf, pdf],
-  counts: { pdf: async () => 3, laid: async (d: DocText) => layout(d).pages.length },
+  counts: { pages: async () => [pdf, pdf, pdf], laid: async (d: DocText) => layout(d).pages.length },
 } as CompileHost);
 
 describe('the contents in the Live Preview', () => {
@@ -84,6 +84,28 @@ describe('the contents in the Live Preview', () => {
   it('is right in a project with no Spectra section, whose spectra print at the end', async () => {
     const { printed, preview } = await both(project((o) => { o.section_tree = (o.section_tree as Json[]).filter((s) => s.id !== 's-d79a6040'); }));
     expect(preview).toEqual(printed);
+  });
+  /** The Spectra section moved to before the compounds, or to the very start. */
+  const spectraAt = (i: number) => project((o) => { const t = (o.section_tree as Json[]).filter((s) => s.id !== 's-d79a6040'); t.splice(i, 0, { id: 's-d79a6040' }); o.section_tree = t; });
+  it('is right for a section after the Spectra section that starts no page of its own', async () => {
+    const { printed, preview } = await both(spectraAt(1));
+    expect(preview).toEqual(printed);
+  });
+  it('is right for one that goes on below the last HRMS report', async () => {
+    const { printed, preview } = await both((f) => { spectraAt(1)(f); report(f); });
+    // (how much room the report leaves on that page isn't known here, so only the section's own page is sure)
+    const upTo = (c: string[]): string[] => c.slice(0, c.findIndex((l) => l.startsWith('Synthesis')) + 1);
+    expect(upTo(preview)).toEqual(upTo(printed));
+  });
+  it('is right with nothing printed before the Spectra section, and counts the pages left out in the number of pages', async () => {
+    const f = folder();
+    for (const n of ['2a_1H.pdf', '2a_13C.pdf']) f.files.set(`${C2A}/spectra/${n}`, new Uint8Array([37, 80, 68, 70]));
+    project((o) => { o.export_excluded = ['front', 'cover', 'toc', 'general']; })(f);
+    spectraAt(0)(f);
+    const p = await SiProject.open(f);
+    const print = layout((await compileSi(p, host())).doc), pre = layout((await compileSi(p, host(), { kind: 'whole' })).doc);
+    expect(pre.pages[0].n).toBe(7);
+    expect(pre.pages.map((x) => x.n)).toEqual(print.pages.slice(6).map((x) => x.n));
   });
   it('is right with numbered headings', async () => {
     const { printed, preview } = await both(project((o) => { o.heading_format = { ...(o.heading_format as Json), numbered: true }; }));

@@ -46,7 +46,7 @@ export function leaveTypedBox(root: Document = document): void {
 }
 
 /** What a text box held when the keys came to it (or its text was last taken), and whether anything was typed since. */
-const typedIn = new WeakMap<HTMLElement, { was: string; typed: boolean }>();
+const typedIn = new WeakMap<HTMLElement, { was: string; typed: boolean; undone?: boolean }>();
 const heldBy = (el: HTMLElement): string => (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? (el as HTMLInputElement).value : el.innerHTML);
 
 /** The box's text counts as nothing of its own to undo from here on: it was just used (Replace All) or saved. */
@@ -55,11 +55,12 @@ export function settleField(el: HTMLElement): void { typedIn.set(el, { was: held
 /**
  * Does Undo (or Redo) belong to the text box the keys are in? It does while the box holds something
  * typed in it since the keys came to it; a box nobody has typed in has nothing to undo, so the key
- * is the project's or document's. Undone back to what it held, only its Redo is still its own.
+ * is the project's or document's. Undone with Ctrl+Z
+ * back to what it held, only its Redo is still its own.
  */
 export function fieldKeepsUndo(el: HTMLElement, redo = false): boolean {
   const s = typedIn.get(el);
-  return !s || (s.typed && (redo || heldBy(el) !== s.was));
+  return !s || (s.typed && (redo || !s.undone));
 }
 
 /** Is this key Undo or Redo? (main.ts sets `of` to the keys chosen for them.) */
@@ -76,10 +77,10 @@ export function watchFieldTyping(root: Document = document): void {
   root.addEventListener('input', (e) => {
     if (!isTypingField(e.target)) return;
     const s = typedIn.get(e.target);
-    if (s) s.typed = true;
+    if (s) { s.typed = true; s.undone = (e as InputEvent).inputType === 'historyUndo' && heldBy(e.target) === s.was; }
   }, true);
-  // (a box's value taken with the keys still in it: Enter)
-  root.addEventListener('change', (e) => { if (isTypingField(e.target)) settleField(e.target); }, true);
+  // (a box's value taken with the keys still in it: Enter; in a Find box that only looks for it)
+  root.addEventListener('change', (e) => { if (isTypingField(e.target) && !e.target.closest('.doc-find')) settleField(e.target); }, true);
 }
 
 /** What the file keys' handler needs from the app. */
