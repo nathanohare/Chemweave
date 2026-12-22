@@ -77,11 +77,14 @@ function standing(s: State, key: string): Ver[] {
 /** What was entered that is nowhere any more, as `<register> <entry>` (empty: nothing). `who`: also what they entered that they do not have before them. */
 export function lostIn(s: State, who: string | null = null): string[] {
   const all = new Said(s.items), own = who === null ? null : new Said(s.view(who).items), waits = new Set<string>(), waiting = new Set<Ver>(), lost: string[] = [];
-  const wait = (t: string | null | undefined): void => { if (t) { for (const x of said(t, false, false)) waits.add(x); if (/^[[{]/.test(t)) for (const ref of [false, true]) for (const x of said(t, true, ref)) waits.add(x); } };
+  /** What the other side of those says: everyone has that, and who has the waiting one is shown it beside theirs. */
+  const beside = new Set<string>();
+  const wait = (t: string | null | undefined, to = waits): void => { if (t) { for (const x of said(t, false, false)) to.add(x); if (/^[[{]/.test(t)) for (const ref of [false, true]) for (const x of said(t, true, ref)) to.add(x); } };
   for (const c of s.conflicts) if (c.state === 'open') {
     // (only the side that waits: the other one has to be there itself)
     wait(c.other);
     for (const [key, entry, text] of c.accept) { const v = entry === null ? undefined : s.version(key, entry); if (v) waiting.add(v); wait(text ?? v?.value); }
+    if (own) for (const [, , text] of c.reject) wait(text, beside);
   }
   const to = new Map([...s.aliases].flatMap(([one, l]) => l.map((k): [string, string] => [last(k), last(one)])));
   const isIn = (x: string, there: Set<string>): boolean => {
@@ -136,7 +139,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
       const places = reg.type === 'resolved' ? [file, flagOf(file)] : [file];
       const there = (x: Said, w = v): boolean => x.items.get(file)?.value === w.value || waiting.has(w) || ((reg.type !== 'value' || reg.file === REFS || x.items.has(reg.item)) && places.some((p) => says(w).every((t) => isIn(t, x.in(p)))));
       // (in the Trash it is there, but someone who had it must have put it there)
-      const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner)), mine = !own || v.entry?.who !== who || there(own) || left.some((x) => x !== v && x.value !== null && x.entry?.who === who && there(own, x));
+      const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner)), mine = !own || v.entry?.who !== who || there(own) || (here && says(v).every((t) => isIn(t, beside) || places.some((p) => isIn(t, own.in(p))))) || left.some((x) => x !== v && x.value !== null && x.entry?.who === who && there(own, x));
       if ((!here && !isDeleted(v, false)) || (!mine && !isDeleted(v, true))) lost.push(`${key} ${v.entry?.id ?? ''}`.trimEnd());
     }
   }

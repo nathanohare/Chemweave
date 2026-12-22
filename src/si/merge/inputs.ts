@@ -11,7 +11,7 @@
 
 import { normaliseDoi } from '../../document/references';
 import { parsePyJson } from '../pyjson';
-import { rename, type Change, type Conflict, type Entry, type State, type Ver } from './engine';
+import { rename, type Change, type Conflict, type Entry, type State, type Ver, type View } from './engine';
 import { dec, fileKeyOf, ownerOf, type Item, type Items } from './items';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -54,30 +54,33 @@ function around(items: Items, id: string): string[] {
 }
 
 /**
- * What a copy had (`had`, made of the entries in `known`) that is not in `now` and that nobody
- * replaced, deleted or has waiting: `<file> <text>` each.
+ * What a copy had (`had`, made of the entries in `known`) that is not there now (in `view`) and
+ * that nobody replaced, deleted or has waiting: `<file> <text>` each.
  */
-export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, now: Items, conflicts: readonly Conflict[]): string[] {
+export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, view: View, conflicts: readonly Conflict[]): string[] {
+  const now = view.items;
   // (references that are one go by one ID, also in the texts)
   const last = (key: string): string => dec(key.slice(key.lastIndexOf('/') + 1)), to = new Map([...s.aliases].flatMap(([one, l]) => l.slice(1).map((k): [string, string] => [last(k), last(one)])));
   const as = (t: string): string => (to.size ? rename(t, to) : t), says = (t: string | null | undefined, plain: boolean): string[] => saysOf(t, plain).map(as);
   const before = byFile(had, as), after = byFile(now, as), lost: string[] = [];
+  // (for one person also what everyone else has of it, which is shown beside theirs)
   let waits: Set<string> | null = null;
   const isWaiting = (t: string): boolean => {
     if (!waits) {
       waits = new Set();
       const put = (x: string | null | undefined): void => { for (const plain of [false, true]) for (const y of says(x, plain)) waits!.add(y); for (const h of (x ?? '').match(/[0-9a-f]{64}/g) ?? []) waits!.add(h); };
-      for (const c of conflicts) if (c.state === 'open') { put(c.other); for (const [k, e, x] of c.accept) put(x ?? (e === null ? null : s.version(k, e)?.value)); }
+      for (const c of conflicts) if (c.state === 'open') { put(c.other); for (const [k, e, x] of c.accept) put(x ?? (e === null ? null : s.version(k, e)?.value)); if (view.who !== null) for (const [, , x] of c.reject) put(x); }
     }
     return waits.has(t);
   };
   const isOf = (key: string, file: string): boolean => key === file || key.startsWith(`${file}@`) || key.startsWith(`${file}#`);
-  const fresh = s.entries.filter((e) => !known.has(e.id));
+  // (also what they had already, that waited then and counts now)
+  const isNew = (e: Entry, c: Change): boolean => !known.has(e.id) || (c.undo === undefined && view.heads(c.key).some((v) => v.entry === e));
   /** How often entries this copy did not have took a text out of a file. */
   const takenOut = (file: string, t: string): number => {
     let n = 0;
-    for (const e of fresh) for (const c of e.changes) {
-      if (!isOf(c.key, file)) continue;
+    for (const e of s.entries) for (const c of e.changes) {
+      if (!isOf(c.key, file) || !isNew(e, c)) continue;
       const plain = c.key.includes('@p/'), times = (v: Ver): number => says(v.value, plain).filter((x) => x === t).length;
       // (what it replaced, or took back, and what that had replaced: going back and forth ends at one of them)
       const seen = new Set<Ver>(), left = (c.undo === undefined ? c.over : [c.undo]).flatMap((id) => s.version(c.key, id) ?? []);
@@ -105,7 +108,7 @@ export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, n
       };
       n += Math.max(0, ...s.versions(key).filter((v) => !v.entry || known.has(v.entry.id)).map((v) => {
         const times = says(v.value, key.includes('@p/')).filter((x) => x === t).length;
-        return times && fresh.some((e) => sees(e, v.entry) && e.changes.some(goes)) ? times : 0;
+        return times && s.entries.some((e) => sees(e, v.entry) && e.changes.some((c) => goes(c) && isNew(e, c))) ? times : 0;
       }));
     }
     return n;

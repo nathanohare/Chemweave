@@ -441,6 +441,8 @@ function inside(w: Writer, now: Items | null, ids: readonly string[]): string[] 
 function mergedReferences(w: Writer): void {
   for (const [lead, all] of w.s.aliases) {
     if (!w.changes.has(lead)) continue;
+    // (taken out: all of them, but for what one says otherwise, which waits)
+    if (w.changes.get(lead)!.after === null) { for (const k of all.slice(1)) if (w.view.shown(k)?.value?.startsWith('{')) w.write(k, null); continue; }
     const waits = new Set(w.view.reference(all)?.clash.map((v) => v.key));
     for (const k of all.slice(1)) if (!waits.has(k) && w.view.shown(k)?.value?.startsWith('{')) w.write(k, `=${dec(lead.slice(lead.indexOf('/') + 1))}`);
   }

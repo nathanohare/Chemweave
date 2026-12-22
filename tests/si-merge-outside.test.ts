@@ -158,6 +158,20 @@ describe('a reference two people added', () => {
       kept(s, 'NOTE', who ? 'AAA' : 'BBB');
     }
   });
+  it('deleted by one goes, but not what the other said of it that waits', async () => {
+    const said = [{ field: 'BBB' }, { title: 'BBB' }].map((x) => ({ id: 'r-bbbb0002', title: 'AAA', doi: DOI, type: 'article', ...x }));
+    for (const [i, ref] of said.entries()) for (const first of [0, 1]) for (const who of [0, 1]) {
+      const [a, b, s] = team(fixture(), 'a', 'b', 's');
+      await app(a, add('r-aaaa0001', 'AAA')); await app(b, (p) => p.updateReference(ref as never));
+      sync(s, both(a, b)[first]);
+      const p = [a, b][who];
+      await app(p, async (x) => { await x.deleteReference(x.references.find((r) => r.doi === DOI)!.id); });
+      expect(p.h.state.entries.at(-1)!.exact).toBeUndefined();
+      sync(s, [p, [b, a][who]]);
+      expect([s.open.length, lostIn(s.h.state)]).toEqual([i, []]);
+      if (i) kept(s, who ? 'AAA' : 'BBB'); else expect(dec(shared(s).get('references.json'))).not.toContain(DOI);
+    }
+  });
   it('decided, with a third one’s change to it still waiting', async () => {
     for (const choice of ['accept', 'reject'] as const) for (const first of [0, 1]) {
       const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');

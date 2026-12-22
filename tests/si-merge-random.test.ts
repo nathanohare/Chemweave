@@ -27,13 +27,13 @@ const isText = (k: string) => /\.(json|txt|mol)$/.test(k);
 /** The words in a project's files that are not in the Trash. */
 const wordsIn = (f: Files): Set<string> => new Set([...f].filter(([k]) => !k.startsWith('trash/') && isText(k)).flatMap(([, b]) => words(dec(b))));
 
-/** A small project, so that people meet: two compounds, four paragraphs, a table of three by three. */
-function small(): Files {
+/** A small project, so that people meet: two compounds, four paragraphs, a table of three by three. `bare`: the table still to be filled in, and nobody has answered the comment. */
+function small(bare = false): Files {
   const p = new Person('x', fixture());
   p.text(p.path(TEXT, 'content.txt'), () => `First line w1w\nSecond line w2w\nThird line w3w\n!table{${T}} Caption w4w\nLast line w5w`);
-  p.json(p.path(TEXT, TABLE), (o) => { o.columns = ['center', 'center', 'center']; o.header_rows = 1; o.rows = [0, 1, 2].map((i) => [0, 1, 2].map((j) => ({ text: `w${10 + i * 3 + j}w` }))); });
+  p.json(p.path(TEXT, TABLE), (o) => { o.columns = ['center', 'center', 'center']; o.header_rows = 1; o.rows = [0, 1, 2].map((i) => [0, 1, 2].map((j) => ({ text: bare && i && j ? '' : `w${10 + i * 3 + j}w` }))); });
   p.files.set('references.json', enc('[\n  {\n    "id": "r-00000001",\n    "title": "w20w",\n    "doi": "10.1000/one"\n  }\n]\n'));
-  p.files.set(FLAGS, enc(`{"version": 1, "threads": {"${ON}": {"replies": [{"text": "w50w", "by": "x", "at": "1"}]}}, "notes": {}}\n`));
+  p.files.set(FLAGS, enc(`{"version": 1, "threads": {${bare ? '' : `"${ON}": {"replies": [{"text": "w50w", "by": "x", "at": "1"}]}`}}, "notes": {}}\n`));
   p.compound(C, (o) => { o.flags = { yield: { comment: 'w51w', by: 'x', at: '1' } }; });
   p.json(p.path(S, 'section.json'), (o) => { o.id_table = ['w60w', 'w61w']; });
   for (const [id, n] of [[C, 30], [C2, 40]] as const) p.compound(id, (o) => { o.values.yield = { percent: `w${n}w` }; o.values.name = { text: `w${n + 1}w` }; o.values.nmr = [{ id: 'r-n1', text: `w${n + 2}w` }]; });
@@ -53,6 +53,8 @@ class Run {
   r: () => number;
   /** The references each one was added beside. */
   refs = new Map<string, Set<string>>();
+  /** The heading a value was typed under. */
+  under = new Map<string, string[]>();
   log: string[] = [];
   constructor(readonly seed: number, base: Files) {
     this.r = dice(seed);
@@ -156,6 +158,7 @@ class Run {
       unlist(id); p.json(to, (o) => { o.compound_order = [...(o.compound_order ?? []), id]; });
       return `moves ${id} to ${section}`;
     };
+    const hasComment = (): boolean => !!path(C, 'compound.json') && (!!read(p.files, C).flags?.yield || !!JSON.parse(dec(p.files.get(FLAGS))).threads[ON]?.resolved);
     const acts: [weight: number, f: () => string | void][] = [
       [3, () => { if (!there) return; const v = this.word(); p.compound(id, (o) => { o.values.yield = { percent: v }; }); return `yield ${id} ${v}`; }],
       [2, () => { if (!there) return; const v = this.word(); p.compound(id, (o) => { o.values.hrms = { found: v }; }); return `hrms ${id} ${v}`; }],
@@ -166,12 +169,12 @@ class Run {
       [2, () => { lines((l) => { const f = free(l), i = this.pick(f); if (f.length > 1) l.splice(i, r() < 0.5 && f.includes(i + 1) ? 2 : 1); }); return 'takes lines out'; }],
       [2, () => { const v = this.word(), u = this.word(); lines((l) => { const f = free(l), i = f.length ? this.pick(f) : l.length; l.splice(i, f.includes(i + 1) ? 2 : 1, `Rewritten ${v}`, ...(r() < 0.5 ? [`and more ${u}`] : [])); }); return `rewrites lines ${v} ${u}`; }],
       [1, () => { lines((l) => { const f = free(l); if (f.length) l.push(...l.splice(this.pick(f), 1)); }); return 'moves a line'; }],
-      [4, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const row = this.pick(o.rows as any[][]), i = Math.floor(r() * row.length); if (row[i]) row[i].text = r() < 0.5 ? `${row[i].text} ${v}` : v; }); return `types a cell ${v}`; }],
+      [4, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const row = this.pick(o.rows as any[][]), i = Math.floor(r() * row.length); if (row[i] && row !== o.rows[0]) this.under.set(v, words(o.rows[0][i]?.text ?? '')); if (row[i]) row[i].text = r() < 0.5 ? `${row[i].text} ${v}` : v; }); return `types a cell ${v}`; }],
       [1, () => { if (!tab) return; const v = this.word(), x = r(); p.json(tab, (o) => { const l = o.rows as any[][], i = 1 + Math.floor(r() * (l.length - 1)); if (x < 0.5 || l.length < 3) l.splice(i, 0, l[0].map(() => ({ text: v }))); else if (x < 0.8) l.splice(i, 1); else l.push(...l.splice(i, 1)); }); return `rows ${v}`; }],
       [1, () => { if (!tab) return; const v = this.word(), x = r(); p.json(tab, (o) => { if ((o.rows as any[][]).some((w) => w.some((k) => !k))) return; const at = Math.floor(r() * o.columns.length); if (x < 0.6 || o.columns.length < 3) { o.columns.splice(at, 0, 'left'); for (const w of o.rows) w.splice(at, 0, { text: v }); } else { o.columns.splice(at, 1); for (const w of o.rows) w.splice(at, 1); } }); return `columns ${v}`; }],
       [1, () => { if (!tab) return; p.json(tab, (o) => { const w = this.pick(o.rows as any[][]); if (w.length > 1 && w[0] && w[1] && !w[0].colspan && !w[1].colspan) { w[0].colspan = 2; w[0].text += ` ${w[1].text}`; w[1] = null; } else if (w[0]?.colspan === 2) { delete w[0].colspan; w[1] = { text: '' }; } }); return 'joins or splits cells'; }],
       [1, () => { if (!tab || !content) return; toTrash(tab, `${T}.json`); lines((l) => { const i = l.findIndex((x) => x.startsWith('!table{')); if (i >= 0) l.splice(i, 1); }); return 'deletes the table'; }],
-      [2, () => { const v = this.word(), x = r(), l = JSON.parse(dec(p.files.get('references.json')) || '[]') as any[], ref = `r-0000${this.count}`;
+      [2, () => { const v = this.word(), x = this.seed % 8 === 5 ? 0.45 + r() * 0.3 : r(), l = JSON.parse(dec(p.files.get('references.json')) || '[]') as any[], ref = `r-0000${this.count}`;
         // (two added apart with one DOI are one, with what each says; a word of its own in a field of its own)
         this.refs.set(ref, new Set(l.map((o) => o.id))); l.push({ id: ref, ...(x < 0.5 ? { title: 'T', [`field-${this.count}`]: v } : { title: v }), doi: x < 0.7 ? '10.1000/two' : `10.1000/${v}` });
         p.files.set('references.json', enc(JSON.stringify(l, null, 2) + '\n')); return `adds a reference ${v}`; }],
@@ -199,13 +202,21 @@ class Run {
       [1, () => { const g = path(S, `procedures/${GP}.txt`); if (!g || !sec) return; const v = this.word(); if (r() < 0.6) { p.text(g, (t) => `${t} ${v}`); return `procedure ${v}`; } toTrash(g, `${GP}.txt`); p.json(sec, (o) => { o.general_procedures = (o.general_procedures ?? []).filter((x: any) => x.id !== GP); }); return 'deletes the procedure'; }],
       [1, () => { const v = this.word(); p.json('project.json', (o) => { o.title = v; if (r() < 0.5) o.section_tree.push(...o.section_tree.splice(0, 1)); }); return `title ${v}`; }],
       // comments: answered, resolved, opened again, deleted; a field flagged
-      [3, () => { const v = this.word(); p.json(FLAGS, (o) => { (o.threads[ON] ??= { replies: [] }).replies.push({ text: v, by: p.who, at: v }); }); return `replies ${v}`; }],
+      [3, () => { if (!hasComment()) return; const v = this.word(); p.json(FLAGS, (o) => { (o.threads[ON] ??= { replies: [] }).replies.push({ text: v, by: p.who, at: v }); }); return `replies ${v}`; }],
       [1, () => { if (!dir(C)) return; const v = this.word(); p.compound(C, (o) => { (o.flags ??= {}).yield = { comment: v, by: p.who, at: v }; }); return `flags ${v}`; }],
-      [1.5, () => { const k = path(C, 'compound.json'), flag = k ? read(p.files, C).flags?.yield : null; if (!flag) return; const x = r() < 0.8; if (x && JSON.parse(dec(p.files.get(FLAGS))).threads[ON]?.resolved) return; p.json(FLAGS, (o) => { if (x) (o.threads[ON] ??= { replies: [] }).resolved = { by: p.who, at: String(this.count), flag }; }).compound(C, (o) => { delete o.flags.yield; }); return x ? 'resolves the comment' : 'takes the flag off'; }],
+      [1.5, () => { const k = path(C, 'compound.json'), flag = k ? read(p.files, C).flags?.yield : null; if (!flag) return; const x = r() < 0.8; if (x && JSON.parse(dec(p.files.get(FLAGS))).threads[ON]?.resolved) return; p.json(FLAGS, (o) => { if (!x) delete o.threads[ON]; else (o.threads[ON] ??= { replies: [] }).resolved = { by: p.who, at: String(this.count), flag }; }).compound(C, (o) => { delete o.flags.yield; }); return x ? 'resolves the comment' : 'deletes the comments'; }],
       [0.7, () => { const t = JSON.parse(dec(p.files.get(FLAGS))).threads[ON]; if (!t?.resolved?.flag || !path(C, 'compound.json') || read(p.files, C).flags?.yield) return; p.json(FLAGS, (o) => { delete o.threads[ON].resolved; }).compound(C, (o) => { (o.flags ??= {}).yield = t.resolved.flag; }); return 'opens the comment again'; }],
       [0.5, () => { if (!JSON.parse(dec(p.files.get(FLAGS))).threads[ON]) return; p.json(FLAGS, (o) => { delete o.threads[ON]; }); return 'deletes the comments'; }],
       // the ID table: a row named, emptied (the last ones are cut off), one put in
       [2, () => { if (!sec) return; const v = this.word(), x = r(); p.json(sec, (o) => { const l = (o.id_table ??= []) as string[], i = Math.floor(r() * (l.length + 1)); if (x < 0.6) l[i] = v; else if (x < 0.8) l[Math.min(i, l.length - 1)] = ''; else l.splice(i, 0, v); while (l.length && !l.at(-1)) l.pop(); }); return `names a row ${v}`; }],
+      // the comment deleted, with its answers or before there are any
+      [1.5, () => { const k = path(C, 'compound.json'); if (!k || !hasComment()) return; if (read(p.files, C).flags?.yield) p.compound(C, (o) => { delete o.flags.yield; }); p.json(FLAGS, (o) => { delete o.threads[ON]; }); return 'deletes the comments'; }],
+      // the table pasted again, its columns in another order: with their cells, or still empty
+      [2, () => { if (!tab) return; const v = this.word(), x = r(); let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], n = o.columns.length; if (n < 2 || l.some((w) => w.some((k) => !k || k.colspan))) return; ok = true; const [i, j] = [Math.floor(r() * n), Math.floor(r() * n)]; for (const w of [o.columns, ...l]) w.splice(j, 0, ...w.splice(i, 1)); if (x < 0.4) { o.columns.push('center'); l.forEach((w, q) => w.push({ text: q ? '' : v })); } }); return ok ? `pastes the table ${v}` : undefined; }],
+      [0.7, () => { if (!tab) return; p.json(tab, (o) => { for (const w of (o.rows as any[][]).slice(1)) for (const k of w.slice(1)) if (k) k.text = ''; }); return 'empties the cells'; }],
+      // the same words again and again
+      [1.5, () => { if (!tab) return; p.json(tab, (o) => { const c = this.pick((o.rows as any[][]).slice(1).flat()); if (c) c.text = 'the same'; }); return 'types the same in a cell'; }],
+      [1.5, () => { lines((l) => l.splice(Math.floor(r() * (l.length + 1)), 0, 'The same line')); return 'adds the same line'; }],
       // a row with nothing in it, and how an empty cell is set
       [1, () => { if (!tab) return; p.json(tab, (o) => { o.rows.push(o.columns.map(() => ({ text: '' }))); }); return 'an empty row'; }],
       [1, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const c = (o.rows as any[][]).flat().find((k) => k?.text === ''); if (c) c.color = v; }); return `sets an empty cell ${v}`; }],
@@ -215,6 +226,8 @@ class Run {
     ];
     // (every fourth run is mostly about comments, the ID table, empty rows, procedures and schemes: they meet too seldom otherwise)
     if (this.seed % 4 === 0) for (const x of acts) if (!/ON\]|id_table|empty|procedure\.txt|SCHEMES|flags|FLAGS/.test(x[1].toString())) x[0] *= 0.15;
+    // (and the next one about one table, or about references)
+    if (this.seed % 4 === 1) { const on = this.seed % 8 === 1 ? /\btab\b/ : /references\.json/; for (const x of acts) if (!on.test(x[1].toString())) x[0] *= 0.1; }
     let at = r() * acts.reduce((n, [w]) => n + w, 0);
     const chosen = acts.find(([w]) => (at -= w) < 0) ?? acts[0];
     this.save(p, chosen[1]);
@@ -268,7 +281,10 @@ class Run {
       expect(text.includes(`!table{${T}}`), `${name}: a table is in the text when it is there`).toBe(tab);
       expect(text.split(`!table{${T}}`).length, name).toBeLessThan(3);
       if (tab) {
-        const o = read(f, TEXT, TABLE);
+        const o = read(f, TEXT, TABLE), heads = o.rows[0].map((x: any) => words(x?.text ?? '')) as string[][];
+        // (cells that were joined say what others said)
+        const joined = this.log.some((l) => l.includes('joins or'));
+        if (!joined) for (const row of o.rows.slice(1)) row.forEach((x: any, i: number) => { for (const w of words(x?.text ?? '')) { const own = this.under.get(w) ?? []; if (heads.some((h) => h.some((y) => own.includes(y)))) expect(heads[i].some((y) => own.includes(y)), `${name}: ${w} is under its heading ${own}`).toBe(true); } });
         expect(o.rows.map((x: unknown[]) => x.length), `${name}: every row has all columns`).toEqual(o.rows.map(() => o.columns.length));
         for (const row of o.rows) row.forEach((x: any, i: number) => { if (x?.colspan === 2) expect(row[i + 1], `${name}: a joined cell covers nothing`).toBeNull(); else if (!x) expect(row[i - 1]?.colspan, `${name}: a hole in the table`).toBe(2); });
       }
@@ -277,6 +293,8 @@ class Run {
     // (twice only when the one who added the second had the first)
     const knew = (x: any, z: any): boolean => !!this.refs.get(x.id)?.has(z.id);
     expect(refs.filter((x, i) => refs.some((z, j) => j < i && z.doi === x.doi && !knew(x, z) && !knew(z, x))), `${name}: a reference is there once`).toEqual([]);
+    // an answer nobody can see is as good as lost
+    if (has(C)) { const t = JSON.parse(dec(f.get(FLAGS))).threads[ON]; if (t?.replies.length) expect(!!t.resolved || !!read(f, C).flags?.yield, `${name}: answers go with a comment`).toBe(true); }
     // each compound is in one list, of the section it is in
     const lists = [...f].filter(([k]) => /^sections\/.*\/(section|scheme)\.json$/.test(k)).flatMap(([k, b]) => { const o = JSON.parse(dec(b)); return ((o.compound_order ?? o.children ?? []) as string[]).map((x) => [x, k.split('/')[1]]); });
     for (const id of [C, C2]) expect(lists.filter(([x]) => x === id).length, `${name}: ${id} is listed`).toBe(has(id) ? 1 : 0);
@@ -313,8 +331,9 @@ class Run {
 }
 
 describe('three people doing anything', () => {
-  const base = small(), from = Number(process.env.SI_MERGE_FROM) || 0;
+  const full = small(), bare = small(true), from = Number(process.env.SI_MERGE_FROM) || 0;
   it.each(Array.from({ length: Number(process.env.SI_MERGE_RUNS) || 25 }, (_, i) => i + 1 + from))('lose nothing, and end with the same project (run %i)', (seed) => {
+    const base = seed % 8 < 2 ? bare : full;
     const run = new Run(seed, base), { r, people, file } = run;
     // by way of the shared project, or straight from each other; short runs, that are easy to read, and long ones
     const star = seed % 3 !== 0, steps = [6, 12, 25][seed % 7 === 0 ? 2 : seed % 2];

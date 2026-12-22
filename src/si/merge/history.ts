@@ -163,7 +163,7 @@ export function mergeChecked(a: History, b: History, blobs: Blobs, who: string |
   // (each copy as it went in, against what everyone has, and against what this person has)
   const { conflicts } = h.state;
   for (const x of waitingFiles(h.state)) if (!blobs.has(x)) lost.push(x);
-  for (const [x, w] of [[a, null], [b, null], ...(who === null ? [] : [[a, who] as const])] as const) lost.push(...missingAfter(h.state, x.state.view(w).items, new Set(x.state.entries.map((e) => e.id)), h.state.view(w).items, conflicts));
+  for (const [x, w] of [[a, null], [b, null], ...(who === null ? [] : [[a, who] as const])] as const) lost.push(...missingAfter(h.state, x.state.view(w).items, new Set(x.state.entries.map((e) => e.id)), h.state.view(w), conflicts));
   if (lost.length) throw new LostError([...new Set(lost)]);
   return h;
 }
