@@ -1,13 +1,13 @@
 Fixed: Canvas: Align and Distribute now move a structure and the ID label or descriptors linked to it as one object, so the label stays in its place and structures end up evenly spaced. Arrange in a Row, Column or Grid does the same for linked captions and descriptors.
 Fixed: Canvas: when a structure is cut in two, its formula and masses now stay with the larger piece, as its ID label does, instead of going to whichever piece was drawn first.
-Fixed: Canvas: dragging with a Ring tool from an atom that already has three bonds, or with Alt held, now attaches the ring by a new bond in the direction dragged, as a click there does, and the preview shows it. No carbon ends up with five bonds.
-Fixed: Canvas: Scale now resizes a table's columns and rows with it, and every structure in the table stays in its own cell.
-Fixed: Canvas: after an energy diagram, orbital diagram, TLC plate, gel or torsion chart is scaled, its levels, spots and lanes are again found and dragged where they are drawn, and it no longer jumps when it is next changed. The same holds for plates and torsion charts on slides whose size is changed.
+Fixed: Canvas: dragging with a Ring tool from an atom that already has three bonds, or with Alt held, now attaches the ring by a new bond in the direction dragged, as a click there does, and the preview shows it.
+Fixed: Canvas: Scale now resizes a table's columns and rows with it, and every structure in the table stays in its own cell, with the text and arrows beside it.
+Fixed: Canvas: after an energy diagram, orbital diagram, TLC plate, gel or torsion chart is scaled, its levels, spots and lanes are again found and dragged where they are drawn, and it no longer jumps when it is next changed. The same holds for plates and torsion charts on slides whose size is changed, and for all of them when pasted at another bond length.
 Fixed: Canvas: labeling an attachment point, with a key or in the label box, now turns it into the atom or group you typed. Before, it went on looking like an attachment point but was exported as the new atom.
 Fixed: Canvas: changing an atom to another element clears the mass number of the old one, so a carbon-13 made nitrogen is plain nitrogen.
 Fixed: Canvas: an ID label dragged far from its structure stays linked to that structure when the file is saved and opened again, even next to another structure.
 Fixed: Canvas: a linked label moved in ChemDraw now stays where it was put, instead of jumping back at the next change here.
-Fixed: Canvas: deleting or unlinking an ID label now closes the gap it leaves above the formula and masses under it.
+Fixed: Canvas: deleting an ID label now closes the gap it leaves above the formula and masses under it.
 Fixed: Canvas and Slides: opening the text of a shape, table cell or text box and closing it with nothing typed no longer adds an Undo step or marks the file as changed.
 Fixed: Canvas: clicking a crossed, dashed or bold double bond with the Double Bond tool now makes it a plain double bond.
 Fixed: Canvas and Slides: redoing Hide no longer leaves the hidden objects selected, so Delete can't remove something that isn't shown.

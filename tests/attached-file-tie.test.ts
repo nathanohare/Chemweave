@@ -119,13 +119,14 @@ describe('a tied label saved in CDXML', () => {
     expect(label(back).y).toBeCloseTo(at.y + 30, 1);
   });
 
-  it('moved in another program stays where it was put at the next change', () => {
+  for (const old of [false, true]) it(`moved in another program stays where it was put at the next change${old ? ', in a file from before its place was saved' : ''}`, () => {
     const { doc } = apart({ x: 7, y: 30 });
     // the text moved 25 pt to the right and 10 down in the file, as ChemDraw writes it back
     const xml = writeCdxml(doc).replace(/(<t )([^>]*)>/, (_all, t: string, attrs: string) => t + attrs
       .replace(/\bp="([-\d.]+) ([-\d.]+)"/, (_m, x, y) => `p="${Number(x) + 25} ${Number(y) + 10}"`)
       .replace(/BoundingBox="([^"]+)"/, (_m, b: string) => { const v = b.split(' ').map(Number); return `BoundingBox="${v[0] + 25} ${v[1] + 10} ${v[2] + 25} ${v[3] + 10}"`; }) + '>');
-    const back = open(xml);
+    expect(xml).toContain('&quot;by&quot;:[');
+    const back = open(old ? xml.replace(/,?&quot;by&quot;:\[[^\]]*\]/g, '') : xml);
     const was = { x: label(back).x, y: label(back).y };
     back.edit('Move', () => back.moveAtoms(only(back, 0), 0, 5));
     expect(label(back).x).toBeCloseTo(was.x, 1);
@@ -147,10 +148,10 @@ describe('a tied label saved in CDXML', () => {
 });
 
 describe('text stacked under a structure', () => {
-  for (const [what, off] of [
-    ['deleted', (d: Doc, id: number) => d.removeCaption(id)],
-    ['unlinked', (d: Doc, id: number) => d.updateCaption(id, { attach: undefined })],
-  ] as const) it(`closes up when the ID label above it is ${what}`, () => {
+  for (const [name, off, closes] of [
+    ['closes up when the ID label above it is deleted', (d: Doc, id: number) => d.removeCaption(id), true],
+    ['stays below an ID label that is unlinked, which is there still', (d: Doc, id: number) => d.updateCaption(id, { attach: undefined }), false],
+  ] as const) it(name, () => {
     const doc = new Doc();
     doc.beforeCommit = (before) => refitAttached(doc, before, plainMeasure(doc));
     let lab = 0, desc = 0;
@@ -164,8 +165,9 @@ describe('text stacked under a structure', () => {
     doc.edit('Label', () => {
       lab = doc.addCaption({ x: 0, y: 0, runs: [{ text: '1' }], justify: 'center', attach: { ...doc.captions.get(desc)!.attach!, role: 'label' } }).id;
     });
-    expect(doc.captions.get(desc)!.y).toBeGreaterThan(alone + 5);
+    const below = doc.captions.get(desc)!.y;
+    expect(below).toBeGreaterThan(alone + 5);
     doc.edit('Off', () => off(doc, lab));
-    expect(doc.captions.get(desc)!.y).toBeCloseTo(alone, 6);
+    expect(doc.captions.get(desc)!.y).toBeCloseTo(closes ? alone : below, 6);
   });
 });

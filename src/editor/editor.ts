@@ -77,7 +77,7 @@ import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, 
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
-import { putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
+import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
 import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
 import type { SmartFormat } from '../chem/smart-format';
@@ -8186,9 +8186,10 @@ export class Editor {
     const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     const at = (p: Vec): Vec => add(c, mul(sub(p, c), f));
     // (which table cell each structure scaled is in: a row of text doesn't grow with the table, so a structure
-    // is put back in its own cell of the scaled table, not left in the one its place then falls in)
-    const layoutOf = (t: NonNullable<Shape['table']>) => this.r.tableLayout(t);
-    const inTables = [...doc.shapes.values()].filter((sh) => sh.kind === 'table').map((sh) => ({ id: sh.id, cells: new Map([...tableCells(doc, sh, layoutOf)].filter(([, f]) => [...f].every((id) => s.atoms.has(id)))) }));
+    // is put back in its own cell of the scaled table, with the text and arrows beside it there, not left in the one its place then falls in)
+    const layoutOf = (t: NonNullable<Shape['table']>) => this.r.tableLayout(t), m = this.fullMeasure();
+    const inTables = [...doc.shapes.values()].filter((sh) => sh.kind === 'table').map((sh) => ({ id: sh.id, cells: new Map([...tableCells(doc, sh, layoutOf)].filter(([, f]) => [...f].every((id) => s.atoms.has(id)))), extras: cellExtras(doc, sh, layoutOf, s.captions, s.arrows, m) }));
+    const was = new Map([...s.atoms].flatMap((id) => { const a = doc.atoms.get(id); return a ? [[id, { x: a.x, y: a.y }] as const] : []; }));
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
@@ -8224,7 +8225,7 @@ export class Editor {
         const t = doc.shapes.get(id)!.table;
         if (t) { const lay = layoutOf(t); doc.updateShape(id, { x2: p1.x + lay.width, y2: p1.y + lay.height }); }
       }
-      for (const { id, cells } of inTables) putInCells(doc, doc.shapes.get(id)!, cells, layoutOf);
+      for (const { id, cells, extras } of inTables) putInCells(doc, doc.shapes.get(id)!, cells, extras, was, at, m, layoutOf);
     });
     this.changed();
     return true;

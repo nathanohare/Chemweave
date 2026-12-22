@@ -15,6 +15,8 @@ import { shapeBox } from '../src/objects';
 import { ENERGY_DEFAULTS, energyPlotGeometry, plotFromBox, putEnergy } from '../src/design/energy';
 import { makeSmart, slotToHolder } from '../src/chem/smart-scheme';
 import { stackItems } from '../src/editor/stacking';
+import { fitPasted } from '../src/io/fit-drawing';
+import { plainMeasure } from '../src/chem/reaction';
 import { newDSplitPlate, plateFromBox, putPlate } from '../src/design/plates';
 
 /** An editor on a page with no canvas (a context that does nothing, text five points a character). */
@@ -229,6 +231,32 @@ describe('Scale takes what is kept in a table or diagram with it', () => {
     expect(where()).toEqual(own);
   });
 
+  for (const f of [2, 0.5]) it(`keeps the text and arrow of a cell beside its structures at ${f * 100}%`, () => {
+    const { doc, ed, tid, mols } = table();
+    const a = mols.get('3,1')![0];
+    const { cap, arr } = doc.edit('Beside', () => {
+      const p = doc.atoms.get(a)!;
+      return { cap: doc.addCaption({ x: p.x, y: p.y + 6, runs: [{ text: '9', size: 4 }] }).id, arr: doc.addArrow({ tail: { x: p.x, y: p.y + 3 }, head: { x: p.x + 8, y: p.y + 3 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 3, headWidth: 1 }).id };
+    });
+    const off = () => { const p = doc.atoms.get(a)!, c = doc.captions.get(cap)!, r = doc.arrows.get(arr)!; return [c.x - p.x, c.y - p.y, r.tail.x - p.x, r.tail.y - p.y, r.head.y - p.y]; };
+    const was = off();
+    sel(ed, { atoms: doc.atoms.keys(), bonds: doc.bonds.keys(), captions: doc.captions.keys(), arrows: doc.arrows.keys(), shapes: [tid] });
+    ed.scaleSelection(f);
+    off().forEach((v, i) => expect(v, String(i)).toBeCloseTo(was[i] * f, 1));
+  });
+
+  it("keeps an energy diagram's and a plate's sizes with them when pasted at another bond length", () => {
+    const src = new Doc();
+    const m = plainMeasure(src), L = src.style.bondLength;
+    const data = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 10 }, { label: 'P', g: -5 }] }] };
+    const { en, pl } = src.edit('Put', () => { chain(src, 2, 0, 0); return { en: putEnergy(src, m, data, { x: 80, y: 80 }), pl: putPlate(src, m, newDSplitPlate(L), { x: 500, y: 100 }) }; });
+    const w = src.shapes.get(pl)!.plate!.w;
+    fitPasted(src, { ...src.style, bondLength: 2 * L }, 2 * L);
+    expect(src.shapes.get(en)!.energy!.w).toBeCloseTo(480, 6);
+    expect(plotFromBox(shapeBox(src.shapes.get(en)!), src.shapes.get(en)!.energy!, L).w).toBeCloseTo(480, 0);
+    expect(src.shapes.get(pl)!.plate!.w).toBeCloseTo(2 * w, 6);
+  });
+
   it('keeps structures in their cells when they are scaled without their table', () => {
     const { doc, ed, mols, where } = table();
     sel(ed, { atoms: doc.atoms.keys(), bonds: doc.bonds.keys() });
@@ -284,7 +312,6 @@ describe('Scale takes what is kept in a table or diagram with it', () => {
     deck.attach();
     const doc = deck.docOf(0);
     let id = 0;
-    const { plainMeasure } = await import('../src/chem/reaction');
     doc.edit('Put', () => { id = putPlate(doc, plainMeasure(doc), newDSplitPlate(doc.style.bondLength), { x: 100, y: 100 }); });
     const p = doc.shapes.get(id)!.plate!;
     deck.setSize({ w: deck.size.w * 2, h: deck.size.h * 2 }, 'fit');

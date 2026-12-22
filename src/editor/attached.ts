@@ -758,8 +758,12 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
   // structures (by an atom) with a tied caption that changed
   const touched = new Set<number>();
   for (const c of tied) if (before.has('c' + c.id)) for (const a of c.attach!.atoms) touched.add(a);
-  // (and one that had a caption taken away or unlinked: the rest close up where it was)
-  for (const [k, was] of before) if (k[0] === 'c') for (const a of (was as Caption | null)?.attach?.atoms ?? []) touched.add(a);
+  // (and one that had a caption taken away: the rest close up where it was. One only unlinked is there still, so they stay)
+  for (const [k, was] of before) {
+    if (k[0] !== 'c') continue;
+    const now = doc.captions.get(Number(k.slice(1)));
+    if (!now || now.attach) for (const a of (was as Caption | null)?.attach?.atoms ?? []) touched.add(a);
+  }
   for (const c0 of tied) {
     const c = doc.captions.get(c0.id);
     const a = c?.attach;
@@ -940,6 +944,8 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
   /** How far a caption is from its saved place beside a structure. */
   const miss = (c: Caption, box: Rect, cap: Rect, atoms: Set<number>) => { const d = attachOffset(box, cap, c.attach!, middleFor(doc, atoms, m)); return Math.hypot(d.x, d.y); };
   const moved: number[] = [];
+  // those of a file that doesn't say how far they were from their atom: moved when they are not in their saved place
+  const unsaid = new Set<number>();
   for (const c of [...doc.captions.values()]) {
     if (!c.attach || c.attach.atoms.length) continue;
     const hint = hints?.get(c.id);
@@ -960,7 +966,8 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     // (a caption moved far from the structure the file names, with no other one near it, stays tied to the one named: a
     // tied caption can be moved anywhere here and still follows its structure)
     f ??= named;
-    if (f && (still === false || (named && f !== named))) moved.push(c.id);
+    if (f && (still === undefined || still === false || (named && f !== named))) moved.push(c.id);
+    if (still === undefined && !(named && f !== named)) unsaid.add(c.id);
     // (descriptors are tied to the whole salt, as attachedAtoms has them)
     if (f && c.attach.role === 'descriptors') f = saltFragment(doc, [...f][0]);
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
@@ -973,6 +980,11 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
   for (const c of moved.map((id) => doc.captions.get(id)!).sort(nearer)) {
     const atoms = attachedAtoms(doc, c.attach!), box = structureBox(doc, atoms, m), cap = m.captionBox(c);
     if (!box) continue;
+    if (unsaid.has(c.id)) {
+      // (half a bond of leeway: text measured here and there apart)
+      const d = attachOffset(placeBox(doc, c, atoms, m) ?? box, hints?.get(c.id)?.box ?? cap, c.attach!, middleFor(doc, atoms, m));
+      if (Math.hypot(d.x, d.y) <= 0.5 * L) continue;
+    }
     const side = sideOf(box, cap);
     const { align: was, ...rest } = c.attach!;
     const align = side === 'below' || side === 'above' ? was : undefined;
