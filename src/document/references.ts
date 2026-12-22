@@ -508,9 +508,10 @@ function stripTags(text: string): string {
 }
 
 /** Any tag, by its form (a name, then attributes with values), and comments: publishers send Crossref titles with tags of their own (<inline-formula>, <named-content content-type="…">). */
-const ANY_TAG = /<!--[\s\S]*?-->|<\/?[a-z][\w:.-]*(?:\s+[a-z][\w:.-]*\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))*\s*\/?>/gi;
+const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
+const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untagged = (text: string): string => plainTitle(text).replace(ANY_TAG, '').replace(/\s+/g, ' ').trim();
+const untagged = (text: string): string => plainTitle(text).replace(ANY_TAG, (t) => (isTag(t) ? '' : t)).replace(/\s+/g, ' ').trim();
 
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is

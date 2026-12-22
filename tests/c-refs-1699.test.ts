@@ -119,6 +119,7 @@ describe('a title from Crossref', () => {
     expect([r.title, r.journal]).toEqual(['N-Oxides of rings with n < 5 and m > 3', 'J. Test & Trial']);
     // (tags of a publisher's own, as JATS has them)
     expect(fromCrossref({ title: ['Bounds on <inline-formula><tex-math notation="LaTeX">x</tex-math></inline-formula> in <named-content content-type="genus-species">E. coli</named-content><!-- note -->'] }).title).toBe('Bounds on x in E. coli');
+    expect(fromCrossref({ title: ['a <b and c> d <br /> e'] }).title).toBe('a <b and c> d e');
   });
 });
 
