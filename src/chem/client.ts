@@ -55,7 +55,7 @@ export type ChemistryInputError = { error: string; engineFailed?: true };
 type Batch = Extract<ChemRequest, { mols: unknown[] }>;
 /** Requests over a list of structures, each answered in `results` in order, and what stands in for a structure left out. */
 const STAND_IN: Partial<Record<ChemRequest['type'], (message: string) => unknown>> = {
-  analyze: (message) => ({ formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: message }),
+  analyze: (message) => ({ formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: message, engineFailed: true }),
   smiles: (message) => ({ smiles: '', error: message }),
   stereo: (message) => ({ ok: false, atoms: [], bonds: [], ...(message === ENGINE_SLOW ? { retryable: true } : {}) }),
   props: (message) => ({ error: message, engineFailed: true }),

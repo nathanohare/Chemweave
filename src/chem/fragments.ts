@@ -49,7 +49,7 @@ export function fragmentRuns(formula: string, exact: number | null): TextRun[] {
 /**
  * Where each piece's caption goes: beyond the end of the line, on the piece's side of it, so the
  * two captions sit either side of the line like ChemDraw's, moved out along the line until they
- * clear the structure (`box`). `centres` are the pieces' middles and `widths` how wide each
+ * clear the structure (`box`) and the captions placed before them. `centres` are the pieces' middles and `widths` how wide each
  * caption is. Returns each caption's left baseline point.
  */
 export function captionPlaces(p: Vec, q: Vec, centres: Vec[], widths: number[], size: number, box?: Rect): Vec[] {
@@ -59,26 +59,29 @@ export function captionPlaces(p: Vec, q: Vec, centres: Vec[], widths: number[], 
   // the end of the line further down the page gets the captions (below a structure reads best)
   const end = q.y >= p.y ? q : p;
   const out = { x: end === q ? u.x : -u.x, y: end === q ? u.y : -u.y };
-  const used = new Map<number, number>();
+  // (the captions placed so far: with three or more pieces, two or more are on one side of the line)
+  const placed: Rect[] = [];
   return centres.map((c, i) => {
     const side = (c.x - p.x) * n.x + (c.y - p.y) * n.y >= 0 ? 1 : -1;
-    const k = used.get(side) ?? 0;
-    used.set(side, k + 1);
     // a caption on the left of the line ends at the line, so both captions face it
     const left = n.x * side < -1e-6;
     // a caption above the line sits with its last line by the line
     const up = n.y * side < -0.5 ? size * 2.4 : 0;
     const place = (t: number): Vec => {
       const at = { x: end.x + out.x * t + n.x * side * size * 0.6, y: end.y + out.y * t + n.y * side * size * 0.6 };
-      return { x: left ? at.x - widths[i] : at.x, y: at.y + size * 0.9 + k * size * 2.6 - up };
+      return { x: left ? at.x - widths[i] : at.x, y: at.y + size * 0.9 - up };
     };
+    const area = (at: Vec): Rect => ({ x1: at.x, y1: at.y - size, x2: at.x + widths[i], y2: at.y + size * 1.5 });
+    const clear = (a: Rect, b: Rect, gap: number) => a.x2 + gap < b.x1 || a.x1 - gap > b.x2 || a.y2 < b.y1 || a.y1 > b.y2;
     let t = size * 0.4;
-    for (let step = 0; box && step < 60; step++, t += size * 0.4) {
-      const at = place(t);
-      const r = { x1: at.x, y1: at.y - size, x2: at.x + widths[i], y2: at.y + size * 1.5 };
-      if (r.x2 < box.x1 || r.x1 > box.x2 || r.y2 < box.y1 || r.y1 > box.y2) break;
+    for (let step = 0; step < 500; step++, t += size * 0.4) { // bounded: 500 steps at most, whatever the size
+      const a = area(place(t));
+      // (captions side by side, off the end of a level line, keep a space between them)
+      if ((!box || clear(a, box, 0)) && placed.every((b) => clear(a, b, size * 0.5))) break;
     }
-    return place(t);
+    const at = place(t);
+    placed.push(area(at));
+    return at;
   });
 }
 

@@ -241,6 +241,12 @@ export interface PinnedComment extends CommentThread {
   y: number;
 }
 
+/** Places to a point in PowerPoint's comment positions (its old "master units"). */
+export const COMMENT_UNITS = 8;
+
+/** A pinned comment's coordinate as closely as a PowerPoint file keeps it (COMMENT_UNITS). */
+export const commentPlace = (v: number): number => Math.round(v * COMMENT_UNITS) / COMMENT_UNITS;
+
 /** A slide's comments, copied (for duplicates and the undo history). */
 export function copyPinned(list: PinnedComment[] | undefined): PinnedComment[] {
   return (list ?? []).map((c) => ({ ...c, ...(c.replies ? { replies: c.replies.map((r) => ({ ...r })) } : {}) }));

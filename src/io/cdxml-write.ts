@@ -25,7 +25,8 @@ import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
 import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
-import { laterJoinValence } from '../chem/later-joins';
+import { plainAnionEnds } from '../chem/hapto';
+import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
@@ -1377,6 +1378,9 @@ class CdxmlWriter {
     return true;
   }
 
+  /** The drawing's plainAnionEnds, once asked for. */
+  private anionEnds?: ReturnType<typeof plainAnionEnds>;
+
   /** The label an atom shows: none for a stray carbon from ChemDraw (Atom.bare), which ChemDraw draws as nothing. */
   private shownSpec(a: Atom): ReturnType<typeof labelSpec> {
     const doc = this.doc;
@@ -1385,6 +1389,9 @@ class CdxmlWriter {
     // (laid out without a mass number: ChemDraw draws it itself, from the node's Isotope, beside
     // the text placed as before)
     if (spec) delete spec.isotope;
+    // (an end the molfile writer reads as an anion, an O of an η³ carbonate, has a hydrogen less than its
+    // one bond gives: written as it would be alone, OH, it would open as a hydrogencarbonate's)
+    if (spec?.hCount && a.label === null && (this.anionEnds ??= plainAnionEnds(doc)).has(a.id)) spec.hCount--;
     return spec;
   }
 
@@ -1534,6 +1541,12 @@ class CdxmlWriter {
         if (!at || donations.has(b.id)) continue;
         const j = labelJoinAt(label, all, at, joinValence(b), otherIsMetal(this.doc, b, a.id));
         if (j.k) joins.set(b.id, { k: j.k, dative: j.gives });
+      }
+      // (a line whose atom one line at a time can't tell, the O of PhCH2OH or acetone or the S of PhCH2SMe
+      // on Pt: a dative bond from that atom, as the molfile writer has it, not from the label's first)
+      for (const [bid, { k, gives }] of metalEnds(this.doc, a.id)) {
+        donations.delete(bid);
+        if (k || gives) joins.set(bid, { k, dative: gives }); else joins.delete(bid);
       }
     }
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
@@ -2950,7 +2963,7 @@ class CdxmlWriter {
     // (not its group's name: that goes with its other settings, cdxml-more, so a group changed here isn't named from this tag)
     const { id: _, grpName: _gn, ...look } = s;
     // a frame takes what lies inside it again on opening (ids change between files)
-    if (look.frame) look.frame = { ...look.frame, atoms: [], captions: [], arrows: [], shapes: [] };
+    if (look.frame) look.frame = { ...look.frame, atoms: [], speciesAtoms: undefined, captions: [], arrows: [], shapes: [] };
     if (look.newman) look.newman = newmanForFile(this.doc, look.newman);
     if (ringPts) look.poly = ringPts.map((p) => ({ x: p.x, y: p.y }));
     // with the group's box as saved (ChemDraw rewrites BoundingBox when the group is moved), in the

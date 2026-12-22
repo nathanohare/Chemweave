@@ -407,9 +407,13 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
   // ends (at or past the right edge of the label's letters) has the dot start there and follows it
   // (moved back by the dot, the dot would sit in the label's last letter); anywhere else (beside a
   // bare atom) the sign stays where it is and the dot goes before it
+  // (the label's end on its own line, the one the bonds meet: an H stacked above or below it, wider than
+  // the head element, doesn't count, as the sign beside the head starts at the head's end: R₂PH•+)
   if (charge && circled && a.radical === 'doublet') {
     const g = charge.glyph;
-    const labelEnd = label?.glyphs.length ? Math.max(...label.glyphs.map((x) => x.dx + width(x))) : Infinity;
+    const head = label?.glyphs.find((x) => x.attach) ?? label?.glyphs[0];
+    const line = label?.glyphs.filter((x) => head && Math.abs(x.dy - head.dy) < 0.6 * Math.max(x.size, head.size)) ?? [];
+    const labelEnd = line.length ? Math.max(...line.map((x) => x.dx + width(x))) : Infinity;
     charge.glyph = { ...g, text: DOT + g.text, dx: g.dx >= labelEnd - 0.01 ? g.dx : g.dx - r.measure(DOT, g.size) };
   }
   const kind = kindIn(doc, a);
@@ -434,8 +438,8 @@ function delocalIn(doc: Doc, b: Bond): PiLook[] {
   return b.display === 'solid' && (b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) ? piLooksOf(doc, b) : [];
 }
 
-/** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order and side. */
-function mainLook(b: Bond, order: number, side: number): MainLook {
+/** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order. */
+function mainLook(b: Bond, order: number): MainLook {
   const d = b.display;
   if (b.order === 1.5 && b.circle) return d === 'bold' ? d : 'solid';
   if (d === 'dative') return d;
@@ -444,8 +448,7 @@ function mainLook(b: Bond, order: number, side: number): MainLook {
   if (order !== 2) return d;
   if (d === 'dash') return 'dashed';
   if (d === 'wavy') return b.order === 2 ? 'cross' : 'solid';
-  if (d === 'wedge' || d === 'hashWedge' || d === 'hash' || d === 'bold') return d;
-  return !side && (d === 'hollowWedge' || d === 'wavyWedge') ? d : 'solid';
+  return ['wedge', 'hashWedge', 'hash', 'bold', 'hollowWedge', 'wavyWedge'].includes(d) ? d : 'solid';
 }
 
 /**
@@ -476,7 +479,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const order = one ? 1 : b.order === 1.5 ? 2 : b.order;
   // (an either double bond is two crossed lines, whichever side its second line was on)
   const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : 0;
-  const main = ringed ? 'solid' : mainLook(b, order, side);
+  const main = ringed ? 'solid' : mainLook(b, order);
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
   const label = (a: Atom) => r.atomInfo(doc, a).boxes.length > 0;
   const bare: [boolean, boolean] = [doc.degree(p.id) > 1 && !label(p), doc.degree(q.id) > 1 && !label(q)];

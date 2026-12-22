@@ -44,7 +44,7 @@ export function readDepthShade(v: unknown): DepthShade {
 /** A structure flatter than this (a fraction of the bond length, front to back) isn't shaded. */
 const MIN_RANGE = 0.3;
 
-const cache = new WeakMap<Doc, { version: number; back: Map<number, number> }>();
+const cache = new WeakMap<Doc, { version: string; back: Map<number, number> }>();
 
 /**
  * How far back each atom of a structure with depth lies: 0 at its structure's nearest atom, 1 at
@@ -53,7 +53,7 @@ const cache = new WeakMap<Doc, { version: number; back: Map<number, number> }>()
  */
 export function depthFractions(doc: Doc): Map<number, number> {
   const had = cache.get(doc);
-  if (had && had.version === doc.version) return had.back;
+  if (had && had.version === doc.stamp) return had.back;
   const back = new Map<number, number>();
   const seen = new Set<number>();
   const L = doc.style.bondLength || 14.4;
@@ -74,7 +74,7 @@ export function depthFractions(doc: Doc): Map<number, number> {
       back.set(id, d === undefined ? 0.5 : (hi - d) / (hi - lo));
     }
   }
-  cache.set(doc, { version: doc.version, back });
+  cache.set(doc, { version: doc.stamp, back });
   return back;
 }
 

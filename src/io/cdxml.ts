@@ -5,6 +5,7 @@
 import { lineStartsIn } from './line-starts';
 import { inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
+import { plainAnionEnds } from '../chem/hapto';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -1952,6 +1953,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
     const lostStereoNicknames = new Set<string>();
+    const anionEnds = plainAnionEnds(doc);
+    const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
@@ -1968,7 +1971,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
-      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);
+      // (an OH at one end of an η³ O–C(=O)–O chain is a hydrogencarbonate's: drawn plain, that O would be a
+      // carbonate's, which has no hydrogen on a metal. With OH at both ends it is a carbonate as files
+      // written here before had it, both ends with the hydrogen their one bond gives)
+      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown) && !(hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) !== hShown);
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
       if (implicitOk && atom.z === 6) atom.showCarbon = true;
       if (!implicitOk) {
