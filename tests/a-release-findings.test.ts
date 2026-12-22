@@ -3,7 +3,7 @@
 //
 // CH3-[CH2]4-CH3 is hexane, C6H14 (PubChem CID 8058); with six CH2 it is octane, C8H18 (PubChem CID 356).
 import { describe, expect, it } from 'vitest';
-import { Contents, Doc } from '../src/model';
+import { Contents, Doc, type Shape } from '../src/model';
 import { ENERGY_DEFAULTS, EnergyData, plotFromBox, putEnergy } from '../src/design/energy';
 import { POINTS } from '../src/editor/arrange';
 import { repeatGroups } from '../src/chem/polymer';
@@ -93,12 +93,12 @@ describe('a contracted ligand kept as its anion', () => {
   });
 });
 
-/** CH3-[CH2]n-CH3 drawn flat with square brackets `tall` points past the CH2 above and below. */
-function chain(label: string, tall: number): Contents {
+/** CH3-[CH2]n-CH3 (with more CH2 after the brackets for more `atoms`) drawn flat with square brackets `tall` points past the CH2 above and below. */
+function chain(label: string, tall: number, atoms = 3): Contents {
   const d = new Doc();
   d.edit('Draw', () => {
-    const a = [0, 1, 2].map((i) => d.addAtom(i * L, 0, 6).id);
-    d.addBond(a[0], a[1], 1); d.addBond(a[1], a[2], 1);
+    const a = Array.from({ length: atoms }, (_, i) => d.addAtom(i * L, 0, 6).id);
+    for (let i = 1; i < atoms; i++) d.addBond(a[i - 1], a[i], 1);
     const [l, r] = bracketsAround({ x1: L - 5, y1: -tall, x2: L + 5, y2: tall }, 'square');
     d.addShape(l); d.addShape({ ...r, repeat: label });
   });
@@ -106,8 +106,8 @@ function chain(label: string, tall: number): Contents {
 }
 
 describe('repeat brackets of two structures at one level of an energy diagram', () => {
-  const diagram = (tall: number, second = tall) => {
-    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 12, drawn: chain(n, i ? second : tall) }, { label: 'P', g: -5 - i }] })) };
+  const diagram = (tall: number, second = tall, atoms = 3) => {
+    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 12, drawn: chain(n, i ? second : tall, atoms) }, { label: 'P', g: -5 - i }] })) };
     const doc = new Doc();
     let id = 0;
     doc.edit('Energy', () => { id = putEnergy(doc, POINTS, data, { x: 100, y: 100 }); });
@@ -154,6 +154,31 @@ describe('repeat brackets of two structures at one level of an energy diagram', 
     }
    }
   });
+
+  it('keep a structure\'s count when one of its brackets is moved or resized by hand', async () => {
+    const shift = (doc: Doc, s: Shape, x: number, y: number) => doc.updateShape(s.id, { x1: s.x1 + x, x2: s.x2 + x, y1: s.y1 + y, y2: s.y2 + y });
+    const taller = (doc: Doc, s: Shape) => { const by = s.y1 < s.y2 ? 3 : -3; doc.updateShape(s.id, { y1: s.y1 - by, y2: s.y2 + by }); };
+    type Group = ReturnType<typeof repeatGroups>[number];
+    const byHand: ((doc: Doc, g: Group) => void)[] = [
+      ...[0.5, 1, 2, 4, -1].map((x) => (doc: Doc, g: Group) => shift(doc, g.label, x, 0)), (doc, g) => shift(doc, g.label, 0, 2), (doc, g) => shift(doc, g.other, -2, 0),
+      (doc, g) => taller(doc, g.label), (doc, g) => taller(doc, g.other), (doc, g) => { shift(doc, g.label, 2, 0); shift(doc, g.other, 2, 0); },
+    ];
+    for (const tall of [6, 17]) for (const which of ['4', '6']) for (const [k, change] of byHand.entries()) {
+      const { doc, id, again } = diagram(tall);
+      doc.edit('Change', () => change(doc, repeatGroups(doc).find((g) => g.text === which)!));
+      for (let i = 0; i < 3; i++) {
+        again();
+        expect(await formulas(doc, id), `${tall} points, ${which}, change ${k}, drawn again ${i + 1}`).toEqual(BOTH);
+        expect(held(doc)).toEqual(ONE_EACH);
+      }
+    }
+    // (the closing bracket dragged over one more CH2 of a chain of six: CH3-[CH2CH2]n-CH2CH2CH3, C12H26 and C16H34 for 4 and 6)
+    for (const [which, at, now] of [['4', 0, 'C12H26'], ['6', 1, 'C16H34']] as const) {
+      const { doc, id, again } = diagram(17, 17, 6);
+      doc.edit('Change', () => shift(doc, repeatGroups(doc).find((g) => g.text === which)!.label, L, 0));
+      for (let i = 0; i < 3; i++) { again(); expect((await formulas(doc, id))[at]).toBe(now); }
+    }
+  }, 60_000);
 
   it('are not doubled when a structure is deleted and drawn again with another level', async () => {
     for (const tall of [6, 17]) for (const which of [0, 1]) {
