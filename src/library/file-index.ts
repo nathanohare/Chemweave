@@ -45,9 +45,13 @@ export interface IndexedFile {
  */
 export const INDEX_VERSION = 8;
 
-/** The files a search couldn't read, for its status line: each name, with "has a password" for a password-protected file. */
+/**
+ * The files a search couldn't read, for its status line: each name, with "has a password" for a
+ * password-protected file. Those come first, as they can be read once their password is taken off.
+ */
 export function failedList(failed: { path: string; why: string }[], name: (path: string) => string, most = 3): string {
-  return failed.slice(0, most).map((f) => (f.why === PASSWORD_NOTE ? `${name(f.path)} (has a password)` : name(f.path))).join(', ') + (failed.length > most ? '…' : '');
+  const locked = failed.filter((f) => f.why === PASSWORD_NOTE), others = failed.filter((f) => f.why !== PASSWORD_NOTE);
+  return [...locked, ...others].slice(0, most).map((f) => (f.why === PASSWORD_NOTE ? `${name(f.path)} (has a password)` : name(f.path))).join(', ') + (failed.length > most ? '…' : '');
 }
 
 export interface FileIndex {

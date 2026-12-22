@@ -9,7 +9,7 @@ import {
   type CalcHistoryItem, type Given,
 } from '../chem/lab-calc';
 import type { LabCalcLook } from '../chem/analysis-prefs';
-import { FloatBox, windowFoot } from './float-box';
+import { FloatBox } from './float-box';
 import { addInfo } from './info-tip';
 import { popupHost } from './popup-host';
 
@@ -284,10 +284,8 @@ export class LabCalculatorPane {
       const w = this.box.el.offsetWidth || 296;
       const x = Math.max(8, Math.min(Math.max(nr.right - w, window.innerWidth - w - 16), window.innerWidth - w - 8));
       const y = Math.max(8, rr.bottom + 8);
-      this.box.el.style.left = `${Math.round(x)}px`;
-      this.box.el.style.top = `${Math.round(y)}px`;
-      // (not over the status bar, as the other floating panes)
-      this.box.el.style.maxHeight = `${Math.max(160, Math.round(windowFoot() - y - 10))}px`;
+      // (through the pane, so it stays here when the window is resized)
+      this.box.moveTo(Math.round(x), Math.round(y));
     }
     if (!wasOpen) this.opts.onOpenChange?.(true);
     this.focusFirst();

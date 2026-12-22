@@ -4,6 +4,7 @@
 // the same folder (OneDrive, a lab drive) can both change it: each save merges what is on disk
 // with what changed here, item by item, the newer change winning (see mergeLibraries).
 
+import { withoutBom } from '../text/bom';
 import { cleanRef, findDuplicate, newRefId, type Reference } from '../document/references';
 import type { Contents } from '../model';
 import { formulaCharacters } from '../chem/formula';
@@ -231,12 +232,12 @@ function cleanCollection(raw: unknown, now = Date.now()): LibCollection | null {
   return out;
 }
 
-/** The library from its file's text (an empty library when there is none or it can't be read). */
+/** The library from its file's text (an empty library when there is none or it can't be read: check libraryTextProblem first, or a damaged file is taken for an empty library). */
 export function parseLibrary(text: string | null | undefined): LibraryData {
   if (!text) return emptyLibrary();
   let raw: Record<string, unknown>;
   try {
-    raw = JSON.parse(text) as Record<string, unknown>;
+    raw = JSON.parse(withoutBom(text)) as Record<string, unknown>;
   } catch {
     return emptyLibrary();
   }
@@ -263,13 +264,13 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
 const LIBRARY_VERSION = 1;
 
 /**
- * Why a library file's text can't be saved over (merged with this computer's library and written
+ * Why a library file's text can't be read or saved over (merged with this computer's library and written
  * again), or null when it can: it must be JSON holding a library of a version this app knows, as
  * reading anything else would drop what it holds that the app doesn't know.
  */
 export function libraryTextProblem(text: string): string | null {
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { return 'the file there is damaged, so it was left as it is'; }
+  try { raw = JSON.parse(withoutBom(text)); } catch { return 'the file there is damaged, so it was left as it is'; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'the file there is damaged, so it was left as it is';
   const o = raw as Record<string, unknown>;
   // (a version that isn't a number, "1" or null, is a damaged file, not a newer one)

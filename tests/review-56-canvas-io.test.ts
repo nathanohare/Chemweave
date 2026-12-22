@@ -21,7 +21,7 @@ import { savedMolfile, speciesMolfiles, toMolfile } from '../src/chem/molfile';
 import { structures } from '../src/cli/ops';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
-import { addMolfile, molNoteSentences, queryNotes, queryNoteText } from '../src/io/chem-formats';
+import { addMolfile, drawnLeftOut, molNoteSentences, queryNotes, queryNoteText } from '../src/io/chem-formats';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
 import { flatten3D, flattenNote, is3D } from '../src/io/molfile-3d';
 import { molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
@@ -161,7 +161,7 @@ describe('a molfile pasted into a Smart Scheme species box', () => {
       holder = slotToHolder(doc, m, id, 1)!;
     });
     const said: string[] = [];
-    const deps = { doc, Doc, addMolfile, editor: ed, chem, molfileOrSmiles, ownMolfile, is3D, flatten3D, flattenNote, sameDrawing: here, flash: (t: string) => said.push(t), cxLeftOutNote: () => '',
+    const deps = { doc, Doc, addMolfile, editor: ed, chem, molfileOrSmiles, ownMolfile, is3D, flatten3D, flattenNote, sameDrawing: here, flash: (t: string) => said.push(t), drawnLeftOut, cxLeftOutNote: () => '',
       structureDoc, labelsAllowPaste: async () => true, askStereoGroups: async () => 'renumber', isEmpty: () => false };
     const run = (over: Record<string, unknown> = {}) => runnable<(h: number, got: unknown) => Promise<string>>(mainBody('function addNamed(') + mainBody('function molContents(') + mainBody('async function pasteIntoSpeciesBox('), 'pasteIntoSpeciesBox', { ...deps, ...over });
     return { doc, holder, said, run };

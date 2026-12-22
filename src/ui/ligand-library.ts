@@ -12,6 +12,7 @@ import { templateById } from '../chem/templates';
 import { templateIcon } from './template-icons';
 import { svgNode } from './svg-node';
 import { windowOpened } from './window-open';
+import { keepAboveFoot } from './float-box';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -113,6 +114,7 @@ export class LigandLibraryWindow {
     this.showFamilies();
     this.fill();
     d.show();
+    keepAboveFoot(d);
     windowOpened(d);
     this.search.focus();
   }

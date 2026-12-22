@@ -16,7 +16,7 @@
 // Everything here works in units of one bond length.
 
 import type { Vec } from '../geom';
-import { add, sub, mul, dist, cross, angleOf, fromAngle, distToSegment } from '../geom';
+import { add, sub, mul, dist, cross, angleOf, fromAngle, distToSegment, inPolygon } from '../geom';
 
 export interface UntangleInput {
   /** Neighbours of each atom (indexes), the whole structure. */
@@ -190,15 +190,6 @@ function polygonOn(p: Vec, q: Vec, n: number, side: number): Vec[] {
   while (step > Math.PI) step -= 2 * Math.PI;
   while (step < -Math.PI) step += 2 * Math.PI;
   return Array.from({ length: n }, (_, i) => (i === 0 ? p : i === 1 ? q : add(c, fromAngle(a0 + i * step, R))));
-}
-
-export function inPolygon(p: Vec, poly: Vec[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i], b = poly[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
 }
 
 /** Do segments p–q and r–s cross (not just touch at the ends)? */

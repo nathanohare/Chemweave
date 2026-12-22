@@ -18,6 +18,10 @@ import { liftCaptions } from '../src/si/object-captions';
 import { SiMode } from '../src/ui/si-mode';
 import { SiRichBox } from '../src/ui/si-rich';
 import { placeholderText } from '../src/si/object-captions';
+import { dropTimersAtEnd } from './pending-timers';
+
+// (a box typed in and not left saves 700 ms later: after the last test, with no page left)
+dropTimersAtEnd();
 
 const TABLE = 't-example';
 const FIGURE = 'f-example';

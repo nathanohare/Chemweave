@@ -13,9 +13,12 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
-import { defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { ADDUCT_TYPED_KEY, ROTATION_NM, rotationWavelength, defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
+import { noIntegralText } from '../chem/nmr/check';
+import { NON_METALS } from '../text/charge-digits';
+import { headingInText, nearHeading } from './nmr-heading';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
 import { sha } from '../sha';
 import { isFloat } from './pyjson';
@@ -377,6 +380,27 @@ export function hrmsTolerance(settings: Json): number {
   return Number.isFinite(n) && n > 0 ? n : 5;
 }
 
+/**
+ * For an M formula that ends in a count and one sign with no space, "Fe2+": the count is read as atoms with a
+ * charge of 1, and could be meant as the charge. How to write the charge; '' when there is no doubt: another form, an
+ * ordinary organic ion ("C12H12N2+"), or a count the structure bears out. `facts`: the structure's.
+ */
+export function chargeCountHint(formula: string, facts: MolFacts | null): string {
+  const t = formula.trim();
+  const m = /([A-Z][a-z]?)([2-9])([+\-−–⁺⁻])$/.exec(t);
+  // (an alkali metal has no charge but 1+: "Na2+" is two of them)
+  if (!m || ['Li', 'Na', 'K', 'Rb', 'Cs'].includes(m[1])) return '';
+  let asCount: [chem.Counts, number], asCharge: [chem.Counts, number];
+  const sign = '+⁺'.includes(m[3]) ? '+' : '−', digit = m[2];
+  const rewritten = `${t.slice(0, -2)} ${digit}${sign}`;
+  try { asCount = chem.parseMFormulaAndCharge(t); asCharge = chem.parseMFormulaAndCharge(rewritten); } catch (e) { if (e instanceof ChemError) return ''; throw e; }
+  const known = [...(facts?.info ? [facts.info] : []), ...(facts?.pieces ?? []).map((p) => p.info)];
+  const drawn = (c: chem.Counts): boolean => known.some((k) => chem.sameFormula(k.counts, c));
+  if (drawn(asCount[0])) return '';
+  if (!drawn(asCharge[0]) && NON_METALS.has(m[1])) return '';
+  return `Read as ${digit} ${m[1]} with a charge of 1${sign}. For one ${m[1]} with a charge of ${digit}${sign}, type “${rewritten}”.`;
+}
+
 /** How the problem of a typed cation M formula with a counter-ion loss begins (its own warning key). */
 const TYPED_CATION = 'The typed M formula';
 
@@ -522,6 +546,12 @@ function nmrReading(text: string): NmrReading {
   return { get peaks() { return peaks(); }, get header() { return header(); }, get frequency() { return frequency(); } };
 }
 
+/** A peak as the integration warning names it: its shift, or its range from high to low. */
+const shownShift = (p: nmr.Peak): string => {
+  const f = (v: number): string => v.toFixed(2).replace(/^-(?=0\.00$)/, '').replace('-', '−');
+  return p.end === null ? f(p.shift) : `${f(Math.max(p.shift, p.end))}–${f(Math.min(p.shift, p.end))}`;
+};
+
 function largeJMessage(r: Json, large: nmr.Coupling[], fpAtoms: string[]): string {
   const label = r.label ? ` (${r.label})` : '';
   const listed = (vs: nmr.Coupling[]): string => {
@@ -589,12 +619,16 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const salt = sp?.automatic && !sp.key && sp.automatic !== sp.choices![1] ? chem.speciesLabel(sp.info) : null;
     const base = hrmsFp(smiles, value, tol);
     const f: Fp = salt === null ? base : (() => { let got: string | null = null; return () => (got ??= fp(base(), salt)); })();
-    const old: Fp = salt === null ? later(smiles, value, tol) : '';
+    // (without the typed mark, which SI Assistant's values never have)
+    const { [ADDUCT_TYPED_KEY]: _mark, ...asStored } = value;
+    const old: Fp = salt === null ? later(smiles, asStored, tol) : '';
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
     const [hrms, problem] = compoundHrms(project, c, facts);
     // (EI gives the radical ion: an [M+H]+ in the Adduct box is most often the one new pages used to come with)
-    const eiHint = hrms && outOfTolerance(hrms) && eiIonization(partText(value.ionization)) && partText(value.adduct).trim() === '[M+H]+'
-      ? ` The ionization is EI, which gives ${chem.adductDisplay(defaultAdduct(partText(value.ionization).trim()))}: clear the Adduct box to use it.` : '';
+    // (and negative ESI the deprotonated one)
+    const byIon = defaultAdduct(partText(value.ionization).trim());
+    const eiHint = hrms && outOfTolerance(hrms) && byIon !== '[M+H]+' && partText(value.adduct).trim() === '[M+H]+'
+      ? ` The ionization is ${eiIonization(partText(value.ionization)) ? 'EI' : 'negative ESI'}, which gives ${chem.adductDisplay(byIon)}: clear the Adduct box to use it.` : '';
     if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem + eiHint, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
     const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
     if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
@@ -659,11 +693,14 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       }
       if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
         const total = nmr.protonCount(linesOf(r, i), readings[i].peaks);
+        // (a peak with no integral counts as 0 H, and is said, as Check NMR Data says it; in a list with none at all there is no total)
+        const bare = total ? nmr.noIntegral(readings[i].peaks) : [];
+        const gap = bare.length ? ` ${noIntegralText(bare.map(shownShift))}` : '';
         if (total && Math.abs(total - facts.hTotal) > 0.05) {
           let note = '';
           if (facts.hExch && Math.abs(facts.hTotal - total - facts.hExch) <= 0.05) note = ` The difference matches the ${facts.hExch} NH/OH hydrogen${facts.hExch !== 1 ? 's' : ''}, which often exchange and are not seen.`;
-          out.push(w('h1', 'nmr', `¹H NMR${label} integrations add up to ${pyG(total)} H; the structure has ${facts.hTotal} H.${note}`, `h1:${rid}`, later(text, smiles)));
-        }
+          out.push(w('h1', 'nmr', `¹H NMR${label} integrations add up to ${pyG(total)} H; the structure has ${facts.hTotal} H.${note}${gap}`, `h1:${rid}`, later(text, smiles)));
+        } else if (gap) out.push(w('h1', 'nmr', `¹H NMR${label}:${gap}`, `h1:${rid}`, later(text, smiles)));
       }
     });
   }
@@ -702,6 +739,19 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const large = nmr.couplings(linesOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
+
+  // 4c. a heading printing doesn't read as one ("1h nmr", "H NMR"): the report would print under two
+  reports.forEach((r, i) => {
+    // (read from the text as stored, as printing reads it)
+    const near = headingInText(partText(r.text)) ? null : nearHeading(partText(r.text));
+    if (near) out.push(w('nmr_heading', 'nmr', `The report starts with “${near.heading}”, which isn't read as a heading, so it prints under a second one. Write it as “${near.nucleus} NMR”, or leave the heading out.`, `nmr_heading:${idOf(r, i)}`, later(near.heading)));
+  });
+
+  // 4d. a rotation's wavelength that is none a polarimeter has ("0", "5460")
+  if (keys.has('rotation')) {
+    const nm = partText(obj(values.rotation).wavelength).trim();
+    if (nm && !rotationWavelength(nm)) out.push(w('rotation', 'rotation', `“${nm.slice(0, 20)}” is not a wavelength a rotation is measured at (${ROTATION_NM[0]} to ${ROTATION_NM[1]} nm). Leave λ empty for the sodium D line.`, 'rotation:wavelength', later(nm)));
+  }
 
   // 5. yield
   if (keys.has('yield') && info) {

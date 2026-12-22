@@ -124,8 +124,9 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     expect(entryPath('sections/Scheme 1: overview.cdxml')).toBe('sections/Scheme 1_ overview.cdxml');
     expect(entryPath('NUL/x.txt')).toBe('_NUL/x.txt');
     expect(entryPath('AUX/C:notes.txt')).toBe('_AUX/C_notes.txt');
-    expect(entryPath('/etc/passwd')).toBeNull();
-    expect(entryPath('C:/x.txt')).toBeNull();
+    // (kept inside the project, as the Windows app keeps them: maintainer, 2026-12-21)
+    expect(entryPath('/etc/passwd')).toBe('etc/passwd');
+    expect(entryPath('C:/x.txt')).toBe('C_/x.txt');
     expect(entryPath('./x.txt')).toBe('x.txt');
     expect(entryPath('../evil.txt')).toBeNull();
     expect(entryPath('folder/')).toBeNull();
