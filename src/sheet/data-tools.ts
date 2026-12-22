@@ -849,7 +849,12 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       switch (o.what) {
         case 'all': style = s.pastedStyle(r, c, from?.style, lined); break;
         case 'no-borders': style = s.pastedStyle(r, c, from?.style && noBorders(from.style), lined); break;
-        case 'formulas-numfmt': case 'values-numfmt': style = { ...old?.style, numFmt: from?.style?.numFmt }; break;
+        case 'formulas-numfmt': case 'values-numfmt': {
+          // (a cell formatted by its column, row or block keeps that look, with the copied number format)
+          const { numFmt: was, ...look } = s.baseStyle(r, c) ?? {}, numFmt = from?.style?.numFmt;
+          style = numFmt === was ? old?.style : numFmt ? { ...look, numFmt } : look;
+          break;
+        }
         default: style = old?.style;
       }
       if (op && (o.what === 'formulas' || o.what === 'values')) style = old?.style;
