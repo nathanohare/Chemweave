@@ -22,7 +22,7 @@ import { touchOn } from './touch-ui';
 import { placeTextMenu } from './text-menu';
 import { buildTextBar, type TextBar } from './text-bar';
 import { applyFormat } from '../text/format';
-import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 
 /** What the editor needs from the drawing it sits on. */
 export interface EditorHost {
@@ -767,7 +767,7 @@ export class CaptionEditor {
     this.plainPaste = false;
     // (after a drawing copied here that the browser would not put on the clipboard, the text still there is
     // from before the copy: never pasted, as Paste elsewhere refuses it; coordinators #1164, from #1126)
-    if (copyWasRefused()) { this.h.refused?.('There is no text to paste: the drawing copied last has none.'); return; }
+    if (copyWasRefused()) { this.h.refused?.(NO_TEXT_IN_DRAWING); return; }
     const data = e.clipboardData;
     if (!data) return;
     const html = plain ? '' : data.getData('text/html');

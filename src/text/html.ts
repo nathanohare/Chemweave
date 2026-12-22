@@ -253,7 +253,7 @@ const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'T
 const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
 
 /** CSS colour → #rrggbb (or null for black and anything unreadable). */
-function cssColor(v: string): string | null {
+export function cssColor(v: string): string | null {
   v = v.trim().toLowerCase();
   let m = /^#([0-9a-f]{3})$/.exec(v);
   if (m) v = '#' + [...m[1]].map((c) => c + c).join('');
@@ -274,7 +274,7 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
-function styleDecl(el: Element, prop: string): string | null {
+export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   for (const part of s.split(';')) {

@@ -98,6 +98,15 @@ export function deleteRange(runs: TextRun[], start: number, end: number): TextRu
   return replaceRange(runs, start, end, []);
 }
 
+/** What changed from one text to another: `start` to `end` of the old one, with `tail` characters the same after it in both. */
+export function changedRange(was: string, now: string): { start: number; end: number; tail: number } {
+  const max = Math.min(was.length, now.length);
+  let start = 0, tail = 0;
+  while (start < max && was[start] === now[start]) start++;
+  while (tail < max - start && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  return { start, end: was.length - tail, tail };
+}
+
 /**
  * The runs with their text changed to `text` (typed in a plain box, such as the Outline View):
  * the characters that stayed keep their look (the italic n of n-BuLi), and new ones take the look
@@ -107,11 +116,7 @@ export function retextRuns(runs: TextRun[], text: string, fallback: RunStyle = {
   const was = plainText(runs);
   if (was === text) return runs;
   if (!text) return [];
-  let p = 0;
-  const max = Math.min(was.length, text.length);
-  while (p < max && was[p] === text[p]) p++;
-  let q = 0;
-  while (q < max - p && was[was.length - 1 - q] === text[text.length - 1 - q]) q++;
+  const { start: p, tail: q } = changedRange(was, text);
   const like = charStyle(runs, p - 1) ?? charStyle(runs, was.length - q) ?? (runs[0] ? styleOf(runs[0]) : fallback);
   // (not part of a citation before it, whose text is put back as its number, nor of a field, a
   // tracked change or a link or comment that ends there: as typed on the slide)

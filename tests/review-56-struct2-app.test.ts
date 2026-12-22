@@ -11,6 +11,7 @@ import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { plainMeasure } from '../src/chem/reaction';
+import { rightOfEverything } from '../src/live/painted';
 import { plainText } from '../src/richtext';
 import { rowNumbers, rowsForLabels } from '../src/chem/rgroup';
 import { combinations, splitChoices, validPick } from '../src/chem/markush';
@@ -55,7 +56,7 @@ describe('Expand Generic Structure with the R-Group Table\'s compounds', () => {
       genericSites: () => [{ kind: 'rgroup', label: 'R1', atoms: [ids[0]] }, { kind: 'rgroup', label: 'R2', atoms: [ids[2]] }],
       rGroupLast: { rows: saved, labels: ['R1', 'R2'], prefix: '' }, rowsForLabels, rowNumbers, combinations, splitChoices, validPick,
       ask: async () => ({ mode: 'table', prefix, dedupe: 'false' }), buildVariant: () => ({ atoms: new Map([[1, {}]]) }), structureBox: () => null,
-      drawCopies: (_d: Doc, _i: number[], v: unknown[]) => v.map(() => [ids[0]]), measureText: () => 0,
+      drawCopies: (_d: Doc, _i: number[], v: unknown[]) => v.map(() => [ids[0]]), measureText: () => 0, rightOfEverything,
       lookCaption: (_d: Doc, _r: string, _a: unknown, runs: { text: string }[]) => { said.push(plainText(runs)); return { x: 0, y: 0, runs, justify: 'left' }; }, placeAttached: () => {},
     });
     await expand();

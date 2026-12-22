@@ -285,7 +285,7 @@ describe('floating toolboxes', () => {
     // (as placing does: the toolboxes are drawn again, which looks for covered ones again)
     const self = {
       found: new Set(['arrange']), frames: new Map([['arrange', f], ['details', details]]), hooks: { get: () => ({ places }) },
-      workRect: () => rect(0, 0, 1000, 700), place: () => { if (++placed < 50) priv.clearFound.call(self); },
+      workRect: () => rect(0, 0, 1000, 700), sideColumn: () => [], place: () => { if (++placed < 50) priv.clearFound.call(self); },
       findRoom: (id: string) => (Toolboxes.prototype as unknown as { findRoom: (this: unknown, id: string) => void }).findRoom.call(self, id),
     };
     priv.clearFound.call(self);
