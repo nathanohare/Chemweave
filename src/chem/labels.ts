@@ -3,6 +3,7 @@
 
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
+import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
@@ -730,6 +731,8 @@ export interface LabelBond {
   x: number; y: number; len?: number; spread?: number; far?: boolean;
   /** The rings the bond is in, as their atoms' places from the atom (looked up only for a charge kept outside rings). */
   rings?: Vec[][];
+  /** How far to the side each line of a multiple bond runs, along the normal of the way it leaves (for a charged atom). */
+  lines?: number[];
   /** How much further to each side than a plain line the bond is drawn at this atom (a wedge's wide end). */
   wide?: number;
   /** Where the sign of a charged atom at the far end is, from this atom: a charge moved by the settings keeps off it. */
@@ -771,6 +774,8 @@ export function labelBonds(doc: Doc, a: Atom, signs = true): LabelBond[] {
     const far = !!n.label || n.z !== 6 || !!n.showCarbon || !!n.isotope;
     const half = bondEndHalf(doc.style, b, a.id), wide = Math.max(0, half - (doc.style.lineWidth * k) / 2);
     out.push({ x: (n.x - a.x) / l, y: (n.y - a.y) / l, len: l, spread: half + (b.order >= 1.5 ? gap : 0), far, ...(wide > 0 ? { wide } : {}) });
+    const lines = a.charge && !a.hideCharge ? lineOffsets(doc, b, a, gap) : undefined;
+    if (lines) out[out.length - 1].lines = lines;
     // (of two charged atoms the later one gives way, so they don't both move)
     if (signs && (chargePrefs.clear || chargePrefs.outside) && a.charge && n.charge && n.id < a.id) {
       const sign = signOf(doc, n);
@@ -1072,7 +1077,8 @@ export function chargeInk(text: string, x: number, dy: number, s: number, measur
 /**
  * Where a label's charge goes. Its place is raised after the label (N⁺), as in ChemDraw, and a
  * bond that runs under it is cut short there. Only when that would leave almost nothing of a
- * bond (short bonds, or a label at the far end too: a bent C=N⁺=N⁻) does it move, to the first
+ * bond, or of one line of a multiple bond (short bonds, or a label at the far end too: a bent
+ * C=N⁺=N⁻, some turns of a nitro group), does it move, to the first
  * of above the atom, raised before the label, lowered after it, below the atom or lowered
  * before it that no bond runs under, else to wherever leaves the most of the bonds. With
  * `chargePrefs` it also moves off any bond that would run into it, or out of the atom's rings (chargeAround).
@@ -1089,12 +1095,14 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   // whether any line of a bond comes within `room` of it
   const cut = 0.12 * size, farCut = 0.7 * size;
   const grow = (r: Rect, m: number): Rect => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m });
+  // half a line's width, half a capital letter and the margin round it, and this label's letters with theirs
+  const half = 0.03 * size, margin = 0.16 * size, reach = 0.36 * size, letters = boxes.map(boxInk);
   // (a neighbor's sign closer than this reads as one with it)
   const signs = bonds.flatMap((b) => b.sign ?? []).map((r) => grow(r, 0.15 * size));
   const atSign = (p: { x: number; dy: number }) => signs.length > 0 && chargeInk(text, p.x, p.dy, s, measure).some((r) => signs.some((o) => rectsOverlap(r, o)));
   const cost = (p: { x: number; dy: number }, room = CHARGE_ROOM * size, of = bonds) => {
     const ink = chargeInk(text, p.x, p.dy, s, measure);
-    let worst = 0, widest = 0, touches = false;
+    let worst = 0, widest = 0, lost = 0, touches = false;
     for (const b of of) {
       const l = b.len ?? 0;
       if (l <= 0) continue;
@@ -1106,8 +1114,18 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
         worst = Math.max(worst, passParam({ x: 0, y: 0 }, q, grow(r, cut)) + end);
       }
       if (b.wide) widest = Math.max(widest, inkCut({ x: 0, y: 0 }, q, ink.map(boxInk), cut, room + sp) + end);
+      // each line of a multiple bond is cut on its own: how much of the piece between the labels goes
+      // (the far label taken as one capital letter)
+      const free = b.lines ? inkCut({ x: 0, y: 0 }, q, letters, margin) : 0;
+      const stop = b.lines && b.far ? 1 - inkCut(q, { x: 0, y: 0 }, [boxInk({ x1: q.x - reach, y1: q.y - reach, x2: q.x + reach, y2: q.y + reach })], margin) : 1;
+      for (const o of b.lines ?? []) {
+        const from = { x: -b.y * o, y: b.x * o }, to = { x: from.x + q.x, y: from.y + q.y };
+        const start = Math.max(0, ...ink.filter((r) => passParam(from, to, grow(r, room + half)) > 0).map((r) => passParam(from, to, grow(r, cut))));
+        if (start <= 0) continue;
+        if (stop > free) lost = Math.max(lost, (start - free) / (stop - free));
+      }
     }
-    return { worst, widest, touches };
+    return { worst, widest, lost, touches };
   };
   const first = cost(home);
   /** The clear place nearest the usual one, out of the way of the neighbors' signs where there is one. */
@@ -1127,7 +1145,8 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
     if (clear) return clear;
   }
   // (a wedge's wide end needs more room: past 0.92 there is no bond left to cut back, and it would cover the sign)
-  if (first.worst <= 0.8 && first.widest <= 0.92) return home;
+  // (two lines of a double bond with one cut to about a third read as a single bond)
+  if (first.worst <= 0.8 && first.widest <= 0.92 && first.lost <= 0.55) return home;
   const raised = home.dy, lowered = baseline + size * 0.22;
   const spots = [
     dir !== 'up' && { x: -w / 2, dy: top - 0.05 * size },
@@ -1136,11 +1155,11 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
     dir !== 'down' && { x: -w / 2, dy: bottom + CAP * s + 0.05 * size },
     { x: left - w, dy: lowered },
   ].filter((p): p is { x: number; dy: number } => !!p);
-  let best = home, bestCut = Math.max(first.worst, first.widest);
+  let best = home, bestCut = Math.max(first.worst, first.widest, first.lost);
   for (const p of spots) {
     const c = cost(p);
     if (!c.touches) return p;
-    const most = Math.max(c.worst, c.widest);
+    const most = Math.max(c.worst, c.widest, c.lost);
     if (most < bestCut) { best = p; bestCut = most; }
   }
   return best;

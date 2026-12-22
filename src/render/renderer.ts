@@ -17,6 +17,7 @@ import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygo
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
+import { chainSide } from '../chem/double-bond-side';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
@@ -652,17 +653,7 @@ export class Renderer {
           if (!right || !left) side = right ? 1 : -1;
           else side = right.doubles !== left.doubles ? (right.doubles > left.doubles ? 1 : -1) : right.size !== left.size ? (right.size < left.size ? 1 : -1) : -1;
         } else {
-          // Outside rings: centred at the end of a chain with two bonds at one atom (a ketone) or
-          // none (ethene), otherwise on the side with more substituents, and on the left if even.
-          const n1 = doc.neighbors(p.id).filter((x) => x.id !== q.id);
-          const n2 = doc.neighbors(q.id).filter((x) => x.id !== p.id);
-          const others = [...n1, ...n2];
-          if ((n1.length === 0 || n2.length === 0) && others.length !== 1) side = 0;
-          else {
-            let s = 0;
-            for (const o of others) s += Math.sign(dot(sub(o, p), nrm));
-            side = s === 0 ? -1 : Math.sign(s);
-          }
+          side = chainSide(doc, p, q);
         }
       }
       c.side = side;

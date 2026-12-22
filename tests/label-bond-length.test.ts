@@ -196,6 +196,51 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
     } finally { chargePrefs.clear = false; }
   }));
 
+  it('nitro, azoxy, diazonium and azide: a charge never cuts one line of a multiple bond down to a dot, so it still reads as one', () => withMeasure(measure, () => {
+    // (atoms as [angle from the N⁺, element, charge, bond order], and one more on the first of them)
+    const groups: Record<string, { round: [number, number, number, 1 | 2 | 3][]; end?: number }> = {
+      nitro: { round: [[0, 8, 0, 2], [120, 8, -1, 1], [240, 6, 0, 1]] },
+      azoxy: { round: [[0, 7, 0, 2], [120, 8, -1, 1], [240, 6, 0, 1]], end: 60 },
+      'azoxy, other way': { round: [[0, 7, 0, 2], [120, 8, -1, 1], [240, 6, 0, 1]], end: -60 },
+      diazonium: { round: [[0, 7, 0, 3], [180, 6, 0, 1]] },
+      azide: { round: [[0, 7, 0, 2], [180, 7, -1, 2]], end: 60 },
+    };
+    for (const [name, { round, end }] of Object.entries(groups)) for (let d = 0; d < 360; d += 2) {
+      const doc = new Doc();
+      const n = doc.edit('Draw', () => {
+        const n = doc.addAtom(0, 0, 7, { charge: 1 });
+        round.forEach(([deg, z, charge, order], i) => {
+          const v = at(d + deg), x = doc.addAtom(v.x, v.y, z, { charge });
+          doc.addBond(n.id, x.id, order);
+          if (!i && end !== undefined) { const w = at(d + end); doc.addBond(x.id, doc.addAtom(v.x + w.x, v.y + w.y).id, 1); }
+        });
+        return n;
+      });
+      const r = new Renderer(noCanvas, noCanvas);
+      for (const b of doc.bonds.values()) if (b.order > 1) {
+        // how long each line along the bond is, by how far to the side of the atoms it runs
+        const o = doc.atoms.get(b.a2)!, ux = (o.x - n.x) / L, uy = (o.y - n.y) / L, lines: { off: number; long: number }[] = [];
+        let px = 0, py = 0;
+        const path = {
+          moveTo: (x: number, y: number) => { px = x; py = y; },
+          lineTo: (x: number, y: number) => {
+            const long = Math.hypot(x - px, y - py), off = (x - n.x) * uy - (y - n.y) * ux;
+            if (long > 1e-6 && Math.abs((x - px) * uy - (y - py) * ux) < 0.05 * long) {
+              const same = lines.find((l) => Math.abs(l.off - off) < 0.8);
+              if (same) same.long = Math.max(same.long, long); else lines.push({ off, long });
+            }
+            px = x; py = y;
+          },
+          closePath: () => {}, arc: () => {}, quadraticCurveTo: () => {},
+        };
+        (r as unknown as { bondPaths: (...a: unknown[]) => void }).bondPaths(doc, b, doc.atoms.get(b.a1), o, { thin: path, bold: path, dashed: path, fills: path, tips: path });
+        const ls = lines.map((l) => l.long);
+        expect(ls.length, `${name} at ${d}`).toBe(b.order);
+        expect(Math.min(...ls) / Math.max(...ls), `${name} at ${d}`).toBeGreaterThan(0.33);
+      }
+    }
+  }));
+
   it('leaves the atoms where they are', () => withMeasure(measure, () => {
     const { x } = drawn(45, 8);
     expect(Math.hypot(x.x - 100, x.y - 100)).toBeCloseTo(L, 9);
