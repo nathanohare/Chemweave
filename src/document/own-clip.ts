@@ -140,7 +140,7 @@ const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'),
 const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
 const justify = oneOf('left', 'center', 'right', 'justify');
 const cell = obj({
-  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', valign: oneOf('center', 'bottom'),
+  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', valign: oneOf('center', 'bottom'), textDir: oneOf('tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV'),
   fig: size, borders: obj({ top: line, bottom: line, left: line, right: line }),
   pad: obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }),
 }, 'runs');

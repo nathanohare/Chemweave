@@ -232,3 +232,9 @@ export const WORD_HIGHLIGHTS: Record<string, string> = {
   darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000',
   darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff',
 };
+
+const TEXT_DIRS = { tbRl: 'tbRl', btLr: 'btLr', lrTbV: 'lrTbV', tbRlV: 'tbRlV', tbLrV: 'tbLrV', rl: 'tbRl', lr: 'btLr', tbV: 'lrTbV', rlV: 'tbRlV', lrV: 'tbLrV' } as const;
+/** The way a cell's text runs (ST_TextDirection, ECMA-376 Part 1, 17.18.93, and Part 4, 14.11.7 for the names Word writes): Word's name for it, none for across the cell. */
+export function textDirection(v: string | null | undefined): (typeof TEXT_DIRS)[keyof typeof TEXT_DIRS] | undefined {
+  return v && Object.hasOwn(TEXT_DIRS, v) ? TEXT_DIRS[v as keyof typeof TEXT_DIRS] : undefined;
+}
