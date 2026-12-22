@@ -13,7 +13,7 @@ import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, 
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
+import { labelBonds, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
@@ -49,7 +49,7 @@ import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
 import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
-import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
@@ -1547,6 +1547,14 @@ class CdxmlWriter {
       else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0)));
       return;
     }
+    // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile
+    // writer has it: as C=O with a dative bond out, a reader's valence rule makes it formaldehyde)
+    if (!a.group && !ext && donations.size && isCarbonylLabel(label)) {
+      n.removeAttribute('Element');
+      n.setAttribute('NodeType', 'Fragment');
+      n.insertBefore(this.innerFragment(a, CARBONYL_LIGAND, donations), n.firstChild);
+      return;
+    }
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
     const inner = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
@@ -1662,7 +1670,7 @@ class CdxmlWriter {
     ];
     if (changes.every(([, was, now]) => was === now)) return;
     const points = new Set(kids(f).filter((e) => e.nodeName === 'n' && e.getAttribute('NodeType') === 'ExternalConnectionPoint').map((e) => e.getAttribute('id')));
-    const own = kids(f).filter((e) => e.nodeName === 'n' && !points.has(e.getAttribute('id')) && (!e.getAttribute('NodeType') || e.getAttribute('NodeType') === 'Element') && labelMarksGoTo(a.z, Number(e.getAttribute('Element') ?? 6)));
+    const own = kids(f).filter((e) => e.nodeName === 'n' && !points.has(e.getAttribute('id')) && (!e.getAttribute('NodeType') || e.getAttribute('NodeType') === 'Element') && labelMarksGoTo(a.z, Number(e.getAttribute('Element') ?? 6), a.group ? null : a.label, a.isotope ?? 'radical'));
     const joined = new Set(kids(f).filter((e) => e.nodeName === 'b').flatMap((b) => [[b.getAttribute('B'), b.getAttribute('E')], [b.getAttribute('E'), b.getAttribute('B')]]).filter(([p]) => points.has(p)).map(([, q]) => q));
     const at = own.find((e) => joined.has(e.getAttribute('id'))) ?? own[0];
     if (!at) return;
@@ -1699,8 +1707,8 @@ class CdxmlWriter {
         // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom;
         // and the drawn atom's own, a ¹³C labelled CH2OH, on the label's first atom when that is the
         // atom's element, as the molfile writer puts it; coordinators #1346)
-        Isotope: !m.dummy && m.iso ? m.iso : i === 0 && !m.dummy && a.isotope && labelMarksGoTo(a.z, m.z) ? a.isotope : null,
-        Radical: m.rad === 2 ? 'Doublet' : i === 0 && !m.dummy && a.radical && labelMarksGoTo(a.z, m.z) ? a.radical[0].toUpperCase() + a.radical.slice(1) : null,
+        Isotope: !m.dummy && m.iso ? m.iso : i === 0 && !m.dummy && a.isotope && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, a.isotope) ? a.isotope : null,
+        Radical: m.rad === 2 ? 'Doublet' : i === 0 && !m.dummy && a.radical && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, 'radical') ? a.radical[0].toUpperCase() + a.radical.slice(1) : null,
         NumHydrogens: m.hCount === 0 || donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
@@ -3068,6 +3076,8 @@ class CdxmlWriter {
     if (fills.length) tag.fills = fills;
     if (t.style) tag.style = t.style;
     if (t.look) tag.look = t.look;
+    const marks = tableMarks(t);
+    if (marks) tag.marks = marks;
     table.appendChild(this.el('objecttag', { TagType: 'String', Name: TABLE_TAG, Value: JSON.stringify(tag), Visible: 'no' }));
     if (!hasParts) return table;
     // the title and footnotes go with the table in a group, so they move together in ChemDraw too

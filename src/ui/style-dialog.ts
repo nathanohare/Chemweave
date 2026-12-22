@@ -676,7 +676,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       form.addEventListener('focusin', (e) => { focused = spanOf(e.target); moved(); });
       form.addEventListener('focusout', (e) => { if (!spanOf(e.relatedTarget)) { focused = undefined; moved(); } });
     }
-    pick.focus();
+    // (a page of the Settings window takes no focus: src/ui/dialog-host.ts)
+    if (!d.classList.contains('embedded')) pick.focus();
   });
 }
 

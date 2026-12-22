@@ -39,7 +39,7 @@ import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -1131,6 +1131,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const notes = partRuns(parts.notes, (table.size ?? st.captionSize) * NOTE_SCALE);
     if (title?.length) table.title = title;
     if (notes?.length) table.notes = notes;
+    if (tag?.marks) table = withTableMarks(table, tag.marks);
     // each cell's borders as read (a rule set wider in ChemDraw), kept while the table's rows,
     // columns, joins and lines stay as they are, so editing a cell's text doesn't reset them; only
     // where they aren't the table's lines at its width (a line two cells share counted once, at the

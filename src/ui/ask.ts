@@ -407,6 +407,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       form.addEventListener('focusin', (e) => { focused = fieldOf(e.target); moved(); });
       form.addEventListener('focusout', (e) => { if (!fieldOf(e.relatedTarget)) { focused = undefined; moved(); } });
     }
+    // (a page of the Settings window takes no focus: src/ui/dialog-host.ts)
+    if (d.classList.contains('embedded')) return;
     const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
     first?.focus();
     first?.select();

@@ -581,6 +581,10 @@ export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpe
   return formulaOf(atoms.flatMap((a) => {
     const s = sites.get(a.label);
     if (!s || !s.shares.some((x) => x.element === a.el)) return [a];
+    // (no occupancies in the file, or shares that come to more than one atom, 0.55 and 0.6: the site is the one atom
+    // drawn there, as mixedSites joins only shares below 1 that come to no more than one atom)
+    const total = s.shares.reduce((t, x) => t + x.occupancy, 0);
+    if (!(total <= 1 + 0.02) || s.shares.some((x) => x.occupancy >= 1 - 1e-6)) return [{ ...a, occ: Math.min(1, total) || 1 }];
     return s.shares.map((x) => ({ ...a, el: x.element, occ: x.occupancy }));
   }), notes);
 }
@@ -643,11 +647,17 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
   // tell them apart, are left unscaled)
   const special = atoms.some((a) => Number(a.part) < 0);
   const plain = atoms.filter((a) => !grouped(a.part));
-  const looks = new Set(plain.map((a) => weight(a).toFixed(2)));
+  // (a site shared between elements counts with its shares added up, so one shared 50:50 is there whole: a molecule that
+  // is only that site is one atom, never half of two)
+  const siteTotal = new Map<(typeof atoms)[number], number>();
+  const siteAtoms = mixedSites(atoms, weight);
+  for (const site of siteAtoms) { const t = site.reduce((m, a) => m + weight(a), 0); for (const a of site) siteTotal.set(a, t); }
+  const present = (a: (typeof atoms)[number]): number => Math.min(1, siteTotal.get(a) ?? weight(a));
+  const looks = new Set(plain.map((a) => present(a).toFixed(2)));
   const partTop = new Map<string, number>();
   for (const a of atoms) if (grouped(a.part)) partTop.set(a.part, Math.max(partTop.get(a.part) ?? 0, weight(a)));
   const region = [...partTop.values()].reduce((m, w) => m + w, 0);
-  const shared = plain.filter((a) => weight(a) < 1 && a.el !== 'H' && a.el !== 'D');
+  const shared = plain.filter((a) => present(a) < 1 && a.el !== 'H' && a.el !== 'D');
   const placed = shared.every((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite));
   // (sorted along x, so only atoms within 1 Å along x are compared: a large cluster stays quick)
   const byX = placed && !special && looks.size <= 1 ? [...shared].sort((a, b) => a.xyz![0] - b.xyz![0]) : [];
@@ -661,7 +671,10 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
   }
   // (orientations further apart: one atom then has more bonds, by the distances the molecule was grown by, covalent
   // radii plus 0.45 Å, than its element can make, the O of one half water bonded to the other's O and its two H)
-  if (!overlaps && byX.length) overlaps = overBonded(plain);
+  // (a site shared between elements is one atom here too: its two, a little apart, are no two orientations, so a molecule half
+  // there with such a site is still the whole one, C6H5Cl not C3H3Cl)
+  const others = new Set(siteAtoms.flatMap((site) => site.filter((a) => a !== siteMain(site, weight))));
+  if (!overlaps && byX.length) overlaps = overBonded(plain.filter((a) => !others.has(a)));
   // (and a molecule of nothing but k equally shared atoms of one element, no H placed, each 1/k there: the k places
   // of one disordered atom (a water's O with its H not found), not one molecule partly there, but for the halogens'
   // own molecules, F2, Cl2, Br2, I2, as long as theirs (1.42, 1.99, 2.28, 2.67 Å: CRC Handbook, bond lengths); a
@@ -678,7 +691,7 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
   }
   // (the atoms outside a part say how much of the molecule is there, however many disorder regions it has, each
   // adding up to that; with none, its one region's parts added up)
-  let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, plain.length ? weight(plain[0]) : region) : 1;
+  let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, plain.length ? present(plain[0]) : region) : 1;
   // (with no positions to tell by, a molecule whose every count comes out exactly 1/share times over, all its
   // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)
   if (!placed && top > 0 && top < 1 && !partTop.size && plain.length) {
