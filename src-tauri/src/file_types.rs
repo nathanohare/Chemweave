@@ -105,7 +105,10 @@ pub fn open_files(app: &tauri::AppHandle, files: Vec<String>) {
     if let Some(w) = app.get_webview_window("main") {
         #[cfg(desktop)]
         let _ = w.unminimize();
-        let _ = w.set_focus();
+        // (a test copy stays behind the other windows)
+        if !crate::test_copy::on() {
+            let _ = w.set_focus();
+        }
     }
     let Some(waiting) = app.try_state::<Waiting>() else { return };
     let mut w = waiting.0.lock().unwrap();
@@ -142,6 +145,7 @@ pub fn file_types_get() -> Vec<String> {
 /// the others.
 #[tauri::command]
 pub fn file_types_set(types: Vec<String>) -> Result<(), String> {
+    crate::test_copy::refuse("file types")?;
     #[cfg(windows)]
     {
         win::set(&types)
@@ -156,6 +160,7 @@ pub fn file_types_set(types: Vec<String>) -> Result<(), String> {
 /// Open Windows' Default apps page at this app, where the person can make it the default.
 #[tauri::command]
 pub fn file_types_defaults() -> Result<(), String> {
+    crate::test_copy::refuse("Windows Settings")?;
     #[cfg(windows)]
     {
         win::open_default_apps()
