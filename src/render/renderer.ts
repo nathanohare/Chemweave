@@ -2951,7 +2951,7 @@ export class Renderer {
       if (!p || !q) continue;
       const g = of(b.highlight, b.hl, b.s ?? 1);
       // (a hapto bond drawn as a line to each atom: along those lines)
-      g.bonds.push(...drawnLines(doc, b, p, q));
+      pushAll(g.bonds, drawnLines(doc, b, p, q));
       g.lit.push(b);
     }
     for (const a of atoms) if (a.highlight) of(a.highlight, a.hl, a.s ?? 1).atoms.push(a);
