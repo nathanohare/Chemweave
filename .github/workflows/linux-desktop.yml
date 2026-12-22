@@ -13,9 +13,15 @@ name: Linux desktop
 # KWin 5.27 (Ubuntu 24.04) is what runs here; KWin 6 and real GPUs are on the release check list
 # (docs/release-checks.md). The app is a debug build made here, not the release's own (built on
 # Ubuntu 22.04 by desktop.yml): the window code is the same; the check list runs the release's.
+# A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
+# marked ready for review, which starts the real run (ready_for_review). A run by hand
+# (workflow_dispatch) still runs it on a draft's branch. Why (2026-12-21): about 300 runs of draft
+# pull requests filled the queue and held up every merge; builders run `npm run precheck` before
+# each push anyway. See tests/ci-workflows.test.ts, "draft pull requests".
 on:
   pull_request:
     branches: [main, staging]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [staging]
   workflow_dispatch:
@@ -30,6 +36,7 @@ concurrency:
 jobs:
   kwin:
     name: KWin window check
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
