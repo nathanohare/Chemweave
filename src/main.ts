@@ -9900,7 +9900,7 @@ onImageReady(() => {
     slideList.refreshAll();
     // (a document's figure laid out while its picture loaded was measured without it: laid out again)
     // (a document not showing then is laid out again when it is shown: DocMode.show, by figures.loadTick)
-    if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+    if (figures.takeLoadingSeen()) { if (docActive()) docMode?.fontsChanged(); siMode?.picturesLoaded(); }
   }, 60);
 });
 

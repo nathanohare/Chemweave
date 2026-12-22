@@ -35,7 +35,40 @@ export function hfOnPage(secs: readonly { linked?: boolean }[], p: { index: numb
  * that is only without its number (Number the First Page off), as such a page shows it here.
  */
 export function withoutPageFields(body: HfBody, objects: Record<number, DocObject | undefined>): HfBody {
-  return { ...body, runs: body.runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); }) };
+  return { ...body, runs: noPageRuns(body.runs, objects) };
+}
+
+const noPageRuns = (runs: TextRun[], objects: Record<number, DocObject | undefined>): TextRun[] =>
+  runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); });
+
+/**
+ * The document with the page number fields taken out of the tables and text boxes of a header or footer
+ * `body` too (and of those inside them), for a file writer to write that first page's from; the same
+ * document when they have none.
+ */
+export function boxesWithoutPageFields<T extends Pick<DocText, 'objects'>>(t: T, body: HfBody): T {
+  let objects: DocText['objects'] | null = null;
+  const seen = new Set<number>();
+  const todo: number[] = [];
+  const cut = <X extends { runs: TextRun[] }>(x: X): X => {
+    for (const r of x.runs) if (r.obj !== undefined) todo.push(r.obj);
+    const runs = noPageRuns(x.runs, t.objects);
+    return runs.length === x.runs.length ? x : { ...x, runs };
+  };
+  cut(body);
+  for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+    const o = t.objects[id];
+    if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox')) continue;
+    seen.add(id);
+    let now: DocObject = o;
+    if (o.kind === 'textbox') now = cut(o);
+    else {
+      const rows = o.table.rows.map((row) => row.map(cut));
+      if (rows.some((row, r) => row.some((c, i) => c !== o.table.rows[r][i]))) now = { ...o, table: { ...o.table, rows } };
+    }
+    if (now !== o) (objects ??= { ...t.objects })[id] = now;
+  }
+  return objects ? { ...t, objects } : t;
 }
 
 /** Header or footer, whichever page it is for. */

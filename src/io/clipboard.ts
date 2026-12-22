@@ -725,6 +725,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const part = extractDrawing(doc, sel);
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
+  // (what the picture may hold is taken before the wait, as `part` was: a change made meanwhile is not in it)
+  const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;
   if (nativeClipboard) await fxDrawingReady(part);
   const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic) { taken(false, true); return NOTHING_TO_COPY; }
@@ -737,7 +739,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // A drawing with a cropped picture keeps the picture whole, so the metafile goes without one: the cropped-away part would
   // reach whatever the picture is pasted into (as takeForExport, picture-embed.ts; asked of what is shown, so a hidden picture
   // does not count).
-  const shownPart = holdsHidden(doc) ? embedDrawingOf(doc, sel) : part;
+  const shownPart = hiddenOut ?? part;
   const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
   lastCopy = own;

@@ -1482,6 +1482,14 @@ export class SiPreview {
     if (t) ed.pastePlain(t);
   }
 
+  /** A drawing's picture finished loading after the preview was laid out: laid out again, with the picture measured. */
+  picturesLoaded(): void {
+    if (!this.file) return;
+    this.file.relayout();
+    this.view.sizeSpace();
+    this.view.redraw();
+  }
+
   /** Show/Hide ¶ in the preview. */
   get showMarks(): boolean { return this.view.showMarks; }
   set showMarks(on: boolean) { this.view.showMarks = on; this.view.redraw(); }

@@ -14,7 +14,7 @@
 
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName } from '../document/bookmarks';
-import { allHf, hfFieldText, numbersFor, pageTotalOf, withoutPageFields, zonesFor } from '../document/hf-bodies';
+import { allHf, hfFieldText, numbersFor, pageTotalOf, boxesWithoutPageFields, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
 import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
@@ -2383,7 +2383,9 @@ class DocxWriter {
       // (and there without its page number fields, as shown here on such a first page)
       const body = numberOnly && kept ? withoutPageFields(kept, t.objects) : kept;
       const zones = numberOnly ? hf[kind] : zonesFor(hf, key);
-      let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
+      const whole = this.t;
+      if (numberOnly && kept) this.t = boxesWithoutPageFields(whole, kept);
+      let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg).finally(() => { this.t = whole; })
         : this.headerFooter(kind, numbered, hf, fullW, pg, zones, numbersFor(hf, key));
       // a blank one in a section after the first (not linked to the one before) is written as an
       // empty part: without a reference of its own Word shows the one before's (17.10.5;

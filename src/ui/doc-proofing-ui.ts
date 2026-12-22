@@ -7,7 +7,7 @@
 import * as rt from '../richtext';
 import type { TextRun } from '../model';
 import type { DocFile } from '../document/doc-file';
-import { countDocument } from '../document/word-count';
+import { countDocument, countText } from '../document/word-count';
 import { keepDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
@@ -21,6 +21,8 @@ export interface DocProofingHost {
   speller(): Speller | null;
   /** The misspelled words and chemistry slips in the document's text (offsets in its text). */
   checks(): { spell: [number, number][]; issues: Issue[] };
+  /** The text selected another way than in the editor (table cells dragged across, text with similar formatting), as counted; null for none. */
+  pickedText?(): string | null;
   addWord(word: string): void;
   ignoreWord(word: string): void;
   /** Select some of the document's text and scroll it into view. */
@@ -137,18 +139,20 @@ export class DocProofingUI {
     // a selection in a text box, a note or a table cell counts as one in the body does (one in a header or footer, the document)
     const ed = f.textEd;
     const sel: [number, number] | undefined = !f.box?.hf && !ed.collapsed ? [ed.start, ed.end] : undefined;
-    const c = countDocument(sel && f.box ? { runs: ed.t.runs, objects: f.t.objects } : f.t, extras, sel, f.review);
+    const wide = this.host.pickedText?.() ?? null;
+    const picked = !!sel || wide !== null;
+    const c = wide !== null ? countText(wide) : countDocument(sel && f.box ? { runs: ed.t.runs, objects: f.t.objects } : f.t, extras, sel, f.review);
     const row = (label: string, v: number | string) => `<tr><th scope="row">${label}</th><td>${typeof v === 'number' ? v.toLocaleString() : v}</td></tr>`;
-    box.title = sel ? 'Word Count (selection)' : 'Word Count';
+    box.title = picked ? 'Word Count (selection)' : 'Word Count';
     box.body.innerHTML = `<table class="wc-table">
-      ${sel ? '' : row('Pages', pages)}
+      ${picked ? '' : row('Pages', pages)}
       ${row('Words', c.words)}
       ${row('Characters (no spaces)', c.chars)}
       ${row('Characters (with spaces)', c.charsWithSpaces)}
       ${row('Paragraphs', c.paras)}
-      ${sel ? '' : row('Lines', lines)}
+      ${picked ? '' : row('Lines', lines)}
     </table>
-    <label class="wc-extras"><input type="checkbox" name="extras" ${extras ? 'checked' : ''} ${sel ? 'disabled' : ''}/> Include text boxes, footnotes and endnotes</label>
+    <label class="wc-extras"><input type="checkbox" name="extras" ${extras ? 'checked' : ''} ${picked ? 'disabled' : ''}/> Include text boxes, footnotes and endnotes</label>
     <div class="wc-buttons"><button type="button" class="wc-close">Close</button></div>`;
     box.body.querySelector('input[name="extras"]')!.addEventListener('change', () => this.wordCount(pages, lines));
     box.body.querySelector('.wc-close')!.addEventListener('click', () => { box.close(); this.host.focus(); });

@@ -559,7 +559,7 @@ export class ReferencesDialog {
     }
     this.group = group ?? this.host.current() ?? this.host.holders()[0]?.key ?? null;
     this.selected.clear();
-    if (select && this.group) this.selected.add(rowKey(this.group, select));
+    if (select && this.group) { this.folded.delete(this.group); this.selected.add(rowKey(this.group, select)); }
     this.anchor = [...this.selected][0] ?? null;
     const d = (this.d = el('dialog', { className: 'refs-dialog' }));
     d.setAttribute('aria-label', 'References');
@@ -684,16 +684,22 @@ export class ReferencesDialog {
     if (!this.d) return;
     const holders = this.host.holders();
     if (!holders.some((h) => h.key === this.group)) this.group = this.host.current() ?? holders[0]?.key ?? null;
-    const known = new Set(holders.flatMap((h) => h.refs().map((r) => rowKey(h.key, r.id))));
-    for (const k of [...this.selected]) if (!known.has(k)) this.selected.delete(k);
+    const q = this.search.value.trim().toLowerCase();
+    const listed = (g: RefHolder, r: Reference): boolean => (!q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q)) && (g.shows?.(r) ?? true);
+    // (a search opens every group)
+    const folded = (g: RefHolder): boolean => this.folded.has(g.key) && !q;
+    // (a row a collapsed group, the search or a collection or tag filter hides is let go: Delete, Copy To and Open PDF act only on rows that can be seen)
+    if (this.selected.size) {
+      const shown = new Set(holders.filter((h) => !folded(h)).flatMap((h) => h.refs().filter((r) => listed(h, r)).map((r) => rowKey(h.key, r.id))));
+      for (const k of [...this.selected]) if (!shown.has(k)) this.selected.delete(k);
+    }
     this.chrome(holders);
     const cur = this.host.current();
-    const q = this.search.value.trim().toLowerCase();
     const rows: HTMLTableRowElement[] = [];
     for (const g of holders) {
       const all = g.refs();
-      const refs = all.filter((r) => (!q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q)) && (g.shows?.(r) ?? true));
-      const fold = this.folded.has(g.key) && !q;
+      const refs = all.filter((r) => listed(g, r));
+      const fold = folded(g);
       const hidden = all.length - all.filter((r) => g.shows?.(r) ?? true).length;
       const head = el('tr', { className: 'refs-group' + (g.key === this.group ? ' current' : '') },
         el('th', { colSpan: 4, textContent: `${fold ? '▸' : '▾'} ${g.name}  ·  ${g.kind}${g.key === cur ? ' (showing)' : ''}  ·  ${all.length} reference${all.length === 1 ? '' : 's'}${hidden ? ` (${all.length - hidden} shown)` : ''}` }));
@@ -781,7 +787,7 @@ export class ReferencesDialog {
       p = h.panel({
         // (only its own: the same reference picked in another group, as in a file and in My Library, isn't counted again)
         picked: () => (this.holder(h.key)?.refs() ?? []).filter((r) => this.selected.has(rowKey(h.key, r.id))),
-        select: (ids) => { this.group = h.key; this.selected = new Set(ids.map((id) => rowKey(h.key, id))); this.anchor = [...this.selected][0] ?? null; this.fill(); },
+        select: (ids) => { this.group = h.key; this.folded.delete(h.key); this.selected = new Set(ids.map((id) => rowKey(h.key, id))); this.anchor = [...this.selected][0] ?? null; this.fill(); },
         refresh: () => this.fill(),
         flash: (msg, ms) => this.host.flash(msg, ms),
       });
@@ -888,6 +894,8 @@ export class ReferencesDialog {
     const list = h.refs();
     const dup = findDuplicate(list, r);
     this.group = h.key;
+    // (opened when collapsed, so the row picked can be seen)
+    this.folded.delete(h.key);
     if (dup) {
       this.selected = new Set([rowKey(h.key, dup.id)]);
       this.fill();
@@ -981,6 +989,7 @@ export class ReferencesDialog {
     const list = h.refs();
     const added = newReferences(list, found);
     if (added.length) {
+      this.folded.delete(h.key);
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
       this.setRefs(h, 'Add References from PubMed', [...list, ...added]);
@@ -1030,6 +1039,7 @@ export class ReferencesDialog {
     const list = h.refs();
     const added = newReferences(list, found);
     if (added.length) {
+      this.folded.delete(h.key);
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
       this.setRefs(h, 'Import References', [...list, ...added]);

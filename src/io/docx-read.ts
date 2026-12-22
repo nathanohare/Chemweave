@@ -42,7 +42,7 @@ import {
   OBJECT_CHAR, COMPOUND, compoundSeqs, defaultCharStyles, defaultHeaderFooter, defaultPage, defaultStyles,
   COL_GAP, FLOAT_GAP, columnsOf, contentsPrint, lookExtent, usedObjects,
   type WordLook, type BreakKind, type CharStyle, type DocObject, type DocText, type Embedded, type TocLook, type PageBorder, type Watermark, type FigureLook, type Float, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type NamedStyle, type NoteFormat, type NoteFormats, type NumberPlace, type PageNumFormat, type PageSetup, type SectionBreak,
-  samePageBorder,
+  samePageBorder, MIN_PAPER,
   type WordPane, withFloat,
 } from '../document/document';
 import { linkedHf } from '../document/sections';
@@ -1479,7 +1479,8 @@ class DocxReader {
       top: get(mar, 'top', d.top), bottom: get(mar, 'bottom', d.bottom), left: get(mar, 'left', d.left), right: get(mar, 'right', d.right),
       header: get(mar, 'header', d.header), footer: get(mar, 'footer', d.footer),
     };
-    if (page.w < 72 || page.h < 72) page = d;
+    // (a page smaller than Word's least paper can't be laid out)
+    if (page.w < MIN_PAPER || page.h < MIN_PAPER) page = d;
     // columns (Word's equal columns; columns of their own widths are read as equal ones)
     const cols = kid(sect, 'cols');
     const n = Number(this.a(cols, 'num') ?? 1);
