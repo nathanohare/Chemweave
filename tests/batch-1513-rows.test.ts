@@ -398,8 +398,8 @@ describe('an icon typed in square brackets', () => {
   });
 
   it('does not take the place of the one chosen when there is no icon of that name', async () => {
-    // (two made-up icons stand in for the set, which is big to load here)
-    setIconData({ set: 'test', version: '1', groups: ['Lab'], icons: [['beaker', [0], '', 'M0 0H24V24H0Z'], ['flask', [0], '', 'M0 0H24V24H0Z']] });
+    // (three made-up icons stand in for the set, which is big to load here)
+    setIconData({ set: 'test', version: '1', groups: ['Lab'], icons: [['atom', [0], '', 'M0 0H24V24H0Z'], ['beaker', [0], '', 'M0 0H24V24H0Z'], ['flask', [0], '', 'M0 0H24V24H0Z']] });
     const w = open('icon-list', '[beaker] catalyst');
     w.typeWords(0, '[nosuchicon] reduction', true);
     expect((await w.save()).text).toBe('[beaker] [nosuchicon] reduction');
