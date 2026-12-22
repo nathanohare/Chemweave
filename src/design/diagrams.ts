@@ -12,7 +12,7 @@
 // Structures can sit in items, as they can in a table's cells: see "Structures held in items".
 
 import { maxOf, minOf } from '../io/min-max';
-import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type ParaStyle, type Shape, type TextRun } from '../model';
+import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type MadeLabel, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
@@ -22,6 +22,7 @@ import { chemRuns } from '../text/chemtext';
 import { labelParts, placeContents, type LabelPart } from './energy';
 import { arialWidth } from '../text-metrics';
 import { tint } from '../colours';
+import { hash52 } from '../chem/nmr/env';
 import { frameBox } from '../editor/frames';
 import { hasPins, followPins } from '../chem/pins';
 import { arrowPoints, boxOf, gluePoint, shapeBox } from '../objects';
@@ -69,6 +70,11 @@ export interface DiagramData {
    * into it are told by it from words drawn. Files from earlier versions haven't got it.
    */
   drawn?: { [name: string]: DrawnWords };
+  /**
+   * The drawing `drawn` tells of (labelsKey). A version from before `drawn` hands it on as it was when it draws the
+   * diagram again its own way: then this no longer fits the labels on the frame, and `drawn` is not gone by.
+   */
+  drawnAs?: string;
 }
 
 export interface DrawnWords { lines: number[]; said: string }
@@ -1383,9 +1389,9 @@ export function putDiagram(doc: Doc, m: Measure, d: DiagramData, at: Vec, id?: n
   // the frame's box goes round its shapes only: held structures are placed afterwards (refitDiagramStructures)
   const b = frameBox(doc, { ...frame, atoms: [] }, m) ?? R(at.x, at.y, d.w, d.h);
   const r = (v: number) => Math.round(v * 100) / 100;
-  const diagram: DiagramData = { ...d, w: r(d.w), h: r(d.h), drawn: drawnWords(d, parts.shapes) };
   // (looks set on its items' words by hand, or typed into them, stay)
   const madeLabels = keepLabels(doc, was, frame);
+  const diagram: DiagramData = { ...d, w: r(d.w), h: r(d.h), drawn: drawnWords(d, parts.shapes), drawnAs: labelsKey(madeLabels) };
   if (old) { doc.updateShape(old.id, { ...b, frame, diagram, madeLabels, editedOutside: undefined }); return old.id; }
   return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, diagram, name: 'Diagram', madeLabels }).id;
 }
@@ -1447,6 +1453,9 @@ export function heldLane(s: Pick<Shape, 'name'>): number | null {
 /** A shape's words, its paragraphs joined by line breaks. */
 const saidBy = (s: Pick<Shape, 'text'> | null | undefined): string => s?.text?.runs.map((r) => r.text).join('') ?? '';
 
+/** A short text that stands for the words of a frame's labels as they were drawn (Shape.madeLabels). */
+const labelsKey = (made: MadeLabel[]): string => hash52(made.map((l) => l.text).join('\0'));
+
 /** What each named shape of a diagram drawn from `d` says (DiagramData.drawn). */
 function drawnWords(d: DiagramData, shapes: Pick<Shape, 'name' | 'text'>[]): NonNullable<DiagramData['drawn']> {
   const lanes = d.layout === 'swimlane' ? swimLanes(parseOutline(d.text, false)).lines : [];
@@ -1464,7 +1473,7 @@ function readDrawn(v: unknown): DiagramData['drawn'] {
   const out: NonNullable<DiagramData['drawn']> = {};
   for (const [name, x] of Object.entries(v as Record<string, Partial<DrawnWords> | null>)) {
     if (!heldLines({ name }) && !heldLane({ name })) continue;
-    if (!x || typeof x.said !== 'string' || !Array.isArray(x.lines) || x.lines.length > 10000 || !x.lines.every((n) => Number.isInteger(n) && n > 0)) continue;
+    if (!x || typeof x.said !== 'string' || !Array.isArray(x.lines) || x.lines.length > 10000 || !x.lines.every((n, i) => Number.isInteger(n) && n > (i ? x.lines![i - 1] : 0))) continue;
     out[name] = { lines: [...x.lines], said: x.said };
   }
   return Object.keys(out).length ? out : undefined;
@@ -1492,7 +1501,9 @@ export function typedInto(doc: Doc, frame: Shape, before: (id: number) => Shape 
     depths.set(it.n, it.depth);
     for (const kid of it.kids) todo.push(kid);
   }
-  const kept = readDrawn(d.drawn);
+  // (a frame from a file that keeps no labels has nothing to tell by)
+  const as = frame.madeLabels && labelsKey(frame.madeLabels);
+  const kept = as === undefined || d.drawnAs === as ? readDrawn(d.drawn) : undefined;
   const dateless = datelessLines(d.layout, items, !kept);
   const drawn = { ...kept };
   let news = false;
@@ -1505,8 +1516,9 @@ export function typedInto(doc: Doc, frame: Shape, before: (id: number) => Shape 
       if (!had) continue;
       const was = laneName(had.said), typed = laneName(now);
       if (!typed || typed === was) continue;
+      const lines = linesOf(text);
       for (const n of had.lines) {
-        const line = linesOf(text)[n - 1];
+        const line = lines[n - 1];
         if (line === undefined) continue;
         const words = lineParts(line, false).text, lane = laneSplit(words)?.lane;
         // (a line since given another lane by hand keeps that one)
@@ -1554,7 +1566,7 @@ export function typedInto(doc: Doc, frame: Shape, before: (id: number) => Shape 
     news = true;
   }
   if (text === d.text && !(kept && news)) return d;
-  return { ...withTyped(d, text), drawn };
+  return { ...withTyped(d, text), drawn, ...(as === undefined ? {} : { drawnAs: as }) };
 }
 
 /**
@@ -2251,7 +2263,7 @@ export function cleanDiagram(v: unknown): DiagramData | null {
     w: num(o.w, 400), h: num(o.h, 300),
     ...readSpaces(o.figs),
     ...readRich(o.rich),
-    ...(drawn ? { drawn } : {}),
+    ...(drawn ? { drawn, ...(typeof o.drawnAs === 'string' ? { drawnAs: o.drawnAs } : {}) } : {}),
   };
 }
 

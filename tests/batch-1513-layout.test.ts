@@ -215,6 +215,21 @@ describe('words read back from a shape are compared with what it was drawn to sh
     expect(name).toBe(`a${'\u{1F9EA}'.repeat(19)}`);
   });
 
+  it('a diagram an earlier version drew again keeps its dates when another line is typed into', () => {
+    const text = 'Synthesis: Jan – Mar 2026\nScreen: Week 3\nOther';
+    const p = put(newDiagram('gantt', text));
+    // (the earlier version hands on what it doesn't know, and cuts the date off a row that has no place on the axis)
+    p.doc.edit('Drawn by an earlier version', () => {
+      const f = p.frame();
+      const s = f.frame!.shapes.map((x) => p.doc.shapes.get(x)!).find((x) => said(x).startsWith('Screen'))!;
+      p.doc.updateShape(s.id, { text: { ...s.text!, runs: [{ text: 'Screen' }] } });
+      p.doc.updateShape(p.id, { madeLabels: f.madeLabels!.map((l) => (l.text === said(s) ? { text: 'Screen', runs: [{ text: 'Screen' }] } : l)) });
+    });
+    type(p, 'Other', 'Purify');
+    expect(p.frame().diagram!.text).toBe(text.replace('Other', 'Purify'));
+    type(p, 'Purify', 'Purification');
+    expect(p.frame().diagram!.text).toBe(text.replace('Other', 'Purification'));
+  });
   it('the words kept as drawn, from a damaged file, are read only when sound', () => {
     const d = newDiagram('blocks', 'A\nB');
     const good = { lines: [1], said: 'A' };
