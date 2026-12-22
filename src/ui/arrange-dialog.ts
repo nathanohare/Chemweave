@@ -10,9 +10,10 @@ import type { ArrangeKind, ArrangeOptions } from '../chem/scheme-arrange';
 export interface ArrangeHooks {
   /**
    * Lay the scheme out (true: one undo step made); false when it can't be (nothing to arrange, or
-   * a branch in a line); 'unchanged' when it is laid out that way already (no step made).
+   * a branch in a line); 'unchanged' when it is laid out that way already (no step made);
+   * 'locked' when a locked item holds the scheme where it is.
    */
-  apply(opts: ArrangeOptions): boolean | 'unchanged';
+  apply(opts: ArrangeOptions): boolean | 'unchanged' | 'locked';
   undo(): void;
 }
 
@@ -111,8 +112,9 @@ export class ArrangeDialog {
       // (only a layout that changed something made a step for Cancel or the next layout to take back)
       const got = this.hooks.apply({ kind, perRow: per, anticlockwise: anti.checked, reagentArrows: reagents.checked, forked: fork.checked });
       applied = got === true;
-      status.classList.toggle('error', !got);
-      status.textContent = got ? ''
+      status.classList.toggle('error', !got || got === 'locked');
+      status.textContent = got === 'locked' ? 'A locked item in this scheme keeps its steps where they are. Unlock it to arrange the scheme.'
+        : got ? ''
         : kind === 'tree' ? 'Nothing to arrange: select structures, or a scheme with arrows.'
         : 'This layout needs the steps to follow one after another. For steps that split or join, choose Branching.';
     };

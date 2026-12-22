@@ -16,7 +16,7 @@ import { shapeBox } from '../objects';
 import { isInkId } from './geo';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
-import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
+import { hydrogensOn, qmBonds, qmCharges, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import { HARTREE, type QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { repeatBracketsIn, repeatBracketsOf } from '../chem/move-structure';
@@ -1275,8 +1275,24 @@ export interface EnergyPreviewTransform {
 
 const previewBoxCache = new Map<string, Rect>();
 
+/** A short number for what a species' structure looks like (its atoms, labels, text and places), so two of the same size are told apart. */
+function structureMark(q: EnergyPoint): number {
+  let h = 7;
+  const say = (...xs: unknown[]) => { for (const c of JSON.stringify(xs)) h = (h * 31 + c.charCodeAt(0)) | 0; };
+  for (const a of q.geom ?? []) say(a.el, a.x, a.y, a.z);
+  if (q.view) say(q.view);
+  if (q.flat) say(q.flat);
+  if (q.drawn) { // (a stored drawing may hold only some of these lists)
+    for (const a of q.drawn.atoms ?? []) say(a.x, a.y, a.z, a.label, a.s, a.charge);
+    for (const c of q.drawn.captions ?? []) say(c.x, c.y, c.wrap, c.runs.map((r) => [r.text, r.size]));
+    for (const r of q.drawn.arrows ?? []) say(r.tail, r.head, r.sweep);
+    for (const s of q.drawn.shapes ?? []) say(s.x1, s.y1, s.x2, s.y2);
+  }
+  return h;
+}
+
 function previewBoxKey(d: EnergyData, L: number): string {
-  const pts = d.paths.map((p) => `${p.name}|${p.color}|${p.dash ?? ''}:${p.points.map((q) => `${q.label}=${q.g ?? ''}:${q.geom?.length ?? 0}:${q.drawn?.atoms.length ?? 0}`).join(',')}`).join(';');
+  const pts = d.paths.map((p) => `${p.name}|${p.color}|${p.dash ?? ''}:${p.points.map((q) => `${q.label}=${q.g ?? ''}:${structureMark(q)}`).join(',')}`).join(';');
   const br = (d.brackets ?? []).map((b) => `${b.path}:${b.from}-${b.to}`).join(',');
   const xs = (d.xs ?? []).join(',');
   const lk = d.look ? JSON.stringify(d.look) : '';
@@ -1968,6 +1984,8 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
   // labels: everything but a carbon with bonds drawn
   const labelled = new Set<number>();
   const labelOf = new Map<number, number>();
+  // (a nitro group's or an azide's N⁺ and O⁻ or N⁻)
+  const charges = qmCharges(atoms, bonds);
   for (const i of idx) {
     const el = atoms[i].el;
     // a carbon is a corner unless only partial bonds reach it (a methyl coming in: CH3)
@@ -1983,7 +2001,8 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
     const before = !!hs && ((nbr.length === 1 && nbr[0].x > p.x + 0.2 * bl) || (nbr.length === 0 && /^(O|S|Se|F|Cl|Br|I)$/.test(el)));
     // an atom on its own (no bond, made, broken or whole) is an ion: F⁻ coming in, Cl⁻ leaving, Na⁺
     const lone = !nH && !bonds.some((b) => b.i === i || b.j === i);
-    const charge = lone && /^(F|Cl|Br|I)$/.test(el) ? '^−' : lone && /^(Li|Na|K|Rb|Cs)$/.test(el) ? '^+' : '';
+    const q = charges.get(i) ?? 0;
+    const charge = q < 0 || (lone && /^(F|Cl|Br|I)$/.test(el)) ? '^−' : q > 0 || (lone && /^(Li|Na|K|Rb|Cs)$/.test(el)) ? '^+' : '';
     const text = (before ? hs + el : el + hs) + charge;
     const c = doc.addCaption({ x: 0, y: 0, runs: chemRuns(text).map((run) => ({ ...run, size })), justify: 'left' });
     const b = m.captionBox(c);
