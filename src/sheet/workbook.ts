@@ -762,7 +762,7 @@ export class Sheet {
       if (look) st = mergeStyle(look as CellStyle, st);
     }
     const cf = this.condLook(row, col);
-    if (cf && (cf.fill || cf.color || cf.bold || cf.italic || cf.underline)) {
+    if (cf && (cf.fill || cf.color || cf.bold !== undefined || cf.italic !== undefined || cf.underline !== undefined)) {
       st = mergeStyle(st, { fill: cf.fill, color: cf.color, bold: cf.bold, italic: cf.italic, underline: cf.underline });
     }
     return st;

@@ -18,7 +18,9 @@ import { minOf } from './min-max';
 
 /** A highlight look as a "differential format" (dxf): only what it changes. */
 export function dxfXml(l: CfLook): string {
-  const font = `${l.bold ? '<b/>' : ''}${l.italic ? '<i/>' : ''}${l.underline ? '<u/>' : ''}${l.color ? `<color rgb="FF${hex6(l.color)}"/>` : ''}`;
+  // (one set off, over cells that have it on, is said with its value: ECMA-376 part 1, 18.8.2 b, 18.8.26 i, 18.4.13 u)
+  const on = (tag: string, v: boolean | undefined, off: string) => (v === undefined ? '' : v ? `<${tag}/>` : `<${tag} val="${off}"/>`);
+  const font = `${on('b', l.bold, '0')}${on('i', l.italic, '0')}${on('u', l.underline, 'none')}${l.color ? `<color rgb="FF${hex6(l.color)}"/>` : ''}`;
   return `<dxf>${font ? `<font>${font}</font>` : ''}${l.fill ? `<fill><patternFill><bgColor rgb="FF${hex6(l.fill)}"/></patternFill></fill>` : ''}</dxf>`;
 }
 
@@ -162,7 +164,7 @@ export const queryHolds = (t: TableDef, names: string[]): boolean =>
  * totals-row cell holds. A table a data query fills (TableDef.query) is written as one while
  * queryHolds.
  */
-export function tableXml(t: TableDef, id: number, names: string[], totals: (string | { formula: string } | null)[] | null, autoFilter: string, addDxf: (dxf: string) => number): string {
+export function tableXml(t: TableDef, id: number, names: string[], totals: (string | { formula: string; array?: boolean } | null)[] | null, autoFilter: string, addDxf: (dxf: string) => number): string {
   const R = t.range;
   // a table a query fills: its columns' ids, as its query table part refers to them
   const query = queryHolds(t, names) ? t.query! : null;
@@ -176,7 +178,7 @@ export function tableXml(t: TableDef, id: number, names: string[], totals: (stri
       : `<tableColumn id="${i + 1}" name="${columnName(n)}"`;
     if (!tot) return calc ? `${head}>${calc}</tableColumn>` : `${head}/>`;
     if (typeof tot === 'string') return calc ? `${head} totalsRowLabel="${xmlAttr(tot)}">${calc}</tableColumn>` : `${head} totalsRowLabel="${xmlAttr(tot)}"/>`;
-    return `${head} totalsRowFunction="custom">${calc}<totalsRowFormula>${xml(tot.formula.replace(/^=/, ''))}</totalsRowFormula></tableColumn>`;
+    return `${head} totalsRowFunction="custom">${calc}<totalsRowFormula${tot.array ? ' array="1"' : ''}>${xml(tot.formula.replace(/^=/, ''))}</totalsRowFormula></tableColumn>`;
   }).join('');
   const info = tableStyleXml(t);
   return `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="${id}" name="${xml(t.name)}" displayName="${xml(t.name)}" ref="${rangeName(R)}"` +
@@ -200,11 +202,11 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
     if (font) {
       // (on unless val says off: 0 or false, ECMA-376 Part 1, 18.8.2 b and 22.9.2.1 ST_OnOff; an
       // underline unless it is none, 18.4.13 u)
-      const on = (name: string) => { const v = kid(font, name)?.getAttribute('val'); return !!kid(font, name) && v !== '0' && v !== 'false'; };
-      if (on('b')) look.bold = true;
-      if (on('i')) look.italic = true;
-      const u = kid(font, 'u')?.getAttribute('val');
-      if (kid(font, 'u') && u !== 'none' && u !== '0' && u !== 'false') look.underline = true;
+      // (one said to be off turns it off in cells that have it; one not said leaves the cell's own)
+      const on = (name: string) => { const v = kid(font, name)?.getAttribute('val'); return onOff(v, true) && !(name === 'u' && v === 'none'); };
+      if (kid(font, 'b')) look.bold = on('b');
+      if (kid(font, 'i')) look.italic = on('i');
+      if (kid(font, 'u')) look.underline = on('u');
       const c = colour(kid(font, 'color'));
       if (c) look.color = c;
     }
@@ -412,7 +414,7 @@ export function readTable(doc: Document, id: number, query?: string | null, dxfs
   const columns = kids(kid(t, 'tableColumns'), 'tableColumn').map((c) => {
     const calc = kid(c, 'calculatedColumnFormula');
     const name = (c.getAttribute('name') ?? '').replace(/_x([0-9A-Fa-f]{4})_/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
-    return { name, ...(calc?.textContent ? { calc: mainXml(calc) } : {}) };
+    return { name, ...(calc?.textContent ? { calc: mainXml(calc).replace(/^(<[^>]*>)\s*=/, '$1') } : {}) };
   });
   if (columns.some((c) => c.calc) || !table.header) table.columns = columns;
   if (table.header && !kid(t, 'autoFilter')) table.noFilter = true;

@@ -2440,7 +2440,7 @@ class Reader {
     if (kept) delete kept.pr;
     // (a chart with points past the most read was edited in PowerPoint, whose own save here never writes them: the points past the cut
     // were not compared, so it must not read as unchanged and hide the note about the cut)
-    const ours = kept?.chart && Array.isArray(kept.cells) && !got.cut && sameBoxData(kept, got.box) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
+    const ours = kept?.chart && Array.isArray(kept.cells) && !got.cut && sameBoxData(kept, got.box, true) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
     // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
     const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)

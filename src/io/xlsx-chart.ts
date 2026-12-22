@@ -6,7 +6,7 @@
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
-import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
+import { xml, xmlAttr, hex6, kid, kids, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
@@ -354,7 +354,10 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
     const d = data[i];
     const ys = d?.ys ?? [];
     const pts = ys.map((y, j) => (Number.isFinite(y) ? `<cx:pt idx="${j}">${y}</cx:pt>` : '')).join('');
-    const cats = s.x && !hist ? `<cx:strDim type="cat"><cx:f>${xml(ref(s.x))}</cx:f><cx:lvl ptCount="${d?.cats.length ?? 0}">${(d?.cats ?? []).map((t, j) => `<cx:pt idx="${j}">${xml(t)}</cx:pt>`).join('')}</cx:lvl></cx:strDim>` : '';
+    // (labels in several levels: the block of them all, and a cx:lvl for each, the innermost first, an outer label where its group starts)
+    const levels = s.xLevels && d?.levels?.length ? d.levels : null;
+    const lvl = (labels: string[], every: boolean) => `<cx:lvl ptCount="${d?.cats.length ?? 0}">${labels.map((t, j) => (every || t !== '' ? `<cx:pt idx="${j}">${xml(t)}</cx:pt>` : '')).join('')}</cx:lvl>`;
+    const cats = s.x && !hist ? `<cx:strDim type="cat"><cx:f>${xml(ref(levels ? s.xLevels : s.x))}</cx:f>${lvl(d?.cats ?? [], true)}${(levels ?? []).map((l) => lvl(l, false)).join('')}</cx:strDim>` : '';
     return `<cx:data id="${i}">${cats}<cx:numDim type="val"><cx:f>${xml(ref(s.y))}</cx:f><cx:lvl ptCount="${ys.length}" formatCode="General">${pts}</cx:lvl></cx:numDim></cx:data>`;
   }).join('');
   const o = c.boxes ?? {}, b = c.bins ?? {};
@@ -388,13 +391,30 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
     `</cx:chartSpace>`;
 }
 
+/**
+ * The levels of a newer chart's categories (cx:strDim with a cx:lvl for each, the innermost first: [MS-ODRAWXML]
+ * CT_StringDimension), each one column or row of the reference; null for labels in one level.
+ */
+export function exLevels(dim: Element): ReturnType<typeof levelBlock> {
+  const lvls = kids(dim, 'lvl');
+  if (lvls.length < 2) return null;
+  // (which way they run: as the numbers beside them in the same block of data)
+  const y = kids(dim.parentElement, 'numDim').find((e) => e.getAttribute('type') === 'val');
+  return levelBlock(kid(dim, 'f')?.textContent ?? '', lvls.length, Number(lvls[0].getAttribute('ptCount') ?? 0) || 0, refAcross(kid(y ?? null, 'f')?.textContent));
+}
+
 /** Read a histogram or box and whisker chart from Excel 2016's newer chart part; null for the kinds this can't show (treemaps, maps…). */
 export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: number, id: number): { chart: Chart; partial: boolean } | null {
   const root = doc.documentElement;
-  const blocks = new Map<string, { y?: string; x?: string }>();
+  const blocks = new Map<string, { y?: string; x?: string; xLevels?: string }>();
   for (const d of kids(kid(root, 'chartData'), 'data')) {
     const f = (dim: string, type: string) => kids(d, dim).find((e) => e.getAttribute('type') === type);
-    blocks.set(d.getAttribute('id') ?? '', { y: kid(f('numDim', 'val') ?? null, 'f')?.textContent ?? undefined, x: kid(f('strDim', 'cat') ?? f('numDim', 'cat') ?? null, 'f')?.textContent ?? undefined });
+    const cat = f('strDim', 'cat') ?? f('numDim', 'cat') ?? null;
+    const lb = cat ? exLevels(cat) : null;
+    blocks.set(d.getAttribute('id') ?? '', {
+      y: kid(f('numDim', 'val') ?? null, 'f')?.textContent ?? undefined, x: lb ? lb.ref(0) : kid(cat, 'f')?.textContent ?? undefined,
+      ...(lb ? { xLevels: lb.block } : {}),
+    });
   }
   const ch = kid(root, 'chart');
   const plot = kid(ch, 'plotArea');
@@ -410,11 +430,12 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
   for (const e of mine) {
     const blk = blocks.get(kid(e, 'dataId')?.getAttribute('val') ?? '');
     if (!blk?.y) continue;
-    const s: Series = { y: `=${blk.y}` };
-    if (blk.x && kind === 'box') s.x = `=${blk.x}`;
+    const s: Series = { y: withEq(blk.y)! };
+    // (labels in several levels: the innermost as the labels, and the block of them all, as in the older charts, readSeries)
+    if (blk.x && kind === 'box') { s.x = withEq(blk.x); if (blk.xLevels) s.xLevels = withEq(blk.xLevels); }
     const txd = kid(e, 'tx', 'txData');
     const nf = kid(txd, 'f')?.textContent;
-    if (nf) s.name = `=${nf}`;
+    if (nf) s.name = withEq(nf);
     else if (kid(txd, 'v')?.textContent) {
       s.name = kid(txd, 'v')!.textContent!;
       if (s.name.startsWith('=')) s.nameText = true;
@@ -518,7 +539,8 @@ const numVal = (el: Element | null, name: string): number | undefined => {
   const t = val(el, name);
   return t !== null && Number.isFinite(Number(t)) ? Number(t) : undefined;
 };
-const withEq = (f: string | null | undefined) => (f ? `=${f}` : undefined);
+// (a leading = some writers put in the file is not part of the reference: ECMA-376 part 1, 21.2.2.65 f)
+const withEq = (f: string | null | undefined) => (f ? `=${f.trim().replace(/^=/, '')}` : undefined);
 
 /**
  * A title: its words, with lowered and raised runs written as _{…} and ^{…} (paragraphs and line
@@ -609,7 +631,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   const s: Series = { y: '' };
   const tx = kid(ser, 'tx');
   const nameRef = kid(tx, 'strRef', 'f')?.textContent;
-  if (nameRef) s.name = `=${nameRef}`;
+  if (nameRef) s.name = withEq(nameRef);
   else if (kid(tx, 'v')) {
     s.name = kid(tx, 'v')!.textContent ?? undefined;
     // (a name written out in the file is text, even if it starts with =)
@@ -700,9 +722,9 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
       if (s.marker === 'none') delete s.marker;
     } else if (t === 'cust') {
       // (a bar one way may hold only the side it runs to: a minus-only bar's amounts stand for both)
-      const plus = kid(eb, 'plus', 'numRef', 'f')?.textContent || (dir === 'minus' ? kid(eb, 'minus', 'numRef', 'f')?.textContent : null);
-      const minus = kid(eb, 'minus', 'numRef', 'f')?.textContent;
-      if (plus) s.errors = { kind: 'cells', plus: `=${plus}`, ...(minus && minus !== plus ? { minus: `=${minus}` } : {}) };
+      const minus = withEq(kid(eb, 'minus', 'numRef', 'f')?.textContent);
+      const plus = withEq(kid(eb, 'plus', 'numRef', 'f')?.textContent) ?? (dir === 'minus' ? minus : undefined);
+      if (plus) s.errors = { kind: 'cells', plus, ...(minus && minus !== plus ? { minus } : {}) };
     } else if (t === 'percentage' || t === 'stdDev' || t === 'fixedVal') {
       s.errors = { kind: t === 'percentage' ? 'percent' : t === 'stdDev' ? 'stdev' : 'fixed', value: numVal(eb, 'val') ?? 1 };
     } else if (t) lost.add('standard error bars on charts');
@@ -721,7 +743,12 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
 export function seriesAcross(el: Element): boolean | undefined {
   let ser: Element | null = el;
   while (ser && ser.localName !== 'ser') ser = ser.parentElement;
-  const f = (kid(ser, 'val', 'numRef', 'f') ?? kid(ser, 'yVal', 'numRef', 'f'))?.textContent?.trim().replace(/^=/, '') ?? '';
+  return refAcross((kid(ser, 'val', 'numRef', 'f') ?? kid(ser, 'yVal', 'numRef', 'f'))?.textContent);
+}
+
+/** Whether a reference is part of one row (true) or one column (false); undefined for anything else. */
+function refAcross(ref: string | null | undefined): boolean | undefined {
+  const f = ref?.trim().replace(/^=/, '') ?? '';
   const m = /!\$?([A-Z]{1,3})\$?(\d{1,7}):\$?([A-Z]{1,3})\$?(\d{1,7})$/i.exec(f);
   if (!m) return undefined;
   const sameCol = m[1].toUpperCase() === m[3].toUpperCase(), sameRow = m[2] === m[4];
@@ -887,9 +914,17 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   // each just within what one may read don't add up to billions; one over it, or over what one may
   // read, is left as it was, and said: outside review of PR #1300)
   let cellsRead = 0;
+  const asLabels = (el: Element, cache: Element) => {
+    const make = (name: string) => doc.createElementNS(C_NS, el.prefix ? `${el.prefix}:${name}` : name);
+    const strRef = make('strRef'), strCache = make('strCache');
+    strRef.appendChild(kid(el, 'f')!);
+    for (const c of kids(cache)) if (c.localName === 'ptCount' || c.localName === 'pt') strCache.appendChild(c);
+    strRef.appendChild(strCache);
+    el.replaceWith(strRef);
+  };
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
-      const f = kid(el, 'f')?.textContent?.trim();
+      const f = bareFormula(kid(el, 'f')?.textContent).trim();
       const cache = kid(el, tag === 'numRef' ? 'numCache' : 'strCache');
       if (!f || !cache) continue;
       if (cellsRead >= 2 * MAX_LEVEL_LABELS) { leave(); continue; }
@@ -897,6 +932,13 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
       const values = valuesOf(f, tag === 'strRef', work);
       cellsRead += values ? values.length : Math.max(0, work.cells);
       if (!values) { if (work.over) leave(); continue; }
+      // (categories whose cells hold text now: numbers can't say them, so they become a reference to labels, as Excel
+      // writes them; its labels are filled in with the others below)
+      if (tag === 'numRef' && /^(cat|xVal)$/.test(el.parentElement?.localName ?? '') && values.some((x) => x === null)) {
+        const words = valuesOf(f, true, work);
+        cellsRead += words ? words.length : Math.max(0, work.cells);
+        if (words?.some((x, i) => values[i] === null && typeof x === 'string' && x.trim() !== '')) { asLabels(el, cache!); changed = true; continue; }
+      }
       const pts = values.map((x) => (tag === 'numRef' ? (typeof x === 'number' && Number.isFinite(x) ? String(x) : null) : x === null || x === '' ? null : String(x)));
       // (Excel writes numbers to 15 figures, and may give an empty label a point of its own)
       const had = new Map(kids(cache, 'pt').map((pt): [number, string] => [Number(pt.getAttribute('idx')), kid(pt, 'v')?.textContent ?? '']).filter(([, t]) => t !== ''));
@@ -942,7 +984,7 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   // still leaves room for the others)
   const MAX_LEVEL_READ = 2 * MAX_LEVEL_LABELS;
   for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
-    const f = kid(el, 'f')?.textContent?.trim();
+    const f = bareFormula(kid(el, 'f')?.textContent).trim();
     const cache = kid(el, 'multiLvlStrCache');
     if (!f || !cache) continue;
     const lvls = kids(cache, 'lvl');

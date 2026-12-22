@@ -7,8 +7,8 @@
 import { Workbook, Sheet, CellStyle } from '../sheet/workbook';
 import type { Range } from '../sheet/refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../sheet/layout';
-import { formatValue } from '../sheet/numfmt';
-import { isError } from '../sheet/values';
+import { formatValue, holdsDate, DAYS_1900_TO_1904 } from '../sheet/numfmt';
+import { isError, type Value } from '../sheet/values';
 import { textInput } from './xlsx';
 import { Chart, Series, SeriesData, chartData, refText, isXY } from '../sheet/chart';
 import {
@@ -32,6 +32,9 @@ export function tileBox(d: Dashboard, t: Tile, width = EXCEL_DASH_WIDTH): { x: n
 
 /** Text written so it is never read as a formula, a number, a date or an error (as typed with an apostrophe first: coordinators #767). */
 const asText = (s: string) => textInput(s);
+
+/** How a chart's copy of a cell's number has it in the file: a date counted from 1904 in a workbook counting from there, as its cell has it (they are held here counting from 1900). */
+export const datesAsFiled = (book: Workbook) => (book.date1904 ? (v: Value, s: Sheet, r: number, c: number): Value => (typeof v === 'number' && holdsDate(s.styleAt(r, c)?.numFmt, v) ? v - DAYS_1900_TO_1904 : v) : undefined);
 
 /** The sheet Excel is given for a dashboard (not part of the workbook: only written out). */
 export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data: Map<number, SeriesData[]> } {
@@ -64,8 +67,8 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
       switch (t.kind) {
         case 'chart': {
           // the numbers as the tile shows them (slicers applied, same labels combined) go in the
-          // cells under the chart, and the Excel chart reads those
-          const shown = groupSeries(chartData(book, book.sheet, t.chart, mask), t.chart.kind, t.group);
+          // cells under the chart, and the Excel chart reads those (plain numbers there, dates too, so as the file counts them)
+          const shown = groupSeries(chartData(book, book.sheet, t.chart, mask, datesAsFiled(book)), t.chart.kind, t.group);
           // (bubble charts are x-y too: numbers for x, and a column of sizes after each series)
           const scatter = isXY(t.chart.kind);
           const bubble = t.chart.kind === 'bubble';
@@ -123,7 +126,9 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
             w: Math.round(b.w), h: Math.round(b.h),
           };
           charts.push(chart);
-          data.set(chart.id, shown);
+          // (the labels go in the cells as text, 5 and 10 too, so the chart says they are labels: with no numbers for
+          // them it is written with a reference to text, xlsx-chart.ts serXml)
+          data.set(chart.id, scatter ? shown : shown.map((d) => ({ ...d, xs: d.xs.map(() => NaN) })));
           break;
         }
         case 'kpi': {

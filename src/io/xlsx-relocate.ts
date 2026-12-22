@@ -13,13 +13,14 @@
 //   in its column (a structure's SMILES, a property column's numbers).
 
 import { Sheet, Filter, Condition, makeStructure, type CellStyle } from '../sheet/workbook';
-import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS } from '../sheet/refs';
-import { formulaRefs, mapRefs, type RefToken } from '../sheet/formula';
+import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
+import { formulaRefs, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { mapChartRefs } from '../sheet/chart';
 import { mapDashboardRefs } from '../sheet/dashboard';
 import { isCard } from '../sheet/compound';
 import { structurePrint } from '../sheet/structure-doc';
+import { minOf } from './min-max';
 import { xml } from './ooxml';
 import type { ModelSheet, Wrote } from './xlsx';
 
@@ -36,6 +37,9 @@ export interface Grid { cols: number[]; rows: number[]; cross?: number[] }
 
 /** A name's formula Excel takes at most this long (Excel's specifications and limits). */
 const MAX_NAME_FORMULA = 8000;
+
+/** Of how many further ranges of a sheet's rules what they read is listed. */
+const MOST_RANGES = 200;
 
 const onSheet = (r: RefToken, sheet: string) => !r.sheet || r.sheet.toLowerCase() === sheet.toLowerCase();
 
@@ -175,14 +179,30 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     if (!(r.r1 === 0 && r.r2 >= MAX_ROWS - 1)) { rows.add(r.r1); rows.add(r.r2); }
     if (!(r.c1 === 0 && r.c2 >= MAX_COLS - 1)) { cols.add(r.c1); cols.add(r.c2); }
   };
+  // (what the formulas read from each further range of a rule, whose places are not those they say for the first cell:
+  // its columns, and the rows of its blocks; listed in the room left, for the first MOST_RANGES ranges of the sheet's rules)
+  const farCols = new Set<number>(), farRows = new Set<number>();
+  let rangesLeft = MOST_RANGES;
+  const farther = (ranges: Range[], home: { row: number; col: number }, formulas: string[]) => {
+    for (const r of ranges) {
+      if (r.r1 === home.row && r.c1 === home.col) continue;
+      if (!formulas.length || rangesLeft-- <= 0) return;
+      for (const f of formulas) for (const x of formulaRefs(shiftFormula(f, r.r1 - home.row, r.c1 - home.col))) {
+        if (!onSheet(x, sheet) || x.broken) continue;
+        for (const c of [x.a, x.b]) if (c) { farCols.add(c.col); if (x.b && x.kind !== 'cols' && !c.absRow) farRows.add(c.row); }
+      }
+    }
+  };
   const out = new Set(ms.cfLeftOut ?? []);
   for (const cf of ms.condFormats ?? []) {
     if (!out.has(cf.id)) continue;
     cf.ranges.forEach(ends);
+    if (cf.rule.kind === 'formula') farther(cf.ranges, { row: minOf(cf.ranges.map((r) => r.r1)), col: minOf(cf.ranges.map((r) => r.c1)) }, [cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula]);
     if (cf.rule.kind === 'formula') refsOf(cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula);
   }
   for (const v of ms.validationsLeftOut ?? []) {
     v.ranges.forEach(ends);
+    if (v.ranges.length > 1) farther(v.ranges, { row: v.ranges[0].r1, col: v.ranges[0].c1 }, [v.value1, v.value2].flatMap((t) => (t && (t.trim().startsWith('=') || v.kind === 'custom') ? ['=' + t.trim().replace(/^=/, '')] : [])));
     for (const t of [v.value1, v.value2]) if (t && (t.trim().startsWith('=') || v.kind === 'custom')) refsOf('=' + t.trim().replace(/^=/, ''));
   }
   // (the cells a dashboard's stand-in charts read, so its own charts are still known when Excel moved their numbers)
@@ -230,6 +250,9 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   more(grid.rows, rel, false, false);
   more(grid.cols, innerCols, true, false);
   more(grid.rows, innerRows, false, false);
+  // (and what a rule's further ranges read)
+  more(grid.cols, farCols, true, false);
+  more(grid.rows, farRows, false, false);
   // (and those inside other sheets' blocks, after this sheet's own)
   if (elsewhere?.innerCols) more(grid.cols, elsewhere.innerCols, true, true);
   if (elsewhere?.innerRows) more(grid.rows, elsewhere.innerRows, false, true);

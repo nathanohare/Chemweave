@@ -4,7 +4,7 @@
 // _xlnm.Print_Titles, 18.2.5), and pictures, shapes and text boxes in the sheet's drawing part
 // (SpreadsheetML drawing, 20.5).
 
-import { xml, xmlAttr, hex6, kids, kid, rAttr } from './ooxml';
+import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula } from './ooxml';
 import { applyColorMods, dmlFraction } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
@@ -181,7 +181,7 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
     const name = d.getAttribute('name');
     if (name !== '_xlnm.Print_Area' && name !== '_xlnm.Print_Titles') continue;
     const local = d.getAttribute('localSheetId');
-    const refs = refList(d.textContent ?? '');
+    const refs = refList(bareFormula(d.textContent).trimStart());
     if (local !== null ? Number(local) !== sheetIndex : !refs.some((r) => r.sheet === sheetName)) continue;
     const blocks = refs.filter((r) => local !== null || r.sheet === sheetName).map((r) => readBlock(r.ref)).filter((R): R is Range => !!R);
     if (name === '_xlnm.Print_Area') {
