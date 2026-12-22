@@ -43,8 +43,12 @@ export interface SiRichHost {
   /**
    * Whether a figure copied from a text can be pasted here: 'here' (one of this text's own),
    * 'other' (another section's), or null (gone, or another project's: its caption is pasted as text).
+   * `mark`: what figureMark gave when it was copied; a figure of that id in another version of the
+   * project, with another picture or caption, is not the one copied.
    */
-  figureFrom?(id: string): 'here' | 'other' | null;
+  figureFrom?(id: string, mark?: string): 'here' | 'other' | null;
+  /** What tells a copied figure from one of the same id in another version of the project. */
+  figureMark?(id: string): string;
   /**
    * Text pasted with figures in it: the box's text with them, taken as saved, for the host to save
    * with each copy made (a figure of its own, the maintainer's decision of 2026-12-21).
@@ -454,11 +458,17 @@ export class SiRichBox {
     this.host.objectMenu({ x: e.clientX, y: e.clientY }, kind, id, nth, () => this.copyLine(line));
   }
 
+  /** The figures in copied lines, marked as the project's they are of. */
+  private markFigures(copied: HTMLElement): void {
+    for (const f of copied.querySelectorAll<HTMLElement>('[data-figure]')) { const mark = this.host.figureMark?.(f.dataset.figure!); if (mark) f.dataset.figureMark = mark; }
+  }
+
   /** A figure's line on the clipboard, from its menu. */
   private copyLine(line: HTMLElement): void {
     const text = line.textContent ?? '';
     const div = document.createElement('div');
     div.append(line.cloneNode(true));
+    this.markFigures(div);
     let done = false;
     const put = (e: ClipboardEvent): void => {
       if (!e.clipboardData) return;
@@ -508,6 +518,7 @@ export class SiRichBox {
       out.append(copy);
     }
     if (!out.querySelector('[data-figure]')) return;
+    this.markFigures(out);
     e.preventDefault();
     e.clipboardData.setData('text/plain', [...out.children].map((x) => x.textContent ?? '').join('\n'));
     e.clipboardData.setData('text/html', out.innerHTML);
@@ -527,7 +538,7 @@ export class SiRichBox {
     // (a figure's card on the page beside the text, which a selection there takes along, is no figure of a text)
     for (const d of [...doc.body.querySelectorAll<HTMLElement>('[data-figure]:not(.si-figure-card)')]) {
       const id = d.dataset.figure!;
-      const where = host.figureFrom(id);
+      const where = host.figureFrom(id, d.dataset.figureMark);
       if (!where || d.querySelector('[data-figure]')) continue;
       let caption = '';
       if (!d.classList.contains('si-object-line')) {
@@ -546,6 +557,10 @@ export class SiRichBox {
     const r = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) && el.contains(sel.getRangeAt(0).endContainer) ? sel.getRangeAt(0) : null;
     const kids = [...el.childNodes];
     const first = r ? this.lineOf(r.startContainer) : null, last = r ? this.lineOf(r.endContainer) : null;
+    // (text typed after everything was deleted can stand in the box with no line of its own: it and the words in
+    // another look beside it, up to a line break or the next line, are one)
+    const bare = (n: Node | undefined): boolean => n instanceof Text || (n instanceof HTMLElement && /^(?:SPAN|B|I|U|S|EM|STRONG|SUB|SUP|A|FONT|STRIKE)$/.test(n.tagName) && !n.classList.contains('si-object'));
+    const reach = (at: number, step: number): number => { let k = at; while (bare(kids[at]) && bare(kids[k + step])) k += step; return k; }; // bounded: one step per node of the box
     const isTag = (n: Node | null): boolean => n instanceof HTMLElement && n.classList.contains('si-object');
     if (r && !r.collapsed && kids.some((k) => k instanceof HTMLElement && k.classList.contains('si-object-line') && r.intersectsNode(k))) { host.refused?.(KEEP_TAGS); return true; }
     const readOf = (nodes: Node[]): Paragraph[] => {
@@ -556,8 +571,18 @@ export class SiRichBox {
     const blank = (p: Paragraph): boolean => !p.runs.length && !p.figure && !p.table && !p.image;
     // the caret's line in two, unless it is a figure's or table's own (the paste goes after that)
     const part = (line: ChildNode | null, start: boolean): Paragraph[] => {
-      if (!r || !(line instanceof HTMLElement) || !line.childNodes.length) return [];
+      if (!r || !line) return [];
       const x = document.createRange();
+      if (bare(line)) {
+        const at = kids.indexOf(line);
+        x.setStartBefore(kids[reach(at, -1)]);
+        x.setEndAfter(kids[reach(at, 1)]);
+        if (start) x.setEnd(r.startContainer, r.startOffset); else x.setStart(r.endContainer, r.endOffset);
+        const d = document.createElement('div');
+        d.append(x.cloneContents());
+        return readOf([d]).filter((p) => !blank(p));
+      }
+      if (!(line instanceof HTMLElement) || !line.childNodes.length) return [];
       x.selectNodeContents(line);
       if (start) x.setEnd(r.startContainer, r.startOffset); else x.setStart(r.endContainer, r.endOffset);
       const d = line.cloneNode(false) as HTMLElement;
@@ -571,8 +596,8 @@ export class SiRichBox {
     else {
       const left = part(first, true), right = part(last, false);
       head = left.length > 0; tail = right.length > 0;
-      before = [...readOf(kids.slice(0, i)), ...left];
-      after = [...right, ...readOf(kids.slice(j + 1))];
+      before = [...readOf(kids.slice(0, reach(i, -1))), ...left];
+      after = [...right, ...readOf(kids.slice(reach(j, 1) + 1))];
     }
     // the paste's lines
     const here = new Set([...before, ...after].flatMap((p) => (p.figure ? [p.figure] : [])));

@@ -23,7 +23,7 @@ import { emptyValue, fieldDef, negativeEsi } from '../src/si/fields';
 import { planField, planNmr, type LiveSiContext, type Planned } from '../src/si/live-si';
 import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
 import { applyPlan } from '../src/si/si-import-apply';
-import { analyse, newCompound, parseCompound, parseRotation } from '../src/si/si-import';
+import { analyse, newCompound, parseCompound, parseData, parseHrms, parseRotation } from '../src/si/si-import';
 import { newPara, R } from '../src/si/si-import-read';
 import { SiProject, valuesOf, type Json, type SiCompound } from '../src/si/project';
 import type { NamerGraph } from '../src/chem/namer-graph';
@@ -91,6 +91,24 @@ describe('an optical rotation’s wavelength', () => {
       ['[α]^{20}_{589.3} +12.3', { value: '+12.3', temperature: '20' }], ['[α]254 +12.3', { value: '+12.3', wavelength: '254' }],
       ['[α]λ=546 +10', { value: '+10', wavelength: '546' }], ['[α]^{25}_{365} +12.3', { value: '+12.3', wavelength: '365', temperature: '25' }],
     ] as [string, Json][]) expect(parseRotation(t), t).toEqual(want);
+  });
+  it('is read whole or kept as text', () => {
+    const all = { value: '-12.3', c: '1.0', solvent: 'CHCl3' };
+    for (const [t, want] of [
+      ['[α]546.1, 20 °C = -12.3 (c 1.0, CHCl3)', { ...all, wavelength: '546.1', temperature: '20' }],
+      ['[α]D, 20 °C = −12.3 (c 1.0, CHCl3)', { ...all, temperature: '20' }],
+      ['[α]546 = −12,3 (c 1,0, CHCl3)', { ...all, wavelength: '546' }],
+      ['[α]546 −12.3° (c 1.0, CHCl3)', { ...all, wavelength: '546' }],
+      ['[α]₅₄₆²⁰ −12.3 (c 1.0, CHCl3)', { ...all, wavelength: '546', temperature: '20' }],
+      ['[α]²⁰D −12.3 (c 1.0, 1,2-dichloroethane)', { ...all, temperature: '20', solvent: '1,2-dichloroethane' }],
+    ] as [string, Json][]) expect(parseRotation(t), t).toEqual(want);
+    // (kelvin, 546.1 with the 20 °C above it run together, a range, a number that is not the rotation)
+    for (const t of ['[α]300 K = +12.3', '[α]546.120 +12.3', '[α]D +12.3-12.5', '[α]D 20 °C (c 1.0) = +12.3', '[α]D 25 nm']) expect(parseRotation(`${t} (c 1.0, CHCl3)`), t).toEqual({});
+    const c = newCompound('2a', '');
+    parseData('[α]D +12.3 (c 1.0, CHCl3), lit. +12.0 (c 1.0, CHCl3).', c);
+    expect(c.values.rotation).toMatchObject({ value: '+12.3' });
+    expect(c.unrecognised.join(' ')).toContain('lit. +12.0');
+    expect(parseHrms('HRMS (ESI (−)) m/z: found 121.0295')[0].ionization).toBe('ESI (−)');
   });
   it('is one a polarimeter has: another is refused over the Live Link and warned about on the page', async () => {
     const { p, c } = await withRotation({ value: '+12.3' });
@@ -248,6 +266,16 @@ describe('an NMR report added over the Live Link', () => {
     // (and names the one to replace)
     await save(planNmr(ctx(p), { compound: c.id, text: T('7.11'), label: 'minor rotamer', replace: true }));
     expect(reports(c).map((r) => r.text)).toEqual([T('7.26'), T('7.11')]);
+  });
+  it('replaces the report its label names though another has the text, and refuses a label of two lines in every form', async () => {
+    const { p } = await openProject();
+    const c = one(p);
+    await p.setValue(c, 'nmr', [{ id: 'r-1', nucleus: '1H', label: 'major', text: T('7.26') }, { id: 'r-2', nucleus: '1H', label: 'minor', text: T('7.10') }]);
+    await save(planNmr(ctx(p), { compound: c.id, text: T('7.10'), label: 'major', replace: true }));
+    expect(reports(c).map((r) => [r.label, r.text])).toEqual([['major', T('7.10')], ['minor', T('7.10')]]);
+    for (const r of [{ nucleus: '1H', text: T('7.10'), label: 'major\nrotamer' }, { nucleus: '1H', text: '', label: 'major\nrotamer' }]) {
+      expect(() => planField(ctx(p), { compound: c.id, field: 'nmr', value: [r], replace: true }), r.text).toThrow(/one line/);
+    }
   });
   it('fills the empty report that has the label, and needs none', async () => {
     const { p } = await openProject();

@@ -6,3 +6,4 @@ Added: SI Project: an M formula typed as “Fe2+” is still read as two Fe with
 Added: SI Project: a warning when an NMR report starts with a heading such as “1h nmr” or “H NMR”, which would print under a second heading. The text stays as you typed it.
 Changed: NMR prediction: the small spectrum in the panel is drawn at the frequency chosen in the spectrum window. It was always drawn at 400 MHz.
 Added: AI assistants: the Live Link tool that adds NMR reports to an open SI Project takes an optional label, such as “major rotamer”, so two reports of one nucleus can be told apart.
+Fixed: Import SI reads an optical rotation such as “[α]D, 20 °C = −12,3 (c 1,0, CHCl3)” or “+12.3° (c 1.0, CHCl3)” whole. It took the 20 for the rotation, or left out part of it. One it can’t read whole is kept as text.

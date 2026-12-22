@@ -641,6 +641,13 @@ interface NmrItem { c: SiCompound; nucleus: string; text: string; label?: string
 /** The most characters a report's label may have over the Live Link. */
 const MAX_LABEL = 120;
 
+/** Why a report's label can't be used, or ''. */
+function labelProblem(label: string | undefined): string {
+  if (label && (/[\r\n\t\u2028\u2029]/.test(label) || label.length > MAX_LABEL)) return `"label" is a few words on one line, such as "major rotamer" (at most ${MAX_LABEL} characters).`;
+  if (label && MARKER.test(label)) return 'a marker such as [MISSING] in the "label" prints as it is. Leave the label out and flag the field (app_flag_si_field) instead.';
+  return '';
+}
+
 /** One report asked for, checked: its compound, nucleus and text; the problems go in `problems`. */
 function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string[], c0?: SiCompound, emptyOk = false): NmrItem | null {
   if (!isObj(r)) { problems.push(`${where}: give {"nucleus", "text"}.`); return null; }
@@ -651,7 +658,9 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
     // (an empty report kept in a whole list, as app_read_si gives it: its nucleus is needed)
     const n = nucleusOf(r.nucleus);
     if (!n) { problems.push(`${where}: an empty report needs its "nucleus" (${listed([...NUCLEI])}).`); return null; }
-    return { c, nucleus: n, text: '', label: typeof r.label === 'string' ? r.label.trim() : undefined };
+    const label = typeof r.label === 'string' ? r.label.trim() : undefined, bad = labelProblem(label);
+    if (bad) { problems.push(`${where}: ${bad}`); return null; }
+    return { c, nucleus: n, text: '', label };
   }
   if (!text) { problems.push(`${where}: give the report's "text", such as "1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).".`); return null; }
   const heading = headingInText(text);
@@ -669,8 +678,8 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
   // (null, as app_read_si gives a value there is none of: no label given)
   if (r.label !== undefined && r.label !== null && typeof r.label !== 'string') { problems.push(`${where}: "label" is text.`); return null; }
   const label = typeof r.label === 'string' ? r.label.trim() : undefined;
-  if (label && (/[\r\n\t\u2028\u2029]/.test(label) || label.length > MAX_LABEL)) { problems.push(`${where}: "label" is a few words on one line, such as "major rotamer" (at most ${MAX_LABEL} characters).`); return null; }
-  if (label && MARKER.test(label)) { problems.push(`${where}: a marker such as [MISSING] in the "label" prints as it is. Leave the label out and flag the field (app_flag_si_field) instead.`); return null; }
+  const badLabel = labelProblem(label);
+  if (badLabel) { problems.push(`${where}: ${badLabel}`); return null; }
   if (r.id !== undefined && r.id !== null && typeof r.id !== 'string') { problems.push(`${where}: "id" is a report's id as text, such as "r-3a4b5c6d".`); return null; }
   const linked = linkProblems(ctx, where, text);
   if (linked.length) { problems.push(...linked); return null; }
@@ -724,7 +733,8 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
     const bare = empties.filter((r) => !partText(r.label).trim());
     const open = it.label && replace && typedNamed ? [] : it.label && bare.length ? bare : empties;
     const empty = emptyNamed ?? open[0];
-    let into = (it.id ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
+    // (replaced by its label: that report, though another has the new text already)
+    let into = (it.id || (replace && typedNamed) ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
     if (it.id) {
       // (the report named by its id, as app_read_si lists it)
       const named = l.reports.find((r) => partText(r.id) === it.id);
@@ -794,7 +804,8 @@ function keptReports(): (c: SiCompound, r: unknown) => NmrItem | null {
     // (one with no text is only the one its id names: an id with the text of another, empty report would empty the one it names)
     const id = r.id?.trim();
     const at = now.findIndex((x, i) => !used.has(i) && (!!text || !id || partText(x.id) === id) && (!nucleus || nucleusIn(x.nucleus).toLowerCase() === nucleus.toLowerCase()) && partText(x.text).trim() === text);
-    if (at < 0) return null;
+    // (a new label for it that can't be used: nmrItem says why)
+    if (at < 0 || (partText(now[at].label).trim() !== (r.label ?? '').trim() && labelProblem(r.label?.trim()))) return null;
     used.add(at);
     // (its nucleus as the page has it: "7Li" for "7li")
     return { c, nucleus: nucleusIn(now[at].nucleus), text, label: r.label?.trim(), ...(r.id?.trim() ? { id: r.id.trim() } : {}) };

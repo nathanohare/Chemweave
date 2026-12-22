@@ -24,7 +24,7 @@ import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newFilename, newId, safeFilename, slugify } from './ids';
-import { parseMarkup } from './markup';
+import { parseMarkup, writeMarkup } from './markup';
 import { squareUp, tableFile } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
@@ -1606,7 +1606,11 @@ export class SiProject {
     put(entry, 'file');
     if (isObj(entry[EDIT_KEY])) { put(entry[EDIT_KEY] as Json, 'original'); put(entry[EDIT_KEY] as Json, 'copy'); }
     delete entry.label;
-    if (storedCaption(was) === null) entry[CAPTION_KEY] = leadMarkerKept(caption);
+    // (its caption still in its line of the text, as an older project has it)
+    if (storedCaption(was) === null) {
+      const line = caption ? undefined : (await this.readSectionText(from)).split('\n').find((l) => l.includes(`{${id}}`) && parseMarkup(l)[0]?.figure === id);
+      entry[CAPTION_KEY] = leadMarkerKept(line === undefined ? caption : writeMarkup([{ runs: parseMarkup(line)[0].runs }]));
+    }
     await this.setFigureEntry(to, newFig, entry);
     const place = ownPlacement(this.settings, figureKey(id));
     if (Object.keys(place).length) { storeOwnPlacement(this.settings, figureKey(newFig), place); await this.saveSettings(); }

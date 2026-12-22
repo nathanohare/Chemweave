@@ -45,6 +45,10 @@ describe('opening a project file in memory (web version)', () => {
     expect(p.sections.flatMap((s) => compoundsOf(s)).length).toBeGreaterThan(0);
   });
 
+  it('keeps "./project.json" before "/project.json", as the desktop app does', () => {
+    const folder = unpackToMemory(zipSync({ '/project.json': strToU8('{"title": "Other"}'), './project.json': strToU8('{"title": "Example"}') }), 'x.zip');
+    expect(new TextDecoder().decode(folder.files.get('project.json')!)).toBe('{"title": "Example"}');
+  });
   it('opens a zip of the project folder (the one folder inside with a project.json)', () => {
     const files = exampleFiles();
     const folder = unpackToMemory(zipOf({ ...files }, 'Example SI/'), 'Example SI.zip');

@@ -175,7 +175,7 @@ export function markerLength(line: string): number {
 
 /** Whether a paragraph's stored text is a figure's, table's or picture's line (with any alignment before it). */
 export function isObjectLine(line: string): boolean {
-  return OBJECT.test(line.replace(ALIGN, ''));
+  return OBJECT.test(line.slice(alignOf(line)?.length ?? 0));
 }
 
 /**

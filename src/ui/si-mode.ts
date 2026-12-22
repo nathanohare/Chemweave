@@ -3467,7 +3467,12 @@ export class SiMode {
         },
         pasteObject: (e, place) => void this.pasteFigure(s, e, place, old.inline),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,
-        figureFrom: (id) => { const from = this.figureSection(s, id); return from === s ? 'here' : from ? 'other' : null; },
+        figureFrom: (id, mark) => {
+          const from = this.figureSection(s, id);
+          if (!from || (mark && !this.sameFigure(from, id, mark))) return null;
+          return from === s ? 'here' : 'other';
+        },
+        figureMark: (id) => { const from = this.figureSection(s, id); return from ? this.figureMark(from, id) : ''; },
         pasteFigures: (v, copies) => this.pasteCopies(s, v, copies, old.inline, () => box),
         copyRich: (x, h) => void this.host.copyRich(x, h),
         objectMenu: (at, kind, id, nth, copy) => {
@@ -3656,6 +3661,26 @@ export class SiMode {
   private figureSection(s: SiSection, id: string): SiSection | null {
     const has = (x: SiSection): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
     return [s, ...(this.project?.sections ?? [])].find(has) ?? null;
+  }
+
+  /**
+   * What tells a figure copied from this project from one of the same id in another version of it (a copy of the
+   * project's folder has the same ids): the project as it is open now, and a sum of the figure's own entry, for the
+   * project closed and opened again between the copy and the paste.
+   */
+  private figureMark(from: SiSection, id: string): string {
+    const p = this.project!;
+    let open = OPEN_IDS.get(p);
+    if (!open) OPEN_IDS.set(p, open = newId('o'));
+    let sum = 0;
+    for (const ch of JSON.stringify((from.data.figures as Json)[id]) ?? '') sum = (Math.imul(sum, 31) + ch.codePointAt(0)!) | 0;
+    return `${open} ${(sum >>> 0).toString(36)}`;
+  }
+
+  /** Whether the figure `id` is the one marked `mark` when it was copied: of this project as it is open, or the same entry. */
+  private sameFigure(from: SiSection, id: string, mark: string): boolean {
+    const now = this.figureMark(from, id).split(' '), was = mark.split(' ');
+    return now.some((x, k) => x === was[k]);
   }
 
   /** Figures copied from a text and pasted in one: each a figure of its own, in one step of Undo with the text. */
@@ -8264,6 +8289,8 @@ function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub:
 }
 
 /** A table's or figure's card under a section's text on the SI page. */
+/** An id for each project as it is open now (SiMode.figureMark). */
+const OPEN_IDS = new WeakMap<SiProject, string>();
 const OBJECT_CARDS = '.si-table-card[data-table], .si-figure-card[data-figure]';
 /** How far down the preview's window a figure's caption is put (its picture above it shows). */
 const FIGURE_AT = 0.6;

@@ -10,7 +10,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
 import { SiProject, TRASH_DIR, type Json, type SiSection } from '../src/si/project';
 import { compileSi, type CompileHost } from '../src/si/compile-doc';
-import { parseMarkup, writeMarkup } from '../src/si/markup';
+import { isObjectLine, parseMarkup, writeMarkup } from '../src/si/markup';
 import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
 import { EDIT_KEY } from '../src/si/picture-edit';
 import { figureKey, ownPlacement, storeOwnPlacement } from '../src/si/placement';
@@ -136,6 +136,8 @@ describe('spaces between an alignment and an object', () => {
       expect(parseMarkup(`!align{center}${gap}!image{images/a.png}`)[0]).toMatchObject({ align: 'center', image: 'images/a.png' });
     }
     expect(writeMarkup(parseMarkup('!align{right}   !table{t-1}'))).toBe('!align{right} !table{t-1}');
+    // (and the Live Preview sees such a line as the object's, never to be typed over)
+    expect(['!align{center}!figure{f-1}', '!align{center}   !figure{f-1}', '!align{center}   Text'].map(isObjectLine)).toEqual([true, true, false]);
   });
 
   it('spaces before ordinary text stay the text’s', () => {
@@ -153,6 +155,14 @@ describe('spaces between an alignment and an object', () => {
 });
 
 describe('a copied figure', () => {
+  it('whose caption is still in its line, as an older project has it, keeps it', async () => {
+    const { p, s, fig } = await figureProject((f) => `!figure{${f}} Apparatus **A**`);
+    const entry = { ...figs(s)[fig] };
+    delete entry.caption;
+    await p.setFigureEntry(s, fig, entry);
+    await p.copyTextFigure(s, fig, s, 'f-copy0002');
+    expect(figs(s)['f-copy0002'].caption).toBe('Apparatus **A**');
+  });
   it('is a figure of its own: its own file, its caption, width, crop and place; a typed label stays with the first', async () => {
     const { f, p, s, fig } = await figureProject();
     const original = String(figs(s)[fig].file);
@@ -243,6 +253,29 @@ describe('Copy and Paste of a figure in a Custom section’s text', () => {
     expect([...f.files.keys()].filter((k) => k.startsWith('sections/') && !files.has(k))).toEqual([]);
   });
 
+  it('is not another version’s figure of the same id: only one copied from this project, or the same in both, is pasted', async () => {
+    for (const [mark, want] of [
+      [(_: string, sum: string) => `o-other ${sum}x`, 1], [(_: string, sum: string) => `o-other ${sum}`, 2], [(open: string) => `${open} changed`, 2],
+    ] as [(open: string, sum: string) => string, number][]) {
+      const { p, s } = await figureProject();
+      const mode = await openMode(p, s);
+      const clip = new Clip(), all = [...boxEl().children];
+      select(all[0], 0, all[all.length - 1], 1);
+      fire(boxEl(), 'copy', clip);
+      const html = clip.data['text/html'], [was, open, sum] = /data-figure-mark="([^ "]+) ([^"]+)"/.exec(html)!;
+      const typed: string[] = [];
+      Object.assign(document, { execCommand: (_c: string, _ui: boolean, t: string) => { typed.push(t); return true; } });
+      try {
+        select(lineWith(boxEl(), 'After.').firstChild!, 6);
+        fire(boxEl(), 'paste', new Clip({ 'text/html': html.replace(was, `data-figure-mark="${mark(open, sum)}"`), 'text/plain': 'x' }));
+        await mode.saved(p);
+      } finally { delete (document as { execCommand?: unknown }).execCommand; }
+      // (another version's: its caption's words, as for another project's)
+      expect([Object.keys(figs(s)).length, typed.length + 1]).toEqual([want, 3 - want]);
+      document.body.replaceChildren();
+    }
+  });
+
   it('pasted in another section goes there with its picture; one gone from the project pastes nothing new', async () => {
     const { f, p, s, fig } = await figureProject();
     const other = await p.addSection('text', 'Results');
@@ -292,6 +325,20 @@ describe('the text box', () => {
     const [{ text, copies }] = got;
     expect(copies).toEqual([{ from: 'f-1', id: copies[0].id, caption: 'A *flask*' }]);
     expect(text.split('\n')).toEqual(['# Heading', 'Left new **words**', `!figure{${copies[0].id}}`, 'lastright']);
+  });
+
+  it('keeps text typed after everything was deleted, which has no line of its own', () => {
+    for (const [html, at, want] of [
+      ['New text', 3, ['New', '!figure{*}', ' text']], ['New text', 8, ['New text', '!figure{*}']],
+      ['New <b>text</b>', 4, ['New ', '!figure{*}', '**text**']], ['New text<div>Next</div>', 8, ['New text', '!figure{*}', 'Next']],
+    ] as [string, number, string[]][]) {
+      const { box, got } = make('Old', { 'f-1': 'other' });
+      box.el.innerHTML = html;
+      select(box.el.firstChild!, at);
+      fire(box.el, 'paste', new Clip({ 'text/html': fig('f-1') }));
+      expect(got[0].text.replace(got[0].copies[0].id, '*').split('\n').map((x) => x.trim()), html).toEqual(want.map((x) => x.trim()));
+      box.el.remove();
+    }
   });
 
   it('pastes after a figure whose line the caret is in, and on an empty line in its place', () => {

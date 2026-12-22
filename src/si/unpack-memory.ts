@@ -185,7 +185,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (other files keep the zip's order, but one named from the top of a disk, "/sections/a/text.md", comes last,
   // so it never takes the name of the project's own sections/a/text.md)
   const rank = (e: PlannedEntry): number => (e.parts[e.parts.length - 1] === PROJECT_FILE ? (e.plain ? 3 : 2) : e.fromTop ? 0 : 1);
-  planned.sort((a, b) => rank(b) - rank(a));
+  planned.sort((a, b) => rank(b) - rank(a) || Number(a.fromTop) - Number(b.fromTop));
   const own = ownFoldersIn(planned.map((p) => p.parts), folders);
   // (a name as it is kept, before it is told apart from the others there)
   const want = (parts: readonly string[], depth: number): string => (depth + 1 < parts.length ? ownFolderName(parts, depth, own) : null) ?? safeSegment(parts[depth]);
