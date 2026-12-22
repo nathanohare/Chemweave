@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { upgradeInfoIcons } from '../src/ui/info-tip';
+import { fullCheckButton } from '../src/ui/can-run';
 
 describe('an "i" written as HTML', () => {
   it('becomes a full one: no browser tooltip, and a click pins its tip open', () => {
@@ -37,13 +38,16 @@ describe('an "i" written as HTML', () => {
 });
 
 describe('the costly can-run check (Check Balance, Stoichiometry Table)', () => {
-  it('is made for toolbox buttons and ribbon menus, and on keyboard focus too', () => {
+  it('is made for toolbox buttons, ribbon menus and the menu bar’s menus, and on keyboard focus too', () => {
+    for (const cls of ['toolbox', 'rb-fly-menu', 'menu']) for (const cmd of ['check-balance', 'stoichiometry-table', 'arrange-row', 'arrange-column', 'arrange-grid']) {
+      document.body.innerHTML = `<div class="${cls}"><button data-cmd="${cmd}"><span>x</span></button><button data-cmd="copy"></button></div><button data-cmd="${cmd}"></button>`;
+      const [b, other, loose] = document.querySelectorAll('button');
+      expect(fullCheckButton(b.firstChild), `${cls} ${cmd}`).toBe(b);
+      expect(fullCheckButton(other)).toBeNull();
+      expect(fullCheckButton(loose)).toBeNull();
+    }
+    expect(fullCheckButton(document)).toBeNull();
     const main = readFileSync('src/main.ts', 'utf8');
-    const at = main.indexOf('const checkFully');
-    expect(at).toBeGreaterThan(0);
-    const part = main.slice(at, at + 900);
-    expect(part).toContain('.toolbox');
-    expect(part).toContain('.rb-fly-menu');
-    expect(part).toMatch(/\['pointerover', 'focusin'\]/);
+    expect(main).toMatch(/for \(const ev of \['pointerover', 'focusin'\] as const\) document\.addEventListener\(ev, checkFully, true\)/);
   });
 });

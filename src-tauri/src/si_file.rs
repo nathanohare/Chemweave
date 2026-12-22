@@ -946,6 +946,8 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     if !root.join(PROJECT_FILE).is_file() {
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
+    // (the file a symbolic link leads to, not the link: folders::save_target)
+    let file = &crate::folders::save_target(file)?;
     // (never the file being written itself, when it is saved inside the folder it packs)
     let files = leave_out(files_of(root, skip, hidden)?, file);
     let too_large = || format!("{} holds more than {} GB, too much to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), (max_bytes as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0, file.display());

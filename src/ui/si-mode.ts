@@ -164,7 +164,7 @@ export interface SiModeHost {
   /** Whether Paste gives a drawing copied here that the browser would not put on the clipboard (copyWasRefused). */
   copyRefused?(): boolean;
   /** The library (loaded): what it holds now, and a change to it. */
-  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void }>;
+  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void; /** Why it couldn't be read or saved, or ''. */ problem?: string; /** Why changes to it aren't saved now, or ''. */ unsavedWhy?(): string }>;
   /** Files chosen to add (spectra, other files). */
   pickFiles(label: string, exts: string[]): Promise<{ name: string; bytes: Uint8Array }[]>;
   /** File ▸ New ▸ SI Project: a new project, opened in its tab (null: none made; absent: can't be made here). */
@@ -8123,7 +8123,9 @@ export class SiMode {
       known = got.known.length;
       return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, ...(x.label ? { label: x.label } : {}) })));
     });
-    this.host.flash(`Compound Library: ${added} added${known ? `, ${known} already there` : ''}. Each lists this SI project as where it appears.`, 6000);
+    const { notSavedYet } = await import('./message-wait');
+    const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');
+    this.host.flash(`Compound Library: ${added} added${known ? `, ${known} already there` : ''}. Each lists this SI project as where it appears.${unsaved}`, unsaved ? 9000 : 6000);
   }
 
   /** A new compound page with a compound from the Compound Library. */
@@ -8131,7 +8133,7 @@ export class SiMode {
     const p = this.project!;
     if (!d) return;
     const lib = await this.host.library();
-    const picked = await pickFromList<LibCompound>('From Compound Library', lib.now.compounds, (x) => `${x.label ? x.label + '  ' : ''}${x.name || x.formula}`, (x) => `${x.formula} · MW ${x.mw ? x.mw.toFixed(2) : '?'}`, 'Your Compound Library is empty: Add to Compound Library (here, or from a drawing) keeps structures there.');
+    const picked = await pickFromList<LibCompound>('From Compound Library', lib.now.compounds, (x) => `${x.label ? x.label + '  ' : ''}${x.name || x.formula}`, (x) => `${x.formula} · MW ${x.mw ? x.mw.toFixed(2) : '?'}`, lib.problem || 'Your Compound Library is empty: Add to Compound Library (here, or from a drawing) keeps structures there.');
     if (!picked.length) return;
     await this.act(async () => {
       let last: SiCompound | null = null;
@@ -8148,7 +8150,7 @@ export class SiMode {
   private async citeFromLibrary(c: SiCompound | null): Promise<void> {
     const p = this.project!;
     const lib = await this.host.library();
-    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [r.authors[0], r.journal, r.year].filter(Boolean).join(', '), 'My Library has no references yet: add them in References ▸ My Library.');
+    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [r.authors[0], r.journal, r.year].filter(Boolean).join(', '), lib.problem || 'My Library has no references yet: add them in References ▸ My Library.');
     if (!picked.length) return;
     let done = false;
     await this.act(async () => {

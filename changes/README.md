@@ -28,7 +28,7 @@ Fixed: Canvas: undoing a pasted ChemDraw object removes it in one step. Fixes #1
 ```
 
 - Write for the people who use the app: what they can now do or what now works, not how the code changed. No file paths, function names or internal ids.
-- Start with the area when it helps (Canvas, Document, Slides, Spreadsheet, Design, SI Project, Knowledge Base, Files, Copy and paste, Desktop app, Web version, Settings, Help).
+- Start with the area when it helps (Canvas, Document, Slides, Spreadsheet, Design, SI Project, Knowledge Base, Files, Analysis panel, Check NMR Data, Gaussian and ORCA outputs, Copy and paste, Desktop app, Web version, Settings, Help).
 - Name the issue a fix closes ("Fixes #123"), so whoever reported it sees it in What's New.
 - American spelling, menu paths with ▸, no names of people.
 - The pull request's number is added by itself.
