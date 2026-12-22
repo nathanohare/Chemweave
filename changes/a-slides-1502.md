@@ -12,4 +12,4 @@ Fixed: Slides: a canvas slide saved to PowerPoint or PDF keeps what Color Change
 Fixed: Slides: Compare no longer lists shapes in a group as changed when only the group's number or name differs.
 Fixed: Slides: when one of several identical objects is deleted, Compare lists that one as removed and no longer says the rest moved.
 Fixed: Slides: Compare lists a picture that was recolored, restyled, turned, flipped, cropped or given another link, and an equation in another color.
-Fixed: Slides: Compare no longer lists an arrow as changed when it was turned by 15 degrees or less.
+Fixed: Slides: Compare no longer lists an arrow as changed when it was rotated 15 degrees or less.
