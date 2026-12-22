@@ -4,11 +4,11 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { bracketStop, multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
+import { bracketStop, multParts, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences } from './frequency';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -153,22 +153,22 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
   // U+2212 that journals and Copy as SI Text print, as in "−5.3", and its full-width and small
   // forms are a minus, not a positive shift. An en dash or figure dash is a range's dash, "7.40–7.28",
-  // so it is a minus only where a shift starts: at the start, or after a comma, a semicolon, a colon,
-  // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
-  // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
+  // so it is a minus only where no range can be, as in "18.3, –5.3" or "δC: –5.3" (plainMinus, as the SI
+  // Project reads it). A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
   // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
-  const t = plainDigits(plainSpaces(text).replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
-    .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'))
+  const t = plainDigits(plainMinus(plainSpaces(text)))
     // (a heading with a space after its mass number, "1 H NMR", "13 C{1H} NMR", as Import SI reads it)
     .replace(/\b(\d{1,3})[ \t]+([A-Z][a-z]?)(?=(?:\s*\{[^}]*\})?\s*NMR\b)/g, '$1$2')
     // (and in its decoupling note, "13C {1 H} NMR")
-    .replace(/\{\s*(\d{1,3})[ \t]+([A-Z][a-z]?)\s*\}(?=\s*NMR\b)/g, '{$1$2}');
+    .replace(/\{\s*(\d{1,3})[ \t]+([A-Z][a-z]?)\s*\}(?=\s*NMR\b)/g, '{$1$2}')
+    // (and one with a dash before NMR, "1H-NMR", "13C{1H}–NMR", as printing and Import SI read it)
+    .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ');
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
   const inside = pairedInside(t);
-  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
+  const re = /\b(1H|13C)(?:\s*\{[^{}]{0,40}\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
@@ -319,6 +319,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     // MHz, CDCl3) 170, 128, 21", "C=O 170, CH 128.4", "δ 171 C, 60 CH2, 21 CH3", as the SI Project reads it (listStartsAt;
     // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)
     let run = (delta >= 0 || (!!head && !head.late)) && listStartsAt(body, 0), runEnd = 0;
+    // (a count written before its shift, "2CH 130.1": the next shift's)
+    let pending: number | undefined;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       if (tooLong(body, m)) { re.lastIndex = digitsEnd(body, m.index); continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
@@ -329,25 +331,47 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (!m[2] && NAMES_COMPOUND.test(body.slice(Math.max(0, m.index - 12), m.index)) && (/^\s{0,3}:/.test(body.slice(m.index + m[1].length, m.index + m[1].length + 4))
         || (delta < 0 && !out.peaks.length && /^\s{0,3}(?:\.(?!\d)|\))[^\d]*\d/.test(body.slice(m.index + m[1].length))))) continue;
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
+      // (a count of carbons, "2C" or "2xC" (carbonCountAt), is no shift, as in the SI Project: it is the count of the shift
+      // just before it, "130.1 2C", "130.1, 2C", "130.1 CH, 2C", or, with a shift straight after it and a comma or nothing
+      // before it, of that one, "C=O 171.2, 2CH 130.1"; the run goes on past it)
+      const gap = body.slice(runEnd, m.index);
+      const count = m[2] === undefined && !m[1].includes('.') ? carbonCountAt(body, m.index, out.peaks.length > 0 && /^\s{1,3}$/.test(gap)) : null;
+      if (count) {
+        const last = out.peaks[out.peaks.length - 1];
+        if (/^\s{1,3}[-−]?\d/.test(body.slice(count.end, count.end + 5)) && (!last || /[,;\n]/.test(gap))) pending = count.n;
+        else if (last && COUNT_GAP.test(gap)) last.n ??= count.n;
+        runEnd = re.lastIndex = count.end;
+        continue;
+      }
       // (a number with a unit after it, or a year, is a condition and no shift, and ends the list's first run: "170.5,
       // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCondition, as the SI Project reads
       // them; outside review of PR #1282)
       if (!m[3] && isCondition(body, m.index, m.index + m[0].length)) { run = false; continue; }
+      // (any other word that starts with a whole number, "3F", is no shift either, and the run goes on past it; but one with a
+      // multiplicity's letter, its unit or, above 100, a bare C is, "171, 162d, 115", "14ppm", "171C")
+      if (!m[3] && m[2] === undefined && !m[1].includes('.')) {
+        const rest = body.slice(re.lastIndex, re.lastIndex + 14), word = /^[A-Za-z][\w=]{0,12}/.exec(rest);
+        if (word && !MULTIPLET_LETTER.test(rest) && word[0] !== 'ppm' && !(word[0] === 'C' && Number(m[1]) > 100)) { runEnd = re.lastIndex += word[0].length; continue; }
+      }
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
       const whole = m[3] ? peakBracket(body, m.index + m[0].length) : null;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
+      else if (MULTIPLET_LETTER.test(body.slice(re.lastIndex, re.lastIndex + 5))) re.lastIndex++;
+      if (pending !== undefined) { p.n ??= pending; pending = undefined; }
       out.peaks.push(p);
       runEnd = re.lastIndex;
     }
   }
   return out;
 }
+/** What may stand between a count of carbons with no bracket, "2C" (carbonCountAt), and the shift before it: a carbon's label and a comma. */
+const COUNT_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
  *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */
-const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
+const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒–—−-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label

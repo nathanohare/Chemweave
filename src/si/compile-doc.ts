@@ -19,11 +19,11 @@ import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData
 import { plainText, type RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
-import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { believableDpi, dataUrl, imageSize, pictureMime } from '../render/images';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
 import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
-import { fieldDef, hrmsAdduct, partText } from './fields';
+import { fieldDef, hrmsAdduct, partText, percentText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
 import { readReportFile } from './report-files';
@@ -48,6 +48,7 @@ import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlo
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
+import { ownValue, tableFile, tableFileName } from './tables';
 import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
@@ -85,7 +86,7 @@ export interface CompileHost {
 }
 
 /** A page of a PDF drawn as a picture: its data URL, its size in points and in pixels, and how many pages the PDF has. */
-export interface PagePicture { src: string; w: number; h: number; px?: { w: number; h: number }; of?: number; /** The page could not be drawn: `src` only says so. */ failed?: boolean }
+export interface PagePicture { src: string; w: number; h: number; px?: { w: number; h: number }; of?: number; /** The page could not be drawn: `src` only says so. */ failed?: boolean; /** The page is drawn without a picture on it that could not be decoded. */ incomplete?: boolean }
 
 export interface CompiledSi {
   doc: DocText;
@@ -171,12 +172,18 @@ function labelRules(settings: Json): Record<LabelKind, { word: string; prefix: s
   return out;
 }
 
+/** A figure's, table's or scheme's key in objectLabelSets' maps by kind. */
+export const labelKey = (kind: LabelKind, id: string): string => `${kind}:${id}`;
+
 class Labels {
   private counters: Record<LabelKind, number> = { figure: 0, table: 0, scheme: 0 };
   readonly byId = new Map<string, string>();
   /** The numbered label each object would get without a typed one ("Table S3"). */
   readonly autoById = new Map<string, string>();
   readonly byPlace = new Map<string, string>();
+  /** The same two by kind and id (labelKey): an older project's figure and table can share an id. */
+  readonly byKind = new Map<string, string>();
+  readonly autoByKind = new Map<string, string>();
   constructor(private rules: ReturnType<typeof labelRules>) {}
   add(kind: LabelKind, id: string, owner: string, index: number, custom: string): void {
     const rule = this.rules[kind];
@@ -185,6 +192,8 @@ class Labels {
     const auto = rule.word ? `${rule.word} ${number}` : number;
     const label = custom.trim() || auto;
     if (id && !this.byId.has(id)) { this.byId.set(id, label); this.autoById.set(id, auto); }
+    const key = labelKey(kind, id);
+    if (id && !this.byKind.has(key)) { this.byKind.set(key, label); this.autoByKind.set(key, auto); }
     this.byPlace.set(`${owner}#${index}`, label);
   }
   at(owner: string, index: number): string { return this.byPlace.get(`${owner}#${index}`) ?? ''; }
@@ -206,7 +215,7 @@ function textObjects(text: string): TextObject[] {
 
 // ---------------------------------------------------------------- pictures
 
-/** Dots per inch a PNG or JPEG says it was made at (null when it doesn't say). */
+/** Dots per inch a PNG or JPEG says it was made at (null when it doesn't say, or says one no picture has). */
 export function pictureDpi(b: Uint8Array, mime: string): number | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (mime === 'image/png') {
@@ -214,15 +223,15 @@ export function pictureDpi(b: Uint8Array, mime: string): number | null {
       const len = dv.getUint32(i);
       const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
       // (a density of 0 says nothing, PNG 1.2 section 4.2.4.2: the picture is at 96 an inch, not infinitely big)
-      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return ppm > 0 ? ppm * 0.0254 : null; }
+      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return believableDpi(ppm * 0.0254); }
       if (type === 'IDAT' || type === 'IEND') break;
       i += 12 + len;
     }
   }
   if (mime === 'image/jpeg' && b.length > 18 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
     const unit = b[13], x = dv.getUint16(14);
-    if (unit === 1 && x > 1) return x;
-    if (unit === 2 && x > 1) return x * 2.54;
+    if (unit === 1) return believableDpi(x);
+    if (unit === 2) return believableDpi(x * 2.54);
   }
   return null;
 }
@@ -245,6 +254,12 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
 /** A compound's structure picture (not a PDF) as it prints on its spectra's structure boxes, for the Spectra page to show it at the same size; null when it isn't one. */
 export function structurePicture(name: string, bytes: Uint8Array): Extract<DocObject, { kind: 'picture' }> | null {
   return pictureObject(name, bytes, STRUCTURE_MAX);
+}
+
+/** The size a structure picture prints at there: its own, or the most a structure box leaves room for. */
+export function structureFit(own: { w: number; h: number }): { w: number; h: number } {
+  const k = Math.min(1, STRUCTURE_MAX.w / own.w, STRUCTURE_MAX.h / own.h);
+  return { w: own.w * k, h: own.h * k };
 }
 
 // ---------------------------------------------------------------- the compiler
@@ -410,9 +425,9 @@ class Compiler {
       for (let index = 0; index < objs.length; index++) {
         const o = objs[index];
         if (o.kind === 'table') {
-          const t = dict(await this.readJson(joinPath(owner.folder, 'tables', `${o.id}.json`)));
+          const t = dict(await this.readJson(await tableFile(this.p.folder, owner.folder, o.id)));
           this.labels.add('table', o.id, owner.key, index, str(t.label));
-        } else this.labels.add('figure', o.id, owner.key, index, str(dict(owner.figures[o.id]).label));
+        } else this.labels.add('figure', o.id, owner.key, index, str(dict(ownValue(owner.figures, o.id)).label));
       }
     };
     await ownerObjects(await this.owner('general'));
@@ -656,7 +671,7 @@ class Compiler {
   private caption(label: string, runs: Run[], where: string, ps: ParaStyle, target?: { key: string; kind: 'table' | 'figure' | 'scheme' }): void {
     const body = this.chemistry(runs);
     const mark = target?.key ? siMark(target.key) : '';
-    if (target?.key && label) this.targets.push({ key: target.key, kind: target.kind, label, caption: plainOf(body), mark });
+    if (target?.key && label) this.targets.push({ key: target.key, kind: target.kind, label, caption: plainOf(this.resolve(body, where)), mark });
     const look = this.captionLook;
     const own: ParaStyle = { ...ps, align: ps.align ?? look.align ?? 'center' };
     if (look.spaceAfter !== undefined) delete own.spaceAfter;
@@ -677,19 +692,20 @@ class Compiler {
     let file = '', widthCm = 0;
     let edit: PictureEdit | null = null;
     if (p.figure && owner) {
-      const entry = dict(owner.figures[p.figure]);
+      const entry = dict(ownValue(owner.figures, p.figure));
       file = str(entry.file);
       edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
-      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); this.leftOut.set(p.figure, label); return; }
+      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); this.leftOut.set(p.figure, label); if (!this.lifting) return; }
     } else if (p.image && owner) file = p.image;
-    if (!file || !owner) return;
+    if (!owner || (!file && !(p.figure && this.lifting))) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
-    const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
+    const got = !file ? false : await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
     // (a picture that couldn't be used is said in the notes, and its caption is left out with it, as for
     // a compound's figures and an attachment's)
-    if (got === false) { if (p.figure) this.leftOut.set(p.figure, label); return; }
+    // (while captions are moved to their own place, it is written all the same, so its formatting is found and moved with it)
+    if (got === false) { if (p.figure) this.leftOut.set(p.figure, label); if (!p.figure || !this.lifting) return; }
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
     const own = p.figure && owner && Object.hasOwn(owner.figures, p.figure) ? owner.figures[p.figure] : null;
@@ -745,7 +761,7 @@ class Compiler {
     return this.host.editPicture ? await this.host.editPicture(name, bytes, e).catch(() => null) : null;
   }
 
-  /** The pages (numbered from 1) of the PDF drawn last that could not be drawn, and how many pages were drawn. */
+  /** The pages (numbered from 1) of the PDF drawn last that could not be drawn (or lack a picture: minus their number), and how many pages were drawn. */
   private lastPdf: { failed: number[] | 'all'; drawn: number; partial?: boolean } = { failed: [], drawn: 0 };
   /** The attached PDFs drawn by a full compile, by compound ("field\nfile"): what was found about any other is forgotten at the end. */
   private undrawnSeen = new Map<string, Set<string>>();
@@ -771,8 +787,10 @@ class Compiler {
   /** A note for the pages of a PDF that could not be drawn (each printed as a box saying so, keeping its place). */
   private failedPages(pages: PagePicture[], name: string, where: string): void {
     const bad = pages.flatMap((pg, i) => (pg.failed ? [i + 1] : []));
-    this.lastPdf = { failed: bad, drawn: pages.length };
+    const part = pages.flatMap((pg, i) => (pg.incomplete ? [i + 1] : []));
+    this.lastPdf = { failed: [...bad, ...part.map((n) => -n)], drawn: pages.length };
     if (bad.length) this.notes.push(`${where}: ${bad.length === 1 ? `page ${bad[0]}` : `pages ${bad.join(', ')}`} of ${name} could not be drawn; a box marks ${bad.length === 1 ? 'its' : 'their'} place.`);
+    if (part.length) this.notes.push(`${where}: a picture on ${part.length === 1 ? `page ${part[0]}` : `pages ${part.join(', ')}`} of ${name} could not be read and is missing from the document; save the PDF again from where it was made.`);
   }
 
   /**
@@ -802,10 +820,10 @@ class Compiler {
   }
 
   private async table(owner: Owner | null, id: string, label: string, caption: Run[], where: string, align?: Justify): Promise<void> {
-    const data = owner ? dict(await this.readJson(joinPath(owner.folder, 'tables', `${id}.json`))) : {};
+    const data = owner ? dict(await this.readJson(await tableFile(this.p.folder, owner.folder, id))) : {};
     const rows = list(data.rows).filter(Array.isArray) as unknown[][];
     const nCols = Math.max(0, ...rows.map((r) => r.length));
-    if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (tables/${id}.json); omitted.`); return; }
+    if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (${owner ? await tableFileName(this.p.folder, owner.folder, id) : `tables/${id}.json`}); omitted.`); return; }
     const look: RunStyle = { ...this.b.styleLook({}), size: 10 };
     // the table as the SI tab's commands see it: its cells' spans, alignment and own look, its
     // header rows, the ACS rules, the columns' widths and the cell margins (table-format.ts)
@@ -965,7 +983,8 @@ class Compiler {
     // (a sub-section without its own orientation follows its section's)
     const landscape = ownOrientation(s) ? ownOrientation(s) === 'landscape' : was;
     if (landscape !== was) this.orient(landscape ? 'landscape' : 'portrait');
-    else if (startsNewPage(s.data) && (!this.preview || this.whole)) this.b.pendingBreak = true;
+    // (turned back at once, after another turned section: no section break is waiting, so the new page is asked for here)
+    if ((landscape === was || !this.pendingSection) && startsNewPage(s.data) && (!this.preview || this.whole)) this.b.pendingBreak = true;
     await this.sectionBody(s, level, landscape);
     if (this.landscape !== was) this.orient(was ? 'landscape' : 'portrait');
   }
@@ -1070,7 +1089,7 @@ class Compiler {
     }
     if (id === 'ID?') this.notes.push(`“${name || 'A compound'}” has no ID (printed as “ID?”).`);
     // its X-ray structures, right after it and without a heading
-    for (const x of this.p.anchored.get(c.id) ?? []) if (!this.excluded.has(x.id)) await this.xray(x, level, false);
+    for (const x of this.p.anchored.get(c.id) ?? []) if (!this.excluded.has(x.id)) await this.block(`section:${x.id}`, () => this.xray(x, level, false));
   }
 
   /**
@@ -1168,7 +1187,7 @@ class Compiler {
       if ('yield' in b) yieldText = str(b.yield).trim();
       else if (linked && fieldKeys(linked).includes('yield')) {
         const pct = partText(dict(valuesOf(linked).yield).percent).trim();
-        if (pct) yieldText = `${pct}%`;
+        if (pct) yieldText = percentText(pct);
       }
       return { contents, label, yieldText, dx: Number(b.label_dx) || 0, dy: Number(b.label_dy) || 0 };
     };
@@ -1230,7 +1249,7 @@ class Compiler {
   }
 
   /** A picture file's first picture (a PDF's first page) fitted to `room`; null when it can't be used (said in the notes). */
-  private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
+  private async firstPicture(rel: string, room: { w: number; h: number }, where: string, undrawn?: UndrawnPlace, onlyFirst = 'floats beside the text (In Line with Text prints them all)'): Promise<Extract<DocObject, { kind: 'picture' }> | null> {
     const bytes = await this.p.folder.readBytes(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; omitted.`); return null; }
@@ -1238,7 +1257,7 @@ class Compiler {
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
-    if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first floats beside the text (In Line with Text prints them all).`);
+    if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first ${onlyFirst}.`);
     return pic;
   }
 
@@ -1462,7 +1481,7 @@ class Compiler {
     if (!contents) {
       const file = str(dict(valuesOf(c).structure).image_override);
       if (file) {
-        if (!this.boxPictures.has(c.id)) this.boxPictures.set(c.id, await this.firstPicture(joinPath(c.folder, file), STRUCTURE_MAX, `${displayId(this.report, c.id)} ▸ Spectra`, { owner: c.id, field: 'structure', file }));
+        if (!this.boxPictures.has(c.id)) this.boxPictures.set(c.id, await this.firstPicture(joinPath(c.folder, file), STRUCTURE_MAX, `${displayId(this.report, c.id)} ▸ Spectra`, { owner: c.id, field: 'structure', file }, 'is on its spectra pages'));
         pic = this.boxPictures.get(c.id) ?? null;
       }
     }
@@ -1880,11 +1899,11 @@ export async function objectLabels(p: SiProject): Promise<Map<string, string>> {
   return (await objectLabelSets(p)).labels;
 }
 
-/** Every table's, figure's and scheme's label (`labels`: as it prints, a typed one included; `auto`: the numbered one it gets without a typed one). */
-export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<string, string>; auto: Map<string, string> }> {
+/** Every table's, figure's and scheme's label (`labels`: as it prints, a typed one included; `auto`: the numbered one it gets without a typed one), by id, and by kind and id (labelKey). */
+export async function objectLabelSets(p: SiProject): Promise<{ labels: Map<string, string>; auto: Map<string, string>; byKind: Map<string, string>; autoByKind: Map<string, string> }> {
   const c = new Compiler(p, { contentsOf: () => null, sizeOf: () => null, facts: async (m) => m.map(() => null) }, new Set());
   await c.prepare();
-  return { labels: c.labels.byId, auto: c.labels.autoById };
+  return { labels: c.labels.byId, auto: c.labels.autoById, byKind: c.labels.byKind, autoByKind: c.labels.autoByKind };
 }
 
 /** Re-anchor formats against the same printed text, with just the lifted captions given new sources. */

@@ -4,6 +4,7 @@
 // formats the same words SI Assistant does, so the two programs print a project alike.
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from '../text/formula-marks';
+import { NUCLEUS } from '../text/nucleus';
 import { GuardedRegExp, guarded, notAfter, reflag } from '../regex-behind';
 
 // Element symbols: IUPAC Periodic Table of the Elements, plus D and T. Kept in step with
@@ -63,8 +64,7 @@ export const DEUTERATED = guarded(new RegExp(`\\b(${DEUTERATED_NAMES})[-‐‑]d
   (m) => m[2] !== '' || /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-‐‑]d$/.test(m[0]));
 /** "d6-DMSO": group 1 the digits. */
 export const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-‐‑](?=(?:${DEUTERATED_NAMES})\\b)`, 'g'), /[A-Za-z0-9]/);
-/** A nucleus only before "NMR" or a decoupling brace, so "(m, 2H)" is left alone. */
-export const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=\s*NMR\b|\{|\})/g, /[A-Za-z0-9]/);
+export { NUCLEUS };
 
 /** A match: where it is in the text, and its groups (0 the whole). */
 export interface Found { start: number; end: number; groups: string[] }

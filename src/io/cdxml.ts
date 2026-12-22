@@ -38,7 +38,7 @@ import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -124,28 +124,39 @@ export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && 
  * CDXML element was begun, or nothing reads.
  */
 export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)(?![\w:.-])((?:"[^"]*"|'[^']*'|[^>"'])*)>/iy;
   // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
   const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
-  const open: string[] = [];
+  /** The innermost element open, linked to the one it is in (a list of them copied at each tag filled the memory for a file nested deep). */
+  interface Open { name: string; in: Open | null }
+  let open: Open | null = null;
   /** Where each whole tag ends, and what is open there. */
-  const steps: { end: number; open: string[] }[] = [];
+  const steps: { end: number; open: Open | null }[] = [];
   let from = 0;
-  for (let m = tokens.exec(text); m; m = tokens.exec(text)) {
-    const gap = text.slice(from, m.index);
-    if (bad.test(gap) || gap.includes('<') || bad.test(m[0])) break;
+  // (each token looked for only at the next "<", which must begin one: looked for further on, every
+  // unfinished tag went over the rest of the text, and a damaged file froze the app; a name is taken
+  // whole, for the same reason)
+  for (let lt = text.indexOf('<'); lt >= 0; lt = text.indexOf('<', from)) {
+    tokens.lastIndex = lt;
+    const m = tokens.exec(text);
+    if (!m || bad.test(text.slice(from, lt)) || bad.test(m[0])) break;
     from = tokens.lastIndex;
     const [, closing, name, rest] = m;
     if (name) {
-      if (closing) { if (open[open.length - 1] !== name) break; open.pop(); } else if (!rest.endsWith('/')) open.push(name);
+      if (closing) { if (open?.name !== name) break; open = open.in; } else if (!rest.endsWith('/')) open = { name, in: open };
     }
-    steps.push({ end: from, open: [...open] });
+    steps.push({ end: from, open });
     // (the drawing's own end: nothing after it is read)
-    if (name === 'CDXML' && closing && !open.length) break;
+    if (name === 'CDXML' && closing && !open) break;
   }
-  const at = (i: number): string => text.slice(0, steps[i].end) + [...steps[i].open].reverse().map((n) => `</${n}>`).join('');
+  const at = (i: number): string => {
+    const close: string[] = [];
+    for (let o = steps[i].open; o; o = o.in) close.push(`</${o.name}>`);
+    return text.slice(0, steps[i].end) + close.join('');
+  };
   // the first CDXML tag
-  const lo0 = steps.findIndex((x) => text.slice(0, x.end).includes('<CDXML'));
+  const first = text.indexOf('<CDXML');
+  const lo0 = first < 0 ? -1 : steps.findIndex((x) => x.end >= first + 6);
   if (lo0 < 0) return null;
   if (!reads) return at(steps.length - 1);
   // what reads is a start of what reads (a shorter start of a start that reads still reads): look for the longest by halving
@@ -1118,6 +1129,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const notes = partRuns(parts.notes, (table.size ?? st.captionSize) * NOTE_SCALE);
     if (title?.length) table.title = title;
     if (notes?.length) table.notes = notes;
+    if (tag?.marks) table = withTableMarks(table, tag.marks);
     // each cell's borders as read (a rule set wider in ChemDraw), kept while the table's rows,
     // columns, joins and lines stay as they are, so editing a cell's text doesn't reset them; only
     // where they aren't the table's lines at its width (a line two cells share counted once, at the

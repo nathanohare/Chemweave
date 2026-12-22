@@ -10,7 +10,7 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, partText, reportNucleus, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, partText, percentText, reportNucleus, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, printedIonLabel } from './checks';
 import { ChemError, parseAdduct, type MolFacts } from './chem';
@@ -109,7 +109,20 @@ function insertAt(runs: Run[], index: number, t: string): Run[] {
  * may be typed with plain or superscript digits. The one pattern for printing a report and for the
  * Live Link's check of its nucleus (live-si.ts), so the two read a heading alike.
  */
-export const NMR_HEADING = /^\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?(?:\s*,\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\s*[A-Z][a-z]?)*\s*\})?[\s\-‐‑–−]*NMR/;
+export const NMR_HEADING = /^\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?[\s\-‐‑–—−]*NMR/;
+
+/** Where the bracket that starts at `at` (after spaces) closes, with brackets inside it, as in "(500 MHz, (CD3)2SO)"; -1 when none starts there or it never closes. */
+export function headerEnd(t: string, at: number): number {
+  let i = at;
+  while (i < t.length && !t[i].trim()) i++;
+  if (t[i] !== '(') return -1;
+  let depth = 0;
+  for (; i < t.length; i++) {
+    if (t[i] === '(') depth++;
+    else if (t[i] === ')' && !--depth) return i;
+  }
+  return -1;
+}
 
 /** One peak report as a sentence, starting with its bold "¹H NMR". */
 export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string; field: string }): Run[] {
@@ -127,8 +140,8 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
     // (the "¹H NMR" goes to the spectrum; the white space before it doesn't)
     if (link) runs = linkSpan(runs, /^\s*/.exec(t)![0].length, end, link);
     if (label) {
-      const par = /^\s*\(([^)]*)\)/.exec(t.slice(end));
-      runs = par ? insertAt(runs, end + par[0].length - 1, `, ${label}`) : insertAt(runs, end, ` (${label})`);
+      const close = headerEnd(t, end);
+      runs = close >= 0 ? insertAt(runs, close, `, ${label}`) : insertAt(runs, end, ` (${label})`);
     }
   } else {
     const n = partText(report.nucleus) || '1H';
@@ -221,7 +234,7 @@ export function stateAndYield(c: SiCompound): Run[] {
   const Y = (part: string, text: string): Run => R(text, { src: compoundSrc(c.id, 'yield', part) });
   const join = (parts: Run[][], sep: string): Run[] => parts.filter((x) => x.length).flatMap((x, i) => (i ? [R(sep), ...x] : x));
   const massRuns = mass ? (unit ? [Y('mass', mass), R(' '), Y('mass_unit', unit)] : [Y('mass', mass)]) : [];
-  let amounts = join([massRuns, pct ? [Y('percent', pct), R('%')] : []], ', ');
+  let amounts = join([massRuns, pct ? [Y('percent', pct), ...(percentText(pct) !== pct ? [R('%')] : [])] : []], ', ');
   if (note) amounts = pct ? [...amounts, R(' '), Y('note', note)] : join([amounts, [Y('note', note)]], ', ');
   let runs: Run[];
   if (state) runs = [R(state[0].toUpperCase() + state.slice(1), { src: compoundSrc(c.id, 'physical_state', 'text') }), ...(amounts.length ? [R(' ('), ...amounts, R(')')] : [])];
@@ -343,15 +356,16 @@ export function generatedParagraphs(p: SiProject, c: SiCompound, o: BlockOptions
       if (def.key === 'procedure') {
         const sentence = own('procedure', gpSentence(p, c));
         if (sentence.length) {
-          const first = typed.length ? typed.shift()!.runs : [];
+          // (a heading stays a line of its own, below the sentence)
+          const first = typed.length && !typed[0].heading ? typed.shift()!.runs : [];
           typed.unshift({ runs: [...sentence, ...(first.length ? [R(' '), ...first] : [])] });
         }
         if (purification) {
-          const last = typed.length ? typed.pop()!.runs : [];
+          const last = typed.length && !typed[typed.length - 1].heading ? typed.pop()!.runs : [];
           typed.push({ runs: [...(last.length ? [...last, R(' ')] : []), R(purification, { src: compoundSrc(c.id, 'purification') })] });
         }
       }
-      for (const x of typed) paragraphs.push({ runs: chemistry(x.runs) });
+      for (const x of typed) paragraphs.push({ runs: chemistry(x.runs), ...(x.heading ? { heading: x.heading } : {}) });
       continue;
     }
     if (def.kind === 'citations') { data = [...data, ...withSpace(own(def.key, citationSentence(c, def.key)))]; continue; }

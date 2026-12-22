@@ -76,7 +76,7 @@ export class AccessibilityPane {
       this.list.replaceChildren();
       return;
     }
-    const count = (l: Issue['level']) => issues.filter((i) => i.level === l).length;
+    const count = (l: Issue['level']) => issues.reduce((n, i) => (i.level === l ? n + 1 + (i.more ?? 0) : n), 0);
     const e = count('error'), w = count('warning'), t = count('tip');
     this.summary.textContent = issues.length
       ? [e && `${e} error${e > 1 ? 's' : ''}`, w && `${w} warning${w > 1 ? 's' : ''}`, t && `${t} tip${t > 1 ? 's' : ''}`].filter(Boolean).join(', ')
@@ -97,12 +97,19 @@ export class AccessibilityPane {
       d.open = !this.shut.has(g.rule);
       d.addEventListener('toggle', () => { if (d.open) this.shut.delete(g.rule); else this.shut.add(g.rule); });
       const sum = document.createElement('summary');
-      sum.textContent = `${rule.name} (${g.items.length})`;
+      const more = g.items.reduce((n, i) => n + (i.more ?? 0), 0);
+      sum.textContent = `${rule.name} (${g.items.length + more})`;
       const why = document.createElement('p');
       why.className = 'muted small a11y-why';
       why.textContent = `${rule.why} ${rule.fix}`;
       d.append(sum, why);
       for (const i of g.items) d.append(this.item(i));
+      if (more) {
+        const p = document.createElement('p');
+        p.className = 'muted small a11y-why';
+        p.textContent = `and ${more} more`;
+        d.append(p);
+      }
       this.list.append(d);
     }
   }

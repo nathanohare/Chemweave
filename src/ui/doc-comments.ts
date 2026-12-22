@@ -64,6 +64,8 @@ export class DocComments {
   private layer: HTMLDivElement;
   private built: { sig: string; active: number | null; editing: number | null; shown: boolean; narrow: boolean } | null = null;
   private cards = new Map<number, HTMLElement>();
+  /** How far down each stretch of commented text starts in this layout: worked out once, not at every scroll (each looks through all the lines). */
+  private tops: { lay: object | null; y: Map<string, number> } = { lay: null, y: new Map() };
   /** The other cards in the column (set by the original pictures beside figures). */
   extras: () => ColumnCard[] = () => [];
 
@@ -180,11 +182,15 @@ export class DocComments {
       if (active) col.active = col.cards.length;
       col.cards.push(card);
     };
+    const lay = this.view.file?.layout() ?? null;
+    if (this.tops.lay !== lay) this.tops = { lay, y: new Map() };
     for (const p of list) {
       const card = this.cards.get(p.id);
       if (!card) continue;
-      const r = this.view.rangeRects(p.start, p.end)[0];
-      add(card, r?.y1 ?? 0, p.id === this.active);
+      const key = `${p.start},${p.end}`;
+      let y = this.tops.y.get(key);
+      if (y === undefined) this.tops.y.set(key, y = this.view.rangeRects(p.start, p.end)[0]?.y1 ?? 0);
+      add(card, y, p.id === this.active);
     }
     const extras = new Set<HTMLElement>();
     for (const e of extra) { extras.add(e.el); add(e.el, e.y, false); }
