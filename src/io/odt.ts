@@ -20,14 +20,20 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type Float, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { pagesApart, tablesApart } from '../document/split-tables';
+import { sameHf, sectionsOf } from '../document/sections';
+import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { INK_WIDEST, inkId } from '../design/geo';
+import { inkSteps } from '../design/ink';
+import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf, pushAll } from './min-max';
+import { linePoints, lineTimes } from '../text/line-spacing';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -86,6 +92,8 @@ const MAX_FLAT = 4;
 export const ODT_SHAPES_NOTE = 'Drawn shapes were left out (pictures and text boxes in shape groups were read).';
 /** What a draw: element can hold that is not a shape of its own (ODF 1.3 Part 3, 10.3 and 10.6): not said as a shape left out. */
 const DRAW_PARTS = new Set(['glue-point', 'enhanced-geometry', 'equation', 'handle', 'param', 'image-map', 'contour-polygon', 'contour-path']);
+/** More numbers than any pen stroke's points have: a damaged or hostile file's. */
+const MOST_INK = 100_000;
 /** Said when styles.xml could not be read. */
 const DAMAGED_STYLES = 'The styles of this file were damaged and were left out; the text was read.';
 const DAMAGED_META = 'A part of this file that holds its properties was damaged and was left out; the text was read.';
@@ -157,9 +165,10 @@ function paraProps(el: Element | null): ParaProps {
   if (ti !== null) out.firstLine = ti;
   const lh = fo('line-height');
   // (100% is single spacing, as Word's single)
-  if (lh?.endsWith('%')) out.line = Math.round(parseFloat(lh)) / 100;
-  else if (points(lh)) { out.linePt = points(lh)!; out.lineRule = 'exact'; }
-  const al = points(attr(el, 'style', 'line-height-at-least'));
+  const exact = linePoints(points(lh) ?? 0);
+  if (lh?.endsWith('%')) { const n = lineTimes(Math.round(parseFloat(lh)) / 100); if (n) out.line = n; }
+  else if (exact) { out.linePt = exact; out.lineRule = 'exact'; }
+  const al = linePoints(points(attr(el, 'style', 'line-height-at-least')) ?? 0);
   if (al) { out.linePt = al; out.lineRule = 'atLeast'; }
   if (fo('break-before') === 'page') out.pageBreak = true;
   if (fo('keep-with-next') === 'always') out.keepNext = true;
@@ -897,8 +906,40 @@ class OdtReader {
       }
       // (what a shape holds of its own, not a shape: its glue points, its outline's geometry and the like)
       if (DRAW_PARTS.has(c.localName)) continue;
+      if (c.localName === 'polyline' && el === c && this.ink(c, look, out, cell, at)) continue;
       this.warnings.add(ODT_SHAPES_NOTE);
     }
+  }
+
+  /** A line of ink saved from here (OdtWriter's ink): a line named "Ink N" of one color; false for any other line. */
+  private ink(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): boolean {
+    const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
+    const view = (attr(c, 'svg', 'viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+    if (!/^Ink \d+( \d+)?$/.test(attr(c, 'draw', 'name') ?? '') || attr(c, 'draw', 'transform') || !w || !h || w <= 0 || h <= 0 || view.length !== 4 || !view.every(Number.isFinite) || !(view[2] > 0) || !(view[3] > 0)) return false;
+    const g = this.graphicProps(attr(c, 'draw', 'style-name'));
+    const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
+    const color = get('svg', 'stroke-color') ?? '', wide = points(get('svg', 'stroke-width'));
+    const nums = (attr(c, 'draw', 'points') ?? '').trim().split(/[\s,]+/);
+    if (get('draw', 'stroke') !== 'solid' || !/^#[0-9a-f]{6}$/i.test(color) || nums.length < 2 || nums.length % 2 || nums.length > MOST_INK) return false;
+    const width = Math.max(0.1, Math.min(INK_WIDEST, wide && wide > 0 ? wide : 0.75));
+    const bw = boxLen(w, 1, 144), bh = boxLen(h, 1, 1), pts: { x: number; y: number }[] = [];
+    for (let i = 0; i < nums.length; i += 2) {
+      const x = (Number(nums[i]) - view[0]) / view[2], y = (Number(nums[i + 1]) - view[1]) / view[3];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      pts.push({ x: x * bw, y: y * bh });
+    }
+    const seen = get('svg', 'stroke-opacity')?.trim() ?? '1', part = parseFloat(seen) / (seen.endsWith('%') ? 100 : 1);
+    const clear = Number.isFinite(part) ? Math.round((1 - Math.max(0, Math.min(1, part))) * 100) / 100 : 0;
+    const hRel = get('style', 'horizontal-rel'), vRel = get('style', 'vertical-rel');
+    const o: InkObject = {
+      kind: 'textbox', geo: inkId(width, pts, { x1: 0, y1: 0, x2: bw, y2: bh }), runs: [], w: bw, h: bh, fill: color.toLowerCase(), ...(clear ? { clear } : {}),
+      float: {
+        wrap: get('style', 'run-through') === 'background' ? 'behind' : 'front', x: boxLen(points(attr(c, 'svg', 'x')), -BOX_MAX, 0), y: boxLen(points(attr(c, 'svg', 'y')), -BOX_MAX, 0),
+        ...(hRel === 'page' ? { xFrom: 'page' as const } : {}), ...(vRel === 'page' ? { yFrom: 'page' as const } : vRel === 'page-content' ? { yFrom: 'margin' as const } : {}),
+      },
+    };
+    this.holdObject(o, out, look, cell, link);
+    return true;
   }
 
   /** A part of the package by its name: only the package's own (a name such as "constructor" or "__proto__" is no part). */
@@ -1378,12 +1419,14 @@ function odText(t: string): string {
  */
 class ListState {
   private open: ('bullet' | 'number')[] = [];
+  /** What each open list has open: an item, or a header (no number or bullet). */
+  private items: ('list-item' | 'list-header')[] = [];
   private nat: (number | undefined)[] = [];
   constructor(private info: ListInfo[]) {}
 
   private closeTo(depth: number): string {
     let out = '';
-    while (this.open.length > depth) { out += '</text:list-item></text:list>'; this.open.pop(); }
+    while (this.open.length > depth) { out += `</text:${this.items.pop()}></text:list>`; this.open.pop(); }
     this.nat.length = Math.min(this.nat.length, this.open.length);
     return out;
   }
@@ -1404,11 +1447,13 @@ class ListState {
     const shown = given !== undefined && Number.isFinite(given) ? Math.max(0, Math.min(MAX_START, Math.round(given))) : undefined;
     const natural = nat[depth - 1] === undefined ? 1 : nat[depth - 1]! + 1;
     const item = shown !== undefined && shown !== natural ? `<text:list-item text:start-value="${shown}">` : '<text:list-item>';
-    // a line that goes on in the item above (cont) stays in that item
-    if (open.length === depth && !ps.cont) out += `</text:list-item>${item}`;
+    // a line that goes on in the item above (cont) stays in that item; with that item closed (a table
+    // between them, which a list can't hold) it is in a list header, which has no number or bullet (ODF 1.3 Part 3, 5.3.4)
+    if (open.length === depth && !ps.cont) { out += `</text:${this.items.pop()}>${item}`; this.items.push('list-item'); }
     while (open.length < depth) {
       const k = open.length === depth - 1 ? ps.list : open[open.length - 1] ?? ps.list;
-      out += `<text:list text:style-name="${k === 'number' ? 'Numbering' : 'Bullets'}">${open.length === depth - 1 ? item : '<text:list-item>'}`;
+      out += `<text:list text:style-name="${k === 'number' ? 'Numbering' : 'Bullets'}">${open.length < depth - 1 ? '<text:list-item>' : ps.cont ? '<text:list-header>' : item}`;
+      this.items.push(open.length === depth - 1 && ps.cont ? 'list-header' : 'list-item');
       open.push(k);
     }
     if (!ps.cont) { nat.length = depth - 1; if (shown !== undefined) nat[depth - 1] = shown; }
@@ -1618,7 +1663,7 @@ class OdtWriter {
     const base: TextRun = { ...r, obj: undefined, link: undefined };
     const out: string[] = [];
     for (const e of bibliography(this.t)) {
-      out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
+      out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
     }
     return out;
   }
@@ -1630,6 +1675,7 @@ class OdtWriter {
    * its wrap (style:wrap, 20.393): at least `h` tall (fo:min-height, 19.236), growing with its text.
    */
   private async textBox(o: Extract<DocObject, { kind: 'textbox' }>): Promise<string> {
+    if (isInkObject(o)) return this.ink(o);
     const paras = splitParagraphs(o.runs);
     // (its paragraphs start from a text box's own look: left, with no space round them, as rtf.ts's BOX_STYLE)
     const body = await this.paragraphs(paras, fitParas(o.paras ?? [], paras.length), (ps) => `text:style-name="${this.paraStyle({ align: 'left', spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, ...ps }, 'Standard')}"`);
@@ -1641,26 +1687,51 @@ class OdtWriter {
     // (one read in the line of text and still where it was: in the line again, text:anchor-type as-char, its top on the line's baseline)
     const inLine = !!f.inline && f.wrap === 'topBottom' && !f.x && !f.y && !f.xFrom && !f.yFrom && !f.align;
     const g: string[] = [
-      ...(inLine ? ['style:vertical-pos="top" style:vertical-rel="baseline"'] : [
-        `style:wrap="${f.wrap === 'square' ? 'parallel' : f.wrap === 'topBottom' ? 'none' : 'run-through'}"`,
-        ...(f.wrap === 'behind' ? ['style:run-through="background"'] : f.wrap === 'front' ? ['style:run-through="foreground"'] : []),
-        'style:horizontal-pos="from-left"', `style:horizontal-rel="${f.xFrom === 'page' ? 'page' : 'page-content'}"`,
-        'style:vertical-pos="from-top"', `style:vertical-rel="${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'page-content' : 'paragraph'}"`,
-      ]),
+      ...(inLine ? ['style:vertical-pos="top" style:vertical-rel="baseline"'] : this.placed(f)),
       o.fill ? `draw:fill="solid" draw:fill-color="${esc(o.fill)}" fo:background-color="${esc(o.fill)}"` : 'draw:fill="none"',
       // its line (Format > Line) as the frame's border and stroke (ODF 1.3 Part 3, 20.183 fo:border, 20.155 draw:stroke), and its shadow (20.349 style:shadow)
       ...(line ? [`draw:stroke="solid" svg:stroke-width="${pt(line.w)}" svg:stroke-color="${esc(line.color)}" fo:border="${pt(line.w)} solid ${esc(line.color)}"`] : ['draw:stroke="none" fo:border="none"']),
       ...(o.look?.shadow ? [`style:shadow="#808080 ${pt(SHADOWS[o.look.shadow].off)} ${pt(SHADOWS[o.look.shadow].off)}"`] : []),
       `fo:padding-left="${pt(BOX_PAD.x)}" fo:padding-right="${pt(BOX_PAD.x)}" fo:padding-top="${pt(BOX_PAD.y)}" fo:padding-bottom="${pt(BOX_PAD.y)}"`,
     ];
-    const key = g.join(' ');
-    let style = this.autoGraphic.get(key);
-    if (!style) { style = `${this.prefix}fr${this.autoGraphic.size + 1}`; this.autoGraphic.set(key, style); }
+    const style = this.graphicStyle(g);
     const n = ++this.frame;
     // (each frame's name its own, ODF 1.3 Part 3, 19.197 draw:name: a second box of the same name is numbered)
     const name = esc(this.ownName(f.name || `Text Box ${++this.boxes}`));
     const h = o.h ? boxLen(o.h, 1, 0) : 0;
     return `<draw:frame draw:style-name="${style}" draw:name="${name}" ${inLine ? 'text:anchor-type="as-char"' : `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}"`} svg:width="${pt(boxLen(o.w, 1, 144))}" draw:z-index="${n}"><draw:text-box${h ? ` fo:min-height="${pt(h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
+  }
+
+  /** Where a floating box or line is measured from, and how the text goes round it (ODF 1.3 Part 3, 20.290, 20.387 and 20.393). */
+  private placed(f: Float): string[] {
+    return [
+      `style:wrap="${f.wrap === 'square' ? 'parallel' : f.wrap === 'topBottom' ? 'none' : 'run-through'}"`,
+      ...(f.wrap === 'behind' ? ['style:run-through="background"'] : f.wrap === 'front' ? ['style:run-through="foreground"'] : []),
+      'style:horizontal-pos="from-left"', `style:horizontal-rel="${f.xFrom === 'page' ? 'page' : 'page-content'}"`,
+      'style:vertical-pos="from-top"', `style:vertical-rel="${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'page-content' : 'paragraph'}"`,
+    ];
+  }
+
+  /** The automatic style with these graphic properties. */
+  private graphicStyle(g: string[]): string {
+    const key = g.join(' ');
+    let style = this.autoGraphic.get(key);
+    if (!style) { style = `${this.prefix}fr${this.autoGraphic.size + 1}`; this.autoGraphic.set(key, style); }
+    return style;
+  }
+
+  /** A line of ink as a line through its points (draw:polyline, ODF 1.3 Part 3, 10.3.4), as wide as the pen, with round ends. */
+  private ink(o: InkObject): string {
+    const w = boxLen(o.w, 1, 1), h = boxLen(o.h, 1, 1);
+    const { width, pts } = inkObjectLine(o, { x: 0, y: 0, w, h });
+    const style = this.graphicStyle([
+      ...this.placed(o.float), 'draw:fill="none"',
+      `draw:stroke="solid" svg:stroke-width="${pt(width)}" svg:stroke-color="${esc(o.fill ?? '#000000')}" svg:stroke-opacity="${Math.round((1 - (o.clear ?? 0)) * 100)}%" draw:stroke-linejoin="round" svg:stroke-linecap="round"`,
+    ]);
+    // (the points in hundredths of a point: draw:points and svg:viewBox are whole numbers, 19.202 and 19.570)
+    const line = inkSteps(pts).map((s) => `${Math.round((s[1] as number) * 100)},${Math.round((s[2] as number) * 100)}`).join(' ');
+    const n = ++this.frame;
+    return `<draw:polyline draw:style-name="${style}" draw:name="${esc(this.ownName(`Ink ${n}`))}" text:anchor-type="paragraph" svg:x="${pt(boxLen(o.float.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(o.float.y, -BOX_MAX, 0))}" svg:width="${pt(w)}" svg:height="${pt(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" draw:points="${line}" draw:z-index="${n}"/>`;
   }
 
   /** A frame's name not yet used (draw:name, each its own: ODF 1.3 Part 3, 19.197): the name wanted, else it with a number after it. */
@@ -1767,8 +1838,11 @@ class OdtWriter {
         if (hf.firstPage) await put(`${kind}-first`, bodyOf(kind === 'header' ? 'firstHeader' : 'firstFooter'), true);
         else if (!hf.onFirst && hf.numbers !== 'none') {
           // the first page as the others, without its number
-          const b = hf.bodies?.[kind] ?? bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
-          await put(`${kind}-first`, bodyEmpty(b) ? null : b, true);
+          const own = hf.bodies?.[kind];
+          const b = own ? withoutPageFields(own, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
+          const whole = this.t;
+          if (own) this.t = boxesWithoutPageFields(whole, own);
+          try { await put(`${kind}-first`, bodyEmpty(b) ? null : b, true); } finally { this.t = whole; }
         }
       }
       // (in the standard's order: header, header-left, header-first, footer, footer-left, footer-first)
@@ -1922,11 +1996,15 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new OdtWriter(t, deps);
+  // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
+  const apart = tablesApart(t, false);
+  t = apart.t;
+  const w = new OdtWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();
-  if (t.paras.some((p, i) => i > 0 && p.section?.hf && hasHeaderFooter(p.section.hf))) deps.warn?.(ODT_HF_NOTE);
+  // (nor one linked to the first that shows its first page another way)
+  if (sectionsOf(t).some((s) => s.index > 0 && (!s.linked || !sameHf(s.hf, t.hf)) && hasHeaderFooter(s.hf))) deps.warn?.(ODT_HF_NOTE);
   const styles = w.stylesXml(master);
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
   const pics = w.files;

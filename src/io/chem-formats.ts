@@ -34,7 +34,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
-import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
+import { cxLeftOutNote, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -420,7 +420,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       // M  SDI sssnn4 x1 y1 x2 y2: a bracket of a multiple group
       const m = mul.get(parseInt(l.slice(6, 10), 10));
       const v = [0, 1, 2, 3].map((k) => parseFloat(l.slice(13 + k * 10, 23 + k * 10)));
-      if (m && v.every(Number.isFinite)) m.brackets.push(v as [number, number, number, number]);
+      if (m && v.every(bracketPlace)) m.brackets.push(v as [number, number, number, number]);
     } else if (l.startsWith('M  SBT')) {
       const n = parseInt(l.slice(6, 9), 10);
       for (let k = 0; k < n; k++) { const m = mul.get(parseInt(l.slice(10 + k * 8, 13 + k * 8), 10)); if (m && parseInt(l.slice(14 + k * 8, 17 + k * 8), 10) === 1) m.round = true; }
@@ -630,13 +630,16 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       // (a multicentre bond: ENDPTS=(n a1 … an) ATTACH=ALL or ANY)
       const ends = listOf(v3Field(w.slice(4), 'ENDPTS'));
       const how = v3Field(w.slice(4), 'ATTACH')?.toUpperCase();
-      if (b && ends.length >= 2 && (how === 'ALL' || how === 'ANY')) { b.endpts = ends; b.attach = how === 'ALL' ? 'all' : 'any'; }
+      if (b && ends.length >= 2 && (how === 'ALL' || how === 'ANY')) {
+        b.endpts = ends;
+        b.attach = how === 'ALL' ? 'all' : 'any';
+      }
       if (b) bonds.push(b);
     } else if (block === 'SGROUP') {
       if (w[1] === 'MUL' || w[1] === 'SRU') {
         const rest = w.slice(3);
         const brackets = rest.filter((x) => x.startsWith('BRKXYZ=')).map((x) => x.slice(7).replace(/[()]/g, '').trim().split(/\s+/).slice(1).map(Number))
-          .filter((v) => v.length >= 5 && v.every(Number.isFinite)).map((v) => [v[0], v[1], v[3], v[4]] as [number, number, number, number]);
+          .filter((v) => v.length >= 5 && v.every(bracketPlace)).map((v) => [v[0], v[1], v[3], v[4]] as [number, number, number, number]);
         const mult = v3Field(rest, 'MULT') ?? '';
         mul.push({ kind: w[1], atoms: listOf(v3Field(rest, 'ATOMS')), parents: listOf(v3Field(rest, 'PATOMS')), mult: /^\d+$/.test(mult) ? Number(mult) : 0,
           label: w[1] === 'MUL' ? mult : (v3Field(rest, 'LABEL') ?? '').replace(/^"(.*)"$/, '$1').replace(/""/g, '"'), brackets, ...(v3Field(rest, 'BRKTYP') === 'PAREN' ? { round: true } : {}) });
@@ -653,6 +656,7 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   let bondLines = 0, blk = '';
   for (const w of words) { if (w[0] === 'BEGIN' || w[0] === 'END') blk = w[0] === 'BEGIN' ? w[1] : ''; else if (blk === 'BOND') bondLines++; }
   if (atoms.length < (counted[0] || 0) || bondLines < (counted[1] || 0)) return null;
+  notHydrogenPoints(atoms, bonds);
   hFromValence(atoms, bonds, vals);
   const mol: FMol = { atoms, bonds, ...(name ? { name } : {}), ...(chiral ? { chiral } : {}), ...(ours && !chiral ? { absAsFlags: true } : {}) };
   // (stopped at the next record's $$$$, not an M  END: that line is the record's end, not skipped)
@@ -660,8 +664,33 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   return { mol: keepSup ? withSup(mol, sup) : contract(shown.mol, shown.sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
 }
 
+/**
+ * A multicentre bond's point, a "*" in the CTfile Formats, which RDKit writes (the * of a CXSMILES m:
+ * field, or a SMILES's) as the query "any atom but hydrogen", NOT [H]: read as the point it is, not a
+ * query atom. One end only, and only when the bond has no "*" already: the other end is then a query
+ * atom of the file's own, and stays one. With both ends NOT [H], the one with no other bond.
+ */
+function notHydrogenPoints(atoms: FAtom[], bonds: FBond[]): void {
+  let degree: number[] | null = null;
+  for (const b of bonds) {
+    if (!b.endpts?.length) continue;
+    const ends = [b.a, b.b].filter((k) => atoms[k] && !b.endpts!.includes(k));
+    if (ends.some((k) => atoms[k].sym === '*')) continue;
+    const not = ends.filter((k) => atoms[k].list === 'not' && atoms[k].sym.replace(/\s+/g, '') === 'NOT[H]');
+    if (!not.length) continue;
+    if (not.length > 1 && !degree) { degree = atoms.map(() => 0); for (const x of bonds) { degree[x.a]++; degree[x.b]++; } }
+    const e = atoms[not.find((k) => degree?.[k] === 1) ?? not[0]];
+    e.sym = '*';
+    delete e.label;
+    delete e.list;
+  }
+}
+
 /** A superatom S-group as read: its atoms, label, and whether the file shows it expanded. */
 interface SupGroup { atoms: number[]; label: string; expanded?: boolean }
+
+/** Whether a number can be a bracket's place: what a molfile's ten-character coordinate holds (one far outside it would move the structure out of reach). */
+const bracketPlace = (v: number): boolean => Math.abs(v) < 1e5;
 
 /**
  * A repeat group as read: a multiple group (MUL) with all its units' atoms, the shown unit's and
@@ -894,6 +923,30 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = f
 }
 
 /**
+ * A label's Kekulé structures (kekuleForms), worked out once for each label graph and attachment:
+ * the label reader gives the same graph for each copy of one label (its reading is cached), so a
+ * file with thousands of the same abbreviation works them out once, not once per copy. The graphs
+ * are never changed once read, and a graph made for one comparison (with its coordination bonds
+ * taken off) is simply not met again. All are let go once they hold MAX_FORM_BONDS bonds in all, so
+ * a session of files with many large aromatic labels doesn't keep them.
+ */
+let FORMS = new WeakMap<MiniGraph, Map<number | undefined, ReturnType<typeof kekuleForms>>>();
+let formBonds = 0;
+const MAX_FORM_BONDS = 50_000;
+function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<typeof kekuleForms> {
+  const kept = FORMS.get(g)?.get(attachment);
+  if (kept) return kept;
+  const forms = kekuleForms(g, attachment);
+  const size = forms.length * g.bonds.length;
+  if (formBonds + size > MAX_FORM_BONDS) { FORMS = new WeakMap(); formBonds = 0; }
+  formBonds += size;
+  let byAt = FORMS.get(g);
+  if (!byAt) FORMS.set(g, byAt = new Map());
+  byAt.set(attachment, forms);
+  return forms;
+}
+
+/**
  * Whether a group in a file is the label read as `g`: with an ordinary bond from each neutral
  * ligand to its metal (older files, other programs), or as the molfile writer writes it now, with
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
@@ -961,7 +1014,7 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
   const matchRadicals = ids.some((k) => mol.atoms[k]?.rad) ? getRadicals : undefined;
   // (the label's Kekulé structures, the same for both passes: worked out once, when a pass first needs them)
   let kekule: ReturnType<typeof kekuleForms> | undefined;
-  const getForms = () => kekule ??= kekuleForms(g, at === undefined ? undefined : 0);
+  const getForms = () => kekule ??= labelForms(g, at === undefined ? undefined : 0);
   // as drawn first (H2, HBF4), then with the plain hydrogens on both sides left aside; nor one whose
   // atoms carry a mass number or a radical the label doesn't say (a 13C or a radical in an "OMe"
   // group): the label's atom would drop them, so the group stays drawn out
@@ -1092,6 +1145,7 @@ export function readRxnFile(text: string): FScene | null {
     let role: FRole | null = null;
     // (the COUNTS line: reactants, products and, optionally, agents; BIOVIA CTfile Formats, V3000 RXN)
     let want: number[] | null = null;
+    const had: Record<FRole, number> = { reactant: 0, product: 0, agent: 0 };
     for (let i = head + 1; i < lines.length; i++) {
       const w = v30Words(lines[i]);
       if (w === null) continue;
@@ -1107,7 +1161,8 @@ export function readRxnFile(text: string): FScene | null {
         // opened as a molecule with its atoms or bonds missing; outside review of PR #1318)
         const own = lines.slice(i + 1, got.end).map(v30Words);
         if (!own.some((x) => x !== null && /^COUNTS\s/.test(x)) || own[own.length - 1] !== 'END CTAB') return null;
-        // (an empty one, its atom block left out, is no molecule: not counted, below, nor drawn)
+        // (an empty one, its atom block left out, is counted, as the file counts it, but not drawn)
+        had[role]++;
         if (got.mol.atoms.length) mols.push({ ...got.mol, role });
         i = got.end - 1;
       }
@@ -1116,8 +1171,7 @@ export function readRxnFile(text: string): FScene | null {
     // has no COUNTS line, or ends inside a reactant, product or agent block: not read, as the V2000
     // branch does, rather than opened with products missing; outside review of PR #1318)
     if (!want || role) return null;
-    const has = (r: FRole) => mols.filter((x) => x.role === r).length;
-    if (has('reactant') < want[0] || has('product') < want[1] || has('agent') < want[2]) return null;
+    if (had.reactant < want[0] || had.product < want[1] || had.agent < want[2]) return null;
   } else {
     const counts = rxnV2000Counts(lines[head + 4] ?? '');
     if (!counts) return null;
@@ -1846,6 +1900,19 @@ export function queryNotes(s: QueryCounts): string[] {
 export function queryNoteText(s: QueryCounts): string {
   const told = queryNotes(s);
   return told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+}
+
+/**
+ * What drawing a typed or pasted structure leaves out or narrows, as sentences: its CXSMILES's link nodes,
+ * S-groups ... (`text`), and the atom lists and query bonds of the molfile drawn for it (`molblock`),
+ * an any-bond drawn as a single bond among them. Empty when nothing is.
+ */
+export function drawnLeftOut(text: string, molblock: string): string[] {
+  const query: QueryCounts = {};
+  let m: FMol | null = null;
+  try { m = readMolfile(molblock); } catch { /* (not drawn either) */ }
+  if (m) countQueries(m, query);
+  return [cxLeftOutNote(text), queryNoteText(query)].filter(Boolean);
 }
 
 // ---------------------------------------------------------------- scene → drawing
@@ -2704,7 +2771,7 @@ const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment
  * Hapto and variable attachment bonds are kept (as molfile multicentre bonds) only with
  * `multicentres`; otherwise left out (a hapto complex then in the engine's ionic form) and counted in `multicentreLeft`.
  */
-export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; ionicLeftInStep: number; partialLeftInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; textLeft?: string[] } {
+export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean } = {}): { scene: FScene; unknown: string[]; unknownInStep: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; ionicLeftInStep: number; partialLeftInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; textLeft?: string[] } {
   let multicentreLeft = 0, quadrupleLeft = 0, ionicLeft = 0, partialLeft = 0;
   // (those of the first step's structures apart, for an RXN file, which holds only them)
   let ionicLeftInStep = 0, partialLeftInStep = 0, quadrupleLeftInStep = 0;
@@ -2714,7 +2781,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   const numberedSeen = new Set<number>(), numberedInStep = new Set<number>();
   const multicentres = !!o.multicentres;
   const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1 };
-  const unknown = new Set<string>();
+  // (and, for an RXN file, those of the first step's structures apart)
+  const unknown = new Set<string>(), unknownInStep = new Set<string>();
   const m = plainMeasure(doc);
   // (hidden structures and arrows too: a file keeps what is hidden)
   const items = schemeItems(doc, m, { keepHidden: true });
@@ -2780,7 +2848,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     // document: two racemates never both and1, which reads back as one; outside review of #1285)
     const ex = x ? toMolfile(x.doc, x.ids, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres, groupsAcross: true, drawing: doc })
       : toMolfile(doc, it.atoms, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres, groupsAcross: true });
-    for (const u of ex.unknownLabels) unknown.add(u);
+    for (const u of ex.unknownLabels) { unknown.add(u); if (roleOf.has(it.ref)) unknownInStep.add(u); }
     multicentreLeft += ex.multicentreLeft ?? 0;
     quadrupleLeft += ex.quadrupleAsSingle ?? 0;
     ionicLeft += ex.ionicLeft ?? 0;
@@ -2832,7 +2900,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     else scene.texts.push({ x: cx, y: cy, text: plainText(c.runs).trim() });
   }
   if (grown.length) moveClearOfGrown(scene, grown);
-  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, ionicLeftInStep, partialLeftInStep, quadrupleLeftInStep, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size, ...(textLeft.length ? { textLeft } : {}) };
+  return { scene, unknown: [...unknown], unknownInStep: [...unknownInStep], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, ionicLeftInStep, partialLeftInStep, quadrupleLeftInStep, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size, ...(textLeft.length ? { textLeft } : {}) };
 }
 
 /** The box round these points (file units), or null for none. */
@@ -3049,9 +3117,9 @@ const RXN_PROGRAM_LINE = '      Chemweave';
 
 /** A drawing's first reaction step as an RXN file; throws when there is none. */
 export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
-  // (the notes count only the first step's structures, which the file holds: a quadruple, ionic or
+  // (the notes count only the first step's structures, which the file holds: a label, or a quadruple, ionic or
   // partial bond of a structure beside the reaction is not left out of it. Multicentre bonds are kept)
-  const { scene, unknown, step, ...left } = docToScene(doc, { multicentres: true });
+  const { scene, unknownInStep: unknown, step, ...left } = docToScene(doc, { multicentres: true });
   const quadrupleLeft = left.quadrupleLeftInStep;
   if (!step) throw new Error('There is no reaction to save as RXN: draw the starting materials, an arrow and the products.');
   const of = (role: FRole) => scene.mols.filter((m) => m.role === role);

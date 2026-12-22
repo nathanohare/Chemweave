@@ -9,6 +9,7 @@ import { paraAt, paraRange } from '../text/paragraphs';
 import { wordEnd, wordStart } from '../text/editing';
 import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, usedObjects, type DocObject, type DocText, type FormType } from '../document/document';
 import { sectionAt, sectionsOf } from '../document/sections';
+import { decideEverywhere, parseRev } from '../document/revisions';
 import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
 import { itemsFromText } from '../document/form-items';
@@ -75,8 +76,9 @@ export class DocIndexUI {
     if (!got || this.host.file() !== f) return;
     if (got.pw !== got.pw2) { this.host.flash('The passwords don\'t match. The document is not protected.', 6000); return; }
     const edit = got.edit as ProtectKind;
-    // (form fields in the text: one deleted is still in the objects until saved, and can't be filled in)
-    if (edit === 'forms' && ![...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'form')) {
+    // (form fields in the text: one deleted is still in the objects until saved, or in the text marked
+    // deleted while changes are tracked, and can't be filled in)
+    if (edit === 'forms' && ![...usedObjects(decideEverywhere(f.t, true))].some((id) => f.t.objects[id]?.kind === 'form')) {
       this.host.flash('There are no form fields to fill in yet: add them with Review ▸ Text Field, Check Box or Drop-Down first. The document is not protected.', 8000);
       return;
     }
@@ -165,7 +167,8 @@ export class DocIndexUI {
   nextField(back: boolean): boolean {
     const f = this.host.file();
     if (!f) return false;
-    const at = [...objectOffsets(f.t.runs)].filter(([id]) => f.t.objects[id]?.kind === 'form').map(([, o]) => o).sort((a, b) => a - b);
+    const deleted = new Set(f.t.runs.filter((r) => parseRev(r.rev)?.kind === 'del').map((r) => r.obj));
+    const at = [...objectOffsets(f.t.runs)].filter(([id]) => f.t.objects[id]?.kind === 'form' && !deleted.has(id)).map(([, o]) => o).sort((a, b) => a - b);
     if (!at.length) return false;
     const here = back ? f.ed.start : f.ed.end;
     const go = back ? [...at].reverse().find((o) => o < here) ?? at[at.length - 1] : at.find((o) => o >= here && !(f.ed.end - f.ed.start === 1 && o === f.ed.start)) ?? at[0];
@@ -240,13 +243,13 @@ export class DocIndexUI {
   }
 
   /**
-   * Mark Entry or Mark Citation in a table cell whose paragraph has index entries or citations (from a Word or RTF file, or a table
-   * made from marked text): they are listed, and can be removed, in one step of Undo. New ones are marked in the document's own text.
-   * False when the caret is not in such a cell.
+   * Mark Entry or Mark Citation in a table cell, a text box or a note whose paragraph has index entries or citations (from a Word or
+   * RTF file, or a table made from marked text): they are listed, and can be removed, in one step of Undo. New ones are marked in the
+   * document's own text. False when the caret is not in such a paragraph (nor in a header or footer, whose marks are not listed).
    */
   private async removeCellMarks(f: DocFile, kind: 'xe' | 'ta'): Promise<boolean> {
     const box = f.box;
-    if (!box?.cell) return false;
+    if (!box || box.hf) return false;
     const ed = box.ed;
     const para = paraAt(ed.text, ed.start);
     const ps = ed.t.paras[para];
@@ -255,7 +258,7 @@ export class DocIndexUI {
     const what = kind === 'xe' ? 'Index Entries' : 'Citations';
     const got = await ask(`Remove ${what}`, [
       { name: 'remove', label: `Remove this paragraph's ${what.toLowerCase()}`, type: 'checkbox', value: 'true', help: `Marked here: ${names.join('; ')}` },
-    ], { ok: 'Remove', note: `New ${what.toLowerCase()} are marked in the document's own text, not in table cells.` });
+    ], { ok: 'Remove', note: `New ${what.toLowerCase()} are marked in the document's own text, not in table cells, text boxes or notes.` });
     this.host.focus();
     if (!got || got.remove !== 'true' || f.box !== box) return true;
     let t = ed.t as unknown as DocText;

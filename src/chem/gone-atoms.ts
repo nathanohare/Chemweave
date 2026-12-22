@@ -1,6 +1,6 @@
 // What names atoms by id (a ring fill's corners, a frame's atoms, an attached caption's structure, a
 // reaction step's 'a<id>' roles, an arrow's animation pairing) after a change has taken some of those
-// atoms away: Delete, the Eraser, erasing in the Sketch tool, a structure replaced by the Assistant or
+// atoms away: Delete, the Eraser, a structure replaced by the Assistant or
 // the live link, Contract Label. Run as each change finishes (Doc.commit, Doc.amend), after the
 // editor's own tidying, so it only lets go of the ids nothing else has seen to (Join names the atom
 // kept itself: chem/join.ts).

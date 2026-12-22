@@ -1,0 +1,1 @@
+Removed: Canvas: the Sketch tool, which guessed bonds, rings and atom labels from freehand strokes, and the Pen Always Sketches setting. Too many strokes were read wrongly. A stylus still works with every other tool, still draws curved arrows freehand, and still writes in text boxes with Apple Pencil's Scribble.

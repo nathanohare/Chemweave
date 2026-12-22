@@ -12,6 +12,7 @@ import { Doc } from '../src/model';
 import { freePlacement, placeTemplate, templateById } from '../src/chem/templates';
 import * as molfile from '../src/chem/molfile';
 import { massFragments } from '../src/chem/props';
+import { fragmentCuts } from '../src/chem/polymer';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -31,8 +32,7 @@ function pieces(doc: Doc, bondIds: number[]) {
   const index = new Map<number, number>();
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const joins = molfile.haptoJoins(doc, ex);
-  const cuts = bondIds.map((id) => doc.bonds.get(id)!).map((b) => [index.get(b.a1), index.get(b.a2)])
-    .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+  const cuts = fragmentCuts(bondIds.map((id) => doc.bonds.get(id)!), index, ex.bondAt);
   const f = massFragments(RDKit, ex.molblock, cuts, joins);
   if ('error' in f) throw new Error(f.error);
   return f.map((x) => x.formula).sort();
@@ -72,7 +72,7 @@ describe('Check NMR Data, a peak listed without an integral', () => {
     const r = checkData(list, rows);
     expect(r.found).toBe(2);
     expect(r.findings.some((f) => /no integral/.test(f.text))).toBe(true);
-    expect(r.findings.some((f) => /integrals add up to 5H; the structure has 8H/.test(f.text))).toBe(true);
+    expect(r.findings.some((f) => /integrals add up to 2H; the structure has 8H/.test(f.text))).toBe(true);
   });
 });
 
@@ -92,7 +92,8 @@ describe('Check NMR Data, a range or multiplet listed without an integral (revie
     const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.40–7.10 (m), 2.65 (q, J = 7.6 Hz, 2H), 1.24 (t, J = 7.6 Hz, 3H).');
     const r = checkData(list, rows);
     expect(r.found).toBe(5);
-    expect(r.measuredTotal).toBe(10);
+    // (0 H for the range with no integral: tests/decisions/1188-no-integral-is-zero-h.test.ts)
+    expect(r.measuredTotal).toBe(5);
     expect(r.matched?.[0]).toBe(5);
   });
 });
@@ -113,7 +114,7 @@ describe('after the outside review', () => {
     const r = checkData(list, rows);
     expect(r.found).toBe(2);
     expect(r.matched?.[1]).toBe(9);
-    expect(r.findings.some((f) => /integrals add up to 11H; the structure has 17H/.test(f.text))).toBe(true);
+    expect(r.findings.some((f) => /integrals add up to 2H; the structure has 17H/.test(f.text))).toBe(true);
   });
 
   it('Check NMR Data: a peak whose brackets hold no multiplicity word is a single peak too', async () => {
@@ -126,7 +127,7 @@ describe('after the outside review', () => {
   it('Check NMR Data: the note names the peaks without an integral', async () => {
     const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
     const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 4.12 (q, J = 7.1 Hz, 2H), 2.05 (s).');
-    expect(checkData(list, rows).findings.some((f) => /^2\.05 \(s\) has no integral/.test(f.text))).toBe(true);
+    expect(checkData(list, rows).findings.some((f) => /^The peak at 2\.05 \(s\) has no integral/.test(f.text))).toBe(true);
   });
 
   it('Analysis panel: a repeat unit is weighed with only the hapto joins that stay on one side of its brackets', async () => {
@@ -139,7 +140,7 @@ describe('after the outside review', () => {
       crossing = doc.addBond(ids[1], ids[2]).id;
     });
     // molfile atoms 0, 1 inside the brackets; 2, 3 outside; one join inside, one outside, one across
-    const ex = { molblock: 'mb', map: ids, joins: [[0, 1], [2, 3], [1, 3]] as [number, number][] };
+    const ex = { molblock: 'mb', map: ids, bondAt: new Map<number, [number, number]>([[crossing, [1, 2]]]), joins: [[0, 1], [2, 3], [1, 3]] as [number, number][] };
     const group = { text: '3', count: 3, inner: [ids[0], ids[1]], crossing: [{ bond: crossing, inner: ids[1], spine: 0 }] } as never;
     let asked = 0;
     const weighed = await weighLeftUnits(doc, ex, [group], async () => { asked++; return []; });

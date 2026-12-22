@@ -41,8 +41,8 @@ const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="
 /** Pop-ups that close on a click outside them: that click closes the pop-up, not the window too. */
 // (a tip pinned or a card showing, not one shown by hover or focus: not the Knowledge Base's Sources
 // card either, on the page hidden while the window is open)
-// (and the Canvas ribbon's and Design's pop-ups added to the page, should a window ever host one)
-const POPUP = `.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop, .dg-icon-pop, .cr-pop:not([hidden]), .shape-pop:not([hidden]), .shape-style-pop:not([hidden]), ${TIP_HELD}`;
+// (and the ribbons' and Design's pop-ups added to the page, left open behind a window or should one ever host one)
+const POPUP = `.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop, .dg-icon-pop, .cr-pop:not([hidden]), .shape-pop:not([hidden]), .shape-style-pop:not([hidden]), .smart-format-pop, .dp-settings-fly, .rb-fly-menu:not([hidden]), .rb-popped, ${TIP_HELD}`;
 /** Buttons that change nothing: Cancel and Close, an "i", a tab, opening or folding a section, the window buttons. */
 const NOT_A_CHANGE = '.modal-title-strip, .info-icon, [role="tab"], [aria-expanded], [data-no-change], [data-no-dirty], [value="cancel"], [data-act="cancel"], .sw-close';
 const NOT_A_CHANGE_NAME = /^(cancel|close|×|✕|help)$/i;

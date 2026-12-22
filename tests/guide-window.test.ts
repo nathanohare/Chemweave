@@ -20,7 +20,7 @@ describe('the built-in User Guide', () => {
     const { readFileSync } = await import('node:fs');
     const anchors = (page: string) => new Set(readFileSync(`docs/${page}`, 'utf8').split('\n').filter((l) => /^#+\s/.test(l)).map((l) => slug(l.replace(/^#+\s+/, ''))));
     const drawing = anchors('guide/drawing.md');
-    for (const kind of ['select', 'eraser', 'bond', 'chain', 'ring', 'template', 'text', 'element', 'fragment', 'arrow', 'symbol', 'shape', 'bracket', 'line', 'mark']) {
+    for (const kind of ['select', 'eraser', 'bond', 'chain', 'ring', 'template', 'text', 'element', 'fragment', 'arrow', 'symbol', 'shape', 'bracket', 'line', 'mark', 'attach', 'hdot']) {
       const at = guideSpot('drawing', kind);
       expect(at.page).toBe('guide/drawing.md');
       expect(drawing.has(at.anchor), `${kind} → ${at.anchor}`).toBe(true);
