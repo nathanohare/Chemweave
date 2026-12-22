@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import { type Shape, takesAction } from '../src/model';
+import { DATA_FRAME_KINDS, type Shape, takesAction } from '../src/model';
 import { namedWithStereoGroups } from '../src/chem/namer';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -236,7 +236,7 @@ describe('F312: Action Settings is offered for the shapes it works on', () => {
     expect(body('actionSettings', 'async function actionSettings(')).toContain('takesAction(s)');
     const s = { id: 1, kind: 'geo' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
     expect(takesAction(s)).toBe(true);
-    for (const frame of [{ energy: {} }, { diagram: {} }, { table: {} }, { plate: {} }]) expect(takesAction({ ...s, ...frame } as unknown as Shape)).toBe(false);
+    for (const k of DATA_FRAME_KINDS) expect(takesAction({ ...s, [k]: {} } as unknown as Shape), k).toBe(false);
   });
 });
 
