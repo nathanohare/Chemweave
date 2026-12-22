@@ -95,7 +95,7 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // (`graph`: what the label stands for when that isn't read from its text, a contracted label's own group)
   // (not a CO with a bond to another atom: an acyl, M–C(=O)–R, its C sharing an electron with the
   // metal; outside review of PR #1232)
-  if (!graph && L_LIGANDS.has(label) && !(others && label === 'CO')) return true;
+  if (!graph && L_LIGANDS.has(label) && !(others && isCarbonylLabel(label))) return true;
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
@@ -123,6 +123,8 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
  * electron (coordinators #795, from #1233). `others`: the label's bonds to atoms that aren't metals.
  */
 export function labelHeadGraph(label: string, others = 0): MiniGraph | null {
+  // (an acyl's CO written the other way round, OC: joined by its C all the same)
+  if (others && label === 'OC') return labelHeadGraph('CO', others);
   // (an N2 or O2 label with a bond to another atom too, the diazenido M–N2–R, is the N–N or O–O group
   // that bond is on, never N≡N or O=O, which would count four bonds on its N and give a pair)
   if (others > 0 && diatomicOrder(label)) return labelGraph(label, others + 1);
