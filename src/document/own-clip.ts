@@ -193,6 +193,45 @@ export function ownObject(v: unknown): DocObject | null {
 
 const MAX_NEST = 32;
 
+/** The texts a figure holds: a table's title, cells and notes, a note's or a text box's own. */
+function* textsIn(o: DocObject | undefined): Generator<TextRun[]> {
+  if (o?.kind === 'table') {
+    if (o.table.title) yield o.table.title;
+    for (const row of o.table.rows) for (const c of row) yield c.runs;
+    if (o.table.notes) yield o.table.notes;
+  } else if (o?.kind === 'note' || o?.kind === 'textbox') yield o.runs;
+}
+
+/** How much more text and cells the figures of a copy may come to, each counted every time it is used, than they have. */
+const MAX_REPEATED = 1_000_000;
+
+/**
+ * Whether figures used many times over (a table with ten of one table in it, that one with ten of a third, and so on) make a copy
+ * far bigger than it is: a real copy has each in one place. The figures hold no cycle (hasCycleOrDeepNest).
+ */
+function repeatsTooMuch(runs: TextRun[], objects: Record<number, DocObject>): boolean {
+  /** Each figure's own characters and cells with those of the figures in it, as often as they are used. */
+  const sizes = new Map<number, number>();
+  let own = 0;
+  const inText = (rs: TextRun[]): number => {
+    let n = 0;
+    // (a run can have a figure's character more than once)
+    for (const r of rs) n += r.obj !== undefined && Object.hasOwn(objects, r.obj) ? r.text.length * (1 + sizeOf(r.obj)) : r.text.length;
+    return n;
+  };
+  const chars = (rs: TextRun[]): number => rs.reduce((n, r) => n + r.text.length, 0);
+  const sizeOf = (id: number): number => {
+    const known = sizes.get(id);
+    if (known !== undefined) return known;
+    let size = 1;
+    own++;
+    for (const rs of textsIn(objects[id])) { size += 1 + inText(rs); own += 1 + chars(rs); }
+    sizes.set(id, size);
+    return size;
+  };
+  return inText(runs) - chars(runs) - own > MAX_REPEATED;
+}
+
 /** Reject cyclic or overly deep object references (a self-referencing note or table). */
 function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
   // (each object's height, the most objects nested inside it, kept once worked out: so a deep chain
@@ -206,12 +245,7 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
     if (open.has(id) || depth > MAX_NEST) return Infinity;
     open.add(id);
     let h = 0;
-    const check = (rs: TextRun[]) => {
-      for (const r of rs) if (h <= MAX_NEST && r.obj !== undefined && Object.hasOwn(objects, r.obj)) h = Math.max(h, visit(r.obj, depth + 1) + 1);
-    };
-    const o = objects[id];
-    if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) check(c.runs);
-    else if (o?.kind === 'note' || o?.kind === 'textbox') check(o.runs);
+    for (const rs of textsIn(objects[id])) for (const r of rs) if (h <= MAX_NEST && r.obj !== undefined && Object.hasOwn(objects, r.obj)) h = Math.max(h, visit(r.obj, depth + 1) + 1);
     open.delete(id);
     height.set(id, h);
     return h;
@@ -236,7 +270,7 @@ export function checkedOwn(v: unknown): OwnCopy | null {
     const got = Number.isSafeInteger(id) && id >= 0 ? ownObject(o) : null;
     if (got) { objects[id] = got; n++; }
   }
-  if (hasCycleOrDeepNest(objects)) return null;
+  if (hasCycleOrDeepNest(objects) || repeatsTooMuch(text.runs, objects)) return null;
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];

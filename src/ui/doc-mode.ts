@@ -3855,8 +3855,10 @@ export class DocumentMode {
     ], { ok: 'OK', className: 'bookmark-ask' });
     this.focus();
     if (!got || this.file !== f) return;
-    const name = bookmarkName(got.name);
-    if (!got.name.trim()) return;
+    const typed = got.name.trim();
+    if (!typed) return;
+    // (a bookmark there is by that name as it is: one from another program's file can have a space or a hyphen, or start with a digit)
+    const name = marks.find((b) => b.name.toLowerCase() === typed.toLowerCase())?.name ?? bookmarkName(typed);
     if (got.what === 'go') { if (!this.goToPlace(`#${name}`)) this.host.flash(`There is no bookmark called ${name}.`); return; }
     if (got.what === 'delete') {
       if (bookmarkPara(f.t, name) < 0) { this.host.flash(`There is no bookmark called ${name}.`); return; }
@@ -3866,7 +3868,7 @@ export class DocumentMode {
       return;
     }
     if (!f.ed.update(addBookmark(f.t, para, name), 'Bookmark')) return;
-    this.host.flash(name === got.name.trim() ? `Bookmark ${name} added.` : `Bookmark ${name} added (a bookmark's name is letters, digits and underscores).`);
+    this.host.flash(name.toLowerCase() === typed.toLowerCase() ? `Bookmark ${name} added.` : `Bookmark ${name} added (a bookmark's name is letters, digits and underscores).`);
   }
 
   // ---------------------------------------------------------------- the mouse
