@@ -119,7 +119,7 @@ import { DocParagraphUI } from './doc-paragraph-ui';
 import { DocArrangeUI } from './doc-arrange-ui';
 import { defaultTabOf, type DocDesign, type SiLink } from '../document/document';
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
-import { groupOf, inLine, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
+import { groupOf, inLine, sameStack, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
 import { blockCells, blockTable, joinTexts, partTexts } from '../document/cell-block';
 import { FigureOffer } from './doc-figure-offer';
@@ -5188,7 +5188,7 @@ export class DocumentMode {
     return false;
   }
 
-  /** Move floating figures' characters to the start of a paragraph, each floating as given (the first one put first, and picked), in the step of Undo before. */
+  /** Move floating figures' characters to the start of a paragraph, each floating as given (the first one picked), in the step of Undo before. Which is drawn over which stays. */
   private anchorTo(para: number, items: { id: number; fl: Float }[]): void {
     const f = this.file!;
     const offsets = objectOffsets(f.t.runs);
@@ -5201,12 +5201,13 @@ export class DocumentMode {
     });
     const target = paraRange(rt.plainText(runs), para).start;
     const objects = { ...f.t.objects };
-    // (the first one put in last, first in the paragraph, so it stays selected)
-    for (const { m, run } of [...moving.filter((v) => v.m !== items[0]), ...moving.filter((v) => v.m === items[0])]) {
+    // (from the last to the first: in the paragraph they are in the order they had)
+    for (const { m, run } of moving) {
       runs = rt.replaceRange(runs, target, target, run);
       objects[m.id] = { ...objects[m.id], float: m.fl } as DocObject;
     }
-    f.ed.update({ ...f.t, runs, objects } as DocText, null, target, target + 1);
+    const picked = target + Math.max(0, moving.length - 1 - moving.findIndex((v) => v.m === items[0]));
+    f.ed.update(sameStack(f.t, { ...f.t, runs, objects } as DocText), null, picked, picked + 1);
   }
 
   /**
@@ -5240,7 +5241,7 @@ export class DocumentMode {
     }
     // (the group's other members to that paragraph too, in the same step, so the group never comes apart)
     if (members.every((m) => m.from === to)) return;
-    // (the dragged figure first in the paragraph, so it stays selected)
+    // (the dragged figure first: it stays selected)
     this.anchorTo(to, [lead, ...members.filter((m) => m !== lead)].map((m) => ({ id: m.x, fl: { ...m.fl, y: m.topY - floatTop(lay, to, m.x)!.y } })));
   }
 
