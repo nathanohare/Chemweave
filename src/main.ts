@@ -280,7 +280,7 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNi
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { StructureChecks } from './chem/warnings';
+import { partAromatic, StructureChecks } from './chem/warnings';
 import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
@@ -294,7 +294,8 @@ import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNot
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
-import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
+import { moveBelow, placeNumber } from './editor/number-place';
+import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, textsUnder, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
@@ -3304,6 +3305,9 @@ async function show3dModel(): Promise<void> {
   const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
+  // (a ring drawn aromatic that no double bonds fit counts as single bonds, so its model would be the saturated ring's)
+  const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
+  if (notAromatic) { flash(notAromatic, 8000); return; }
   const oneUnit = hasNumbered(doc, ids);
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
@@ -5311,6 +5315,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when Clean Up is pressed again and only the layout on the page keeps the repeat groups. */
+const NO_OTHER = 'No other layout keeps the same atoms inside the repeat brackets, so the structures stay as they are.';
+
 /** Said when it left some of the structures as drawn for that and laid out the rest. */
 const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
 
@@ -5324,6 +5331,7 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
+  else if (r.only) flash(NO_OTHER, 5000);
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
   else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
@@ -5380,11 +5388,11 @@ async function cleanUpChoices(): Promise<void> {
       atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
       bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
     }));
-    // (its repeat brackets where they will go)
-    const fit = relaidWithBrackets(d, laid);
+    // (its repeat brackets where they will go, and as drawn where brackets elsewhere on the page keep it from being laid out)
+    const fit = relaidWithBrackets(doc, laid);
     d.bulk(() => {
       for (const l of fit.layouts) { for (const [id, p] of l.atoms) d.updateAtom(id, p); for (const [id, p] of l.bonds) d.updateBond(id, p); }
-      for (const [id, at] of fit.brackets) d.updateShape(id, at);
+      for (const [id, at] of fit.brackets) if (d.shapes.has(id)) d.updateShape(id, at);
     });
     const pic = recordPicture(d, 6);
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
@@ -5415,6 +5423,7 @@ function schemeFrom(got: Record<string, string>): Partial<SchemePrefs> {
     listLeft: got.listLeft !== 'false',
     helpers: got.helpers === 'true', fit: got.fit === 'true', sameLength: got.sameLength === 'true',
     roleReach: bonds(got.roleReach), roleLane: bonds(got.roleLane),
+    numberAbove: got.numberPlace === 'above',
   };
 }
 
@@ -5445,6 +5454,9 @@ async function schemeSettings(): Promise<void> {
     dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results), 0.2),
     dist('resultsMin', 'Minimum gap between arrow and Results', String(Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10), 0.5),
     { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
+    { name: 'hNumbers', label: 'Compound numbers', value: '', type: 'heading', sec: 'numbers' },
+    { name: 'numberPlace', label: 'Number a structure that has a yield', value: p.numberAbove ? 'above' : 'below', options: [{ value: 'below', label: 'Below the yield' }, { value: 'above', label: 'Above the yield' }],
+      help: 'Where Number Compounds and Add ID Label put a new number when a yield or other text is already under the structure. Above the yield moves that text down.' },
     { name: 'hRoles', label: 'Reaction roles and guides', value: '', type: 'heading', sec: 'roles' },
     { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
     { name: 'roles', label: 'Outline the roles of a selected reaction arrow', type: 'checkbox', value: String(editor.showRoles),
@@ -5494,7 +5506,7 @@ async function numberCompounds(): Promise<void> {
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
-  const n = editor.numberCompounds({ start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
+  const n = editor.numberCompounds({ above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
 }
@@ -5534,13 +5546,19 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   const fresh = newIds(numbering.style, base, unlabelled, inUse, numbering.prefix, numbering.suffix);
   if (!fresh) { flash('Roman numerals go up to MMMCMXCIX (3999), so there is no next one for this ID label. Count another way in Number Compounds, then add it again.', 8000); return; }
   const made: number[] = [];
+  // (a yield under a structure already: the number goes below it, or above it, as Number Compounds puts it)
+  const items = schemeItems(doc, m), textsOf = textsUnder(items, doc, doc.style.bondLength);
+  // (under the ion the ID goes under, the largest of a salt's)
+  const standing = (f: ReadonlySet<number>) => { const [it] = items.filter((x) => x.atoms.some((a) => f.has(a))).sort((p, q) => q.atoms.length - p.atoms.length); return it && textsOf(it); };
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
       const k = keys.size ? wholeKey(doc, keys, f) : undefined;
       const text = role === 'caption' ? '' : (k && known.get(k)) || fresh.shift()!;
       if (k && role === 'label' && !known.has(k)) known.set(k, text);
+      const under = role === 'label' ? standing(f) : undefined;
       const c = doc.addCaption(lookCaption(doc, role, f, [{ text }]));
       placeAttached(doc, c, m);
+      if (placeNumber(doc, c.id, under, schemePrefs.numberAbove, m)) moveBelow(doc, under!, c.id, m);
       made.push(c.id);
     }
   });
@@ -19434,7 +19452,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
-    nmrPanel.attach(panel, []);
+    nmrPanel.attach(panel, [], true);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
@@ -22544,7 +22562,8 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
   const p = gridPage();
   if (!p || !editor.hasSelection()) return null;
   const here = sameDrawing('The paste', 'moved inside the page');
-  const walls = wallRect(p), box = editor.selBox();
+  // (with both halves of a pair of repeat brackets drawn as one shape)
+  const walls = wallRect(p), box = editor.movingBox([]);
   if (!box) return null;
   // a paste is kept a little way in from a fixed edge, not right against it
   const inner = insetWalls(walls, PASTE_MARGIN, box);
@@ -22579,13 +22598,13 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
       const moves = wrapPieces(pieces.map((u) => u.box), left + gap / 2, right - gap / 2, top + gap / 2, gap);
       pieces.forEach((u, i) => moveUnit(doc, u, moves[i]));
     }
-    const now = editor.selBox();
+    const now = editor.movingBox([]);
     if (now) { const d = clampMove(now, { x: 0, y: 0 }, insetWalls(walls, PASTE_MARGIN, now)); if (d.x || d.y) for (const u of units(doc, sel, editor.measure())) moveUnit(doc, u, d); }
     // (moved in, it may be over what was there: beside that instead, still inside)
     if (!inPlace) editor.placeClear(placingPage());
   });
   editor.changed();
-  return crossesWalls(editor.selBox() ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
+  return crossesWalls(editor.movingBox([]) ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
 }
 
 /** Settings ▸ Canvas Page and Navigation: default new-canvas page, ruler units, page grid, Document Map, edge arrows and dot grid. */
