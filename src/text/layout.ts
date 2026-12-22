@@ -789,7 +789,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
             cur = null;
             return false;
           }
-          top += h;
+          // (a figure of no known height is as tall as a line)
+          top += h || lineGuess;
         }
         pLines.push({ start: cur.start, end: cur.end, width: cur.width, cut, ...(hyphen ? { hyphen } : {}) });
         hyphensInRow = hyphen ? hyphensInRow + 1 : 0;

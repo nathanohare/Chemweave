@@ -5,6 +5,7 @@
 // and made captions, with formulas' digits as subscripts and bold kept. What is left after that
 // stays as picture.
 
+import { elementNumber } from '../chem/elements';
 import type { Pixels } from './picture';
 
 /** How dark pixel `i` is, 0 (paper) to 1 (ink). */
@@ -286,8 +287,11 @@ function isPlus(m: Mark, width: number): boolean {
   }
   return across > 0 && down > 0;
 }
-/** A formula with no charge read: Cl, OH, BF4, PPh3, (NH4). */
-const UNCHARGED = /^(?:[A-Z][a-z]?\d*|[()[\]]\d*)+$/;
+/** Groups written in formulas like elements, and the halide, metal or group left open (X⁻, M⁺, R⁺). */
+const GROUPS = new Set(['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ar', 'Cp', 'Ts', 'Tf', 'Ms', 'X', 'M', 'R']);
+/** Whether a word is a formula of elements and groups with no charge read: Cl, OH, BF4, PPh3, (NH4); not THF or DMF. */
+const uncharged = (w: string): boolean => /^(?:[A-Z][a-z]?\d*|[()[\]]\d*)+$/.test(w)
+  && (w.match(/[A-Z][a-z]?/g) ?? []).every((s) => GROUPS.has(s) || (!/^[DT]$/.test(s) && !!elementNumber(s))) && /[A-Z]/.test(w);
 
 /**
  * The charge after a formula, which the reader gives no word for or reads as another sign (Cl⁻ as cl, Cl~ or Cl"): a small
@@ -295,7 +299,7 @@ const UNCHARGED = /^(?:[A-Z][a-z]?\d*|[()[\]]\d*)+$/;
  */
 function chargeAfter(w: { t: string; box: [number, number, number, number] }, others: { box: [number, number, number, number] }[], marks: Mark[], width: number): { t: string; mark: Mark } | null {
   const said = chemWord(w.t.replace(/[-−–—~'"`´’”^°*¯_+]{1,2}$/, '')).replace(/^(?:cl|br)$/, (x) => x[0].toUpperCase() + x[1]);
-  if (!UNCHARGED.test(said)) return null;
+  if (!uncharged(said)) return null;
   const [x1, y1, x2, y2] = w.box, h = y2 - y1 + 1;
   const mid = (m: Mark): [number, number] => [(m.x1 + m.x2) / 2, (m.y1 + m.y2) / 2];
   const within = (b: [number, number, number, number], [x, y]: [number, number]) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
@@ -309,6 +313,11 @@ function chargeAfter(w: { t: string; box: [number, number, number, number] }, ot
   // the last of the word: after all its letters
   const letters = marks.filter((m) => m !== mark && within(w.box, mid(m)));
   if (!letters.length || letters.some((m) => m.x2 >= mark.x1)) return null;
+  // (a number raised before the sign, SO₄²⁻, or another small mark there: not a single charge. The dot of an i has its stem below it)
+  if (marks.some((m) => {
+    const [x, y] = mid(m);
+    return m !== mark && x > x1 && x < mark.x1 && y < y1 + 0.4 * h && y > y1 - 0.6 * h && m.y2 < y1 + 0.7 * h && !marks.some((o) => o !== m && o.y1 > m.y2 && o.y1 <= y2 && o.x1 <= m.x2 && o.x2 >= m.x1 && within(w.box, mid(o)));
+  })) return null;
   return { t: said + (isDash(mark) ? '-' : '+'), mark };
 }
 
@@ -522,7 +531,7 @@ export function textRuns(text: string): { text: string; formula?: boolean }[] {
 /** A word that is a formula: starts with an element or group, and has a digit after a letter or bracket (not 23, 1a, 4.0), or a charge at its end. */
 export function isFormula(w: string): boolean {
   // (an ion: Cl-, OH-, Na+)
-  if (/^(?:[A-Z][a-z]?\d*|[()[\]]\d*)+[-+]$/.test(w)) return true;
+  if (/[-+]$/.test(w) && uncharged(w.slice(0, -1))) return true;
   return /^\(?[A-Z][A-Za-z()[\]]*\d/.test(w) && /[A-Za-z)\]]\d/.test(w) && !/^\d/.test(w) && !/[°%]/.test(w);
 }
 

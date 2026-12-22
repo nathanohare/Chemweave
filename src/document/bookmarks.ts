@@ -150,6 +150,12 @@ export function takenParas(paras: ParaStyle[], text: string, start: number, end:
   return inside || after ? paras.map((p, i) => ((inside && !i) || (after && i === paras.length - 1) ? bare(p) : p)) : paras;
 }
 
+/** A paragraph's style with index entries and marked citations of its own in place of those in `shared`. */
+export function ownEntries(p: ParaStyle, shared: ReadonlySet<object>): ParaStyle {
+  if (!p?.xe?.some((x) => shared.has(x)) && !p?.ta?.some((x) => shared.has(x))) return p;
+  return { ...p, ...(p.xe ? { xe: p.xe.map((x) => ({ ...x })) } : {}), ...(p.ta ? { ta: p.ta.map((x) => ({ ...x })) } : {}) };
+}
+
 /** The document without the marks that text cut from it left on the paragraph the rest became (cutting across two paragraphs leaves it the marks of both): that text is pasted now, and brings them. */
 export function withoutTaken(t: DocText, taken: ParaStyle[]): DocText {
   const held = marksOf(taken);

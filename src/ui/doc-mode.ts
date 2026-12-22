@@ -36,7 +36,7 @@ import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } fr
 import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, carriedPara, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, carriedPara, cleanPara, fitParas, marksOf, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, canFold, changeLevel, withHeadings, continuous, firstLineOf, foldHeadings, hiddenParas, lastLineOf, levelsOf, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -57,7 +57,7 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
+import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
@@ -1406,13 +1406,12 @@ export class DocumentMode {
     // list don't pass through the app's own Undo, which does the same)
     flushChartPaneNow();
     this.undoStep(redo);
+    this.stepMoved();
     // (and what the pane shows is the chart as it is now)
     reloadChartPaneNow();
   }
 
   private undoStep(redo: boolean): void {
-    // (text cut may be back in its place: pasted now it is a copy)
-    if (this.clip) delete this.clip.moved;
     const f = this.file!;
     const b = f.box;
     // Redo after Undo closed a header or footer opened for typing: it is opened again
@@ -2911,18 +2910,39 @@ export class DocumentMode {
     if (cut) this.cutText(ed);
   }
 
-  /** Takes the selected text out once it is copied (keepOwnCopy): the copy is that text itself, until it is pasted or the cut undone. */
+  /** Takes the selected text out once it is copied (keepOwnCopy): the copy is that text itself until it is pasted (pasteMoves), also after Undo of that paste, but not once the cut is undone. */
   private cutText(ed: TextEditing): void {
-    const last = ed.start > 0 && ed.text[ed.start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined, gone = !ed.track?.();
+    const was = ed.t, { text, start, end } = ed;
+    const last = start > 0 && text[start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined;
+    // (an entry that a paragraph not cut has too, as when a tracked cut and paste were decided apart, stays that one's)
+    const stays = marksOf(was.paras.filter((_p, k) => k < paraAt(text, start) || k > paraAt(text, end))).entries;
     if (!ed.replaceSelection([], undefined, 'cut')) return;
-    if (this.clip) this.clip.moved = { gone, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last } } : {}) };
+    // (with Track Changes, text is only marked deleted, but what was put in with it goes)
+    const gone = ed.text.length === text.length - (end - start);
+    if (!this.clip) return;
+    if (stays.size) this.clip.paras = this.clip.paras.map((p) => ownEntries(p, stays));
+    this.clip.moved = { gone, on: true, ed, was, now: ed.t, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last } } : {}) };
+  }
+
+  /** After Undo or Redo: whether the text cut last is out of the document and not pasted yet, so that the next paste moves it. */
+  private stepMoved(): void {
+    const m = this.clip?.moved, f = this.file;
+    if (!m) return;
+    const t = f?.ed.t;
+    // (typed in a cell or box, whose steps are its own: a copy from then on)
+    if (!f || f.box || m.ed !== f.ed) m.on = false;
+    else if (t === m.was || t === m.pasted?.now) m.on = false;
+    else if (t === m.now || t === m.pasted?.was) m.on = true;
   }
 
   /** Whether this paste puts back text cut from this document (its first paste); it is a copy from then on. */
   private pasteMoves(own: OwnCopy, f: DocFile): { own: OwnCopy; moved: OwnCopy['moved'] } {
     const { moved } = own, ed = f.textEd, back = moved?.back;
-    if (this.clip) delete this.clip.moved;
-    if (!moved || own.from !== this.docKey(f)) return { own, moved: undefined };
+    if (!moved?.on || own.from !== this.docKey(f)) return { own, moved: undefined };
+    moved.on = false;
+    moved.pasted = { was: f.ed.t };
+    // (once it is in: the text to know Redo of this paste by)
+    queueMicrotask(() => { if (moved.pasted) moved.pasted.now = f.ed.t; });
     const there = back && ed.t.runs === back.runs && ed.start === back.at && ed.end === back.at;
     return { own: there ? { ...own, paras: [...own.paras.slice(0, -1), back.last] } : own, moved };
   }

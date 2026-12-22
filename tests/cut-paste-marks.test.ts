@@ -29,7 +29,7 @@ const open = async (lines: string[], paras: ParaStyle[], extra: Partial<DocText>
     ta.dispatchEvent(e);
     clip = { text: set['text/plain'], html: set['text/html'] };
   };
-  return { f, take: (kind: 'cut' | 'copy', a: number, b: number) => { f.ed.select(a, b); send(kind); }, paste: async (at?: number) => { if (at !== undefined) f.ed.select(at, at); await dm.paste(null); } };
+  return { f, dm, take: (kind: 'cut' | 'copy', a: number, b: number) => { f.ed.select(a, b); send(kind); }, paste: async (at?: number) => { if (at !== undefined) f.ed.select(at, at); await dm.paste(null); } };
 };
 
 describe('text cut and pasted back', () => {
@@ -125,6 +125,19 @@ describe('a marked paragraph pasted into or after other text', () => {
     await paste(15);
     expect(shown(f.t)).toEqual(['AlphaBeta two[A+B|A+B|A+B]', 'E one[||]', 'nd[||]']);
   }, 60000);
+  it('pasted in the wrong place, undone, and pasted in the right one, moves them there; after Undo of the cut it is a copy', async () => {
+    const { f, dm, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare]);
+    const was = shown(f.t), step = (redo: boolean) => (dm as never as { undo(r: boolean): void }).undo(redo);
+    take('cut', 5, 14);
+    await paste(11);
+    step(false);
+    await paste(5);
+    expect(shown(f.t)).toEqual(was);
+    step(false); step(false);
+    expect(shown(f.t)).toEqual(was);
+    await paste(21);
+    expect(shown(f.t).slice(0, 2)).toEqual(was.slice(0, 2));
+  }, 60000);
   it('is one step of Undo, and one more for the cut', async () => {
     const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare]);
     const was = shown(f.t);
@@ -177,6 +190,22 @@ describe('a marked paragraph cut and pasted with Track Changes on', () => {
   };
   it('has its marks once when everything is rejected, wherever it was pasted', async () => {
     for (const at of [12, 17]) expect(shown(decideEverywhere((await moved(at)).t, false)), `at ${at}`).toEqual([`Alpha${on('A')}`, 'Plain[||]', `Beta${on('B')}`, 'End[||]']);
+  }, 60000);
+  it('has its marks once when it was pasted into or after another paragraph and everything is rejected', async () => {
+    for (const at of [8, 11, 16, 20]) {
+      const t = (await moved(at)).t;
+      expect(shown(decideEverywhere(t, false)), `at ${at}`).toEqual([`Alpha${on('A')}`, 'Plain[||]', `Beta${on('B')}`, 'End[||]']);
+      const kept = decideEverywhere(t, true).paras;
+      expect([kept.flatMap((p) => p.marks ?? []), kept.flatMap((p) => p.xe ?? []), kept.flatMap((p) => p.ta ?? [])].map((x) => x.length), `at ${at}`).toEqual([2, 2, 2]);
+    }
+  }, 60000);
+  it('that was the person\'s own tracked text, which a cut takes away, has its marks once', async () => {
+    const rev = 'ins|Author|2026-02-02T00:00:00Z';
+    const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare], { track: true, runs: [{ text: 'Alpha one\nBeta two\nEnd', rev }] } as never);
+    take('cut', 5, 14);
+    expect(f.ed.text).toBe('Alpha two\nEnd');
+    await paste();
+    expect(shown(f.t)).toEqual([`Alpha one${on('A')}`, `Beta two${on('B')}`, 'End[||]']);
   }, 60000);
   it('takes its marks along when everything is accepted', async () => {
     expect(shown(decideEverywhere((await moved(17)).t, true))).toEqual(['Plain[||]', `Beta${on('B')}`, `Alpha${on('A')}`, 'End[||]']);

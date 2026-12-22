@@ -309,6 +309,20 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[
     ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
+  // text put in after other text gave that paragraph its first one's marks (editParas): taken away again, they stay there
+  // only when they are nowhere else, as they are where a tracked cut that is rejected too left them
+  const hosts = gone.flatMap(([at, , put], i) => (put && ends[i][1] > ends[i][0] && at > 0 && text[at - 1] !== '\n' && ps[ends[i][0]] ? [ends[i][0]] : []));
+  if (hosts.length) {
+    const has = new Map<string | object, number>();
+    const all = (p: ParaStyle | null): (string | object)[] => [...(p?.marks ?? []).map((m) => m.toLowerCase()), ...(p?.xe ?? []), ...(p?.ta ?? [])];
+    for (const p of ps) for (const x of all(p)) has.set(x, (has.get(x) ?? 0) + 1);
+    for (const h of new Set(hosts)) {
+      const twice = all(ps[h]).filter((x) => has.get(x)! > 1);
+      if (!twice.length) continue;
+      for (const x of twice) has.set(x, has.get(x)! - 1);
+      ps[h] = withoutMarks(ps[h]!, { names: new Set(twice.filter((x): x is string => typeof x === 'string')), entries: new Set(twice.filter((x): x is object => typeof x === 'object')) });
+    }
+  }
   return ps.filter((p): p is ParaStyle => p !== null);
 }
 

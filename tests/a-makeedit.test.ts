@@ -315,6 +315,20 @@ describe('signs and unsure words in a line of conditions', () => {
     }
   });
 
+  it('leaves a charge with a number as it was read, and the sign in the picture', () => {
+    for (const boxed of [false, true]) {
+      const p = blank(200, 50), a = word(p, 10, 20, 3);
+      fill(p, 32, 18, 34, 22); fill(p, 36, 20, 39, 20);
+      const caps = read(p, [{ t: 'SO4', box: boxed ? [a[0], 18, 34, a[3]] : a, c: 95 }]);
+      expect(text(caps)).toEqual(['SO4']);
+    }
+    // (a solvent is no ion, and no formula of elements)
+    const q = blank(200, 50), b = word(q, 10, 20, 3);
+    fill(q, 31, 21, 34, 21);
+    for (const t of ['THF', 'DMF']) expect(text(read(q, [{ t, box: b, c: 95 }]))).toEqual([t]);
+    expect(textRuns('THF- and Cl-')).toEqual([{ text: 'THF- and ' }, { text: 'Cl-', formula: true }]);
+  });
+
   it('takes no other dash for a charge: one between words, one after a word that is no formula', () => {
     const p = blank(200, 50), a = word(p, 10, 20, 2);
     fill(p, 24, 24, 27, 24);
