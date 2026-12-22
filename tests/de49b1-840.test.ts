@@ -221,7 +221,7 @@ describe('Custom sections: tables and their placements', () => {
   });
 
   it('reads placements as the text prints them: a line that is no placement gives no Trash caption', async () => {
-    const { p, s } = await customSection(() => 'Before\n!align{center}  !table{t-1} cap', table);
+    const { p, s } = await customSection(() => 'Before\n!align{middle} !table{t-1} cap', table);
     await p.deleteTextObject(s, 'table', 't-1');
     const [e] = await listTrash(p);
     expect(String(e.info.caption ?? '')).not.toContain('!table');
@@ -426,10 +426,10 @@ describe('Outside review round', () => {
     expect(Object.prototype.hasOwnProperty.call(copy, '__proto__')).toBe(true);
   });
 
-  it('keeps an optical rotation measured at another wavelength as text instead of printing it as [α]D', () => {
+  it('reads an optical rotation measured at another wavelength with its wavelength, never as [α]D', () => {
     // ([α] measured at the mercury line, 546 nm, as well as the sodium D line, 589 nm: IUPAC Gold Book, "specific rotation")
-    expect(I.parseRotation('[α]546 +12.3 (c 1.0, CHCl3)')).toEqual({});
-    expect(I.parseRotation('[α]546 20 = +12.3 (c 1.0, CHCl3)')).toEqual({});
+    expect(I.parseRotation('[α]546 +12.3 (c 1.0, CHCl3)')).toEqual({ value: '+12.3', wavelength: '546', c: '1.0', solvent: 'CHCl3' });
+    expect(I.parseRotation('[α]546 20 = +12.3 (c 1.0, CHCl3)')).toMatchObject({ value: '+12.3', wavelength: '546', temperature: '20' });
     // (589 nm is the D line itself)
     expect(I.parseRotation('[α]589 20 = +12.3 (c 1.0, CHCl3)')).toMatchObject({ value: '+12.3', temperature: '20' });
     expect(I.parseRotation('[α]D20 +12.3 (c 1.0, CHCl3)')).toMatchObject({ value: '+12.3', temperature: '20' });

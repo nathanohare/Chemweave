@@ -103,7 +103,7 @@ The assistant then has these tools:
 | `app_add_text` | Adds text to the tab in front: a text box on a drawing, or after the selection in a document. |
 | `app_read_si` | Reads an open SI Project: its sections, general procedures, each compound's printed ID, name and fields with their values and flags, and the Warnings page's warnings (one compound or one section when asked). |
 | `app_set_si_field` | Sets one field of one compound in the SI Project in front, in the form its files keep it (a structure may be given as SMILES or a name). |
-| `app_add_si_nmr` | Adds NMR peak reports to one compound, or to many at once, filling an empty report of that nucleus first. |
+| `app_add_si_nmr` | Adds NMR peak reports to one compound, or to many at once, filling an empty report of that nucleus first, each with an optional label. |
 | `app_flag_si_field` | Flags a field of a compound for you to check, or resolves its flag. |
 
 Paths are files on your computer, relative to the folder the server was started in unless they are full paths. The server reads any file it is asked to and writes where it is told, but never replaces an existing file unless the assistant passes `"overwrite": true`, and never replaces the file it is reading, so check what your assistant asks before allowing it.

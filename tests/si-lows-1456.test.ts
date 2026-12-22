@@ -153,8 +153,8 @@ describe('References: SI Compound and SI Reference', () => {
 describe('a figure’s line that prints as text', () => {
   it('is found when an alignment isn’t read, or spaces come before the marker', () => {
     const found = (t: string): string[] => misplacedObjects(t).map((m) => `${m.kind} ${m.id}`);
-    expect(found('!align{middle} !figure{f1}\n  !table{t1}\n!align{center}  !figure{f2} and more')).toEqual(['figure f1', 'table t1', 'figure f2']);
-    expect(found('!figure{f1}\n!align{center} !figure{f2}\nSee !figure{f3}.\n!align{center} Text\n!align{middle} Text')).toEqual([]);
+    expect(found('!align{middle} !figure{f1}\n  !table{t1}\n!align{center} # !figure{f2} and more')).toEqual(['figure f1', 'table t1', 'figure f2']);
+    expect(found('!figure{f1}\n!align{center}  !figure{f4}\n!align{center} !figure{f2}\nSee !figure{f3}.\n!align{center} Text\n!align{middle} Text')).toEqual([]);
   });
 
   it('is found however its marker is mistyped, and nothing else is', () => {

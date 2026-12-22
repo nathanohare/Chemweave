@@ -19,6 +19,7 @@ import { parsePasted } from '../sheet/csv';
 import { parseRange, type Range } from '../sheet/refs';
 import { adjustFormula } from '../sheet/formula';
 import { dragPress } from './drag-press';
+import { nativeText, pasteLacksText } from '../io/clipboard';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
 const KIND_ICONS: Record<ChartKind, string> = {
@@ -333,7 +334,7 @@ class ChartPane {
     this.gridEl.addEventListener('paste', (e) => {
       if (!this.view || this.view.editing) return;
       const text = (e as ClipboardEvent).clipboardData?.getData('text/plain');
-      if (!text) return;
+      if (!text) { if (pasteLacksText((e as ClipboardEvent).clipboardData)) this.pasteNative(e); return; }
       e.preventDefault();
       e.stopPropagation();
       this.pasteText(text);
@@ -688,6 +689,23 @@ class ChartPane {
     }
     // (Paste: the paste event brings the text; reading the clipboard straight may be refused)
     return false;
+  }
+
+  /**
+   * In the Windows app, a paste with no plain text: a drawing copied here as an object for Word has
+   * its SMILES only as "SMILES", read from the clipboard for the cell. With no text there either (a
+   * picture), the paste goes on to the page behind, as one the grid doesn't take does.
+   */
+  private pasteNative(e: Event): void {
+    e.preventDefault();
+    e.stopPropagation();
+    const { view, sheet, bind } = this;
+    void nativeText().catch(() => '').then((text) => {
+      // (the pane closed, or showing another chart by now)
+      if (this.view !== view || this.sheet !== sheet || this.bind !== bind) return;
+      if (text) { if (!view?.editing) this.pasteText(text); return; }
+      document.body.dispatchEvent(new Event('paste', { bubbles: true, cancelable: true }));
+    });
   }
 
   private pasteText(text: string): void {

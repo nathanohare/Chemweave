@@ -114,8 +114,10 @@ describe('Library Location: a change made while the new place is read', () => {
     };
     await expect(lib.moveTo(there as typeof there & Place)).rejects.toThrow(/not moved/);
     expect(lib.data.compounds.map((c) => c.id).sort()).toEqual(['c1', 'c3']);
-    // (marked unsaved, so it is saved where the library stays)
-    expect((lib as unknown as { unsaved: boolean }).unsaved).toBe(true);
+    // (still to be saved, so it is written where the library stays, at the latest as the app closes)
+    await lib.flush();
+    const { parseLibrary } = await import('../src/library/library');
+    expect(parseLibrary(here.text!).compounds.map((c) => c.id).sort()).toEqual(['c1', 'c3']);
   });
 });
 

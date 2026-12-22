@@ -31,7 +31,7 @@ import type { FixEdit } from './chemtext';
 import { elementNumber } from '../chem/elements';
 
 /** The non-metals (and metalloids that form anions), whose lone-digit ions are ambiguous. */
-const NON_METALS = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn']);
+export const NON_METALS: ReadonlySet<string> = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn']);
 
 /** The most ions left as typed that the message names. */
 const MOST_NAMED = 5;

@@ -46,10 +46,10 @@ function utf8Length(t: string): number {
   return /^[\x00-\x7f]*$/.test(t) ? t.length : encoder.encode(t).length;
 }
 
-/** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
+/** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project (".."). One named from the top of a disk ("/x", "C:x") is kept inside the project, as the Windows app keeps it (maintainer, 2026-12-21): "/x" as x, "C:x" as C_x once its name is made safe. */
 function rawEntryParts(name: string): string[] | null {
   const n = name.replace(/\\/g, '/');
-  if (!n || n.endsWith('/') || n.startsWith('/') || /^[a-z]:/i.test(n)) return null;
+  if (!n || n.endsWith('/')) return null;
   const raw = n.split('/');
   if (raw.some((p) => p === '..')) return null;
   // (empty and "." parts dropped, as the desktop app does: "a//b" and "./project.json" are kept)
@@ -57,7 +57,7 @@ function rawEntryParts(name: string): string[] | null {
   return parts.length ? parts : null;
 }
 
-/** A zip entry's name as a path inside the project, made safe for Windows, or null when it is a folder or would leave it ("..", "/x", "C:x"). */
+/** A zip entry's name as a path inside the project, made safe for Windows, or null when it is a folder or would leave it (".."). */
 export function entryPath(name: string): string | null {
   const parts = rawEntryParts(name);
   if (!parts) return null;
@@ -150,7 +150,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (resolve folders one level at a time against mapped paths using Windows-safe, case-insensitive
   // keys so web-saved project files open cleanly on Windows too, and nested renamed folders such as
   // "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge)
-  interface PlannedEntry { parts: string[]; bytes: Uint8Array; mappedDirs: string[]; mappedKey: string; skipped: boolean; /** Written as it is kept (no "./" or "//" in it). */ plain: boolean }
+  interface PlannedEntry { parts: string[]; bytes: Uint8Array; mappedDirs: string[]; mappedKey: string; skipped: boolean; /** Written as it is kept (no "./" or "//" in it). */ plain: boolean; /** Named from the top of a disk ("/x") in the zip. */ fromTop: boolean }
   const joinKey = (parent: string, seg: string): string => {
     const k = seg.toLowerCase();
     return parent ? `${parent}/${k}` : k;
@@ -177,14 +177,15 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
     // would hold every one of its folder paths, as the desktop app does)
     if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${name} could not be opened: a file in it is nested ${MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.`);
-    planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false, plain: parts.join('/') === k.replace(/\\/g, '/') });
+    planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false, plain: parts.join('/') === k.replace(/\\/g, '/'), fromTop: /^[\\/]/.test(k) });
   }
   // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed;
   // and of two such, the one written plainly, so "project.json" is kept and "./project.json" is the
   // one renamed)
-  // (other files keep the zip's order)
-  const rank = (e: PlannedEntry): number => (e.parts[e.parts.length - 1] === PROJECT_FILE ? (e.plain ? 2 : 1) : 0);
-  planned.sort((a, b) => rank(b) - rank(a));
+  // (other files keep the zip's order, but one named from the top of a disk, "/sections/a/text.md", comes last,
+  // so it never takes the name of the project's own sections/a/text.md)
+  const rank = (e: PlannedEntry): number => (e.parts[e.parts.length - 1] === PROJECT_FILE ? (e.plain ? 3 : 2) : e.fromTop ? 0 : 1);
+  planned.sort((a, b) => rank(b) - rank(a) || Number(a.fromTop) - Number(b.fromTop));
   const own = ownFoldersIn(planned.map((p) => p.parts), folders);
   // (a name as it is kept, before it is told apart from the others there)
   const want = (parts: readonly string[], depth: number): string => (depth + 1 < parts.length ? ownFolderName(parts, depth, own) : null) ?? safeSegment(parts[depth]);

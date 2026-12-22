@@ -148,6 +148,18 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
 }
 
 /**
+ * The finding of a new check that `was` is now: the same rule's, about at least one of the same
+ * places (another caption that is too small is another problem, shown by a new check). Undefined
+ * when there is none: put right already, or what it was about has moved. Null when the figure
+ * couldn't be checked (`r` null), which says nothing about the finding.
+ */
+export function findingNow(was: PreflightIssue, r: PreflightResult | null): PreflightIssue | undefined | null {
+  if (!r) return null;
+  const places = was.where ?? [];
+  return r.issues.find((i) => i.rule === was.rule && i.fix === was.fix && (!places.length || !!i.where?.some((b) => places.some((a) => overlaps(a, b)))));
+}
+
+/**
  * Put a finding right, then check again and go on while the same kind of finding is still there
  * (at most `passes` times): one fix can undo another's work by a hair (a caption made bigger
  * widens the figure, which the journal then shrinks, lines and all), and a figure whose captions
@@ -163,4 +175,16 @@ export function fixUntilDone(first: PreflightIssue, apply: (issue: PreflightIssu
     issue = check()?.issues.find((i) => i.fix === kind && (i.level === 'error' || i.level === 'warning'));
   }
   return any;
+}
+
+/**
+ * Put a finding right as the figure is now: `was` may be from before the last edit, with other sizes
+ * and places. 'gone' when the finding is no longer there (see findingNow), 'unchecked' when the
+ * figure can't be checked now (nothing is changed in either case), 'stuck' when it is there and
+ * nothing could be changed.
+ */
+export function fixAsItIsNow(was: PreflightIssue, apply: (issue: PreflightIssue) => boolean, check: () => PreflightResult | null): 'done' | 'gone' | 'unchecked' | 'stuck' {
+  const now = findingNow(was, check());
+  if (!now) return now === null ? 'unchecked' : 'gone';
+  return fixUntilDone(now, apply, check) ? 'done' : 'stuck';
 }
