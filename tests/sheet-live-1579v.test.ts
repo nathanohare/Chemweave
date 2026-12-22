@@ -368,6 +368,7 @@ describe('1579 ▸ the formula bar beside a drawn structure', () => {
     r.priv.chem.structure = () => answer ?? new CellError('#BUSY!');
     r.wb.edit('Paste', () => s.setStructure(0, 0, { atoms: [{ id: 1, x: 0, y: 0, element: 'O' }], bonds: [], captions: [], arrows: [], shapes: [] } as never));
     expect(r.priv.bar.value).toBe('');
+    // (no source needed: the answer the test itself gives the grid)
     answer = { smiles: 'Cc1ccccc1' };
     r.priv.chem.onAnswers();
     expect(r.priv.bar.value).toBe('Cc1ccccc1');

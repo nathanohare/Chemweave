@@ -629,7 +629,7 @@ export class Sheet {
    */
   editInput(row: number, col: number): string | undefined {
     const input = this.effectiveInput(row, col);
-    if (!input || !/^\s*\d*\.?\d+(e[+-]?\d+)?\s*$/i.test(input)) return input;
+    if (!input || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim())) return input;
     return dateToEdit(Number(input), this.styleAt(row, col)?.numFmt) ?? input;
   }
 
