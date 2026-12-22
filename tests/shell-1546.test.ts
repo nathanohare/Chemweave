@@ -78,6 +78,7 @@ describe('a list of SMILES', () => {
   });
 
   it.each([['Windows', '\r\n'], ['Unix', '\n'], ['old Mac', '\r']])('is read line by line with %s line ends', async (_, end) => {
+    // (no source needed: the text of each SMILES as it stands in the list)
     const text = ['CCO ethanol', '# a note', 'C1CC1 ring', 'O'].join(end);
     expect(splitSmilesList(text)).toEqual([{ smiles: 'CCO', name: 'ethanol' }, { smiles: 'C1CC1', name: 'ring' }, { smiles: 'O', name: '' }]);
     expect(fileLines(text)).toHaveLength(4);

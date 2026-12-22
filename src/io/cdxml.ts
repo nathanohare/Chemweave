@@ -197,14 +197,13 @@ export function readableStart(text: string, reads?: (candidate: string) => boole
   /** Where each whole tag ends, and what is open there. */
   const steps: { end: number; open: string[] }[] = [];
   let from = 0;
-  for (;;) {
-    // (each tag is looked for only at the next "<": one that begins no tag ends the part read, so a
-    // file of tags never closed is not searched to its end from every one of them)
-    const at = text.indexOf('<', from);
-    if (at < 0) break;
-    tokens.lastIndex = at;
+  // (each tag is looked for only at the next "<": one that begins no tag ends the part read, so a
+  // file of tags never closed is not searched to its end from every one of them)
+  // bounded: each pass reads on past a whole tag
+  for (let lt = text.indexOf('<'); lt >= 0; lt = text.indexOf('<', from)) {
+    tokens.lastIndex = lt;
     const m = tokens.exec(text);
-    if (!m || bad.test(text.slice(from, at)) || bad.test(m[0])) break;
+    if (!m || bad.test(text.slice(from, lt)) || bad.test(m[0])) break;
     from = tokens.lastIndex;
     const [, closing, name, rest] = m;
     if (name) {
