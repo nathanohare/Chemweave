@@ -49,8 +49,9 @@ export interface NewmanView {
 export const elementSymbol = (z: number): string => (Number.isInteger(z) && z > 0 && SYMBOLS[z]) || '*';
 
 const sub3 = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-const dot3 = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-const cross3 = (p: V3, q: V3): V3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+export const dot3 = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+// duplicate-ok: not new, only exported for conformer-rank.ts (axial.ts keeps its own beside its stereo code)
+export const cross3 = (p: V3, q: V3): V3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
 const norm3 = (p: V3): V3 => { const l = Math.hypot(...p) || 1; return [p[0] / l, p[1] / l, p[2] / l]; };
 const at = (xyz: number[], i: number): V3 => [xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]];
 
@@ -270,9 +271,9 @@ const heavy = (mol: NewmanMol, a: number, nb: { atom: number; order: number }[][
 function shapeKey(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][], depth = 0): string {
   const el = elementSymbol(mol.atoms[a].z);
   const h = hCount(mol, a, nb);
-  // a benzene ring on the group is written c, as in the keys for OBz and Bn
+  // a benzene ring on the group is written c, as in the keys for OBz and Bn (a 4-methylphenyl t, for Ts)
   const kids = heavy(mol, a, nb, from).map((n) => (n.order === 2 ? '=' : n.order === 3 ? '#' : n.order === 1.5 ? ':' : '')
-    + (isPhenyl(mol, n.atom, a, nb) ? 'c' : depth > 5 ? '…' : shapeKey(mol, n.atom, a, nb, depth + 1))).sort();
+    + (isPhenyl(mol, n.atom, a, nb) ? 'c' : isTolyl(mol, n.atom, a, nb) ? 't' : depth > 5 ? '…' : shapeKey(mol, n.atom, a, nb, depth + 1))).sort();
   const q = mol.atoms[a].charge ? (mol.atoms[a].charge > 0 ? '+' : '-') : '';
   return el + (h ? 'H' + (h > 1 ? h : '') : '') + q + (kids.length ? '(' + kids.join(',') + ')' : '');
 }
@@ -289,6 +290,69 @@ const KNOWN: Record<string, [string, number]> = {
   'C(=O,NH2)': ['CONH2', 1.6], 'C(=O,O-)': ['CO2−', 2.0], 'Si(CH3,CH3,CH3)': ['SiMe3', 2.5], 'CH2(c)': ['Bn', 1.8],
 };
 
+/**
+ * More groups by their shape key, for how they are written only (their size is worked out as any other
+ * group's). Those on a nitrogen that have a name of their own there are in ON_NITROGEN.
+ */
+const NAMED: Record<string, string> = {
+  'C(=O,c)': 'Bz', 'S(=O,=O,CH3)': 'Ms', 'S(=O,=O,t)': 'Ts', 'S(=O,=O,C(F,F,F))': 'Tf', 'Si(C(CH3,CH3,CH3),CH3,CH3)': 'TBS',
+  'N(=N+(=N-))': 'N3', 'N(=C(=O))': 'NCO', 'N(=C(=S))': 'NCS', 'CH2(CH(CH3,CH3))': 'iBu',
+};
+const ON_NITROGEN: Record<string, string> = { 'C(=O,O(C(CH3,CH3,CH3)))': 'Boc', 'C(=O,O(CH2(c)))': 'Cbz' };
+
+/** The heavy atoms of a group that is one six-membered ring of carbons joined at `a`, with what is on the ring; null for any other group. */
+function sixRing(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): number[] | null {
+  if (mol.atoms[a].z !== 6 || !sideOf(mol, a, from, nb)) return null;
+  for (const n of heavy(mol, a, nb, from)) {
+    const ring = ringThrough(mol, a, n.atom, nb);
+    if (ring?.length === 6 && ring.every((x) => mol.atoms[x].z === 6)) return ring;
+  }
+  return null;
+}
+
+/** The rings of a group that its atom `a` is in, one through each bond from it (none for a ring that runs through the bond itself). */
+function ringsAt(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): number[][] {
+  if (!sideOf(mol, a, from, nb)) return [];
+  return heavy(mol, a, nb, from).flatMap((n) => { const ring = ringThrough(mol, a, n.atom, nb); return ring ? [ring] : []; });
+}
+
+/** Is the group an aryl, joined at an aromatic ring of five or six atoms (phenyl, naphthyl, pyridyl, furyl), whatever is on it? */
+function isAryl(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): boolean {
+  return ringsAt(mol, a, from, nb).some((ring) => {
+    if (ring.length !== 5 && ring.length !== 6) return false;
+    // (a double bond drawn in the next ring of a naphthalene counts, so the way its double bonds are drawn doesn't matter; a C=O doesn't)
+    const inside = (x: number) => nb[x].some((n) => ring.includes(n.atom) && (n.order === 1.5 || n.order === 2));
+    const unsaturated = ring.filter((x) => inside(x) || nb[x].some((n) => n.order === 2 && ringThrough(mol, x, n.atom, nb)));
+    const rest = ring.filter((x) => !unsaturated.includes(x));
+    if (ring.length === 6) return !rest.length && ring.filter(inside).length >= 4;
+    // (furan, pyrrole, thiophene: one atom gives its lone pair)
+    return ring.some(inside) && (!rest.length || (rest.length === 1 && [7, 8, 16, 34].includes(mol.atoms[rest[0]].z)));
+  });
+}
+
+/** Is the group 4-methylphenyl (the p-tolyl of a tosylate)? */
+function isTolyl(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): boolean {
+  const ring = isAryl(mol, a, from, nb) ? sixRing(mol, a, from, nb) : null;
+  if (!ring) return false;
+  const on = ring.flatMap((x, i) => heavy(mol, x, nb, from).filter((n) => !ring.includes(n.atom)).map((n) => ({ i, atom: n.atom })));
+  return on.length === 1 && on[0].i === 3 && mol.atoms[on[0].atom].z === 6 && hCount(mol, on[0].atom, nb) === 3;
+}
+
+/** Is the group cyclohexyl (C6H11)? */
+function isCyclohexyl(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): boolean {
+  const ring = sixRing(mol, a, from, nb);
+  return !!ring && ring.every((x) => hCount(mol, x, nb) === (x === a ? 1 : 2));
+}
+
+/** A group's short name (Ph, OMe, CO2Me, Boc on a nitrogen), or undefined when it has none here. */
+function groupName(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): string | undefined {
+  if (isPhenyl(mol, a, from, nb)) return 'Ph';
+  if (!groupAtoms(mol, a, from, nb)) return undefined;
+  const key = shapeKey(mol, a, from, nb);
+  return (mol.atoms[from].z === 7 ? ON_NITROGEN[key] : undefined) ?? KNOWN[key]?.[0] ?? KNOWN[benzylKey(mol, a, from, nb)]?.[0] ?? NAMED[key]
+    ?? (isCyclohexyl(mol, a, from, nb) ? 'Cy' : undefined);
+}
+
 /** Is the group a benzene ring (C6H5)? */
 function isPhenyl(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): boolean {
   const atoms = groupAtoms(mol, a, from, nb);
@@ -297,31 +361,87 @@ function isPhenyl(mol: NewmanMol, a: number, from: number, nb: { atom: number; o
   return hv.length === 6 && hv.every((x) => mol.atoms[x].z === 6 && heavy(mol, x, nb, -1).length === (x === a ? 3 : 2) && nb[x].some((n) => n.order === 1.5 || n.order === 2));
 }
 
+/** Longest condensed formula written on a projection; a longer one ends in R. */
+const LONGEST_LABEL = 13;
+
+/** An atom with its hydrogens and charge, as a condensed formula writes it: CH2, NH3+. */
+function atomText(mol: NewmanMol, a: number, nb: { atom: number; order: number }[][]): string {
+  // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
+  // (a charge of two or more written with raised digits, NH3²⁺ not NH32+, so the number isn't read as the H count)
+  const c = mol.atoms[a].charge ?? 0, h = hCount(mol, a, nb);
+  const q = c ? (Math.abs(c) > 1 ? String(Math.abs(c)).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]) : '') + (c > 0 ? '+' : '−') : '';
+  return elementSymbol(mol.atoms[a].z) + (h ? 'H' + (h > 1 ? h : '') : '') + q;
+}
+
+/** What a C=O carbon or an S=O sulfur (no hydrogens) is written as, and the one other group on it: CO and SO2; null for another atom. */
+function oxoHead(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][]): { head: string; rest: number } | null {
+  const kids = heavy(mol, a, nb, from), z = mol.atoms[a].z;
+  const oxo = kids.filter((n) => n.order === 2 && mol.atoms[n.atom].z === 8), rest = kids.filter((n) => !oxo.includes(n));
+  if (hCount(mol, a, nb) || mol.atoms[a].charge || rest.length !== 1 || rest[0].order !== 1) return null;
+  if (z === 6 && oxo.length === 1) return { head: 'CO', rest: rest[0].atom };
+  return z === 16 && (oxo.length === 1 || oxo.length === 2) ? { head: oxo.length === 2 ? 'SO2' : 'SO', rest: rest[0].atom } : null;
+}
+
+/** A group as a whole condensed formula, its double and triple bonds and its branches with it (CH2CN, NHAc, CONHCH3, CH(OH)CH3); null for one with a ring that has no short name. */
+function condensed(mol: NewmanMol, a: number, from: number, nb: { atom: number; order: number }[][], depth = 0): string | null {
+  const name = groupName(mol, a, from, nb);
+  if (name) return name;
+  // (a ring without a name comes back to an atom already written: too deep, like a long chain)
+  if (depth > 5) return null;
+  const go = (x: number, prev: number) => condensed(mol, x, prev, nb, depth + 1);
+  const oxo = oxoHead(mol, a, from, nb);
+  if (oxo) {
+    // an ester: CO2 and the group on its oxygen
+    const o = oxo.rest, on = heavy(mol, o, nb, a);
+    if (oxo.head === 'CO' && mol.atoms[o].z === 8 && !mol.atoms[o].charge && on.length === 1 && on[0].order === 1) { const t = go(on[0].atom, o); return t && 'CO2' + t; }
+    const t = go(o, a);
+    return t && oxo.head + t;
+  }
+  const head = atomText(mol, a, nb), kids = heavy(mol, a, nb, from);
+  if (!kids.length) return head;
+  if (kids.length === 1) {
+    const { atom, order } = kids[0], t = order === 1.5 ? null : go(atom, a);
+    return t && head + (order === 2 ? '=' : order === 3 ? '≡' : '') + t;
+  }
+  if (kids.some((n) => n.order !== 1)) return null;
+  // branches in brackets, the longest last without; two alike as (CH3)2, or Ph2 and F2
+  const texts = kids.map((n) => go(n.atom, a));
+  if (texts.some((t) => t === null || /[+−]/.test(t))) return null;
+  const count = new Map<string, number>();
+  for (const t of texts as string[]) count.set(t, (count.get(t) ?? 0) + 1);
+  const parts = [...count].sort(([t, n], [u, m]) => m - n || t.length - u.length || (t < u ? -1 : 1));
+  return head + parts.map(([t, n], i) => (n > 1 ? `${/^[A-Z][a-z]?$/.test(t) ? t : `(${t})`}${n}` : i === parts.length - 1 ? t : `(${t})`)).join('');
+}
+
 /** How a group is written on the projection: CH3, OH, Ph, CO2Me; a larger one by a condensed formula, R when even that is long. */
 export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string {
   if (mol.atoms[a].z === 1) return 'H';
-  if (isPhenyl(mol, a, from, nb)) return 'Ph';
-  const atoms = groupAtoms(mol, a, from, nb);
-  const key = shapeKey(mol, a, from, nb);
-  const known = KNOWN[key] ?? (atoms ? KNOWN[benzylKey(mol, a, from, nb)] : undefined);
-  if (known && atoms) return known[0];
-  // in a ring through the bond, or anything else: the atom and its hydrogens (CH2), then the rest if it is a short unbranched chain
-  // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
-  // (a charge of two or more written with raised digits, NH3²⁺ not NH32+, so the number isn't read as the H count)
-  const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]) : '') + (c > 0 ? '+' : '−') : ''; };
-  const el = elementSymbol(mol.atoms[a].z), h = hCount(mol, a, nb);
-  const head = el + (h ? 'H' + (h > 1 ? h : '') : '') + q(a);
-  if (!atoms) return head;
-  let text = head, prev = from, cur = a;
-  for (let i = 0; i < 3; i++) {
+  const atoms = groupAtoms(mol, a, from, nb), head = atomText(mol, a, nb);
+  // in a ring through the bond: the atom and its hydrogens (CH2)
+  if (!atoms) return isPhenyl(mol, a, from, nb) ? 'Ph' : head;
+  const name = groupName(mol, a, from, nb);
+  if (name) return name;
+  const whole = condensed(mol, a, from, nb);
+  if (whole && whole.length <= LONGEST_LABEL) return whole;
+  // anything else: as much of its start as is a short unbranched chain, then R (Ar for an aromatic ring that isn't a plain phenyl)
+  let text = '', prev = from, cur = a;
+  for (let i = 0; i < 4; i++) {
+    const oxo = oxoHead(mol, cur, prev, nb);
+    if (oxo) {
+      const o = oxo.rest, ester = oxo.head === 'CO' && mol.atoms[o].z === 8 && !mol.atoms[o].charge;
+      const [end, before] = ester ? [heavy(mol, o, nb, cur)[0]?.atom, o] : [o, cur];
+      return text + (ester ? 'CO2' : oxo.head) + (end !== undefined && isAryl(mol, end, before, nb) ? 'Ar' : 'R');
+    }
+    if (isAryl(mol, cur, prev, nb)) return text + 'Ar';
+    // (another ring is R from its first atom: a cyclopropyl's CH and an R would leave out one of its bonds. A charged atom keeps its sign)
+    if (!mol.atoms[cur].charge && ringsAt(mol, cur, prev, nb).length) return text + 'R';
+    text += atomText(mol, cur, nb);
     const next = heavy(mol, cur, nb, prev);
     if (!next.length) return text;
     if (next.length > 1 || next[0].order !== 1) break;
     prev = cur; cur = next[0].atom;
-    const hh = hCount(mol, cur, nb);
-    text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '') + q(cur);
   }
-  return heavy(mol, cur, nb, prev).length ? text + 'R' : text;
+  return text + 'R';
 }
 
 /**
@@ -334,7 +454,7 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
 export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string | undefined {
   if (mol.atoms[a].z === 1 || isPhenyl(mol, a, from, nb)) return undefined;
   const atoms = groupAtoms(mol, a, from, nb);
-  if (!atoms || KNOWN[shapeKey(mol, a, from, nb)] || KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
+  if (!atoms || groupName(mol, a, from, nb)) return undefined;
   const hv = atoms.filter((x) => mol.atoms[x].z !== 1);
   if (!hv.some((x) => mol.atoms[x].charge) || hv.length > 40) return undefined;
   // (a branched group too, NMe3+ as [N+]([CH3])([CH3])[CH3], with its double and triple bonds, CH=NH2+; one

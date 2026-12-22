@@ -5,8 +5,11 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, readPressureAt, unitAfterNumber } from '../chem/bench';
+import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
 import { oneSpace } from '../text/space-runs';
 import { notAfter } from '../regex-behind';
+
+export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
 
 /** A value as its source gives it, with the source's short name. */
 export interface Sourced { text: string; source: string }
@@ -144,42 +147,6 @@ function pressureAfter(rest: string): { mmHg: number; length: number } | null {
     : u === 'mbar' || u === 'hpa' ? 0.750062 : u.startsWith('psi') ? 51.7149 : u === 'atm' ? 760 : 750.062;
   return { mmHg: Number(m[1]) * f, length: m[0].length };
 }
-/** Near enough to normal pressure (700 to 800 mmHg) to list as the boiling point. */
-const nearNormal = (mmHg: number): boolean => mmHg >= 700 && mmHg <= 800;
-
-/**
- * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
- * entropy of vaporization at the normal boiling point, about 88 J/(mol·K) (ΔS/R ≈ 10.58; P. W. Atkins
- * and J. de Paula, Physical Chemistry), and the Clausius–Clapeyron equation with a constant ΔS
- * carries a boiling point from one pressure to another, as a boiling point nomograph does. Over a
- * long extrapolation Trouton's value alone overshoots (by a median 20 °C on the compounds below),
- * because the heat of vaporization is larger at the lower temperature: the effective ΔS/R of a pair
- * grows with the distance extrapolated, L = ln(760/P). So ΔS/R = 10.58 + k·L, with k fitted
- * (scripts/kb/calibrate-bp-estimate.mjs, which tests/kb-bp-calibration.test.ts reruns) on the 18
- * compounds whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (50 pairs;
- * values the source calls extrapolated or decomposing left out): the median over compounds of each
- * compound's median k is 0.627. Left out of the fit one compound at a time, it predicts their
- * boiling points with a median error of −1 °C and a mean absolute error of 8 °C (7.5 °C from 5 to
- * 20 mmHg, where most of the table's estimates are, but 17 °C from 1 to 5 mmHg); Trouton's value
- * alone: +20 °C and 23 °C. A single fitted constant does as well overall but runs +6 °C high from 5
- * to 20 mmHg and +11 °C from 1 to 5 mmHg.
- */
-export const BP_ENTROPY_SLOPE = 0.63;
-const TROUTON = 88 / 8.314;
-/** What an estimated boiling point's note says about it (after the measurement, never cut). */
-export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation, as a boiling point nomograph does, using Trouton\'s rule with a correction fitted to compounds whose boiling points are known at both pressures. Usually within about 10 °C from 5 mmHg or more; from below 5 mmHg, or for compounds that hydrogen-bond, it can be off by 20 °C or more.';
-
-/**
- * The boiling point at 760 mmHg (°C) estimated from one measured at `mmHg`: the Clausius–Clapeyron
- * equation, ln(760/P) = (ΔS/R)(Tb/T − 1) with ΔH = ΔS·Tb, so Tb = T·(1 + L/(ΔS/R)) in kelvin, where
- * L = ln(760/P) and ΔS/R = 10.58 + `BP_ENTROPY_SLOPE`·L.
- */
-export function boilingAtOneAtm(c: number, mmHg: number): number {
-  const t = c + 273.15;
-  const l = Math.log(760 / mmHg);
-  return t * (1 + l / (TROUTON + BP_ENTROPY_SLOPE * l)) - 273.15;
-}
-
 const num = (s: string): number => Number(s.replace('−', '-').replace(/[\s,]/g, ''));
 /** Up to `d` decimals, without trailing zeros. */
 const round = (n: number, d: number): number => Number(n.toFixed(d));

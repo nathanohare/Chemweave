@@ -19,5 +19,5 @@ export async function withBondRotamers(m: Model3d, molblock: string, fi: number,
   if (a === undefined || d === undefined || m.conformers.some((c) => c.energy === null)) return m;
   progress('Rotating the bond to its other rotamers…');
   const extra = await rotamers(molblock, m.conformers.slice(0, 3).map((c) => c.xyz), [a, fi, bi, d]).catch(() => []);
-  return { ...m, conformers: mergeConformers(m.atoms, m.conformers, extra) };
+  return { ...m, conformers: mergeConformers(m.atoms, m.conformers, extra, undefined, m.bonds) };
 }
