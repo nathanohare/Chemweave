@@ -6,6 +6,7 @@
 import { addInfo } from './info-tip';
 import { SYMBOL_GROUPS, codeOf, groupSymbols, searchSymbols, symbolInfo, type SymbolInfo } from '../text/symbols';
 import { dragPress } from './drag-press';
+import { keepAboveFoot, placeAboveFoot } from './float-box';
 import { windowOpened } from './window-open';
 
 export interface SymbolTarget {
@@ -31,6 +32,9 @@ export function describe(s: SymbolInfo): string {
   const name = s.name ? s.name[0].toUpperCase() + s.name.slice(1) : 'Character';
   return `${name} (${codeOf(s.ch)})`;
 }
+
+/** The least of the window kept showing above the status bar. */
+const LEAST_H = 120;
 
 export class SymbolWindow {
   readonly d: HTMLDialogElement;
@@ -98,7 +102,7 @@ export class SymbolWindow {
       if (!dragPress(e)) return;
       const r = this.d.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
-      const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; this.d.style.top = `${Math.max(0, m.clientY - dy)}px`; this.d.style.right = 'auto'; };
+      const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; placeAboveFoot(this.d, m.clientY - dy, LEAST_H); this.d.style.right = 'auto'; };
       // (a drag the browser takes over, as a touch gesture, ends in pointercancel and not pointerup)
       const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
       addEventListener('pointermove', move);
@@ -114,7 +118,7 @@ export class SymbolWindow {
   /** Show the window (it stays open beside the work until closed). */
   open(): void {
     if (!this.d.isConnected) document.body.append(this.d);
-    if (!this.d.open) { this.d.show(); windowOpened(this.d); }
+    if (!this.d.open) { this.d.show(); keepAboveFoot(this.d, LEAST_H); windowOpened(this.d); }
     // the recently used group when there are some, as Word opens on them
     if (!this.search.value && this.group.value === 'recent' && !this.target.recent().length) this.group.value = SYMBOL_GROUPS[0].id;
     this.fill();
@@ -176,7 +180,7 @@ export class SymbolWindow {
     const tiles = [...this.grid.querySelectorAll<HTMLButtonElement>('button.sym')];
     const i = tiles.indexOf(document.activeElement as HTMLButtonElement);
     if (i < 0) return;
-    const across = Math.max(1, Math.round(this.grid.clientWidth / (tiles[0].offsetWidth || 32)));
+    const across = Math.max(1, tiles.filter((t) => t.offsetTop === tiles[0].offsetTop).length);
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: across, ArrowUp: -across }[e.key];
     if (step === undefined) return;
     e.preventDefault();

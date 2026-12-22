@@ -530,7 +530,7 @@ describe('a molfile typed or pasted into a spreadsheet cell or a structure box',
       doc: new Doc(), Doc, addMolfile, queryNotes, queryNoteText, molfileOrSmiles,
       chem: { ready: true, smilesToMol: async () => null },
       is3D: (mb: string) => mb === butene3d, flatten3D: async () => ({ molblock: flat, failed: false }), flattenNote: () => '',
-      cxLeftOutNote: () => null, ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
+      cxLeftOutNote: () => '', ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
     };
     const textToStructure = new Function(...Object.keys(deps), `${js}; return textToStructure;`)(...Object.values(deps)) as (t: string, st: unknown) => Promise<{ contents: Contents } | { error: string }>;
     const got = await textToStructure(butene3d, new Doc().style);

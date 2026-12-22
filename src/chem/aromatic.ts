@@ -7,8 +7,9 @@ import { labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import { atomCharge } from '../label-charge';
 import type { Vec } from '../geom';
+import { ringKey as key, ringsThroughBond } from './rings-through-bond';
 
-const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
+export { ringsThroughBond };
 
 /**
  * Whether an atom can have this many bonds (its own, counted with each one's order, and the one
@@ -20,17 +21,6 @@ export function takesBonds(a: Atom, bonds: number): boolean {
   if (a.label) return !!a.group || isMetalAtom(a) || labelOverValent(a.label, bonds, a.charge).length === 0;
   const max = maxValence(a.z, a.charge);
   return max === undefined || bonds <= max;
-}
-
-/** The smallest rings through a bond, one on each side, using only accepted bonds if specified. */
-export function ringsThroughBond(doc: Doc, bondId: number, maxSize = 8, accept?: (b: Bond) => boolean): number[][] {
-  const first = doc.ringThroughBond(bondId, maxSize, accept);
-  if (!first) return [];
-  const b = doc.bonds.get(bondId)!;
-  const inner = new Set(first.filter((a) => a !== b.a1 && a !== b.a2));
-  const second = doc.ringThroughBond(bondId, maxSize, (edge) =>
-    !inner.has(edge.a1) && !inner.has(edge.a2) && (!accept || accept(edge)));
-  return second && key(second) !== key(first) ? [first, second] : [first];
 }
 
 /** The bond between two atoms, if there is one. */

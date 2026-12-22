@@ -95,8 +95,9 @@ describe('Check Data', () => {
     const r = checkData(list, rows);
     expect(r.rows.map((x) => [x.peak, x.status])).toEqual([[0, 'ok'], [1, 'ok'], [2, 'ok']]);
     expect(r.extras).toEqual([]);
-    expect(r.measuredTotal).toBe(8);
-    expect(r.findings.some((f) => f.text.startsWith('The integrals add up'))).toBe(false);
+    // (matched, but 0 H in the total: tests/decisions/1188-no-integral-is-zero-h.test.ts)
+    expect(r.measuredTotal).toBe(5);
+    expect(r.findings.some((f) => f.text.startsWith('The integrals add up'))).toBe(true);
   });
 });
 

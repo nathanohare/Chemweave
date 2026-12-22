@@ -14,7 +14,7 @@ import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainM
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
@@ -1763,7 +1763,9 @@ class CdxmlWriter {
     Object.assign(spec, labelLook(a));
     const dirs = labelBonds(doc, a);
     const size = doc.style.labelSize * (a.s ?? 1);
-    const layout = layoutLabel(spec, dirs, size, this.measure, a.just);
+    // (without the bonds' lengths the charge stays at its place after the label, as ChemDraw puts it: one moved
+    // off a bond or out of a ring on screen mustn't shift where the text starts)
+    const layout = layoutLabel(spec, dirs.map(({ x, y }) => ({ x, y })), size, this.measure, a.just);
     const dir = labelDir(spec, dirs, a.just);
     // ChemDraw puts the baseline 0.39 × size below the atom (the screen layout uses half the
     // cap height), the box top 0.835 × size above the baseline, and the bottom on the baseline
@@ -4108,7 +4110,9 @@ class CdxmlWriter {
       if (f) { frags.add(f); atomAt.set(e, a); }
       // (a direction set by hand that is the way the label runs by itself: ChemDraw is not told, so the tag says it)
       const just = t && (a.just === 'left' || a.just === 'right') && !a.stacked && !a.centred && !this.forcedDir(a) ? a.just : undefined;
-      put(e, named(atomMore(a, t ? labelSeen(t) : null, t ? labelLookOfText(t, Number(e.getAttribute('Charge')) || undefined) : {}, own.stereo, !!f, just), a), own.old);
+      // (a group's node has no element, and one labeled HN has the N's: the atom's is said when its mass number or radical goes by it, and the reader would take another)
+      const element = a.label && (a.isotope || a.radical) && a.z !== (Number(e.getAttribute('Element')) || fileLabelZ(a)) ? a.z : undefined;
+      put(e, named(atomMore(a, t ? labelSeen(t) : null, t ? labelLookOfText(t, Number(e.getAttribute('Charge')) || undefined) : {}, own.stereo, !!f, just, element), a), own.old);
     }
     for (const b of doc.bonds.values()) {
       const e = elOf('b', b.id);
