@@ -42,6 +42,19 @@ export function fileKeyAction(chord: string, mode: FieldKeyMode | null, lookup: 
   return lookup('command', chord) ?? null;
 }
 
+/** Text boxes left alone when a tab is left: a window's, the File page's, and a document's text, which its own mode puts away. */
+const NOT_LEFT = 'dialog, #backstage, .doc-input';
+
+/**
+ * Leave the text box being typed in (a ribbon or panel box, a comment, a sheet's text box), so it
+ * puts what was typed where it was typed. Called while the tab being left still shows: a box left
+ * to lose the focus by itself does so once the next tab is showing, and its "change" went into that one.
+ */
+export function leaveTypedBox(root: Document = document): void {
+  const at = root.activeElement;
+  if (isTypingField(at) && !at.closest(NOT_LEFT)) at.blur();
+}
+
 /** What the file keys' handler needs from the app. */
 export interface FieldKeyHooks {
   /** The action set for a chord in one of the app's key maps ("command save"), if any. */
