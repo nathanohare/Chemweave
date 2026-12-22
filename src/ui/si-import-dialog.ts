@@ -12,7 +12,7 @@ import type { ImportedCompound, ImportedGP, ImportPlan } from '../si/si-import';
 import type { ReadResult, Para } from '../si/si-import-read';
 import { outline, type ImportedCover, type ImportedFigure, type ImportedSection } from '../si/si-import-text';
 import type { ImportedReference } from '../si/si-import-refs';
-import { pictureUnread, PRINT_AS_IMPORTED, PRINT_FROM_FIELDS, type ApplyResult, type ImportedSpectrum, type PrintMode } from '../si/si-import-apply';
+import { PRINT_AS_IMPORTED, PRINT_FROM_FIELDS, type ApplyResult, type ImportedSpectrum, type PrintMode } from '../si/si-import-apply';
 import { addInfo } from './info-tip';
 import { PICTURE_MIME } from './si-picture';
 import { askChoice } from './ask';
@@ -771,17 +771,16 @@ export function importSummary(result: ApplyResult, plan: ImportPlan): string[] {
   if (withNotes) lines.push(`${withNotes} compound(s) have text that was not recognized: it is in their Notes field.`);
   lines.push(...result.notes);
   const kept = plan.compounds.filter((c) => c.keep);
-  const withStructure = kept.filter((c) => c.structure && c.use_structure).length;
-  const withPicture = kept.filter((c) => c.picture_pdf && !c.structure && c.use_structure).length;
-  if (kept.length) {
-    const got = withStructure ? `${withStructure} of ${kept.length} compound(s) got their structure from the SI’s ChemDraw drawings` : '';
-    const pics = withPicture ? `${withPicture} got a picture of their structure cut out of the PDF (paste the structure itself from ChemDraw for its formula and masses)` : '';
+  const { drawn, cut, picture, had } = result.structures;
+  const missing = kept.length - drawn - cut - picture - had;
+  const parts = [
+    drawn ? `${drawn} of ${kept.length} compound(s) got their structure from the SI’s ChemDraw drawings` : '',
+    cut ? `${cut} got a picture of their structure cut out of the PDF (paste the structure itself from ChemDraw for its formula and masses)` : '',
     // (a drawing with an element list: only its picture came in)
-    const listed = kept.filter((c) => c.structure_picture && !c.picture_pdf && !c.structure && c.use_structure && !result.notes.includes(pictureUnread(c))).length;
-    const drawn = listed ? `${listed} got only the picture of their ChemDraw drawing, which has an element list` : '';
-    const missing = kept.length - withStructure - withPicture - listed;
-    lines.push([got, pics, drawn].filter(Boolean).join('; ') + (missing ? `${got || pics || drawn ? '; ' : ''}${missing} have no structure yet: paste them from ChemDraw.` : '.'));
-  }
+    picture ? `${picture} got only the picture of their ChemDraw drawing, which has an element list` : '',
+    missing > 0 ? `${missing} have no structure yet: paste them from ChemDraw` : '',
+  ].filter(Boolean);
+  if (parts.length) lines.push(`${parts.join('; ')}.`);
   if (result.spectra) lines.push(`${result.spectra} spectra attached to their compounds.`);
   const other = [...(result.general ? ['the text block'] : []), ...(result.sections.length ? [`${result.sections.length} section(s)`] : []), ...(result.figures || result.tables ? [`${result.figures} figure(s) and ${result.tables} table(s)`] : [])];
   if (other.length) lines.push(`Made: ${other.join(', ')}.`);

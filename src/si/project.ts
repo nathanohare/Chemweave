@@ -2427,10 +2427,11 @@ export class SiProject {
           c.folder = was;
         } else {
           // (its folder can't come back: it is shown where its files are, in the section it was moved to, and both pages are saved so if they can be)
+          // (its box takes its copy while the page still has the compound; when that can't be written, the page is left as it was, on disk too)
+          const copied = !src.scheme || await E.compoundLeaving(this, src.scheme, c.id, false, []).then(() => true, () => false);
           place();
-          if (src.scheme) await E.compoundLeaving(this, src.scheme, c.id, false, []);
-          const both = [await saved(src), await saved(dst)].every(Boolean);
-          throw new SiProjectError(`${who} is in ${pageOf(dst)} now, but the move could not be finished (${why}) and its files could not be moved back.${both ? '' : ' Its place there is not saved yet: it is saved with the next change to that page, so make one before you close the project.'}`);
+          const both = [!copied || await saved(src), await saved(dst)].every(Boolean);
+          throw new SiProjectError(`${who} is in ${pageOf(dst)} now, but the move could not be finished (${why}) and its files could not be moved back.${copied ? '' : ` Its structure could not be copied to ${pageOf(src)}, which was left as it was: move the compound back there to show it again.`}${both ? '' : ' Its place there is not saved yet: it is saved with the next change to that page, so make one before you close the project.'}`);
         }
       }
       c.sectionId = sectionWas;
