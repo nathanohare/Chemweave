@@ -53,7 +53,7 @@ function alternatives(src: string): string[] {
  * or a group of such alternatives (`(?:\s|x)`).
  */
 function oneChar(atom: string): boolean {
-  if (/^\\[^bB1-9k]/.test(atom) || (atom.length === 1 && !'()[]|^$+*?{}'.includes(atom)) || (atom.startsWith('[') && atomEnd(atom, 0) === atom.length)) return true;
+  if (/^\\[^bB1-9k]/.test(atom) || (atom.length === 1 && !'()[]|^$+*?{}\\'.includes(atom)) || (atom.startsWith('[') && atomEnd(atom, 0) === atom.length)) return true;
   const g = /^\((?:\?:)?([\s\S]*)\)$/.exec(atom);
   return !!g && atomEnd(atom, 0) === atom.length && alternatives(g[1]).every((a) => a !== '' && atomEnd(a, 0) === a.length && oneChar(a));
 }
@@ -135,6 +135,7 @@ describe('end-anchored trims', () => {
       "a.replace(/\\.+$/, '');",
       "a.replace(/-+$/, '');",
       "a.replace(/\\p{L}*$/u, '');",
+      "/\\+$/.test(a); /\\*$/.test(a);", // one plus or star at the end, not a repeat
     ].join('\n');
     expect(endTrims('a.ts', code)).toEqual([1, 2, 3, 4, 5, 7, 10, 11, 12, 14, 15, 16, 17]);
   });
