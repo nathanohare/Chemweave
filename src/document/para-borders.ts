@@ -28,7 +28,7 @@ export function cleanBorders(b: ParaBorders | undefined): ParaBorders | undefine
  * after a line break (`soft`) is the same paragraph, whatever its indents; the paragraph after it is
  * compared with that paragraph's first line, which has the first-line indent.
  */
-function joinsBox(paras: ParaStyle[], i: number): boolean {
+export function joinsBox(paras: ParaStyle[], i: number): boolean {
   const a = paras[i - 1], b = paras[i];
   if (!a?.border || !b?.border || JSON.stringify(cleanBorders(a.border)) !== JSON.stringify(cleanBorders(b.border))) return false;
   if (b.soft) return true;

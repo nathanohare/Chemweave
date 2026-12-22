@@ -41,6 +41,9 @@ export interface TableStyleDef {
   name: string;
   group: 'Plain' | 'Grid' | 'List' | 'Custom';
   parts: Partial<Record<PartName, StylePart>>;
+  /** How many rows a banded row takes, and how many columns a banded column (Word's row and column band sizes; one when left out). */
+  rowBand?: number;
+  colBand?: number;
 }
 
 /** Word's line widths are eighths of a point; these are the widths offered. */
@@ -317,12 +320,14 @@ function partsOf(t: TableData, def: TableStyleDef, r: number, c: number): { part
       case 'lastCol': if (last && lastC === m - 1) out.push({ part, r0: 0, r1: n - 1, c0: m - 1, c1: m - 1 }); break;
       case 'band1H': case 'band2H': {
         if (builtin || !look.bandRows || r < head || (total && lastR === n - 1)) break;
-        if (((r - head) % 2 === 0) === (name === 'band1H')) out.push({ part, r0: r, r1: lastR, c0: 0, c1: m - 1 });
+        const size = def.rowBand ?? 1, band = Math.floor((r - head) / size), r0 = head + band * size;
+        if ((band % 2 === 0) === (name === 'band1H')) out.push({ part, r0, r1: Math.max(lastR, Math.min(r0 + size, total ? n - 1 : n) - 1), c0: 0, c1: m - 1 });
         break;
       }
       case 'band1V': case 'band2V': {
         if (builtin || !look.bandCols || (first && c === 0) || (last && lastC === m - 1)) break;
-        if (((c - (first ? 1 : 0)) % 2 === 0) === (name === 'band1V')) out.push({ part, r0: 0, r1: n - 1, c0: c, c1: lastC });
+        const size = def.colBand ?? 1, from = first ? 1 : 0, band = Math.floor((c - from) / size), c0 = from + band * size;
+        if ((band % 2 === 0) === (name === 'band1V')) out.push({ part, r0: 0, r1: n - 1, c0, c1: Math.max(lastC, Math.min(c0 + size, last ? m - 1 : m) - 1) });
         break;
       }
     }

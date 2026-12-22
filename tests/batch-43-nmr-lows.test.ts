@@ -60,6 +60,15 @@ describe('the 1H report: two signals that both print 0.00', () => {
     const si = siText([{ ...rows[0], h1: hit(-0.001) }, { ...rows[1], h1: hit(-0.003) }] as Parameters<typeof siText>[0], 'CDCl3');
     expect(si).toMatch(/δ 0\.00 \(s, 9H\)/);
   });
+  it('leaves out a nucleus the structure has no signals of', () => {
+    const h1 = { atoms: [0], label: '1', numbers: [1], h1: { value: 1.5, spread: 0.1, n: 3, radius: 2 }, hCount: 3, mult: 's' };
+    const c13 = { atoms: [1], label: '2', numbers: [2], c13: { value: 77, spread: 1, n: 3, radius: 2 }, hCount: 0 };
+    const text = (rows: unknown[]) => withoutTags(nmrReportHtml(rows as Parameters<typeof nmrReportHtml>[0], 'CDCl3'));
+    expect(text([h1])).toContain('1H NMR');
+    expect(text([h1])).not.toContain('13C');
+    expect(text([c13])).toContain('13C NMR');
+    expect(text([c13])).not.toContain('1H NMR');
+  });
 });
 
 describe('ORCA: levels of theory over two jobs', () => {

@@ -11,7 +11,7 @@ const limitsKey = () => `${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
 
 export interface DocSteps {
   /** The Doc.version these were worked out for. */
-  version: number;
+  version: string;
   /** The role-reach settings they were worked out with: changing them changes the roles. */
   limits: string;
   m: Measure;
@@ -27,17 +27,17 @@ export class StepCache {
   /** True when the steps of `doc` as it is now are already known. */
   fresh(doc: Doc): boolean {
     const had = this.byDoc.get(doc);
-    return !!had && had.version === doc.version && had.limits === limitsKey();
+    return !!had && had.version === doc.stamp && had.limits === limitsKey();
   }
 
   /** The steps of `doc` as it is now: kept from last time unless the drawing changed since. */
   get(doc: Doc, measure: () => Measure): DocSteps {
     const had = this.byDoc.get(doc);
     const limits = limitsKey();
-    if (had && had.version === doc.version && had.limits === limits) return had;
+    if (had && had.version === doc.stamp && had.limits === limits) return had;
     const m = measure();
     const items = schemeItems(doc, m);
-    const got: DocSteps = { version: doc.version, limits, m, items, steps: reactionSteps(doc, items) };
+    const got: DocSteps = { version: doc.stamp, limits, m, items, steps: reactionSteps(doc, items) };
     this.computed++;
     this.byDoc.set(doc, got);
     return got;
