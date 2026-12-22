@@ -81,7 +81,7 @@ import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions
 import { endAt, startAt } from '../chem/arrow-ends';
 import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { electronsOf } from '../chem/atom-electrons';
-import { arrowFromPair, drawPairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
+import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
@@ -2375,7 +2375,8 @@ export class Editor {
     // a Perspective tool turns a structure, selected or not
     if (d.persp) return 'turn3d';
     // with any drawing tool, dragging what is already selected moves it (as in ChemDraw)
-    if (d.hit && !d.ghost && this.tool.kind !== 'eraser' && this.isSelected(d.hit)) return 'move';
+    // (but not what an undo selected, with a curved arrow tool: an arrow undone is drawn again from the same atom)
+    if (d.hit && !d.ghost && this.tool.kind !== 'eraser' && this.isSelected(d.hit) && !(this.curvedTool() && this.sel === this.undoSel)) return 'move';
     switch (this.tool.kind) {
       case 'select':
         return d.hit ? 'move' : 'marquee';
@@ -3855,6 +3856,8 @@ export class Editor {
     const t = this.tool;
     if (t.kind !== 'arrow' || !t.style.sweep || (d.alt && !d.ghost)) return null;
     const doc = this.doc, m = this.measure();
+    // (what it starts from is gone: undone while the arrow was being drawn)
+    if (d.ghost && d.hit?.kind === 'atom' && !doc.atoms.has(d.hit.id)) return null;
     const endOf = (h: Hit, at: Vec): PushEnd => {
       if (h && (h.kind === 'atom' || h.kind === 'bond')) return { kind: h.kind, id: h.id };
       // a drawn lone pair, radical dot or charge: the arrow starts from it (and one ending on it points at its atom)
@@ -4223,6 +4226,7 @@ export class Editor {
   /** Start drawing a curved arrow through points: from what is at `p` (a lone pair, atom or bond), or from `p`. */
   private startRoute(p: Vec, free = false, ghost?: PushEnd & { kind: 'atom' }): void {
     const doc = this.doc;
+    if (ghost && !doc.atoms.has(ghost.id)) return;
     const k = this.tool.kind === 'arrow' && halfHead(this.tool.style) ? 1 : 2;
     const found = ghost ?? (free ? { kind: 'point' as const, p } : startAt(doc, tailEnd(doc, this.pushSpot(p), p), k));
     const here = found ?? { kind: 'point' as const, p };
@@ -4828,8 +4832,12 @@ export class Editor {
     const signed = plus || kind === 'CircleMinus' || kind === 'Minus';
     const size = this.symbolSize(kind);
     let at = p, dir = { x: 0, y: -1 };
-    if (atom && aim) { dir = symbolDir(doc, this.measure(), atom.id, aim); at = symbolAt(doc, this.measure(), atom.id, dir, size); }
-    else if (atom) ({ at, dir } = this.openSpot(atom, size, signed));
+    const place = (a: Atom) => {
+      if (aim) { dir = symbolDir(doc, this.measure(), a.id, aim); at = symbolAt(doc, this.measure(), a.id, dir, size); }
+      else ({ at, dir } = this.openSpot(a, size, signed));
+      return at;
+    };
+    if (atom) place(atom);
     if (atom && isPairKind(kind)) { this.placeLonePair(atom, aim ? dir : undefined, kind); return; }
     doc.edit('Symbol', () => {
       this.sel = emptySel();
@@ -4845,7 +4853,7 @@ export class Editor {
       // shown as the + and − keys show it (one circled sign for a charge of one, the sign in the
       // label for more, none for none), so the signs drawn always say the atom's charge
       if (atom && signed && atom.charge) {
-        applyCharge(doc, atom.id, atom.charge + (plus ? 1 : -1), true, () => at);
+        applyCharge(doc, atom.id, atom.charge + (plus ? 1 : -1), true, place);
         // (the sign that shows it now, if any, is the tool's kind, circled or plain, and is selected, as a symbol placed is)
         for (const sg of ownSymbols(doc, doc.atoms.get(atom.id)!, CHARGE_SIGNS)) {
           const positive = sg.symbol === 'CirclePlus' || sg.symbol === 'Plus';
@@ -4875,6 +4883,11 @@ export class Editor {
         doc.updateAtom(atom.id, { radical: 'doublet', ...(one ? { hideCharge: true } : {}) });
         return;
       }
+      // (round the label as it will be: a charge can add or take away a hydrogen)
+      if (atom && signed) {
+        doc.updateAtom(atom.id, { charge: atom.charge + (plus ? 1 : -1), hideCharge: true });
+        place(doc.atoms.get(atom.id)!);
+      }
       let box: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>;
       if (isPairKind(kind)) {
         // the two dots side by side across the direction they point
@@ -4892,7 +4905,6 @@ export class Editor {
       }
       // a radical's dot makes the atom a radical (one hydrogen fewer)
       if (atom && kind === 'Electron' && !atom.radical) doc.updateAtom(atom.id, { radical: 'doublet' });
-      if (atom && signed) doc.updateAtom(atom.id, { charge: atom.charge + (plus ? 1 : -1), hideCharge: true });
       if (atom && !isPairKind(kind)) stickSign(doc, sign, atom.id);
       // (with its lone pairs or dot drawn, its charge goes by the atom too, not after its hydrogens)
       if (atom && kind === 'Electron') chargesByAtoms(doc, this.measure(), [atom.id]);
@@ -4910,10 +4922,12 @@ export class Editor {
     let over = false;
     doc.edit('Lone Pair', () => {
       const known = !!electronsOf(doc, id);
+      // (which of its pairs make room, asked before a hydrogen or π bond goes and their places change)
+      const loose = loosePairs(doc, this.measure(), id);
       if (known && !pairsMissing(doc, id)) over = !makeRoomForPair(doc, id, (at, to) => this.setCharge(at, to));
       const m = this.measure();
       this.sel = emptySel();
-      for (const made of drawPairs(doc, m, id, 1, dir, look)) this.sel.shapes.add(made);
+      for (const made of drawPairs(doc, m, id, 1, dir, look, loose)) this.sel.shapes.add(made);
       // (its charge goes by the atom, not after its hydrogens, and clear of its pairs)
       chargesByAtoms(doc, m, [id]);
     });
@@ -9485,6 +9499,9 @@ export class Editor {
     return done;
   }
 
+  /** The selection the last undo or redo made, while it is still the selection. */
+  private undoSel: Selection | null = null;
+
   private selectApplied(): void {
     const doc = this.doc, sel = emptySel();
     for (const key of doc.lastApplied) {
@@ -9508,7 +9525,7 @@ export class Editor {
     }
     if (!sel.atoms.size && !sel.captions.size && !sel.arrows.size && !sel.shapes.size) return;
     for (const b of doc.bonds.values()) if (sel.atoms.has(b.a1) && sel.atoms.has(b.a2)) sel.bonds.add(b.id);
-    this.sel = sel;
+    this.sel = this.undoSel = sel;
   }
 
   /** After an undo or redo (here or in a slide deck's history): forget things that have gone. */

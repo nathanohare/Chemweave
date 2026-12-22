@@ -19,11 +19,12 @@ import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
 import { electronsOf, type Electrons } from './atom-electrons';
-import { groupNumber } from './elements';
+import { groupNumber, implicitHydrogens } from './elements';
+import { heldAtoms } from './hydrogens';
 import { makePin, shapeAxis } from './pins';
 import { atomLabelGraph } from './labels';
 import type { Measure } from '../editor/arrange';
-import { arrowPath, behindLabel, hybridPair, bondDirs, nearSide, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, pairWay, placedSign, symbolAt, symbolShown, unpairedOn, withoutCharge } from './mechanism';
+import { ARROW_GAP_MAX, arrowPath, behindLabel, hybridPair, bondDirs, nearSide, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, pairWay, placedSign, symbolAt, symbolShown, unpairedOn, widePair, withoutCharge } from './mechanism';
 
 const FULL = 2 * Math.PI;
 /** How near a pair may come to a bond, to another part of its atom's label, and to another pair. */
@@ -67,11 +68,11 @@ function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>)
   for (const o of doc.atomsNear(a, 2 * L)) if (o.id !== id && atomDrawn(doc, o.id)) boxes.push(...m.atomBoxes(o).filter(near));
   for (const s of doc.shapes.values()) {
     // (the atom's own sign makes room for its pairs: charge-signs.ts)
-    if (s.kind !== 'symbol' || skip.has(s.id) || !symbolShown(doc, s) || s.symbol === 'Lobe') continue;
-    // (one moved by hand stays, and the pairs go round it)
-    const ownSign = placedSign(doc, m, s) === id;
+    if (s.kind !== 'symbol' || skip.has(s.id) || s.symbol === 'Lobe') continue;
+    // (where it is first: the rest is asked only of the few by the atom)
     const b = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
-    if (!ownSign && near(b)) boxes.push(b);
+    // (one moved by hand stays, and the pairs go round it)
+    if (near(b) && symbolShown(doc, s) && placedSign(doc, m, s) !== id) boxes.push(b);
   }
   for (const c of doc.captions.values()) if (!c.hidden && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
   for (const r of doc.arrows.values()) if ((r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, a) < 6 * L) for (const p of arrowPath(r, 24)) if (dist(p, a) < 1.2 * L) points.push(p);
@@ -108,6 +109,8 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
       const next = walls[(i + 1) % walls.length];
       return { from: w.at, width: walls.length === 1 ? FULL : normAngle(next.at - w.at), a: w, b: next };
     }).filter((s) => s.width > 1e-6);
+    // (all of them on one line out from the atom: bonds drawn over each other)
+    if (!spaces.length) spaces.push({ from: walls[0].at, width: FULL, a: walls[0], b: walls[0] });
     // how open each is, a wall that is a pair counting for less room than a bond
     const mid = (s: Space) => s.from + s.width / 2;
     // (of spaces as wide, one with a side of the letter in its middle, then the one nearest the top)
@@ -160,7 +163,12 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
 export function arrowFromPair(doc: Doc, pair: Shape, arrows: Iterable<Arrow> = doc.arrows.values()): boolean {
   const c = centre(pair), L = doc.style.bondLength;
   // (one from a bond starts there, however near the pair is)
-  for (const r of arrows) if (r.pin?.tail?.on !== 'bond' && (r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, c) < 0.35 * L) return true;
+  for (const r of arrows) if (r.pin?.tail?.on !== 'bond' && (r.sweep || r.bez?.length) && dist(r.tail, c) < 0.3 * L + ARROW_GAP_MAX && arrowDrawn(doc, r)) {
+    if (dist(r.tail, c) < 0.35 * L) return true;
+    // (drawn with a wider gap, as Settings allows)
+    const on = r.pin?.tail?.on === 'atom' && r.pin.tail.ref[0] === pairOwner(doc, pair) ? widePair(doc, r.tail) : null;
+    if (on?.end.kind === 'pair' && on.end.id === pair.id) return true;
+  }
   return false;
 }
 
@@ -171,9 +179,13 @@ function drawnPairs(doc: Doc, m: Measure, id: number): { move: Shape[]; stay: Sh
   const held = own.filter((s) => arrowFromPair(doc, s)), loose = own.filter((s) => !held.includes(s));
   // the loose ones are the program's to move only where they are as it would put them
   const dirs = pairDirs(doc, m, id, loose.length, held.map(way), skip);
-  const placed = loose.length > 0 && matched(loose, dirs, way).every((x) => between(angleOf(x.dir), angleOf(way(x.pair))) < 4 * DEG);
+  // (as far out too: one pulled away from its atom was moved by hand)
+  const placed = loose.length > 0 && matched(loose, dirs, way).every((x) => between(angleOf(x.dir), angleOf(way(x.pair))) < 4 * DEG && dist(centre(x.pair), pairAt(doc, m, id, x.dir).at) < 0.12 * doc.style.bondLength);
   return placed ? { move: loose, stay: held } : { move: [], stay: own };
 }
+
+/** The lone pairs of an atom that are where the program put them, for morePairs once the atom has changed. */
+export const loosePairs = (doc: Doc, m: Measure, id: number): Set<number> => new Set(drawnPairs(doc, m, id).move.map((s) => s.id));
 
 /** Is this lone pair where the program put it, with no arrow starting from it, so that it moves out of a new arrow's way? */
 export function pairMoves(doc: Doc, m: Measure, s: Shape): boolean {
@@ -216,10 +228,12 @@ function matched(pairs: readonly Shape[], dirs: readonly Vec[], way: (s: Shape) 
 
 /**
  * Where `more` lone pairs go on an atom, and where those the program placed move to so all are in standard orientation:
- * one put by hand, or that an arrow starts from, stays.
+ * one put by hand, or that an arrow starts from, stays. `loose`: those to move (loosePairs), asked before a change to the
+ * atom's bonds or label that gives its pairs other places.
  */
-export function morePairs(doc: Doc, m: Measure, id: number, more: number): { move: { pair: Shape; dir: Vec }[]; dirs: Vec[] } {
-  const { move, stay } = drawnPairs(doc, m, id);
+export function morePairs(doc: Doc, m: Measure, id: number, more: number, loose?: ReadonlySet<number>): { move: { pair: Shape; dir: Vec }[]; dirs: Vec[] } {
+  const own = loose ? pairsOn(doc, id).filter(isLonePair) : [];
+  const { move, stay } = loose ? { move: own.filter((s) => loose.has(s.id)), stay: own.filter((s) => !loose.has(s.id)) } : drawnPairs(doc, m, id);
   const way = (s: Shape) => pairWay(doc, m, id, s);
   const dirs = pairDirs(doc, m, id, move.length + more, stay.map(way), new Set([...move, ...stay].map((s) => s.id)));
   const moved = matched(move, dirs, way);
@@ -245,7 +259,7 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
 
 /** How many lone pairs an atom really has as it is drawn (0 where its electrons can't be told: a metal, a label that can't be read). */
 export function pairCount(doc: Doc, id: number): number {
-  const e = electronsOf(doc, id) ?? headElectrons(doc, id);
+  const e = electronsOf(doc, id, true) ?? headElectrons(doc, id);
   return e ? Math.max(0, Math.floor((e.nb - unpairedOn(doc, id)) / 2)) : 0;
 }
 
@@ -258,9 +272,9 @@ export function pairAt(doc: Doc, m: Measure, id: number, dir: Vec): { at: Vec; b
   return { at, box: { x1: at.x - n.x * PAIR_HALF, y1: at.y - n.y * PAIR_HALF, x2: at.x + n.x * PAIR_HALF, y2: at.y + n.y * PAIR_HALF } };
 }
 
-/** Draws lone pairs on an atom in standard orientation, `more` of them, or one pointing `dir`, `as` dots or bars. Inside an edit. Gives the new pairs. */
-export function drawPairs(doc: Doc, m: Measure, id: number, more: number, dir?: Vec, as?: 'LonePair' | 'LonePairBar'): number[] {
-  const plan = dir ? { move: [], dirs: [dir] } : morePairs(doc, m, id, more), own = pairsOn(doc, id).filter(isLonePair);
+/** Draws lone pairs on an atom in standard orientation, `more` of them, or one pointing `dir`, `as` dots or bars. Inside an edit. Gives the new pairs. (`loose`: see morePairs.) */
+export function drawPairs(doc: Doc, m: Measure, id: number, more: number, dir?: Vec, as?: 'LonePair' | 'LonePairBar', loose?: ReadonlySet<number>): number[] {
+  const plan = dir ? { move: [], dirs: [dir] } : morePairs(doc, m, id, more, loose), own = pairsOn(doc, id).filter(isLonePair);
   const stick = (s: Shape, at: Vec) => { const pin = makePin(doc, 'atom', [id], at, shapeAxis(s)); if (pin) doc.updateShape(s.id, { pin }); };
   for (const { pair, dir: way } of plan.move) movePair(doc, m, id, pair, way);
   // (bars where the atom's own, or all of its structure's, are bars)
@@ -298,10 +312,12 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   }
   if (a.radical) return false;
   if (a.charge > 0 && e.nb + 2 * (e.bonds + e.h) <= 6) { charge(id, a.charge - 2); return true; }
-  if (e.h > 0) { charge(id, a.charge - 1); return true; }
+  // (boron and its like gain a hydrogen with a minus charge: BH3 has no way to take a pair)
+  if (e.h > 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 1) < e.h) { charge(id, a.charge - 1); return true; }
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!), other = (b: { a1: number; a2: number }) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-  // (a hydrogen drawn as an atom, on nothing else)
-  const h = bonds.find((b) => { const o = other(b); return b.order === 1 && o.z === 1 && !o.label && !o.charge && doc.degree(o.id) === 1; });
+  // (a hydrogen drawn as an atom, on nothing else, with nothing said about it and nothing stuck to it)
+  const held = heldAtoms(doc);
+  const h = bonds.find((b) => { const o = other(b); return b.order === 1 && b.display === 'solid' && o.z === 1 && !o.label && !o.charge && !o.isotope && !o.mapNo && !o.color && !held.has(o.id) && doc.degree(o.id) === 1; });
   if (h) { doc.removeAtom(other(h).id); charge(id, a.charge - 1); return true; }
   // (the π bond to the atom that can best be left without it: a carbon before a nitrogen or oxygen)
   const pi = bonds.filter((b) => (b.order === 2 || b.order === 3) && !outsideValence(b) && !isMetalAtom(other(b)) && !other(b).label).sort((x, y) => Number(other(x).z !== 6) - Number(other(y).z !== 6))[0];
