@@ -47,7 +47,7 @@ import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/liv
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
-import { parseFmt, parseRev } from '../document/revisions';
+import { parseFmt, parseRev, revText } from '../document/revisions';
 import { officeTarget } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { MATH_STRUCTURES, toOmml } from '../document/math';
@@ -268,6 +268,19 @@ function outsideBoxes(xmlText: string, change: (part: string) => string): string
     at = end;
   }
   return out + change(xmlText.slice(at));
+}
+
+/** The change a table is in, as its rows and text are marked (a move's as the deletion or insertion it is: Word moves text, not rows). */
+function tableRev(rev: string | undefined): string | undefined {
+  const v = parseRev(rev);
+  return v ? revText({ kind: v.kind, author: v.author, date: v.date }) : undefined;
+}
+
+/** A table with its text in the change it is in itself (text changed on its own keeps its own mark). */
+function trackedTable(tab: TableData, rev: string | undefined): TableData {
+  if (!rev) return tab;
+  const mark = (runs: TextRun[]) => runs.map((r) => (r.rev ? r : { ...r, rev }));
+  return { ...tab, rows: tab.rows.map((row) => row.map((c) => (c.runs.length ? { ...c, runs: mark(c.runs) } : c))), ...(tab.title ? { title: mark(tab.title) } : {}), ...(tab.notes ? { notes: mark(tab.notes) } : {}) };
 }
 
 /** Word XML of a table (or other paragraphs) with `start` after its first paragraph's properties and `end` before its last paragraph's end. */
@@ -776,7 +789,7 @@ class DocxWriter {
         // Word joins two tables with nothing between them into one: an empty paragraph keeps them
         // apart. Two floating tables are placed apart and stay two tables, as Word writes them (a label sheet's).
         if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.tableMarkXml(ps, only.table) + this.cmtCarried(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align))));
+        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.tableXml(main, runs[0], ps, only.table, ps.align ?? styleOf(t, ps).align))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
@@ -1768,7 +1781,7 @@ class DocxWriter {
       const only = runs.length === 1 && runs[0].obj !== undefined ? this.t.objects[runs[0].obj] : undefined;
       if (only?.kind === 'table') {
         if (lastTable) ps.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        ps.push(this.tableMarkXml(paras[p], only.table) + await this.docTable(main, only.table, paras[p].align ?? 'left'));
+        ps.push(await this.tableXml(main, runs[0], paras[p], only.table, paras[p].align ?? 'left'));
         lastTable = true;
         continue;
       }
@@ -2224,11 +2237,28 @@ class DocxWriter {
     return out;
   }
 
+  /** A tracked change as a mark in a row's properties ('' for none). */
+  private revMark(rev: string | undefined): string {
+    return rev ? `<w:${parseRev(rev)!.kind} ${this.revAttrs(rev)}/>` : '';
+  }
+
+  /**
+   * The table alone in its paragraph (its run `r`), as Word's, wherever the paragraph is: in the text,
+   * a cell, a text box, a header or footer. With its paragraph's bookmarks before it and its tracked change.
+   */
+  private async tableXml(part: string, r: TextRun, ps: ParaStyle | undefined, tab: TableData, align: Justify): Promise<string> {
+    const edge = this.moveEdges.get(r);
+    return this.tableMarkXml(ps, tab) + (edge?.before ?? '') + await this.docTable(part, tab, align, r.rev) + (edge?.after ?? '');
+  }
+
   /**
    * A table typed into in the text, as a Word table: its cells' paragraphs written as the
    * text's are (structures and pictures in them too), its lines, shading and cell alignment.
    */
-  private async docTable(main: string, tab: TableData, align: Justify): Promise<string> {
+  private async docTable(main: string, tab: TableData, align: Justify, change?: string): Promise<string> {
+    // deleted or inserted with changes tracked: each row marked so (ECMA-376 part 1, 17.13.5.12 and 17.13.5.16), and its text
+    const rev = tableRev(change);
+    tab = trackedTable(tab, rev);
     const grid = `w:val="single" w:sz="${Math.round(GRID_LINE * 8)}" w:space="0" w:color="000000"`;
     const rule = `w:val="single" w:sz="${Math.round(ACS_LINE * 8)}" w:space="0" w:color="000000"`;
     const none = 'w:val="nil"';
@@ -2297,7 +2327,7 @@ class DocxWriter {
           blockTo(ps[i]?.cc, pr.map((x) => x.obj));
           if (inner?.kind === 'table') {
             if (lastTable) paras.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-            paras.push(this.tableMarkXml(ps[i], inner.table) + await this.docTable(main, inner.table, ps[i]?.align ?? ca));
+            paras.push(await this.tableXml(main, pr[0], ps[i], inner.table, ps[i]?.align ?? ca));
             lastTable = true;
             continue;
           }
@@ -2321,7 +2351,7 @@ class DocxWriter {
         cells.push(`<w:tc><w:tcPr>${tcPr.join('')}</w:tcPr>${paras.join('')}</w:tc>`);
       }
       // its height, and whether it repeats at the top of each page as a heading row
-      const trPr = rowHeightXml(tab.rowH?.[r]) + (r < tab.head && !tab.noRepeat ? '<w:tblHeader/>' : '');
+      const trPr = rowHeightXml(tab.rowH?.[r]) + (r < tab.head && !tab.noRepeat ? '<w:tblHeader/>' : '') + this.revMark(rev);
       rows.push(`<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}${cells.join('')}</w:tr>`);
     }
     // a title kept from another program's file (an OpenDocument table's) is a paragraph just above the table, and its notes one just below
@@ -2515,7 +2545,7 @@ class DocxWriter {
         for (const row of tbo.table.rows) for (const cell of row) showFields(cell.runs);
         // (Word joins two tables with nothing between them: an empty paragraph keeps them apart, as in the text)
         if (lastTable) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.tableMarkXml(ps[p], tbo.table) + await this.docTable(part, tbo.table, ps[p].align ?? 'left'));
+        out.push(await this.tableXml(part, solo[0], ps[p], tbo.table, ps[p].align ?? 'left'));
         lastTable = true;
         // Word ends a header with a paragraph
         if (p === runsOf.length - 1) { blockTo(undefined); out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>'); }

@@ -147,3 +147,94 @@ describe('a table in a paragraph with text, saved in the other document formats'
     expect(words(shape(got, got.runs))).toBe('one|[aspirin]|two');
   });
 });
+
+describe('a table in a tracked change, saved as .docx', () => {
+  const del = 'del|Researcher|2026-01-01T00:00:00Z', ins = 'ins|Researcher|2026-01-01T00:00:00Z';
+  const tracked = (rev: string) => ({ ...T(2), rev });
+  // (each row marked, and all its text: ECMA-376 Part 1, 17.13.5.12 and 17.13.5.14, 17.13.5.16 and 17.13.5.18)
+  const isDeleted = (x: string) => {
+    const tbl = /<w:tbl>[\s\S]*<\/w:tbl>/.exec(x)![0];
+    expect(tbl).toMatch(/<w:trPr>[^]*?<w:del w:id="\d+" w:author="Researcher"[^>]*\/>[^]*?<\/w:trPr>/);
+    expect(tbl).toMatch(/<w:delText[^>]*>aspirin</);
+    expect(tbl).toMatch(/<w:delText[^>]*>yield</);
+    expect(tbl).not.toMatch(/<w:t[ >]/);
+  };
+
+  it('keeps a deleted table beside text deleted', async () => {
+    isDeleted(await partOf(docOf([{ text: 'one' }, tracked(del), { text: 'two' }], { 2: table('aspirin') })));
+  });
+
+  it('keeps a deleted table in a text box deleted', async () => {
+    isDeleted(await partOf(docOf([T(1), { text: ' body' }], { 1: { kind: 'textbox', runs: [{ text: 'a' }, tracked(del), { text: 'b' }], w: 220, float: { wrap: 'square', x: 0, y: 0 } } as DocObject, 2: table('aspirin') })));
+  });
+
+  it('keeps a deleted table in a table cell, and one in a header, deleted', async () => {
+    const x = await partOf(docOf([T(1)], { 1: table([{ text: 'in ' }, tracked(del)]), 2: table('aspirin') }));
+    isDeleted(x.slice(x.indexOf('<w:tbl>', x.indexOf('<w:tbl>') + 1), x.indexOf('</w:tbl>') + 8));
+    const d = docOf([{ text: 'Body' }], { 2: table('aspirin') });
+    d.hf = { ...d.hf, bodies: { header: { runs: [{ text: 'Example Lab' }, tracked(del)] } } };
+    const parts = unzipSync(await writeDocx(d, deps));
+    isDeleted(Object.keys(parts).filter((k) => /word\/header\d*\.xml$/.test(k)).map((k) => strFromU8(parts[k])).find((h) => h.includes('<w:tbl>'))!);
+  });
+
+  it('keeps an inserted table inserted', async () => {
+    const x = await partOf(docOf([{ text: 'one' }, tracked(ins)], { 2: table('aspirin') }));
+    expect(x).toMatch(/<w:trPr>[^]*?<w:ins w:id="\d+" w:author="Researcher"[^>]*\/><\/w:trPr>/);
+    expect(x).toMatch(/<w:ins [^>]*><w:r>(?:(?!<\/w:ins>)[^])*aspirin/);
+  });
+
+  it('keeps text in the table that was changed on its own in its own change', async () => {
+    const x = await partOf(docOf([{ text: 'one' }, tracked(del)], { 2: table([{ text: 'mine', rev: 'del|Reviewer|2026-01-02T00:00:00Z' }]) }));
+    expect(x).toMatch(/<w:del [^>]*w:author="Reviewer"[^>]*>(?:(?!<\/w:del>)[^])*mine/);
+  });
+});
+
+describe('a paragraph that starts with a table and with a page or column break', () => {
+  const d = (ps: ParaStyle) => docOf([{ text: 'Before\n' }, T(1), { text: 'after' }], { 1: table('aspirin') }, [{}, ps]);
+  const breaks = (got: DocText, key: 'pageBreak' | 'colBreak') => {
+    const at = got.paras.findIndex((p) => p[key]);
+    const text = shape(got, got.runs).split('\n');
+    // (one break, after the text before and not after the table)
+    expect(got.paras.filter((p) => p[key])).toHaveLength(1);
+    expect(at).toBeGreaterThan(text.indexOf('Before'));
+    expect(at).toBeLessThanOrEqual(text.indexOf('[aspirin]'));
+  };
+
+  it('keeps the page break in a .docx, .rtf and .odt', async () => {
+    breaks(await again(d({ pageBreak: true })), 'pageBreak');
+    breaks((await readRtf(await writeRtf(d({ pageBreak: true })))).doc, 'pageBreak');
+    breaks((await readOdt(await writeOdt(d({ pageBreak: true })))).doc, 'pageBreak');
+  });
+
+  it('keeps the column break in a .docx', async () => {
+    breaks(await again(d({ colBreak: true })), 'colBreak');
+  });
+});
+
+describe('tables beside text in lists and next to each other, in .odt and .rtf', () => {
+  it('gives the text after the table no list number of its own in an .odt, and counts on after it', async () => {
+    const d = docOf([{ text: 'item' }, T(1), { text: 'more\nnext' }], { 1: table('a') }, [{ list: 'number' }, { list: 'number' }]);
+    const file = await writeOdt(d);
+    // (a list header is the part of a list without a number: ODF 1.3 Part 3, 5.3.4)
+    expect(strFromU8(unzipSync(file)['content.xml'])).toMatch(/<text:list-header><text:p[^>]*>(?:(?!<\/text:p>)[^])*more(?:(?!<\/text:p>)[^])*<\/text:p><\/text:list-header><text:list-item[^>]*><text:p/);
+    const got = (await readOdt(file)).doc;
+    const lines = rt.plainText(got.runs).split('\n');
+    const more = got.paras[lines.indexOf('more')];
+    expect(!more.list || !!more.cont).toBe(true);
+    expect(listInfo(got.paras)[lines.indexOf('next')]?.n).toBe(2);
+  });
+
+  it('gives it no number in a header of an .odt either', async () => {
+    const d = docOf([{ text: 'Body' }], { 1: table('a') });
+    d.hf = { ...d.hf, bodies: { header: { runs: [{ text: 'item' }, T(1), { text: 'more' }], paras: [{ list: 'bullet' }] } } };
+    expect(strFromU8(unzipSync(await writeOdt(d))['styles.xml'])).toMatch(/<text:list-header><text:p[^>]*>(?:(?!<\/text:p>)[^])*more/);
+  });
+
+  it('keeps two tables next to each other apart in an .rtf, in the text and in a header', async () => {
+    const d = docOf([{ text: 'one' }, T(1), T(2), { text: 'two' }], { 1: table('a'), 2: table('b') });
+    d.hf = { ...d.hf, bodies: { header: { runs: [{ text: 'Example Lab' }, T(1), T(2)] } } };
+    const got = (await readRtf(await writeRtf(d))).doc;
+    expect(words(shape(got, got.runs))).toBe('one|[a]|[b]|two');
+    expect(words(shape(got, got.hf.bodies!.header!.runs))).toBe('Example Lab|[a]|[b]');
+  });
+});

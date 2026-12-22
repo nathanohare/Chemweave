@@ -21,8 +21,14 @@ const without = (ps: ParaStyle, keys: readonly (keyof ParaStyle)[]): ParaStyle =
   return out;
 };
 
-/** Text with each table in a paragraph of its own; null when each is already. */
-function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Objects): Split | null {
+/** The page or column break of a paragraph that starts with a table, in a paragraph 1 point high before it: a table has no break of its own in these files. */
+function breakPara(ps: ParaStyle): ParaStyle {
+  const { pageBreak, colBreak, section, cc } = ps;
+  return { ...(pageBreak ? { pageBreak } : {}), ...(colBreak ? { colBreak } : {}), ...(section ? { section } : {}), ...(cc ? { cc } : {}), lineRule: 'exact', linePt: 1, spaceBefore: 0, spaceAfter: 0 };
+}
+
+/** Text with each table in a paragraph of its own; null when each is already. `body`: the document's own text, which has page and column breaks. */
+function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Objects, body = false): Split | null {
   const isTable = (r: TextRun) => r.obj !== undefined && objects[r.obj]?.kind === 'table';
   if (!runs.some(isTable)) return null;
   const lines = splitParagraphs(runs);
@@ -43,6 +49,8 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
     if (!parts.length) parts.push({ runs: [], table: false });
     const ps = styles[p];
     const firstText = parts.findIndex((x) => !x.table);
+    const broken = body && p > 0 && parts.length > 1 && parts[0].table && !!(ps.pageBreak || ps.colBreak);
+    if (broken) { out.runs.push({ text: '\n' }); out.paras.push(breakPara(ps)); out.from.push(p); }
     parts.forEach((part, i) => {
       if (i > 0) {
         // (inserted or deleted with what is on both sides of it, so accepting or rejecting the change leaves no empty line)
@@ -51,7 +59,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         out.runs.push({ text: '\n', ...(a.rev && a.rev === b.rev ? { rev: a.rev } : {}), ...(a.cc && a.cc === b.cc ? { cc: a.cc } : {}) });
       }
       for (const r of part.runs) out.runs.push(r);
-      let style = parts.length === 1 ? ps : i === 0 ? { ...ps } : without(ps, AT_START);
+      let style = parts.length === 1 ? ps : i === 0 ? (broken ? without(ps, ['pageBreak', 'colBreak', 'section']) : { ...ps }) : without(ps, AT_START);
       if (parts.length > 1) {
         // (in a list the rest carries on the item, a table too, so the items after it count on)
         // (the first text is the item; with tables only, the first of them, so the items after it are still counted from it)
@@ -94,7 +102,7 @@ export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: nu
     } else objects[Number(k)] = o;
   }
   const hf = hfOf(t.hf);
-  const s = splitText(t.runs, t.paras, t.objects);
+  const s = splitText(t.runs, t.paras, t.objects, true);
   const paras = (s?.paras ?? t.paras).map((p) => {
     const own = p.section?.hf && hfOf(p.section.hf);
     return own && own !== p.section!.hf ? { ...p, section: { ...p.section!, hf: own } } : p;
