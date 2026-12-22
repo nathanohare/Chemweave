@@ -339,7 +339,7 @@ fn write_bytes_new_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Re
     refuse_device(path, refuse_devices)?;
     let target = PathBuf::from(path);
     write_temp(&target, bytes)
-        .and_then(|tmp| put_in_place_new(&tmp, &target, |from, to| std::fs::hard_link(from, to), folders::rename_retrying))
+        .and_then(|tmp| put_in_place_new(&tmp, &target, link_or_rename_new, folders::rename_retrying))
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists => format!("{FILE_THERE_ALREADY}{path}"),
             _ => format!("Could not save {path}: {e}"),
@@ -350,7 +350,9 @@ fn write_bytes_new_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Re
 /// (AlreadyExists otherwise); `tmp` is gone afterwards either way. A hard link does it in one step:
 /// it never replaces a file, and a program watching the folder (OneDrive, an antivirus) never sees
 /// an empty one or holds the target up. Where the disk has no hard links (exFAT, some network
-/// shares), the name is taken with a create-new open and the temporary file renamed over it.
+/// shares), a rename that replaces nothing does it in one step too (`link_or_rename_new`). Only where
+/// the disk has neither is the name taken with a create-new open and the temporary file renamed over
+/// it: a file another program puts under that name between the two would be replaced.
 /// (`link` and `rename` are given, so the tests can make each fail.)
 fn put_in_place_new(
     tmp: &std::path::Path,
@@ -361,11 +363,13 @@ fn put_in_place_new(
     let put = match link(tmp, target) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
             std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop).and_then(|_| {
-                rename(tmp, target).inspect_err(|_| {
-                    // (the empty file that held the name goes again, so a failed save leaves nothing behind)
-                    if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) {
-                        let _ = std::fs::remove_file(target);
+                rename(tmp, target).map_err(|e| {
+                    // (the empty file that held the name goes again, tried again while another program holds it, so a
+                    // failed save leaves nothing behind; where it won't go, that is said)
+                    if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
+                        return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
                     }
+                    e
                 })
             })
         }
@@ -374,6 +378,12 @@ fn put_in_place_new(
     // (after the rename it is gone already; the save is made, or has failed, whatever comes of this)
     let _ = folders::remove_retrying(tmp);
     put
+}
+
+/// The first two ways of `put_in_place_new`, each in one step that never replaces a file: a hard
+/// link, or, on a disk without them, a rename that fails when the name is taken.
+fn link_or_rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to).or_else(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { Err(e) } else { folders::rename_new_retrying(from, to) })
 }
 
 fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
@@ -944,6 +954,21 @@ mod tests {
         assert_eq!(e.kind(), ErrorKind::AlreadyExists);
         assert_eq!(names(), ["aspirin.cdxml"]);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "first");
+        // a rename that replaces nothing, where the system has one: never over a file that is there
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        {
+            std::fs::write(&tmp, "second").unwrap();
+            let e = super::put_in_place_new(&tmp, &target, crate::folders::rename_new_retrying, |_, _| panic!("renamed over")).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(names(), ["aspirin.cdxml"]);
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "first");
+            let free = dir.join("benzene.cdxml");
+            std::fs::write(&tmp, "new").unwrap();
+            super::put_in_place_new(&tmp, &free, crate::folders::rename_new_retrying, |_, _| panic!("renamed over")).unwrap();
+            assert_eq!(names(), ["aspirin.cdxml", "benzene.cdxml"]);
+            assert_eq!(std::fs::read_to_string(&free).unwrap(), "new");
+            std::fs::remove_file(&free).unwrap();
+        }
         // with hard links, nothing is renamed and no empty file is ever made
         let other = dir.join("ethanol.cdxml");
         std::fs::write(&tmp, "third").unwrap();
