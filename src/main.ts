@@ -687,10 +687,10 @@ const BRACKETS: PaletteDef = {
 
 /** Points of attachment, where a structure joins something not drawn. */
 const ATTACH_TOOLS = {
-  numbered: { name: 'attach-point-numbered', title: 'Attachment point, numbered diamond: click an atom. Points are numbered in turn. Used on one, it removes it' },
-  star: { name: 'attach-point-star', title: 'Attachment point, star: click an atom. Used on one, it removes it' },
-  bead: { name: 'attach-point-bead', title: 'Attachment point, polymer bead (a resin): click an atom. Used on one, it removes it' },
-  wavy: { name: 'attach-point-wavy', title: 'Attachment point, wavy bond end: click an atom. Used on one, it removes it' },
+  numbered: { name: 'attach-point-numbered', title: 'Attachment point, numbered diamond: click an atom. Points are numbered in turn. Used on a point of this kind, it removes it' },
+  star: { name: 'attach-point-star', title: 'Attachment point, star: click an atom. Used on a point of this kind, it removes it' },
+  bead: { name: 'attach-point-bead', title: 'Attachment point, polymer bead (a resin): click an atom. Used on a point of this kind, it removes it' },
+  wavy: { name: 'attach-point-wavy', title: 'Attachment point, wavy bond end: click an atom. Used on a point of this kind, it removes it' },
 };
 
 /** A carbon's hydrogen drawn as a mark on it: on the Chemical Symbols and the stereo bonds. */
@@ -796,11 +796,10 @@ const MULTIPLE_BONDS: PaletteDef = {
   palette: 'multiple',
   title: 'Double and Multiple Bonds',
   items: [
-    { name: 'bond-double', title: 'Double bond. Used on a double bond, it moves the second line' },
+    { name: 'bond-double', title: 'Double bond. Used on a plain double bond, it moves the second line' },
     { name: 'bond-double-dash', title: 'Double bond with a dashed second line (a partial double bond, as in a resonance form). Used on one, it moves the dashed line' },
     { name: 'bond-double-bold', title: 'Double bond with a bold second line. Used on one, it moves the bold line' },
     { name: 'bond-double-hash', title: 'Double bond with a hashed second line. Used on one, it moves the hashed line' },
-    { name: 'bond-double-both', title: 'Bold double bond (both lines bold). Used on one, it moves the second line' },
     { name: 'bond-either', title: 'Double (Either): a crossed double bond, E or Z not specified' },
     { name: 'bond-aromatic', title: 'Aromatic bond (order 1.5), drawn with a dashed second line' },
     { name: 'bond-triple', title: 'Triple bond' },

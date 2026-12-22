@@ -1,6 +1,6 @@
 // Showing and hiding hydrogens: terminal methyls written out (CH3 or Me), and H atoms drawn as atoms.
 
-import type { Doc } from '../model';
+import type { Bond, Doc } from '../model';
 import { implicitHydrogens } from './elements';
 import { sprout } from './chemgeom';
 
@@ -128,17 +128,23 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
   return [...out];
 }
 
+/** The single bonds that give the carbon they start at its configuration, or say it is unknown. */
+const STEREO_FROM = new Set<Bond['display']>(['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'wavy']);
+
 /**
  * Whether an atom can show its hydrogen as an H-Dot or H-Dash: a carbon with no label, charge or
  * radical, three single bonds to atoms, and so one hydrogen (a ring fusion, or a ring carbon with a
  * substituent). These are the carbons whose mark gives them a configuration (molfile.ts); on any
- * other the mark would say nothing.
+ * other the mark would say nothing: a CH2 with one H drawn, or a carbon a wedge or wavy bond starts
+ * at, whose configuration that bond gives.
  */
 export function canMarkH(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   if (!a || a.z !== 6 || a.label || a.showCarbon || a.charge || a.radical || a.multi || a.attach) return false;
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!);
-  return bonds.length === 3 && bonds.every((b) => b.order === 1 && !doc.atoms.get(b.a1)?.multi && !doc.atoms.get(b.a2)?.multi)
+  return bonds.length === 3 && bonds.every((b) => b.order === 1 && !doc.atoms.get(b.a1)?.multi && !doc.atoms.get(b.a2)?.multi
+    && !(b.a1 === id && STEREO_FROM.has(b.display)))
+    && !doc.neighbors(id).some((n) => n.z === 1 && !n.isotope && !n.attach)
     && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) === 1;
 }
 

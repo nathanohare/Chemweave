@@ -90,7 +90,7 @@ export function attachBeadSize(labelSize: number): number {
   return 0.65 * labelSize;
 }
 
-/** Whether an attachment point is drawn as a black diamond, with its number in it when it has one. */
+/** Whether an attachment point is drawn as a black diamond, with its number in it when it has one: also a kind a file names that this program doesn't know, so that it shows. */
 export function hasAttachDiamond(a: Atom): boolean {
-  return a.attach === 'Unspecified' || a.attach === 'Diamond';
+  return !!a.attach && !['Wavy', 'Star', 'PolymerBead'].includes(a.attach);
 }

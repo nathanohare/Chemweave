@@ -118,7 +118,7 @@ export function toolHelp(name: string, t: Tool | undefined): ToolHelp {
         dragKeys: [['Shift', 'Snap to 15°']],
       };
     case 'attach':
-      return { what: 'Click an atom to put the attachment point on it: the end of a chain becomes the point, a ring atom gets a new bond to one. Click a point of the same kind to remove it.', steps: ['Click an atom', 'Click again to remove'], keys: [] };
+      return { what: 'Click an atom to put the attachment point on it: the end of a chain becomes the point, a ring atom gets a new bond to one. Click a point of the same kind to remove it.', steps: ['Click an atom', 'Click the point to remove it'], keys: [] };
     case 'hdot':
       return { what: `Click a carbon with three single bonds and one hydrogen, such as a ring fusion, to show its hydrogen pointing ${t.mark === 'dot' ? 'toward' : 'away from'} the viewer. Click again to remove the mark.`, steps: ['Click a ring-fusion carbon', 'Click again to remove'], keys: [] };
     case 'mark':

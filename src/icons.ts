@@ -83,7 +83,6 @@ export const ICONS: Record<string, string> = {
   'bond-double-dash': svg('<line class="a" x1="4" y1="16" x2="17" y2="5"/><line class="a" x1="7" y1="19" x2="20" y2="8" stroke-dasharray="2.4 2"/>'),
   'bond-double-bold': svg('<line class="a" x1="4" y1="15.5" x2="17" y2="4.5"/><line class="a" x1="7.5" y1="19" x2="20" y2="8.5" stroke-width="3.4" stroke-linecap="butt"/>'),
   'bond-double-hash': svg('<line class="a" x1="4" y1="15" x2="17" y2="4"/><line class="a" x1="8" y1="19.5" x2="20.5" y2="9" stroke-width="4.4" stroke-linecap="butt" stroke-dasharray="1.4 1.6"/>'),
-  'bond-double-both': svg('<line class="a" x1="3.5" y1="14.5" x2="16" y2="4" stroke-width="3.2" stroke-linecap="butt"/><line class="a" x1="8" y1="20" x2="20.5" y2="9.5" stroke-width="3.2" stroke-linecap="butt"/>'),
   'bond-either': svg('<line x1="4" y1="16.5" x2="20" y2="7.5"/><line x1="6" y1="19.5" x2="18" y2="4.5"/>'),
   'bond-aromatic': svg('<polygon points="12,3 19.8,7.5 19.8,16.5 12,21 4.2,16.5 4.2,7.5" stroke-opacity=".35"/><line x1="19.8" y1="7.5" x2="19.8" y2="16.5"/><line x1="16.4" y1="8.5" x2="16.4" y2="15.5" stroke-dasharray="2 1.7"/>'),
   'bond-triple': svg('<line x1="3.5" y1="15" x2="15.5" y2="4.5"/><line x1="5.5" y1="17.5" x2="18" y2="7"/><line x1="8.5" y1="19.5" x2="20.5" y2="9"/>'),

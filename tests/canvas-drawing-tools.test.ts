@@ -103,6 +103,23 @@ describe('the H-Dot and H-Dash tools', () => {
     expect(canMarkH(doc, f1)).toBe(false);
   });
 
+  it('refuse a carbon with an H drawn, or a wedge starting at it, and take off a mark left on one', () => {
+    const { doc, click, said } = setup();
+    const { f1, f2, right } = decalin(doc);
+    doc.edit('Draw', () => { doc.addBond(right[1], doc.addAtom(140, 80, 1).id); });
+    expect(canMarkH(doc, right[1])).toBe(false);
+    click('sym-hdot', atom(f1));
+    const own = doc.bondBetween(f1, right[0])!;
+    doc.edit('Wedge', () => doc.updateBond(own.id, { a1: f1, a2: right[0], display: 'wedge' }));
+    expect(canMarkH(doc, f1)).toBe(false);
+    expect(canMarkH(doc, f2)).toBe(true);
+    click('sym-hdash', atom(f1));
+    expect(doc.atoms.get(f1)!.hDot).toBeUndefined();
+    click('sym-hdash', atom(f1));
+    expect(doc.atoms.get(f1)!.hDot).toBeUndefined();
+    expect(said).toHaveLength(1);
+  });
+
   it('mark a ring carbon with a substituent too, not only a ring fusion', () => {
     const { doc, click } = setup();
     const { right } = decalin(doc);
@@ -134,6 +151,7 @@ describe('the attachment point tools', () => {
     for (const d of [again(doc), viaCdx(doc)]) expect(attached(d).map((a) => [a.attach, a.attachNum])).toEqual([[kind, p.attachNum]]);
     click(tool, atom(p.id));
     expect(attached(doc)).toEqual([]);
+    expect(doc.atoms.size).toBe(n);
     doc.undo();
     doc.undo();
     expect(doc.atoms.size).toBe(n);
@@ -149,6 +167,36 @@ describe('the attachment point tools', () => {
     const alone = doc.edit('Draw', () => doc.addAtom(300, 300).id);
     click('attach-point-wavy', atom(alone));
     for (const a of attached(doc)) expect(doc.degree(a.id)).toBe(1);
+  });
+
+  it('take the place of a label with no hydrogen to give up, and add no bond an atom has no room for', () => {
+    for (const [label, z, keeps] of [['OMe', 8, false], ['NMe2', 7, false], ['NO2', 7, false], ['OH', 8, true], ['NHBoc', 7, true]] as const) {
+      const { doc, click } = setup();
+      const { right } = decalin(doc);
+      const x = doc.edit('Draw', () => { const a = doc.addAtom(140, 80, z, { label }); doc.addBond(right[1], a.id); return a.id; });
+      click('attach-point-star', atom(x));
+      expect(attached(doc).map((a) => a.id === x), label).toEqual([!keeps]);
+      expect(doc.degree(x), label).toBe(keeps ? 2 : 1);
+      if (keeps) { click('attach-point-star', atom(x)); expect(doc.degree(x), `${label}, clicked again`).toBe(z === 8 ? 2 : 3); }
+    }
+    const { doc, click, said } = setup();
+    const { right } = decalin(doc);
+    for (let i = 0; i < 4; i++) click('attach-point-star', atom(right[1]));
+    expect(attached(doc)).toHaveLength(2);
+    expect(said.at(-1)).toMatch(/no hydrogen/);
+  });
+
+  it('number a file\'s plain diamond, and take a mark off the carbon whose hydrogen the point replaces', () => {
+    const { doc, click } = setup();
+    const { f1, right } = decalin(doc);
+    click('sym-hdot', atom(f1));
+    click('attach-point-numbered', atom(f1));
+    expect(doc.atoms.get(f1)!.hDot).toBeUndefined();
+    const [p] = attached(doc);
+    doc.edit('Draw', () => doc.updateAtom(p.id, { attachNum: undefined }));
+    click('attach-point-numbered', atom(p.id));
+    expect(attached(doc)[0].attachNum).toBe(1);
+    expect(right.length).toBe(4);
   });
 
   it('draws a polymer bead and a diamond with no number, which were left out', () => {
@@ -188,7 +236,7 @@ describe('the double and aromatic bond tools', () => {
     const b = doc.bondBetween(right[1], right[2])!;
     const as = (tool: string) => { click(tool, { kind: 'bond', id: b.id }, { x: 120, y: 100 }); const { order, display, line2 } = doc.bonds.get(b.id)!; return [order, display, line2]; };
     expect(as('bond-double-hash')).toEqual([2, 'solid', 'hash']);
-    expect(as('bond-double-both')).toEqual([2, 'bold', undefined]);
+    doc.edit('Bold', () => doc.updateBond(b.id, { display: 'bold' }));
     expect(as('bond-double')).toEqual([2, 'solid', undefined]);
     expect(as('bond-either')).toEqual([2, 'wavy', undefined]);
     expect(as('bond-double')).toEqual([2, 'solid', undefined]);
@@ -219,8 +267,8 @@ describe('what Canvas can draw', () => {
   it('has a tool for each style of single bond, and each of double bond not a ring\'s in perspective', () => {
     const has = (order: number, display: string) => tools.some((t) => t.kind === 'bond' && t.order === order && t.display === display);
     for (const [v] of bondStylesFor(1)) expect(has(1, v), `single ${v}`).toBe(true);
-    // (wedged double bonds are what turning a ring in perspective makes; a double bond dashed as a whole is on the right-click menu)
-    for (const [v] of bondStylesFor(2)) if (!['wedge', 'hashWedge', 'dash'].includes(v)) expect(has(2, v), `double ${v}`).toBe(true);
+    // (wedged and bold double bonds are what turning a ring in perspective makes; a double bond dashed as a whole is on the right-click menu)
+    for (const [v] of bondStylesFor(2)) if (!['wedge', 'hashWedge', 'dash', 'bold'].includes(v)) expect(has(2, v), `double ${v}`).toBe(true);
     for (const line2 of ['dash', 'bold', 'hash']) expect(tools.some((t) => t.kind === 'bond' && t.order === 2 && t.line2 === line2), line2).toBe(true);
     for (const o of [0.5, 1.5, 3, 4]) expect(tools.some((t) => t.kind === 'bond' && t.order === o), `order ${o}`).toBe(true);
   });

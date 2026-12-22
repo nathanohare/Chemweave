@@ -65,6 +65,7 @@ import { prefsOf, schemePrefs, spacing } from '../chem/scheme-layout';
 import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes, type PushIssue, type PushReading } from '../chem/push-electrons';
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
+import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
 import { canMarkH, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -192,7 +193,6 @@ export const TOOLS: Record<string, Tool> = {
   'bond-double-dash': { kind: 'bond', order: 2, display: 'solid', line2: 'dash' },
   'bond-double-bold': { kind: 'bond', order: 2, display: 'solid', line2: 'bold' },
   'bond-double-hash': { kind: 'bond', order: 2, display: 'solid', line2: 'hash' },
-  'bond-double-both': { kind: 'bond', order: 2, display: 'bold' },
   'bond-either': { kind: 'bond', order: 2, display: 'wavy' },
   'bond-aromatic': { kind: 'bond', order: 1.5, display: 'solid' },
   'bond-triple': { kind: 'bond', order: 3, display: 'solid' },
@@ -2744,7 +2744,8 @@ export class Editor {
         const a = doc.atoms.get(h.id)!;
         if (a.multi) { this.onNotice('The center of a ring or π-bond can\'t be an attachment point.'); return; }
         // (used on a point of its own kind, the tool takes it off again)
-        this.setAttachPoint(h.id, attachKindOf(a) === t.attach ? null : t.attach);
+        // (a file's diamond with no number is given one first)
+        this.setAttachPoint(h.id, attachKindOf(a) === t.attach && !(t.attach === 'Numbered' && a.attachNum === undefined) ? null : t.attach, true);
         return;
       }
       case 'hdot': {
@@ -2902,6 +2903,11 @@ export class Editor {
     if (bond && bond.order === 2 && bond.line2 !== t.line2) this.doc.updateBond(bond.id, { line2: t.line2 });
   }
 
+  /** Whether a bold bond is the front edge of a ring in perspective: a wedge runs into it at an end. */
+  private isFrontEdge(b: Bond): boolean {
+    return [b.a1, b.a2].some((end) => [...(this.doc.adj.get(end) ?? [])].some((o) => isWedge(this.doc.bonds.get(o)!.display)));
+  }
+
   private clickBond(id: number, t: Extract<Tool, { kind: 'bond' }>, p: Vec): void {
     const doc = this.doc;
     const b = doc.bonds.get(id)!;
@@ -2914,8 +2920,8 @@ export class Editor {
       // (a double bond tool with its own second line, dashed or bold, gives the bond that line)
       // (a bond drawn as a double for a ChemDraw order this program has none for, 2.5, becomes a plain
       // double bond: the order chosen by hand replaces the file's; coordinators #1065, from #1002)
-      // (nor is one crossed, bold or dashed as a whole the plain tool's kind; a wedged one, a ring's in perspective, keeps its wedge)
-      const other = b.display !== t.display && !(t.display === 'solid' && (isWedge(b.display) || b.display === 'hash'));
+      // (nor is one crossed, bold or dashed as a whole the plain tool's kind; a wedged one, or a bold one between wedges, a ring's in perspective, keeps its look)
+      const other = b.display !== t.display && !(t.display === 'solid' && (isWedge(b.display) || b.display === 'hash' || (b.display === 'bold' && this.isFrontEdge(b))));
       // (a crossed double bond has no side for its second line: used on one, its tool makes it plain again)
       if (b.order === 2 && !other && t.display === 'wavy') doc.updateBond(id, { display: 'solid' });
       else if (b.order !== 2 || other || b.line2 !== t.line2 || b.fileOrder) doc.updateBond(id, { order: 2, display: t.display, line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
@@ -8500,9 +8506,10 @@ export class Editor {
   markH(id: number, mark: 'dot' | 'dash'): boolean {
     const a = this.doc.atoms.get(id);
     if (!a) return false;
-    const off = a.hDot === mark;
+    // (a mark left on an atom that can't have one now, bonded again since, comes off with either)
+    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id));
     if (!off && !canMarkH(this.doc, id)) {
-      this.onNotice('H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon.');
+      this.onNotice('H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon, with no wedge starting at it.');
       return false;
     }
     this.doc.edit(off ? 'Remove H-Dot or H-Dash' : mark === 'dot' ? 'H-Dot' : 'H-Dash', () => this.doc.updateAtom(id, { hDot: off ? undefined : mark }));
@@ -8514,40 +8521,68 @@ export class Editor {
   /**
    * Right-click > Attachment Point, and the attachment point tools: make an atom a point of
    * attachment of this kind (a wavy bond, a star, a numbered diamond or a polymer bead), or a plain
-   * carbon again (null). An atom at the end of a single bond becomes the point itself; an atom with
+   * carbon again (null; `whole`, as the tools and the key toggle it: a point they or the menu put on
+   * a new bond goes with that bond). An atom at the end of a single bond becomes the point itself; an atom with
    * more bonds (a ring carbon), one on its own, or an N, O or other atom with a hydrogen to give up
    * gets a new bond out to one, so the point sits right on it. False when nothing changed.
    */
-  setAttachPoint(id: number, kind: AttachKind | null): boolean {
+  setAttachPoint(id: number, kind: AttachKind | null, whole = false): boolean {
     const a = this.doc.atoms.get(id);
     if (!a || a.multi) return false;
     if (kind === null && !a.attach) return false;
+    if (kind && this.noRoomForPoint(id)) return false;
     let at = id;
-    this.doc.edit(kind ? 'Attachment Point' : 'Remove Attachment Point', () => { at = this.putAttachPoint(id, kind); });
+    this.doc.edit(kind ? 'Attachment Point' : 'Remove Attachment Point', () => { at = this.putAttachPoint(id, kind, whole); });
     this.selectOnly({ kind: 'atom', id: at });
     this.changed();
     return true;
+  }
+
+  /** The points of attachment put on a new bond, which the tools and the key take off with it. */
+  private readonly ownBondPoints = new WeakMap<Doc, Set<number>>();
+
+  /** Whether a point of attachment would be one bond too many for this atom: says so. */
+  private noRoomForPoint(id: number): boolean {
+    const doc = this.doc, a = doc.atoms.get(id)!;
+    const full = !a.attach && (!a.label || labelHydrogens(a.label, a.z) !== null) && !a.charge && !a.radical && (a.z === 6 || a.z === 7 || a.z === 8)
+      && doc.degree(id) > 1 && implicitHydrogens(a.z, doc.valenceSum(id), 0) <= 0;
+    if (full) this.onNotice('This atom has no hydrogen for an attachment point to replace.');
+    return full;
   }
 
   /**
    * Make an atom a point of attachment, or a plain carbon again, as setAttachPoint says, inside an
    * edit (the atom is not a multicentre point). Gives the atom that is the point now.
    */
-  private putAttachPoint(id: number, kind: AttachKind | null): number {
+  private putAttachPoint(id: number, kind: AttachKind | null, whole = false): number {
     const doc = this.doc, a = doc.atoms.get(id)!;
     const look = (at: number, num?: number): Partial<Atom> => kind === 'Numbered'
       ? { attach: 'Unspecified', attachNum: num ?? nextNumber(doc, at, (x) => (x.attach ? x.attachNum : undefined)) }
       : { attach: kind!, attachNum: undefined };
     // (an OH or NH2 stays, bonded to the point: making it the point would take the O or N out of the drawing)
-    const keepsAtom = a.z !== 6 && a.z !== 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0;
+    // (nor an NHBoc; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
+    const labelH = !a.label || (labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) ?? 0) > 0 || /^NH(?![a-z])|HN$/.test(a.label);
+    const keepsAtom = a.z !== 6 && a.z !== 0 && labelH && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0;
+    const own = this.ownBondPoints.get(doc) ?? new Set<number>();
+    this.ownBondPoints.set(doc, own);
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
-    if (kind === null) doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
+    if (kind === null) {
+      if (whole && own.has(id) && doc.degree(id) === 1) {
+        const [host] = doc.neighbors(id);
+        doc.removeAtom(id);
+        return host.id;
+      }
+      doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
+    }
     else if (a.attach) doc.updateAtom(id, look(id, a.attach === 'Unspecified' || a.attach === 'Diamond' ? a.attachNum : undefined));
-    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) doc.updateAtom(id, { ...plain, ...look(id) });
+    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
     else {
       // (never joined to an atom of a locked structure that happens to be where it lands: a new atom there instead)
       const t = sprout(doc, id, 1, 'solid', 0, undefined, this.pickableAtom);
       doc.updateAtom(t.id, { ...plain, ...look(t.id) });
+      own.add(t.id);
+      // (the point takes the place of the hydrogen a dot or dash showed)
+      if (a.hDot && !canMarkH(doc, id)) doc.updateAtom(id, { hDot: undefined });
       return t.id;
     }
     return id;
@@ -9047,8 +9082,9 @@ export class Editor {
         // as Attachment Point ▸ Numbered: a ring atom (more than one bond) gets a new bond out to
         // the point, and a multicentre point is never one; on a point already, it goes again
         if (a.multi) return false;
+        if (this.noRoomForPoint(id)) return true;
         let at = id;
-        doc.edit(a.attach ? 'Remove Attachment Point' : 'Attachment Point', () => { at = this.putAttachPoint(id, a.attach ? null : 'Numbered'); });
+        doc.edit(a.attach ? 'Remove Attachment Point' : 'Attachment Point', () => { at = this.putAttachPoint(id, a.attach ? null : 'Numbered', true); });
         this.lastEdited = at;
         // (the point is selected, as Attachment Point selects it, and the keys go on from it, as
         // after the bond keys: pressed again, the key takes it away)
@@ -11381,7 +11417,7 @@ export class Editor {
       ctx.restore();
     } else if (t.kind === 'bond') {
       const end = this.snapEnd(start, d.last, L, startAtom?.id, d, t.order);
-      bonds([{ a: start, b: end.pt, order: t.display === 'solid' || t.display === 'bold' ? t.order : 1 }]);
+      bonds([{ a: start, b: end.pt, order: t.display === 'solid' || t.display === 'bold' || t.order === 2 ? t.order : 1 }]);
     } else if (t.kind === 'chain') {
       const pts = chainPoints(start, d.last, L, doc.style.chainAngle, this.chainFirstUp(start, d.last));
       poly(pts, false);
