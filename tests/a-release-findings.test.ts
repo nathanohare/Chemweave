@@ -1,0 +1,122 @@
+// Fixes for findings on changes merged on 12-22: the text list's chart names, a contracted ligand kept as its
+// anion, and repeat brackets of structures side by side on an energy diagram.
+//
+// CH3-[CH2]4-CH3 is hexane, C6H14 (PubChem CID 8058); with six CH2 it is octane, C8H18 (PubChem CID 356).
+import { describe, expect, it, vi } from 'vitest';
+import { Contents, Doc } from '../src/model';
+import { ENERGY_DEFAULTS, EnergyData, plotFromBox, putEnergy } from '../src/design/energy';
+import { POINTS } from '../src/editor/arrange';
+import { repeatGroups } from '../src/chem/polymer';
+import { bracketsAround, shapeBox } from '../src/objects';
+import { countElectrons } from '../src/chem/electrons';
+import { captionTexts, structures } from '../src/cli/ops';
+import { boxBook, newChartBox } from '../src/sheet/chart-box';
+
+const L = 14.4;
+
+describe('the text of a chart', () => {
+  it('has its series\' names, without the data under them being read', () => {
+    const box = newChartBox('column', 200, 120, [['Catalyst', 'Yield (%)'], ['A', '78'], ['B', '85']]);
+    const s = box.chart.series[0];
+    // (a far cell in use: the series are over many cells, nearly all empty)
+    const cells = box.cells.map((r) => [...r]);
+    while (cells.length < 20_000) cells.push([]);
+    cells.push(['', '1']);
+    box.chart.series = Array.from({ length: 300 }, (_, i) => ({ ...s, y: '=Sheet1!$B$2:$B$20001', x: '=Sheet1!$A$2:$A$20001', ...(i ? { name: `Run ${i}` } : {}) }));
+    const doc = new Doc();
+    doc.edit('Chart', () => { doc.addShape({ kind: 'chart', x1: 0, y1: 0, x2: 200, y2: 120, chart: { ...box, cells } } as never); });
+    const read = vi.spyOn(boxBook([...doc.shapes.values()][0].chart!).sheet.values, 'get');
+    const texts = captionTexts(doc);
+    expect(read.mock.calls.length).toBeLessThan(1000);
+    read.mockRestore();
+    expect(texts).toEqual(expect.arrayContaining(['Yield (%)', 'Run 1', 'Run 299']));
+  });
+});
+
+describe('a contracted ligand kept as its anion', () => {
+  const complex = (charge: number, label: string, group: string | undefined, n: number) => {
+    const doc = new Doc();
+    let m = 0;
+    doc.edit('Draw', () => {
+      m = doc.addAtom(0, 0, 26, charge ? { charge } : {}).id;
+      for (let i = 0; i < n; i++) {
+        const a = doc.addAtom(Math.cos((i * 2 * Math.PI) / n) * L, Math.sin((i * 2 * Math.PI) / n) * L, 6, { label, ...(group ? { group } : {}) });
+        doc.addBond(a.id, m, 1);
+      }
+    });
+    const c = countElectrons(doc, m)[0];
+    return { oxidation: c.oxidation, dn: c.dn, electrons: c.electrons, charge: c.charge };
+  };
+  it('gives its charge to the bond it shares, not to the metal as well', () => {
+    // Fe(acac)3 is iron(III) acetylacetonate (CAS 14024-18-1), d5; each acac is an LX ligand (J. Chem.
+    // Educ. 2014, 91, 807), so 8 + 3 × 3 = 17 electrons
+    const iron3 = { oxidation: 3, dn: 5, electrons: 17, charge: 0 };
+    expect(complex(3, 'acac', '[O-]C(C)=CC(C)=O', 3)).toEqual(iron3);
+    expect(complex(3, 'acac', 'O=C(C)C=C(C)[O-]', 3)).toEqual(iron3);
+    // (the same complex drawn with neither charge)
+    expect(complex(0, 'acac', 'OC(C)=CC(C)=O', 3)).toEqual(iron3);
+    expect(complex(0, 'acac', undefined, 3)).toEqual(iron3);
+    // salen is a dianion, L2X2: [Fe(salen)]+ is iron(III)
+    expect(complex(3, 'salen', '[O-]c1ccccc1C=NCCN=Cc1ccccc1[O-]', 1)).toMatchObject({ oxidation: 3, charge: 1 });
+  });
+});
+
+/** CH3-[CH2]n-CH3 drawn flat with square brackets `tall` points past the CH2 above and below. */
+function chain(label: string, tall: number): Contents {
+  const d = new Doc();
+  d.edit('Draw', () => {
+    const a = [0, 1, 2].map((i) => d.addAtom(i * L, 0, 6).id);
+    d.addBond(a[0], a[1], 1); d.addBond(a[1], a[2], 1);
+    const [l, r] = bracketsAround({ x1: L - 5, y1: -tall, x2: L + 5, y2: tall }, 'square');
+    d.addShape(l); d.addShape({ ...r, repeat: label });
+  });
+  return d.contents();
+}
+
+describe('repeat brackets of two structures at one level of an energy diagram', () => {
+  const diagram = (tall: number) => {
+    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 12, drawn: chain(n, tall) }, { label: 'P', g: -5 - i }] })) };
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Energy', () => { id = putEnergy(doc, POINTS, data, { x: 100, y: 100 }); });
+    const again = () => doc.edit('Energy', () => {
+      const s = doc.shapes.get(id)!, e = structuredClone(s.energy!);
+      e.paths[0].points[2].g = -9;
+      putEnergy(doc, POINTS, e, plotFromBox(shapeBox(s), s.energy!, doc.style.bondLength).at, id);
+    });
+    return { doc, id, again };
+  };
+  // (what the diagram keeps of each, and how many atoms each pair of brackets on it is round)
+  const formulas = async (doc: Doc, id: number) => (await Promise.all(doc.shapes.get(id)!.energy!.paths.map((p) => { const d = new Doc(); d.restoreContents(structuredClone(p.points[1].drawn!)); return structures(d); }))).map((s) => s[0].formula);
+  const held = (doc: Doc) => repeatGroups(doc).map((g) => `${g.label.repeat}: ${g.inner.length}`).sort();
+  const BOTH = ['C6H14', 'C8H18'], ONE_EACH = ['4: 1', '6: 1'];
+
+  it('keep their counts when another level is changed, however tall they are', async () => {
+    for (const tall of [6, 17, 30]) {
+      const { doc, id, again } = diagram(tall);
+      expect(held(doc)).toEqual(ONE_EACH);
+      for (let i = 0; i < 2; i++) {
+        again();
+        expect(await formulas(doc, id)).toEqual(BOTH);
+        expect(held(doc)).toEqual(ONE_EACH);
+      }
+    }
+  });
+
+  it('keep them in a diagram saved with one structure over the other', async () => {
+    const { doc, id, again } = diagram(17);
+    // (as they were drawn before: the second one's atoms one bond length from the first one's)
+    doc.edit('Move', () => {
+      const [first, second] = doc.shapes.get(id)!.frame!.speciesAtoms!, y = (ids: number[]) => doc.atoms.get(ids[0])!.y;
+      const dy = y(first) - L - y(second);
+      const mark = [...doc.shapes.values()].filter((s) => s.kind === 'bracket').filter((s) => Math.abs((s.y1 + s.y2) / 2 - y(second)) < 1);
+      expect(mark).toHaveLength(2);
+      for (const s of mark) doc.updateShape(s.id, { y1: s.y1 + dy, y2: s.y2 + dy });
+      doc.moveAtoms(second, 0, dy);
+    });
+    expect(held(doc)).not.toEqual(ONE_EACH);
+    again();
+    expect(await formulas(doc, id)).toEqual(BOTH);
+    expect(held(doc)).toEqual(ONE_EACH);
+  });
+});

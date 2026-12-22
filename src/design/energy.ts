@@ -714,13 +714,16 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
           const bw = b.x2 - b.x1, bh = b.y2 - b.y1;
           let top2 = up < 0 ? yy - gap - bh : yy + gap;
           const at3 = (t2: number): Rect => ({ x1: x(k) - bw / 2, y1: t2, x2: x(k) + bw / 2, y2: t2 + bh });
-          for (let n = 0; n < 40 && !clear(at3(top2)); n++) top2 += up * 0.25 * L;
-          const r = at3(top2);
+          // (the room it takes: with its repeat brackets, which can reach far past its atoms. One structure's brackets
+          // over another's atoms would repeat those as well)
+          const room = withBrackets(drawn, b), roomAt = (t2: number): Rect => { const o = at3(t2); return { x1: o.x1 + room.x1 - b.x1, y1: o.y1 + room.y1 - b.y1, x2: o.x2 + room.x2 - b.x2, y2: o.y2 + room.y2 - b.y2 }; };
+          for (let n = 0; n < 40 && !clear(roomAt(top2)); n++) top2 += up * 0.25 * L;
+          const r = at3(top2), all = roomAt(top2);
           // (with the signs stuck to its atoms: a charge shown circled is a sign, not the atom's own label)
           const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1, true);
           (out.placed ??= new Map()).set(q, { x: r.x1 - b.x1, y: r.y1 - b.y1 });
-          taken.push(r);
-          drawnBoxes.push(r);
+          taken.push(all);
+          drawnBoxes.push(all);
           out.captions.push(...made.captions);
           out.shapes.push(...made.shapes);
           pushAll(out.atoms ??= [], made.atoms);
@@ -1567,6 +1570,17 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const bracketsOf = repeatBracketsOf(doc);
     const brackets = new Set<number>();
     const near = (p: number, q: number) => Math.abs(p - q) < 0.01;
+    // (each species' own brackets still where the drawing put them are its own, whatever atoms they are round: in a
+    // diagram where one structure lies over another, a pair can hold atoms of both, or only the other's)
+    const bracketFor = new Map<number, EnergyPoint>(), drawnBrackets = [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
+    if (drawnBrackets.length) for (const { q, d: off } of matched) {
+      const had = repeatBracketsIn(q.drawn!);
+      for (const o of q.drawn!.shapes) {
+        if (!had.has(o.id)) continue;
+        const sh = drawnBrackets.find((s) => !bracketFor.has(s.id) && near(s.x1 - off.x, o.x1) && near(s.y1 - off.y, o.y1) && near(s.x2 - off.x, o.x2) && near(s.y2 - off.y, o.y2));
+        if (sh) bracketFor.set(sh.id, q);
+      }
+    }
     for (const { q, found, parts, d: off, edited, byAtoms } of matched) {
       const c = q.drawn!;
       // (each atom on the diagram to the stored one it is a copy of, by where it sits in its piece)
@@ -1685,7 +1699,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       if (gone.length) changed = true;
       // (its repeat brackets, where they now are: moved, restyled, added or deleted by hand)
       const had = repeatBracketsIn(c), stored = c.shapes.filter((sh) => had.has(sh.id));
-      const live = bracketsOf(new Set(toDrawn.keys())).map((id) => doc.shapes.get(id)!);
+      const held = bracketsOf(new Set(toDrawn.keys())).filter((id) => !bracketFor.has(id));
+      const live = [...[...bracketFor].flatMap(([id, of]) => (of === q ? [id] : [])), ...held].map((id) => doc.shapes.get(id)!);
       for (const sh of live) brackets.add(sh.id);
       const rest = [...stored];
       const nowBrackets = live.length || old.energy?.repeatsDrawn ? live.map((sh) => {
@@ -2134,6 +2149,15 @@ export function contentsBox(c: Contents, L: number): Rect {
   return {
     x1: Math.min(...pts.map((p) => p.x)) - pad, y1: Math.min(...pts.map((p) => p.y)) - pad,
     x2: Math.max(...pts.map((p) => p.x)) + pad, y2: Math.max(...pts.map((p) => p.y)) + pad,
+  };
+}
+
+/** A drawn structure's box `b` with its repeat brackets in it. */
+function withBrackets(c: Contents, b: Rect): Rect {
+  const ids = repeatBracketsIn(c), at = c.shapes.filter((s) => ids.has(s.id));
+  return {
+    x1: Math.min(b.x1, ...at.flatMap((s) => [s.x1, s.x2])), y1: Math.min(b.y1, ...at.flatMap((s) => [s.y1, s.y2])),
+    x2: Math.max(b.x2, ...at.flatMap((s) => [s.x1, s.x2])), y2: Math.max(b.y2, ...at.flatMap((s) => [s.y1, s.y2])),
   };
 }
 

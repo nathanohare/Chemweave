@@ -35,7 +35,7 @@ import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } fro
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { markupRuns } from '../render/chart-draw';
-import { boxData } from '../sheet/chart-box';
+import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -1106,8 +1106,8 @@ export function captionTexts(doc: Doc): string[] {
     if (chart) try {
       const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
       for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title)]) texts.push([{ text: t }]);
-      // (the titles first: the series of a chart with no axes can't be worked out)
-      for (const s of boxData(chart)) texts.push([{ text: s.name ?? '' }]);
+      // (the names alone: the data they are of is not text, and can be far more of it than the file has)
+      for (const name of boxSeriesNames(chart)) texts.push([{ text: name }]);
     } catch { /* what was read of it */ }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)

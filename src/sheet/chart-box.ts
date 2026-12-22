@@ -5,7 +5,7 @@
 // PowerPoint files as their own charts, with the workbook embedded for their Edit Data.
 
 import { Workbook, type Sheet } from './workbook';
-import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
+import { Chart, ChartKind, SeriesData, chartData, seriesNames, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { mapRefs } from './formula';
@@ -93,6 +93,12 @@ export function boxBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
 export function boxData(b: ChartBox): SeriesData[] {
   const { wb, sheet } = boxBook(b);
   return chartData(wb, sheet, b.chart);
+}
+
+/** The names of its series, without reading their data. */
+export function boxSeriesNames(b: ChartBox): string[] {
+  const { wb, sheet } = boxBook(b);
+  return seriesNames(wb, sheet, b.chart);
 }
 
 /** What is typed in each cell of a sheet, as a box keeps it (trailing empty rows and cells left off). */

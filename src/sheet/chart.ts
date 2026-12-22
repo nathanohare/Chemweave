@@ -407,6 +407,7 @@ function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHid
   if (parts) {
     const out: T[] = [];
     for (const part of parts) {
+      if (out.length >= MAX_REF_CELLS) break;
       const got = refRead(wb, part, home, showHidden, leaveOut, read);
       if (!got) return null;
       for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
@@ -662,6 +663,28 @@ function labelLooks(wb: Workbook, text: string | undefined, home: Sheet, into: M
     }
   }
   return seen;
+}
+
+/**
+ * The names of a chart's series alone, as chartData reads them, without their data: "Series 1" for one with none.
+ * Of all the names together, no more cells are read than one reference may have, nor more than MAX_LEVEL_CHARS
+ * characters; a series past that has only its number.
+ */
+export function seriesNames(wb: Workbook, home: Sheet, chart: Chart): string[] {
+  let cells = 0, chars = 0;
+  return chart.series.map((s, i) => {
+    let name = s.name ?? '';
+    if (nameIsRef(s)) {
+      const got = cells < MAX_REF_CELLS ? refRead(wb, name, home, true, undefined, (v, at, row, col) => {
+        if (cells++ >= MAX_REF_CELLS || chars > MAX_LEVEL_CHARS) return '';
+        const t = cellText(at, row, col, v);
+        chars += t.length;
+        return t;
+      }) : null;
+      name = cells > MAX_REF_CELLS || chars > MAX_LEVEL_CHARS ? '' : (got ?? []).join(' ');
+    }
+    return name || `Series ${i + 1}`;
+  });
 }
 
 /** The series of a chart with their numbers read from the sheets, less the rows a dashboard's `mask` leaves out. */

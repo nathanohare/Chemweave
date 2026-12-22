@@ -585,6 +585,24 @@ export function genericMetalNotes(doc: Doc, atoms: Iterable<number>): string[] {
   return out;
 }
 
+/** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
+function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefined {
+  if (!a.label) return undefined;
+  const asClass = LABEL_CLASS[a.label];
+  const lib = asClass ? undefined : ligandByAbbr(a.label);
+  const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
+  return cls && (nameStandsForGroup(a) || (!cls.hapto && cls.l + cls.x > 1 && sameDonorAtoms(a))) ? cls : undefined;
+}
+
+/**
+ * The charge of the anion kept in a contracted ligand counted by its name (acac over [O-]C(C)=CC(C)=O), one for
+ * each bond it shares at most: the X it gives is that charge, so the metal's own + is not counted on top of it.
+ */
+function keptAnion(a: Atom): number {
+  const x = a.group ? knownClass(a)?.x ?? 0 : 0;
+  return x ? Math.max(-x, Math.min(0, ionCharge({ ...a, charge: 0 }))) : 0;
+}
+
 /**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
@@ -615,7 +633,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const a = doc.atoms.get(m)!;
     return [m, unclearCharge(a) ? 0 : ionCharge(a.label ? { ...a, label: a.label.trim() } : a)];
   }));
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0)); };
+  const keptAnions = new Map([...frag].flatMap((id) => { const a = doc.atoms.get(id)!; return a.group && !isMetalId.has(id) ? [[id, keptAnion(a)] as const] : []; }));
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : (a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -771,10 +790,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a contracted label is read by the group it keeps first: its name stands for a class only
       // when the group is that ligand, or, for a chelate, has the same donor atoms: an iPr pincer
       // under the label PNP is still the three-site pincer; Ind over a propyl group is a σ-alkyl)
-      const asClass = LABEL_CLASS[a.label];
-      const lib = asClass ? undefined : ligandByAbbr(a.label);
-      const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
-      const known = cls && (nameStandsForGroup(a) || (!cls.hapto && cls.l + cls.x > 1 && sameDonorAtoms(a))) ? cls : undefined;
+      const known = knownClass(a);
       if (known) {
         // A chelate of donors only (dppm, dppe) drawn to several metals gives its donors across them,
         // not all of them to each: L₂ over two metals is one L each (μ-dppm), over three one each as
