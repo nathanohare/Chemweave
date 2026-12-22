@@ -167,8 +167,8 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
       ta.focus();
     });
     ta.addEventListener('input', draw);
-    // Enter puts it in (Shift+Enter for a new line in the box)
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+    // Enter puts it in (Shift+Enter for a new line in the box; one that accepts an input method's word is the method's own)
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); form.requestSubmit(); } });
 
     let finished = false;
     const done = (v: EquationChoice | null) => {

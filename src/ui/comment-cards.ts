@@ -116,6 +116,8 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   };
   box.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    // (Enter and Escape while an input method puts a word together are the word's)
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); finish(!value && !!read().text.trim()); }
   });
@@ -191,7 +193,7 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
   ta.addEventListener('click', close);
   ta.addEventListener('select', () => { if (!current()) close(); });
   ta.addEventListener('keydown', (e) => {
-    if (list.hidden || !items.length) return;
+    if (list.hidden || !items.length || e.isComposing || e.keyCode === 229) return;
     if (!current() || ['Home', 'End', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.key)) { close(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; show(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(items[at]); }

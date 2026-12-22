@@ -42,7 +42,7 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 - The arrow beside **Bullets** opens the **Bullet Library**, to choose the bullet of the selected items. **Multilevel List** sets how each level of a numbered list is numbered (1. a. i., 1. 1.1. 1.1.1., I. A. 1., Step 1. a. i. and others).
 - **Tabs…** sets tab stops for the selected paragraphs: left, center, right or decimal, with a leader (dots, dashes or a line up to the stop) if you want one. After the last stop, tabs go to the document's default tab stops, every 0.5 in unless you change **Default tab stops** in the same window; a Word, RTF or OpenDocument file keeps its own. In a text box, table cell, footnote or header, **Tabs…** sets the stops of the paragraphs there. With the ruler showing (**View** tab ▸ **Ruler**), a click on the ruler sets a stop, and the paragraph's indents can be dragged there.
 - The small arrow in the corner of a ribbon group (its dialog box launcher) opens all of that group's settings. Its pin button docks the box in the right-hand panel so it stays open while you work.
-- **Borders** (the ▦ ▾ button on the **Home** tab) puts lines above, below, beside or around the selected paragraphs, as Word's Borders menu. Choosing a side again removes it. **Borders and Shading…** sets the kind of line, its width and color, and a shading color; the shading button beside it shades paragraphs quickly. Paragraphs one after another with the same borders share one box.
+- **Borders** (the ▦ ▾ button on the **Home** tab) puts lines above, below, beside or around the selected paragraphs, as Word's Borders menu. Choosing a side again removes it. **Borders and Shading…** sets the kind of line, its width and color, and a shading color; a ticked side or shading goes on every selected paragraph, and one that already has it keeps its own line or color unless you change the line or color there, so changing only the shading keeps every side's own line. When only some of the selected paragraphs have a side or shading, its box shows a dash, and they stay as they are until you tick or clear it. The shading button beside it shades paragraphs quickly. Paragraphs one after another with the same borders share one box.
 - **Sort** (A↓Z) puts the selected paragraphs in order (as text, numbers or dates, by the whole paragraph or by a field cut at tabs or commas), or, with the cursor in a table, the table's rows by a column. Lines made with Shift+Enter stay with their paragraph. A heading row stays at the top; rows with cells merged down can't be sorted.
 
 ## Styles
@@ -51,7 +51,7 @@ The **Home** tab has **Normal**, **Title**, **Heading 1–3** and **Caption**. S
 
 To change a style, click the small arrow in the corner of **Styles** (or the **Format** panel on the right). Change the font, size, bold, spacing and so on, and every paragraph in that style follows, also in table cells, text boxes, notes, headers and footers, apart from anything you formatted by hand.
 
-- **Match This Paragraph** makes the style look like the paragraph the cursor is in.
+- **Match This Paragraph** makes the style look like the paragraph the cursor is in, with its borders and shading.
 - **Reset Style** puts the style back as it first was.
 - The **Styles pane** (Ctrl+Alt+Shift+S, or the last button of the Styles group) lists every paragraph and character style, with Heading 4 to 9 and your own. Apply, change and make new ones there.
 

@@ -396,6 +396,8 @@ export class DocFind {
     const k = e.key.toLowerCase();
     // the document's own keys don't act while typing here
     e.stopPropagation();
+    // (Enter and Escape while an input method puts a word together are the word's)
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') { e.preventDefault(); this.close(); return; }
     if (ctrl && k === 'f') { e.preventDefault(); this.findBox.focus(); this.findBox.select(); return; }
     if (ctrl && k === 'h') { e.preventDefault(); this.showReplace(true); return; }

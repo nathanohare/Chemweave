@@ -51,7 +51,7 @@ export function parseQuickParts(v: unknown): QuickPart[] {
  * The selected text as a Quick Part: its words and look, and the look of each of its paragraphs
  * (figures and fields left out, as they belong to the document they are in).
  */
-export function partFromSelection(t: DocText, start: number, end: number, name: string): QuickPart | null {
+export function partFromSelection(t: Pick<DocText, 'runs' | 'paras'>, start: number, end: number, name: string): QuickPart | null {
   if (end <= start) return null;
   const text = rt.plainText(t.runs);
   const sliced = rt.sliceRuns(t.runs, start, end).filter((r) => r.obj === undefined);

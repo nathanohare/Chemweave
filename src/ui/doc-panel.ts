@@ -13,6 +13,7 @@ import {
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numberFirstPage, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
+import { cleanBorders } from '../document/para-borders';
 import { spanOf } from '../table';
 import * as rt from '../richtext';
 import { fitParas, paraAt, paraCount } from '../text/paragraphs';
@@ -393,6 +394,11 @@ export class DocPanel {
       indent: p.indent ?? 0,
       firstLine: p.firstLine ?? 0,
       keepNext: !!p.keepNext,
+      keepLines: p.keepLines,
+      noWidow: p.noWidow,
+      rtl: p.rtl,
+      border: cleanBorders(p.border),
+      shade: p.shade,
     };
     this.change('Change Style', (t) => modifyStyle(t, next));
   }
