@@ -18,10 +18,10 @@ import type { Arrow, Atom, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
-import { electronsOf, OCTET, type Electrons } from './atom-electrons';
-import { groupNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { circledShift, electronsOf, OCTET, sharedOrders, type Electrons } from './atom-electrons';
+import { groupNumber, hasImplicitH, implicitHydrogens, valenceOfBonds } from './elements';
 import { heldAtoms } from './hydrogens';
-import { makePin, shapeAxis } from './pins';
+import { makePin, RADICAL_IONS, shapeAxis, symbolOwner } from './pins';
 import { atomLabelGraph } from './labels';
 import type { Measure } from '../editor/arrange';
 import { ARROW_GAP_MAX, arrowPath, behindLabel, hybridPair, bondDirs, nearSide, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, pairWay, placedSign, symbolAt, symbolShown, unpairedOn, widePair, withoutCharge } from './mechanism';
@@ -244,19 +244,21 @@ export function morePairs(doc: Doc, m: Measure, id: number, more: number, loose?
 function headElectrons(doc: Doc, id: number): Electrons | null {
   const a = doc.atoms.get(id)!;
   if (!a.label || a.multi || a.attach) return null;
-  let ext = 0;
-  for (const bid of doc.adj.get(id) ?? []) ext += doc.bonds.get(bid)!.order;
-  const g = atomLabelGraph(a, Math.round(ext)), head = g?.atoms[0];
+  // (a hydrogen or ionic bond takes none of its electrons; one to a metal is counted as any other)
+  const { orders, given } = sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0 };
+  const g = atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)
   if (!g || !head || head.dummy || head.aromatic || head.z !== a.z) return null;
   const group = groupNumber(head.z);
   if (group === null || group < 13) return null;
-  let bonds = Math.round(ext);
+  let bonds = valenceOfBonds(orders, head.z);
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) bonds += b.order;
   const v = group - 10, charge = (head.charge ?? 0) || a.charge;
   // (a label that leaves its hydrogens unsaid still has them: the three of Me)
   const h = head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, bonds, charge) : 0);
-  return { v, h, bonds, nb: v - charge - bonds - h };
+  // (the N of an NH in a ring drawn with a circle)
+  bonds += circledShift(head.z, orders, v - charge - bonds - h - (a.radical === 'doublet' ? 1 : 0));
+  return { v, h, bonds, nb: v - charge - bonds - h - given };
 }
 
 /** How many lone pairs an atom really has as it is drawn (0 where its electrons can't be told: a metal, a label that can't be read). */
@@ -308,6 +310,8 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   if (!a || !e) return false;
   if (unpairedOn(doc, id) === 1) {
     for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
+    // (a •+ or •− shows the unpaired electron too)
+    for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && symbolOwner(doc, s) === id) doc.removeShape(s.id);
     doc.updateAtom(id, { radical: undefined });
     charge(id, a.charge - 1);
     return true;

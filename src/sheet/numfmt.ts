@@ -40,6 +40,18 @@ export function generalNumber(n: number): string {
 }
 
 /**
+ * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where the cell is
+ * long enough for it, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
+ */
+export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: { w: number; h: number; line: number }, widthOf: (text: string) => number): string {
+  const a = (rotate * Math.PI) / 180, stacked = rotate === 255;
+  const room = stacked ? cell.h : Math.min(cell.w / Math.max(1e-6, Math.abs(Math.cos(a))), cell.h / Math.max(1e-6, Math.abs(Math.sin(a))));
+  const long = (t: string) => (stacked ? t.length * cell.line : widthOf(t));
+  if (long(text) <= room) return text;
+  return (!fmt || /^general$/i.test(fmt) ? generalFitting(n, (t) => long(t) <= room) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, long('#')))));
+}
+
+/**
  * A number in the General format, shortened to fit its column as Excel does: fewer decimals
  * first, then a power of ten. Null when even that doesn't fit (the cell then shows ###).
  */
