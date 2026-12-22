@@ -336,7 +336,7 @@ export function ringCarbonCharge(a: Atom): number {
   for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
   const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
-  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open, g.bonds) === 0 ? a.charge : 0);
 }
 
 /**
