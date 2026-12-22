@@ -409,14 +409,42 @@ function namedChar(name: string): string | null {
 /** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
 const TITLE_TAG = /<\/?(?:i|b|u|a(?=\s)|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>|<\/a>/gi;
 
+const SUPER: Record<string, string> = { ...Object.fromEntries([...'0123456789'].map((d, i) => [d, '⁰¹²³⁴⁵⁶⁷⁸⁹'[i]])), '+': '⁺', '-': '⁻', '−': '⁻', '–': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
+
 /**
- * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", also with its
+ * A superscript as plain text, so an exponent or a charge doesn't run into the number before it:
+ * 10⁶, SO4²⁻, ¹³C. Letters and signs with no raised form stay on the line (4th, ΔG‡), after a ^ (`caret`) where there are digits too.
+ */
+function superText(s: string, caret = '^'): string {
+  const t = s.trim();
+  if (!/[a-hj-mo-z]/i.test(t.replace(/[ni]/g, ''))) return t.replace(/[-0-9+−–=()ni]/g, (c) => SUPER[c]);
+  return /\d/.test(t) ? caret + t : t;
+}
+
+/** The superscripts of a title's tags as plain text (superText): HTML's sup, and the last part of MathML's msup and msubsup. The other tags stay. */
+function raiseTags(text: string): string {
+  const bare = (x: string) => x.replace(/<[^<>]*>/g, '');
+  return text
+    .replace(/<(?:[a-z]+:)?sup(?:\s[^<>]*)?>((?:(?!<\/?(?:[a-z]+:)?sup\b)[\s\S])*)<\/(?:[a-z]+:)?sup\s*>/gi, (_m, x: string) => superText(bare(x)))
+    .replace(/<(?:[a-z]+:)?m(?:sub)?sup(?:\s[^<>]*)?>((?:(?!<\/?(?:[a-z]+:)?m(?:sub)?sup\b)[\s\S])*)<\/(?:[a-z]+:)?m(?:sub)?sup\s*>/gi, (_m, x: string) => {
+      // (where its last part starts)
+      let depth = 0, last = 0;
+      for (const t of x.matchAll(/<(\/?)[^<>]*?(\/?)>/g)) {
+        if (t[1]) depth--;
+        else { if (!depth) last = t.index; if (!t[2]) depth++; }
+      }
+      return bare(x.slice(0, last)) + superText(bare(x.slice(last)));
+    });
+}
+
+/**
+ * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
  */
 export function plainTitle(text: string): string {
   // (the entities first, one at a time; the x on each side keeps one that is a space)
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
-  return decoded.replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
+  return raiseTags(decoded).replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
 }
 
 /** Text without the HTML tags and entities Crossref titles can carry (<i>, <sub>, &amp;). */
@@ -451,7 +479,7 @@ export function fromCrossref(m: Json): Reference {
   const full = arr(m['container-title']).map(str).filter(Boolean);
   return cleanRef({
     type, authors,
-    title: stripTags(str(arr(m.title)[0])),
+    title: stripTags(raiseTags(str(arr(m.title)[0]))),
     journal: stripTags(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
     volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
@@ -514,9 +542,12 @@ function latexChar(name: string): string | undefined {
 const LATEX_ESCAPED = '%_#$&{}';
 const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 'æ', AE: 'Æ', l: 'ł', L: 'Ł', aa: 'å', AA: 'Å', i: 'ı' };
 
+/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a command or one character. */
+const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}]))/g;
+
 /**
- * BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $\alpha$ → α, \% → %, and scripts
- * on the line ($_2$ → 2, $^{13}$C → 13C), other commands, math signs and braces dropped.
+ * BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $\alpha$ → α, \% → %, subscripts
+ * on the line ($_2$ → 2) and superscripts raised ($^{13}$C → ¹³C, $10^6$ → 10⁶), other commands, math signs and braces dropped.
  */
 export function delatex(text: string): string {
   let t = text.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
@@ -532,13 +563,14 @@ export function delatex(text: string): string {
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
   // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
-  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(/[\^_]/g, '')
+  const raised = (_m: string, group?: string, one?: string) => superText((group ?? one ?? '').replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_]/g, ''), '\ue007');
+  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
     .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
-  t = t.replace(/\$\$?([^$]*)\$\$?/g, math);
+  t = t.replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
-  return t.replace(/[{}]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\s+/g, ' ').trim();
+  return t.replace(/[{}]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\ue007/g, '^').replace(/\s+/g, ' ').trim();
 }
 
 /** A DOI or web address from BibTeX: as it is, but for the characters LaTeX has to escape ({\_}, \%, $<$, \url{…}). */

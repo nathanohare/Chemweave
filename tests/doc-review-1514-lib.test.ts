@@ -99,7 +99,7 @@ describe('titles with tags', () => {
   });
   it('from a reference manager\'s citation and a RIS file are plain text too', () => {
     const csl = { id: 'x', type: 'article-journal', title: '<span class="nocase">Ring</span> <sup>13</sup>C', 'container-title': 'J. <i>Test</i>' };
-    expect(refFromCsl(csl)).toMatchObject({ title: 'Ring 13C', journal: 'J. Test' });
+    expect(refFromCsl(csl)).toMatchObject({ title: 'Ring ¹³C', journal: 'J. Test' });
     expect(parseRis('TY  - JOUR\nTI  - CO<sub>2</sub>\nER  - ')[0].title).toBe('CO2');
     expect(parseBibtex('@article{a, title = {CO<sub>2</sub> <i>in situ</i>}, journal = {J. <i>Test</i>}}')[0]).toMatchObject({ title: 'CO2 in situ', journal: 'J. Test' });
   });

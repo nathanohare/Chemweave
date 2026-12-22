@@ -16,3 +16,4 @@ Fixed: Document: in a protected document, pictures, text boxes and tables in hea
 Fixed: Document: Convert Text to Table keeps the page break before the first paragraph.
 Fixed: Document: Convert Text to Table and Convert to Text keep bullets, numbers, styles, indents and spacing.
 Fixed: Files: a saved web page or text file with an SVG drawing near its start is inserted as a file and is no longer taken for a picture.
+Fixed: Spreadsheet: a rotated number too long for its cell shows #### or fewer decimals, as in a narrow column, instead of losing its minus sign or first digits. The same goes for the picture of an embedded workbook.

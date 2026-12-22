@@ -9,7 +9,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { cleanPara, editParas, fitParas, paraAfterDeleted, paraCount } from '../text/paragraphs';
+import { editParas, fitParas, paraAfterDeleted, withMarksOf, paraCount } from '../text/paragraphs';
 
 export type RevKind = 'ins' | 'del';
 
@@ -247,7 +247,7 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   // when accepting, inserted text when rejecting); a change only partly inside is cut at the edge
   const lo = Math.max(0, start), hi = Math.min(text.length, end);
   const out: TextRun[] = [];
-  const gone: [number, number][] = [];
+  const gone: Cut[] = [];
   let at = 0;
   for (const r of runs) {
     const len = r.text.length;
@@ -255,7 +255,7 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
     const rev = b > a ? parseRev(r.rev) : null;
     if (!rev) { out.push(r); at += len; continue; }
     if (a > at) out.push({ ...r, text: r.text.slice(0, a - at) });
-    if ((rev.kind === 'del') === accept) gone.push([a, b]);
+    if ((rev.kind === 'del') === accept) gone.push([a, b, !accept]);
     else { const { rev: _r, ...rest } = r; out.push({ ...rest, text: r.text.slice(a - at, b - at) }); }
     if (at + len > b) out.push({ ...r, text: r.text.slice(b - at) });
     at += len;
@@ -263,19 +263,22 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone) };
 }
 
+/** A stretch of text taken away, and whether it was put in with Track Changes (not text the document had). */
+type Cut = [from: number, to: number, put: boolean];
+
 /**
  * The paragraphs' styles once the text in each of `gone` (in order, not overlapping) is taken
  * away, as cutting each from the end back does (text/paragraphs.ts editParas): paragraphs that a
  * cut joins take the style of the first, which also takes the index entries and marked citations
- * of the last; one left whole after paragraphs cut whole keeps its own.
+ * of the last; one left whole after paragraphs cut whole keeps its own, with the marks of those that
+ * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed).
  */
-function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]): ParaStyle[] {
+function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[] {
   if (!gone.length) return paras;
   // (runs side by side, a line and its line break in another look, are one cut)
-  gone = gone.reduce<[number, number][]>((out, [a, b]) => {
+  gone = gone.reduce<Cut[]>((out, [a, b, put]) => {
     const last = out[out.length - 1];
-    if (last && last[1] === a) last[1] = b;
-    else out.push([a, b]);
+    if (last && last[1] === a) { last[1] = b; last[2] &&= put; } else out.push([a, b, put]);
     return out;
   }, []);
   // each cut's first and last paragraph, in one walk over the line breaks
@@ -289,7 +292,8 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]
     if (b <= a) continue;
     const base = ps[a]!, last = ps[b];
     const whole = last && (gone[i][0] === 0 || text[gone[i][0] - 1] === '\n') && text[gone[i][1] - 1] === '\n';
-    ps[a] = whole ? paraAfterDeleted(base, last) : last && (last.marks || last.xe || last.ta) ? cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(last.marks ?? [])])], xe: [...(base.xe ?? []), ...(last.xe ?? [])], ta: [...(base.ta ?? []), ...(last.ta ?? [])] }) : base;
+    const marked = whole && (gone[i][2] || b - a === gone[i][1] - gone[i][0]) ? ps.slice(a, b) : [];
+    ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
   return ps.filter((p): p is ParaStyle => p !== null);
@@ -639,11 +643,11 @@ function cutGone<T extends Revisable>(t: T, left: (r: TextRun) => boolean): T {
   if (!t.runs.some((r) => r.rev)) return t;
   const text = rt.plainText(t.runs);
   const out: TextRun[] = [];
-  const gone: [number, number][] = [];
+  const gone: Cut[] = [];
   let at = 0;
   for (const r of t.runs) {
     const len = r.text.length;
-    if (r.rev && left(r)) gone.push([at, at + len]);
+    if (r.rev && left(r)) gone.push([at, at + len, parseRev(r.rev)?.kind === 'ins']);
     else out.push(r);
     at += len;
   }

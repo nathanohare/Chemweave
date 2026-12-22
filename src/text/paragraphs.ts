@@ -171,6 +171,13 @@ export function paraAfterDeleted(first: ParaStyle, left: ParaStyle): ParaStyle {
   return cleanPara(p);
 }
 
+/** A paragraph's style with the bookmarks, index entries and marked citations of others that are now part of it. */
+export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefined)[]): ParaStyle {
+  const from = others.filter((o): o is ParaStyle => !!(o?.marks || o?.xe || o?.ta));
+  if (!from.length) return p;
+  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])], ta: [...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])] });
+}
+
 /**
  * The paragraph styles after the text between `start` and `end` is replaced by `inserted`.
  * Paragraphs joined by the change keep the style of the first one (one left whole, when those
@@ -184,14 +191,19 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const breaks = paraCount(inserted) - 1;
   // (the change starts at a paragraph's start; it ends at a later one's, whose text is all left)
   const atStart = start === 0 || text[start - 1] === '\n', restWhole = b > a && text[end - 1] === '\n';
-  if (atStart && restWhole && !inserted) return [...all.slice(0, a), paraAfterDeleted(all[a], all[b]), ...all.slice(b + 1)];
+  // (empty paragraphs deleted before one: Enter at its start left its marks on them, and Backspace puts them back)
+  const kept = (): ParaStyle => {
+    const left = paraAfterDeleted(all[a], all[b]);
+    return b - a === end - start ? withMarksOf(left, ...all.slice(a, b)) : left;
+  };
+  if (atStart && restWhole && !inserted) return [...all.slice(0, a), kept(), ...all.slice(b + 1)];
   // text put in that ends in a line break: what comes after it starts a paragraph of its own
   const endsLine = inserted.endsWith('\n'), apart = endsLine && restWhole;
   // (typed over paragraphs selected whole: in the one left, as when they are deleted first)
   const over = atStart && restWhole && !breaks;
-  let base = over ? paraAfterDeleted(all[a], all[b]) : all[a];
+  let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
-  if (b > a && !apart && !over && (all[b]?.marks || all[b]?.xe || all[b]?.ta)) base = cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(all[b].marks ?? [])])], xe: [...(base.xe ?? []), ...(all[b].xe ?? [])], ta: [...(base.ta ?? []), ...(all[b].ta ?? [])] });
+  if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
   const carry = (): ParaStyle => {
     const p = { ...base };
     delete p.cont;
