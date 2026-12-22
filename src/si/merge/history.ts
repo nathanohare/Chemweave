@@ -22,7 +22,7 @@ import { differences, newState, State, type Change, type Conflict, type Decision
 import { HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
-import { changesOf, decisionOn, type DecisionDraft, type Draft } from './record';
+import { changesOf, decisionOn, restoring, type DecisionDraft, type Draft } from './record';
 import { hashText, isObj, isValue, regOf, type Reg } from './registers';
 
 export const HISTORY_VERSION = 1;
@@ -67,6 +67,8 @@ export function addEntry(s: State, me: Author, what: Partial<Draft> & { decision
   // (what waited when the whole project was put back is decided by that)
   const open = what.restored === undefined ? [] : s.conflicts.filter((c) => c.state === 'open');
   if (what.restored !== undefined) e.restored = what.restored;
+  // (one that could not be read again must never get into a project)
+  if (!readEntry(e)) throw new Error('This change can’t be written into the project’s history.');
   s.add(e);
   if (open.length) {
     const still = new Set(s.conflicts.filter((c) => c.state === 'open').map((c) => c.id));
@@ -75,6 +77,20 @@ export function addEntry(s: State, me: Author, what: Partial<Draft> & { decision
   }
   return e;
 }
+
+/**
+ * Put the whole project back to its version `count` (after that many entries), and close what
+ * waits: what everyone has then stays, and the other side of each is in the history. Gives the
+ * files that were not kept, which stay as they are now.
+ */
+export function restore(h: Pick<History, 'state'>, me: Author, count: number, blobs: Blobs): string[] {
+  const s = h.state, { missing, ...back } = restoring(s, me.who, stateAt(s, count), blobs);
+  addEntry(s, me, { ...back, restored: count ? s.entries[count - 1].id : '' });
+  // (one closed can bring up the next; what is only to be checked is closed by saying that it is right)
+  for (let n = 0, open = openIn(s); open.length && n < 99; n++, open = openIn(s)) addEntry(s, me, { decisions: [decisionOn(s, open[0], open[0].kind === 'check' ? 'accept' : 'reject')] });
+  return missing;
+}
+const openIn = (s: State): Conflict[] => s.conflicts.filter((c) => c.state === 'open');
 
 /** An entry that makes the project, as `me` has it, exactly `now`. */
 function commit(s: State, me: Author, draft: Draft, now: Items): Entry | null {

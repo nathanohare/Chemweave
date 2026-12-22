@@ -184,14 +184,14 @@ export const splitAt = (at: string): { dir: string; name: string } => { const i 
 
 /** A table as its parts' texts: `cols` and cells are "-" where it has none ("columns" missing: null). */
 export interface Grid { cols: string[]; rows: string[][]; head: string | null }
-const MOST_FILLED = 20_000;
 export function gridOf(text: string): Grid | null {
   const { holder, v } = jsonValue(text);
   if (!Array.isArray(v) || !v.every(Array.isArray)) return null;
   const rows = v as unknown[][], columns = holder.columns, own = Array.isArray(columns) ? columns : [];
   const n = [own, ...rows].reduce((m, r) => Math.max(m, r.length), 0);
+  const all = own.length + rows.reduce((m, r) => m + r.length, 0);
   // (filled up, it would be many times what it is: such a table is one piece, as it is)
-  if (n * (rows.length + 1) - own.length - rows.reduce((m, r) => m + r.length, 0) > MOST_FILLED) return null;
+  if (n * (rows.length + 1) - all > 100 + 4 * all) return null;
   const fill = (l: readonly unknown[]): string[] => Array.from({ length: n }, (_, i) => (i < l.length ? oneText(l, i) : '-'));
   return { cols: fill(own), rows: rows.map(fill), head: !('columns' in holder) ? null : Array.isArray(columns) ? '@list' : jsonText(holder, 'columns', columns) };
 }
@@ -371,12 +371,12 @@ export class State {
     }
     return out;
   }
-  /** Going back on resolving a thread does nothing when the field was flagged again meanwhile: its comment has no place to go back to. */
+  /** Going back on resolving a thread does nothing when the field was flagged again meanwhile, or its being empty was agreed to: its comment has no place to go back to. */
   isVoid(v: Ver): boolean {
     const { undo } = v;
     if (undo?.reg.type !== 'resolved' || undo.value === null || !flagIn(undo.value)) return false;
     const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
-    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && x.value !== null && replaces(x, was) && !hasSeen(x.entry, v.entry!));
+    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!));
   }
   /** The versions of a register that waited for a decision when someone deleted what it is in, and that they did not have before them: nobody decided about those. */
   #waitingFor(e: Entry, key: string): Ver[] {
@@ -387,7 +387,9 @@ export class State {
     const heads = had.filter((v) => !v.undo && !back.has(v) && !v.weak && !had.some((x) => !x.undo && !back.has(x) && replaces(x, v)));
     if (heads.length < 2) return [];
     const says = (v: Ver): string | null => (type === 'resolved' && v.value !== null ? flagIn(v.value) : v.value), shown = heads.filter((v) => v.entry?.who === e.who).at(-1) ?? heads[0];
-    return heads.filter((v) => v.entry && v.value !== null && v.entry.who !== e.who && says(v) !== says(shown));
+    // (what the entry itself replaced there was the one shown)
+    const named = new Set(e.changes.filter((c) => c.key === key).flatMap((c) => c.over));
+    return heads.filter((v) => v.entry && v.value !== null && v.entry.who !== e.who && says(v) !== says(shown) && !named.has(idOf(v)));
   }
   /** What was changed in what a deletion was of by who had not seen it (or `also` did: had it all the same). */
   #touching(g: Group, also: (e: Entry) => boolean = () => false): Ver[] {

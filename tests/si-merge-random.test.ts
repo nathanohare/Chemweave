@@ -11,9 +11,9 @@
 //   SI_MERGE_RUNS=200 SI_MERGE_FROM=1000 npx vitest run tests/si-merge-random
 
 import { describe, expect, it } from 'vitest';
-import { viewOf, type Conflict } from '../src/si/merge/engine';
-import { restoring, undoing } from '../src/si/merge/record';
-import { addEntry, combine, openHistory, stateAt, type History } from '../src/si/merge/history';
+import { viewOf, type Conflict, type State } from '../src/si/merge/engine';
+import { undoing } from '../src/si/merge/record';
+import { addEntry, combine, openHistory, restore, type History } from '../src/si/merge/history';
 import { lostIn, unreadable } from '../src/si/merge/check';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
@@ -23,7 +23,7 @@ const TEXT = 's-c1aa3466', T = 't-1ece4eb2', TABLE = `tables/${T}.json`, OTHER =
 const FLAGS = 'chemweave-flags.json', ON = `c:${C}/yield`;
 const WORD = /\bw\d+w\b/g;
 const words = (t: string): string[] => (t.replace(/\\[nrt]/g, ' ').match(WORD) ?? []);
-const isText = (k: string) => /\.(json|txt|mol)$/.test(k);
+const isText = (k: string) => /\.(json|txt|mol|csv)$/.test(k);
 /** The words in a project's files that are not in the Trash. */
 const wordsIn = (f: Files): Set<string> => new Set([...f].filter(([k]) => !k.startsWith('trash/') && isText(k)).flatMap(([, b]) => words(dec(b))));
 
@@ -116,13 +116,17 @@ class Run {
     this.madeBy(p, before, after);
     this.look(p);
   }
+  /** Two cells were joined, which was taken back, while someone else wrote over the one that had been joined in: they had its words in the joined one. */
+  parted(s: State): Set<string> {
+    return new Set(s.entries.flatMap((e) => e.changes.filter((c) => c.undo !== undefined && c.key.includes('#/rows@x/')).flatMap((c) => { const was = s.entries.find((x) => x.id === c.undo)?.changes.find((x) => x.key === c.key)?.after ?? ''; return /"(col|row)span"/.test(was) ? words(was) : []; })));
+  }
   get(p: Person, from: Person): void {
     p.save(); from.save();
     this.log.push(`${p.who} gets ${from.who}`);
     const before = this.has(p);
     p.get(from);
     const after = this.has(p);
-    expect([...before].filter((w) => !after.has(w) && !this.removed.has(w)), `${p.who} has all they had after getting ${from.who}`).toEqual([]);
+    expect([...before].filter((w) => !after.has(w) && !this.removed.has(w) && !this.parted(p.h.state).has(w)), `${p.who} has all they had after getting ${from.who}`).toEqual([]);
     expect(lostIn(p.h.state, p.who), `the merge's own check after ${p.who} got ${from.who}`).toEqual([]);
     this.look(p);
   }
@@ -222,6 +226,8 @@ class Run {
       [1, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const c = (o.rows as any[][]).flat().find((k) => k?.text === ''); if (c) c.color = v; }); return `sets an empty cell ${v}`; }],
       [1.5, () => { if (!there) return; const k = `${dir(id)}/procedure.txt`, t = p.files.get(k), v = this.word(); p.files.set(k, enc(t && r() < 0.7 ? `${dec(t)}\nThen ${v}` : `First ${v}`)); return `writes a procedure ${v}`; }],
       [0.5, () => { const k = path(this.pick(SCHEMES), 'scheme.json'), x = k?.split('/')[3].split('_')[0]; if (!k || !x) return; const e = `trash/t${++this.count}`; for (const one of [x, ...(read(p.files, x, 'scheme.json').children ?? []) as string[]]) { const from = dir(one); if (from) for (const [q, b] of [...p.files]) if (q.startsWith(`${from}/`)) { p.files.delete(q); p.files.set(`${e}/${from.split('/')[3]}${q.slice(from.length)}`, b); } } p.files.set(`${e}/entry.json`, enc('{}')); for (const q of [...p.files.keys()]) if (/^sections\/[^/]+\/section\.json$/.test(q) && JSON.parse(dec(p.files.get(q))).compound_order?.includes(x)) p.json(q, (o) => { o.compound_order = o.compound_order.filter((z: string) => z !== x); }); return `deletes the scheme ${x}`; }],
+      // a file attached, changed, taken out and attached again
+      [3, () => { if (!there) return; const k = `${dir(id)}/files/results.csv`, v = this.word(); if (p.files.has(k) && r() < 0.4) { p.files.delete(k); return `takes the file of ${id} out`; } p.files.set(k, enc(v)); return `attaches a file ${v}`; }],
       // typed again where something of someone else waits beside it
       [p.open.length ? 5 : 0, () => {
         const about = [...this.wordsOfConflict(p, this.pick(p.open))], at = [...p.files].flatMap(([k, b]) => (k.startsWith('sections/') || k === 'references.json' || k === FLAGS || k === 'project.json') && isText(k) ? about.filter((w) => dec(b).includes(w)).map((w) => [k, w]) : []);
@@ -269,8 +275,8 @@ class Run {
   restore(p: Person): void {
     p.save();
     const n = p.h.state.entries.length, to = Math.floor(this.r() * (n + 1));
-    const back = restoring(p.h.state, p.who, stateAt(p.h.state, to), p.blobs);
-    this.entry(p, `restores version ${to}`, this.has(p), () => { addEntry(p.h.state, p.me, { ...back, restored: p.h.state.entries[to - 1]?.id ?? '' }); p.show(); });
+    this.entry(p, `restores version ${to}`, this.has(p), () => { restore(p.h, p.me, to, p.blobs); p.show(); });
+    expect(p.open.map((c) => c.id), 'nothing waits after restoring').toEqual([]);
   }
 
   /** What must hold for one computer's copy. */
@@ -278,9 +284,11 @@ class Run {
     expect([lostIn(h.state), unreadable(h.state.items, blobs)], `${name}: the merge's own check`).toEqual([[], []]);
     const s = h.state, got = filesOf(s.items, blobs, new Map()), f = got.files;
     expect(got.missing, `${name}: all files`).toEqual([]);
-    const open = s.conflicts.filter((c) => c.state === 'open'), all = new Set([...wordsIn(f), ...words(JSON.stringify(open))]);
-    const known = new Set(s.entries.flatMap((e) => words(JSON.stringify(e.changes))));
-    expect([...known].filter((w) => !all.has(w) && !this.removed.has(w)), `${name}: nothing is lost`).toEqual([]);
+    const open = s.conflicts.filter((c) => c.state === 'open'), say = (x: unknown): string[] => { const t = JSON.stringify(x); return [...words(t), ...[...blobs].filter(([h]) => t.includes(h)).flatMap(([, b]) => words(dec(b)))]; };
+    const versions = open.flatMap((c) => [...c.accept, ...c.reject]).map(([k, e]) => (e === null ? null : s.version(k, e)?.value));
+    const all = new Set([...wordsIn(f), ...say(open), ...say(versions)]), known = new Set(s.entries.flatMap((e) => say(e.changes)));
+    const parted = this.parted(s);
+    expect([...known].filter((w) => !all.has(w) && !this.removed.has(w) && !parted.has(w)), `${name}: nothing is lost`).toEqual([]);
     expect([...f.keys()].filter((k) => k.startsWith('recovered/')), name).toEqual([]);
     sameItems(itemsOf(f).items, s.items);
     const has = (x: string) => [...f.keys()].some((k) => k.startsWith('sections/') && k.includes(`/${x}_`));
@@ -316,7 +324,9 @@ class Run {
   }
   finish(): void {
     // (a piece that is kept as it was written, as the engine would not write it, would hide what goes wrong)
-    for (const p of this.people) for (const e of p.h.state.entries) expect(e.exact, `${e.id} says all there is`).toBeUndefined();
+    // (but for how cells are joined, once columns came between them: that is said as a whole)
+    const joined = this.log.some((l) => l.includes('joins or'));
+    for (const p of this.people) for (const e of p.h.state.entries) expect(e.exact?.filter(([k]) => !(joined && k.includes(TABLE))) ?? [], `${e.id} says all there is`).toEqual([]);
     const before = this.people.map((p) => { p.save(); return p.files; });
     const blobs = new Map(this.people.flatMap((p) => [...p.blobs]));
     const copies = [...this.people.map((p) => p.h), this.file.h];

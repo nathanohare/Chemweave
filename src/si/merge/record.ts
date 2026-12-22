@@ -3,8 +3,9 @@
 
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
 import { BLANK, differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { parsePyJson } from '../pyjson';
 import { SNAPSHOTS_DIR } from '../snapshot';
-import { flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
+import { flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, isObj, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
 import { alikeRow, alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
 /** What an entry does, before it is one. */
@@ -40,6 +41,9 @@ function loose(s: State, key: string): Ver[] {
   return out;
 }
 
+/** Whether a version of a file says what is in it (a text or JSON file's is in its paragraphs and values). */
+const isBlobbed = (v: Ver): boolean => v.reg.type === 'file' && !!v.value?.startsWith('[');
+
 class Writer {
   changes = new Map<string, Change>();
   deletions: Deletion[] = [];
@@ -61,7 +65,9 @@ class Writer {
     const container = r.type === 'in' || r.type === 'file' || r.type === 'row' || r.type === 'col';
     const shown = this.view.shown(key);
     if (more.over) over = [];
-    else if (container && (!isThere(r, after) || !isThere(r, shown?.value ?? null))) over = loose(this.s, key).filter((v) => r.type !== 'file' || after === null || !this.unseen.has(v));
+    // (a file's contents: only the ones they had, whether it is taken out, put back or changed)
+    else if (r.type === 'file') over = loose(this.s, key).filter((v) => !isBlobbed(v) || v.value === shown?.value || (after !== null && v.value === after)).filter((v) => after === null || !this.unseen.has(v));
+    else if (container && (!isThere(r, after) || !isThere(r, shown?.value ?? null))) over = loose(this.s, key);
     else {
       const now = this.view.val(key);
       // (nobody is asked about these: what is said last is it, except of another comment than theirs)
@@ -125,7 +131,10 @@ export function changesOf(s: State, who: string, now: Items): Draft {
   };
   /** A new node after another one. */
   const hang = (space: string, prev: string, what: string, put: (ref: string, at: [string, 'L' | 'R']) => void): string => {
-    const tree = s.tree(space), { parent, side } = tree.after(prev), ref = `n${hashText(JSON.stringify([space, parent, side, what]))}`;
+    const tree = s.tree(space), { parent, side } = tree.after(prev), said = [space, parent, side, what];
+    // (it was there before, and others came between since: that place is another one)
+    let ref = `n${hashText(JSON.stringify(said))}`;
+    for (let salt = 1; tree.has(ref); salt++) ref = `n${hashText(JSON.stringify([...said, salt]))}`;
     tree.add(ref, parent, side, ord);
     put(ref, [parent, side]);
     return ref;
@@ -166,9 +175,11 @@ export function changesOf(s: State, who: string, now: Items): Draft {
   // what is in them
   /** Texts without IDs: which became which is told once, here. */
   const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void, idBy: (i: number) => string | null = () => null, asOne = true): (string | null)[] => {
-    const from = had.map((x) => x.text), kept = new Array<string | null>(after.length).fill(null), out: number[] = [];
+    const from = had.map((x) => x.text), kept = new Array<string | null>(after.length).fill(null), out: number[] = [], instead = new Map<number, string>();
     for (const x of stretches(from, after, alike)) {
       const n = x.b1 - x.b0, m = x.x1 - x.x0;
+      // (what is written in place of something, one after the other: two people's are two versions of each, not one after the other's)
+      if (asOne && from.slice(x.b0, x.b1).some((t) => t.trim())) for (let j = x.x0; j < x.x1; j++) instead.set(j, `instead ${had[x.b0].key} ${j - x.x0}`);
       if (n === 1 && m === 1 && fits(from[x.b0], after[x.x0])) kept[x.x0] = had[x.b0].key; else for (let i = x.b0, j = x.x0; i < x.b1; i++, j++) {
         // (written anew as more or fewer: still what became of it, so that two people's are two versions of it)
         if (asOne && j < x.x1 && from[i].trim() && fits(from[i], after[j])) kept[j] = had[i].key; else out.push(i);
@@ -187,7 +198,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       if (key && ref) { prev = ref; if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       if (key) { prev = hang(space, prev, key, (r, at) => w.write(`${key}@pos`, r, { at })); if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       const tree = s.tree(space), { parent, side } = tree.after(prev);
-      const by = idBy(i), said = [space, parent, side, by ?? t, ...(by ?? t.trim() ? [] : [own])];
+      const by = idBy(i) ?? instead.get(i) ?? null, said = [space, parent, side, by ?? t, ...(by ?? t.trim() ? [] : [own])];
       let id = hashText(JSON.stringify(said));
       for (let salt = 1; used.has(`${space}/${id}`) || view.val(`${space}/${id}`) !== null; salt++) id = hashText(JSON.stringify([...said, salt]));
       used.add(`${space}/${id}`);
@@ -297,10 +308,12 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const has = view.shown(v.key);
     if (v.reg.type === 'in' && !w.changes.has(v.key) && now.has(atKey(v.reg.owner)) && has && has !== v && view.isHidden(v)) w.write(v.key, has.value);
   }
-  // (a comment that is taken out goes with its thread, also with one that someone is just beginning)
-  for (const c of [...w.changes.values()]) {
-    const on = c.after === null ? threadOn(c.key) : null;
-    if (on && !w.changes.has(on) && view.val(on) === null) { w.write(on, null); w.deletions.push({ of: [on], with: [], ids: [] }); }
+  withThreads(w);
+  // (a thread begun again under a comment they had taken out with it, and that is there all the same: so it is)
+  for (const g of s.groups) if (g.contested && g.entry.who === who) for (const v of g.of) {
+    if (!(w.changes.get(v.key)?.after ?? null) || !v.key.startsWith(':chemweave-flags.json#/threads/')) continue;
+    const at = flagOf(v.key), has = view.val(at);
+    if (has !== null && !w.changes.has(at)) for (const x of g.with) if (x.key === at) w.write(at, has, { over: [...new Set([...view.heads(at).filter((y) => y.value === has), ...loose(s, at).filter((y) => y === x)])].map(idOf) });
   }
   together(w, now, view, gone, dropped);
   mergedReferences(w);
@@ -308,8 +321,26 @@ export function changesOf(s: State, who: string, now: Items): Draft {
   return w.draft;
 }
 
+/** A comment that is taken out goes with its thread, also with one that someone is just beginning. */
+function withThreads(w: Writer): void {
+  for (const c of [...w.changes.values()]) {
+    const on = c.after === null ? threadOn(c.key) : null;
+    // (taking back a change of it, or that it was taken out, takes nothing out)
+    const was = c.undo === undefined ? undefined : w.s.version(c.key, c.undo);
+    if (!on || w.changes.has(on) || w.view.val(on) !== null || (was && (was.value === null || was.over.some((o) => o.value !== null)))) continue;
+    w.write(on, null); w.deletions.push({ of: [on], with: [c.key], ids: [] });
+  }
+}
+
 /** Two paragraphs with different tables, figures… in them are not one, changed. */
 function fits(a: string, b: string): boolean { const m = (t: string): string => /^!\w+\{([^}]*)\}/.exec(t)?.[1] ?? ''; return m(a) === m(b); }
+
+/** Whether one heading is the other with something added or taken out: it has a word of it. */
+function isReworded(a: string | undefined, b: string | undefined): boolean {
+  const wordsIn = (t: string | undefined): string[] => { const x = t === undefined || t === '-' ? null : (parsePyJson(t) as unknown[])[0], s = isObj(x) ? x.text : x; return typeof s === 'string' ? s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [] : []; };
+  const of = new Set(wordsIn(a));
+  return wordsIn(b).some((w) => of.has(w));
+}
 
 /**
  * Which of a table's columns each one is now (null: a new one), wherever it is put: by its heading
@@ -345,7 +376,8 @@ function columnsOf(from: readonly string[][], to: readonly string[][], n: number
     while (end < m && out[end] === null) end++;
     const before = j ? out[j - 1]! : -1, after = end < m ? out[end]! : n, k = after - before - 1, between = Array.from({ length: Math.max(0, k) }, (_, x) => before + 1 + x);
     const plain = between.every((i) => !said(olds[i])) && news.slice(j, end).every((c) => !said(c));
-    if (between.length && between.every((i) => left.has(i)) && (k === end - j || plain)) between.slice(0, end - j).forEach((i, x) => { out[j + x] = i; left.delete(i); });
+    // (one that said something and is another now: written anew, or another one put in its place? nobody knows)
+    if (between.length && between.every((i) => left.has(i)) && (k === end - j || plain)) between.slice(0, end - j).forEach((i, x) => { if (said(olds[i]) && said(news[j + x]) && (!isReworded(olds[i][0], news[j + x][0]) || between.some((o) => o !== i && isReworded(olds[o][0], news[j + x][0])))) return; out[j + x] = i; left.delete(i); });
     j = end;
   }
   return out;
@@ -379,7 +411,7 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
       if (v.reg.type === 'in') ids.push(v.reg.owner); else own.push(v.key);
     }
     const e = name.startsWith('trash ') ? name.slice(6) : null, from = new Set(ids.flatMap((id) => { const at = view.shown(`${id}@in`)?.value, p = at ? placeOf(at) : null; return p && inTrash(p) ? [p.dir.split('/')[1]] : []; }));
-    w.deletions.push({ of: ids.map((id) => `${id}@in`), with: [...(e ? (inEntry.get(e) ?? []) : []), ...own, ...[...from].flatMap((x) => inEntry.get(x) ?? [])], ids: inside(w, now, ids) });
+    w.deletions.push({ of: ids.map((id) => `${id}@in`), with: [...new Set([...(e ? (inEntry.get(e) ?? []) : []), ...own, ...[...from].flatMap((x) => inEntry.get(x) ?? [])])], ids: inside(w, now, ids) });
   }
   // files, each with the entry of the Trash that has it
   const left = new Set(dropped.filter((f) => !trashOf(f))), groups: { files: string[]; entry: string | null }[] = [];
@@ -404,7 +436,7 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
     const r = regOf(d.of[0])!;
     if (!r.item.startsWith(':chemweave-flags.json#/threads/')) continue;
     const flag = flagOf(r.item);
-    if (w.changes.get(flag)?.after === null) d.with.push(flag);
+    if (w.changes.get(flag)?.after === null && !d.with.includes(flag)) d.with.push(flag);
   }
 }
 /** The changes of the entries of lists, and paragraphs, that say a file is there. */
@@ -475,9 +507,12 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
     // (it is there already, wherever it was put since)
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
-        const [key, entry] = p, l = loose(s, key).filter((v) => goes || state !== 'open' || isContainer(key) || v.value === null || named.has(v));
+        const [key, entry] = p, l = loose(s, key).filter((v) => goes || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (state !== 'open' && decided(v)));
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
         if (!isContainer(key) && l.length === 1 && l[0].value === valueOf(p) && all.shown(key) === l[0]) continue;
+        // (a file that stays: that it was taken out is taken back, so that all there was of it is there again)
+        const out = l.filter((v) => v.value === null);
+        if (!goes && state === 'open' && regOf(key)!.type === 'file' && valueOf(p)?.startsWith('[') && out.length === 1 && out[0].entry) { w.changes.set(key, { key, after: null, over: [], undo: out[0].entry.id }); continue; }
         w.write(key, valueOf(p), { over: l.map(idOf), ...(entry === null ? {} : { origin: entry }) });
       }
       if (goes) {
@@ -575,6 +610,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   }
   // (what stays, stays where it is)
   for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
+  withThreads(w);
   return { ...w.draft, stuck: [...stuck].sort() };
 }
 
@@ -605,6 +641,7 @@ export function restoring(s: State, who: string, was: State, blobs: Blobs): Draf
   }
   together(w, to.items, view, gone, dropped.filter((f) => !gone.has(ownerOf(`${f}#`))));
   for (const d of w.deletions) { d.decided = true; delete d.waits; }
+  withThreads(w);
   for (const c of w.changes.values()) { const on = c.after === null ? undefined : goesWith(to, c.key); if (on) c.on = on; }
   return { ...w.draft, missing };
 }

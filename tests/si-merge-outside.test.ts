@@ -7,13 +7,12 @@ import { ALL_FIELDS } from '../src/si/fields';
 import { MemoryFolder } from '../src/si/folder';
 import { lostIn } from '../src/si/merge/check';
 import type { Conflict } from '../src/si/merge/engine';
-import { HistoryError, historyFiles, mergeChecked, openHistory, withoutHistory } from '../src/si/merge/history';
-import { restoring } from '../src/si/merge/record';
-import { addEntry, stateAt } from '../src/si/merge/history';
-import { HISTORY_FILE, type Files } from '../src/si/merge/items';
+import { addEntry, HistoryError, historyFiles, mergeChecked, openHistory, restore, stateAt, withoutHistory } from '../src/si/merge/history';
+import { undoing } from '../src/si/merge/record';
+import { filesOf, HISTORY_FILE, type Files } from '../src/si/merge/items';
 import { SiProject } from '../src/si/project';
 import { fixture } from './si-merge-fixture';
-import { C, dec, enc, Person, shared, trash } from './si-merge-helpers';
+import { C, C2, clone, dec, enc, Person, S, shared, trash } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', T = 't-1ece4eb2', TABLE = `tables/${T}.json`;
 const opened = async (files: Files): Promise<{ s: SiProject; folder: MemoryFolder }> => { const folder = new MemoryFolder(); folder.files = new Map(withoutHistory(files)); return { s: await SiProject.open(folder), folder }; };
@@ -61,11 +60,26 @@ describe('a value stays under its heading', () => {
     const two = withTable(['left', 'left'], ['H1', 'H2'], ['r', '']);
     for (const head of ['', 'New']) under(two, (o) => { o.columns.splice(1, 0, 'center'); o.rows = cells(['H1', head, 'H2'], ['r', '', '']); }, 1, 'H2');
   });
+  it('when two empty columns changed places and both headings were written anew', () => {
+    const two = withTable(['left', 'right', 'right'], ['Substrate', 'Yield', 'Temp'], ['Benz', '', '']);
+    for (const [at, head] of [[1, 'Yield'], [2, 'Temp']] as const) under(two, (o) => { o.rows = cells(['Substrate', 'T (C)', 'Yield (%)'], ['Benz', '', '']); }, at, head);
+  });
+  it('when an empty column was replaced by another', () => {
+    for (const x of ['', '2 h']) under(start, (o) => { o.rows = cells(['Substrate', 'Yield', 'Time'], ['Benz', '', x]); }, 2, 'Temp');
+  });
+  for (const was of ['', 'Yield (%)']) it(`an empty column that gets its heading, or whose heading is added to, stays the same column (${was})`, () => {
+    const none = withTable(['left', 'right'], ['Substrate', was], ['Benz', '']);
+    const [a, b, s] = team(none, 'a', 'b', 's');
+    table(a, (o) => { o.rows[0][1].text = 'Yield'; }).save(); table(b, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
+    sync(s, [a, b]);
+    expect([tableOf(shared(s)), s.open.length]).toEqual([[['Substrate', 'Yield'], ['Benz', 'TYPED']], 0]);
+  });
   it('a heading changed in its place stays the same column', () => {
-    const [a, b, s] = team(start, 'a', 'b', 's');
+    const full = withTable(['left', 'right', 'right'], ['Substrate', 'Yield', 'Temp'], ['Benz', '', ''], ['Tolu', '65', '']);
+    const [a, b, s] = team(full, 'a', 'b', 's');
     table(a, (o) => { o.rows[0][1].text = 'Yield (%)'; }).save(); table(b, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
     sync(s, [a, b]);
-    expect([tableOf(shared(s)), s.open.length]).toEqual([[['Substrate', 'Yield (%)', 'Temp'], ['Benz', 'TYPED', '']], 0]);
+    expect([tableOf(shared(s)), s.open.length]).toEqual([[['Substrate', 'Yield (%)', 'Temp'], ['Benz', 'TYPED', ''], ['Tolu', '65', '']], 0]);
   });
 });
 
@@ -141,6 +155,23 @@ it('one paragraph that two people each wrote anew as several is not both one aft
     sync(s, both(a, b)[first]);
     kept(s, 'AAA', 'BBB', 'Filter', 'Extract');
     expect(s.open.length).toBeGreaterThan(0);
+  }
+});
+
+it('two ways to write one paragraph anew are never a mix of both without a question', () => {
+  const x = new Person('x', fixture()), content = x.path(TEXT, 'content.txt');
+  const marked = `!table{${T}} Caption`;
+  for (const [was, one, two] of [['The old method.', 'Under nitrogen:\nAAA heat.', 'Under nitrogen:\nBBB cool.'], ['The old method.', '\nAAA heat.\nAAA filter.', '\nBBB cool.\nBBB wash.'], [marked, 'AAA whole new.', 'BBB something else.']]) for (const first of [0, 1]) {
+    x.text(content, () => `Before\n${was}\nAfter`);
+    const [a, b, s] = team(x.files, 'a', 'b', 's');
+    a.text(content, (t) => t.replace(was, one)).save(); b.text(content, (t) => t.replace(was, two)).save();
+    sync(s, both(a, b)[first]);
+    expect(dec(shared(s).get(content))).toBe(`Before\n${first ? two : one}\nAfter`);
+    const n = s.open.length;
+    expect(n).toBeGreaterThan(0);
+    // (the other's, once they are all accepted)
+    while (s.open.length) s.decide(s.open[0], 'accept');
+    expect(dec(shared(s).get(content))).toBe(`Before\n${first ? one : two}\nAfter`);
   }
 });
 
@@ -247,12 +278,156 @@ it('a file attached again under the name of one that was removed, which someone 
   }
 });
 
+describe('an attached file with two versions', () => {
+  const FILE = 'files/results.csv';
+  const start = (): { files: Files; path: string } => { const x = new Person('x', fixture()), path = x.path(C, 'compound.json').replace('compound.json', FILE); x.files.set(path, enc('BEFORE,1\n')); return { files: x.files, path }; };
+  /** What the shared project has, and what waits, of that file. */
+  const texts = (s: Person): string => [...[...shared(s).values()].map(dec), ...s.open.flatMap((c) => [...c.accept, ...c.reject]).flatMap(([k, e]) => { const v = e === null ? null : s.h.state.version(k, e)?.value; return v?.startsWith('[[') ? (JSON.parse(v) as [string, string][]).map(([, h]) => dec(s.blobs.get(h))) : []; })].join();
+  const has = (s: Person, ...words: string[]): void => expect(words.filter((w) => !texts(s).includes(w))).toEqual([]);
+  const put = (p: Person, path: string, text: string | null): void => { if (text === null) p.files.delete(path); else p.files.set(path, enc(text)); p.save(); };
+  for (const choice of ['accept', 'reject'] as const) it(`that one removes, and that is ${choice}ed`, () => {
+    for (const first of [0, 1]) for (const who of [0, 1, 2]) {
+      const { files, path } = start(), [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
+      put(a, path, 'AAA'); put(b, path, 'BBB'); sync(s, both(a, b)[first]); c.get(s);
+      put([a, b, c][who], path, null); sync(s, [a, b, c]);
+      has(s, 'AAA', 'BBB');
+      const del = s.open.find((x) => x.id.endsWith('|deleted'))!;
+      s.decide(del, choice);
+      expect(lostIn(s.h.state)).toEqual([]);
+      if (choice === 'reject') has(s, 'AAA', 'BBB'); else expect(shared(s).has(path)).toBe(false);
+      sync(s, [a, b, c]); put(a, a.path(C, 'structure.mol'), 'later'); sync(s, [a, b, c]);
+    }
+  });
+  it('that one removed while two others changed it, and that is rejected', () => {
+    for (const first of [0, 1]) {
+      const { files, path } = start(), [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
+      put(a, path, null); put(b, path, 'BBB'); put(c, path, 'CCC');
+      s.get(...(first ? [c, b, a] : [a, b, c]));
+      s.decide(s.open.find((x) => x.id.endsWith('|deleted'))!, 'reject');
+      has(s, 'BBB', 'CCC');
+    }
+  });
+  it('removed and attached again, twice', () => {
+    for (const first of [0, 1]) {
+      const { files, path } = start(), [a, b, s] = team(files, 'a', 'b', 's');
+      put(a, path, null); put(b, path, 'BBB'); sync(s, both(a, b)[first]);
+      for (const t of ['AAA', null, 'AA2', null, 'AA3']) { put(a, path, t); sync(s, [a, b]); has(s, 'BBB', ...(t ? [t] : [])); }
+    }
+  });
+});
+
+it('two who let go of a deleted row or column apart', () => {
+  const files = withTable(['left', 'left', 'left'], ['H1', 'H2', 'H3'], ['1a', '1b', '1c'], ['2a', '2b', '2c']);
+  const cut = { row: (o: any) => { o.rows.splice(1, 1); }, column: (o: any) => { o.columns.splice(1, 1); for (const r of o.rows) r.splice(1, 1); } };
+  for (const kind of ['row', 'column'] as const) {
+    const [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
+    table(a, cut[kind]).save();
+    table(b, (o) => { o.rows[1][kind === 'row' ? 0 : 1].text = 'BBB'; }).save(); table(c, (o) => { o.rows[kind === 'row' ? 1 : 2][1].text = 'CCC'; }).save();
+    sync(s, [a, b, c]); sync(s, [a, b, c]);
+    for (const p of [b, c]) p.decide(p.open.find((x) => x.id.includes(`+${p.who}|`))!, 'reject');
+    sync(s, [b, c, a]); c.compound(C, (o) => { o.values.notes = { text: 'later' }; }).save(); sync(s, [c, b, a]);
+    expect([s.open.length, isKept(s, 'BBB'), isKept(s, 'CCC')]).toEqual([0, false, false]);
+  }
+});
+
+it('a decision that is changed, when others went on with what waited', () => {
+  const x = new Person('x', fixture()), content = x.path(TEXT, 'content.txt');
+  x.text(content, () => `First line\n!table{${T}} Caption\nLast line`);
+  const out = (p: Person): void => { const t = p.path(TEXT, TABLE); p.files.set(`trash/t1/${T}.json`, p.files.get(t)!); p.files.delete(t); p.files.set('trash/t1/entry.json', enc('{}')); p.text(content, (l) => l.replace(/!table.*\n/, '')).save(); };
+  const [a, b, c, s] = team(x.files, 'a', 'b', 'c', 's');
+  out(a); b.text(content, (t) => t.replace('Caption', 'BBB')).save(); c.text(content, (t) => t.replace('Caption', 'CCC')).save();
+  sync(s, [a, b, c]);
+  const id = s.open.find((o) => o.id.endsWith('|deleted'))!.id, decide = (p: Person, choice: 'accept' | 'reject'): void => { p.decide(p.h.state.conflicts.find((o) => o.id === id)!, choice); };
+  decide(a, 'reject'); b.text(content, (t) => t.replace('BBB', 'BB2')).save(); s.get(b).get(a); a.get(s); c.get(s);
+  kept(s, 'BB2', 'CCC');
+  decide(a, 'accept'); sync(s, [a, b, c]);
+  c.compound(C, (o) => { o.values.notes = { text: 'later' }; }).save(); sync(s, [c, b, a]);
+  decide(a, 'reject'); sync(s, [a, b, c]);
+});
+
+it('a comment that is taken back while someone writes the first answer', async () => {
+  for (const how of ['undo', 'restore']) for (const first of [0, 1]) {
+    const [a, b, s] = team(fixture(), 'a', 'b', 's');
+    let anchor = '';
+    await app(a, async (p) => { await p.setFlag(p.compound(C), 'yield', true, 'BEFORE'); anchor = p.allFlags()[0].anchor; });
+    sync(s, [a, b]);
+    if (how === 'undo') { const { stuck: _, ...u } = undoing(a.h.state, 'a', a.h.state.entries[0]); addEntry(a.h.state, a.me, u); } else restore(a.h, a.me, 0, a.blobs);
+    a.show();
+    await app(b, (p) => p.replyToFlag(anchor, 'ANSWER'));
+    sync(s, both(a, b)[first]);
+    const seen = (await opened(shared(s))).s.allFlags().some((f) => f.thread.replies.some((r) => r.text === 'ANSWER'));
+    expect([how, first, seen, s.open.length]).toEqual([how, first, true, 1]);
+  }
+});
+
+it('putting the project back closes everything that waits, whatever it is', async () => {
+  const x = new Person('x', fixture());
+  let anchor = '';
+  await app(x, async (p) => { await p.setFlag(p.compound(C), 'yield', true, 'BEFORE'); anchor = p.allFlags()[0].anchor; });
+  for (const id of ['c-10000000', 'c-10000001', 'c-10000002']) clone(id)(x);
+  const all: [string, (p: Person) => unknown, (p: Person) => unknown][] = [
+    ['deleted', (p) => trash(C)(p), (p) => p.compound(C, (o) => { o.values.yield = { percent: '82' }; })],
+    ['order', ...(['a', 'b'].map((w) => (p: Person) => p.json(p.path(S, 'section.json'), (o) => { const l = o.compound_order; l.splice(w === 'a' ? 1 : 3, 0, l.pop()); })) as [(p: Person) => unknown, (p: Person) => unknown])],
+    ['resolved', (p) => app(p, async (q) => { await q.editFlagNote(anchor, null, 'AAA'); await q.resolveFlag(anchor, true); }), (p) => app(p, async (q) => { await q.editFlagNote(anchor, null, 'BBB'); await q.resolveFlag(anchor, true); })],
+  ];
+  for (const [name, one, two] of all) for (const first of [0, 1]) for (const to of [0, 1]) {
+    const [a, b, s] = team(x.files, 'a', 'b', 's');
+    await one(a); a.save(); await two(b); b.save();
+    s.get(...both(a, b)[first]);
+    expect([name, s.open.length > 0]).toEqual([name, true]);
+    const was = shared(new Person('w', x.files)), then = filesOf(stateAt(s.h.state, to).items, s.blobs, was).files;
+    restore(s.h, s.me, to, s.blobs);
+    expect([name, to, s.open.map((c) => c.id)]).toEqual([name, to, []]);
+    if (to) for (const [k, v] of then) if (!k.endsWith('entry.json')) expect([k, dec(shared(s).get(k))]).toEqual([k, dec(v)]);
+    expect(lostIn(s.h.state)).toEqual([]);
+  }
+});
+
+it('what someone deleted that waits stays readable when they put the project back to where it was deleted', async () => {
+  const [a, b] = team(fixture(), 'a', 'b');
+  await trash(C)(a); a.save();
+  b.compound(C, (o) => { o.values.yield = { percent: '82' }; }).save();
+  a.get(b);
+  restore(a.h, a.me, 1, a.blobs); a.show();
+  const files = new Map([...a.files, ...historyFiles(a.h, a.blobs)]);
+  expect(openHistory(files, 'a').history.state.entries.length).toBe(a.h.state.entries.length);
+});
+
+it('putting back a comment that was answered while someone resolved it leaves nothing to check', async () => {
+  const x = new Person('x', fixture());
+  let anchor = '';
+  await app(x, async (p) => { await p.setFlag(p.compound(C), 'yield', true, 'BEFORE'); anchor = p.allFlags()[0].anchor; });
+  const [a, b, s] = team(x.files, 'a', 'b', 's');
+  await app(a, (p) => p.replyToFlag(anchor, 'ANSWER')); await app(b, (p) => p.resolveFlag(anchor, true));
+  sync(s, [a, b]);
+  expect(s.open.map((c) => c.kind)).toEqual(['check']);
+  const at = s.h.state.entries.length;
+  await app(b, (p) => p.deleteFlag(anchor)); sync(s, [b]);
+  restore(b.h, b.me, at, b.blobs);
+  expect([b.open.map((c) => c.id), lostIn(b.h.state)]).toEqual([[], []]);
+});
+
+it('a comment both deleted, that one of them made again, can be deleted again', async () => {
+  const x = new Person('x', fixture());
+  let anchor = '';
+  await app(x, async (p) => { await p.setFlag(p.compound(C), 'yield', true, 'BEFORE'); anchor = p.allFlags()[0].anchor; await p.replyToFlag(anchor, 'ANSWER'); });
+  const [a, b, s] = team(x.files, 'a', 'b', 's');
+  await app(b, (p) => p.deleteFlag(anchor)); sync(s, [b]); sync(a, [s]);
+  await app(a, (p) => p.setFlag(p.compound(C), 'yield', true, 'AGAIN'));
+  await app(s, (p) => p.addFlagNote({ compound: C, field: 'hrms' }, 'OTHER', false));
+  const c = new Person('c', x.files);
+  await app(c, (p) => p.deleteFlag(anchor)); sync(c, [s, a]);
+  expect((await opened(shared(c))).s.allFlags().map((f) => f.anchor)).toContain(anchor);
+  await app(c, (p) => p.deleteFlag(anchor));
+  expect([(await opened(shared(c))).s.allFlags().some((f) => f.anchor === anchor), lostIn(c.h.state, 'c')]).toEqual([false, []]);
+});
+
 it('putting the project back to the version that is shown closes what waits', () => {
   const [a, b, s] = team(fixture(), 'a', 'b', 's');
   a.compound(C, (o) => { o.values.yield = { percent: '61' }; }).save(); b.compound(C, (o) => { o.values.yield = { percent: '82' }; }).save();
   s.get(a).get(b);
   expect(s.open.length).toBe(1);
-  addEntry(s.h.state, s.me, { ...restoring(s.h.state, 's', stateAt(s.h.state, 1), s.blobs), restored: 'a.1' });
+  restore(s.h, s.me, 1, s.blobs);
   expect(s.open.length).toBe(0);
 });
 
@@ -273,6 +448,11 @@ describe('damaged and hostile files', () => {
       const p = new Person('a', files);
       p.compound(C, (o) => { o.values.yield = { percent: '61' }; }).save();
     }
+  });
+  it('many small tables with one long row each are not filled up either', () => {
+    const p = new Person('x', fixture()), one = p.path(TEXT, TABLE);
+    for (let i = 0; i < 40; i++) p.files.set(one.replace(T, `t-${String(i).padStart(8, '0')}`), enc(JSON.stringify({ id: `t-${String(i).padStart(8, '0')}`, columns: [], rows: [Array(141).fill(null), ...Array.from({ length: 140 }, () => [])] })));
+    expect([...openHistory(p.files).history.state.regs()].length).toBeLessThan(20_000);
   });
   it('a history that names one thing many times in what it deleted', () => {
     const p = new Person('a', fixture());
@@ -306,6 +486,38 @@ describe('damaged and hostile files', () => {
     expect(isKept(s, 'KEEP')).toBe(true);
     expect(lostIn(s.h.state)).toEqual([]);
   });
+});
+
+describe('the checks find what an entry replaced without its author having had it', () => {
+  const says = (v: string) => (o: any) => { o.values.notes = { text: v }; };
+  const forged = (word: string): { a: Person; b: Person; s: Person } => {
+    const [a, b, s] = team(fixture(), 'a', 'b', 's');
+    a.compound(C, says('AAA')).save(); b.compound(C, says(word)).save(); sync(s, [a, b]);
+    return { a, b, s };
+  };
+  it('one version alone, while their own stayed', () => {
+    const { a, b, s } = forged('BBB'), key = s.open[0].accept[0][0];
+    addEntry(a.h.state, a.me, { changes: [{ key, after: b.h.state.version(key, 'b.1')!.value!.replace('BBB', 'CCC'), over: ['b.1'] }] });
+    expect(lostIn(a.h.state)).not.toEqual([]);
+  });
+  it('although the same words wait somewhere else', () => {
+    const { a, b, s } = forged('82'), key = s.open[0].accept[0][0];
+    for (const [p, w] of [[a, '61'], [b, '82']] as const) p.compound(C2, says(w)).save();
+    sync(s, [a, b]);
+    const v = s.h.state.version(key, 'b.1')!.value!;
+    addEntry(a.h.state, a.me, { changes: [{ key, after: v.replace('82', '99'), over: ['b.1'] }] });
+    expect(lostIn(a.h.state)).not.toEqual([]);
+  });
+});
+
+it('a merge after many were deleted for good takes no longer than others', () => {
+  const x = new Person('x', fixture()), ids = Array.from({ length: 60 }, (_, i) => `c-1${String(i).padStart(7, '0')}`);
+  for (const id of ids) clone(id)(x);
+  const [a, b, s] = team(x.files, 'a', 'b', 's'), time = (f: () => void): number => { const t = performance.now(); f(); return performance.now() - t; };
+  a.compound(ids[0], (o) => { o.values.notes = { text: 'AAA' }; }).save();
+  s.get(a); const one = time(() => s.get(a));
+  b.files = new Map([...b.files].filter(([k]) => !ids.slice(30).some((id) => k.includes(id)))); b.json(b.path(S, 'section.json'), (o) => { o.compound_order = o.compound_order.filter((i: string) => !ids.slice(30).includes(i)); }).save();
+  expect(time(() => s.get(b))).toBeLessThan(10 * one + 500);
 });
 
 describe('what waits in something is not gone with it', () => {

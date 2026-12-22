@@ -11,8 +11,10 @@
 
 import { normaliseDoi } from '../../document/references';
 import { parsePyJson } from '../pyjson';
+import { isHeld, waitIn, type Waits } from './check';
 import { rename, type Change, type Conflict, type Entry, type State, type Ver, type View } from './engine';
 import { dec, fileKeyOf, ownerOf, type Item, type Items } from './items';
+import { regOf } from './registers';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const FLAGS = ':chemweave-flags.json';
@@ -64,57 +66,68 @@ export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, v
   const as = (t: string): string => (to.size ? rename(t, to) : t), says = (t: string | null | undefined, plain: boolean): string[] => saysOf(t, plain).map(as);
   const before = byFile(had, as), after = byFile(now, as), lost: string[] = [];
   // (for one person also what everyone else has of it, which is shown beside theirs)
-  let waits: Set<string> | null = null;
-  const isWaiting = (t: string): boolean => {
+  let waits: Waits | null = null;
+  const isWaiting = (file: string, t: string): boolean => {
     if (!waits) {
-      waits = new Set();
-      const put = (x: string | null | undefined): void => { for (const plain of [false, true]) for (const y of says(x, plain)) waits!.add(y); for (const h of (x ?? '').match(/[0-9a-f]{64}/g) ?? []) waits!.add(h); };
-      for (const c of conflicts) if (c.state === 'open') { put(c.other); for (const [k, e, x] of c.accept) put(x ?? (e === null ? null : s.version(k, e)?.value)); if (view.who !== null) for (const [, , x] of c.reject) put(x); }
+      const to: Waits = (waits = new Map());
+      const hold = (c: Conflict, x: string | null | undefined): void => waitIn(to, c, [...says(x, false), ...says(x, true), ...((x ?? '').match(/[0-9a-f]{64}/g) ?? [])]);
+      for (const c of conflicts) if (c.state === 'open') { hold(c, c.other); for (const [k, e, x] of c.accept) hold(c, x ?? (e === null ? null : s.version(k, e)?.value)); if (view.who !== null) for (const [, , x] of c.reject) hold(c, x); }
       // (and what others say in something they deleted, which waits for an answer)
-      if (view.who !== null) for (const g of s.groups) if (g.contested && g.entry.who === view.who) for (const v of g.touches) put(v.value);
+      if (view.who !== null) for (const g of s.groups) if (g.contested && g.entry.who === view.who) for (const v of g.touches) hold({ key: v.key, accept: [], reject: [], ids: g.d.ids } as unknown as Conflict, v.value);
     }
-    return waits.has(t);
+    return file === FLAGS ? [...waits.values()].some((l) => l.has(t)) : isHeld(waits, `${file}#`, t);
   };
   const isOf = (key: string, file: string): boolean => key === file || key.startsWith(`${file}@`) || key.startsWith(`${file}#`);
   // (also what they had already, that waited then and counts now)
   const isNew = (e: Entry, c: Change): boolean => !known.has(e.id) || (c.undo === undefined && view.heads(c.key).some((v) => v.entry === e));
-  /** How often entries this copy did not have took a text out of a file. */
-  const takenOut = (file: string, t: string): number => {
-    let n = 0;
-    for (const e of s.entries) for (const c of e.changes) {
-      if (!isOf(c.key, file) || !isNew(e, c)) continue;
-      const plain = c.key.includes('@p/'), times = (v: Ver): number => says(v.value, plain).filter((x) => x === t).length;
-      // (what it replaced, or took back, and what that had replaced: going back and forth ends at one of them)
-      const seen = new Set<Ver>(), left = (c.undo === undefined ? c.over : [c.undo]).flatMap((id) => s.version(c.key, id) ?? []);
-      for (let v = left.pop(); v; v = left.pop()) if (!seen.has(v)) { seen.add(v); left.push(...v.over, ...(v.undo ? [v.undo] : [])); }
-      n += Math.max(0, Math.max(0, ...[...seen].map(times)) - (c.undo === undefined ? says(c.after, plain).filter((x) => x === t).length : 0));
-    }
-    return n;
+  /** What everything in a file, and every change of it, is: found once, however many texts are missing. */
+  const keysIn = new Map<string, string[]>(), changesIn = new Map<string, [Entry, Change][]>(), moves = new Map<string, [Entry, Change][]>();
+  let isIndexed = false;
+  const put = <X>(m: Map<string, X[]>, k: string, x: X): void => { const l = m.get(k); if (l) l.push(x); else m.set(k, [x]); };
+  const index = (): void => {
+    if (isIndexed) return;
+    isIndexed = true;
+    for (const k of s.regs()) { const f = s.versions(k)[0].reg.file; if (f) put(keysIn, f, k); }
+    for (const e of s.entries) for (const c of e.changes) { const f = regOf(c.key)?.file; if (f) { if (isNew(e, c)) put(changesIn, f, [e, c]); } else if (c.key.endsWith('@in') && isNew(e, c)) put(moves, c.key, [e, c]); }
   };
+  const counts = new Map<Ver, Count>(), saysIn = (v: Ver): Count => { let c = counts.get(v); if (!c) counts.set(v, (c = count(says(v.value, v.key.includes('@p/'))))); return c; };
+  const most = (into: Count, c: Count): void => { for (const [t, n] of c) if (n > (into.get(t) ?? 0)) into.set(t, n); };
+  const plus = (into: Count, c: Count): void => { for (const [t, n] of c) into.set(t, (into.get(t) ?? 0) + n); };
+  const once = (f: (file: string) => Count): ((file: string) => Count) => { const m = new Map<string, Count>(); return (file) => { let c = m.get(file); if (!c) m.set(file, (c = (index(), f(file)))); return c; }; };
+  /** How often entries this copy did not have took each text out of a file. */
+  const takenOut = once((file) => {
+    const out: Count = new Map();
+    for (const [, c] of changesIn.get(file) ?? []) {
+      // (what it replaced, or took back, and what that had replaced: going back and forth ends at one of them)
+      const seen = new Set<Ver>(), left = (c.undo === undefined ? c.over : [c.undo]).flatMap((id) => s.version(c.key, id) ?? []), was: Count = new Map();
+      for (let v = left.pop(); v; v = left.pop()) if (!seen.has(v)) { seen.add(v); most(was, saysIn(v)); left.push(...v.over, ...(v.undo ? [v.undo] : [])); }
+      const now = c.undo === undefined ? count(says(c.after, c.key.includes('@p/'))) : new Map<string, number>();
+      for (const [t, n] of was) { const less = n - (now.get(t) ?? 0); if (less > 0) out.set(t, (out.get(t) ?? 0) + less); }
+    }
+    return out;
+  });
   const seq = (id: string): number => Number(id.slice(id.lastIndexOf('.') + 1));
   const sees = (e: Entry, w: Entry | null): boolean => !w || e.who === w.who || (e.saw[w.who] ?? 0) >= seq(w.id);
-  /** How often a text was in something such an entry deleted, having seen it there. */
-  const deleted = (file: string, t: string): number => {
-    let n = 0;
-    const folders = around(had, ownerOf(`${file}#`)).map((f) => `${f}@in`);
-    for (const key of s.regs()) {
-      if (!isOf(key, file)) continue;
-      const cell = /^(.*)@x\/([^/]+)\/([^/]+)$/.exec(key), in_ = cell ? [`${cell[1]}@r/${cell[2]}`, `${cell[1]}@c/${cell[3]}`] : [];
-      const goes = (c: Change): boolean => {
-        if (c.key === key) return false;
-        // (going back on adding something takes it out, and so does going back on bringing it back)
-        const was = c.undo === undefined ? undefined : s.version(c.key, c.undo), none = c.undo === undefined ? c.after === null : was?.undo ? !was.undo.undo && was.undo.value === null : !!was && was.value !== null && was.over.every((o) => o.value === null);
-        if (folders.includes(c.key)) return none || !!c.after?.startsWith(':trash/');
-        if (c.key === `${file}@file`) return none || (c.undo === undefined && c.after !== 'text' && c.after !== 'json');
-        return none && (in_.includes(c.key) || (c.key.startsWith(`${file}#`) && (key.startsWith(`${c.key}/`) || key.startsWith(`${c.key}@`))));
-      };
-      n += Math.max(0, ...s.versions(key).filter((v) => !v.entry || known.has(v.entry.id)).map((v) => {
-        const times = says(v.value, key.includes('@p/')).filter((x) => x === t).length;
-        return times && s.entries.some((e) => sees(e, v.entry) && e.changes.some((c) => goes(c) && isNew(e, c))) ? times : 0;
-      }));
+  /** Whether a change takes something out (going back on adding it does, and so does going back on bringing it back). */
+  const isNone = (c: Change): boolean => { const was = c.undo === undefined ? undefined : s.version(c.key, c.undo); return c.undo === undefined ? c.after === null : was?.undo ? !was.undo.undo && was.undo.value === null : !!was && was.value !== null && was.over.every((o) => o.value === null); };
+  /** How often each text was in something such an entry deleted, having seen it there. */
+  const deleted = once((file) => {
+    const out: Count = new Map(), folder: Entry[] = [], whole: Entry[] = [], parts: [Entry, string][] = [];
+    for (const f of around(had, ownerOf(`${file}#`))) for (const [e, c] of moves.get(`${f}@in`) ?? []) if (isNone(c) || c.after?.startsWith(':trash/')) folder.push(e);
+    for (const [e, c] of changesIn.get(file) ?? []) {
+      if (c.key === `${file}@file`) { if (isNone(c) || (c.undo === undefined && c.after !== 'text' && c.after !== 'json')) whole.push(e); } else if (isNone(c)) parts.push([e, c.key]);
     }
-    return n;
-  };
+    if (!folder.length && !whole.length && !parts.length) return out;
+    for (const key of keysIn.get(file) ?? []) {
+      const cell = /^(.*)@x\/([^/]+)\/([^/]+)$/.exec(key), in_ = cell ? [`${cell[1]}@r/${cell[2]}`, `${cell[1]}@c/${cell[3]}`] : [];
+      const by = [...folder, ...(key === `${file}@file` ? [] : whole), ...parts.filter(([, k]) => k !== key && (in_.includes(k) || (k.startsWith(`${file}#`) && (key.startsWith(`${k}/`) || key.startsWith(`${k}@`))))).map(([e]) => e)];
+      if (!by.length) continue;
+      const was: Count = new Map();
+      for (const v of s.versions(key)) if ((!v.entry || known.has(v.entry.id)) && by.some((e) => sees(e, v.entry))) most(was, saysIn(v));
+      plus(out, was);
+    }
+    return out;
+  });
   // (the copy in the Trash of what waits to be deleted: the thing itself is there)
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])).map((v) => v.key));
   for (const [file, texts] of before) {
@@ -129,7 +142,7 @@ export function missingAfter(s: State, had: Items, known: ReadonlySet<string>, v
         if (file === ':references.json' && to.size && still) still = n;
       }
       const gone = n - still;
-      if (gone > 0 && !isWaiting(t) && takenOut(file, t) < gone && takenOut(file, t) + deleted(file, t) < gone) lost.push(`${file} ${t.slice(0, 60)}`);
+      if (gone > 0 && !isWaiting(file, t) && (takenOut(file).get(t) ?? 0) < gone && (takenOut(file).get(t) ?? 0) + (deleted(file).get(t) ?? 0) < gone) lost.push(`${file} ${t.slice(0, 60)}`);
     }
   }
   return lost;
