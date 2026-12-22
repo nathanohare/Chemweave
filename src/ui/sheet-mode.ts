@@ -2551,7 +2551,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number }): { attrs: string; body: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number }): { attrs: string; body: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -2568,7 +2568,9 @@ export class SheetMode {
     const v = s.values.get(keyOf(r, c));
     const num = typeof v === 'number';
     // Excel reads a number with x:num and keeps its full value
-    const text = fit && look?.hideValue ? '' : this.cellText(s, r, c);
+    // (printed, a number too wide for its cell is rounded or #### as in the grid, never cut off mid-digit)
+    const full = fit && look?.hideValue ? '' : this.cellText(s, r, c);
+    const text = fit && num && full ? this.view.numberShown(v, full, st, Math.min(fit.w, fit.part ?? fit.w)) : full;
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
@@ -2605,7 +2607,9 @@ export class SheetMode {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
       if (st?.wrap) css.push('white-space:pre-wrap'); else css.push('white-space:pre;overflow:hidden');
       if (st?.size) css.push(`font-size:${Number(st.size)}pt`);
-      if (st?.font) css.push(`font-family:${cssFamily(st.font)}, Calibri, Carlito, Arial, sans-serif`);
+      // (a cell with no font of its own is in the theme's body font, as in the grid)
+      const family = st?.font ?? (s.wb.theme ? themeOf(s.wb.theme).minor : undefined);
+      if (family) css.push(`font-family:${cssFamily(family)}, Calibri, Carlito, Arial, sans-serif`);
     } else {
       // copied: the font and size the grid shows (cells with none of their own are in the theme's body font)
       css.push(`font-size:${Number(st?.size ?? CELL_SIZE)}pt`);
@@ -2638,11 +2642,11 @@ export class SheetMode {
     const v = this.view;
     return {
       rowHeight: (r) => v.rowHeight(r),
-      cellHtml: (sh, r, c) => {
+      cellHtml: (sh, r, c, part) => {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => v.colWidth(m.c1 + i)).reduce((a, b) => a + b, 0) : v.colWidth(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => v.rowHeight(m.r1 + i)).reduce((a, b) => a + b, 0) : v.rowHeight(r);
-        return this.cellHtml(sh, r, c, true, { w, h });
+        return this.cellHtml(sh, r, c, true, { w, h, ...(part === undefined ? {} : { part }) });
       },
     };
   }

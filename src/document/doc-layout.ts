@@ -1029,11 +1029,34 @@ export class DocLayouter {
         const rowHs = ls.map(h);
         return sum(rowHs.slice(0, keptGroups(tb.merges, rowHs, textH).get(0) ?? 0));
       };
-      if (ps.keepNext && hasContent && p + 1 < n) {
-        const next = laid[p + 1].lines;
-        const nextNeed = (paras[p + 1].spaceBefore ?? 0) + Math.max(next.slice(0, Math.min(2, next.length)).reduce((a, l) => a + heightOf(l), 0), keptRows(next, heightOf), floatsBelow(p + 1));
-        const need = before() + sum(hs) + (ps.spaceAfter ?? 0) + nextNeed;
-        if (cursor + need > room() + 0.01 && need <= textH) nextColumn();
+      // (how much of paragraph q must fit below one kept with it: its first two lines, or all of them
+      // when they are kept together; none when it starts a page or a column of its own)
+      const startNeed = (q: number): number => {
+        if (paras[q].pageBreak || paras[q].colBreak) return 0;
+        const to = secOf[q] ?? 0;
+        if (to !== (secOf[q - 1] ?? 0) && !(secs[to].kind === 'continuous' && samePaper(secs[to].page, page))) return 0;
+        const ls = laid[q].lines, all = paras[q].keepLines ? sum(ls.map(heightOf)) : 0;
+        return (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0) + Math.max(sum(ls.slice(0, 2).map(heightOf)), all <= textH ? all : 0, keptRows(ls, heightOf), floatsBelow(q));
+      };
+      const canSplit = (q: number): boolean => laid[q].lines.length > 2 && !paras[q].keepLines;
+      // (one below a paragraph kept with it, which can be split, isn't taken from it to the next page:
+      // its last lines go there, with the paragraph after it)
+      const held = p > 0 && !!paras[p - 1].keepNext && canSplit(p);
+      if (ps.keepNext && hasContent && p + 1 < n && !held) {
+        const own = before() + sum(hs) + (ps.spaceAfter ?? 0) + (bRoom?.below[p] ?? 0);
+        let need = own + startNeed(p + 1);
+        // the paragraphs after it that are kept with their next too (a section's heading, a
+        // compound's title under it, then its text) stay together, as in Word, unless all of them
+        // are taller than a page (worked out at the first of them: the others follow it)
+        let run = own, split = canSplit(p + 1) ? own + startNeed(p + 1) : 0;
+        for (let q = p > 0 && paras[p - 1].keepNext && !ps.colBreak ? n : p + 1; q + 1 < n && paras[q].keepNext && startNeed(q + 1) > 0; q++) {
+          run += (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0) + sum(laid[q].lines.map(heightOf)) + (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0);
+          // (then the heading and what follows it down to the first paragraph that can be split)
+          if (run + startNeed(q + 1) > textH) { need = split || own + startNeed(p + 1); break; }
+          if (!split && canSplit(q + 1)) split = run + startNeed(q + 1);
+          need = Math.max(need, run + startNeed(q + 1));
+        }
+        if (startNeed(p + 1) > 0 && cursor + need > room() + 0.01 && need <= textH) nextColumn();
       }
       // Keep lines together (Word's): a paragraph that won't fit in what is left of the page goes
       // to the next one whole, unless it is taller than a page

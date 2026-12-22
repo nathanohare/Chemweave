@@ -24,8 +24,8 @@ import { defaultPaper } from '../print-layout';
 import { cssFamily, safeColor } from '../render/css-string';
 
 export interface SheetPrintDeps {
-  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed. */
-  cellHtml(s: Sheet, r: number, c: number): { attrs: string; body: string };
+  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed (`w`: how wide the part of a merged block on the page is, in pixels). */
+  cellHtml(s: Sheet, r: number, c: number, w?: number): { attrs: string; body: string };
   /** Heights of rows grown to fit structures and wrapped text, as the grid shows them. */
   rowHeight(r: number): number;
 }
@@ -288,7 +288,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         const mr = rows.filter((x) => x >= m.r1 && x <= m.r2), mc = cols.filter((x) => x >= m.c1 && x <= m.c2);
         if (mr[0] !== r || mc[0] !== c) continue;
         const span = `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}`;
-        const cell = m.r1 === r && m.c1 === c ? deps.cellHtml(s, r, c) : { attrs: '', body: '' };
+        const cell = m.r1 === r && m.c1 === c ? deps.cellHtml(s, r, c, mc.reduce((a, x) => a + sizes.colW(x), 0)) : { attrs: '', body: '' };
         tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
         continue;
       }
