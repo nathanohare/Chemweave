@@ -13,7 +13,7 @@ import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
 import { pickedCells } from './picked-cells';
 import { tableNames } from '../sheet/query-sheet';
-import { Range, parseRange, rangeName, cellName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, parseRange, rangeName, cellName, rangesOverlap, rangeMinus, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome,
@@ -796,14 +796,38 @@ function looksBeside(s: Sheet, from: number, c1: number, c2: number): string {
   const out = (c: number) => c < c1 || c > c2;
   const beside = (r: Range) => r.r2 >= from && r.r2 < MAX_ROWS - 1 && (out(r.c1) || out(r.c2));
   const at: string[] = [];
-  const block = (kind: string, r: Range) => { if (beside(r)) at.push(`${kind}${r.r1 - from},${r.c1 - c1},${r.r2 - from},${r.c2 - c1}`); };
+  // (blocks as the cells they cover, so one cut into pieces, or reaching up beside a table that grew, is still the same)
+  const block = (kind: string, blocks: Range[]) => {
+    const parts = blocks.filter(beside).flatMap((r) => rangeMinus({ ...r, r1: Math.max(r.r1, from) }, { r1: 0, c1, r2: MAX_ROWS - 1, c2 }));
+    for (const r of joined(parts)) at.push(`${kind}${r.r1 - from},${r.c1 - c1},${r.r2 - from},${r.c2 - c1}`);
+  };
   for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) at.push(`c${rowOf(k) - from},${colOf(k) - c1}`);
   for (const r of s.rowStyles.keys()) if (r >= from) at.push(`r${r - from}`);
-  for (const x of s.rangeStyles) block('s', x.range);
-  for (const v of s.validations) for (const r of v.ranges) block('v', r);
-  for (const f of s.condFormats) for (const r of f.ranges) block('f', r);
+  block('s', s.rangeStyles.map((x) => x.range));
+  block('v', s.validations.flatMap((v) => v.ranges));
+  block('f', s.condFormats.flatMap((f) => f.ranges));
   for (const g of s.sparklines) for (const it of g.items) if (it.row >= from && out(it.col)) at.push(`l${it.row - from},${it.col - c1}`);
   return at.sort().join(' ');
+}
+
+/** The cells some blocks cover, as the fewest full-width bands of columns, the same however the blocks were cut (too many to compare that way: as they are). */
+function joined(blocks: Range[]): Range[] {
+  if (blocks.length > 500) return blocks;
+  const rows = [...new Set(blocks.flatMap((r) => [r.r1, r.r2 + 1]))].sort((a, b) => a - b);
+  const out: Range[] = [];
+  let open: Range[] = [];
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const here: [number, number][] = [];
+    for (const r of blocks.filter((x) => x.r1 <= rows[i] && x.r2 >= rows[i]).sort((a, b) => a.c1 - b.c1)) {
+      const last = here[here.length - 1];
+      if (last && r.c1 <= last[1] + 1) last[1] = Math.max(last[1], r.c2);
+      else here.push([r.c1, r.c2]);
+    }
+    if (open.length && open.length === here.length && open.every((r, j) => r.c1 === here[j][0] && r.c2 === here[j][1])) { for (const r of open) r.r2 = rows[i + 1] - 1; continue; }
+    open = here.map(([a, b]) => ({ r1: rows[i], c1: a, r2: rows[i + 1] - 1, c2: b }));
+    for (const r of open) out.push(r);
+  }
+  return out;
 }
 
 /** The parts of range a outside range b. */

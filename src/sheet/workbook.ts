@@ -416,8 +416,8 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
 
 type MapField = 'cells' | 'colWidths' | 'rowHeights' | 'fittedRows' | 'colDefs' | 'colStyles' | 'rowStyles' | 'hiddenRows' | 'hiddenCols' | 'notes' | 'rowLevels' | 'colLevels' | 'rowFolded' | 'colFolded';
 type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
-  | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'rangeStyles';
-const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'rangeStyles']);
+  | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'rangeStyles' | 'lastSort';
+const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'rangeStyles', 'lastSort']);
 
 interface Change {
   sheet: Sheet | null; // null: the workbook's list of sheets, its names, theme or custom views
@@ -1959,6 +1959,14 @@ export class Sheet {
       const look = this.rangeStyleAt(row, col) ?? (r.r1 === 0 && r.r2 >= MAX_ROWS - 1 && !this.rowStyles.get(row) ? this.colStyles.get(col) : undefined);
       if (look) this.setCell(row, col, { ...c, style: look });
     }
+    // (and the empty cells a filter hides keep the look of a column that loses its own)
+    const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1;
+    if (skip && what !== 'contents' && wholeCols) {
+      const cols = [...this.colStyles.keys()].filter((c) => c >= r.c1 && c <= r.c2);
+      const rows = cols.length ? runsIn([...this.hiddenRows.keys()].filter((row) => skip(row) && !this.rowStyles.get(row))) : [];
+      // (under the blocks already there, whose look showed over the column's)
+      if (rows.length) this.setRangeStyles([...cols.flatMap((c) => rows.map(([a, b]) => ({ range: { r1: a, c1: c, r2: b, c2: c }, style: this.colStyles.get(c)! }))), ...this.rangeStyles]);
+    }
     // every formatted column in the range, also those past the cells in use
     if (what !== 'contents' && r.r1 === 0 && r.r2 >= MAX_ROWS - 1) for (const c of [...this.colStyles.keys()]) if (c >= r.c1 && c <= r.c2) this.setColStyle(c, undefined);
     // and the formatting kept for empty cells there
@@ -2845,7 +2853,7 @@ export class Sheet {
     const before = (line: number) => { let lo = 0, hi = keyedLines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keyedLines[m] < line) lo = m + 1; else hi = m; } return lo; };
     const dest = keyed.map((x, i) => (!sparse || i < keyedLines.length ? first + i : first + keyedLines.length + (x.line - first) - before(x.line)));
     if (keyed.every((x, i) => x.line === dest[i])) return;
-    this.lastSort = { ...r };
+    this.assign('lastSort', { ...r });
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
     const at = (line: number, j: number): [number, number] => (across ? [r.r1 + j, line] : [line, r.c1 + j]);
     const blocks = keyed.map(({ line }) => {
@@ -2881,7 +2889,7 @@ export class Sheet {
     });
   }
 
-  /** The block of the last sort that moved something, a new object each time (a pending Cut of its cells ends, also where equal values changed places). */
+  /** The block of the last sort that moved something, a new object each time and put back by Undo (a pending Cut of its cells ends, also where equal values changed places). */
   lastSort: Range | null = null;
 
   /** Turn the filter on for a table (its first row holding the headers), or off with null. */
@@ -3087,9 +3095,12 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
   return out;
 }
 
+/** The functions that leave out hidden rows. */
+const SUBTOTALS = /\b(SUBTOTAL|AGGREGATE)\s*\(/i;
+
 /** Changes that leave every value as it was. */
 const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'extracts', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots',
-  'rangeStyles', 'rowLevels', 'colLevels', 'rowFolded', 'colFolded', 'sparklines', 'viewOpts', 'outline', 'theme', 'customViews', 'queries', 'drawingStyle']);
+  'rangeStyles', 'rowLevels', 'colLevels', 'rowFolded', 'colFolded', 'sparklines', 'viewOpts', 'outline', 'lastSort', 'theme', 'customViews', 'queries', 'drawingStyle']);
 
 const isFormulaText = (t: string | undefined): boolean => !!t && t.startsWith('=') && t.length > 1;
 
@@ -4260,9 +4271,10 @@ export class Workbook {
    * formulas that read them, and those that read those, are worked out again; anything else
    * works out the whole workbook, as recalc does.
    */
-  /** Does any formula use SUBTOTAL or AGGREGATE (which leave out hidden rows)? */
+  /** Does any formula use SUBTOTAL or AGGREGATE, itself or through a name (which leave out hidden rows)? */
   private usesSubtotal(): boolean {
-    for (const s of this.sheets) for (const f of s.formulas.values()) if (/\b(SUBTOTAL|AGGREGATE)\s*\(/i.test(f)) return true;
+    const named = this.names.some((n) => SUBTOTALS.test(n.formula));
+    for (const s of this.sheets) for (const f of s.formulas.values()) if (SUBTOTALS.test(f) || (named && this.usesVolatileName(f, SUBTOTALS))) return true;
     return false;
   }
 

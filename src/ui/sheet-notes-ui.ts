@@ -9,7 +9,7 @@ import { copyWasRefused } from '../io/clipboard';
 import type { Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { copyNote } from '../sheet/notes';
-import { keyOf, rowOf, colOf, cellName, inRange } from '../sheet/refs';
+import { keyOf, rowOf, colOf, cellName, inRange, type Range } from '../sheet/refs';
 import { reviewAuthor, revisionDate } from '../document/revisions';
 import { body, looksOf, runsOf, threadCard, type ThreadActions } from './comment-cards';
 import { RichInput } from './rich-input';
@@ -20,6 +20,8 @@ export interface NotesHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): void;
+  /** One undoable change to a sheet that may not be the one showing. */
+  editSheet?(s: Sheet, label: string, fn: (s: Sheet) => void, at: Range): void;
   flash(msg: string, ms?: number): void;
   /** Make sure there is a name to put on notes (asks the first time). */
   askName(): Promise<boolean>;
@@ -212,7 +214,7 @@ export class SheetNotes {
       this.draft = null;
       const next = fn(copyNote(n));
       // (another sheet shown while a name was asked for: the answer still goes on its comment)
-      if (s !== this.view.sheet) { if (s.wb.sheets.includes(s)) s.wb.edit(label, () => s.setNote(r, c, next)); return; }
+      if (s !== this.view.sheet) { this.host.editSheet?.(s, label, (sh) => sh.setNote(r, c, next), { r1: r, c1: c, r2: r, c2: c }); return; }
       this.host.edit(draft ? 'New Comment' : label, (sh) => sh.setNote(r, c, next));
       this.reopen(s, r, c);
     };
@@ -270,6 +272,7 @@ export class SheetNotes {
     if (had) { this.edit(); return; }
     if (!reviewAuthor() && !(await this.host.askName())) return;
     this.view.commitEdit();
+    if (this.view.editing) return; // (refused by its cell's rule: the alert is answered first)
     this.close();
     this.view.reveal(a.r, a.c);
     this.draft = { sheet: a.s, r: a.r, c: a.c, note: { kind: 'note', author: reviewAuthor(), date: revisionDate(), text: '' } };
@@ -286,6 +289,7 @@ export class SheetNotes {
     if (had) { this.open(a.s, a.r, a.c, true); return; }
     if (!reviewAuthor() && !(await this.host.askName())) return;
     this.view.commitEdit();
+    if (this.view.editing) return; // (refused by its cell's rule: the alert is answered first)
     this.close();
     this.view.reveal(a.r, a.c);
     this.draft = { sheet: a.s, r: a.r, c: a.c, note: { kind: 'comment', author: reviewAuthor(), date: revisionDate(), text: '' } };

@@ -316,6 +316,7 @@ export class SheetMode {
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
       askName: () => this.host.askName(),
+      editSheet: (s, label, fn, at) => { this.editSheet(s, label, fn, at, true); },
     });
     this.validation = new SheetValidation({
       view: this.view,
@@ -1325,7 +1326,8 @@ export class SheetMode {
     const wb = this.book;
     const s = this.view.sheet;
     if (!wb || !s) return;
-    if (!keepTyping) this.view.commitEdit();
+    // (typing its cell's rule refused stays, with its alert: the command waits rather than changing the cells under it)
+    if (!keepTyping && !this.finishTyping()) return;
     wb.edit(label, () => fn(s), this.view.place(), after ? () => ({ sheet: s, sel: after() }) : undefined);
     this.view.refresh();
     this.schedulePanel();
@@ -1583,8 +1585,9 @@ export class SheetMode {
     const c = this.clip, edits = c?.sheet.wb.edits;
     if (!c?.cut || edits === c.edits) return;
     c.edits = edits!;
-    // (a sort of these rows moves them even where equal values change places)
-    const sorted = c.sheet.lastSort !== c.sort && !!c.sheet.lastSort && rangesOverlap(c.sheet.lastSort, c.range);
+    // (a sort of these rows, or its Undo or Redo, moves them even where equal values change places)
+    const now = c.sheet.lastSort;
+    const sorted = now !== c.sort && [now, c.sort].some((x) => !!x && rangesOverlap(x, c.range));
     if (!sorted && c.sheet.wb.sheets.includes(c.sheet) && sameCells(c.cells, cellsIn(c.sheet, c.range))) return;
     this.endCut();
     // (kept as a copy, so a browser whose clipboard holds only text still pastes the formulas rather than what they showed)
@@ -2313,17 +2316,18 @@ export class SheetMode {
   selectedCellsText(): { at: string; text: string } | null {
     const v = this.view;
     const s = v.sheet;
-    // (what is still being typed goes in first; nothing is read while its cell's rule refuses it)
-    if (!s || !this.finishTyping()) return null;
+    if (!s) return null;
     const sel = growToMerges(s, v.sel.range);
     const R = s.clip(sel) ?? { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
+    // (a cell being typed in is read as typed so far: the typing goes on, and the keys stay where they are)
+    const typed = v.editing?.sheet === s ? v.editing : null;
     const rows: string[][] = [];
     let n = 0;
     for (let r = R.r1; r <= R.r2 && n < 2000; r++) {
       if (s.hiddenRows.has(r)) continue;
       const line: string[] = [];
       // (a value standing in for a chemistry result the engine couldn't work out, such as IFERROR's 0, goes as its error)
-      for (let c = R.c1; c <= R.c2 && n < 2000; c++, n++) { const failed = s.chemistryFailureAt(keyOf(r, c)); line.push(failed ? failed.code : this.cellText(s, r, c)); }
+      for (let c = R.c1; c <= R.c2 && n < 2000; c++, n++) { const failed = s.chemistryFailureAt(keyOf(r, c)); line.push(typed?.r === r && typed.c === c ? v.input.value : failed ? failed.code : this.cellText(s, r, c)); }
       rows.push(line);
     }
     const text = toDelimited(rows, '\t').trim();

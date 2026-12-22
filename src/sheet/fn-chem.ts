@@ -24,6 +24,12 @@ const ALIASES: Record<string, string> = {
   BPIN: 'B', 'B(OH)2': 'B', B: 'B', SIME3: 'Si', TMS: 'Si', SI: 'Si', 'PO(OET)2': 'P', P: 'P',
 };
 
+/** The names in the Knowledge Base's Hammett table of the groups people write another way, where the short table has no σp⁻ of theirs. */
+const TABLE_NAMES: Record<string, string> = {
+  ET: 'C2H5', IPR: 'i-C3H7', TBU: 't-C4H9', OPH: 'OC6H5', OAR: 'OC6H5',
+  NME2: 'N(CH3)2', NR2: 'N(CH3)2', NET2: 'N(C2H5)2', NHAC: 'NHCOCH3', NHCOME: 'NHCOCH3', NHCOR: 'NHCOCH3',
+};
+
 /** A group's name without its spaces, hyphens and capitals: t-Bu is TBU (t-butyl has its own values, -0.10 and -0.20). */
 const plainGroup = (group: string) => group.trim().replace(/[\s−–-]/g, '').toUpperCase();
 
@@ -56,7 +62,7 @@ export function hammettSigma(group: string, position = 'para'): number | null {
   if (!key || key === 'H') return 0;
   const row = SIGMA[key];
   // (the short table repeats σp where it has no σp⁻: the Knowledge Base's table may have a measured one)
-  if (row && i === 2 && row[2] === row[1]) return TABLE_GROUPS.get(plainGroup(group))?.spMinus ?? row[2];
+  if (row && i === 2 && row[2] === row[1]) { const g = plainGroup(group); return TABLE_GROUPS.get(plainGroup(TABLE_NAMES[g] ?? g))?.spMinus ?? row[2]; }
   return row ? row[i as 0 | 1 | 2] : null;
 }
 

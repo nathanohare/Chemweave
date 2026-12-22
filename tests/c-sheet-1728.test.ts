@@ -46,6 +46,14 @@ describe('a name that uses a name holding INDIRECT', () => {
     wb.edit('type', () => s.setInput(0, 7, '5'));
     expect([s.value(0, 0), s.value(1, 0)]).toEqual([11, 21]);
   });
+  it('follows a filter through a name holding SUBTOTAL', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('names', () => wb.setNames([{ name: 'Shown', formula: '=SUBTOTAL(109,Sheet1!$A$1:$A$3)' }]));
+    wb.edit('type', () => { ['1', '2', '3'].forEach((v, r) => s.setInput(r, 0, v)); s.setInput(4, 1, '=Shown'); });
+    expect(s.value(4, 1)).toBe(6);
+    wb.edit('hide', () => s.setRowHidden(1, true));
+    expect(s.value(4, 1)).toBe(4);
+  });
   it('ends for names that use each other', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('names', () => wb.setNames([{ name: 'One', formula: '=Two+INDIRECT("B1")' }, { name: 'Two', formula: '=One' }]));
@@ -55,11 +63,16 @@ describe('a name that uses a name holding INDIRECT', () => {
 });
 
 describe('SIGMA with para- for a group whose short table has no such value', () => {
-  // Hansch, Leo, Taft, Chem. Rev. 1991, 91, 165, Table I: NH2 σp −0.66, σp⁻ −0.15; NO2 σp⁻ 1.27
+  // Hansch, Leo, Taft, Chem. Rev. 1991, 91, 165, Table I: σp NH2 −0.66;
+  // Table V: σp⁻ NH2 −0.15, NO2 1.27, N(CH3)2 −0.12, NHCOCH3 −0.46, OC6H5 −0.10, C2H5 −0.19
   it('gives the measured one of the Knowledge Base', () => {
     expect(hammettSigma('NH2', 'para-')).toBe(-0.15);
     expect(hammettSigma('NH2', 'para')).toBe(-0.66);
     expect(hammettSigma('NO2', 'para-')).toBe(1.27);
+  });
+  it('gives it for each way of writing the group', () => {
+    const same = { '-0.12': ['NMe2', 'N(CH3)2'], '-0.46': ['NHAc', 'NHCOMe', 'NHCOCH3'], '-0.1': ['OPh', 'OC6H5'], '-0.19': ['Et', 'C2H5'] };
+    for (const [v, groups] of Object.entries(same)) expect(groups.map((g) => hammettSigma(g, 'para-'))).toEqual(groups.map(() => Number(v)));
   });
 });
 
@@ -96,6 +109,10 @@ describe('Clear Formats in a filtered list', () => {
     expect(fills()).toEqual([undefined, '#ffff00', undefined, '#ffff00', undefined]);
     wb.undo();
     expect(new Set(fills())).toEqual(new Set(['#ffff00']));
+    // a whole column with a look of its own
+    wb.edit('column', () => s.patchStyle(R(0, 50, MAX_ROWS - 1, 50), { fill: '#00ff00' }));
+    wb.edit('Clear Formats', () => s.clearShown(R(0, 50, MAX_ROWS - 1, 50), 'formats'));
+    expect([1, 2, 3, 4, 10].map((r) => s.shownStyleAt(r, 50)?.fill)).toEqual([undefined, '#00ff00', undefined, '#00ff00', undefined]);
   });
 });
 
@@ -135,6 +152,19 @@ describe('Cut, then Sort, where equal values change places', () => {
     await t.paste(R(0, 3));
     expect([0, 1].map((r) => t.s.cell(r, 1)?.input)).toEqual(['50', '50']);
     expect(t.s.cell(0, 3)?.input).toBe('50');
+  });
+  it('ends it with the Undo and the Redo of the sort too', async () => {
+    for (const redo of [false, true]) {
+      const t = withClipboard();
+      t.wb.edit('type', () => [['b', '50'], ['a', '50']].forEach((row, r) => row.forEach((v, c) => t.s.setInput(r, c, v))));
+      t.at(R(0, 0, 1, 1));
+      await t.priv.sort(false);
+      if (redo) t.wb.undo();
+      await t.cut(R(0, 1));
+      if (redo) t.wb.redo(); else t.wb.undo();
+      await t.paste(R(0, 3));
+      expect([0, 1].map((r) => t.s.cell(r, 1)?.input)).toEqual(['50', '50']);
+    }
   });
   it('stays pending through a sort of other rows', async () => {
     const t = withClipboard();
@@ -185,7 +215,7 @@ describe('Cut cells pasted over part of a merged cell', () => {
   });
 });
 
-describe('Total Row off, with formatting beside it', () => {
+describe('Totals Row off, with formatting beside it', () => {
   function table() {
     const wb = new Workbook(), s = wb.sheet, flashes: string[] = [];
     wb.edit('data', () => {
@@ -220,6 +250,29 @@ describe('Total Row off, with formatting beside it', () => {
     t.toggle();
     expect(now()).toEqual(before);
     expect(t.flashes).toEqual([]);
+  });
+});
+
+describe('Totals Row off, after the table changed while it was on', () => {
+  const rows = (change: (s: Sheet) => void, look: (s: Sheet) => void) => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('data', () => {
+      [['A', 'Dose'], ['x', '1'], ['y', '2'], ['under', '9']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v)));
+      s.setTables([newTable(R(0, 0, 2, 1), [], 'TableStyleLight1')]);
+      look(s);
+    });
+    const ui = new SheetFormatting({ view: { sheet: s }, edit: (l: string, fn: (s: Sheet) => void) => wb.edit(l, () => fn(s)), flash: () => {} } as never);
+    ui.toggleTotals(s.tables[0]);
+    wb.edit('change', () => change(s));
+    ui.toggleTotals(s.tables[0]);
+    return s.cell(s.tables[0].range.r2 + 1, 0)?.input;
+  };
+  const rule = (s: Sheet) => s.setValidations([newValidation([R(1, 4, 99, 4)], { kind: 'whole' })]);
+  it('still shifts the rows below back up', () => {
+    expect(rows((s) => s.insertRows(1, 1), rule)).toBe('under');
+    expect(rows((s) => s.deleteRows(1, 1), rule)).toBe('under');
+    // (one look over the table and beside it, cut into pieces)
+    expect(rows((s) => s.clear(R(1, 0), 'formats'), (s) => s.patchStyle(R(0, 0, 2000, 25), { fill: '#ffff00' }))).toBe('under');
   });
 });
 
@@ -264,18 +317,20 @@ describe('what is still being typed in a cell', () => {
     t.mode.view.editCell('7');
     return { ...t, s };
   };
-  it('is in the text the Assistant is given', () => {
+  it('is in the text the Assistant is given, and typing goes on', () => {
     const t = typing(false);
     expect(t.mode.selectedCellsText()).toEqual({ at: 'A1', text: '7' });
-    expect(t.s.cell(0, 0)?.input).toBe('7');
+    expect(t.mode.view.editing).toBeTruthy();
+    expect(t.s.cell(0, 0)?.input).toBe('1');
   });
   it('holds a command back while the cell\'s rule refuses it', () => {
     const t = typing(true);
     const sheets = t.wb.sheets.length;
-    expect(t.mode.selectedCellsText()).toBeNull();
     t.priv.reagentTable();
     t.priv.data.sortDialog();
     t.priv.data.flashFill();
+    t.priv.deleteCells('row');
+    t.priv.run('clear-all');
     expect(t.wb.sheets.length).toBe(sheets);
     expect(t.flashes).toEqual([]);
     expect(t.mode.view.editing).toBeTruthy();
