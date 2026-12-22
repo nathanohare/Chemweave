@@ -218,6 +218,7 @@ export interface DrawingCheck {
 /** Roughly where a caption's text is: its placeholder's box, or its lines at about half an em a character. */
 export function roughCaptionBox(c: Caption, size: number): Box {
   if (c.wrap && c.boxH) {
+    if (c.inBox) return { x1: c.x - c.inBox.l, y1: c.y - c.inBox.dy, x2: c.x + c.wrap + c.inBox.r, y2: c.y - c.inBox.dy + c.boxH };
     const top = c.y - 0.9 * size;
     return { x1: c.x, y1: top, x2: c.x + c.wrap, y2: top + c.boxH };
   }
@@ -499,7 +500,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
     const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 ? [PAGE_NUMBER] : [])];
     const isNumber = (r: TextRun) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'field' && o.code === 'page'; };
     const runs = body?.runs.map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
-    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
+    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t, hf).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
   }
   // table cells (on their own shading or their table style's), text boxes and notes
   for (const id of used) {

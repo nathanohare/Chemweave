@@ -2978,7 +2978,7 @@ class CdxmlWriter {
     // (and one whose cells held structures, now deleted, so they don't come back from the file)
     if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
     const el = this.tableElement(s, t, e?.getAttribute('id') ?? String(s.id));
-    if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []));
+    if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []), !!o && s.color !== o.color);
     // (a table the file gave its own place in the drawing order keeps it, whether it was a table or a group of table and title, and is now the same or the other)
     if (e && !el.hasAttribute('Z') && e.hasAttribute('Z')) el.setAttribute('Z', e.getAttribute('Z')!);
     this.tableEls.set(s.id, el);
@@ -2991,9 +2991,10 @@ class CdxmlWriter {
   /**
    * A table written again keeps what it had where its cells are the same: each cell's page, text
    * and border ids (so a second save is the same file), each border's line type and color, which
-   * this program has no place for, and, while the table itself is unchanged, each border's width.
+   * this program has no place for (its color unless the table's line color was changed here), and,
+   * while the table itself is unchanged, each border's width.
    */
-  private keepTableParts(was: Element, now: Element, same: boolean): void {
+  private keepTableParts(was: Element, now: Element, same: boolean, recolored = false): void {
     const tableIn = (e: Element) => (e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table'));
     const a = tableIn(was), b = tableIn(now);
     if (!a || !b) return;
@@ -3034,7 +3035,7 @@ class CdxmlWriter {
         const from = kids(old).find((k) => k.nodeName === 'border' && k.getAttribute('Side') === bd.getAttribute('Side'));
         if (!from) continue;
         keepId(bd, from);
-        for (const k of same ? ['LineType', 'color', 'LineWidth'] : ['LineType', 'color']) {
+        for (const k of same ? ['LineType', 'color', 'LineWidth'] : recolored ? ['LineType'] : ['LineType', 'color']) {
           const v = from.getAttribute(k);
           if (v !== null) bd.setAttribute(k, v);
           else if (k === 'LineWidth') bd.removeAttribute(k);
@@ -3112,6 +3113,7 @@ class CdxmlWriter {
     if (fills.length) tag.fills = fills;
     if (noFills.length) tag.noFills = noFills;
     if (t.style) tag.style = t.style;
+    if (s.color) tag.color = s.color;
     if (t.styleColor) tag.styleColor = t.styleColor;
     if (t.look) tag.look = t.look;
     const marks = tableMarks(t);

@@ -33,7 +33,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/xlsx-ole.ts': 1,
   'src/kb/compounds.ts': 4,
   'src/kb/tables.ts': 1,
-  'src/library/online.ts': 1,
   'src/model.ts': 1,
   'src/render/images.ts': 3,
   'src/si/blocks.ts': 1,

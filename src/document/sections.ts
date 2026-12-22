@@ -8,7 +8,7 @@
 
 import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { continuesLine, fitParas, paraCount, reorderedParas } from '../text/paragraphs';
 import { contentKey } from './hf-bodies';
 import { noteLabel, type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
 
@@ -70,14 +70,30 @@ export function sectionsOf(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'> & 
 }
 
 /**
- * Paragraph settings after paragraphs were moved (`moved`, in their new order), with the section
- * breaks left where they were (`was`, the order before): a section starts at the same paragraph
- * place as before, as Word keeps a section's start where it is (and as Sort does). Without this a
- * break moved to the first paragraph would be lost (the first section's settings are the document's).
+ * Paragraph settings after paragraphs were moved (`order` gives each one's old place), with the
+ * section breaks left where they were: a section starts at the same paragraph place as before, as
+ * Word keeps a section's start where it is (and as Sort does). Without this a break moved to the
+ * first paragraph would be lost (the first section's settings are the document's).
  */
-export function sectionsInPlace(was: ParaStyle[], moved: ParaStyle[]): ParaStyle[] {
+export function sectionsInPlace(was: ParaStyle[], order: number[]): ParaStyle[] {
+  const moved = reorderedParas(was, order);
+  // (a section never starts inside a paragraph: a break that would come at one of its lines after a line
+  // break goes before the paragraph, or after it where it is the first or another section starts there.
+  // There are at least as many places as breaks, so none is lost)
+  const inside = (k: number) => order[k - 1] === order[k] - 1 && continuesLine(was[order[k] - 1], was[order[k]]);
+  const places: number[] = [];
+  for (let k = 1; k < order.length; k++) if (!inside(k)) places.push(k);
+  const breaks: number[] = [];
+  for (let i = 1; i < was.length; i++) if (was[i]?.section) breaks.push(i);
+  const at = new Map<number, ParaStyle['section']>();
+  let next = 0;
+  breaks.forEach((i, j) => {
+    const left = breaks.length - j;
+    while (next + left < places.length && places[next + 1] <= i) next++;
+    at.set(places[next++] ?? i, was[i].section);
+  });
   return moved.map((p, i) => {
-    const s = was[i]?.section;
+    const s = at.get(i);
     if (p?.section === s) return p;
     const { section: _s, ...rest } = p ?? {};
     return s ? { ...rest, section: s } : rest;

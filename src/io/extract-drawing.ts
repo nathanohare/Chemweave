@@ -46,6 +46,7 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
         copy.runs = applyBase(copy.runs, doc.textStyles?.[copy.ph]);
         delete copy.ph;
         delete copy.boxH;
+        delete copy.inBox;
       }
       out.addCaption(copy);
       seen(id);

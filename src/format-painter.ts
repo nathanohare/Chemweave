@@ -17,14 +17,11 @@ import { paraAt, paraRange } from './text/paragraphs';
 
 // ------------------------------------------------------------------ text
 
-/** What of a run is its look (not its words, figures, links, comments or tracked changes). */
-// duplicate-ok: the looks the brush copies, not every key of a run (richtext.ts KEYS), most of the rest being what the text is
-export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
 /** What of a paragraph is its look (not its breaks, section or bookmarks). */
 // duplicate-ok: what the brush copies, not what the SI preview's Format compares, which has other keys
 export const PARA_LOOK_KEYS = ['list', 'level', 'align', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'firstLine', 'line', 'keepNext', 'keepLines', 'noWidow', 'noHyphen', 'indentRight', 'linePt', 'lineRule', 'tabs', 'scheme', 'bullet', 'numType', 'border', 'shade'] as const;
 
-export type RunLook = Pick<TextRun, (typeof RUN_LOOK_KEYS)[number]>;
+export type RunLook = Pick<TextRun, (typeof rt.RUN_LOOK_KEYS)[number]>;
 export type ParaLook = Pick<ParaStyle, (typeof PARA_LOOK_KEYS)[number]>;
 
 /** The look of some text: its characters', and its paragraph's when that was picked too. */
@@ -58,13 +55,13 @@ function wholeLook(keys: readonly string[], look: object): Record<string, unknow
   return out;
 }
 
-export const runLook = (s: rt.RunStyle): RunLook => pick(s as TextRun, RUN_LOOK_KEYS);
+export const runLook = (s: rt.RunStyle): RunLook => pick(s as TextRun, rt.RUN_LOOK_KEYS);
 export const paraLook = (p: ParaStyle): ParaLook => pick(p, PARA_LOOK_KEYS);
 
 /** Give a stretch of text a look: each character keeps its words, links and so on. Figures in the text are left as they are. */
 export function paintRuns(runs: TextRun[], start: number, end: number, look: RunLook): TextRun[] {
   if (end <= start) return runs;
-  const mid = rt.sliceRuns(runs, start, end).map((r) => (r.obj !== undefined ? r : relook(r, RUN_LOOK_KEYS, look)));
+  const mid = rt.sliceRuns(runs, start, end).map((r) => (r.obj !== undefined ? r : relook(r, rt.RUN_LOOK_KEYS, look)));
   return rt.normalizeRuns(rt.replaceRange(runs, start, end, mid));
 }
 
