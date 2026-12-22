@@ -155,10 +155,10 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       drawStrip();
     });
     form.querySelector('[data-act=home]')!.addEventListener('click', () => { picked = null; void glide(view, SAME_VIEW); drawStrip(); });
-    // the time typed: 0 is the shortest, 0.2 s; one left empty or not a number keeps the last
+    // the time typed: 0 is the shortest, 0.2 s; one left empty, as it was or not a number keeps the last (a turn from a file can be shorter)
     const typedDur = (): number => {
       const typed = $<HTMLInputElement>('input[name=dur]').value.trim(), n = Number(typed);
-      return Math.max(0.2, Math.min(20, typed !== '' && Number.isFinite(n) ? n : o.dur));
+      return typed === '' || !Number.isFinite(n) || n === o.dur ? o.dur : Math.max(0.2, Math.min(20, n));
     };
     form.querySelector('[data-act=play]')!.addEventListener('click', async () => {
       const secs = typedDur();

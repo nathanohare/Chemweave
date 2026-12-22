@@ -36,9 +36,12 @@ export const outlineText = (lines: OutlineLine[]): string => lines.map((l) => '\
  */
 export function parseOutline(text: string, had: OutlineLine[] = []): OutlineLine[] {
   if (!text) return [];
-  const shown = had.map((l) => outlineText([l])), known = new Map(had.map((l, i) => [shown[i], l]));
-  return text.split('\n').map((line, i) => {
-    const same = shown[i] === line ? had[i] : known.get(line);
+  const shown = had.map((l) => outlineText([l])), lines = text.split('\n');
+  // (each line it had is one line now: another typed like it is read as typed)
+  const known = new Map<string, OutlineLine[]>();
+  had.forEach((l, i) => { if (shown[i] !== lines[i]) known.set(shown[i], [...(known.get(shown[i]) ?? []), l]); });
+  return lines.map((line, i) => {
+    const same = shown[i] === line ? had[i] : known.get(line)?.shift();
     if (same) return { ...same };
     const m = /^((?:\t| {4})*)/.exec(line)![1];
     const level = Math.min(8, (m.match(/\t/g)?.length ?? 0) + (m.match(/ {4}/g)?.length ?? 0));
