@@ -12,6 +12,7 @@
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
+import { dist } from '../src/geom';
 import { headBend } from '../src/objects';
 import { plainMeasure } from '../src/chem/reaction';
 import { endAt, startAt } from '../src/chem/arrow-ends';
@@ -306,6 +307,30 @@ describe('drawing the set', () => {
     const text = [...d.shapes.values()].filter((s) => s.kind === 'symbol').length + d.captions.size;
     expect(text).toBe(2);
     expect([...d.atoms.values()].every((a) => !a.charge)).toBe(true);
+  });
+
+  // (the nitrogen of an amide and the oxygens of an ester are negative overall, their carbon positive: K. B. Wiberg and
+  // K. E. Laidig, J. Am. Chem. Soc. 1987, 109, 5935)
+  it('puts δ+ on the carbon a neutral molecule’s N or O shares its lone pair with, and δ− on an enol’s or enolate’s α carbon', () => {
+    /** Each atom with a δ sign: the nearest one to each sign, by its place in the list built. */
+    const signed = (x: { doc: Doc; ids: number[] }) => {
+      const r = res(x.doc), d = hybridDrawing(r, r.list), m = plainMeasure(d);
+      return [...d.captions.values()].map((c) => {
+        const b = m.captionBox(c), at = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+        const near = x.ids.map((id, i) => ({ i, off: dist(d.atoms.get(id)!, at) })).sort((p, q) => p.off - q.off)[0];
+        return `${near.i}${c.runs[1].text}`;
+      }).sort();
+    };
+    // CH3–C(=O)–NH2, CH3–C(=O)–OCH3 cut to the ester's core, N–CH=CH2, HO–C(CH3)=CH2 and its enolate
+    const acyl = (z: number, charge = 0, o = 8): { doc: Doc; ids: number[] } => build([[-C30, -0.5], [0, 0], [0, 1, o], [C30, -0.5, z, { charge }]], [[0, 1], [1, 2, 2], [1, 3]]);
+    expect(signed(acyl(7))).toEqual(['1+', '2−']);
+    expect(signed(acyl(8))).toEqual(['1+', '2−']);
+    expect(signed(acyl(17))).toEqual(['1+', '2−']);
+    expect(signed(acyl(7, 0, 6))).toEqual(['1+', '2−']);
+    expect(signed(acyl(8, 0, 6))).toEqual(['1+', '2−']);
+    expect(signed(acyl(8, -1, 6))).toEqual(['2−', '3−']);
+    // a cation's + is really shared: both ends of a protonated imine keep it
+    expect(signed(build([[0, 0], [C30, 0.5, 7, { charge: 1 }], [2 * C30, 0]], [[0, 1, 2], [1, 2]]))).toEqual(['0+', '1+']);
   });
 
   /** For each dashed line of a hybrid, which way it lies from its bond: the angle on the page, in whole degrees. */

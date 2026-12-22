@@ -14,7 +14,7 @@ import { hLabel } from './hydrogen-count';
 import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
-import { arrowsBetween, chargeOf, drawLewis, structureCopy, type Contributor, type Flow, type Lewis, type Resonance } from './resonance';
+import { arrowsBetween, chargeOf, drawLewis, structureCopy, type Contributor, type Flow, type Frame, type Lewis, type Resonance } from './resonance';
 import { carbonCharge } from '../render/carbon-charge';
 import { prefsOf, spacing } from './scheme-layout';
 
@@ -77,7 +77,8 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
   const inked = (b: Rect): Rect => { const h = b.y2 - b.y1; return { ...b, y1: b.y1 + 0.12 * h, y2: b.y2 - 0.2 * h }; };
   const b = inked(m.captionBox(c)), w = (b.x2 - b.x1) / 2, h = (b.y2 - b.y1) / 2, cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
   const near = d.atomsNear(a, 3 * L), boxes = near.flatMap((o) => m.atomBoxes(o));
-  for (const o of d.captions.values()) if (o.id !== c.id) boxes.push(inked(m.captionBox(o)));
+  const deltas = [...d.captions.values()].filter((o) => o.id !== c.id).map((o) => inked(m.captionBox(o)));
+  boxes.push(...deltas);
   const apart = (p: Rect, q: Rect) => Math.hypot(Math.max(0, p.x1 - q.x2, q.x1 - p.x2), Math.max(0, p.y1 - q.y2, q.y1 - p.y2));
   /** How far a box is from an atom as drawn: its own letter, or the corner of a carbon without one. */
   const from = (o: Atom, box: Rect) => { const own = m.atomBoxes(o).filter((x) => x.x1 <= o.x && x.x2 >= o.x && x.y1 <= o.y && x.y2 >= o.y); return Math.min(...(own.length ? own : [{ x1: o.x, y1: o.y, x2: o.x, y2: o.y }]).map((x) => apart(x, box))); };
@@ -95,6 +96,8 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
     if (gap < 0.12) bad += 2;
     for (const o of near) if (o.id !== id) bad += 0.8 * Math.max(0, 2.2 - from(o, box) / Math.max(gap * L, 0.12 * L));
     for (const o of boxes) if (Math.min(o.x2, box.x2) - Math.max(o.x1, box.x1) > -0.06 * L && Math.min(o.y2, box.y2) - Math.max(o.y1, box.y1) > -0.06 * L) bad += 3;
+    // (one just under another atom's would read as two on one atom: a phenol's go one outside the ring, one inside)
+    for (const o of deltas) bad += 3 * Math.max(0, 1 - apart(o, box) / (0.55 * L));
     for (const l of lines) if (passParam(l.p, l.q, { x1: box.x1 - l.room, y1: box.y1 - l.room, x2: box.x2 + l.room, y2: box.y2 + l.room }) > 0) bad += 2;
     if (bad < least - 1e-9) { least = bad; best = at; }
   }
@@ -180,9 +183,25 @@ function everyTwin(r: Resonance, of: readonly Lewis[]): readonly Lewis[] {
   })).flat();
 }
 
+/** Atoms that pull electrons from the carbon by them more than they give it back through a lone pair. */
+const PULLS = new Set([7, 8, 9, 17, 35]);
+
+/**
+ * The atom a δ sign goes by. A neutral molecule's N, O or halogen that shares its lone pair has the + in the minor
+ * structure, but its electronegativity keeps it negative overall: the δ+ is the carbon's it shares with (an amide's
+ * carbonyl carbon, the carbon by an enamine's N). In an ion, where the + is really there, or where the carbon has a sign of its
+ * own (pyrrole), it stays.
+ */
+function polarEnd(f: Frame, of: readonly Lewis[], s: { id: number; text: string }, signs: readonly { id: number }[]): number {
+  const i = f.sites.findIndex((x) => x.id === s.id), x = f.sites[i];
+  if (s.text !== '+' || f.charge > 0 || !PULLS.has(x.z)) return s.id;
+  const to = x.nbrs.filter((n) => f.sites[n.to].z === 6 && of.some((t) => t.pi[n.b] !== of[0].pi[n.b]));
+  return to.length === 1 && !signs.some((o) => o.id === f.sites[to[0].to].id) ? f.sites[to[0].to].id : s.id;
+}
+
 /**
  * The resonance hybrid of some of the structures: a bond that is double in some and single in
- * others drawn with a dashed second line, and δ+ or δ− on each atom charged in some of them.
+ * others drawn with a dashed second line, and δ+ or δ− on each atom charged in some of them (but see polarEnd).
  */
 export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: MeasureOf = plainMeasure): Doc {
   const { base, frame: f } = r;
@@ -219,6 +238,9 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       if (x.hydrogens !== null && now.z !== 6 && hasImplicitH(now.z) && implicitHydrogens(now.z, d.valenceSum(x.id), now.charge) !== x.hydrogens) d.updateAtom(x.id, { label: hLabel(now.z, x.hydrogens), fileLabel: false });
     });
     chargesByAtoms(d, measure(d), f.sites.filter((x) => d.atoms.get(x.id)?.charge).map((x) => x.id));
+    for (const s of signs) s.id = polarEnd(f, of, s, signs);
+    // (an atom with bonds all round has the least choice of where: once the others have theirs)
+    signs.sort((p, q) => +(d.neighbors(p.id).length > 2) - +(d.neighbors(q.id).length > 2));
     for (const s of signs) deltaBy(d, measure(d), s.id, s.text);
   });
   return d;
