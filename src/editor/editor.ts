@@ -4,7 +4,6 @@
 
 import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type GuideLine as CanvasGuideLine, type CanvasGuides } from './guides';
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
-import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
@@ -141,8 +140,6 @@ export type Tool =
   | { kind: 'element' }
   /** Mass fragmentation: a line dragged across bonds (or a click on one) breaks them, and each piece gets its formula and mass. */
   | { kind: 'fragment' }
-  /** Freehand with the pen: lines become bonds, loops rings, letters labels, a scribble erases (sketch.ts). */
-  | { kind: 'sketch' }
   /** Drag a structure to turn it in perspective: as a flat sheet, or (`real`) its true 3-D shape (perspective.ts). */
   | { kind: 'perspective'; real: boolean }
   /** Click a single bond for its Newman projection: the end clicked nearer is in front (newman.ts). */
@@ -175,7 +172,6 @@ export const TOOLS: Record<string, Tool> = {
   eraser: { kind: 'eraser' },
   element: { kind: 'element' },
   fragment: { kind: 'fragment' },
-  sketch: { kind: 'sketch' },
   perspective: { kind: 'perspective', real: false },
   'perspective-3d': { kind: 'perspective', real: true },
   newman: { kind: 'newman' },
@@ -342,6 +338,12 @@ export interface Selection {
   captions: Set<number>;
   arrows: Set<number>;
   shapes: Set<number>;
+  /**
+   * Bonds taken out of the selection by Shift+click though both their atoms are still selected:
+   * a copy leaves them out, as Delete leaves them in the drawing (copiedIds). Only on a selection
+   * made for a copy (Editor.copySelection); the editor's own selection keeps them in its notes.
+   */
+  leftOut?: Set<number>;
 }
 
 /** Text that is only an atom or a group label: Br, OMe, CO2Me, NHBoc (no spaces, not a number). */
@@ -403,7 +405,7 @@ interface Drag {
   ctrl: boolean;
   /** Ctrl+drag: the atoms there were before the copy was made, which stay put (a table or diagram copied over them doesn't take them along). */
   stay?: ReadonlySet<number>;
-  mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'sketch' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot';
+  mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot';
   last: Vec;
   /** A TLC plate's spot pressed (the plate not locked): dragging moves it up or down its lane, changing its Rf. */
   spot?: { frame: number; lane: number; index: number; at: Vec; /** An MO diagram's level instead (its place in the diagram's levels): dragging moves it up or down, a click adds an electron. */ mo?: number; /** A selected Energy Diagram's level: dragging moves its energy up or down on the page. */ energy?: { path: number; col: number; label: string; gAtY: (py: number, step?: number) => number }; /** A selected Energy Diagram's Max ΔG‡ or Overall ΔG double-arrow: dragging moves it along the X-axis. */ energySpan?: { kind: 'barrier' | 'overall' } };
@@ -586,8 +588,6 @@ export class Editor {
   enterFinishesText: (what: 'text' | 'other') => boolean = () => false;
 
   options = {
-    /** The pen sketches whatever tool is picked (View > Window and Colours > Touch Mode > Pen Always Sketches). */
-    penSketch: false,
     /** After 1 or 0 on the atom under the mouse, the highlight stays there (ChemDraw). */
     keepHotspotOnBond: true,
     /** A highlight set by a key stays when the mouse moves into empty space, as in ChemDraw; off, it follows the mouse once it moves. */
@@ -748,23 +748,7 @@ export class Editor {
    */
   painter: { things: (sel: Selection) => void; text: (ed: TextEditing) => void } | null = null;
 
-  /** Reads the pen's strokes as bonds, rings, letters and erasing (the Sketch tool). */
-  readonly sketcher: Sketcher;
-
   constructor(public doc: Doc, public r: Renderer, public host: HTMLElement) {
-    const self = this;
-    this.sketcher = new Sketcher({
-      // the drawing showing now (the editor moves between tabs' drawings)
-      get doc() { return self.doc; },
-      label: (id, text) => { this.runAction(`label ${text}`, { kind: 'atom', id }); },
-      atomKey: (id, act) => { this.atomKey(id, act); },
-      setHot: (id) => { this.lastEdited = id; if (this.doc.atoms.has(id)) this.setKeyHot({ kind: 'atom', id }); },
-      done: () => this.changed(),
-      repaint: () => this.requestOverlay(),
-      say: (msg) => this.say(msg),
-      scale: () => this.r.view.scale,
-      locked: () => this.structuresLocked,
-    });
     const el = r.overlay;
     // tablets: fingers pan and pinch, a long press opens the menu (before the editor's own listeners)
     // (the renderer's view is read each time: zooming, fitting and the Settings shortcut sandbox put a new view object in its place)
@@ -936,8 +920,6 @@ export class Editor {
     if (!t) return;
     // (choosing a tool ends Link Steps in Order, setting nothing)
     if (this.linking) this.stopLinking(false);
-    // letters still being written are read before the tool changes
-    if (t.kind !== 'sketch') this.sketcher.flush();
     this.tool = t;
     this.toolName = name;
     // (a curved arrow half drawn through points is dropped)
@@ -1557,13 +1539,6 @@ export class Editor {
       return;
     }
     this.closeCaption();
-    // the Sketch tool (or the pen, when it always sketches): ink, read when the pen lifts
-    if (e.button === 0 && !this.painter && (this.tool.kind === 'sketch' || this.options.penSketch && e.pointerType === 'pen')) {
-      this.r.overlay.setPointerCapture(e.pointerId);
-      const p = this.wallPoint(this.docPoint(e)), rect = this.r.overlay.getBoundingClientRect();
-      this.drag = { start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit: null, button: 0, moved: false, shift: e.shiftKey, alt: e.altKey, ctrl: false, mode: 'sketch', last: p, path: [p] };
-      return;
-    }
     // the Freeform pen: each press puts the next point down (drag out from it to curve through it)
     if (e.button === 0 && !this.painter && this.tool.kind === 'pen') {
       this.r.overlay.setPointerCapture(e.pointerId);
@@ -1733,14 +1708,6 @@ export class Editor {
       this.requestOverlay(e.timeStamp);
       return;
     }
-    if (d.mode === 'sketch') {
-      // every point the pen reported, for smooth ink
-      for (const c of e.getCoalescedEvents?.() ?? [e]) d.path!.push(this.wallPoint(this.docPoint(c)));
-      d.moved = true;
-      d.last = d.path![d.path!.length - 1];
-      this.requestOverlay(e.timeStamp);
-      return;
-    }
     const rect = this.r.overlay.getBoundingClientRect();
     const sp = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     // (an MO or Energy diagram's level moves vertically; an Energy span moves horizontally)
@@ -1781,7 +1748,8 @@ export class Editor {
         if (d.ctrl) {
           // (a table copied with the structures in its cells, which go with it as it moves; the originals
           // stay in the table left behind, not pulled into the copy lying over them as it starts to move)
-          const doc = this.doc, what: Selection = { ...this.sel, atoms: new Set(this.sel.atoms) };
+          const doc = this.doc, what: Selection = this.copySelection();
+          // (a bond Shift+clicked out of the selection is left behind, as Copy leaves it)
           for (const id of this.sel.shapes) {
             const sh = doc.shapes.get(id);
             if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) what.atoms.add(a);
@@ -2021,7 +1989,6 @@ export class Editor {
       case 'template':
       case 'fragment':
         return 'draw';
-      case 'sketch':
       case 'pen':
       case 'newman':
         return 'none';
@@ -2075,15 +2042,6 @@ export class Editor {
     const p = this.wallPoint(this.docPoint(e));
     if (d.mode === 'pen') {
       if (e.type !== 'pointercancel') this.penPress(d.start, d.moved ? sub(d.last, d.start) : null);
-      this.requestOverlay(e.timeStamp);
-      return;
-    }
-    if (d.mode === 'sketch') {
-      // a stroke we cancel ourselves (two fingers came down, or a long press) is not ink; one the
-      // system cancels at the lift (Safari does, when iPadOS wants the pencil) still is
-      // (a cancel's own position can be stale, so the ink ends where it last moved)
-      if (e.type !== 'pointercancel') d.path!.push(p);
-      if (e.type !== 'pointercancel' || e.isTrusted) this.sketcher.stroke(d.path!);
       this.requestOverlay(e.timeStamp);
       return;
     }
@@ -3376,7 +3334,7 @@ export class Editor {
       }
       const start = this.branchStart(d);
       const end = this.arrowEnd(start, p, d.alt);
-      doc.edit('Arrow', () => this.selectOnly({ kind: 'arrow', id: this.addArrow(start, end, t.style, this.bendSide(d, end)).id }));
+      doc.edit('Arrow', () => this.selectOnly({ kind: 'arrow', id: this.addArrow(start, end, t.style, this.bendSide(d, start, end, p)).id }));
       this.offerArrowText();
       if (this.curvedTool() && !d.alt) this.tellNoElectrons(d.start, p);
     } else if (t.kind === 'shape') {
@@ -3417,10 +3375,19 @@ export class Editor {
     return spots.reduce((a, b) => (dist(b, d.start) < dist(a, d.start) ? b : a));
   }
 
-  /** Which way a curved arrow bends: towards the side the pointer swung out to, else to the left. */
-  private bendSide(d: Drag, end: Vec): number {
-    // (from where the arrow starts: a Shift-drag from an arrow branches from its nearest end or middle; #797 review)
-    return this.swing(d, this.branchStart(d), end) ?? 1;
+  /**
+   * Which way a curved arrow from `start` to `end` bends: towards the side the pointer (now at `p`)
+   * swung out to, else to the left.
+   */
+  private bendSide(d: Drag, start: Vec, end: Vec, p: Vec): number {
+    // (whether it swung, and to which side, is measured against the pointer's own line, from where it
+    // was pressed: a Shift-drag from an arrow branches from that arrow's nearest end or middle, which
+    // can be far from the press, so a straight drag would count as a swing against the branch's
+    // line. The side is then the same side of the arrow's own line, which runs the same way, or the
+    // other where it runs back; coordinators #1174)
+    const s = this.swing(d, d.start, p);
+    if (s === undefined) return 1;
+    return dot(sub(p, d.start), sub(end, start)) < 0 ? -s : s;
   }
 
   /**
@@ -3432,14 +3399,6 @@ export class Editor {
     let most = 0;
     for (const q of d.path ?? []) { const o = dot(sub(q, a), n); if (Math.abs(o) > Math.abs(most)) most = o; }
     return Math.abs(most) > this.tol(4) ? (most > 0 ? -1 : 1) : undefined;
-  }
-
-  /** The point of the pointer's path farthest from the line from a to b (where it swung out to). */
-  private swingPoint(d: Drag, a: Vec, b: Vec): Vec | null {
-    const n = perp(norm(sub(b, a)));
-    let most = 0, at: Vec | null = null;
-    for (const q of d.path ?? []) { const o = Math.abs(dot(sub(q, a), n)); if (o > most) { most = o; at = q; } }
-    return at;
   }
 
   /**
@@ -3476,16 +3435,11 @@ export class Editor {
     // (whether it swung is measured against the pointer's own line, so a straight drag never counts;
     // which side, against the line the arrow will take, from its snapped tail to its snapped head, since
     // the pointer stops anywhere on the target; coordinators #797, from #606, and its review)
-    let swung = this.swing(d, a, p);
-    if (swung !== undefined) {
-      const line = pushArrow(doc, m, from, to, { s: !!t.style.s, addPair: true, fishhook });
-      const far = this.swingPoint(d, a, p);
-      if (line && far) {
-        const o = dot(sub(far, line.tail), perp(norm(sub(line.head, line.tail))));
-        if (Number.isFinite(o) && o !== 0) swung = o > 0 ? -1 : 1;
-      }
-    }
-    return pushArrow(doc, m, from, to, { side: swung === undefined ? undefined : -swung, s: !!t.style.s, addPair: true, fishhook });
+    // (pushArrow takes the side from the path, its point farthest from the pointer's own line, a to
+    // p, as the path's ends here, on the side of the line it bends from, its tail to what it points
+    // at, in its one search; coordinators #1174)
+    const swung = this.swing(d, a, p);
+    return pushArrow(doc, m, from, to, { ...(swung !== undefined && d.path?.length ? { swungPath: [a, ...d.path, p] } : {}), s: !!t.style.s, addPair: true, fishhook });
   }
 
   /** Says why a curved arrow just drawn from `start` to `end` isn't stuck to the atom or bond there. */
@@ -5761,10 +5715,51 @@ export class Editor {
     return n && n.sel === this.sel ? { own: new Set(n.own), out: new Set(n.out) } : null;
   }
 
+  /**
+   * The selection as Copy takes it: a copy of it, with the bonds Shift+clicked out of it
+   * (Selection.leftOut), which the copy leaves out as Delete leaves them in place.
+   */
+  copySelection(): Selection {
+    const s = this.sel;
+    const out: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
+    const left = this.leftOutOf(s);
+    if (left.size) out.leftOut = left;
+    return out;
+  }
+
+  /**
+   * The bonds Shift+clicked out of the selection that Delete leaves in the drawing when it takes
+   * `s` (the selection, or it with its compound parts): those whose two atoms it keeps
+   * (keptByNotes). One with an atom picked on its own goes with that atom, so it is copied too.
+   */
+  leftOutOf(s: Selection): Set<number> {
+    const n = this.selectionNotes(), left = new Set<number>();
+    if (!n?.out.size) return left;
+    const kept = this.keptByNotes(this.sel, s);
+    for (const id of n.out) {
+      const b = this.doc.bonds.get(id);
+      if (b && !s.bonds.has(id) && kept.has(b.a1) && kept.has(b.a2)) left.add(id);
+    }
+    return left;
+  }
+
   /** Select `sel`, a rebuilt copy of a selection, with what clicks said about that one (Cut's delete keeps a Shift+click's bond). */
   selectWithNotes(sel: Selection, notes: { own: Set<number>; out: Set<number> } | null): void {
     this.sel = sel;
     this.selNotes = notes ? { sel, own: new Set(notes.own), out: new Set(notes.out) } : null;
+  }
+
+  /**
+   * Whether Delete takes `h` with the selection though it isn't selected: a bond to a multicentre
+   * point (a variable attachment's, a ring middle's) that is selected alone, as a Variable
+   * Attachment drag leaves it. With more selected, a ring and its middle say, the pointer's bond
+   * is its own Delete, as before.
+   */
+  private goesWithSelection(h: NonNullable<Hit>): boolean {
+    const s = this.sel;
+    if (h.kind !== 'bond' || s.atoms.size !== 1 || s.bonds.size || s.captions.size || s.arrows.size || s.shapes.size) return false;
+    const b = this.doc.bonds.get(h.id);
+    return !!b && [b.a1, b.a2].some((a) => s.atoms.has(a) && !!this.doc.atoms.get(a)?.multi);
   }
 
   /** Whether no selected bond but `bond` holds atom `a`. */
@@ -8365,7 +8360,8 @@ export class Editor {
     const tail = add(c, mul(v, reach + GAP));
     const head = add(tail, mul(v, LENGTH));
     const shift = sub(add(head, mul(v, GAP + reach)), c);
-    const part = extractDrawing(this.doc, this.sel);
+    // (a bond Shift+clicked out of the selection is not copied past the arrow, as Copy leaves it)
+    const part = extractDrawing(this.doc, this.copySelection());
     const pb = part.bounds();
     this.doc.edit('Reaction Step', () => {
       this.addArrow(tail, head);
@@ -8544,7 +8540,10 @@ export class Editor {
       return;
     }
     // Delete with a selection removes the selection, unless pointing at something outside it
-    if ((chord === 'Delete' || chord === 'Backspace') && this.hasSelection() && (!hs || this.isSelected(hs))) {
+    // (or at the bond to a selected variable attachment point or ring middle, which goes with it:
+    // straight after a Variable Attachment drag the pointer is on that bond, and the bond's own
+    // Delete would take a group atom left with no bonds as well)
+    if ((chord === 'Delete' || chord === 'Backspace') && this.hasSelection() && (!hs || this.isSelected(hs) || this.goesWithSelection(hs))) {
       e.preventDefault();
       this.deleteSelection();
       return;
@@ -10950,29 +10949,10 @@ export class Editor {
         this.drawPreview(ctx, d);
       }
     }
-    this.drawInk(ctx, px);
     this.drawArrowHelpers(ctx, px, mk.box);
     this.captionEd?.draw(ctx);
     this.drawAids(ctx, px);
     this.overlayTop?.(ctx);
-  }
-
-  /** The pen's ink: the stroke being drawn, and letters waiting to be read. */
-  private drawInk(ctx: CanvasRenderingContext2D, px: number): void {
-    const strokes = [...this.sketcher.pending];
-    if (this.drag?.mode === 'sketch' && this.drag.path) strokes.push(this.drag.path);
-    if (!strokes.length) return;
-    ctx.save();
-    ctx.strokeStyle = this.dark ? 'rgba(120, 170, 255, 0.9)' : 'rgba(30, 90, 216, 0.8)';
-    ctx.lineWidth = 2 * px;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const s of strokes) {
-      ctx.beginPath();
-      s.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   /** While drawing a connector (or dragging its end), the connection points of the shape under the pointer. */
@@ -11161,7 +11141,7 @@ export class Editor {
       if (c) { poly(arrowPoints({ tail: c.tail, head: c.head, sweep: 0, elbow: t.style.elbow, ...c.glue }), false); return; }
       const start = this.branchStart(d);
       const end = this.arrowEnd(start, d.last, d.alt);
-      const side = this.bendSide(d, end);
+      const side = this.bendSide(d, start, end, d.last);
       const sweep = (t.style.sweep ?? 0) * side;
       poly(arrowPoints({ tail: start, head: end, sweep, ...(t.style.s ? { bez: [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }] } : {}) }), false);
     } else if (t.kind === 'shape') {
@@ -11651,22 +11631,56 @@ export function ringsWereFilled(msg: string): boolean {
  */
 function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
   const turned: number[] = [];
-  for (const id of ids) {
+  const list = [...ids];
+  const mids = depthMiddles(doc, list);
+  for (const id of list) {
     const a = doc.atoms.get(id);
+    const mid = mids.get(id) ?? 0;
     // a ring-fusion H-Dot (toward you) is an H-Dash (away) in the mirror image, and back
     if (a?.hDot) doc.updateAtom(id, { hDot: turnedHDot(a.hDot) });
     if (!a) continue;
     // (an atom with a 3-D place but no depth, which the flip mirrored side to side, is turned over
     // too, or its handedness would be the mirror image's; coordinators #1133, from #1094)
     if (a.depth === undefined) {
-      if (a.xyz) doc.updateAtom(id, { xyz: [a.xyz[0], a.xyz[1], a.xyz[2] ? -a.xyz[2] : 0] });
+      if (a.xyz) doc.updateAtom(id, { xyz: [a.xyz[0], a.xyz[1], 2 * mid - a.xyz[2] || 0] });
+      // (a flat atom, on the page at depth 0, is turned over with the rest: away from the page's
+      // plane when that isn't the middle, or the part would come back in front of it, a mirror image)
+      else if (mid) {
+        doc.updateAtom(id, { depth: -2 * mid || 0 });
+        turned.push(id);
+      }
       continue;
     }
-    const depth = -a.depth;
+    const depth = -(2 * mid + (Number.isFinite(a.depth) ? a.depth : 0)) || 0;
     doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });
     turned.push(id);
   }
   if (turned.length) layerByDepth(doc, turned);
+}
+
+/**
+ * The middle depth each atom of `ids` is turned over about, as z (z = −depth): 0, the page, for a
+ * structure turned over whole; for part of one, the mean of its selected atoms' z, a flat atom
+ * counted at 0, so the part is mirrored about its own middle depth and stays on the side of the
+ * page it was on beside the atoms bonded to it that stay, not sent through the page (coordinators
+ * #1158). A depth that is not a number counts as 0.
+ */
+function depthMiddles(doc: Doc, ids: number[]): Map<number, number> {
+  const all = new Set(ids), out = new Map<number, number>(), seen = new Set<number>();
+  const zOf = (id: number): number => {
+    const a = doc.atoms.get(id);
+    const z = a?.depth !== undefined ? -a.depth : a?.xyz ? a.xyz[2] : 0;
+    return Number.isFinite(z) ? z : 0;
+  };
+  for (const id of ids) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const f = doc.fragmentOf(id);
+    const part = [...f].filter((x) => all.has(x));
+    for (const x of part) seen.add(x);
+    const mid = part.length === f.size ? 0 : part.reduce((t, x) => t + zOf(x), 0) / part.length;
+    for (const x of part) out.set(x, mid);
+  }
+  return out;
 }
 
 /** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */

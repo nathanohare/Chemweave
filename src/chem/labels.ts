@@ -766,7 +766,7 @@ export interface GlyphRun {
 
 export interface LabelLayout {
   runs: GlyphRun[];
-  /** Boxes (relative to atom) that bonds must stop at, before adding the margin. */
+  /** The room each run takes, relative to the atom (bonds stop at the letters themselves: label-ink.ts). */
   boxes: { x1: number; y1: number; x2: number; y2: number }[];
   /** Which of the runs (and boxes) is the charge, when one is shown after the label. */
   charge?: number;

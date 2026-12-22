@@ -29,7 +29,8 @@ import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
-import { cdxmlToCdx, cdxToCdxml, isCdx } from './cdx';
+import { cdxmlToCdx, cdxToCdxml } from './cdx';
+import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { chemdrawInObject } from './ole-object';
 import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
@@ -393,6 +394,8 @@ export function cdxmlDrawing(text: string): Doc {
   if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
   return r.doc;
 }
+/** What else reading a pasted ChemDraw object had to say (not its element lists, counted above), by the drawing. */
+const objectNotesOf = new WeakMap<Doc, string>();
 /**
  * How many element lists ([C,N]) the ChemDraw copy this pasted drawing was read from had (0 for one
  * that had none, or wasn't read from a ChemDraw copy). A drawing can't hold one: a paste that needs
@@ -400,10 +403,11 @@ export function cdxmlDrawing(text: string): Doc {
  * the list didn't say.
  */
 export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0;
-/** What a paste says about the element lists of the ChemDraw copy `d` was read from, as opening the file says it ('' none). */
+/** What a paste says about the element lists of the ChemDraw copy `d` was read from, as opening the file says it, and about what else a ChemDraw object pasted from an Office program had that isn't kept or shown ('' none). */
 export function pastedElementListNote(d: Doc): string {
   const told = queryNotes({ queryElementLists: pastedElementLists(d) });
-  return told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+  const lists = told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+  return [lists, objectNotesOf.get(d)].filter(Boolean).join(' ');
 }
 
 /**
@@ -1137,10 +1141,13 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
   const data = chemdrawInObject(object);
   if (!data) return null;
   try {
-    const text = isCdx(data) ? cdxToCdxml(data) : new TextDecoder().decode(data);
-    if (!looksLikeCdxml(text)) return null;
-    const doc = cdxmlDrawing(text);
-    return isEmpty(doc) ? null : doc;
+    const { doc, text, stats } = readChemdrawObject(data);
+    if (!looksLikeCdxml(text) || isEmpty(doc)) return null;
+    if (stats.elementLists) elementListsOf.set(doc, stats.elementLists);
+    const notes = new ObjectNotes();
+    notes.add({ ...stats, told: { ...stats.told, elementLists: 0, unlabelledLists: 0 } });
+    objectNotesOf.set(doc, notes.texts().join(' '));
+    return doc;
   } catch {
     return null;
   }

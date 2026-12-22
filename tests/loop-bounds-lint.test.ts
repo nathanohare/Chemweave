@@ -51,7 +51,6 @@ export const KNOWN: Record<string, number> = {
   'src/document/zotero-live.ts': 1,
   'src/editor/free-space.ts': 1,
   'src/editor/guides.ts': 2,
-  'src/editor/sketch.ts': 1,
   'src/format-painter.ts': 1,
   'src/io/cdx.ts': 1,
   'src/io/cdxml-sniff.ts': 2,

@@ -52,6 +52,12 @@ export interface PushArrow {
 export interface PushOpts {
   /** +1 or −1: bend (the first bend, for an S) to the left or right of the line from start to end. */
   side?: number;
+  /**
+   * Where the pointer went on its way, from its press to where it is (when it swung out, and no
+   * `side` is given): bend to the side of the line from the arrow's tail to what it points at that
+   * the path's point farthest from the pointer's own line (its first point to its last) is on.
+   */
+  swungPath?: readonly Vec[];
   /** Draw it as an S (two bends); otherwise an S only where one curve can't keep clear. */
   s?: boolean;
   /** Never an S (a single curve, even through the structure). */
@@ -355,7 +361,7 @@ export function pushArrow(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, opts
 function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOpts): PushArrow | null {
   // a shape to keep is drawn as given (through the S branch, which takes its controls)
   if (o.keep?.length) o = { ...o, s: true, arcOnly: false };
-  const side = o.side;
+  let side = o.side;
   const L = doc.style.bondLength;
   // (the charges in labels make way for a new arrow: chargesByAtoms)
   const full = m;
@@ -397,6 +403,18 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   if (chord < 1e-6) return null;
   const u = norm(sub(c1, tail));
   const left = perp(u);
+  // (a swing of the pointer: where it swung out to is the path's point farthest from the pointer's
+  // own line, from where it was pressed to where it is, so a long bond end the arrow snaps to does
+  // not pick another point; the side is the side of this line, the one the arrow bends from, that
+  // point is on, so the two never disagree; coordinators #1174)
+  if (side === undefined && o.swungPath?.length) {
+    const path = o.swungPath, p0 = path[0], p1 = path[path.length - 1];
+    const along = Math.hypot(p1.x - p0.x, p1.y - p0.y) > 1e-6 ? perp(norm(sub(p1, p0))) : left;
+    let far: Vec | null = null, most = 0;
+    for (const q of path) { const v = Math.abs(dot(sub(q, p0), along)); if (v > most) { most = v; far = q; } }
+    const v = far ? dot(sub(far, tail), left) : 0;
+    if (Number.isFinite(v) && v !== 0) side = Math.sign(v);
+  }
 
   // which way it bends: as asked; else the way the lone pair points; else away from the structure
   let bend = side;

@@ -32,6 +32,16 @@ export interface EntryRule {
 
 export const RULES: EntryRule[] = [
   {
+    use: 'readChemdrawObject',
+    home: 'src/io/chemdraw-object.ts',
+    raw: 'cdxToCdxml',
+    scope: ['src/'],
+    // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts'],
+    known: {},
+    why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
+  },
+  {
     use: 'isStepArrow',
     home: 'src/chem/reaction.ts',
     raw: 'isReactionArrow',
@@ -154,7 +164,7 @@ export const RAW_FORMS: RawForm[] = [
         && /^\(?\w+(?:\??\.atom)?\??\.charge\b/.test(n.right.getText(sf).trim());
     },
     // (when the check began; some sum a label's or a file's own atoms, which a review may clear)
-    known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 5, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
+    known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 5, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
     why: "a fragment's charge summed atom by atom misses a contracted label's group (BF4−) and a label's written charge (NMe3+): salts split or merged wrongly (#1153, #1165)",
   },
   {
