@@ -635,7 +635,9 @@ export class DocLayouter {
       if (o.kind !== 'textbox') continue;
       const lay = this.boxText(t, o.runs, o.paras, o.w, fields, maths);
       boxes.set(Number(k), lay);
-      sizes.set(Number(k), { w: o.w, h: Math.max(o.h ?? 0, lay.box.y2 - lay.box.y1 + 2 * BOX_PAD.y) });
+      // (ink, or a shape with nothing written in it, has no line of text to be as tall as)
+      const own = o.h !== undefined && (isInk(o) || (o.geo && rt.plainText(o.runs) === ''));
+      sizes.set(Number(k), { w: o.w, h: own ? o.h! : Math.max(o.h ?? 0, lay.box.y2 - lay.box.y1 + 2 * BOX_PAD.y) });
     }
     // tables: structures and pictures in a cell fit its width
     for (const o of Object.values(t.objects)) {

@@ -106,7 +106,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     if (!spec) return null;
     const dirs = [...nbrs[i].map((j) => ({ x: t.atoms[j][0], y: t.atoms[j][1] })), ...toMiddle[i]].map((o) => {
       const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy) || 1;
-      return { x: dx / d, y: dy / d };
+      return { x: dx / d, y: dy / d, len: d, spread: 0.5 * ACS_1996.lineWidth / ACS_1996.bondLength };
     });
     return layoutLabel(spec, dirs, FONT, (s, sz) => arialWidth(s, sz));
   });
