@@ -287,16 +287,21 @@ export function isLoneBond(doc: Doc, b: Bond): boolean {
 
 const LONE_BOND = 'A single bond on its own reads as ethane. If it is meant as a line, draw it with the line tool.';
 const PART_AROMATIC = 'This aromatic bond counts as a single bond, because it is not in a complete aromatic ring. Make every bond of the ring aromatic, or draw double bonds.';
+const LONE_AROMATIC_RING = 'This ring is drawn aromatic but counts as single bonds, because its atoms can\'t each have a double bond. Give it its charge, or bond a metal to its middle.';
+const NOT_AROMATIC_RING = 'This ring is drawn aromatic but counts as single bonds, because its atoms can\'t each have a double bond. Draw its single and double bonds instead.';
 
 /**
  * Those of these bonds that are drawn as aromatic but count as single in the formula, the mass and SMILES
  * (aromaticAsSingle): the three double bonds of a pyridine made aromatic and the bonds between them not, say, which
  * reads as piperidine. Not one drawn as a plain line, as some files have single bonds, nor one of a Cp ring or allyl a
- * metal is bonded to the middle of (or to each atom of), which is written with its metal.
+ * metal is bonded to the middle of (or to each atom of), which is written with its metal, nor one out of a true aromatic
+ * ring, as some files draw toluene's CH3, which can only be single. A ring aromatic all the way around that has no
+ * Kekulé structure (a Cp ring with no charge or metal yet) has one warning, on its first bond. Gives each bond's warning.
  */
-function partAromatic(doc: Doc, bonds: Iterable<Bond>): Set<number> {
+function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
   const drawn = [...bonds].filter((b) => b.order === 1.5 && !b.plain);
-  if (!drawn.length) return new Set();
+  const out = new Map<number, string>();
+  if (!drawn.length) return out;
   // the bonds within an odd ring or chain with a metal on its middle, of the ring systems these bonds are in: the
   // engine's file has them written out already (molfile.ts), and takes the rings fused to them on their own
   const written = new Map<number, number>();
@@ -315,11 +320,51 @@ function partAromatic(doc: Doc, bonds: Iterable<Bond>): Set<number> {
       }
     }
   }
-  const single = aromaticAsSingle(doc, drawn.filter((b) => !written.has(b.id)).map((b) => b.id), written);
+  // (with the 1½ bonds next to each: whether one out of a ring can only be single depends on the ring, which an edit
+  // near its far end alone doesn't bring in)
+  const near = drawn.flatMap((b) => [b.a1, b.a2].flatMap((a) => (doc.adj.get(a) ?? []).filter((n) => doc.bonds.get(n)!.order === 1.5)));
+  const single = aromaticAsSingle(doc, new Set([...drawn.map((b) => b.id), ...near].filter((id) => !written.has(id))), written);
   // (a ring drawn with a bond from the metal to each of its carbons)
   const metals = (id: number) => doc.neighbors(id).filter((n) => isMetalAtom(n));
   const onMetal = (b: Bond) => { const m = metals(b.a1); return m.length > 0 && metals(b.a2).some((x) => m.includes(x)); };
-  return new Set(drawn.filter((b) => single.has(b.id) && !written.has(b.id) && !onMetal(b)).map((b) => b.id));
+  // An atom of an aromatic ring, drawn with 1½ or alternating bonds: a bond out of the ring at it can only be single.
+  const ofAromatic = (id: number) => (doc.adj.get(id) ?? []).some((n) => {
+    const b = doc.bonds.get(n)!;
+    if (b.order === 2) return !!doc.ringThroughBond(n);
+    return b.order === 1.5 && (written.has(n) || onMetal(b) || (!single.has(n) && aromaticBondInRing(doc, n)));
+  });
+  const covalent = (b: Bond) => !outsideValence(b) && !isMetalAtom(doc.atoms.get(b.a1)) && !isMetalAtom(doc.atoms.get(b.a2));
+  const seen = new Set<number>();
+  for (const b of drawn) {
+    if (!single.has(b.id) || written.has(b.id) || onMetal(b)) continue;
+    if (!aromaticBondInRing(doc, b.id)) {
+      // (one in a ring that is aromatic only part of the way around is warned about, beside a benzene ring too)
+      if ((!ofAromatic(b.a1) && !ofAromatic(b.a2)) || doc.ringThroughBond(b.id, 8, covalent)) out.set(b.id, PART_AROMATIC);
+      continue;
+    }
+    if (seen.has(b.id)) continue;
+    // the ring system, whichever of its bonds is met first
+    const system = new Set([b.id]), atoms = new Set<number>();
+    for (const id of system) {
+      const x = doc.bonds.get(id)!;
+      for (const a of [x.a1, x.a2]) {
+        atoms.add(a);
+        for (const n of doc.adj.get(a) ?? []) if (single.has(n) && !written.has(n) && aromaticBondInRing(doc, n)) system.add(n);
+      }
+    }
+    for (const id of system) seen.add(id);
+    // (three or more lines from one metal: a ligand drawn line by line, as drawnAsSingle has it)
+    const lines = new Map<number, number>();
+    for (const a of atoms) for (const m of metals(a)) lines.set(m.id, (lines.get(m.id) ?? 0) + 1);
+    if ([...lines.values()].some((k) => k >= 3)) continue;
+    let first = b.id;
+    for (const id of system) { const x = doc.bonds.get(id)!; if (id < first && !x.plain && !onMetal(x)) first = id; }
+    // (one odd ring of atoms with room for a double bond, Cp or a tropylium ring: a charge or a metal is what it lacks)
+    const lacksCharge = system.size === atoms.size && atoms.size % 2 === 1
+      && [...atoms].every((a) => doc.degree(a) <= 3 && !(doc.adj.get(a) ?? []).some((n) => doc.bonds.get(n)!.order >= 2));
+    out.set(first, lacksCharge ? LONE_AROMATIC_RING : NOT_AROMATIC_RING);
+  }
+  return out;
 }
 
 const ON_ATOM = 'This atom is almost on top of another one, and the two are not joined.';
@@ -373,7 +418,7 @@ export class StructureChecks {
       this.centres.clear();
       for (const a of doc.atoms.values()) { this.checkAtom(a, null); if (a.multi) this.centres.set(a.id, a.multi); }
       for (const b of doc.bonds.values()) if (isLoneBond(doc, b)) this.bonds.set(b.id, [LONE_BOND]);
-      for (const id of partAromatic(doc, doc.bonds.values())) this.bonds.set(id, [PART_AROMATIC]);
+      for (const [id, says] of partAromatic(doc, doc.bonds.values())) this.bonds.set(id, [says]);
       this.version++;
       return null;
     }
@@ -464,8 +509,8 @@ export class StructureChecks {
       for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
         const had = this.bonds.get(bid)?.[0];
-        const says = isLoneBond(doc, b) ? LONE_BOND : part.has(bid) ? PART_AROMATIC : undefined;
-        if (says === had || (had === PART_AROMATIC && !looked.has(id))) continue;
+        const says = isLoneBond(doc, b) ? LONE_BOND : part.get(bid);
+        if (says === had || (had && had !== LONE_BOND && !looked.has(id))) continue;
         if (says) this.bonds.set(bid, [says]);
         else this.bonds.delete(bid);
         changed.push(b.a1, b.a2);
