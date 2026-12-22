@@ -1051,6 +1051,9 @@ const MAX_PARA_ANIMS = 20_000;
  */
 export type LinesOf = (captionId: number) => { at: number[]; text: boolean }[] | null;
 
+/** An on/off setting that is on, as onOff in io/ooxml.ts reads one (which would bring the Office packages' readers into every slide show). */
+const isOn = (v: string | null) => v === '1' || v === 'true' || v === 'on';
+
 /**
  * A slide's animations from PowerPoint's timing tree. `targetOfSpid` gives the object made from
  * each PowerPoint shape. Effects other than Appear, Fade, Wipe, Fly, the emphasis effects and
@@ -1084,7 +1087,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
   const builds = Array.from(timing.getElementsByTagNameNS(P, 'bldP')).filter((b) => b.getAttribute('build') === 'p');
   const paraBuilt = new Set(builds.map((b) => Number(b.getAttribute('spid'))));
   // (those built last to first, which one paragraph's order doesn't show)
-  const paraReversed = new Set(builds.filter((b) => ['1', 'true'].includes(b.getAttribute('rev') ?? '')).map((b) => Number(b.getAttribute('spid'))));
+  const paraReversed = new Set(builds.filter((b) => isOn(b.getAttribute('rev'))).map((b) => Number(b.getAttribute('spid'))));
   for (const seq of seqs) {
     let trigger: AnimTarget | undefined;
     if (seq.getAttribute('nodeType') === 'interactiveSeq') {
@@ -1154,7 +1157,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
           }
           if (cls === 'emph') {
             const e = readEmphasis(tn, preset, warn);
-            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (['1', 'true'].includes(c.getAttribute('autoRev') ?? '') ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
+            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (isOn(c.getAttribute('autoRev')) ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
             if (sameThing && prev.effect === e.effect) continue;
             add({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built, paraReversed.has(spid));
             continue;
