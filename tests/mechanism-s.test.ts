@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
+import { RADICAL_DOT } from '../src/render/radical-dots';
 import { arrowGaps, cleanUpArrow, gapAt, pathClash, pushArrow, pushEndAt, pushPins, type PushArrow, type PushEnd } from '../src/chem/mechanism';
 import { followPins, makePin, pinPoint } from '../src/chem/pins';
 import { arrowHit, arrowPoints, bezPoints, chordLocal, chordPoint, headBend, arrowHandles, dragArrowHandle } from '../src/objects';
@@ -162,7 +163,8 @@ describe('where mechanism arrows start and end', () => {
       for (const g of [1, 4]) {
         arrowGaps.start = g; arrowGaps.end = g;
         const p = pushArrow(doc, m, { kind: 'atom', id: o }, { kind: 'atom', id: c }, { side: 1 })!;
-        expect(dist(p.tail, at)).toBeCloseTo(g, 6);
+        // from the dot's edge, not its middle, which a small gap would leave under the line
+        expect(dist(p.tail, at)).toBeCloseTo(RADICAL_DOT + g, 6);
         // a bare carbon: the gap from its corner, or a little more to clear its bond's line by as much
         expect(dist(p.head, carbon)).toBeGreaterThanOrEqual(g - 1e-6);
         expect(dist(p.head, carbon)).toBeLessThan((g + doc.style.lineWidth / 2) / 0.6 + 1e-6);

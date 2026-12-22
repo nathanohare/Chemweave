@@ -20,7 +20,7 @@ import { SYMBOLS } from './elements';
 import { inkReach, type Ink } from './label-ink';
 import { arrowDrawn, atomDrawn, atomPickable } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
-import { radicalDotSpots } from '../render/radical-dots';
+import { RADICAL_DOT, radicalDotSpots } from '../render/radical-dots';
 
 /**
  * Where an electron-pushing arrow starts or ends: an atom, a bond, a drawn lone pair, radical
@@ -527,7 +527,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
           const line = arrowPath(spanArrow({ tail: t.at, head: h.at }, u.span), 24), seen = behindHead(line, headLen);
           // (its way back is long enough to show beyond the head, or it is a J, not a U)
           const back = Math.max(...line.map((p) => dot(sub(h.at, p), h.aim!)));
-          looks += 5 * past(angleBetween(sub(h.at, seen.base), h.aim), 4) + 4 * Math.max(0, 0.75 - seen.line / L) + 1.5 * Math.max(0, chordLen / L - 0.62) + 2 * Math.max(0, u.reach / L - 0.75) + 1.5 * Math.max(0, 1.7 - back / headLen);
+          looks += (close ? 7 : 5) * past(angleBetween(sub(h.at, seen.base), h.aim), 4) + 4 * Math.max(0, 0.75 - seen.line / L) + 1.5 * Math.max(0, chordLen / L - 0.62) + 2 * Math.max(0, u.reach / L - (close ? 0.8 : 0.75)) + (close ? 2.5 * Math.max(0, 1.9 - back / headLen) : 1.5 * Math.max(0, 1.7 - back / headLen));
         } else looks += 2 * Math.max(0, headLen * u.endCurve - 0.35) + 1.4 * past(u.lean, 25) + low(u.rise);
         if (u.side !== usual) looks += lean ? 0.08 : 0.2;
         tries.push({ t, h: h.at, sweep: 0, looks, small, tall: 1, lean: u });
@@ -892,8 +892,11 @@ function offBond(doc: Doc, e: PushEnd): [Vec, Vec] {
 /** The space between a bond's line and an arrow that starts from it: enough to see (Settings can set it), but near enough that the arrow is still read as the bond's (pushEndAt). */
 const bondGap = (L: number): number => Math.min(0.2 * L, arrowGaps.start ?? 0.13 * L);
 
-/** How far from the middle of a lone pair (or sign) `size` across an arrow starts. */
-const pairGap = (doc: Doc, size: number): number => (arrowGaps.start !== null ? size / 2 + arrowGaps.start : Math.max(0.09 * doc.style.bondLength, size / 2 + 0.05 * doc.style.bondLength));
+/** How far from the middle of a lone pair (or sign) `size` across an arrow starts; from a single electron's dot (0) past its edge by as much as from a bond's line, or the arrow hides it. */
+const pairGap = (doc: Doc, size: number): number => {
+  const L = doc.style.bondLength, edge = size ? size / 2 : RADICAL_DOT;
+  return edge + (arrowGaps.start ?? (size ? 0.05 : 0.13) * L);
+};
 
 /**
  * Just outside a drawn lone pair's dots (or a radical's dot, or a circled charge), away from its
@@ -905,7 +908,7 @@ function besidePair(doc: Doc, pair: Shape, to: Vec): { at: Vec; out: Vec } {
   let out = owner !== null ? norm(sub(pc, doc.atoms.get(owner)!)) : norm(sub(to, pc));
   // (a single electron is a dot: the arrow leaves it whichever way it goes, only not back through the atom)
   if (owner !== null && pair.symbol === 'Electron') out = dotWays(out).reduce((x, y) => (dot(y, sub(to, pc)) > dot(x, sub(to, pc)) + 1e-9 ? y : x));
-  return { at: add(pc, mul(out, pairGap(doc, Math.hypot(pair.x2 - pair.x1, pair.y2 - pair.y1)))), out };
+  return { at: add(pc, mul(out, pairGap(doc, pair.symbol === 'Electron' ? 0 : Math.hypot(pair.x2 - pair.x1, pair.y2 - pair.y1)))), out };
 }
 
 /** The ways an arrow may leave a single electron's dot, which its atom is behind: straight out first, then up to 90° to either side. */

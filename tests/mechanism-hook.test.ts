@@ -7,6 +7,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow, type Shape } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
+import { RADICAL_DOT } from '../src/render/radical-dots';
 import { arrowClash, arrowGaps, arrowPath, arrowRules, bondMiddle, isSBez, pushArrow, PAIR_SIZE, pushPins, SMALL_HEAD, symbolAt, type PushArrow, type PushEnd } from '../src/chem/mechanism';
 import { inkDistance, inkReach } from '../src/chem/label-ink';
 import { chargesByAtoms } from '../src/chem/charge-signs';
@@ -80,6 +81,8 @@ describe('a short arrow from a bond onto its own atom', () => {
       const size = 0.8 * doc.style.lineWidth * SMALL_HEAD.length, base = pts.findLast((p) => dist(p, r.head) >= size)!;
       expect(off(sub(r.head, base), sub(O, r.head))).toBeLessThan(15);
       expect(dist(r.head, O)).toBeLessThan(0.8 * L);
+      // the line goes out well past the head before it turns back, so there is white behind the head
+      expect(Math.max(...pts.map((p) => dot(sub(r.head, p), norm(sub(O, r.head))))) / size).toBeGreaterThan(1.6);
     }
   });
 
@@ -195,16 +198,19 @@ describe('fishhook arrows', () => {
     }
   });
 
-  it('one from a single electron starts beside the dot, on the side it leaves by', () => {
+  // (a dot's shape is a point, or all but one once it has been moved)
+  it.each([0, 1e-9])('one from a single electron starts beside the dot, on the side it leaves by (moved off by %s)', (half) => {
     const { doc, m, br, h } = build((at, join) => {
       const br = at(0, 0, 35), h = at(2.4, 0.5, 1);
       join(h, at(3.4, 0.5));
       return { br, h };
     });
     const spot = { x: 200 + 0.6 * L, y: 200 };
-    doc.edit('dot', () => doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: spot.x, y1: spot.y, x2: spot.x, y2: spot.y }));
+    doc.edit('dot', () => doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: spot.x - half, y1: spot.y - half, x2: spot.x + half, y2: spot.y + half }));
     const r = pushArrow(doc, m, atom(br), atom(h), { fishhook: true })!, pts = arrowPath(r, 200);
     expect(dist(r.tail, spot)).toBeLessThan(0.25 * L);
+    // with white between the dot's edge and the line's end, so the dot is seen
+    expect(Math.min(...pts.map((p) => dist(p, spot))) - RADICAL_DOT).toBeGreaterThan(0.1 * L);
     // the line, carried back from its start, runs through the dot
     expect(off(sub(pts[3], pts[0]), sub(r.tail, spot))).toBeLessThan(20);
   });
