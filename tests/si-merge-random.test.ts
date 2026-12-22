@@ -178,7 +178,8 @@ class Run {
       [0.4, () => { if (!sec) return; const d = sec.split('/').slice(0, 2).join('/'); toTrash(d, d.split('/')[1]); p.json('project.json', (o) => { o.section_tree = o.section_tree.filter((x: any) => x.id !== S); }); return `deletes ${S}`; }],
       [1, () => { let n = 0; for (const k of [...p.files.keys()]) if (k.startsWith('trash/')) { p.files.delete(k); n++; } return n ? 'empties the Trash' : undefined; }],
       [3, () => {
-        const d = [...p.files.keys()].map((k) => /^(trash\/[^/]+)\/([cs]-[^/]+)\/(compound|section)\.json$/.exec(k)).find((m) => m);
+        // (not a scheme's, which has more in its entry)
+        const d = [...p.files.keys()].map((k) => /^(trash\/[^/]+)\/([cs]-[^/]+)\/(compound|section)\.json$/.exec(k)).find((m) => m && ![...p.files.keys()].some((k) => k.startsWith(`${m[1]}/k-`)));
         if (!d) return;
         const [, e, name, kind] = d;
         if (kind === 'compound' && !sec) return;

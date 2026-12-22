@@ -59,6 +59,8 @@ class Writer {
       // (nobody is asked about these: what is said last is it, except of another comment than theirs)
       const all = FIRST.has(r.type) && (after === null || r.type !== 'resolved'), same = (v: Ver): boolean => r.type === 'resolved' && !!v.value && !!shown?.value && flagIn(v.value) === flagIn(shown.value);
       over = this.view.heads(key).filter((v) => all || same(v) || !shown || v.value === shown.value || (now !== null && v.value === now));
+      // (there again: also in place of what waited to take it out)
+      if (r.type === 'value' && after !== null && !shown?.value) over = [...over, ...loose(this.s, key).filter((v) => v.value === null && !over.includes(v))];
       if (r.type === 'pos' && !r.file) {
         // (a place in a list it was not in before them says nothing to them)
         const at = this.view.shown(`${r.owner}@in`)?.value, list = at ? placeOf(at).list : null;
@@ -143,7 +145,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     w.write(`${f}@file`, form);
     // (or did before: someone may not know yet)
     const known = s.file(f);
-    if (form !== had && known && known.paras.length + known.values.length > 0) w.deletions.push({ of: [`${f}@file`], with: [], ids: [] });
+    if (known && known.paras.length + known.values.length > 0 && s.versions(`${f}@file`).some((v) => v.value !== null && v.value !== form)) w.deletions.push({ of: [`${f}@file`], with: [], ids: [] });
   }
   for (const f of shownForms.keys()) if (!forms.has(f)) {
     const id = ownerOf(`${f}#`);
@@ -455,16 +457,17 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   const holds = new Map<string, Set<string>>();
   const holdersIn = (k: string): Set<string> => { let h = holds.get(k); if (!h) holds.set(k, (h = holdersOf(view, k))); return h; };
   /** What was changed in each holder since. */
-  let recent: Map<string, [key: string, v: Ver][]> | null = null;
+  let recent: Map<string, string[]> | null = null;
   const sinceIn = (v: Ver): string[] => {
     if (!recent) {
       recent = new Map();
       for (const k of s.regs()) {
-        const x = view.shown(k);
-        if (x?.entry && x.entry !== e && (x.ord > v.ord || !hasSeen(e, x.entry))) for (const h of holdersIn(k).add(k)) { const l = recent.get(h); if (l) l.push([k, x]); else recent.set(h, [[k, x]]); }
+        // (also what waits beside theirs)
+        const x = view.heads(k).find((o) => !!o.entry && o.entry !== e && (o.ord > v.ord || !hasSeen(e, o.entry)));
+        if (x) for (const h of holdersIn(k).add(k)) { const l = recent.get(h); if (l) l.push(k); else recent.set(h, [k]); }
       }
     }
-    return (recent.get(v.key) ?? []).map(([k]) => k);
+    return recent.get(v.key) ?? [];
   };
   // what was made then goes whole, or stays whole
   const stays = new Set<Ver>(), goes = new Set<Ver>(), left = new Set<string>();
@@ -512,6 +515,8 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (view.heads(key).includes(v)) w.changes.set(key, { key, after: null, over: [], undo: e.id });
     else if (reg.type === 'pos' ? !reg.file : view.val(key) !== (before(v)?.value ?? null)) stuck.add(key);
   }
+  // (a comment that can't go back to its field stays with its thread)
+  for (const k of [...w.changes.keys()]) { const v = s.version(k, e.id); if (v?.reg.type === 'resolved' && v.value && flagIn(v.value) && stuck.has(flagOf(v.reg.item))) { w.changes.delete(k); stuck.add(k); } }
   // (what stays, stays where it is)
   for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
   return { ...w.draft, stuck: [...stuck].sort() };

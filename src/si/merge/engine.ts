@@ -329,16 +329,14 @@ export class State {
     this.#settled = true;
     // (what was taken back is no change, and the other's copy in the Trash is none when two delete one thing)
     const back = new Set<Ver>(), of = new Map<string, Group[]>();
-    for (let i = this.entries.length - 1; i >= 0; i--) for (const c of this.entries[i].changes) { const v = c.undo === undefined ? undefined : this.version(c.key, this.entries[i].id); if (v?.undo && !back.has(v)) back.add(v.undo); }
+    for (let i = this.entries.length - 1; i >= 0; i--) for (const c of this.entries[i].changes) { const v = c.undo === undefined ? undefined : this.version(c.key, this.entries[i].id); if (v?.undo && !back.has(v) && !this.isVoid(v)) back.add(v.undo); }
     for (const g of this.#groups) for (const v of g.of) add(of, v.key, g);
     for (const g of this.#groups) {
       const none = new Set([...back, ...g.of.flatMap((v) => of.get(v.key)!).flatMap((h) => (h === g ? [] : h.with))]);
-      let touches = new Set([...this.#touching(g)].filter((v) => !none.has(v)));
-      // (the comment goes back to its place, and stays with the thread when it can't: it wasn't there, or the field was flagged again)
-      if (g.kind === 'reopen' && g.of.some((v) => {
-        const at = v.value === null || !flagIn(v.value) ? null : flagOf(v.reg.item), was = at === null ? undefined : g.with.find((x) => x.key === at);
-        return at !== null && (!was?.over.some((o) => o.value !== null) || this.versions(at).some((x) => !x.undo && x.value !== null && replaces(x, was)));
-      })) touches = new Set();
+      // (someone else who made it what it is now, and what was put in it as that)
+      const alike = g.kind === 'file' ? g.of.flatMap((v) => (v.value === null ? [] : this.versions(v.key).filter((x) => x !== v && x.entry && !x.undo && !back.has(x) && x.value === v.value))) : [];
+      let touches = new Set([...this.#touching(g)].filter((v) => !none.has(v) && !alike.some((x) => hasSeen(v.entry!, x.entry!))));
+      if (g.kind === 'reopen' && g.of.some((v) => this.#staysPut(g, v, touches, none))) touches = new Set();
       // (what they deleted before is still in it, if someone changed that)
       if (g.kind === 'folder') for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'folder' && hasSeen(g.entry, h.entry) && h.of.some((v) => v.over.some((o) => o.value !== null && g.d.ids.includes(placeOf(o.value).up)))) for (const v of h.touches) if (apart(v.entry, g.entry)) touches.add(v);
       g.touches = [...touches].sort((a, b) => a.ord - b.ord);
@@ -347,6 +345,26 @@ export class State {
       g.wins = g.since < g.first && !g.touches.some((v) => v.key === g.of[0].key && v.ord < g.ord);
       g.contested = g.touches.length > 0 || (!!g.d.waits && g.of.some((v) => v.over.some((o) => o.group?.contested && o.group.kind === g.kind && o.entry!.who === g.entry.who)));
     }
+  }
+  /** Going back on resolving a thread does nothing when the field was flagged again meanwhile: its comment has no place to go back to. */
+  isVoid(v: Ver): boolean {
+    const { undo } = v;
+    if (undo?.reg.type !== 'resolved' || undo.value === null || !flagIn(undo.value)) return false;
+    const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
+    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && x.value !== null && replaces(x, was) && !hasSeen(x.entry, v.entry!));
+  }
+  /**
+   * Whether the comment of a resolved thread stays with it although someone answered: opening it
+   * puts the comment back in its place, which must be as it was. Not when it wasn't there, was
+   * taken back, taken off or flagged again, or what it was in was deleted (by who did not know it was open).
+   */
+  #staysPut(g: Group, v: Ver, touches: ReadonlySet<Ver>, none: ReadonlySet<Ver>): boolean {
+    if (v.value === null || !flagIn(v.value)) return false;
+    const at = flagOf(v.reg.item), was = g.with.find((x) => x.key === at), { owner } = regOf(at)!;
+    if (!was?.over.some((o) => o.value !== null && !none.has(o))) return true;
+    const knew = (e: Entry): boolean => hasSeen(e, g.entry) && [...touches].some((x) => hasSeen(e, x.entry!));
+    return this.versions(at).some((x) => x !== was && !!x.entry && !x.undo && !none.has(x) && !replaces(was, x) && !(x.value !== null && x.over.some((o) => o.value !== null)) && !knew(x.entry))
+      || this.#groups.some((h) => h.kind === 'folder' && h.d.ids.includes(owner) && !knew(h.entry));
   }
   #touching(g: Group): Iterable<Ver> {
     const out = new Set<Ver>(), ids = new Set(g.d.ids), of = new Set(g.of.map((v) => v.key));
@@ -488,7 +506,7 @@ export class View {
     for (let i = s.entries.length - 1; i >= 0; i--) for (const c of s.entries[i].changes) {
       if (c.undo === undefined) continue;
       const v = s.version(c.key, s.entries[i].id);
-      if (v && !this.#out.has(v) && v.undo) { this.#out.add(v.undo); this.#back.add(v.undo); }
+      if (v && !this.#out.has(v) && v.undo && !s.isVoid(v)) { this.#out.add(v.undo); this.#back.add(v.undo); }
     }
   }
   #leave(l: readonly Ver[]): void { for (const v of l) this.#out.add(v); }
