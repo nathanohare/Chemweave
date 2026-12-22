@@ -477,22 +477,17 @@ export function arrowHit(r: Arrow, p: Vec, tol: number): boolean {
 // bracket is a circular arc that bows out by 0.135 of it, and a curly bracket's point stands out by 0.08 of it.
 const LIP = 0.07, BOW = 0.135, POINT = 0.08;
 
-// (the least a lip and a curly bracket's point stand out; in proportion to a bracket's own line
-// width when that is thinner than ACS 1996's, so a bracket made small with its structure keeps its look)
-const LEAST_LIP = 1.5, LEAST_POINT = 2, ACS_LINE = 0.6;
-const least = (pt: number, lineWidth?: number): number => (lineWidth !== undefined && lineWidth < ACS_LINE ? (pt * Math.max(0, lineWidth)) / ACS_LINE : pt);
-
-/** Length of a bracket's lips (the short ends), from the length of its spine and its own line width, if it has one. */
-export function bracketLip(spine: number, lineWidth?: number): number {
-  return Math.max(least(LEAST_LIP, lineWidth), spine * LIP);
+/** Length of a bracket's lips (the short ends), from the length of its spine. */
+export function bracketLip(spine: number): number {
+  return Math.max(1.5, spine * LIP);
 }
 
 /** How far a bracket reaches out sideways from its spine, on either side. */
-export function bracketReach(s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'bracket' | 'lineWidth'>): number {
+export function bracketReach(s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'bracket'>): number {
   const l = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
   if (s.bracket === 'round') return l * BOW;
-  if (s.bracket === 'curly') return Math.max(bracketLip(l, s.lineWidth), least(LEAST_POINT, s.lineWidth), l * POINT);
-  return bracketLip(l, s.lineWidth);
+  if (s.bracket === 'curly') return Math.max(bracketLip(l), Math.max(2, l * POINT));
+  return bracketLip(l);
 }
 
 /** Path pieces: move, line, quadratic curve, and circular arc (centre, radius, start and end angle, anticlockwise). */
@@ -501,9 +496,9 @@ export type PathStep = ['M', Vec] | ['L', Vec] | ['Q', Vec, Vec] | ['A', Vec, nu
 /**
  * Outline of one bracket from p to q, opening to the right of that direction (where a square
  * bracket's lips point). A round bracket is a shallow arc with its ends on the spine; a curly
- * one has rounded hooks, straight runs and a point in the middle. `lineWidth`: the bracket's own, if it has one.
+ * one has rounded hooks, straight runs and a point in the middle.
  */
-export function bracketPath(p: Vec, q: Vec, kind: Shape['bracket'], lineWidth?: number): PathStep[] {
+export function bracketPath(p: Vec, q: Vec, kind: Shape['bracket']): PathStep[] {
   const l = dist(p, q);
   const d = mul(sub(q, p), 1 / (l || 1)), n = perp(d);
   const at = (o: Vec, along: number, out: number): Vec => add(o, add(mul(d, along), mul(n, -out)));
@@ -516,9 +511,9 @@ export function bracketPath(p: Vec, q: Vec, kind: Shape['bracket'], lineWidth?: 
     const turn = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
     return [['M', p], ['A', c, r, a0, a1, turn < 0]];
   }
-  const lip = bracketLip(l, lineWidth);
+  const lip = bracketLip(l);
   if (kind === 'curly') {
-    const r = Math.min(lip, l / 4), tip = Math.max(least(LEAST_POINT, lineWidth), l * POINT), t = Math.min(0.8 * tip, l / 4);
+    const r = Math.min(lip, l / 4), tip = Math.max(2, l * POINT), t = Math.min(0.8 * tip, l / 4);
     return [
       ['M', at(p, 0, -r)], ['Q', p, at(p, r, 0)], ['L', at(m, -t, 0)], ['Q', m, at(m, 0, tip)],
       ['Q', m, at(m, t, 0)], ['L', at(q, -r, 0)], ['Q', q, at(q, 0, -r)],

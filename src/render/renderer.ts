@@ -2243,12 +2243,12 @@ export class Renderer {
             else ctx.arc(st[1].x, st[1].y, st[2], st[3], st[4], st[5]);
           }
         };
-        trace(bracketPath(p, q, s.bracket, s.lineWidth));
+        trace(bracketPath(p, q, s.bracket));
         if (s.pair) {
           // the other half mirrors this one, a short distance away
           const n = perp(norm(sub(q, p)));
           const gap = l * 0.6;
-          trace(bracketPath(add(q, mul(n, gap)), add(p, mul(n, gap)), s.bracket, s.lineWidth));
+          trace(bracketPath(add(q, mul(n, gap)), add(p, mul(n, gap)), s.bracket));
         }
         ctx.stroke();
         if (s.repeat) {

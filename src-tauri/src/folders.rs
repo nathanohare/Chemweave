@@ -558,7 +558,7 @@ fn really_inside(project: &Path, p: &Path) -> bool {
 /// into the project's trash folder. Never writes over anything: `to` must not be there yet. Both
 /// must be inside the same project folder: nothing is ever moved into or out of a project here.
 /// (Off the main thread, `async`, as the file commands in lib.rs are: a rename tried again on a
-/// slow or network disk would freeze the window. The page waits for each before the next.)
+/// slow or network disk would freeze the window. Moves are made one at a time: si_file.rs hold_files.)
 #[tauri::command(async)]
 pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
     crate::test_copy::may_change(&from)?;
@@ -570,7 +570,7 @@ pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<Str
 }
 
 /// `si_move` once the keys file is ruled out: the move itself.
-fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
+pub(crate) fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
     if crate::ai::is_key_file_name(&from) || crate::ai::is_key_file_name(&to) {
         return Err("That file holds the AI keys and is kept by the app itself.".to_string());
     }
@@ -591,6 +591,8 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
     if cfg!(windows) && t.strip_prefix(project).is_ok_and(|rest| crate::windows_device_part(&rest.to_string_lossy())) {
         return Err(format!("{from} was not moved: a name in {to} is one Windows keeps for a device (such as CON, NUL or AUX)."));
     }
+    // (nothing else is moved, and no pack lists the files, until the move and its note in the list are done)
+    let _held = crate::si_file::hold_files();
     if !f.exists() {
         return Err(format!("{from} is not there (it may have been moved or deleted)."));
     }
@@ -612,7 +614,7 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
 
 /// SI projects: record a copied kept hidden file in the working copy's `.~hidden-kept` list
 /// (mirroring `si_move`'s update) when `from` and `to` are both inside one SI project folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn si_copy_kept_hidden(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
     crate::test_copy::may_change(&to)?;
     crate::ai::guard_key_file(&app, &from)?;

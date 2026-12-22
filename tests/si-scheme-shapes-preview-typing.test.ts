@@ -7,7 +7,6 @@ import { repeatGroups } from '../src/chem/polymer';
 import { chiralPrefs, flagOwners } from '../src/chem/chiral-flag';
 import { applyPrintedChange, applyToRaw, hiddenObjects, keptCaptionsOf, printedOf, takeOut } from '../src/si/preview-edit';
 import { captionSrc, frontSrc, sectionSrc } from '../src/si/source-map';
-import { bracketPath, bracketReach } from '../src/objects';
 import { markupFormat } from '../src/si/preview-format';
 import { ACS_1996 } from '../src/style';
 import { Doc, flagTextSize, type Contents, type Shape } from '../src/model';
@@ -94,18 +93,16 @@ describe('a compiled scheme keeps what is drawn round its structures', () => {
     expect(Math.min(groups[1].label.y1, groups[1].label.y2)).toBeGreaterThan(y);
   });
 
-  it('draws a repeat bracket’s lines and lips in proportion to a structure made small', () => {
-    const at = (pct: number): Shape[] => drawScheme([box(BUTANOL)], [{ top: [], bottom: [], products: [], topStructures: [of(HEXANE)] }], { ...SCHEME_DEFAULTS, cond_structure_pct: pct }, 2000)!.contents.shapes.filter((s) => s.kind === 'bracket');
-    const lip = (s: Shape): number => { const [m, l] = bracketPath({ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }, s.bracket, s.lineWidth) as ['M' | 'L', { x: number; y: number }][]; return Math.hypot(m[1].x - l[1].x, m[1].y - l[1].y); };
-    const full = at(100), small = at(20);
-    expect(small).toHaveLength(2);
-    small.forEach((s, i) => {
-      expect(s.lineWidth).toBeCloseTo(ACS_1996.lineWidth * 0.2, 6);
-      expect(lip(s)).toBeCloseTo(lip(full[i]) * 0.2, 6);
-      expect(bracketReach(s)).toBeCloseTo(lip(s), 6);
-    });
-    // (one at its full size keeps the drawing's line width as its own)
-    expect(full.every((s) => s.lineWidth === undefined)).toBe(true);
+  it('draws a bracket’s and a flag’s lines as thin as a structure made small', () => {
+    const at = (pct: number, bold = false): Shape[] => {
+      const c = of(HEXANE), top = { ...c, shapes: [...c.shapes.map((s) => (bold ? { ...s, bold } : s)), ...of(BUTANOL).shapes.map((s) => ({ ...s, pin: undefined }))] };
+      return drawScheme([box(HEXANE)], [{ top: [], bottom: [], products: [], topStructures: [top] }], { ...SCHEME_DEFAULTS, cond_structure_pct: pct }, 2000)!.contents.shapes.slice(-3);
+    };
+    const lw = ACS_1996.lineWidth;
+    expect(at(20).map((s) => s.lineWidth)).toEqual([lw * 0.2, lw * 0.2, lw * 0.2]);
+    expect(at(20, true).map((s) => s.lineWidth)).toEqual([lw * 2.5 * 0.2, lw * 2.5 * 0.2, lw * 0.2]);
+    // (at full size they keep the drawing's line width, not one of their own)
+    expect(at(100).every((s) => s.lineWidth === undefined)).toBe(true);
   });
 
   it('ties a variable attachment to its own ring, and a crossing to its own bonds', () => {
@@ -165,6 +162,11 @@ describe('a compiled scheme lays out a structure with a flag', () => {
     expect(flag.pin!.was.y).toBeCloseTo((flag.y1 + flag.y2) / 2, 6);
     const a = own.find((x) => x.id === flag.pin!.ref[0])!;
     expect(a.y + flag.pin!.at.y).toBeCloseTo((flag.y1 + flag.y2) / 2, 6);
+    // the same with another piece lower down than the flag
+    const L = ACS_1996.bondLength, na = { ...c.atoms[0], id: 99, z: 11, x: 0, y: full.y2 + L };
+    const two = drawScheme([box(HEXANE)], [{ top: [], bottom: [], products: [], topStructures: [{ ...c, atoms: [...c.atoms, na] }] }], { ...SCHEME_DEFAULTS, cond_structure_pct: 10 }, 2000)!;
+    const flag2 = two.contents.shapes.find((s) => s.symbol === 'Absolute')!;
+    expect(flag2.y1 - lowest(two.contents.atoms.slice(-6, -1))).toBeCloseTo(gap * 0.1, 6);
     // above the structure, it grows upward
     const over: Contents = { ...c, shapes: [{ ...full, pin: undefined, y1: -60, y2: -60 + (full.y2 - full.y1) }] };
     const high = drawScheme([box(HEXANE)], [{ top: [], bottom: [], products: [], topStructures: [over] }], { ...SCHEME_DEFAULTS, cond_structure_pct: 10 }, 2000)!;

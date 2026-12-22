@@ -510,10 +510,6 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
     // (renamed folder entries: noted at the end when no file in them was, so an empty "NUL/" isn't renamed unsaid)
     let mut folder_notes: Vec<(String, String)> = Vec::new();
-    // (a project.json is unpacked under a passing name and given its own when everything else is
-    // there: an unpack cut short (the app closed or stopped) leaves no project folder, so
-    // it is never offered back as a project with files missing, which a save would then lose)
-    let mut last: Vec<(PathBuf, PathBuf)> = Vec::new();
     for p in planned {
         if p.skipped {
             continue;
@@ -585,15 +581,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("Could not make the folder {}: {e}", parent.display()))?;
         }
-        // (its own name is kept for it: nothing else in the zip is unpacked there, see `written`)
-        let at = if out.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(PROJECT_FILE)) {
-            let passing = out.with_file_name(format!("{UNPACKING}{}", fresh_id()));
-            last.push((passing.clone(), out.clone()));
-            passing
-        } else {
-            out.clone()
-        };
-        let mut w = std::fs::File::create(&at).map_err(|e| format!("Could not write {}: {e}", out.display()))?;
+        let mut w = std::fs::File::create(&out).map_err(|e| format!("Could not write {}: {e}", out.display()))?;
         loop {
             let n = entry.read(&mut buf).map_err(|e| format!("{} could not be read ({}: {e}).", file.display(), rel.display()))?;
             if n == 0 {
@@ -618,11 +606,6 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                 renamed.push(note);
             }
         }
-    }
-    // (the ones furthest in first, so the project's own is the last of all)
-    last.sort_by_key(|(_, out)| std::cmp::Reverse(out.components().count()));
-    for (passing, out) in last {
-        rename_retrying(&passing, &out).map_err(|e| format!("Could not write {}: {e}", out.display()))?;
     }
     let project = project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))?;
     // (the hidden files the project file had, other than the app's own: only these are saved back,
@@ -660,9 +643,11 @@ fn write_kept_hidden(project: &Path, kept: &[String]) -> Result<(), String> {
     })
 }
 
-/// Held while a `.~hidden-kept` list is read, changed and written back: the commands that do it run
-/// off the main thread, so two at once would each write the list without the other's change.
-fn kept_list_change() -> std::sync::MutexGuard<'static, ()> {
+/// Held while a project's files are listed for a pack, and while one is moved, with the change to its
+/// `.~hidden-kept` list. Both run off the main thread, and a move in the middle of a listing could put
+/// the item where the listing had been already: it would be left out of the saved file. Two changes of
+/// the list at once would lose one of them too.
+pub(crate) fn hold_files() -> std::sync::MutexGuard<'static, ()> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -693,9 +678,9 @@ fn rel_slash(root: &Path, path: &Path) -> Option<String> {
 }
 
 /// Update a working copy's `.~hidden-kept` after a file or folder inside `project` moved from
-/// `from` to `to`, so kept hidden files inside a moved folder are not dropped on the next save.
+/// `from` to `to`, so kept hidden files inside a moved folder are not dropped on the next save. The
+/// caller holds `hold_files` from before the move, so no pack lists the files in between.
 pub(crate) fn move_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result<(), String> {
-    let _one = kept_list_change();
     let list = project.join(KEPT_HIDDEN);
     if !list.is_file() {
         return Ok(());
@@ -729,7 +714,7 @@ pub(crate) fn move_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result
 /// Record copies under `to` in a working copy's `.~hidden-kept` whenever `from` (or a file
 /// inside it) is already listed there, so duplicating a scheme keeps its hidden files on save.
 pub(crate) fn copy_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result<(), String> {
-    let _one = kept_list_change();
+    let _one = hold_files();
     let list = project.join(KEPT_HIDDEN);
     if !list.is_file() {
         return Ok(());
@@ -765,7 +750,7 @@ pub(crate) fn copy_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result
 
 /// Drop entries under `removed` from a working copy's `.~hidden-kept` after a Trash folder is deleted.
 pub(crate) fn remove_kept_hidden(project: &Path, removed: &Path) {
-    let _one = kept_list_change();
+    let _one = hold_files();
     let list = project.join(KEPT_HIDDEN);
     let Ok(text) = std::fs::read_to_string(&list) else { return };
     let Some(rel) = rel_slash(project, removed) else { return };
@@ -780,8 +765,8 @@ pub(crate) fn remove_kept_hidden(project: &Path, removed: &Path) {
 /// Where a working copy lists the hidden files its project file had (see `unpack`), NUL-terminated.
 const KEPT_HIDDEN: &str = ".~hidden-kept";
 
-/// How the passing name of a project.json being unpacked starts (see `unpack`).
-const UNPACKING: &str = ".~unpacking.";
+/// The file in a working folder that says its project is still being unpacked (`unpack_working`).
+const UNPACKING: &str = ".~unpacking";
 
 /// Every hidden file, for `files_of`: what `unpack` reads to list them.
 static ALL_HIDDEN: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| std::collections::HashSet::from(["*".to_string()]));
@@ -835,8 +820,11 @@ fn project_in(into: &Path) -> Option<PathBuf> {
 
 /// The project's folder in a working folder (si-working/<id>/): the folder a project file was
 /// unpacked into is the one folder in it, and the project is there or one folder further in, as
-/// `unpack` finds it. None when there is none (an unpack cut short).
+/// `unpack` finds it. None when there is none, or its files are not all there (an unpack cut short).
 fn project_of_working(working: &Path) -> Option<PathBuf> {
+    if working.join(UNPACKING).exists() {
+        return None;
+    }
     std::fs::read_dir(working).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).find_map(|p| project_in(&p))
 }
 
@@ -1002,23 +990,24 @@ pub(crate) fn pack_working(root: &Path, file: &Path, skip: &[String]) -> Result<
 }
 
 fn pack_working_once(root: &Path, file: &Path, skip: &[String], gone: &Gone) -> Result<u64, String> {
+    let held = hold_files();
     // (only those its project file had: see `unpack`; a new project's working copy has none. One
     // made by an earlier version has no list, and keeps every hidden file it has, as that version did.
     // A list that can't be read stops the save, so the file isn't replaced by one without them.)
     let list = root.join(KEPT_HIDDEN);
     let kept: std::collections::HashSet<String> = match std::fs::read_to_string(&list) {
         Ok(text) => parse_kept_hidden(&text).into_iter().collect(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN), gone),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN), gone, held),
         Err(e) => return Err(format!("Could not read {}: {e}", list.display())),
     };
-    pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&kept), gone)
+    pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&kept), gone, held)
 }
 
 /// `pack`, refusing (before anything is written, so the old file stays as it was) a project with
 /// more than `max_entries` files or more than `max_bytes` in them: the limits `unpack` opens with,
 /// so a save never replaces a project file that opens with one that won't.
 fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>) -> Result<u64, String> {
-    packing_again(|gone| pack_once(root, file, skip, max_entries, max_bytes, hidden, gone))
+    packing_again(|gone| pack_once(root, file, skip, max_entries, max_bytes, hidden, gone, hold_files()))
 }
 
 #[cfg(test)]
@@ -1027,8 +1016,8 @@ thread_local! {
     static ON_LISTED: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// One try of `pack_within`; `gone`: see `packing_again`.
-fn pack_once(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>, gone: &Gone) -> Result<u64, String> {
+/// One try of `pack_within`; `gone`: see `packing_again`; `held`: hold_files, let go once the files are listed.
+fn pack_once(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>, gone: &Gone, held: std::sync::MutexGuard<'static, ()>) -> Result<u64, String> {
     if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
         return Err(format!("Could not save {}: it is not an ordinary file (it may be a pipe or a device).", file.display()));
     }
@@ -1042,6 +1031,7 @@ fn pack_once(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_
         *gone.borrow_mut() = e.gone;
         e.said
     })?;
+    drop(held);
     let files = leave_out(listed, file);
     #[cfg(test)]
     ON_LISTED.with(|f| {
@@ -1281,6 +1271,18 @@ fn is_working(root: &Path, dir: &Path) -> bool {
     plain(dir) && dir.parent() == Some(root) && dir.file_name().is_some()
 }
 
+/// `unpack` into the working folder `working`, marked as being unpacked until everything is there. An
+/// unpack cut short (the app closed or stopped) then leaves a folder with no project in it as far as
+/// recovery goes: offered back, it would be a project with files missing, which a save would lose.
+fn unpack_working(file: &Path, working: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
+    let mark = working.join(UNPACKING);
+    std::fs::create_dir_all(working).map_err(|e| format!("Could not make the folder {}: {e}", working.display()))?;
+    std::fs::write(&mark, b"").map_err(|e| format!("Could not write in {}: {e}", working.display()))?;
+    let got = unpack(file, into, rename_devices)?;
+    std::fs::remove_file(&mark).map_err(|e| format!("Could not write in {}: {e}", working.display()))?;
+    Ok(got)
+}
+
 /// Open an SI project file: unpack it into a new working folder. Gives the working folder (to
 /// discard when the project closes) and the project's own folder in it.
 #[tauri::command]
@@ -1294,7 +1296,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
         // (the project's folder is named as the file is, so a project with no title is called that)
         let stem = name.unwrap_or_else(|| Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let into = working.join(safe_name(&stem));
-        match unpack(Path::new(&file), &into, cfg!(windows)) {
+        match unpack_working(Path::new(&file), &working, &into, cfg!(windows)) {
             // (with the files renamed as they were unpacked, for the person to be told)
             Ok((project, renamed)) => Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy(), "renamed": renamed })),
             Err(e) => {
@@ -1445,7 +1447,7 @@ fn made_by_me(name: &str) -> bool {
 /// The working folders there are (for recovery): each folder's path, when it last changed (ms
 /// since 1970), whether this run of the app made it (never offered back: it may be opening
 /// now), and the project folder in it (the one with a project.json; "" when there is none).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn si_list_working(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let mut out = Vec::new();
     for root in working_roots(&app)? {
@@ -1647,6 +1649,25 @@ mod tests {
     }
 
     #[test]
+    fn a_move_waits_until_a_packs_files_are_listed() {
+        let base = tmp("held");
+        let p = base.join("SI");
+        std::fs::create_dir_all(p.join("sections")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("sections/a.md"), b"a").unwrap();
+        let held = hold_files();
+        let (from, to) = (p.join("sections/a.md"), p.join("trash/a.md"));
+        let (f, t) = (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned());
+        let moving = std::thread::spawn(move || crate::folders::move_in_project(f, t, None));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(from.is_file() && !to.exists());
+        drop(held);
+        moving.join().unwrap().unwrap();
+        assert!(!from.exists() && to.is_file());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn a_folder_gone_since_it_was_listed_is_told_from_one_that_cant_be_read() {
         let base = tmp("gone-folder");
         let e = files_of_on(&base.join("not-there"), &[], None, None, None).unwrap_err();
@@ -1674,7 +1695,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unpack_cut_short_leaves_no_project_folder() {
+    fn an_unpack_cut_short_leaves_no_project_to_offer_back() {
         let base = tmp("cut-short");
         let file = base.join("a.chemsi");
         zip_of(&file, &["project.json", "sections/s-1/text.md", "sections/s-1/project.json"]);
@@ -1687,10 +1708,12 @@ mod tests {
         let broken = base.join("broken.chemsi");
         std::fs::write(&broken, bytes).unwrap();
         let into = base.join("w").join("a");
-        assert!(unpack(&broken, &into, false).is_err());
+        assert!(unpack_working(&broken, &base.join("w"), &into, false).is_err());
+        assert!(into.join("project.json").is_file());
         assert_eq!(project_of_working(&base.join("w")), None);
-        // whole: every file under its own name, and nothing under a passing one
-        let (project, _) = unpack(&file, &base.join("ok"), false).unwrap();
+        // whole: found, with every file
+        let (project, _) = unpack_working(&file, &base.join("ok"), &base.join("ok").join("a"), false).unwrap();
+        assert_eq!(project_of_working(&base.join("ok")), Some(project.clone()));
         let got: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN)).unwrap().into_iter().map(|(rel, _)| rel).collect();
         assert_eq!(got, vec!["project.json", "sections/s-1/project.json", "sections/s-1/text.md"]);
         assert_eq!(std::fs::read(project.join("project.json")).unwrap(), b"project.json");
