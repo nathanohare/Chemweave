@@ -63,7 +63,8 @@ export const places = (dir) => ({
 });
 
 /** The environment the app is started with. */
-export const environment = (dir, env = process.env) => ({
+export const environment = (dir, { CHEM_ILLUSTRATOR_SELFTEST: _, ...env } = process.env) => ({
+  // (without the self-test's variable, which names a file to write its report to)
   ...env,
   [SWITCH]: '1',
   WEBVIEW2_USER_DATA_FOLDER: places(dir).webview,
@@ -156,32 +157,51 @@ async function start(dir, exe, file) {
   await new Promise((ok, no) => { app.once('spawn', ok); app.once('error', no); });
   app.unref();
   mark(dir, { pid: app.pid });
+  let port = null;
   try {
-    let port = null;
     for (const end = Date.now() + START_WAIT; !port && Date.now() < end; await sleep(200)) {
       if (app.exitCode !== null) throw new Error(`The app closed as it started (code ${app.exitCode}).`);
       for (const f of p.ports) try { port ??= portIn(readFileSync(f, 'utf8')); } catch { /* not yet */ }
     }
     if (!port) throw new Error('WebView2 did not open the debugging connection.');
-    const heard = listeningOn(['TCP', 'TCPv6'].map((v) => spawnSync('netstat', ['-ano', '-p', v], { encoding: 'utf8', windowsHide: true }).stdout).join('\n'), port);
+    const heard = listening(port);
     if (!heard.length || heard.some((a) => a !== '127.0.0.1' && a !== '[::1]')) throw new Error(`The debugging connection is not on this computer only (${heard.join(', ') || 'not found'}).`);
     mark(dir, { pid: app.pid, port });
-    await use(dir, async () => {});
+    await use(dir, async (page) => {
+      if (!copy) return;
+      const name = basename(copy).replace(/\.[^.]+$/, '');
+      await page.waitForFunction((n) => document.title.includes(n), name, { timeout: START_WAIT }).catch(() => { throw new Error(`${basename(copy)} did not open.`); });
+    });
     return { pid: app.pid, port, listening: heard };
   } catch (e) {
     // (by its number: it was started here a moment ago, so it is this copy)
-    if (app.exitCode === null) kill(app.pid);
+    if (app.exitCode === null) await end({ pid: app.pid, port }).catch((left) => { throw new Error(`${e.message} ${left.message}`); });
     mark(dir);
     throw e;
   }
 }
 
-const kill = (pid) => spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+const listening = (port) => listeningOn(['TCP', 'TCPv6'].map((v) => spawnSync('netstat', ['-ano', '-p', v], { encoding: 'utf8', windowsHide: true }).stdout ?? '').join('\n'), port);
 
-function stop(dir) {
+/** End a process this script started, and see that it is gone and its debugging connection closed. */
+export async function end({ pid, port }, does = {
+  kill: () => spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }),
+  there: () => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } },
+  open: () => !!port && listening(port).length > 0,
+  wait: 10000,
+}) {
+  does.kill();
+  const left = () => [does.there() && `process ${pid} is still running`, does.open() && `port ${port} is still open`].filter(Boolean);
+  for (const until = Date.now() + does.wait; left().length && Date.now() < until;) await sleep(250);
+  const still = left();
+  if (still.length) throw new Error(`The test copy did not close: ${still.join(' and ')}. Close it in Task Manager.`);
+}
+
+async function stop(dir) {
   const state = running(dir);
   if (!state) return false;
-  kill(state.pid);
+  // (if it can't be ended, the mark still names it, so status and stop still find it)
+  await end(state);
   mark(dir);
   return true;
 }
@@ -218,7 +238,7 @@ async function main([command, ...rest]) {
     }
     case 'shot': { const to = rest[0] ? resolve(rest[0]) : join(shots, 'shot.png'); await use(dir, (page) => page.screenshot({ path: to })); console.log(to); break; }
     case 'status': { const s = running(dir); console.log(s ? `Running (process ${s.pid}).` : 'Not running.'); break; }
-    case 'stop': console.log(stop(dir) ? 'Stopped.' : 'Not running.'); break;
+    case 'stop': console.log(await stop(dir) ? 'Stopped.' : 'Not running.'); break;
     default: throw new Error(`Usage: node scripts/${basename(import.meta.url)} start|run|shot|status|stop (see the top of the script)`);
   }
 }

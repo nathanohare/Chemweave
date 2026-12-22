@@ -1,5 +1,6 @@
 // A test script for the test copy (scripts/test-copy.mjs): goes through File > Print with the
 // mouse, as a person would, and takes a picture of each step. It never presses Print.
+// Start the test copy with a drawing: a spreadsheet's Print screen has other choices.
 //
 //   node scripts/test-copy.mjs run scripts/test-copy/print-screen.mjs
 

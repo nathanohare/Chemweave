@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error a plain JavaScript script
-import { SWITCH, SETTINGS, BROWSER_ARGS, environment, knowsSwitch, listeningOn, mark, ours, places, portIn, realPath } from '../scripts/test-copy.mjs';
+import { SWITCH, SETTINGS, BROWSER_ARGS, end, environment, knowsSwitch, listeningOn, mark, ours, places, portIn, realPath } from '../scripts/test-copy.mjs';
 // @ts-expect-error a plain JavaScript script
 import { changedSince, summarize } from '../scripts/test-copy/background-check.mjs';
 import { parseSettings } from '../src/settings';
@@ -25,6 +25,7 @@ describe('starting a test copy', () => {
   it('has settings and a WebView2 folder of its own, and asks for the connection on this computer only', () => {
     const env = environment('/t', { PATH: 'x' });
     expect(env).toMatchObject({ PATH: 'x', [SWITCH]: '1', WEBVIEW2_USER_DATA_FOLDER: places('/t').webview });
+    expect(environment('/t', { CHEM_ILLUSTRATOR_SELFTEST: 'x.json' })).not.toHaveProperty('CHEM_ILLUSTRATOR_SELFTEST');
     expect(env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS).toBe(BROWSER_ARGS.join(' '));
     expect(BROWSER_ARGS).toContain('--remote-debugging-port=0');
     expect(BROWSER_ARGS).toContain('--remote-debugging-address=127.0.0.1');
@@ -60,7 +61,7 @@ describe('starting a test copy', () => {
     // every command that reaches the rest of the computer refuses first
     for (const [file, commands] of Object.entries({
       'clipboard.rs': ['clipboard_write', 'clipboard_read', 'clipboard_formats'], 'print.rs': ['print_page'], 'xtb.rs': ['xtb_version', 'xtb_run'],
-      'zotero.rs': ['zotero_post', 'zotero_activate'], 'file_types.rs': ['file_types_set', 'file_types_defaults'], 'ole.rs': ['ole_register'],
+      'zotero.rs': ['zotero_post', 'zotero_activate'], 'file_types.rs': ['file_types_set', 'file_types_defaults'], 'ole.rs': ['ole_register', 'ole_object_folder'],
       'open_dialog.rs': ['open_shared_dialog'], 'lib.rs': ['open_inspector', 'portable_download_update', 'portable_install_update'],
     })) for (const c of commands) expect(/^\s*(if )?crate::test_copy::(refuse|on)\(|^\s*(if )?test_copy::(refuse|on)\(/.test(rust(file).split(`fn ${c}(`)[1].split(/\{\r?\n/).slice(1).join('{\n')), c).toBe(true);
   });
@@ -74,6 +75,15 @@ describe('starting a test copy', () => {
     })) for (const c of commands) expect(rust(file).split(`#[tauri::command]`).find((t) => t.includes(`fn ${c}(`)), c).toContain('test_copy::may_change(');
     // the file it is given is opened from there
     expect(places('/t').files.startsWith(join('/t', 'app'))).toBe(true);
+  });
+
+  it('says it has stopped only once the app is gone and its port closed', async () => {
+    let looks = 0;
+    const does = { kill: () => {}, there: () => looks++ < 1, open: () => false, wait: 2000 };
+    await end({ pid: 12, port: 34 }, does);
+    expect(looks).toBeGreaterThan(1);
+    await expect(end({ pid: 12, port: 34 }, { ...does, there: () => true, wait: 0 })).rejects.toThrow('process 12 is still running');
+    await expect(end({ pid: 12, port: 34 }, { ...does, open: () => true, wait: 0 })).rejects.toThrow('port 34 is still open');
   });
 
   it('refuses an app built before the switch', () => {

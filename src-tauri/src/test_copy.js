@@ -29,6 +29,13 @@
       || e.shiftKey && (key === 'insert' || key === 'delete')) e.preventDefault();
   }, true);
 
+  // The system's own right-click menu (its Copy and Paste use the real clipboard) and question boxes;
+  // the app's own menus open as ever. Every question is answered No.
+  window.addEventListener('contextmenu', (e) => e.preventDefault());
+  window.alert = () => {};
+  window.confirm = () => false;
+  window.prompt = () => null;
+
   // Windows' own windows: printing, choosing files, the browser.
   window.print = () => { window.dispatchEvent(new Event('beforeprint')); window.dispatchEvent(new Event('afterprint')); };
   window.open = () => null;

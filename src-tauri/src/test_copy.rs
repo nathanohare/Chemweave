@@ -71,9 +71,13 @@ fn within(own: &Path, path: &Path) -> bool {
         return false;
     }
     let Ok(own) = own.canonicalize() else { return false };
-    // the nearest part that is there (a link counts as there, even to nothing: it can't be followed, so no)
-    let there: Option<PathBuf> = path.ancestors().find(|p| p.symlink_metadata().is_ok()).and_then(|p| p.canonicalize().ok());
-    there.is_some_and(|t| t.starts_with(&own) && (t != own || path.canonicalize().map_or(true, |p| p != own)))
+    let inside = |p: &Path| {
+        // the nearest part that is there (a link counts as there, even to nothing: it can't be followed, so no)
+        let there: Option<PathBuf> = p.ancestors().find(|a| a.symlink_metadata().is_ok()).and_then(|a| a.canonicalize().ok());
+        there.is_some_and(|t| t.starts_with(&own))
+    };
+    // (the folder it is in too: a link from outside into the test copy would itself be replaced)
+    inside(path) && path.parent().is_some_and(inside)
 }
 
 /// The windows open behind the others, without taking the keyboard.
@@ -128,6 +132,8 @@ mod tests {
             assert!(!within(&own, &own.join("out/theirs.cdxml")));
             assert!(!within(&own, &own.join("out/new.cdxml")));
             assert!(!within(&own, &own.join("dangling.cdxml")));
+            std::os::unix::fs::symlink(own.join("files"), base.join("in")).unwrap();
+            assert!(!within(&own, &base.join("in")));
         }
         let _ = std::fs::remove_dir_all(&base);
     }

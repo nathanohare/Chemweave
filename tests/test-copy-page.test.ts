@@ -46,6 +46,11 @@ describe('the guard in a test copy’s page', () => {
     expect(real.execCommand).toHaveBeenCalledWith('insertText', false, 'x');
   });
 
+  it('shows no menu or question box of the system’s', () => {
+    expect(document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))).toBe(false);
+    expect([window.confirm('?'), window.prompt('?'), window.alert('!')]).toEqual([false, null, undefined]);
+  });
+
   it('answers the window commands that reach the screen with an error, as Tauri does, and sends the rest', async () => {
     for (const c of ['webview|create_webview_window', 'window|set_focus', 'window|set_fullscreen', 'window|set_title', 'window|request_user_attention', 'window|unminimize']) {
       for (const at of ['http://ipc.localhost/', 'ipc://localhost/']) {
