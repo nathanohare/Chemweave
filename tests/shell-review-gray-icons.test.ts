@@ -80,6 +80,10 @@ const build = (set: string): void => {
   document.body.innerHTML = `<div class="ribbon tabbed canvas-ribbon cr-classic"><div class="rb-panel"><div class="rb-group">
     <button class="cr-minor" id="minor"><svg></svg></button>
     <button class="cr-minor" id="minor-off" data-cant-run><svg></svg></button>
+    </div><div class="rb-group cr-roomy">
+    <button class="cr-minor" id="roomy" aria-label="Group"><svg></svg></button>
+    <button class="cr-minor" id="roomy-off" aria-label="Ungroup" data-cant-run><svg></svg></button>
+    </div><div class="rb-group">
     <button class="cr-major rb-big" id="major"><span class="rb-icon"><svg></svg></span></button>
     <button class="cr-major rb-big" id="major-off" data-cant-run><span class="rb-icon"><svg></svg></span></button>
     <div class="rb-fly"><div class="rb-fly-menu cr-fly-menu">
@@ -98,12 +102,12 @@ describe('Dark Gray ribbon: what is drawn in one color', () => {
 
   it('Classic icons are 3:1 or more on the ribbon and its hover fill', () => {
     build('classic');
-    for (const q of ['#minor svg', '#major svg', '#fly svg']) for (const g of grounds) expect(ratio(shown(at(q), 'color'), g), `${q} on ${g}`).toBeGreaterThanOrEqual(3);
+    for (const q of ['#minor svg', '#roomy svg', '#major svg', '#fly svg']) for (const g of grounds) expect(ratio(shown(at(q), 'color'), g), `${q} on ${g}`).toBeGreaterThanOrEqual(3);
   });
 
   it('a command that can’t run keeps its gray, apart from one that can', () => {
     build('classic');
-    for (const q of ['#minor-off svg', '#major-off svg']) expect(shown(at(q), 'color'), q).toBe('#434956');
+    for (const q of ['#minor-off svg', '#roomy-off svg', '#major-off svg']) expect(shown(at(q), 'color'), q).toBe('#434956');
     expect(shown(at('#major svg'), 'color')).not.toBe('#434956');
   });
 
@@ -124,6 +128,7 @@ describe('Dark Gray ribbon: what is drawn in one color', () => {
     build('classic');
     delete document.documentElement.dataset.gray;
     expect(styled(at('#minor'), 'color')).toBe('var(--accent)');
+    expect(styled(at('#roomy svg'), 'color')).toBe('var(--accent)');
     expect(styled(at('#fly .cr-check'), 'color')).toBe('var(--accent)');
   });
 });

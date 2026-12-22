@@ -6600,8 +6600,8 @@ const ws: Workspace = new Workspace(doc, {
   chemdrawObjects: (program) => (program === 'Word' ? officeStructures.docx : officeStructures.pptx) === 'chemdraw',
   opened: (tab) => { keeper.opened(tab); void noteFileCompounds(tab).catch(() => {}); },
   styleSheet: (tab, style) => void offerStyleSheet(tab, style),
-  dropped: (tab) => {
-    keeper.dropped(tab);
+  dropped: (tab, heir) => {
+    keeper.dropped(tab, heir);
     // an SI project: Chem SI Assistant can open it for editing again
     // (once what was being typed in it has been written: the history and the lock go after the last save)
     // (and its Word snapshot saved, if it changed since the last one, while the lock is still held)
@@ -11873,6 +11873,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
   'save-format-favorite': () => void saveFavorite(),
   'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
   // (through the sheet's own command, which copies a selected chart rather than the cells under it)
   cut: () => sheetMode.run('cut'),
@@ -13834,6 +13835,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
   'save-format-favorite': () => void saveFavorite(),
   'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'insert-shapes': () => {
     shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
@@ -20491,7 +20493,7 @@ function selectionLook(): FavoriteLook | null {
 async function saveFavorite(replacing?: FormatFavorite): Promise<void> {
   const look = selectionLook();
   if (!look) {
-    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : WHY.favorite);
+    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : docActive() ? 'Click in the text, or select a shape or picture, with the style you want to keep first.' : WHY.favorite);
     return;
   }
   let name = replacing?.name;

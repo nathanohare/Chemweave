@@ -745,7 +745,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
   const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
   // (for every format drawn from recordPicture; the note on the corrections only where a picture is really drawn)
-  const fxLeftOut = (): string[] => (fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []);
+  const fxLeftOut = (): string[] => (fxHidden ? [`${plural(fxHidden, 'with Crop to Shape, a Transparent Color or a removed background was', 'with Crop to Shape, a Transparent Color or a removed background were')} left out, as the command line can't work that in: export it from the app`] : []);
   const fxNotes = (): string[] => [
     ...fxLeftOut(),
     ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),

@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { allowedLink } from '../src/text/own-copy';
+import { isCssColor } from '../src/render/css-color';
 import { blankEnd } from '../src/text/invisible';
 import { parseColor, readColor } from '../src/render/vector';
 import { hex6 } from '../src/io/ooxml';
@@ -52,6 +53,24 @@ describe('a color written in a way CSS does not take', () => {
     expect(colorOf('rgb(200, 0, 0)')).toBe('#c80000');
   });
 
+  it('is no color name when a letter in it only turns into the right one in lower case', () => {
+    // (U+212A KELVIN SIGN is k in lower case by Unicode's CaseFolding.txt; CSS matches names by
+    // ASCII letters only, CSS Syntax Module Level 3 §2.2 and CSS Values 4 §2 "ASCII case-insensitive")
+    for (const c of ['blac\u212a', 'pin\u212a']) {
+      expect(isCssColor(c)).toBe(false);
+      expect(readColor(c)).toBeNull();
+    }
+    expect(isCssColor('PINK')).toBe(true);
+    expect(readColor('PINK')).toEqual({ r: 255, g: 192, b: 203, a: 1 });
+  });
+
+  it('leaves pasted text the color it was in, as CSS leaves out a value it cannot read', () => {
+    const color = (inner: string) => htmlToRich(`<p><span style="color: #c80000">a<span style="color: ${inner}">x</span></span></p>`)!.runs.find((r) => r.text.includes('x'))!.color;
+    for (const c of [...DAMAGED, 'nonsense']) expect(color(c), c).toBe('#c80000');
+    // (black, and the system's text color as Word writes it, are read: the text is black again)
+    for (const c of ['black', '#000', 'windowtext']) expect(color(c), c).toBeUndefined();
+  });
+
   it('is not read as a light color when choosing what a preview picture is put on', () => {
     // (a drawing all in near-white is put on dark; one in a color that can't be read, on white)
     const picture = (fill: string) => ({ box: { x1: 0, y1: 0, x2: 10, y2: 10 }, items: [{ kind: 'path', segs: [], fill }] }) as unknown as Picture;
@@ -68,6 +87,8 @@ describe('the other color readers', () => {
     expect(svg('#ff000080')).toContain('fill="#ff0000" fill-opacity="0.5"');
     expect(svg('#ff0000zzz')).toContain('fill="#000000"');
     // (as written: what every SVG reader takes, and a color that depends on where it is shown)
+    // (U+212A KELVIN SIGN is no k)
+    expect(svg('blac\u212a')).toContain('fill="#000000"');
     for (const c of ['navy', '#1a2b3c', '#abc', 'currentcolor']) expect(svg(c)).toContain(`fill="${c}"`);
   });
 

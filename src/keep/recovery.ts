@@ -256,10 +256,25 @@ export class Recovery {
   }
 
   /** Say the app is still running (and keep the list of copies current: `now`, the tabs' flags as they are now). */
-  beat(now: ({ id: number } & Flags)[] = []): Promise<void> {
+  beat(now: (Pick<CopiedTab, 'id' | 'name' | 'path'> & Flags)[] = []): Promise<void> {
     return this.serial(() => {
-      for (const t of now) { const had = this.tabs.get(t.id); if (had) setFlags(had, t); }
+      // (never on a copy made before a Save As, which still names the file before: AutoSave switched on for
+      // the new file would then save that copy over the old one, reopened after a crash)
+      for (const t of now) { const had = this.tabs.get(t.id); if (had && had.name === t.name && had.path === t.path) setFlags(had, t); }
       return this.writeManifest();
+    });
+  }
+
+  /** Another tab holds what tab `from` held (a window that takes over a document as its first window closes): the copy is that tab's now. */
+  move(from: number, to: number): Promise<void> {
+    return this.serial(async () => {
+      const had = this.tabs.get(from), token = this.tokens.get(from);
+      if (!had || this.tabs.has(to)) return;
+      this.tabs.delete(from);
+      this.tokens.delete(from);
+      this.tabs.set(to, { ...had, id: to });
+      if (token !== undefined) this.tokens.set(to, token);
+      await this.writeManifest();
     });
   }
 

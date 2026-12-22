@@ -4,7 +4,7 @@ import { Item, Seg, ImageItem, parseColor } from './vector';
 import { EmfBox, placed, type EmfPixels } from './emf';
 import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
-import { CSS_COLOR_NAMES, colorChannels, isCssColor } from './css-color';
+import { CSS_COLOR_NAMES, colorChannels, cssLower, isCssColor } from './css-color';
 import { cssString } from './css-string';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
@@ -24,7 +24,7 @@ const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'
  * where it is shown (currentcolor); any other text is black, as in the EMF, EPS and PDF writers.
  */
 function paint(attr: 'fill' | 'stroke', colour: string): string {
-  const c = colour.trim().toLowerCase();
+  const c = cssLower(colour.trim());
   if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(c) || CSS_COLOR_NAMES.has(c) || (isCssColor(c) && !colorChannels(c))) return `${attr}="${esc(colour)}"`;
   const { r, g, b, a } = parseColor(colour);
   const hex = '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');

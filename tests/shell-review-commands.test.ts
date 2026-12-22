@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { commandModes, onlyForOtherModes } from '../src/ui/command-modes';
+import { WHY } from '../src/editor/can-run';
 import { addNicknames, isBuiltInNickname, NICKNAMES, removeNickname } from '../src/chem/labels';
 
 const main = readFileSync(join(__dirname, '../src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -86,6 +87,32 @@ describe('menu commands by the kind of tab', () => {
       for (const m of ['drawing', 'slides', 'design', 'sheet', 'document']) expect(onlyForOtherModes(modes, c, m), `${c} ${m}`).toBe(false);
       expect(onlyForOtherModes(modes, c, 'si')).toBe(true);
     }
+  });
+
+  it('Go to Selection by its key says in a document and a spreadsheet that it works on a drawing', () => {
+    for (const record of ['DOC_COMMANDS', 'SHEET_COMMANDS']) {
+      const line = part(`const ${record}: Record<string, () => unknown> = {`, '\n};\n').split('\n').find((l) => l.startsWith("  'zoom-selection':")) ?? '';
+      let said = '';
+      const c = runnable<Record<string, () => unknown>>(`const C = {\n${line}\n};`, 'C', { flash: (m: string) => { said = m; }, WHY });
+      // (its key counts as used: a command that gives false goes on to the browser)
+      expect(c['zoom-selection']?.(), record).not.toBe(false);
+      expect(said, record).toMatch(/drawing/);
+    }
+  });
+
+  it('Save Format as Favorite with nothing to keep says what to select in this kind of tab', async () => {
+    const said = async (kind: 'sheet' | 'document' | 'drawing') => {
+      let t = '';
+      const save = runnable<() => Promise<void>>(part('async function saveFavorite(', '\n}\n'), 'saveFavorite', {
+        selectionLook: () => null, sheetActive: () => kind === 'sheet', docActive: () => kind === 'document', flash: (m: string) => { t = m; }, WHY,
+      });
+      await save();
+      return t;
+    };
+    expect(await said('drawing')).toBe(WHY.favorite);
+    expect(await said('sheet')).toMatch(/cells/);
+    expect(await said('document')).toMatch(/text/);
+    expect(await said('document')).not.toMatch(/arrow|structure/);
   });
 
   it('Copy Reaction and Go to Selection show only where they run', () => {

@@ -33,6 +33,14 @@ describe('six speed measures made twice as fast', () => {
     }
   });
 
+  it('reads the machine by its measured speed, past the range the budgets follow', () => {
+    for (const m of [0.4, 2]) {
+      const got = stale(scaled(m), scaled(m / 2, cdxml, m));
+      for (const { k, typical } of got) expect(typical / TYPICAL[k], `${m} ${k}`).toBeCloseTo(0.5, 2);
+      expect(got.map((x) => x.k), String(m)).toEqual(cdxml);
+    }
+  });
+
   it('then fails no measure of that pull request or of later ones, on a machine of any speed', () => {
     for (const m of [0.67, 1, 1.3]) {
       const before = scaled(m), after = scaled(m / 2, cdxml, m);

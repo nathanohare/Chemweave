@@ -4886,6 +4886,8 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 /* the Classic icons are drawn wholly in one color, the accent, which is 2.4 to 2.8:1 there: they take the text color, and a grayed
    command's the slate of its words. So do a flyout's check mark and the ring round a turned-on command's icon, in both icon sets */
 :root[data-gray][data-icon-set='classic'] .ribbon > .rb-panel :is(.rb-icon, .rb-icon svg, button.cr-minor) { color: var(--text); }
+:root[data-gray][data-icon-set='classic'] .canvas-ribbon .rb-group.cr-roomy button.cr-minor:not(:has(.cr-word)) svg { color: var(--text); }
+:root[data-gray][data-icon-set='classic'] .canvas-ribbon .rb-group.cr-roomy button.cr-minor:not(:has(.cr-word)):is([data-cant-run], :disabled) svg { color: #434956; }
 :root[data-gray][data-icon-set='classic'] .ribbon > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle) :is(.rb-icon, .rb-icon svg) { color: #434956; }
 :root[data-gray] .ribbon .cr-fly-menu .cr-check { color: var(--text); }
 :root[data-gray] .ribbon .cr-fly-menu [aria-checked='true'] .rb-icon { box-shadow: 0 0 0 1px var(--text); }

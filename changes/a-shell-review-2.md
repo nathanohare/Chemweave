@@ -8,12 +8,17 @@ Fixed: Settings: Import Settings takes away your own abbreviations that the impo
 Fixed: Copy and paste: Copy Reaction as SMILES, Copy Reaction as RXN and Go to Selection show only where they work. In documents and spreadsheets they were listed and did nothing.
 Fixed: Files: Round-Trip Check no longer lists reaction steps, glued connectors, reaction animations and frames as changed when nothing about them was lost.
 Fixed: Files: Work on a Copy makes every window of the file a window of the copy. The others stayed tied to the original, so opening the original only went to a window of the copy.
-Fixed: Desktop app: with recovery copies switched off, a file reopened after a crash or an update no longer leaves an old copy behind, which was offered later as unsaved work.
+Fixed: Desktop app: with recovery copies switched off, the copy that a file was reopened from after a crash or an update is deleted once the file is saved or closed. It was left behind, and offered later as unsaved work.
 Fixed: Files: File ▸ AutoSave says why it stays off for .mol, .rxn, .mrv, .ket, .cml and .json files, and that saving as .cdxml turns it on. It did nothing and said nothing.
 Fixed: Files: Open Their Version says so when the other person's file can't be read just now. It did nothing.
 Fixed: Files: after a colleague's lock file took the place of yours and was removed, yours is written again, so others are told that you have the file open.
-Fixed: Files: a file changed on disk that can't be opened shows its error once for each change, and is then offered like any other change. The error came back every five seconds.
+Fixed: Files: with files changed on disk reloading by themselves, one that can't be opened, or still can't be read after half a minute, shows its error once for each change, and is then offered like any other change. The error came back every five seconds.
 Fixed: Files: a file reopened after a crash keeps its own AutoSave switch. AutoSave switched off for that file came back on and wrote over it.
 Fixed: Desktop app: switching recovery copies off no longer loses track of the lock files still in place, so they are cleaned up at the next start after a crash.
 Fixed: Files: the message that a file is open in Word, Excel or PowerPoint gives the person's name as they wrote it. It could show Chinese characters instead.
 Fixed: Web version: recovery copies and Version History go on working after the browser closes its storage or fails to open it once. They stopped until the page was reloaded.
+Fixed: Files: your own lock file that was deleted while you have the file open is written again within about 15 seconds, so others are told that you have it open.
+Fixed: Files: File ▸ AutoSave on a drawing saved as .sdf says what such a file leaves out of a drawing, and that saving as .cdxml turns AutoSave on. It spoke of a sheet's values and .xlsx.
+Fixed: Files: AutoSave held off for a document or spreadsheet (after a failed save, for example) stays held off when the first of its windows is closed.
+Fixed: Document and Spreadsheet: Shift+F6 (Go to Selection) says that it works on a drawing, a slide or a design. It did nothing and said nothing.
+Fixed: Document: Save Format as Favorite with nothing to keep says what to select in a document. It spoke of arrows and structures.

@@ -78,8 +78,9 @@ const sameLine = (a: string | undefined, b: string | undefined): boolean => {
  * The chart charting a block again, keeping its look and each series' own settings, and a name
  * typed in on the series whose values come from the same column as before (the pane's chart
  * follows rows and columns inserted or deleted, ChartPane.load, so that column is where it is now).
+ * `was`: the kind it was when its series were made, for a chart just made another kind.
  */
-export function rechart(c: Chart, s: Sheet, r: Range): Chart {
+export function rechart(c: Chart, s: Sheet, r: Range, was: ChartKind = c.kind): Chart {
   // (bounded as Insert's chart is: one far-off cell, ZZ100000 say, would otherwise make a series of every empty
   // column; a block still too large keeps the chart as it was; outside review of #1304)
   const fresh = boundedChartFromRange(s, r, c.kind);
@@ -88,17 +89,19 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   // name does: by place in the list, a bubble chart's columns taken in pairs would give them to another measurement;
   // a chart whose values aren't each one column keeps them by place)
   // (in a chart of levels every series has the same values, the weights: its column is its level's, the categories)
-  const own = (o: Chart['series'][number]) => (hasLevels(c.kind) ? o.x : o.y);
+  // (its series, as they are, still go by the kind they were made for: made a chart of levels, they all share their categories)
+  const own = (o: Chart['series'][number]) => (hasLevels(was) ? o.x : o.y);
+  const newOwn = (o: Chart['series'][number]) => (hasLevels(c.kind) ? o.x : o.y);
   // (a series whose column was deleted has none, and the others still go by theirs)
   const byColumn = c.series.every((o) => { const b = refBlock(own(o)); return b ? b.c1 === b.c2 : !!own(o)?.includes('#REF!'); });
   return {
     ...c,
     series: fresh.series.map((f, i) => {
-      const was = c.series.find((o) => typedName(o) && sameLine(own(o), own(f)));
-      const mine = byColumn ? c.series.find((o) => sameLine(own(o), own(f))) : c.series[i];
+      const named = c.series.find((o) => typedName(o) && sameLine(own(o), newOwn(f)));
+      const mine = byColumn ? c.series.find((o) => sameLine(own(o), newOwn(f))) : c.series[i];
       // (a bubble size the block no longer gives goes: kept, the bubbles would stay on the old cells, not follow the table)
       const { size: _size, ...kept } = withoutNameText(mine);
-      return { ...kept, ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
+      return { ...kept, ...(typedName(named) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
     }),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
@@ -560,10 +563,10 @@ class ChartPane {
 
   private kindChange(apply: () => void): void {
     if (!this.sheet) return;
-    const was = this.whole;
+    const was = this.whole, kind = this.chart?.kind;
     apply();
     // a chart of all the data takes it as the new kind takes a table (a bubble chart's columns in pairs, a histogram's one column)
-    if (was && this.chart) { this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet)); this.whole = chartsWhole(this.chart, this.sheet); this.changed(); }
+    if (was && this.chart) { this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet), kind); this.whole = chartsWhole(this.chart, this.sheet); this.changed(); }
   }
 
   private usePreset(id: string): void {

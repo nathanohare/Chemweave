@@ -158,7 +158,7 @@ export function staleTypical(base, head, typical = TYPICAL_MS) {
   const before = budgetsFor(was.raw * drift, typical), after = budgetsFor(now.raw, typical);
   const near = (k, budgets) => typical[k] >= INSTANT_MS && head[k] > budgets[k] * FASTER_LIMIT;
   if (!Object.keys(typical).some((k) => near(k, after) && !near(k, before))) return [];
-  const machine = was.factor * drift;
+  const machine = was.raw * drift;
   return Object.keys(typical)
     .filter((k) => typical[k] >= INSTANT_MS && head[k] > 0 && head[k] < base[k] * drift * FASTER_LIMIT && head[k] / machine < typical[k] * FASTER_LIMIT)
     .map((k) => ({ k, typical: Number((head[k] / machine).toPrecision(3)) }));

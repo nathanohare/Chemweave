@@ -178,6 +178,21 @@ describe('a rich field a script types into (a copied drawing\'s SMILES in the Wi
   });
 });
 
+describe('a very long text in a rich field', () => {
+  // (more characters than a call can take as arguments, in any browser)
+  const long = 'C'.repeat(300_000);
+  it('goes in whole from a paste the browser made, and from the bar', () => {
+    const { f } = field([{ text: 'ab' }]);
+    f.select(1);
+    scriptTypes(f, long);
+    expect(f.text()).toBe(`a${long}b`);
+    const bar = field([{ text: 'ab' }]).f;
+    bar.select(1);
+    bar.insert(long);
+    expect(bar.text()).toBe(`a${long}b`);
+  }, 60_000);
+});
+
 // ---------------------------------------------------------------- comment boxes
 
 describe('a paste into a comment box', () => {
@@ -241,6 +256,20 @@ describe('a chart of levels charted again after a row is added', () => {
     const moved = mapChartRefs(c, (f) => adjustFormula(f, s.name, { sheet: s.name, axis: 'col', at: 0, count: -1 }));
     const out = rechart(moved, s, { r1: 0, c1: 0, r2: 2, c2: 2 });
     expect(out.series.map((x) => [x.name === 'Middle', x.color])).toEqual([[true, '#112233'], [false, undefined]]);
+  });
+
+  it('gives each level the settings of its own column when a chart of another kind is made one of levels, and back', () => {
+    const { s, c } = levels('sankey');
+    const block = { r1: 0, c1: 0, r2: 2, c2: 3 };
+    // (a column chart of the same block, its series the columns after the names)
+    const cols = chartFromRange(s, block, 'column');
+    const named: Chart = { ...cols, series: cols.series.map((x) => (x.y.includes('$B$') ? { ...x, name: 'Middle', color: '#112233' } : x.y.includes('$D$') ? { ...x, color: '#445566' } : x)) };
+    const out = rechart({ ...named, kind: 'sankey' }, s, block, 'column');
+    expect(out.series.map((x) => [x.name === 'Middle', x.color])).toEqual([[false, undefined], [true, '#112233'], [false, undefined]]);
+    // and back: a level's settings go to the series of its column
+    const back = rechart({ ...c, kind: 'column', series: c.series.map((x, i) => (i === 1 ? { ...x, name: 'Middle', color: '#112233' } : x)) }, s, block, 'sankey');
+    expect(back.series.filter((x) => x.color === '#112233').map((x) => [x.name, x.y])).toEqual([['Middle', '=Sheet1!$B$2:$B$3']]);
+    expect(back.series.filter((x) => x.name === 'Middle')).toHaveLength(1);
   });
 
   it('still matches the series of other charts by the column of their values', () => {
@@ -366,6 +395,21 @@ describe('a structure put into a cell an array formula spilled into', () => {
       expect(r.flashes.join(' '), name).toMatch(/A3 holds part of an array from A1/);
       expect(document.querySelector('dialog[open]'), name).toBeNull();
     }
+  }, 60_000);
+
+  it('is refused by Paste Structure too when a formula being typed as the clipboard is read spills into the cell', async () => {
+    let r!: Rig;
+    r = rig(['Sheet1'], { readCells: async () => {
+      r.priv.view.selectCell(0, 0);
+      r.priv.view.editCell('=SEQUENCE(5)');
+      return { drawing: drawing() };
+    } } as never);
+    r.priv.view.selectCell(2, 0);
+    await r.priv.paste(null);
+    const s = r.wb.sheet;
+    expect(s.cell(2, 0)?.structure).toBeUndefined();
+    expect([0, 1, 2, 3, 4].map((i) => s.value(i, 0))).toEqual([1, 2, 3, 4, 5]);
+    expect(r.flashes.join(' ')).toMatch(/A3 holds part of an array from A1/);
   }, 60_000);
 
   it('still goes into a cell beside the array, and in place of the formula itself', async () => {

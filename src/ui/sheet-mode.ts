@@ -2804,6 +2804,8 @@ export class SheetMode {
       if (isBlankDrawing(got.drawing)) { this.host.flash('There is nothing to paste.'); return; }
       const m = s.mergeAt(at.r, at.c);
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
+      // (a formula typed while the clipboard was read goes in first: it may spill into this very cell)
+      if (v.sheet === s) v.commitEdit();
       if (this.refusesStructure(s, rr, cc)) return;
       if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.${got.drawingNote ? ` ${got.drawingNote}` : ''}`, got.drawingNote ? 8000 : undefined);

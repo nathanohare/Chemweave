@@ -87,6 +87,17 @@ describe('Round-Trip Check: things named by number', () => {
     expect(of({ member: true })).toEqual([expect.objectContaining({ kind: 'changed', field: 'frame.atoms' })]);
   });
 
+  it('takes a role set on another atom of the same structure as the same role', () => {
+    const d = drawing(0), b = drawing(7);
+    const step = [...b.arrows.values()].find((x) => x.step)!;
+    // (a role names an atom only to mean the structure it is in)
+    const other = [...b.fragmentOf(Number(step.step!.products[0].slice(1)))].at(-1)!;
+    expect(step.step!.products).not.toEqual([`a${other}`]);
+    b.bulk(() => b.updateArrow(step.id, { step: { ...step.step!, products: [`a${other}`] } }));
+    expect(real(compareDrawings(d, b))).toEqual([]);
+    expect(real(compareDrawings(b, d))).toEqual([]);
+  });
+
   it('lists a link to something the file lost, and shows the numbers as the open drawing has them', () => {
     const d = drawing(0), b = drawing(7);
     const gone = [...b.captions.values()].find((c) => c.runs[0].text === 'rt')!;

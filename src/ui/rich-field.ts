@@ -265,10 +265,15 @@ export class RichField {
     this.remember();
     const how = this.nextPos(a);
     // the field's characters are UTF-16 units, like the page's selection offsets
-    this.chars.splice(a, b - a, ...t.split('').map((c) => ({ c, ...how })));
+    this.put(a, b, t, how);
     this.settle();
     const at = a + t.length;
     this.render([at, at]);
+  }
+
+  /** The characters from `a` to `b` replaced by `text`'s (of any length: they are never passed as arguments). */
+  private put(a: number, b: number, text: string, how: Omit<RichField['chars'][number], 'c'>): void {
+    this.chars = this.chars.slice(0, a).concat(text.split('').map((c) => ({ c, ...how })), this.chars.slice(b));
   }
 
   private remove(a: number, b: number): void {
@@ -410,7 +415,7 @@ export class RichField {
     const typed = now.slice(head, now.length - tail);
     this.remember();
     const how = this.nextPos(head);
-    this.chars.splice(head, was.length - head - tail, ...typed.split('').map((c) => ({ c, ...how })));
+    this.put(head, was.length - tail, typed, how);
     this.settle();
     const at = head + typed.length;
     this.render([at, at]);

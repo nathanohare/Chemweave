@@ -41,6 +41,8 @@ const MISSING = 'missing';
 /** How often files are checked for changes made elsewhere, and for lock files. */
 const DISK_MS = 5000;
 const LOCK_MS = 15000;
+/** How many checks in a row a changed file that can't be read is reloaded at, before the change is offered as any other. */
+const UNREAD_TRIES = 6;
 /** The web version's browser lock for a running session is this plus the session's id. */
 const SESSION_LOCK = 'chemweave-session:';
 
@@ -98,7 +100,7 @@ export class Keeper {
   /** Changed-on-disk notices shown, by tab: the disk's stamp they were about. */
   private told = new Map<number, string>();
   /** Files changed on disk that reloading by itself couldn't open or read, by tab: the disk's stamp then (tried and said once for each change). */
-  private notReloaded = new Map<number, { mark: string; unread: boolean }>();
+  private notReloaded = new Map<number, { mark: string; unread: boolean; tries: number }>();
   /** Tabs AutoSave holds off only because their file went missing (a file coming back as it was lifts just these). */
   private missingPaused = new Set<number>();
   /**
@@ -114,6 +116,8 @@ export class Keeper {
   private lastInput = 0;
   private lastCopy = 0;
   private lastBeat = 0;
+  /** The tabs' switches as the list of recovery copies last had them. */
+  private flagsSaid = '';
   private lastDisk = 0;
   private lastLocks = 0;
   private checking = false;
@@ -267,6 +271,8 @@ export class Keeper {
       await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty).map((t) => t.id))).catch(() => {});
       if (this.recovery.count && now - this.lastBeat >= BEAT_MS) { this.lastBeat = now; await this.beat(); }
     }
+    // (AutoSave switched, or held off for a file, since the list was written: said now, not at the next beat)
+    if (this.recovery.count && this.flagsSaid !== JSON.stringify(this.flagsNow())) await this.beat();
     if (this.checking) return;
     this.checking = true;
     try {
@@ -285,7 +291,13 @@ export class Keeper {
 
   /** Say the app is still running; the list then has each tab's AutoSave switch as it is now. */
   private beat(): Promise<void> {
-    return this.recovery.beat(this.ws.fileTabs.map((t) => ({ id: t.id, ...this.flagsOf(t) }))).catch(() => {});
+    const now = this.flagsNow();
+    this.flagsSaid = JSON.stringify(now);
+    return this.recovery.beat(now).catch(() => {});
+  }
+
+  private flagsNow() {
+    return this.ws.fileTabs.map((t) => ({ id: t.id, name: t.name, path: t.ref.kind === 'path' ? t.ref.path : null, ...this.flagsOf(t) }));
   }
 
   /** What a tab's recovery copy says about it besides its contents (recovery.ts Copyable). */
@@ -341,9 +353,10 @@ export class Keeper {
   private whyNoAutoSave(tab: Tab): string {
     const ext = extensionOf(tab.name);
     if (tab.ref.kind === 'none' || tab.ref.kind === 'embedded') return '';
-    const [keeps, instead] = ['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext) ? ['keep only one sheet\'s values', 'xlsx']
+    const drawing = tab.mode !== 'sheet' && (ext === 'sdf' || ext === 'sd');
+    const [keeps, instead] = !drawing && ['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext) ? ['keep only one sheet\'s values', 'xlsx']
       : ['rtf', 'odt'].includes(ext) ? ['keep structures only as pictures', 'docx']
-        : ['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext) ? ['keep only part of what a drawing can hold', 'cdxml'] : ['', ''];
+        : drawing || ['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext) ? ['keep only part of what a drawing can hold', 'cdxml'] : ['', ''];
     return keeps && `AutoSave is off for .${ext} files, which ${keeps}. Save as .${instead} (File ▸ Save As) to use AutoSave.`;
   }
 
@@ -370,6 +383,7 @@ export class Keeper {
     this.paused.delete(tab.id);
     this.host.flash(on ? `AutoSave on for ${tab.name}: it saves automatically ${this.prefs.autoSaveSeconds} seconds after the last change.` : `AutoSave off for ${tab.name}: press Ctrl+S to save.`, 5000);
     this.host.refresh();
+    if (this.recovery.count && !this.ended) void this.beat();
   }
 
   // ---------------------------------------------------------------- the workspace's save hooks
@@ -529,7 +543,12 @@ export class Keeper {
     if (tab.ref.kind === 'path') void this.checkLocks(tab);
   }
 
-  dropped(tab: Tab): void {
+  /** A tab closed; `heir`: the window of the same document that takes over its file, with its recovery copy and what holds AutoSave off it. */
+  dropped(tab: Tab, heir?: Tab): void {
+    if (heir) {
+      for (const held of [this.paused, this.missingPaused]) if (held.has(tab.id)) held.add(heir.id);
+      if (!this.ended) void this.recovery.move(tab.id, heir.id).catch(() => {});
+    }
     void this.unlock(tab, tab.ref);
     this.locks.delete(tab.id);
     this.holders.delete(tab.id);
@@ -578,7 +597,9 @@ export class Keeper {
         if (last?.mark !== mark) this.notReloaded.delete(t.id);
         if (await this.reload(t, true, mark)) { this.host.flash(`${t.name} was changed outside Chemweave, so it has been reloaded.`, 6000); return; }
         const now = this.notReloaded.get(t.id);
-        if (!now || now.unread || !this.ws.tabs.includes(t)) return;
+        // (one that still can't be read after a few checks is offered, with the notice's own Reload, not tried for good)
+        if (!now || (now.unread && now.tries < UNREAD_TRIES) || !this.ws.tabs.includes(t)) return;
+        now.unread = false;
       }
     }
     await this.changedOnDisk(t, disk);
@@ -670,7 +691,8 @@ export class Keeper {
     }
     if (!bytes) {
       if (!auto || this.notReloaded.get(t.id)?.mark !== mark) this.host.flash(`Couldn’t read ${t.name} again.`);
-      if (auto) this.notReloaded.set(t.id, { mark, unread: true });
+      const last = this.notReloaded.get(t.id);
+      if (auto) this.notReloaded.set(t.id, { mark, unread: true, tries: last?.mark === mark ? last.tries + 1 : 1 });
       return false;
     }
     const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
@@ -682,7 +704,7 @@ export class Keeper {
       this.told.delete(t.id);
       return false;
     }
-    if (!n && auto && still()) this.notReloaded.set(t.id, { mark, unread: false });
+    if (!n && auto && still()) this.notReloaded.set(t.id, { mark, unread: false, tries: 0 });
     return !!n;
   }
 
@@ -705,7 +727,10 @@ export class Keeper {
       // another program, is someone's, as the desktop shell takes it too: someone unknown. This
       // app's own lock is known without reading it)
       // (a file that can't be opened can still be seen to be there, as the shell's own check does)
-      if (!this.hasLock(lock) && !(await fileMissing(lock))) return { user: '', host: '', since: '', by: 'unknown' };
+      const missing = await fileMissing(lock);
+      if (!this.hasLock(lock)) { if (!missing) return { user: '', host: '', since: '', by: 'unknown' }; }
+      // (this app's own is gone, a sync or a person having deleted it: to be written again)
+      else if (missing) this.lockReplaced(lock);
     }
     if (read) {
       const h = parseLock(new TextDecoder().decode(read));
@@ -861,7 +886,7 @@ export class Keeper {
     await invoke('remove_lock_file', { path, session }).catch(() => {});
   }
 
-  /** Another user's lock file is where this app's was: no tab has a lock there any more. */
+  /** Another user's lock file is where this app's was, or none is: no tab has a lock there any more. */
   private lockReplaced(path: string): void {
     const tabs = [...this.locks].filter(([, l]) => samePath(l, path));
     for (const [id] of tabs) this.locks.delete(id);

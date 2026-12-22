@@ -5,7 +5,7 @@
 
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { colorChannels } from '../render/css-color';
+import { colorChannels, isCssColor } from '../render/css-color';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
@@ -409,7 +409,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const va = styleDecl(el, 'vertical-align');
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
-    if (col) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
+    // (a value CSS can't read, or one that says the text around it, leaves the color it has)
+    if (col && isCssColor(col.trim()) && !/^(?:inherit|unset|revert|currentcolor|none)$/i.test(col.trim())) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
     const size = styleDecl(el, 'font-size');
     if (size) { const v = cssSize(size); if (v) n.size = v; }
     const face = styleDecl(el, 'font-family') ?? (tag === 'FONT' ? el.getAttribute('face') : null);

@@ -95,6 +95,46 @@ describe('recovery copies switched off', () => {
     expect([...store.files.keys()].filter((f) => f.startsWith('recovery/'))).toEqual([]);
   });
 
+  it('the copy goes with the document when the first of its two windows is closed', async () => {
+    const a = tabAt(1, '/w/notes.docx', { dirty: true, mode: 'document' }), b = tabAt(2, '/w/notes.docx', { dirty: true, mode: 'document' });
+    const tabs = [a];
+    const { keeper, k, store } = keeperOf(tabs, { changedOnDisk: 'ignore', lockFiles: false });
+    keeper.adopt(a, 'x.docx', text('a'));
+    await vi.waitFor(() => expect(copies(store)).toHaveLength(1));
+    // (the other window takes over the file: workspace.ts handOver)
+    tabs[0] = b;
+    keeper.dropped(a, b);
+    await quiet(k);
+    expect(copies(store)).toHaveLength(1);
+    const list = [...store.files].find(([f]) => f.endsWith('session.json'))![1];
+    expect(parseSession(new TextDecoder().decode(list.data))!.tabs).toEqual([expect.objectContaining({ id: 2, name: 'notes.docx' })]);
+    b.dirty = false;
+    await quiet(k);
+    expect(copies(store)).toEqual([]);
+  });
+
+  it('AutoSave held off for a document stays held off when the first of its two windows is closed', () => {
+    const a = tabAt(1, '/w/notes.docx', { mode: 'document' }), b = tabAt(2, '/w/notes.docx', { mode: 'document' });
+    const { keeper } = keeperOf([b]);
+    keeper.autoSaveFailed(a, 'The disk is full.');
+    keeper.dropped(a, b);
+    expect([keeper.isPaused(a), keeper.isPaused(b)]).toEqual([false, true]);
+  });
+
+  it('the workspace says which window takes over a file when its first window closes', async () => {
+    const dropped: (number | undefined)[][] = [];
+    const ws = new Workspace(new Doc(), {
+      leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, dropped: (t: Tab, heir?: Tab) => { dropped.push([t.id, heir?.id]); },
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } }, measure: (t: string, s: number) => t.length * s * 0.5,
+      sheets: { read: async () => { throw new Error('no'); }, write: async () => '' }, documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array([1]) },
+    } as WorkspaceHooks);
+    ws.newDocument();
+    const main = ws.active, second = ws.newWindow()!;
+    dropped.length = 0;
+    await ws.close(main);
+    expect(dropped).toEqual([[main.id, second.id]]);
+  });
+
   it('switching them off deletes the copies and keeps the list of lock files for a start after a crash', async () => {
     const a = tabAt(1, '/w/a.cdxml', { dirty: true });
     const { keeper, k, store, prefs } = keeperOf([a], { recoveryMinutes: 1, changedOnDisk: 'ignore', lockFiles: true });
@@ -144,9 +184,65 @@ describe('AutoSave', () => {
     const r = new Recovery(store, 's1');
     const c: Copyable = { id: 1, name: 'a.cdxml', mode: 'drawing', path: '/w/a.cdxml', stamp: null, dirty: true, token: 1, copy: async () => ({ name: 'a.cdxml', data: text('a') }) };
     await r.copy([c]);
-    await (r.beat as (now?: unknown[]) => Promise<void>)([{ id: 1, autoSave: false }, { id: 9, autoSave: true }]);
+    await (r.beat as (now?: unknown[]) => Promise<void>)([{ id: 1, name: 'a.cdxml', path: '/w/a.cdxml', autoSave: false }, { id: 9, name: 'z.cdxml', path: null, autoSave: true }]);
     const s = parseSession(new TextDecoder().decode((await store.get('recovery/s1/session.json'))!))!;
     expect(s.tabs).toEqual([expect.objectContaining({ id: 1, autoSave: false })]);
+  });
+
+  const listed = (s: ReturnType<typeof memoryStore>) => [...s.files].filter(([f]) => f.endsWith('session.json')).flatMap(([, v]) => parseSession(new TextDecoder().decode(v.data))!.tabs);
+
+  it('switched on for the file saved as something else is not put on the copy that still names the first file', async () => {
+    const t = tabAt(1, '/w/a.cdxml', { dirty: true, autoSave: false });
+    const { keeper, k, store } = keeperOf([t], { recoveryMinutes: 60, changedOnDisk: 'ignore', lockFiles: false }, { canAutoSave: () => true });
+    await keeper.copyNow();
+    // Save As, then AutoSave on, before the next copies are made
+    Object.assign(t, { name: 'b.cdxml', ref: { kind: 'path', path: '/w/b.cdxml' }, dirty: false });
+    await keeper.toggleAutoSave(t);
+    await (k as unknown as { beat(): Promise<void> }).beat();
+    expect(listed(store)).toEqual([expect.objectContaining({ name: 'a.cdxml', path: '/w/a.cdxml', autoSave: false })]);
+    // (nor when only the folder differs)
+    t.name = 'a.cdxml';
+    await (k as unknown as { beat(): Promise<void> }).beat();
+    expect(listed(store)[0]).toMatchObject({ path: '/w/a.cdxml', autoSave: false });
+  });
+
+  it('switched on or off is in the list of recovery copies at once', async () => {
+    const t = tabAt(1, '/w/a.cdxml', { dirty: true });
+    const { keeper, store } = keeperOf([t], { autoSave: true }, { canAutoSave: () => true });
+    await keeper.copyNow();
+    await keeper.toggleAutoSave(t);
+    await vi.waitFor(() => expect(listed(store)).toEqual([expect.objectContaining({ autoSave: false })]));
+  });
+
+  it('switched with no recovery copies there writes no list', async () => {
+    const t = tabAt(1, '/w/a.cdxml');
+    const { keeper, store } = keeperOf([t], { autoSave: true }, { canAutoSave: () => true });
+    await keeper.toggleAutoSave(t);
+    await new Promise((r) => setTimeout(r, 20));
+    expect([...store.files.keys()]).toEqual([]);
+  });
+
+  it('paused for a file is in the list at the next look, not half a minute later', async () => {
+    const t = tabAt(1, '/w/a.cdxml', { dirty: true });
+    const { keeper, k, store } = keeperOf([t], { recoveryMinutes: 60, changedOnDisk: 'ignore', lockFiles: false });
+    await k.tick();
+    expect(listed(store)).toHaveLength(1);
+    expect('paused' in listed(store)[0]).toBe(false);
+    keeper.autoSaveFailed(t, 'The disk is full.');
+    await k.tick();
+    expect(listed(store)[0]).toMatchObject({ paused: true });
+  });
+
+  it('says a drawing saved as .sdf keeps part of the drawing, not one sheet’s values', async () => {
+    for (const ext of ['sdf', 'sd']) {
+      const t = tabAt(1, `/w/a.${ext}`), sheet = tabAt(2, `/w/b.${ext}`, { mode: 'sheet' });
+      const { keeper, said } = keeperOf([t, sheet]);
+      await keeper.toggleAutoSave(t);
+      expect(said.at(-1)).toContain('Save as .cdxml');
+      expect(said.at(-1)).not.toContain('sheet');
+      await keeper.toggleAutoSave(sheet);
+      expect(said.at(-1)).toContain('Save as .xlsx');
+    }
   });
 
   it('reads a damaged switch in the list as none', () => {
@@ -209,6 +305,21 @@ describe('a file changed on disk', () => {
   });
 });
 
+describe('a file changed on disk that can’t be read for good', () => {
+  it('is offered as any change is after a few tries, and is not read again until it changes', async () => {
+    const t = tabAt(1, '/w/a.cdxml');
+    const { k, said } = keeperOf([t], { changedOnDisk: 'reload' });
+    disk.set('/w/a.cdxml', { data: null, modified: 50_000 });
+    for (let i = 0; i < 12; i++) await k.checkDisk(t);
+    expect(notices()).toEqual([expect.stringContaining('a.cdxml changed on disk')]);
+    expect(said.filter((m) => m.startsWith('Couldn’t read'))).toHaveLength(1);
+    // (changed again: tried again, and reloaded by itself once it can be read)
+    disk.set('/w/a.cdxml', { data: null, modified: 90_000 });
+    await k.checkDisk(t);
+    expect(said.filter((m) => m.startsWith('Couldn’t read'))).toHaveLength(2);
+  });
+});
+
 describe('lock files', () => {
   const at = '/w/a.cdxml', lock = lockPath(at);
   const theirs = 'Researcher,jdoe,OFFICE-3,21.10.2026 16:40,file:///tmp/office;';
@@ -220,6 +331,15 @@ describe('lock files', () => {
     expect(ours).toContain(keeper.recovery.session);
     // (the sync tool brings the colleague's in place of this one, and later takes it away)
     disk.set(lock, { data: text(theirs), modified: 2 });
+    await k.checkLocks(t);
+    disk.delete(lock);
+    await k.checkLocks(t);
+    expect(new TextDecoder().decode(disk.get(lock)!.data!)).toContain(keeper.recovery.session);
+  });
+
+  it('are written again when they are just gone at the next check', async () => {
+    const t = tabAt(1, at);
+    const { k, keeper } = keeperOf([t], { lockFiles: true });
     await k.checkLocks(t);
     disk.delete(lock);
     await k.checkLocks(t);

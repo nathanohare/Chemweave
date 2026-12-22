@@ -133,7 +133,7 @@ describe('command line: a picture left out of a PDF or EMF file', () => {
     for (const format of ['pdf', 'emf'] as const) {
       const got = await notes(format, { fx: { shape: 'ellipse' } } as Partial<Shape>, { fx: { bright: 0.2 } } as Partial<Shape>, {});
       expect(got, format).toHaveLength(2);
-      expect(got[0], format).toMatch(/^1 picture cut to a shape/);
+      expect(got[0], format).toMatch(/^1 picture with Crop to Shape, a Transparent Color or a removed background/);
       expect(got[1], format).toMatch(/^2 pictures in the drawing were /);
       expect(got.join(' '), format).not.toContain(PLAIN);
     }

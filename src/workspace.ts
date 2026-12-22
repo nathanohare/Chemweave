@@ -207,7 +207,7 @@ export interface WorkspaceHooks {
   /** Typing in the tab showing is held out of its cell while a data validation alert asks: the window waits for the answer. */
   typingHeld?(tab: Tab): boolean;
   /** A tab was closed. */
-  dropped?(tab: Tab): void;
+  dropped?(tab: Tab, heir?: Tab): void;
   /**
    * SI projects kept as one file (.chemsi): whether one has changes not saved to its file, and
    * saving it (Save, AutoSave) or saving it elsewhere (Save As). Without these, an SI project
@@ -1358,7 +1358,8 @@ export class Workspace {
       this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
-    if (this.handOver(tab)) { this.drop(tab); return true; }
+    const heir = this.handOver(tab);
+    if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
@@ -1381,8 +1382,8 @@ export class Workspace {
     return true;
   }
 
-  /** Take a tab away (without asking). The last tab is replaced by a new drawing. */
-  private drop(tab: Tab): void {
+  /** Take a tab away (without asking). The last tab is replaced by a new drawing. `heir`: the window that has taken over its file. */
+  private drop(tab: Tab, heir?: Tab): void {
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
     this.discardedTabs.delete(tab);
@@ -1405,7 +1406,7 @@ export class Workspace {
     }
     this.tabs.splice(this.tabs.indexOf(tab), 1);
     tab.deck?.detach();
-    this.hooks.dropped?.(tab);
+    this.hooks.dropped?.(tab, heir);
     this.hooks.changed();
   }
 

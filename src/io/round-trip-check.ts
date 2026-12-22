@@ -185,6 +185,21 @@ function withoutNumbering(k: string, v: unknown): unknown {
   return out;
 }
 
+/** For each atom, the lowest number of an atom of its structure (what bonds join). */
+function structureNumbers(atoms: Iterable<number>, bonds: Iterable<Bond>): Map<number, number> {
+  const next = new Map<number, number[]>();
+  for (const id of atoms) next.set(id, []);
+  for (const t of bonds) { next.get(t.a1)?.push(t.a2); next.get(t.a2)?.push(t.a1); }
+  const out = new Map<number, number>();
+  for (const from of [...next.keys()].sort((x, y) => x - y)) {
+    if (out.has(from)) continue;
+    const todo = [from];
+    out.set(from, from);
+    while (todo.length) for (const id of next.get(todo.pop()!) ?? []) if (!out.has(id)) { out.set(id, from); todo.push(id); }
+  }
+  return out;
+}
+
 /** A drawing: an open one (its maps) or one read from a file (its lists), with its style when it has one. */
 export interface Drawing {
   atoms: Map<number, Atom> | Atom[];
@@ -226,6 +241,17 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
   // texts and shapes too: a step's roles, a glued connector's ends and a frame's members name them
   const captionPair = pairByPlace(a.captions, b.captions, (t) => t);
   const shapePair = pairByPlace(a.shapes, b.shapes, (t) => ({ x: t.x1, y: t.y1 }));
+  /**
+   * A step's roles with each atom they name replaced by one that stands for its structure in the file read back
+   * (its lowest number), as an atom is named there only to mean the structure it is in; the same structure once.
+   */
+  let structures: Map<number, number> | null = null;
+  const byStructure = (v: unknown): unknown => {
+    if (!plainObj(v)) return v;
+    const of = (structures ??= structureNumbers(b.atoms.keys(), b.bonds.values()));
+    const roles = (l: unknown): unknown => (Array.isArray(l) ? [...new Set(l.map((r) => (typeof r === 'string' && r[0] === 'a' ? `a${of.get(Number(r.slice(1))) ?? r.slice(1)}` : r)))] : l);
+    return Object.fromEntries(Object.entries(v).map(([k, l]) => [k, roles(l)]));
+  };
   const ids: Record<RefKind, Map<number, number>> = {
     a: atomId, b: bondId, r: arrowId,
     c: new Map([...captionPair].map(([p, q]) => [p.id, q.id])),
@@ -255,7 +281,8 @@ export function compareDrawings(da: Drawing, db: Drawing, where = ''): Differenc
       }
       if (k === 'grpPath') continue; // follows grp
       const push: Push = (field, how, before, after) => { const [sb, sa] = showPair(before, after); out.push({ what: pre + what, kind: how, field, before: sb, after: sa }); };
-      if (kind && (REF_FIELDS[kind].includes(k) || (kind === 's' && (k === 'smart' || k === 'newman')))) diffValue(k, withoutNumbering(k, mapNamed(kind, k, x)), withoutNumbering(k, y), x, push);
+      if (kind === 'r' && k === 'step') diffValue(k, byStructure(mapNamed(kind, k, x)), byStructure(y), x, push);
+      else if (kind && (REF_FIELDS[kind].includes(k) || (kind === 's' && (k === 'smart' || k === 'newman')))) diffValue(k, withoutNumbering(k, mapNamed(kind, k, x)), withoutNumbering(k, y), x, push);
       else diffValue(k, mapKey(k, x), y, x, push, mapKey);
     }
   };
