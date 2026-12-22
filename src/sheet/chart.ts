@@ -16,6 +16,8 @@ import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
 import type { FitKind } from './fit';
+import { chemPieces, showsChem, type Piece } from './cell-text';
+import { runsOf } from './rich-text';
 
 export type ChartKind =
   | 'scatter' | 'line' | 'column' | 'bar' | 'area' | 'pie' | 'combo' | 'histogram' | 'box' | 'bubble' | 'radar'
@@ -85,8 +87,10 @@ export interface Series {
   labels?: boolean;
   /** Scatter: labels show each point's x value (m/z over a mass spectrum's peaks) in place of y. */
   labelX?: boolean;
-  /** An Excel number format for the labels (unset: the axis's). */
+  /** An Excel number format for the labels (unset: the cells' own, as Excel's Linked to Source, and the axis's where the cells have none). */
   labelFmt?: string;
+  /** Pie charts: what the labels hold, the numbers themselves or both (unset: each slice's percentage). */
+  pieLabels?: 'value' | 'both';
   /**
    * Scatter: draw each point as a line up (or down) from zero, as peaks in a mass spectrum. Saved
    * for Excel as error bars running from each point to zero.
@@ -190,6 +194,11 @@ export interface Chart {
   bins?: Bins;
   /** Box and whisker charts: what is shown and how the quartiles are worked out. */
   boxes?: BoxOptions;
+  /**
+   * Pie charts: a doughnut, with a hole of this many percent of its width, and a ring for each
+   * series, the first the innermost (c:holeSize, ECMA-376 Part 1, 21.2.2). Unset: a pie.
+   */
+  hole?: number;
   /** Radar charts: filled shapes in place of lines with markers. */
   filled?: boolean;
   /**
@@ -250,6 +259,12 @@ export const isChartEx = (k: ChartKind): boolean => k === 'histogram' || k === '
 
 /** Sankey charts, treemaps and decomposition trees: their series are levels of categories, and they have no axes. */
 export const hasLevels = (k: ChartKind): boolean => ['sankey', 'treemap', 'decomp'].includes(k);
+/** The hole Excel gives a new doughnut chart, in percent of its width. */
+export const DOUGHNUT_HOLE = 75;
+/** A hole size within what a doughnut chart takes: 1 to 90 percent (ST_HoleSize, ECMA-376 Part 1, 21.2.3). */
+export const holeSize = (n: number): number => (Number.isFinite(n) ? Math.max(1, Math.min(90, Math.round(n))) : DOUGHNUT_HOLE);
+/** The hole of a doughnut chart, in percent; undefined for a pie or any other chart. */
+export const doughnutHole = (c: Chart): number | undefined => (c.kind === 'pie' && c.hole !== undefined && c.hole !== null ? holeSize(Number(c.hole)) : undefined);
 /** Charts whose x values are numbers (an axis of values, not of categories). */
 export const isXY = (k: ChartKind): boolean => k === 'scatter' || k === 'bubble';
 /** Charts that show outer category levels: not x-y charts, nor histograms and box and whisker charts (Excel saves those with none). */
@@ -375,12 +390,12 @@ export const MAX_REF_CELLS = MAX_ROWS;
  * The values of a reference in reading order, leaving out hidden rows and columns unless asked.
  * A union of blocks (see `unionParts`) gives each block's values in turn. At most MAX_REF_CELLS cells are read.
  */
-export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): Value[] | null {
+export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>, /** Told the cell of each value given, in the same order. */ each?: (s: Sheet, row: number, col: number) => void): Value[] | null {
   const parts = unionParts(text);
   if (parts) {
     const out: Value[] = [];
     for (const part of parts) {
-      const got = refValues(wb, part, home, showHidden, leaveOut);
+      const got = refValues(wb, part, home, showHidden, leaveOut, each);
       if (!got) return null;
       for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
     }
@@ -399,6 +414,7 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
     for (let col = r.c1; col <= c2 && seen < MAX_REF_CELLS; col++, seen++) {
       if (!showHidden && s.hiddenCols.has(col)) continue;
       out.push(s.values.get(keyOf(row, col)) ?? null);
+      each?.(s, row, col);
     }
   }
   return out;
@@ -435,6 +451,10 @@ export interface SeriesData {
   sizes?: number[];
   color: string;
   index: number;
+  /** How the cells show the labels they give (categories, levels and the name) with something lowered or raised: a formula's numbers, or the cell's own. */
+  looks?: Map<string, Piece[]>;
+  /** The number format of the cell each label shows, for labels with none of their own (unset: the cells have none). */
+  fmts?: (string | undefined)[];
 }
 
 const toNum = (v: Value): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
@@ -532,14 +552,45 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
   return out;
 }
 
+/** The most cells of a chart looked at for formulas in its labels: more labels than could be read. */
+const MAX_LOOKS = 5000;
+
+/** Puts how the cells of a reference show their text in `into`, where something in it is lowered or raised; at most `most` cells. Gives how many it looked at. */
+function labelLooks(wb: Workbook, text: string | undefined, home: Sheet, into: Map<string, Piece[]>, most: number): number {
+  let seen = 0;
+  for (const part of text ? unionParts(text) ?? [text] : []) {
+    const got = readRef(wb, part, home);
+    if (!got) continue;
+    const { sheet: s, range: r } = got;
+    const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+    for (let row = r.r1; row <= r2; row++) {
+      for (let col = r.c1; col <= c2; col++) {
+        if (seen++ >= most) return most;
+        const v = s.values.get(keyOf(row, col));
+        if (typeof v !== 'string' || into.has(v)) continue;
+        const runs = runsOf(s.cells.get(keyOf(row, col)));
+        const own = runs?.some((x) => x.pos && x.pos !== 'base') ? runs.map((x): Piece => ({ text: x.text, pos: x.pos ?? 'base' })) : null;
+        const look = own ?? (showsChem(s.styleAt(row, col)?.chem, v, wb.autoChem, runs) ? chemPieces(v) : null);
+        if (look?.some((p) => p.pos !== 'base' || p.italic)) into.set(v, look);
+      }
+    }
+  }
+  return seen;
+}
+
 /** The series of a chart with their numbers read from the sheets. */
 export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Map<Sheet, Set<number>>): SeriesData[] {
   const palette = chartPalette(chart);
   // (outer labels read for the whole chart, all its series together: MAX_LEVEL_LABELS)
-  let budget = MAX_LEVEL_LABELS, chars = 0;
+  let budget = MAX_LEVEL_LABELS, chars = 0, looked = 0;
   return chart.series.map((s, i) => {
-    const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut) ?? [];
-    const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut) ?? [] : null;
+    // (the number formats of the cells the labels show, for labels linked to their source: c:numFmt's
+    // sourceLinked, ECMA-376 Part 1, 21.2.2)
+    const linked = !!s.labels && !s.labelFmt, fmts: (string | undefined)[] = [];
+    const fmtOf = (sh: Sheet, row: number, col: number): void => { fmts.push(sh.styleAt(row, col)?.numFmt); };
+    const ofX = chart.kind === 'scatter' && !!s.labelX;
+    const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined) ?? [];
+    const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut, linked && ofX ? fmtOf : undefined) ?? [] : null;
     const ys = yv.map(toNum);
     const xs = xv ? xv.map(toNum) : ys.map((_, j) => j + 1);
     const cats = xv ? xv.map(cellLabel) : ys.map((_, j) => String(j + 1));
@@ -554,7 +605,11 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     // (levels past the budget are kept without their labels, as those past the characters' below)
     const room = Math.floor(budget / per);
     const outer = refs?.slice(0, MAX_OUTER_LEVELS);
+    if (fmts.some((f) => f && !/^general$/i.test(f))) d.fmts = fmts;
     if (outer?.length) budget -= Math.min(room, outer.length) * per;
+    const looks = new Map<string, Piece[]>();
+    for (const f of [nameIsRef(s) ? s.name : undefined, isXY(chart.kind) ? undefined : s.x, ...(outer ?? [])]) looked += labelLooks(wb, f, home, looks, MAX_LOOKS - looked);
+    if (looks.size) d.looks = looks;
     // (nor more than MAX_LEVEL_CHARS characters in all: many cells of one long shared text would be
     // written out in full for each when the chart is saved; a level past it kept without its labels, so the
     // chart keeps its levels and saves them, only their text left out; and counted only when kept)

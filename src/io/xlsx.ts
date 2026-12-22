@@ -367,6 +367,8 @@ const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'b
 
 /** The settings of an axis Excel can change and its file says. */
 const AXIS_SETTINGS = ['min', 'max', 'step', 'log', 'reverse', 'grid', 'numFmt'] as const;
+/** The settings of a series' data labels Excel can change and its file says. */
+const LABEL_SETTINGS = ['labels', 'labelX', 'pieLabels', 'labelFmt'] as const;
 
 /** A chart as Excel's file has it once written here and read back (its axes and the like; no data); null when it doesn't read. */
 function asExcelReads(c: Chart): Chart | null {
@@ -388,8 +390,9 @@ function ownNumber(rec: Record<string, number> | undefined, name: string): numbe
 
 /**
  * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
- * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' name and error bars
- * (our copy can say more, so it is kept where Excel's says the same).
+ * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each
+ * series' name, data labels (LABEL_SETTINGS) and error bars (our copy can say more, so it is kept where
+ * Excel's says the same).
  */
 function withExcelEdits(was: Chart, excel: Chart): Chart {
   // a column chart turned into bars in Excel (or bars into columns): ours, turned the same way (a
@@ -443,6 +446,21 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
       if (excel.stacked) out.stacked = true; else delete out.stacked;
       if (excel.percent) out.percent = true; else delete out.percent;
     }
+    // (a pie made a doughnut, a doughnut a pie, or its hole another size)
+    if (excel.kind === 'pie' && given.hole !== excel.hole) {
+      if (excel.hole !== undefined) out.hole = excel.hole; else delete out.hole;
+    }
+    // (the data labels: shown or not, what a pie's hold and their number format)
+    if (given.kind === excel.kind) {
+      out.series = out.series.map((sr, i) => {
+        const was = given.series[i], theirs = excel.series[i];
+        const changed = was && theirs ? LABEL_SETTINGS.filter((f) => was[f] !== theirs[f]) : [];
+        if (!changed.length) return sr;
+        const s: Series = { ...sr };
+        for (const f of changed) { if (theirs[f] === undefined) delete s[f]; else Object.assign(s, { [f]: theirs[f] }); }
+        return s;
+      });
+    }
     // (the second value axis wherever Excel was given one, xlsx-chart.ts: for a series on it, our copy with no settings of its own too)
     for (const k of ['x', 'y', 'y2'] as const) {
       const theirs = excel[k], was = given[k];
@@ -462,7 +480,7 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
   const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
   // (a series' name, a cell or typed text: as Excel's file has it, where Excel changed what it was given)
   const nameKey = (s: Series) => (nameIsRef(s) ? `ref:${s.name!.replace(/^=/, '').replace(/['$]/g, '').toUpperCase()}` : `text:${s.name ?? ''}`);
-  out.series = mine.series.map((was, i) => {
+  out.series = out.series.map((was, i) => {
     const theirs = excel.series[i], gave = given?.series[i];
     let sr = was;
     if (theirs && gave && nameKey(gave) !== nameKey(theirs)) {

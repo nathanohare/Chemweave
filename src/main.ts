@@ -242,7 +242,7 @@ import { defaultOptions } from './print-job';
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
 import { slideOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
-import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, pictureMime, showableSrc, webpToPng } from './render/images';
+import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
 import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
@@ -1697,7 +1697,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
     return 'handled';
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
-  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
+  else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null, got.size);
   else if (got.kind === 'table') pasteTable(got.rows);
   else flash('There is nothing to paste.');
 }
@@ -9619,22 +9619,21 @@ function offerInsertAsPicture(picture: { mime: string; bytes: Uint8Array }, at: 
 
 /**
  * Put a picture on the drawing or slide, centred at `at` (the middle of the slide or window
- * when null), at its own size (96 pixels to the inch) or smaller to fit.
+ * when null), at its own size (`own`, else 96 pixels to the inch) or smaller to fit.
  */
-function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null): void {
+function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: number } | null, /** The size in points it was copied at here. */ own?: { w: number; h: number }): void {
   // WebP goes in as PNG, so it can be saved in Word and PowerPoint files
   if (mime === 'image/webp') {
     // (read while another slide or tab can come up: the picture goes only where it was asked for)
     const here = sameDrawing('The picture', 'inserted');
-    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at); else flash('Could not read this WebP picture.'); });
+    void webpToPng(bytes).then((png) => { if (here.left()) return; if (png) placePicture(png, 'image/png', at, own); else flash('Could not read this WebP picture.'); });
     return;
   }
   finishTyping();
   const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
   const deck = deckNow();
   const room = deck ? { w: deck.size.w * 0.8, h: deck.size.h * 0.8 } : { w: (renderer.width * 0.8) / renderer.view.scale, h: (renderer.height * 0.8) / renderer.view.scale };
-  const k = Math.min(0.75, room.w / px.w, room.h / px.h);
-  const w = px.w * k, h = px.h * k;
+  const { w, h } = placedSize(px, room, own);
   const c = at ?? pasteCentre();
   let made: Shape | null = null;
   doc.edit('Insert Picture', () => {
@@ -11245,6 +11244,7 @@ function loadSheetMode(): Promise<SheetMode> {
       askName: () => askReviewName(() => storeSettings()),
       pickPicture: () => pickPicture(),
       print: () => void printNow(),
+      openPanel: () => { if (sideIsFolded() || sideHiddenEmpty()) command('fold-side'); sideSections.show('cell-section'); },
     }, sheetChem);
     modeLoaded('sheet');
     return sheetMode;
@@ -13621,7 +13621,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     const html = h ? fromCfHtml(h[1]) : undefined;
     if (text || html) return { text, html };
     const p = await readNativeClipboard();
-    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime } } : {};
+    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {};
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
@@ -13632,7 +13632,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   // (with its HTML when that is asked for, where the browser gives it: a box's copy is known by the mark in it, DocMode.isClip)
   const withHtml = !e && text && wantHtml ? p ?? await readWebClipboard(true) : null;
   if (text) return { text, ...(withHtml?.kind === 'text' && withHtml.html ? { html: withHtml.html } : {}) };
-  if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
+  if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return {};
 }
 
