@@ -20,6 +20,7 @@ import type { EmfPixels } from '../render/emf';
 import type { ImageItem } from '../render/vector';
 import { chartData } from '../sheet/chart';
 import { chartCanvas } from '../render/chart-draw';
+import { canvasPngUrl } from '../render/canvas-url';
 import { defaultPaper } from '../print-layout';
 import { cssFamily, safeColor } from '../render/css-string';
 
@@ -309,7 +310,9 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
     const at = place(ch);
     if (!at) continue;
     try {
-      const png = chartCanvas(ch, chartData(wb, s, ch), 3).toDataURL('image/png');
+      // (tried again at its own size when the sharp one is past what the browser can write; left off if that fails too)
+      const png = canvasPngUrl(chartCanvas(ch, chartData(wb, s, ch), 3)) ?? canvasPngUrl(chartCanvas(ch, chartData(wb, s, ch), 1));
+      if (!png) continue;
       floats.push(`<img src="${png}" alt="" style="position:absolute;left:${at.x}px;top:${at.y}px;width:${ch.w}px;height:${ch.h}px">`);
     } catch { /* a chart that can't be drawn is left off */ }
   }

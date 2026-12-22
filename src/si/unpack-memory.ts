@@ -5,7 +5,7 @@
 // refused, the project's own folder is the top of the zip or the one folder in it that holds a
 // project.json, and packing leaves out hidden files (but those the file was opened with), Office's owner files and build/.
 
-import { unzipSync, zipSync, type Zippable } from 'fflate';
+import { unzipSync, zipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
 import { bumpedName, fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
@@ -353,12 +353,70 @@ export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []
  * (the Word snapshot: packed.ts packSkips). Refused only above what the desktop app opens (a file
  * it can open is never refused here); `reopenWarning` says when this web version could not open it.
  */
-export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number; planChars?: number } = {}): Uint8Array {
+export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: PackLimits = {}): Uint8Array {
+  // (no prototype; a file named __proto__ is refused when a project file is opened)
+  return zipSync(Object.assign(Object.create(null) as Record<string, [Uint8Array, { level: 0 | 6 }]>, Object.fromEntries(packPlan(folder, skip, limits).map((f) => [f.path, [f.bytes, { level: f.level }]]))));
+}
+
+/** How long packing goes on, in milliseconds, before the page gets its turn; and how much of a file is packed at a time. */
+const PACK_BUDGET = 25;
+const PACK_PIECE = 512 * 1024;
+
+/**
+ * packMemory a little at a time, so the page answers while a large project is packed (a save, or
+ * the recovery copy kept every few seconds). The files are taken as they are when it starts:
+ * an edit made meanwhile is not in it. `pause` gives the page its turn (tests count them).
+ */
+export async function packMemoryInTurns(folder: MemoryFolder, skip: readonly string[] = [], limits: PackLimits = {}, pause?: () => Promise<void>): Promise<Uint8Array> {
+  return zipInTurns(packPlan(folder, skip, limits), { pause });
+}
+
+/** The page's turn: by a message, not a timer, as a browser gives a tab in the background a timer only once a second or less often, and a save there would take minutes. */
+const pageTurn = (): Promise<void> => new Promise((resolve) => {
+  const c = new MessageChannel();
+  c.port1.onmessage = () => { c.port1.close(); resolve(); };
+  c.port2.postMessage(0);
+});
+
+/** Files as a zip, packed a little at a time (packMemoryInTurns, and a snapshot of the project). `mtime`: their date in it, now when left out. */
+export async function zipInTurns(plan: readonly PackFile[], o: { mtime?: Date; pause?: () => Promise<void> } = {}): Promise<Uint8Array> {
+  const pause = o.pause ?? pageTurn;
+  const parts: Uint8Array[] = [];
+  let failed: Error | null = null, size = 0;
+  const zip = new Zip((err, data) => { if (err) failed = err; else { parts.push(data); size += data.length; } });
+  let t0 = performance.now();
+  for (const f of plan) {
+    const one = f.level ? new ZipDeflate(f.path, { level: f.level }) : new ZipPassThrough(f.path);
+    if (o.mtime) one.mtime = o.mtime;
+    zip.add(one);
+    let at = 0;
+    do {
+      const end = Math.min(f.bytes.length, at + PACK_PIECE);
+      one.push(f.bytes.subarray(at, end), end >= f.bytes.length);
+      at = end;
+      if (failed) throw failed;
+      if (performance.now() - t0 > PACK_BUDGET) { await pause(); t0 = performance.now(); }
+    } while (at < f.bytes.length);
+  }
+  zip.end();
+  if (failed) throw failed;
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+/** One file of a zip and how it is packed: stored as it is (0) or compressed (6). */
+export interface PackFile { path: string; bytes: Uint8Array; level: 0 | 6 }
+
+type PackLimits = { entries?: number; bytes?: number; planChars?: number };
+
+/** The files a project file holds, each with how it is packed, refused when it could not be opened again (packMemory). */
+function packPlan(folder: MemoryFolder, skip: readonly string[], limits: PackLimits): PackFile[] {
   if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_PACK_BYTES;
-  // (no prototype; a file named __proto__ is refused when a project file is opened)
-  const z: Zippable = Object.create(null) as Zippable;
+  const out: PackFile[] = [];
   let count = 0, total = 0, keyChars = 0;
   const planDirs = new Set<string>();
   for (const [path, bytes] of packable(folder, skip)) {
@@ -382,7 +440,7 @@ export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], l
     }
     if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${folder.where} holds too many deeply nested folders to be saved as a project file that can be opened again.`);
     const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();
-    z[path] = [bytes, { level: STORED.has(ext) ? 0 : 6 }];
+    out.push({ path, bytes, level: STORED.has(ext) ? 0 : 6 });
   }
-  return zipSync(z);
+  return out;
 }

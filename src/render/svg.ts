@@ -9,6 +9,7 @@ import { cssString } from './css-string';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
 import { colorChannels } from './css-color';
+import { LeftOutPictures, type LeftOutPicture } from './left-out';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 
@@ -42,7 +43,10 @@ function clipName(prefix: string, outline: string): string {
 /** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. */
 function svgImage(item: ImageItem, defined: Set<string>): string {
   // a Windows metafile goes in as its SVG copy (an SVG viewer can't show EMF)
-  const it = { ...item, src: showableSrc(item.src) ?? item.src };
+  // (and one whose data isn't here has nothing to draw)
+  const src = showableSrc(item.src) ?? (item.src.startsWith('data:') ? item.src : null);
+  if (!src) return '';
+  const it = { ...item, src };
   const c = it.crop;
   const rx = it.radius ? ` rx="${n(it.radius)}"` : '';
   if ((!c || !(c.l || c.t || c.r || c.b)) && !rx) {
@@ -65,8 +69,8 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
  * A cropped picture whose pixels can't be read, or that is too big to cut, is left out (`missed`), rather
  * than written whole.
  */
-export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told before each cropped picture is cut. */ each?: () => void): Promise<{ items: Item[]; missed: number }> {
-  let missed = 0;
+export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told before each cropped picture is cut. */ each?: () => void): Promise<{ items: Item[]; missed: number; missedAt: LeftOutPicture[] }> {
+  const missedAt: LeftOutPicture[] = [];
   const out: Item[] = [];
   for (const it of items) {
     const c = it.kind === 'image' ? it.crop : undefined;
@@ -87,22 +91,23 @@ export async function cropPicturesForSvg(items: Item[], pixels: (src: string) =>
         src = `data:image/png;base64,${btoa(bin)}`;
       }
     } catch { src = null; }
-    if (!src) { missed++; continue; }
+    if (!src) { missedAt.push({ src: it.src, x: it.x, y: it.y, w: it.w, h: it.h }); continue; }
     const rest: ImageItem = { ...it, src };
     delete rest.crop;
     delete rest.px;
     out.push(rest);
   }
-  return { items: out, missed };
+  return { items: out, missed: missedAt.length, missedAt };
 }
 
 /**
  * Each page's cropped pictures cut down to the part shown (cropPicturesForSvg), in place, for a PDF
- * or a printout someone else gets; how many cropped pictures couldn't be read and were left out.
+ * or a printout someone else gets; how many cropped pictures couldn't be read and were left out (one that
+ * several pages show in the same place, a slide layout's or a header's, counted once).
  * Each picture is read once, however many pages it is on, and let go after its last cropped copy: a
  * deck of different large photos never holds all their pixels at once.
  */
-export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told how many of the cropped pictures are done, before each one is cut and at the end. */ progress?: (done: number, total: number) => void): Promise<number> {
+export async function cropPagesForSvg(pages: { items: Item[]; origin?: { x: number; y: number } }[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told how many of the cropped pictures are done, before each one is cut and at the end. */ progress?: (done: number, total: number) => void): Promise<number> {
   const cropped = (it: Item) => it.kind === 'image' && !!it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0);
   const uses = new Map<string, number>();
   for (const p of pages) for (const it of p.items) if (it.kind === 'image' && cropped(it)) uses.set(it.src, (uses.get(it.src) ?? 0) + 1);
@@ -117,7 +122,7 @@ export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: 
     while (read.size > 3) read.delete(read.keys().next().value!);
     return got;
   };
-  let missed = 0;
+  const missed = new LeftOutPictures();
   // (counted in cropped pictures, as the note says, told before each one is cut: a page of many moves on within the page)
   const count = (p: { items: Item[] }) => p.items.reduce((n, it) => n + (cropped(it) ? 1 : 0), 0);
   const total = progress ? pages.reduce((n, p) => n + count(p), 0) : 0;
@@ -127,10 +132,10 @@ export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: 
     if (!count(p)) continue;
     const cut = await cropPicturesForSvg(p.items, pixelsOnce, each);
     p.items = cut.items;
-    missed += cut.missed;
+    missed.page(cut.missedAt, p.origin);
   }
   if (total) progress?.(total, total);
-  return missed;
+  return missed.count;
 }
 
 /** The most pieces a marked path is written in, and the longest color repeated on each (a damaged file's can be any length). */

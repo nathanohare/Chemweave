@@ -9,6 +9,7 @@ import type { Rect } from '../geom';
 import type { Deck, SlideSize } from './deck';
 import { paintSlide } from './slide-view';
 import { slideOfLink } from '../links';
+import { canvasPngUrl } from '../render/canvas-url';
 
 /** Where `n` zoom pictures go in an area: a grid of slide-shaped boxes, a gap between them, centred. */
 export function zoomGrid(n: number, size: SlideSize, area: Rect, gap = 16): Rect[] {
@@ -45,7 +46,8 @@ export function zoomPicture(deck: Deck, i: number, w = 480): { src: string; px: 
   const c = document.createElement('canvas');
   try {
     paintSlide(c, w, h, 1, deck.page(i), deck.docOf(i));
-    return { src: c.toDataURL('image/png'), px: { w, h } };
+    const src = canvasPngUrl(c);
+    return src ? { src, px: { w, h } } : null;
   } catch {
     return null;
   }

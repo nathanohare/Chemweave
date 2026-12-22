@@ -8,7 +8,7 @@
 
 import { Item, Seg, VecPath, outlineOfPrevious, parseColor } from './vector';
 import type { EmfBox } from './emf';
-import { textPieces, standardFont, type PdfImage } from '../io/pdf';
+import { pieceLook, textPieces, standardFont, type PdfImage } from '../io/pdf';
 import { visualText } from '../text/bidi';
 import { lzw } from './tiff';
 import { cropFraction } from './crop';
@@ -114,7 +114,8 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
         const f = fontKey(p.symbol ? 'Symbol' : standardFont(it.family, it.bold, it.italic));
         // letters with only an outline (No fill): their outlines added to the path and stroked, not
         // filled by show (PostScript Language Reference, charpath: false keeps them for stroking)
-        body.push(`${f} ${num(it.size)} sf ${num(p.dx)} 0 m ${psString(p.codes)} ${it.stroke ? 'false charpath' : 'show'}`);
+        const look = pieceLook(p, it.size);
+        body.push(`${f} ${num(look.size)} sf ${num(p.dx)} ${num(look.up)} m ${psString(p.codes)} ${it.stroke ? 'false charpath' : 'show'}`);
       }
       if (it.stroke) body.push(`${num(it.stroke)} w 1 J 1 j S`);
       body.push('grestore');

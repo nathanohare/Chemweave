@@ -4,7 +4,7 @@
 // the app opens them again after the restart (src/keep/restart.ts); it asks first only about a tab
 // that can't be kept.
 
-import { appVersion, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
+import { appVersion, compareVersions, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
 import { ask, askChoice } from './ask';
 
 export interface UpdateHost {
@@ -41,6 +41,9 @@ export class UpdateUI {
   /** Watches for the What's New card leaving the page some other way than its Close button. */
   private watch: MutationObserver | null = null;
   private busy = false;
+  /** The version being downloaded or installed, and a newer one a check found meanwhile. */
+  private installing: string | null = null;
+  private newer: { r: Release; channel: UpdateChannel } | null = null;
   /** Tabs the person agreed to lose unsaved changes to (Install Anyway): not kept, and not a reason to stop. */
   unkeptAgreed: string[] = [];
 
@@ -99,8 +102,11 @@ export class UpdateUI {
   private offer(r: Release, channel: UpdateChannel = this.host.channel()): void {
     // (an update being downloaded or installed keeps its card, showing even under What's New: another check
     // meanwhile leaves it as it is, as a new card would leave the download's progress and any failure writing
-    // into one no longer shown)
-    if (this.busy && this.box?.isConnected) return;
+    // into one no longer shown. One newer than what is being installed is said on that card)
+    if (this.busy && this.box?.isConnected) {
+      if (this.installing && compareVersions(r.version, this.newer?.r.version ?? this.installing) > 0) { this.newer = { r, channel }; this.sayNewer(); }
+      return;
+    }
     this.box?.remove();
     const box = document.createElement('div');
     box.className = 'update-box';
@@ -133,6 +139,21 @@ export class UpdateUI {
     box.hidden = !!this.news?.isConnected;
     document.body.append(box);
     this.box = box;
+  }
+
+  /** On the card of an update being installed: that a still newer version is out, to get after this one (it is offered at the next start), or now if this one failed. */
+  private sayNewer(): void {
+    const box = this.box, found = this.newer;
+    if (!box?.isConnected || !found) return;
+    let p = box.querySelector<HTMLParagraphElement>('.update-newer');
+    if (!p) { p = document.createElement('p'); p.className = 'muted update-newer'; box.append(p); }
+    p.replaceChildren(`Version ${found.r.version} is out too${this.busy ? ': it will be offered after this one is installed.' : '. '}`);
+    if (this.busy) return;
+    const get = document.createElement('button');
+    get.type = 'button';
+    get.textContent = `Get Version ${found.r.version}`;
+    get.addEventListener('click', () => { this.newer = null; this.offer(found.r, found.channel); });
+    p.append(get);
   }
 
   /**
@@ -247,6 +268,11 @@ export class UpdateUI {
     }
     this.unkeptAgreed = open;
     this.busy = true;
+    this.installing = r.version;
+    // (one newer than this, found before, is still said and still to be had should this fail again)
+    if (this.newer && compareVersions(this.newer.r.version, r.version) <= 0) this.newer = null;
+    this.box?.querySelector('.update-newer')?.remove();
+    this.sayNewer();
     row.hidden = true;
     bar.hidden = false;
     bar.textContent = 'Downloading…';
@@ -291,6 +317,9 @@ export class UpdateUI {
       row.hidden = false;
     } finally {
       this.busy = false;
+      this.installing = null;
+      // (this one failed: the newer one can be had now)
+      if (at.stage !== 'closed') this.sayNewer();
     }
   }
 }

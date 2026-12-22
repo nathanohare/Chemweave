@@ -35,7 +35,8 @@ import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringSh
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape } from './picture-fx';
+import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
@@ -64,7 +65,7 @@ const PROMPTS = { title: 'Click to add title', subtitle: 'Click to add subtitle'
 const HOLDER_HINT: { runs: TextRun[] } = { runs: [{ text: 'Draw the structure here, or select the box and paste', color: '#8a909b' }] };
 
 /** Something that can record a picture instead of drawing it (the vector recorder). */
-interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number }
+interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number; missedAt?: LeftOutPicture[] }
 
 export interface View {
   /** Screen pixels per point. */
@@ -2322,7 +2323,10 @@ export class Renderer {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const sink = ctx as unknown as PictureSink;
         const src = s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrcToShare(s);
-        if (!src && s.src && !(s.chart && !s.fx)) sink.missed = (sink.missed ?? 0) + 1;
+        if (!src && s.src && !(s.chart && !s.fx)) {
+          sink.missed = (sink.missed ?? 0) + 1;
+          sink.missedAt?.push({ src: s.src, x, y, w, h });
+        }
         sink.picture({ ...s, src }, r);
       }
       edge();
@@ -3137,12 +3141,12 @@ export class Renderer {
    * the outline; in pictures and copies it is cut to PowerPoint's shape of that name (a box for
    * a shape PowerPoint has no name for).
    */
-  private paintPicFill(ctx: CanvasRenderingContext2D, s: Shape, prst: string | undefined, body: GeoStep[], x: number, y: number, w: number, h: number): void {
+  private paintPicFill(ctx: CanvasRenderingContext2D, s: Shape, body: GeoStep[], x: number, y: number, w: number, h: number): void {
     const f = s.picFill!;
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const vector = 'picture' in ctx;
-    const cut = vector && prst && prst !== 'rect' ? prst : undefined;
-    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(cut || clear ? { fx: { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } } : {}) };
+    const fx = vector ? picFillFx(s.geo, clear) : clear ? { alpha: clear } : undefined;
+    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(fx ? { fx } : {}) };
     ctx.save();
     if (!vector) {
       ctx.beginPath();
@@ -3230,10 +3234,10 @@ export class Renderer {
           traceRegion(ctx, p.region);
           ctx.clip();
           ctx.globalAlpha *= p.share ?? 1;
-          this.paintPicFill(ctx, s, def.prst, body, x, y, w, h);
+          this.paintPicFill(ctx, s, body, x, y, w, h);
           ctx.restore();
         }
-      } else this.paintPicFill(ctx, s, def.prst, body, x, y, w, h);
+      } else this.paintPicFill(ctx, s, body, x, y, w, h);
       ctx.beginPath();
       traceSteps(ctx, body);
     } else if (fx?.fill) {

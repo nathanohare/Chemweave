@@ -742,14 +742,18 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
   const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
+  // (shapes filled with a picture, which is cut to the shape: left out the same way, counted as the picture is made)
+  let fillsLeft = 0;
   const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
   const fxNotes = (): string[] => [
+    ...(fillsLeft ? [`the picture filling ${fillsLeft === 1 ? 'a shape' : `${fillsLeft} shapes`} was left out, as the command line can't cut it to the shape: export it from the app`] : []),
     ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
     ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
   ];
   const picture = () => {
     const p = recordPicture(doc, 4, undefined, cliMeasure);
     if (!p) throw new Error(fxHidden ? `${d.name}: ${fxNotes()[0]}.` : `${d.name}: the drawing is empty.`);
+    fillsLeft = Math.max(0, (p.missed ?? 0) - fxHidden);
     return p;
   };
   /** A note for pictures in the drawing that a format here can't hold. */

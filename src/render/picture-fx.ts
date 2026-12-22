@@ -6,6 +6,7 @@
 
 import type { BackgroundRemoval, PictureFx, Recolor } from '../model';
 import { geoDef, GEO_BY_PRST, moveSteps, traceSteps } from '../design/geo';
+import { canvasPngUrl } from './canvas-url';
 import { dataUrl, imageFor, loadImage, paintTurn, picturesDecoded } from './images';
 
 type Px = Uint8ClampedArray | Uint8Array;
@@ -362,7 +363,42 @@ export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, 
 // ---------------------------------------------------------------- shown pictures
 
 /** What a picture's showing depends on. */
-export interface FxPicture { src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }
+export interface FxPicture {
+  src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number };
+  /** Where it is shown: a drawing's picture has corners, a Document's a size. The shape it is cut to is drawn at these proportions. */
+  x1?: number; y1?: number; x2?: number; y2?: number; w?: number; h?: number;
+}
+
+/** The settings a design shape's picture fill is recorded with in a picture, PDF or copy: cut to PowerPoint's shape of that name (a rectangle, or a shape with no such name, isn't cut). */
+export function picFillFx(geo: string | undefined, transparency = 0): PictureFx | undefined {
+  const prst = geoDef(geo).prst, cut = prst && prst !== 'rect' ? prst : undefined, clear = Math.max(0, Math.min(1, transparency));
+  return cut || clear ? { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } : undefined;
+}
+
+const byRatio = new Map<string, boolean>();
+/**
+ * Whether a shape's outline depends on the proportions it is drawn at (round corners, an arrow's head) rather
+ * than stretching with its box (an ellipse, a triangle): drawn at two sizes and compared as parts of the box.
+ */
+function outlineByRatio(prst: string): boolean {
+  let is = byRatio.get(prst);
+  if (is === undefined) {
+    const def = shapeDef(prst);
+    const parts = (w: number, h: number) => (def?.draw(w, h).body ?? []).map((s) => s.map((v, i) => (i ? (v as number) / (i % 2 ? w : h) : v)));
+    const a = parts(100, 100), b = parts(300, 100);
+    is = a.length !== b.length || a.some((s, i) => s.length !== b[i].length || s.some((v, j) => (typeof v === 'number' ? Math.abs(v - (b[i][j] as number)) > 1e-6 : v !== b[i][j])));
+    byRatio.set(prst, is);
+  }
+  return is;
+}
+
+/** The proportions (width over height) a picture is shown at, or null when they aren't known. */
+function shownRatio(p: FxPicture): number | null {
+  const w = p.x1 !== undefined && p.x2 !== undefined ? Math.abs(p.x2 - p.x1) : p.w;
+  const h = p.y1 !== undefined && p.y2 !== undefined ? Math.abs(p.y2 - p.y1) : p.h;
+  const k = w && h ? w / h : NaN;
+  return Number.isFinite(k) && k > 0.001 && k < 1000 ? Number(k.toPrecision(3)) : null;
+}
 
 interface Made { canvas: HTMLCanvasElement; url?: string; /** The paint it was last used in (see `paintTurn`). */ used: number }
 /**
@@ -381,10 +417,10 @@ const VERSIONS = 5;
 
 const pixelsOf = (m: Made) => m.canvas.width * m.canvas.height;
 
-/** A version's key: the size it is worked at (not the size asked for: a small picture is the same for any), its settings and crop. */
+/** A version's key: the size it is worked at (not the size asked for: a small picture is the same for any), its settings and crop, and the proportions it is shown at where its shape depends on them. */
 function keyOf(p: FxPicture, fx: PictureFx, size: { w: number; h: number }): string {
   const c = p.crop;
-  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}`;
+  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}${fx.shape && outlineByRatio(fx.shape) ? `|${shownRatio(p) ?? ''}` : ''}`;
 }
 
 /** Biggest side a picture is worked on at (larger ones are shrunk first). */
@@ -447,8 +483,16 @@ function workOn(img: CanvasImageSource, w: number, h: number, p: FxPicture, fx: 
   if (only !== 'baked' && fx.shape && shapeDef(fx.shape)) {
     // cut to the shape: only what is inside its outline (filling the part shown) stays
     g.globalCompositeOperation = 'destination-in';
+    const aw = area.x1 - area.x0, ah = area.y1 - area.y0;
+    // (a picture shown stretched is cut to the shape as it is shown, as its outline is: the shape is
+    // drawn at the shown proportions and squeezed onto the pixels, so round corners stay round)
+    const ratio = shownRatio(p), th = ratio ? aw / ratio : ah;
+    const squeezed = ah > 0 && Math.abs(th / ah - 1) > 0.01;
+    g.save();
+    if (squeezed) { g.translate(area.x0, area.y0); g.scale(1, ah / th); }
     g.beginPath();
-    traceShape(g, fx.shape, area.x0, area.y0, area.x1 - area.x0, area.y1 - area.y0);
+    if (squeezed) traceShape(g, fx.shape, 0, 0, aw, th); else traceShape(g, fx.shape, area.x0, area.y0, aw, ah);
+    g.restore();
     g.fill();
     g.globalCompositeOperation = 'source-over';
   }
@@ -546,7 +590,7 @@ export function fxCanvas(p: FxPicture, need?: number): HTMLCanvasElement | null 
 /**
  * Wait (up to `ms`) for the pictures among `pics` to load, so a PDF, print or exported picture
  * recorded right after shows them: with their effects (crop to shape, background removed) rather
- * than the plain image fxSrc gives while one is still loading, and a plain picture not yet shown
+ * than the plain image, or none, that fxSrc gives while one is still loading, and a plain picture not yet shown
  * on screen (another slide, a file Batch Convert opened) rather than the gray box drawn for one
  * still loading.
  */
@@ -556,15 +600,18 @@ export function fxPicturesReady(pics: Iterable<FxPicture | undefined>, ms?: numb
   return picturesDecoded(srcs, ms);
 }
 
-/** The picture as shown, as a PNG data URL (its own data when unchanged or not loaded yet). */
+/**
+ * The picture as shown, as a PNG data URL (its own data when unchanged). When its settings can't be worked in
+ * (its image not loaded yet, or a canvas the browser refuses to make or write), it is its own data if they only
+ * change its look (recolored, brighter), and nothing if they hide part of it, which would show whole.
+ */
 export function fxSrc(p: FxPicture): string | undefined {
   const fx = tidyFx(p.fx);
   if (!fx || !p.src) return p.src;
   // for pictures in files and copies: at full size
   const m = find(p, fx, MAX_SIDE);
-  if (!m) return p.src;
-  m.url ??= m.canvas.toDataURL('image/png');
-  return m.url;
+  if (m) m.url ??= canvasPngUrl(m.canvas) ?? undefined;
+  return m?.url ?? (hidesPart(fx) ? undefined : p.src);
 }
 
 /**
@@ -574,8 +621,7 @@ export function fxSrc(p: FxPicture): string | undefined {
  * no browser, as on the command line). The part hidden must never reach the file.
  */
 export function fxSrcToShare(p: FxPicture): string | undefined {
-  const src = fxSrc(p);
-  return src === p.src && hidesPart(p.fx) ? undefined : src;
+  return fxSrc(p);
 }
 
 /**

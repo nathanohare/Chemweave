@@ -3,6 +3,7 @@
 // a redraw is asked for when it arrives. Windows metafiles (EMF, from MestReNova, Excel and
 // Office) are kept as they are, and shown through an SVG copy so they stay sharp.
 
+import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
 import { rasterSize } from './image-header';
@@ -99,9 +100,12 @@ export function picturesMissed(): number { return missed; }
 
 const shown = new Map<string, string | null>();
 
-/** What a browser can show for a picture: EMF pictures become SVG (null when that can't be done). */
+/**
+ * What a browser can show for a picture: EMF pictures become SVG (null when that can't be done). A
+ * picture is its own data here (or a blob made from it), so any other text is no picture: null.
+ */
 export function showableSrc(src: string): string | null {
-  if (!src.startsWith('data:image/x-emf')) return src;
+  if (!src.startsWith('data:image/x-emf')) return /^(?:data|blob):/i.test(src) ? src : null;
   let s = shown.get(src);
   if (s === undefined) {
     try {
@@ -183,9 +187,8 @@ export function rasterPng(src: string, w: number, h: number, background?: string
     if (ctx) {
       if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, c.width, c.height); }
       ctx.drawImage(img, 0, 0, c.width, c.height);
-      out = c.toDataURL('image/png');
+      out = canvasPngUrl(c);
     }
-    if (!out?.startsWith('data:image/png')) out = null;
   } catch {
     out = null;
   }
@@ -369,7 +372,11 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
       const w = dv.getInt32(16, true) - dv.getInt32(8, true), h = dv.getInt32(20, true) - dv.getInt32(12, true);
       if (w > 0 && h > 0) return { w, h };
     }
-    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
+    if (mime === 'image/svg+xml') {
+      // (the root of a file with a long comment or DOCTYPE before it is past the first 64 KB: read on only then)
+      const size = svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
+      return size || b.length <= 65536 ? size : svgSize(new TextDecoder().decode(b.subarray(0, 8 * 1024 * 1024)));
+    }
   } catch {
     return null;
   }
@@ -380,13 +387,48 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
 const PX_PER: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
 
 /**
+ * An SVG's root start tag, or null when the text ends before it. What may stand before the root (XML
+ * 1.0, section 2.8: the declaration, comments, processing instructions and the DOCTYPE) is stepped
+ * over, so an `<svg` written in a comment there isn't taken for it.
+ */
+function svgRootTag(t: string): string | null {
+  let at = 0;
+  // bounded: each turn moves `at` past what it stepped over, up to the end of the text
+  for (;;) {
+    at = t.indexOf('<', at);
+    if (at < 0) return null;
+    let end: number;
+    if (t.startsWith('<!--', at)) { end = t.indexOf('-->', at + 4); if (end < 0) return null; at = end + 3; }
+    else if (t.startsWith('<?', at)) { end = t.indexOf('?>', at + 2); if (end < 0) return null; at = end + 2; }
+    else if (t.startsWith('<!', at)) {
+      // the DOCTYPE, with what its [ ] holds: quoted text and comments there may hold any character
+      let deep = 0, i = at + 2;
+      for (; i < t.length; i++) {
+        const c = t[i];
+        if (c === '"' || c === "'") { i = t.indexOf(c, i + 1); if (i < 0) return null; }
+        else if (t.startsWith('<!--', i)) { i = t.indexOf('-->', i + 4); if (i < 0) return null; i += 2; }
+        else if (c === '[') deep++;
+        else if (c === ']') deep--;
+        else if (c === '>' && deep <= 0) break;
+      }
+      if (i >= t.length) return null;
+      at = i + 1;
+    } else break;
+  }
+  // (from the first element on: a file whose root isn't svg has the first svg in it measured, as before)
+  // (an attribute's quoted text may hold a ">")
+  return /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(t.slice(at))?.[0] ?? null;
+}
+
+/**
  * An SVG's size in pixels, from its root's start tag: its width and height, in their units, as
  * browsers size it (SVG 2, the outermost svg element's width and height), with the viewBox giving
  * the shape where only one of them is given, and the size where neither is (or they are
  * percentages, which need a page to mean anything).
  */
 export function svgSize(t: string): { w: number; h: number } | null {
-  const tag = /<svg\b[^>]*>/i.exec(t)?.[0] ?? t;
+  const tag = svgRootTag(t);
+  if (!tag) return null;
   const length = (m: RegExpExecArray | null): number | null => {
     if (!m) return null;
     const k = PX_PER[m[2].toLowerCase()];

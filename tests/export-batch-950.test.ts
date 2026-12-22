@@ -233,8 +233,8 @@ describe('a drawing given away with a picture cut to a shape', () => {
     const src = readFileSync('src/io/clipboard.ts', 'utf8');
     const at = src.indexOf('export async function drawingSvgToShare');
     const body = src.slice(at, src.indexOf('\n}\n', at));
-    expect(body.indexOf('fxPicturesReady(')).toBeGreaterThan(-1);
-    expect(body.indexOf('fxPicturesReady(')).toBeLessThan(body.indexOf('recordPicture('));
+    expect(body.indexOf('fxDrawingReady(')).toBeGreaterThan(-1);
+    expect(body.indexOf('fxDrawingReady(')).toBeLessThan(body.indexOf('recordPicture('));
   });
 
   it('says so when a cropped picture could not be read, and a scheme card shows the quick drawing', () => {

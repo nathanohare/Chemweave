@@ -521,9 +521,13 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Rea
   return { roles, hasCarbonIon };
 }
 
-/** The shortest path between two atoms along these bonds, not through `avoid`: its atoms, `from` first (null if none). */
-function ringPath(doc: Doc, todo: Set<number>, from: number, to: number, avoid: number): number[] | null {
-  const prev = new Map<number, number>([[from, -1]]);
+/**
+ * The shortest path of up to four atoms between two atoms along these bonds, not through `avoid`: its atoms,
+ * `from` first (null if none so short). With `avoid` they make a ring of up to five; a longer way
+ * round is not followed, as from each N of a macrocycle in turn that would be the whole ring again.
+ */
+function shortRingPath(doc: Doc, todo: Set<number>, from: number, to: number, avoid: number): number[] | null {
+  const prev = new Map<number, number>([[from, -1]]), steps = new Map<number, number>([[from, 0]]);
   const q = [from];
   for (let h = 0; h < q.length; h++) {
     const x = q[h];
@@ -532,12 +536,14 @@ function ringPath(doc: Doc, todo: Set<number>, from: number, to: number, avoid: 
       for (let c = x; c !== -1; c = prev.get(c)!) path.push(c);
       return path.reverse();
     }
+    const d = steps.get(x)! + 1;
+    if (d > 3) continue;
     for (const bid of doc.adj.get(x) ?? []) {
       if (!todo.has(bid)) continue;
       const b = doc.bonds.get(bid)!;
       const o = b.a1 === x ? b.a2 : b.a1;
       if (o === avoid || prev.has(o)) continue;
-      prev.set(o, x);
+      prev.set(o, x); steps.set(o, d);
       q.push(o);
     }
   }
@@ -646,13 +652,20 @@ function blossomMatcher(adj: number[][]) {
 export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], written?: ReadonlyMap<number, number>): { doubles: Set<number>; nh: Set<number> } | null | undefined {
   const { roles, hasCarbonIon } = kekuleRoles(doc, todo, atoms, written);
   const near = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; });
-  // an N between two 1½ bonds that are in a ring through it (not O≈N≈O, an open chain)
-  const ring = new Map<number, number[]>();
+  // an N between two 1½ bonds that are in a ring through it (not O≈N≈O, an open chain), with the
+  // other atoms of its ring when that has five or fewer (null for a larger one)
+  const ring = new Map<number, number[] | null>();
+  const inRing = new Map<number, boolean>();
+  const ringBond = (id: number) => {
+    const bid = (doc.adj.get(id) ?? []).find((x) => todo.has(x))!;
+    if (!inRing.has(bid)) for (const [x, is] of systemRingBonds(doc, id, (b) => todo.has(b.id))) inRing.set(x, is);
+    return !!inRing.get(bid);
+  };
   for (const id of atoms) {
     if (roles.get(id) !== 'nh') continue;
     const ends = near(id);
-    const path = ends.length === 2 ? ringPath(doc, todo, ends[0], ends[1], id) : null;
-    if (!path) roles.set(id, 'free');
+    const path = ends.length === 2 ? shortRingPath(doc, todo, ends[0], ends[1], id) : null;
+    if (!path && !(ends.length === 2 && ringBond(id))) roles.set(id, 'free');
     else ring.set(id, path);
   }
   if (!ring.size && !hasCarbonIon) return undefined;
@@ -682,7 +695,7 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], writt
     const ns = near(id);
     const z = ns.map((x) => doc.atoms.get(x)!.z);
     const n2 = new Set(ns.flatMap((x) => near(x)).filter((y) => y !== id && !ns.includes(y) && doc.atoms.get(y)!.z === 7)).size;
-    return [ring.get(id)!.length + 1 <= 5 ? 0 : 1, ns.some(fusion) ? 0 : 1, z.includes(7) && z.includes(6) ? 0 : 1, -n2, id];
+    return [ring.get(id) ? 0 : 1, ns.some(fusion) ? 0 : 1, z.includes(7) && z.includes(6) ? 0 : 1, -n2, id];
   };
   const keys = new Map([...ring.keys()].map((id) => [id, key(id)]));
   const suited = [...ring.keys()].sort((x, y) => { const p = keys.get(x)!, q = keys.get(y)!; for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] - q[i]; return 0; });
@@ -713,20 +726,24 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], writt
   // alternate: one next to a pyrrole that kept its H, two bonds from it, is left to the
   // fewest-NH rule, so porphine has its two NH on opposite rings)
   const kept: number[][] = [];
-  const nextToKept = (members: number[]) => kept.some((k) => members.some((a) => near(a).some((b) => k.includes(b) || near(b).some((c) => c !== a && k.includes(c)))));
+  /** How many of the kept rings each atom is in. */
+  const keptAt = new Map<number, number>();
+  const count = (members: number[], by: 1 | -1) => { for (const a of members) keptAt.set(a, (keptAt.get(a) ?? 0) + by); };
+  const nextToKept = (members: number[]) => members.some((a) => near(a).some((b) => keptAt.get(b) || near(b).some((c) => c !== a && keptAt.get(c))));
   const keeps = (id: number) => {
     if (near(id).some(oxo)) return true;
-    const members = [id, ...ring.get(id)!];
+    const members = [id, ...(ring.get(id) ?? [])];
     if (members.length !== 5 || !members.slice(1).every((x) => doc.atoms.get(x)!.z === 6)) return false;
     if (fusedOnly(members)) return true;
     if (nextToKept(members)) return false;
     kept.push(members);
+    count(members, 1);
     return true;
   };
   for (const id of suited) {
     if (!keeps(id)) continue;
     if (m.drop(index.get(id)!, index.get(id)! + n)) nh.add(id);
-    else if (kept.length && kept[kept.length - 1][0] === id) kept.pop();
+    else if (kept.length && kept[kept.length - 1][0] === id) count(kept.pop()!, -1);
   }
   // 2. the rest take a double bond while one is left, least suited to an H first
   const order = [
@@ -776,8 +793,9 @@ export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
 /**
  * Each counted 1½ bond joined to atom `root` through such bonds, and whether it is in a ring of
  * them: all but the bridges (Tarjan's bridge finding, as ringBondIds, over this system alone).
+ * `counts` says which bonds those are, when not every counted 1½ bond.
  */
-function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
+function systemRingBonds(doc: Doc, root: number, counts = (b: Bond) => ringAromatic(doc, b)): Map<number, boolean> {
   const out = new Map<number, boolean>();
   const order = new Map<number, number>([[root, 0]]), low = new Map<number, number>([[root, 0]]);
   let t = 1;
@@ -789,7 +807,7 @@ function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
       const bid = top.bonds[top.k++];
       if (bid === top.via) continue;
       const o = doc.bonds.get(bid);
-      if (!o || !ringAromatic(doc, o)) continue;
+      if (!o || !counts(o)) continue;
       if (!out.has(bid)) out.set(bid, true);
       const w = o.a1 === top.atom ? o.a2 : o.a1;
       if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }

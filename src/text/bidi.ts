@@ -146,8 +146,21 @@ export function bracketDirs(text: string, rtl: boolean): Map<number, 'L' | 'R'> 
   return out;
 }
 
-/** Bracket pairs (Bidi_Paired_Bracket in the Unicode Character Database's BidiBrackets.txt): opening, closing. */
-const BRACKETS: Record<string, string> = Object.fromEntries(['()', '[]', '{}', '⁅⁆', '⁽⁾', '₍₎', '\u2329\u232A', '⟨⟩', '\u3008\u3009', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝'].map((p) => [...p]));
+/**
+ * Every bracket pair (Bidi_Paired_Bracket in the Unicode Character Database's BidiBrackets.txt, version
+ * 16.0): opening, closing. All but two close with the character after them.
+ */
+const BRACKETS: Record<string, string> = Object.fromEntries([
+  ...[0x28, 0x5b, 0x7b].map((c) => [c, c === 0x28 ? 0x29 : c + 2]),
+  ...[
+    0x0f3a, 0x0f3c, 0x169b, 0x2045, 0x207d, 0x208d, 0x2308, 0x230a, 0x2329, 0x2768, 0x276a, 0x276c, 0x276e, 0x2770, 0x2772, 0x2774,
+    0x27c5, 0x27e6, 0x27e8, 0x27ea, 0x27ec, 0x27ee, 0x2983, 0x2985, 0x2987, 0x2989, 0x298b, 0x2991, 0x2993, 0x2995, 0x2997, 0x29d8,
+    0x29da, 0x29fc, 0x2e22, 0x2e24, 0x2e26, 0x2e28, 0x2e55, 0x2e57, 0x2e59, 0x2e5b, 0x3008, 0x300a, 0x300c, 0x300e, 0x3010, 0x3014,
+    0x3016, 0x3018, 0x301a, 0xfe59, 0xfe5b, 0xfe5d, 0xff08, 0xff5f, 0xff62,
+  ].map((c) => [c, c + 1]),
+  // (full-width [ ] and { }, and the square brackets with ticks, which pair by their shapes)
+  [0xff3b, 0xff3d], [0xff5b, 0xff5d], [0x298d, 0x2990], [0x298f, 0x298e],
+].map(([a, b]) => [String.fromCodePoint(a), String.fromCodePoint(b)]));
 /** U+2329 and U+232A are canonically the same as U+3008 and U+3009, and pair with them (BD16). */
 const canon = (ch: string) => (ch === '\u2329' ? '\u3008' : ch === '\u232A' ? '\u3009' : ch);
 const CLOSING = new Map(Object.entries(BRACKETS).map(([a, b]) => [b, a]));
@@ -343,11 +356,11 @@ export function shapeArabic(chars: string[], widths: number[]): { chars: string[
  */
 const MIRROR: Record<string, string> = (() => {
   const pairs = [
-    '()', '[]', '{}', '<>', '«»', '‹›', '⁅⁆', '⁽⁾', '₍₎', '\u2329\u232A', '⟨⟩', '\u3008\u3009', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝', '＜＞',
+    '<>', '«»', '‹›', '＜＞',
     '≤≥', '≦≧', '≨≩', '≪≫', '≮≯', '≰≱', '≲≳', '≶≷', '≺≻', '≼≽', '⊂⊃', '⊄⊅', '⊆⊇', '⊊⊋', '⊏⊐', '⊑⊒', '∈∋', '∉∌', '∊∍', '⊢⊣', '⋖⋗', '⋘⋙', '⋚⋛',
   ];
   const m: Record<string, string> = {};
-  for (const [a, b] of pairs.map((p) => [...p])) { m[a] = b; m[b] = a; }
+  for (const [a, b] of [...Object.entries(BRACKETS), ...pairs.map((p) => [...p])]) { m[a] = b; m[b] = a; }
   return m;
 })();
 

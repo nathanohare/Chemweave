@@ -9,6 +9,7 @@ import type { Checked } from '../recognise/check';
 import type { Pixels } from '../recognise/picture';
 import { recordPicture, pictureSvg } from '../render/picture';
 import { svgDataUrl } from '../io/xml';
+import { canvasPngUrl } from '../render/canvas-url';
 
 export interface FoundPicture {
   /** Where it was found: "Page 3", or the file's name. */
@@ -69,9 +70,11 @@ export function pixelsCanvas(p: Pixels): HTMLCanvasElement {
   return c;
 }
 
-/** The picture as a PNG, base64 (for an AI model). */
+/** The picture as a PNG, base64 (for an AI model). An error when the browser can't make one, so an empty picture is never sent. */
 export function pixelsPng(p: Pixels): string {
-  return pixelsCanvas(p).toDataURL('image/png').split(',')[1];
+  const url = canvasPngUrl(pixelsCanvas(p));
+  if (!url) throw new Error('This picture could not be prepared for the AI model (it may be too large)');
+  return url.split(',')[1];
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
