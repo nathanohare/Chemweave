@@ -18,7 +18,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -801,7 +801,8 @@ export interface StructureInfo {
   mw: number | null;
   /** Monoisotopic mass; null as for `mw`. */
   exactMass: number | null;
-  charge: number;
+  /** Net charge; null for a polymer with a charged repeat unit, there n times (`polymer` gives each part's). */
+  charge: number | null;
   inchi: string | null;
   inchiKey: string | null;
   atoms: number;
@@ -816,6 +817,13 @@ export interface StructureInfo {
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
+  /**
+   * For a polymer (a repeat group whose label is not a whole number of 1 or more, such as n): the end
+   * groups and each repeat unit, with the masses of each, as the app's Analysis panel shows them; `mw`
+   * and `exactMass` are then null. The end groups' masses are null when they hold a wildcard atom (*).
+   * With a charged unit, each charged unit's `charge` and the end groups' (`endsCharge`).
+   */
+  polymer?: { units: { text: string; formula: string; mw: number; exactMass: number; charge?: number }[]; ends: string; endsMw: number | null; endsExactMass: number | null; endsCharge?: number };
   /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit),
    *  or what its SMILES holds differently from the drawing (quadruple bonds read as single). */
   note?: string;
@@ -823,6 +831,9 @@ export interface StructureInfo {
 
 /** Said for a structure with a wildcard atom, which has no masses. */
 export const WILDCARD_NOTE = 'It has atoms that can\'t be weighed (a wildcard atom, *, or an R group, which stand for any atom or group), so no molecular weight or exact mass is given, as in the Analysis panel.';
+
+/** What the generic atoms of a structure stand for: R groups, or an element list such as [Cl, Br, I]. */
+const couldBe = (names: readonly string[]) => `${names.join(', ')} could be ${names.every((g) => isElementList(g)) ? 'more than one element' : 'anything'}.`;
 
 /** A number to `places` decimals (so JSON shows 180.159, not 180.15900000000002). */
 const round = (x: number, places: number) => Number(x.toFixed(places));
@@ -911,15 +922,15 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
-    const at = new Map(raw.map.map((id, k) => [id, k]));
-    const moved = new Map<number, [number, number]>();
-    for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+    const moved = movedCuts(x, raw);
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
     const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: ex.unknownLabels };
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given
-    const left = (x ? x.left : groups).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
+    // (and a polymer's n is a repeat unit, counted as the Analysis panel's withLeftUnits counts
+    // it: the end groups and each unit with its letter, never the one unit drawn as the molecule)
+    const left = (x ? x.left : groups).filter((g) => g.count !== 1 && g.inner.some((id) => ids.has(id)));
     // (a generic structure, with R groups or an element list such as [Cl, Br, I], stands for several
     // compounds: its core formula only and no masses, as the Analysis panel gives, coordinators #656)
     const names = genericNamesOf(doc, ids);
@@ -928,12 +939,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // (also an atom the engine can't weigh, a * or a label such as Alk or Hal, as the Analysis panel's "undefined")
     // (a numbered group left undrawn is counted unit by unit below, which says the same of such atoms)
     if (!left.length && (names.length || r0.partial || ex.generic.length || (r0.smiles ?? '').includes('*'))) {
-      const lists = names.some((g) => isElementList(g)), every = names.every((g) => isElementList(g));
-      const what = names.length ? `${names.join(', ')} could be ${lists && every ? 'more than one element' : 'anything'}` : 'Part of this structure is undefined';
       // (its SMILES, with * for each such atom, is still given: only the numbers would be wrong)
       // (and its charge, as the SMILES shows it, R-N+(CH3)3, with a generic atom's own, X- or M+)
       const expand = names.length ? 'Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.' : '';
-      out.push({ smiles: ex.unknownLabels.length ? null : r0.smiles || null, formula: r0.formula ?? '', mw: null, exactMass: null, charge: r0.charge ?? 0, inchi: null, inchiKey: null, ...base, note: [names.length ? `${what}.` : '', WILDCARD_NOTE, expand].filter(Boolean).join(' ') });
+      out.push({ smiles: ex.unknownLabels.length ? null : r0.smiles || null, formula: r0.formula ?? '', mw: null, exactMass: null, charge: r0.charge ?? 0, inchi: null, inchiKey: null, ...base, note: [names.length ? couldBe(names) : '', WILDCARD_NOTE, expand].filter(Boolean).join(' ') });
       continue;
     }
     if (left.length) {
@@ -946,13 +955,39 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       const joins = haptoJoins(x ? x.doc : doc, raw);
       const misses: (UnitMiss | null)[] = [];
       const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results, undefined, misses);
-      // (saying why a unit wasn't weighed, in the Analysis panel's words: `left` holds numbered groups only)
+      // (saying why a unit wasn't weighed, in the Analysis panel's words)
       const lostAt = units ? units.findIndex((u) => !u) : 0;
       if (!units || lostAt >= 0) {
-        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', true) });
+        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', left[lostAt].count !== null) });
         continue;
       }
-      const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;
+      const w = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u));
+      const r = w.r;
+      if (w.polymer) {
+        // a polymer: its formula is the end groups and each unit with its label, (C2H4)n, and its
+        // masses are per unit, as the Analysis panel shows them; one unit's SMILES is another compound
+        const p = w.polymer;
+        // (an R group, or a wildcard in a unit: the core formula only. A wildcard outside every unit, in
+        // the end groups, leaves the units' masses known: only the end groups have none)
+        const core = !!p.partial || names.length > 0;
+        const wildEnds = hasWildcard(r0);
+        const chargedUnit = p.units.some((u) => u.charge);
+        const why = 'and no SMILES or InChI is given (one unit\'s would be another compound).';
+        out.push({
+          // (a charged unit is there n times, so the polymer has no one net charge)
+          smiles: null, formula: r.formula, mw: null, exactMass: null, charge: chargedUnit ? null : r.charge, inchi: null, inchiKey: null, ...base,
+          ...(core ? {} : { polymer: {
+            units: p.units.map((u) => ({ text: u.text, formula: u.formula, mw: round(u.mw, 3), exactMass: round(u.exact, 5), ...(u.charge ? { charge: u.charge } : {}) })),
+            ends: p.ends, endsMw: wildEnds ? null : round(p.endMw, 3), endsExactMass: wildEnds ? null : round(p.endExact, 5), ...(chargedUnit ? { endsCharge: r.charge } : {}),
+          } }),
+          note: core
+            ? `A polymer: its formula is the end groups and each repeat unit with its label (core only), and no masses, SMILES or InChI are given. ${names.length ? couldBe(names) : WILDCARD_NOTE}`
+            : wildEnds
+              ? `A polymer: its formula is the end groups and each repeat unit with its label, its masses are given for each repeat unit but not for the end groups, which have a wildcard atom (*) that stands for any atom, ${why}`
+              : `A polymer: its formula is the end groups and each repeat unit with its label, its masses are given for each repeat unit and for the end groups, ${why}`,
+        });
+        continue;
+      }
       // (a wildcard atom stands for any atom, and a unit with an R group in it for any group: no masses,
       // as the Analysis panel gives none for such a structure, showing its formula as "core only")
       if (hasWildcard(r0) || hasWildcard(r) || r.partial) {

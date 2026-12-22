@@ -87,34 +87,104 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
   return maps;
 }
 
-/** A CXSMILES's extras without its atoms' labels, $…$, which are their own words: "LN:" in one is no link node. */
-const withoutLabels = (extras: string): string => extras.replace(/(^|,)(\s*)\$[^$]*\$/g, '$1$2');
+/** A CXSMILES field that starts with a name and a colon (Sg:, &1:, atomProp:). */
+const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
+
+/**
+ * The fields of a CXSMILES block (what is between the bars), each as written. A comma inside
+ * coordinates (…) or atom labels and values $…$ doesn't end a field, and an index list after a comma
+ * (&1:1,7; Sg:n:3,4::ht) stays with the field it belongs to: a new field starts with a name, never
+ * a digit (ChemAxon, "ChemAxon Extended SMILES and SMARTS"). Nor does a comma in the text of an atom
+ * property or of S-group data (atomProp:0.note.a,b; SgD::note:hello, world) before a piece with no
+ * name and colon of its own. A $ or ( never closed is read as though it weren't there: split at
+ * every comma.
+ */
+export function cxFields(extras: string): string[] {
+  let parts: string[] = [];
+  let depth = 0, dollar = false, cur = '';
+  for (const ch of extras) {
+    if (ch === '$') dollar = !dollar;
+    else if (!dollar && ch === '(') depth++;
+    else if (!dollar && ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && !depth && !dollar) { parts.push(cur); cur = ''; } else cur += ch;
+  }
+  parts.push(cur);
+  // (a $ or ( left open, text cut short or mistyped: split at every comma instead, so the fields
+  // after it, LO: or Sg:, are still found by their names)
+  if (depth || dollar) parts = extras.split(',');
+  const fields: string[] = [];
+  for (const t of parts.map((x) => x.trim())) {
+    if (!t) continue;
+    const last = fields[fields.length - 1];
+    if (last !== undefined && (/^\d/.test(t) || (/^(?:atomProp|SgD):/.test(last) && !/^[($]/.test(t) && !CX_NAMED.test(t)))) fields[fields.length - 1] += ',' + t;
+    else fields.push(t);
+  }
+  return fields;
+}
+
+/** A CXSMILES field's name: "(" for coordinates, "$" for atom labels, "$_AV" for atom values, else what is before its first colon (Sg, LN, m, &1). */
+export const cxFieldName = (f: string): string => (f.startsWith('(') ? '(' : f.startsWith('$_AV:') ? '$_AV' : f.startsWith('$') ? '$' : /^[^:]*/.exec(f)![0]);
+
+/** A field's name for a note, a long one shortened, so a pasted text can't fill the note. */
+const shortName = (n: string) => (n.length > 20 ? `${n.slice(0, 20)}…` : n);
+
+/** A CXSMILES field in words, by its name (ChemAxon's field list), for saying what was left out. */
+export function cxFieldWords(name: string): string {
+  if (/^Sg[DH]?$/.test(name)) return 'S-groups (polymer brackets, data)';
+  const known: Record<string, string> = {
+    'LN': 'link nodes', 'LO': 'ligand orders', '$_AV': 'atom values', 'atomProp': 'atom properties', '(': 'coordinates', '$': 'atom labels',
+    'm': 'multicenter or variable attachment bonds', 'C': 'coordination bonds', 'H': 'hydrogen bonds', 'f': 'fragment groups',
+    'r': 'relative stereo', 'a': 'stereo groups', 'c': 'double-bond stereo', 't': 'double-bond stereo', 'ctu': 'double-bond stereo',
+    'w': 'wavy bonds', 'wU': 'wedge bonds', 'wD': 'wedge bonds', 'rb': 'query features', 'u': 'query features', 's': 'query features',
+  };
+  if (known[name]) return known[name];
+  if (/^[&o]\d+$/.test(name)) return 'stereo groups';
+  if (/^\^\d+$/.test(name)) return 'radicals';
+  return `"${shortName(name)}"`;
+}
 
 /**
  * The CXSMILES extras a drawing has no place for, by name: polymer and other S-groups (Sg, SgD,
  * SgH), link nodes (LN), and atom values and lists that are query features (LO, $_AV:). Enhanced
- * stereo, coordinates, atom labels (R1, aliases), radicals and coordination bonds are kept.
+ * stereo, coordinates, atom labels (R1, aliases), radicals, coordination bonds and multicenter bonds
+ * (m:, a hapto bond to a ring, read as one) are kept. Atom properties (atomProp) and any field the
+ * chemistry engine's reader doesn't know (CX_KNOWN) are left out too. Read field by field (cxFields), so a name
+ * inside coordinates or a label is not taken for a field.
  */
 export function cxSmilesLeftOut(extras: string): string[] {
+  const fields = cxFields(extras), names = new Set(fields.map(cxFieldName));
   const out: string[] = [];
-  const fields = withoutLabels(extras);
-  // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
-  if (/(^|,)\s*Sg[DH]?:/.test(fields)) out.push('S-groups (polymer brackets, data)');
-  if (/(^|,)\s*LN:/.test(fields)) out.push('link nodes');
-  if (/(^|,)\s*LO:/.test(fields)) out.push('ligand orders');
-  if (/\$_AV:/.test(extras)) out.push('atom values');
+  if ([...names].some((n) => /^Sg[DH]?$/.test(n))) out.push('S-groups (polymer brackets, data)');
+  if (names.has('LN')) out.push('link nodes');
+  if (names.has('LO')) out.push('ligand orders');
+  if (names.has('$_AV')) out.push('atom values');
+  if (names.has('atomProp')) out.push('atom properties');
+  // (a field the chemistry engine's CXSMILES reader doesn't know is left out too: named, so it is seen)
+  const unread = [...new Set(fields.filter((f) => CX_NAMED.test(f)).map(cxFieldName))].filter((n) => !CX_KNOWN.test(n));
+  if (unread.length) out.push(`${unread.length > 1 ? 'fields' : 'field'} ${unread.slice(0, 3).map(shortName).join(', ')}${unread.length > 3 ? ' and more' : ''}`);
   return out;
 }
 
 /**
+ * The CXSMILES field names the chemistry engine's reader knows (RDKit's CXSMILES support, after the
+ * ChemAxon CXSMILES documentation): enhanced stereo (a, &n, on, r), radicals (^n), coordination and
+ * hydrogen bonds (C, H), wedges and double-bond marks (wU, wD, w, c, t, ctu), variable attachments
+ * (m), S-groups (Sg, SgD, SgH), link nodes (LN), ligand orders (LO), fragment groups (f), R-group
+ * definitions (RG) and atom properties (atomProp).
+ */
+const CX_KNOWN = /^(?:a|&\d+|o\d+|r|\^\d|C|H|wU|wD|w|c|t|ctu|m|Sg|SgD|SgH|LN|LO|f|RG|atomProp)$/;
+
+/**
  * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
  * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
- * pasting one does.
+ * pasting one does. `before`: said before it is drawn (the Assistant's card), as what will be left out.
  */
-export function cxLeftOutNote(text: string): string {
+export function cxLeftOutNote(text: string, before = false): string {
   const cx = cxSmiles(text.trim());
   const out = cx ? cxSmilesLeftOut(cx.extras) : [];
-  return out.length ? `Its CXSMILES ${out.join(', ')} were left out, as a drawing cannot show them, so check that the structure drawn is the one meant.` : '';
+  const one = out.length === 1 && out[0].startsWith('field ');
+  if (before) return out.length ? `Its CXSMILES ${out.join(', ')} will be left out, as a drawing cannot show ${one ? 'it' : 'them'}.` : '';
+  return out.length ? `Its CXSMILES ${out.join(', ')} ${one ? 'was' : 'were'} left out, as a drawing cannot show ${one ? 'it' : 'them'}, so check that the structure drawn is the one meant.` : '';
 }
 
 /**
@@ -144,26 +214,17 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   const unmapped = new Set<string>();
   const add = (name: string, i: number) => {
     const k = speciesOf(i);
-    if (k < 0 || i >= total) { unmapped.add(name === 'a' ? 'a' : name[0]); return; }
+    if (k < 0 || i >= total) { unmapped.add('stereo groups'); return; }
     let f = own[k].find((x) => x.name === name);
     if (!f) own[k].push(f = { name, ids: [] });
     f.ids.push(i - starts[k]);
   };
-  // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
-  // (atom labels and coordinates hold commas and colons of their own: named whole, never read as fields)
-  const unlabeled = withoutLabels(m[2]);
-  if (unlabeled !== m[2]) unmapped.add(/\$_AV:/.test(m[2]) ? 'atom values' : 'atom labels');
-  const fields = unlabeled.replace(/(^|,)(\s*)\([^)]*\)/g, '$1$2');
-  if (fields !== unlabeled) unmapped.add('coordinates');
-  let field: string | null = null;
-  for (const part of fields.split(',')) {
-    const tok = part.trim();
-    const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
-    if (f) { field = f[1]; add(field, +f[2]); continue; }
-    if (field && /^\d+$/.test(tok)) { add(field, +tok); continue; }
-    field = null;
-    // (a number goes on with the field before it, "f:0.1,2.3": no field's name)
-    if (tok && !/^\d/.test(tok)) unmapped.add(/^[^:]*/.exec(tok)![0] || tok);
+  // a:i,j  &n:i,j  on:i,j: a field's name and its indices, joined by commas; any other field (a
+  // multicenter bond m:, whose ring and metal are species of their own here, coordinates, labels) is named
+  for (const fld of cxFields(m[2])) {
+    const f = /^(a|&\d+|o\d+):(\d+(?:,\d+)*)$/.exec(fld);
+    if (f) { for (const i of f[2].split(',')) add(f[1], +i); continue; }
+    unmapped.add(cxFieldWords(cxFieldName(fld)));
   }
   let k = 0;
   const back = (xs: string[]) => xs.map((x) => { const fs = own[k++]; return fs.length ? `${x} |${fs.map((f) => `${f.name}:${f.ids.join(',')}`).join(',')}|` : x; });

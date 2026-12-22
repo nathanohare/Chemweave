@@ -32,6 +32,16 @@ export interface EntryRule {
 
 export const RULES: EntryRule[] = [
   {
+    use: 'readChemdrawObject',
+    home: 'src/io/chemdraw-object.ts',
+    raw: 'cdxToCdxml',
+    scope: ['src/'],
+    // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts'],
+    known: {},
+    why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
+  },
+  {
     use: 'isStepArrow',
     home: 'src/chem/reaction.ts',
     raw: 'isReactionArrow',
@@ -116,6 +126,16 @@ export const RULES: EntryRule[] = [
     // cuts the picture itself first, and says when it couldn't)
     known: { 'src/cli/png.ts': 1, 'src/io/clipboard.ts': 1, 'src/io/office-options.ts': 3, 'src/main.ts': 6, 'src/ui/format-favorites.ts': 1, 'src/ui/import-review.ts': 1 },
     why: 'an SVG given to others must have the cropped-away part of a picture cut out, not only hidden: Copy as SVG and Export did it, Word and PowerPoint pictures did not (#810, #1137)',
+  },
+  {
+    use: 'cxLeftOutNote',
+    home: 'src/chem/reaction-io.ts',
+    raw: 'cxSmilesLeftOut',
+    scope: ['src/'],
+    owners: ['src/chem/reaction-io.ts'],
+    // (Paste joins the names into its own note with the query features a molfile drops)
+    known: { 'src/main.ts': 1 },
+    why: 'what a pasted or typed CXSMILES loses in a drawing is said by every path that draws one: several paths (typing a SMILES, Insert ▸ Structure from Name, the Assistant) each needed its own copy of the note',
   },
 ];
 

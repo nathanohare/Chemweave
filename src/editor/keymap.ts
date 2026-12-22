@@ -5,6 +5,8 @@
 // person's own changes are kept separately, as a small readable list in the settings file,
 // so new defaults in later versions still reach them.
 
+import { RETIRED_TOOLS } from '../retired';
+
 export type KeyContext = 'atom' | 'bond' | 'space' | 'command' | 'slides' | 'sheet' | 'document' | 'text';
 
 export const CONTEXTS: { id: KeyContext; canvas?: boolean; title: string; note: string }[] = [
@@ -227,6 +229,7 @@ const HOTSPOT_ACTIONS: Record<string, string> = {
 };
 
 export const COMMAND_NAMES: Record<string, string> = {
+  'ink-pen': 'Pen', 'ink-highlighter': 'Highlighter', 'ink-eraser': 'Ink Eraser', 'pen-draws-ink': 'Pen Always Draws Ink',
   new: 'New Canvas', open: 'Open…', save: 'Save', 'save-as': 'Save As…', 'export-mol': 'Export Molfile…',
   undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste',
   'copy-smiles': 'Copy as SMILES', 'paste-smiles': 'Paste SMILES', 'copy-mol': 'Copy as Molfile', 'copy-cdxml': 'Copy as CDXML Text', 'copy-svg': 'Copy as SVG',
@@ -373,7 +376,7 @@ export function validAction(ctx: KeyContext, action: string): boolean {
   switch (ctx) {
     case 'atom': return verb === 'label' || (verb === 'atom' && arg in ATOM_ACTIONS) || (verb === 'hotspot' && arg in HOTSPOT_ACTIONS);
     case 'bond': return (verb === 'bond' && arg in BOND_ACTIONS) || (verb === 'fuse' && arg in FUSE_ACTIONS) || (verb === 'hotspot' && arg in HOTSPOT_ACTIONS);
-    case 'space': return verb === 'tool';
+    case 'space': return verb === 'tool' && !RETIRED_TOOLS.has(arg);
     case 'command': case 'slides': case 'sheet': case 'document': return verb === 'command' && arg in COMMAND_NAMES;
     case 'text': return verb === 'text' && arg in TEXT_ACTIONS;
   }

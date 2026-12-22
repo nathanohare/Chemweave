@@ -74,6 +74,9 @@ export const ICONS: Record<string, string> = {
   'sym-dagger': svg('<path d="M12 3.5v17M7.5 8.5h9"/>'),
   select: svg('<rect x="4" y="5" width="16" height="14" stroke-dasharray="2.5 2"/>'),
   lasso: svg('<path d="M7 17c-3.5-1.5-4-6 0-9s11-3.5 13 0-2 8.5-8 8.5c-2 0-3.5-.3-5-.5" stroke-dasharray="2.5 2"/><path d="M7 17c0 1.5 1 3 2.5 3.5"/>'),
+  'ink-pen': svg('<path d="M4 20l1-4.2L16.5 4.3a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.2 19z"/><path d="M14.5 6.3l3.2 3.2"/><path d="M12 20.5c2-1.8 3 .8 5-.6s2.5-.4 3.5.1"/>'),
+  'ink-highlighter': svg('<path d="M9 13l7.5-8.5 4 3.5L13 16.5z"/><path d="M9 13l-1.5 3.2 2.3 2 3.2-1.7"/><path d="M3 21h18" stroke-width="3" stroke-opacity=".35"/>'),
+  'ink-eraser': svg('<path d="M13.5 4.5l5 5-7 7H8l-3-3z"/><path d="M9.5 8.5l5 5"/><path d="M3 20.5c2-2 3.5 1.5 5.5 0s3.5 1 5.5 0"/>'),
   eraser: svg('<path d="M14.5 4.5l5 5-9 9H6l-2.5-2.5z"/><path d="M10 9l5 5"/><path d="M11 18.5h9"/>'),
   'bond-single': svg('<line x1="5" y1="18" x2="19" y2="6"/>'),
   'bond-double': svg('<line x1="4" y1="16" x2="17" y2="5"/><line x1="7" y1="19" x2="20" y2="8"/>'),
@@ -102,7 +105,6 @@ export const ICONS: Record<string, string> = {
   'ligand-library-open': svg('<circle cx="7" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M7 12l4-4M7 12l4 4M11 8c2.5 1 2.5 7 0 8"/><path d="M15.5 5h5M15.5 9.5h5M15.5 14h5M15.5 18.5h5" stroke-width="1.4"/>'),
   'own-template-add': svg('<polygon points="12,3 19,7 19,15 12,19 5,15 5,7" stroke-dasharray="2 2"/><path d="M12 8v7M8.5 11.5h7"/>'),
   // a chain cut in two, the pieces moving apart
-  sketch: svg('<path d="M3 19c3-1 4-6 7-6s2 5 5 4 3-6 6-8"/><path d="M15.5 3.5l3 3-7.5 7.5h-3v-3z" stroke-width="1.4"/>'),
   fragment: svg('<polyline points="2.5,17 6,13 9.5,17"/><polyline points="14.5,12 18,8 21.5,12"/><line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2 2"/><path d="M9 7.5l-2.5 2M15 16.5l2.5-2" stroke-width="1.3"/>'),
   // a ring tipped back into the page, and the way it turns
   perspective: svg('<polygon points="3.5,15 8,11.5 16,11.5 20.5,15 16,18.5 8,18.5"/><path d="M5 8.5C8 4.5 16 4.5 19 8.5"/><path d="M19.4 4.6l-.4 3.9-3.8-.7" stroke-width="1.4"/>'),

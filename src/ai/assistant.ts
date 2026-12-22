@@ -14,7 +14,7 @@
 import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
-import { cxSmiles, cxLeftOutNote, cxSmilesLeftOut } from '../chem/reaction-io';
+import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
 import { queryNoteText, type QueryCounts } from '../io/chem-formats';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
@@ -260,7 +260,5 @@ export function proposalLeftOut(smiles: string, query: QueryCounts = {}): string
  */
 export function proposalWillLeaveOut(smiles: string, mode: AssistantMode): string {
   if (proposalTarget(mode) !== 'drawing') return '';
-  const cx = cxSmiles(smiles.trim());
-  const out = cx ? cxSmilesLeftOut(cx.extras) : [];
-  return out.length ? `Its CXSMILES ${out.join(', ')} will be left out, as a drawing cannot show them.` : '';
+  return cxLeftOutNote(smiles, true);
 }

@@ -276,6 +276,7 @@ fn owner(window: &tauri::WebviewWindow) -> *mut std::ffi::c_void {
 /// Answers with a note when a part of the copy was left out (its object for Word), for the page to say.
 #[tauri::command]
 pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    crate::test_copy::refuse("the clipboard")?;
     let tauri::ipc::InvokeBody::Raw(block) = request.body() else {
         return Err("expected clipboard data".into());
     };
@@ -292,6 +293,7 @@ pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Reques
 /// The first of the named formats found on the clipboard, packed as (name, data); empty if none.
 #[tauri::command]
 pub fn clipboard_read(window: tauri::WebviewWindow, names: Vec<String>) -> Result<tauri::ipc::Response, String> {
+    crate::test_copy::refuse("the clipboard")?;
     #[cfg(windows)]
     return Ok(tauri::ipc::Response::new(match win::read(owner(&window), &names)? {
         Some((name, data)) => pack(&name, &data),
@@ -307,6 +309,7 @@ pub fn clipboard_read(window: tauri::WebviewWindow, names: Vec<String>) -> Resul
 /// Names of the formats on the clipboard.
 #[tauri::command]
 pub fn clipboard_formats(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
+    crate::test_copy::refuse("the clipboard")?;
     #[cfg(windows)]
     return win::formats(owner(&window));
     #[cfg(not(windows))]

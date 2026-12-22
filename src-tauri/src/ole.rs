@@ -87,6 +87,7 @@ pub fn ole_close(id: u32) -> Result<(), String> {
 /// file keeps its name.
 #[tauri::command]
 pub fn ole_object_folder() -> Result<String, String> {
+    crate::test_copy::refuse("Word and PowerPoint")?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dir = objects_parent().join(format!("{stamp:x}"));
     private_dir(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
@@ -256,6 +257,7 @@ pub fn ole_registered() -> bool {
 /// Register the object type with Windows, pointing at this copy of the app, or take it away.
 #[tauri::command]
 pub fn ole_register(on: bool) -> Result<(), String> {
+    crate::test_copy::refuse("Word")?;
     #[cfg(windows)]
     {
         if on {

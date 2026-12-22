@@ -144,8 +144,10 @@ export function parseOwnTemplates(raw: unknown): Template[] {
   for (const t of raw as Partial<Template>[]) {
     if (!t || typeof t.id !== 'string' || typeof t.name !== 'string' || !Array.isArray(t.atoms) || !Array.isArray(t.bonds)) continue;
     const n = t.atoms.length;
+    // (a bond's order one the drawing has, and its look one it knows, as for a variable attachment's
+    // bond below: a template with any other is left out; coordinators #1158)
     const atomsOk = n > 0 && t.atoms.every((a) => Array.isArray(a) && Number.isFinite(a[0]) && Number.isFinite(a[1]) && typeof a[2] === 'string');
-    const bondsOk = t.bonds.every((b) => Array.isArray(b) && Number.isInteger(b[0]) && Number.isInteger(b[1]) && b[0] >= 0 && b[1] >= 0 && b[0] < n && b[1] < n && Number.isFinite(b[2]));
+    const bondsOk = t.bonds.every((b) => Array.isArray(b) && Number.isInteger(b[0]) && Number.isInteger(b[1]) && b[0] >= 0 && b[1] >= 0 && b[0] < n && b[1] < n && BOND_ORDERS.has(b[2]) && (b[3] === undefined || BOND_DISPLAYS.has(b[3])));
     if (!atomsOk || !bondsOk) continue;
     const attach = Number.isInteger(t.attach) && t.attach! >= 0 && t.attach! < n ? t.attach! : 0;
     const fuse = Array.isArray(t.fuse) && t.fuse.length === 2 && t.fuse.every((i) => Number.isInteger(i) && i >= 0 && i < n) ? t.fuse : undefined;

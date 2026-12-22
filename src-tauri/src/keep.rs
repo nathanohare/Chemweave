@@ -181,6 +181,7 @@ fn is_lock_file(path: &Path) -> bool {
 /// written over it and the answer begins "held:" followed by what that lock file says.
 #[tauri::command(async)]
 pub fn write_lock_file(path: String, contents: String) -> Result<(), String> {
+    crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
     if !is_lock_file(&p) {
         return Err(format!("not a lock file: {path}"));
@@ -327,6 +328,7 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
 /// lock) stays, as does one that can't be read.
 #[tauri::command(async)]
 pub fn remove_lock_file(path: String, session: Option<String>) -> Result<(), String> {
+    crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
     if !is_lock_file(&p) {
         return Err(format!("not a lock file: {path}"));

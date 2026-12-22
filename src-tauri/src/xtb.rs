@@ -230,6 +230,7 @@ fn run_to_end(mut c: Command, limit: Duration) -> Result<String, String> {
 /// The version line xtb prints, to check the program chosen is xtb and runs.
 #[tauri::command]
 pub async fn xtb_version(app: tauri::AppHandle, exe: String) -> Result<String, String> {
+    crate::test_copy::refuse("other programs")?;
     if !is_xtb(&exe) {
         return Err("Choose the xtb program itself (xtb, or xtb.exe on Windows).".into());
     }
@@ -256,6 +257,7 @@ pub fn xtb_stop() {
 /// One conformer through xtb: optimised (or a single point) at GFN2-xTB.
 #[tauri::command]
 pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, String> {
+    crate::test_copy::refuse("other programs")?;
     if !is_xtb(&job.exe) {
         return Err("Choose the xtb program itself (xtb, or xtb.exe on Windows).".into());
     }

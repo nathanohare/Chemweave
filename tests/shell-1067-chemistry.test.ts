@@ -113,6 +113,10 @@ describe('a * in a CXSMILES', () => {
     expect(await labels('CC(=O)*')).toEqual({ labels: ['R'], warnings: [] });
     for (const cx of ['CC(=O)* |^1:0|', 'CC(=O)[*:1] |^1:0|']) expect(await labels(cx), cx).toEqual({ labels: ['R'], warnings: [] });
     expect(await labels('*CC* |Sg:n:1:n:ht|')).toEqual({ labels: ['R', 'R'], warnings: [expect.stringContaining('S-groups')] });
+    // (the point of a multicenter bond, m: in ChemAxon Extended SMILES, is no R; another * bonded to it is)
+    const point = await drawingOfMany([{ text: '**.c1ccccc1 |m:1:2.3.4.5.6.7|', kind: 'smiles' }]);
+    expect([...point.doc.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['R']);
+    expect([...point.doc.atoms.values()].filter((a) => a.multi?.length === 6)).toHaveLength(1);
     // (a label its extras give it is still that label)
     expect((await labels('CC* |$;;Q_e$|')).labels).toEqual(['Q']);
   });
@@ -134,7 +138,7 @@ describe('the fields a reaction CXSMILES leaves out', () => {
     expect(left('$_AV:x,LO:1;;;$').out).toEqual(['atom values']);
   });
   it('are named once each, not number by number', () => {
-    expect(left('(0,0,;1.5,0,;5,0,;6.5,0,),f:0.1,2.3').out).toEqual(['coordinates', 'f']);
-    expect(left('$R1;;;$, LN:1:1.3').out).toEqual(['atom labels', 'LN']);
+    expect(left('(0,0,;1.5,0,;5,0,;6.5,0,),f:0.1,2.3').out).toEqual(['coordinates', 'fragment groups']);
+    expect(left('$R1;;;$, LN:1:1.3').out).toEqual(['atom labels', 'link nodes']);
   });
 });
