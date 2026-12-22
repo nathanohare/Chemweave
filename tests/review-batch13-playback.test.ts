@@ -41,7 +41,8 @@ vi.mock('../src/deck/animation', async (orig) => {
 });
 vi.mock('../src/links', async (orig) => ({
   ...(await orig<typeof import('../src/links')>()),
-  linkAtPoint: () => ({ link: 'https://example.org/' }),
+  // (only on the text's own box, as the real one)
+  linkAtPoint: (lay: { box: { x1: number; y1: number; x2: number; y2: number } }, _runs: unknown, x: number, y: number) => (x >= lay.box.x1 && x <= lay.box.x2 && y >= lay.box.y1 && y <= lay.box.y2 ? { link: 'https://example.org/' } : null),
 }));
 
 import { Doc } from '../src/model';

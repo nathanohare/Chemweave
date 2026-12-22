@@ -1192,12 +1192,12 @@ export function arrowPath(r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pi
 }
 
 /** Every arrow's line and head (worked out once for each version of the drawing). */
-const arrowLines = new WeakMap<Doc, { version: number; restores: number; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean; half: boolean }[] }>();
+const arrowLines = new WeakMap<Doc, { version: string; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean; half: boolean }[] }>();
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean; half: boolean }[] {
   const got = arrowLines.get(doc);
-  if (got && got.version === doc.version && got.restores === doc.restores) return got.lines;
+  if (got && got.version === doc.stamp) return got.lines;
   const lines = [...doc.arrows.values()].filter((r) => !isElbow(r) && arrowDrawn(doc, r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none', half: halfHead(r) }));
-  arrowLines.set(doc, { version: doc.version, restores: doc.restores, lines });
+  arrowLines.set(doc, { version: doc.stamp, lines });
   return lines;
 }
 
