@@ -286,6 +286,11 @@ describe('L5-09 ▸ data labels and the cells\' number format', () => {
     expect(chart().series[0]).toMatchObject({ labels: true, pieLabels: 'value' });
   });
 
+  it('of a pie keep the share where the format only writes a percent sign beside a typed number', () => {
+    for (const labelFmt of ['0"%"', '0\\%']) expect(words(pie({ labelFmt }))).toContain('72%');
+    expect(words(pie({ labelFmt: '0.00%' }))).toContain('72.00%');
+  });
+
   it('changed in Excel are taken from Excel, not from the copy kept here', async () => {
     const c = pie();
     c.sheet.setCharts([c.chart]);
@@ -300,7 +305,15 @@ describe('L5-09 ▸ data labels and the cells\' number format', () => {
     await addChart(pkg, 'word/document.xml', 'word', 1, { ...box, chart }, 300, 200);
     const file = editedZip(pkg.build(), /word\/charts\/chart1\.xml$/, (x) => x.replace(/(<c:val>.*?<c:formatCode>)General/g, '$10.000'));
     const got = readChart(new PackageReader(file), 'word/charts/chart1.xml', 300, 200)!;
-    expect(got.box.chart.series[0].labelFmt).toBe('0.000');
+    // (still linked: a format of its own would be saved as the labels' own)
+    expect(got.box.chart.series[0]).toMatchObject({ labels: true, sourceFmt: '0.000' });
+    expect(got.box.chart.series[0].labelFmt).toBeUndefined();
+    expect(boxData(got.box)[0].fmts?.[0]).toBe('0.000');
+    const again = new Package();
+    await addChart(again, 'word/document.xml', 'word', 1, got.box, 300, 200);
+    const part = strFromU8(unzipSync(again.build())['word/charts/chart1.xml']);
+    expect(part).not.toMatch(/<c:dLbls><c:numFmt/);
+    expect(part).toContain('<c:formatCode>0.000</c:formatCode>');
   });
 });
 
@@ -421,6 +434,12 @@ describe('L5-17 ▸ formulas in the labels of a chart', () => {
       expect(drawn(charted(ROWS, kind)).texts.some((t) => t.t === 'Q1')).toBe(true);
     });
   }
+
+  it('are drawn so for every series of a chart with many rows', () => {
+    const names = Array.from({ length: 12 }, (_, k) => `C${k + 2}H${2 * k + 6}O`);
+    const c = charted([['Run', ...names], ...Array.from({ length: 600 }, (_, r) => [`Run ${r}`, ...names.map(() => '1')])], 'line');
+    expect(chartData(c.wb, c.sheet, c.chart).map((d) => !!d.looks?.get(d.name))).toEqual(names.map(() => true));
+  });
 
   it('stay as typed where the cells do: AutoFormat off, or off for the cell', () => {
     const c = charted(ROWS, 'column');

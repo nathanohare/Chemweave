@@ -89,6 +89,8 @@ export interface Series {
   labelX?: boolean;
   /** An Excel number format for the labels (unset: the cells' own, as Excel's Linked to Source, and the axis's where the cells have none). */
   labelFmt?: string;
+  /** The format of the cells the labels show as a Word or PowerPoint chart's file keeps it (c:formatCode), for labels linked to their source: used where the cells here have none. */
+  sourceFmt?: string;
   /** Pie charts: what the labels hold, the numbers themselves or both (unset: each slice's percentage). */
   pieLabels?: 'value' | 'both';
   /**
@@ -583,6 +585,15 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
   const palette = chartPalette(chart);
   // (outer labels read for the whole chart, all its series together: MAX_LEVEL_LABELS)
   let budget = MAX_LEVEL_LABELS, chars = 0, looked = 0;
+  // (the series' names first, then each reference once for all its series, so long categories shared by many
+  // series don't use up what may be looked at)
+  const names = new Map<string, Piece[]>(), looksIn = new Map<string, Map<string, Piece[]>>();
+  for (const s of chart.series) if (nameIsRef(s)) looked += labelLooks(wb, s.name, home, names, MAX_LOOKS - looked);
+  const looksOfRef = (f: string): Map<string, Piece[]> => {
+    let m = looksIn.get(f);
+    if (!m) { looksIn.set(f, (m = new Map())); looked += labelLooks(wb, f, home, m, MAX_LOOKS - looked); }
+    return m;
+  };
   return chart.series.map((s, i) => {
     // (the number formats of the cells the labels show, for labels linked to their source: c:numFmt's
     // sourceLinked, ECMA-376 Part 1, 21.2.2)
@@ -606,9 +617,12 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     const room = Math.floor(budget / per);
     const outer = refs?.slice(0, MAX_OUTER_LEVELS);
     if (fmts.some((f) => f && !/^general$/i.test(f))) d.fmts = fmts;
+    else if (linked && s.sourceFmt) d.fmts = ys.map(() => s.sourceFmt);
     if (outer?.length) budget -= Math.min(room, outer.length) * per;
     const looks = new Map<string, Piece[]>();
-    for (const f of [nameIsRef(s) ? s.name : undefined, isXY(chart.kind) ? undefined : s.x, ...(outer ?? [])]) looked += labelLooks(wb, f, home, looks, MAX_LOOKS - looked);
+    const nameLook = nameIsRef(s) ? names.get(d.name) : undefined;
+    if (nameLook) looks.set(d.name, nameLook);
+    for (const f of [isXY(chart.kind) ? undefined : s.x, ...(outer ?? [])]) if (f) for (const [t, look] of looksOfRef(f)) if (!looks.has(t)) looks.set(t, look);
     if (looks.size) d.looks = looks;
     // (nor more than MAX_LEVEL_CHARS characters in all: many cells of one long shared text would be
     // written out in full for each when the chart is saved; a level past it kept without its labels, so the

@@ -324,6 +324,17 @@ describe('1579 ▸ wrapped text', () => {
     }
   });
 
+  it('keeps the subscripts of a formula that goes on to the next line', () => {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('Type', () => { s.setInput(0, 0, 'CH3CH2CH2CH2CH2CH2OH'); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { wrap: true, chem: true }); });
+    lines(r);
+    const cell = texts.find((t) => t.clip && t.text === 'CH')!.clip!;
+    const got = texts.filter((t) => t.clip && t.clip.x === cell.x && t.clip.y === cell.y).map((t) => t.text);
+    // (each number is a piece of its own, set lower, also the one a line starts with)
+    expect(got.join('')).toBe('CH3CH2CH2CH2CH2CH2OH');
+    expect(got.filter((t) => /\d/.test(t))).toEqual(['3', '2', '2', '2', '2', '2']);
+  });
+
   it('keeps characters whole, and copes with a very long word in a very narrow column', () => {
     const r = rig(), s = r.wb.sheet;
     r.wb.edit('Type', () => { s.setInput(0, 0, '\u{1F9EA}'.repeat(20)); s.setInput(1, 1, 'x'.repeat(32000)); s.setColWidth(1, 5); for (const c of [0, 1]) s.patchStyle({ r1: c, c1: c, r2: c, c2: c }, { wrap: true }); });

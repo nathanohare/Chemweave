@@ -300,7 +300,7 @@ function sourceFormats(chart: Chart, doc: Document): void {
   }
   for (const s of linked) {
     const code = codes.get((s.labelX ? s.x ?? '' : s.y).replace(/^=/, ''));
-    if (code) s.labelFmt = code;
+    if (code) s.sourceFmt = code;
   }
 }
 

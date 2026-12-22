@@ -1364,7 +1364,8 @@ function pieLabel(s: Series, d: SeriesData, j: number, share: number): string {
   const value = () => formatValue(d.ys[j], labelFormat(s, d, j)).text;
   if (s.pieLabels === 'value') return value();
   // (a format with a percent sign is the share's; any other would show it as a fraction)
-  if (!s.pieLabels && s.labelFmt?.includes('%')) return formatValue(share, s.labelFmt).text;
+  // (not one typed as text beside the number, 0"%" or 0\%)
+  if (!s.pieLabels && s.labelFmt?.replace(/"[^"]*"|\\./g, '').includes('%')) return formatValue(share, s.labelFmt).text;
   const pct = `${Math.round(share * 1000) / 10}%`;
   return s.pieLabels === 'both' ? `${value()}; ${pct}` : pct;
 }

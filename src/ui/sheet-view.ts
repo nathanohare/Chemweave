@@ -230,6 +230,19 @@ function selReach(sel: { range: Range; active: Cursor }): { r: number; c: number
   return { r: sel.range.r2 >= MAX_ROWS - 1 ? sel.active.r : sel.range.r2, c: sel.range.c2 >= MAX_COLS - 1 ? sel.active.c : sel.range.c2 };
 }
 
+/** The pieces of a text that `len` of its characters from `from` on are in, cut to them. */
+function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: number): ReturnType<typeof chemPieces> {
+  const out: ReturnType<typeof chemPieces> = [];
+  let at = 0;
+  for (const p of pieces) {
+    const text = p.text.slice(Math.max(0, from - at), Math.max(0, from + len - at));
+    if (text) out.push({ ...p, text });
+    at += p.text.length;
+    if (at >= from + len) break;
+  }
+  return out;
+}
+
 export class SheetView {
   wb: Workbook | null = null;
   zoom = 1;
@@ -2153,10 +2166,13 @@ export class SheetView {
       ctx.rect(x, y, w - 1, h - 1);
       ctx.clip();
       let at = 0;
+      const whole = style.chem && !looks ? this.pieces(text) : null;
+      const chem = whole && whole.map((p) => p.text).join('') === text ? whole : null;
       for (const line of lines) {
-        // where the line is in the text, for its runs' looks
-        const from = looks ? Math.max(at, text.indexOf(line, at)) : 0;
-        this.drawLine(line, style, x, w, pad, ty + lineH * 0.78, align, looks?.slice(from, from + line.length));
+        // where the line is in the text, for its runs' looks and its formulas' (a long formula goes on to the
+        // next line with its subscripts, which that line read by itself would not have)
+        const from = Math.max(at, text.indexOf(line, at));
+        this.drawLine(line, style, x, w, pad, ty + lineH * 0.78, align, looks?.slice(from, from + line.length), chem && !looks ? cutPieces(chem, from, line.length) : undefined);
         at = from + line.length;
         ty += lineH;
       }
@@ -2259,8 +2275,12 @@ export class SheetView {
   }
 
   private piecesWidth(text: string, style: CellStyle | undefined): number {
+    return this.widthOfPieces(this.pieces(text), style);
+  }
+
+  private widthOfPieces(pieces: ReturnType<typeof chemPieces>, style: CellStyle | undefined): number {
     let w = 0;
-    for (const p of this.pieces(text)) w += this.textWidth(p.text, this.font(style, this.zoom, p.pos, p.italic));
+    for (const p of pieces) w += this.textWidth(p.text, this.font(style, this.zoom, p.pos, p.italic));
     return w;
   }
 
@@ -2270,7 +2290,7 @@ export class SheetView {
     return w;
   }
 
-  private drawLine(text: string, style: CellStyle | undefined, x: number, w: number, pad: number, baseline: number, align: string, looks?: RunLook[]): void {
+  private drawLine(text: string, style: CellStyle | undefined, x: number, w: number, pad: number, baseline: number, align: string, looks?: RunLook[], chem?: ReturnType<typeof chemPieces>): void {
     const ctx = this.ctx;
     if (looks && looks.length === text.length) {
       const pieces = lookPieces(text, style, looks);
@@ -2299,8 +2319,8 @@ export class SheetView {
       ctx.fillText(text, tx, baseline);
       return;
     }
-    const pieces = this.pieces(text);
-    const tw = this.piecesWidth(text, style);
+    const pieces = chem ?? this.pieces(text);
+    const tw = this.widthOfPieces(pieces, style);
     let tx = align === 'right' ? x + w - pad - tw : align === 'center' ? x + (w - tw) / 2 : x + pad;
     const size = ((style.size ?? CELL_SIZE) * 96) / 72 * this.zoom;
     for (const p of pieces) {
