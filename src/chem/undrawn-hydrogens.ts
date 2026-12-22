@@ -22,6 +22,8 @@ export interface UndrawnH { atom: number; way: Vec }
 interface AcidLabel { label: string; z: number; side: -1 | 1; /** How many characters before the O or S that carries it. */ at: number }
 
 const heavyAtoms = (label: string, ext: number): string => labelGraph(label, ext)?.atoms.map((x) => x.z).filter((z) => z !== 1).sort((x, y) => x - y).join() ?? '';
+/** A carboxylate, as a label starts that is joined by its O. */
+const ACYL_O = 'O2C';
 /** The oxyacids whose formula doesn't show which atom the hydrogen is on. */
 const OXYACIDS: Record<string, string> = { HNO3: 'ONO2', H2SO4: 'OSO3H', H3PO4: 'OPO3H2', HCO2H: 'OCHO', HCOOH: 'OCHO' };
 const acids = new Map<string, AcidLabel | null>();
@@ -35,7 +37,7 @@ function acidLabel(label: string): AcidLabel | null {
   const tries: AcidLabel[] = [
     ...(OXYACIDS[t] ? [{ label: OXYACIDS[t], z: 8, side: /H$/.test(t) ? 1 : -1, at: /H$/.test(t) ? t.length - 2 : t.indexOf('O') } as AcidLabel] : []),
     ...(first ? [{ label: first[1], z: first[1][0] === 'S' ? 16 : 8, side: -1, at: 1 } as AcidLabel] : []),
-    ...(acyl ? [{ label: `O2C${acyl[1]}`, z: 8, side: 1, at: t.length - (t.endsWith('O2H') ? 3 : 2) } as AcidLabel] : []),
+    ...(acyl ? [{ label: `${ACYL_O}${acyl[1]}`, z: 8, side: 1, at: t.length - (t.endsWith('O2H') ? 3 : 2) } as AcidLabel] : []),
     ...(last ? [{ label: last[2] + last[1], z: last[2] === 'S' ? 16 : 8, side: 1, at: t.length - 2 } as AcidLabel] : []),
   ];
   const whole = heavyAtoms(t, 0);

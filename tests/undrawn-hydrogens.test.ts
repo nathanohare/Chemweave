@@ -45,6 +45,7 @@ describe('undrawn hydrogens', () => {
     expect(ask(6, 'CH3', 0, 1)).toEqual([false, false, true]);
   });
 
+  // (no source needed: each label is the same formula with its acid hydrogen taken off)
   it.each<[string, number, string, number, string | null, number]>([
     ['EtOH', 6, 'EtOH', 0, 'OEt', 8], ['HOAc', 6, 'HOAc', 0, 'OAc', 8], ['TsOH', 6, 'TsOH', 0, 'OTs', 8], ['CF3CO2H', 6, 'CF3CO2H', 0, 'O2CCF3', 8], ['HNO3', 7, 'HNO3', 0, 'ONO2', 8],
     ['H2O', 8, 'H2O', 0, null, 8], ['BH4-', 5, 'BH4-', 0, 'BH3-', 5], ['H3O+', 8, 'H3O+', 0, 'OH2+', 8], ['PhSH', 6, 'PhSH', 0, 'SPh', 16],
