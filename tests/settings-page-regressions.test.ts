@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as ai from '../src/ai/link';
+import { newmanTextSize } from '../src/design/newman';
 import { DEFAULT_NEWMAN_PREFS } from '../src/design/newman-prefs';
 import { STYLE_PRESETS } from '../src/drawing-styles';
 import type { Editor } from '../src/editor/editor';
@@ -187,8 +188,8 @@ it('uses the stereochemistry of the sample in all three chiral Newman settings p
   };
   const open = shell<() => Promise<void>>(`${shellFunction('linkRs')}\n${shellFunction('newmanSettingsPage')}`,
     'newmanSettingsPage', {
-      finishTyping: () => {}, doc: { shapes: new Map() }, editor: { newmanPreview }, paintDocBox: () => {},
-      newmanPrefs: { ...DEFAULT_NEWMAN_PREFS, look: { ...DEFAULT_NEWMAN_PREFS.look, rs: true } }, newmanSettings: show,
+      finishTyping: () => {}, doc: { shapes: new Map(), style: STYLE_PRESETS[0].style }, editor: { newmanPreview }, paintDocBox: () => {},
+      newmanTextSize, newmanPrefs: { ...DEFAULT_NEWMAN_PREFS, look: { ...DEFAULT_NEWMAN_PREFS.look, rs: true } }, newmanSettings: show,
     });
   await open();
   const chiral = newmanPreview.mock.calls.filter(([data]) => data.centres);
@@ -269,8 +270,8 @@ it('marks the butane torsion preview\'s minima and maxima where they are', async
   };
   const open = shell<() => Promise<void>>(`${shellFunction('linkRs')}\n${shellFunction('newmanSettingsPage')}`,
     'newmanSettingsPage', {
-      finishTyping: () => {}, doc: { shapes: new Map() }, editor: { torsionPreview }, paintDocBox: () => {},
-      newmanPrefs: DEFAULT_NEWMAN_PREFS, newmanSettings: show, sampleButane,
+      finishTyping: () => {}, doc: { shapes: new Map(), style: STYLE_PRESETS[0].style }, editor: { torsionPreview }, paintDocBox: () => {},
+      newmanTextSize, newmanPrefs: DEFAULT_NEWMAN_PREFS, newmanSettings: show, sampleButane,
     });
   await open();
   expect(torsionPreview).toHaveBeenCalledTimes(2);

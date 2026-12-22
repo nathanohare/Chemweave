@@ -2,7 +2,8 @@
 // pen in use (the Pen and the Highlighter each keep their own), and of the ink selected.
 
 import { inkOn } from '../design/diagrams';
-import { HIGHLIGHT_COLORS, INK_WIDTHS, PEN_COLORS, SNAP_TIP, type InkLook, type InkPen } from '../design/ink';
+import { HIGHLIGHT_COLORS, INK_WIDTHS, PEN_COLORS, CONVERT_TIP, SNAP_TIP, type InkLook, type InkPen } from '../design/ink';
+import { ICONS } from '../icons';
 
 export interface InkOptionsHost {
   /** The pen the options are for now (the one picked, the one the selected ink was drawn with, or the last used), and how it draws. */
@@ -11,6 +12,9 @@ export interface InkOptionsHost {
   /** Snap to Text: whether the Highlighter colors the text, cells, atoms and bonds it is drawn over, instead of drawing a line. */
   snap(): boolean;
   setSnap(on: boolean): void;
+  /** Whether ink is selected that Convert Ink with AI can read, with a model linked. */
+  canConvert(): boolean;
+  convert(): void;
 }
 
 const NAMES: Record<string, string> = {
@@ -50,10 +54,17 @@ export function inkOptions(row: HTMLElement, host: InkOptionsHost): () => void {
   snap.title = SNAP_TIP;
   snap.setAttribute('aria-label', 'Snap to Text');
   snap.addEventListener('click', () => host.setSnap(!host.snap()));
-  row.append(swatches, width.l, clear.l);
+  const convert = document.createElement('button');
+  convert.type = 'button';
+  convert.className = 'ink-convert';
+  convert.innerHTML = `${ICONS['ink-convert']}<span>Convert with AI</span>`;
+  convert.title = CONVERT_TIP;
+  convert.addEventListener('click', () => host.convert());
+  row.append(swatches, width.l, clear.l, convert);
 
   let shown = '';
   const show = () => {
+    convert.hidden = !host.canConvert();
     const { pen, look } = host.now();
     const on = host.snap(), key = JSON.stringify([pen, look, on]);
     if (key === shown) return;

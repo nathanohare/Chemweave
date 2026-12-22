@@ -270,7 +270,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       return j.kind === 'fused' && (k === (at0 - 1 + n) % n || k === (at0 + Math.max(2, j.span ?? 2) - 1) % n);
     });
     spec.loops.forEach((loop, li) => {
-      const y = li * 12 * L;
+      const y = li * 24 * L;
       const j = joinOf(li);
       const n = loop.stations.length;
       // the species a loop takes from the one it is joined to: one shared, or a stretch of them
@@ -315,7 +315,8 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
         scope.arrows.add(r.id);
         arrows.push(r.id);
       });
-      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 3 * L, loop.middleParts).id);
+      // (well above the row: nearer, a wide name such as Pd(II)/Pd(IV) was read as written over a step's arrow)
+      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 6 * L, loop.middleParts).id);
       refs.push(ref);
       stepArrows.push(arrows);
     });
