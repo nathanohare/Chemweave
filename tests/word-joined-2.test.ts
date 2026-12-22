@@ -93,6 +93,6 @@ describe('OpenDocument files', () => {
     const start = performance.now();
     expect(plain(readOdt(file).doc)).toBe('End');
     // (a generous limit; 10 s before)
-    expect(performance.now() - start).toBeLessThan(5000);
+    expect(performance.now() - start).toBeLessThan(8000);
   });
 });

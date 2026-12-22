@@ -194,7 +194,8 @@ describe('the drawing taken out of a hostile SVG', () => {
       doc.edit('x', () => doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 30, y2: 20, src: `data:image/svg+xml;base64,${btoa(text)}` } as never));
       return drawingSvg(doc, null);
     };
-    expect(ms(() => copy(many(64_000, () => '<svg width="1" '))), 'many openings').toBeLessThan(800);
+    // (more each time, so slow code is stopped at a size it still gets through)
+    for (const n of [500, 1_000, 8_000, 32_000, 64_000]) expect(ms(() => copy(many(n, () => '<svg width="1" '))), `${n} openings`).toBeLessThan(800);
     expect(copy('<svg a=">" width="3" height="4"><svg width="1" height="1"/></svg>')).toBe('<svg a=">" width="30pt" height="20pt"><svg width="1" height="1"/></svg>');
     expect(copy('<svg height="4" width="3"/>')).toBe('<svg height="20pt" width="30pt"/>');
   }, 60_000);
