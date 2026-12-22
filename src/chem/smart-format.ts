@@ -37,13 +37,16 @@ export interface SmartFormat {
   /** Arrow before its text starts, and between the text's end and the head. */
   lead?: number;
   headGap?: number;
+  /** Size of the Results text, when a resize kept it apart from the conditions' size (else as textSize). */
+  resultsSize?: number;
 }
 
-const NUMS = ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;
+// duplicate-ok: the numbers kept in a scheme's format, where settings-previews.ts lists the parts a preview points out
+const NUMS = ['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;
 /** The spacing a resized scheme writes out (scaled), so the next layout doesn't snap it back. */
 export const SPACING_FORMAT = ['arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;
 /** Sizes that can't be nothing (text of size 0, a line no width, an arrow or its head no length), unlike a gap. */
-export const NONZERO_FORMAT = new Set<keyof SmartFormat>(['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength']);
+export const NONZERO_FORMAT = new Set<keyof SmartFormat>(['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength', 'arrowLength']);
 const HEADS = new Set(['solid', 'hollow', 'angle']);
 
 /** A scheme format from a file: only what makes sense, or undefined when nothing is set. */
@@ -57,6 +60,8 @@ export function cleanFormat(raw: unknown): SmartFormat | undefined {
     if (typeof v === 'number' && isFinite(v) && (NONZERO_FORMAT.has(k) ? v > 0 : v >= 0) && v <= 500) out[k] = v;
   }
   if (typeof r.headType === 'string' && HEADS.has(r.headType)) out.headType = r.headType as Arrow['headType'];
+  // (it only says how the Results text differs from the conditions)
+  if (out.textSize === undefined) delete out.resultsSize;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -92,7 +97,7 @@ export function restyleSmart(
   frameId: number,
   f: SmartFormat | undefined,
   parts: { species: number[]; conditions: number[] },
-  resultsSize = f?.textSize,
+  resultsSize = f?.resultsSize ?? f?.textSize,
 ): void {
   if (!f) return;
   const fr = doc.shapes.get(frameId)?.frame;
@@ -131,6 +136,7 @@ export function formatDefaults(doc: Doc): Required<SmartFormat> {
     font: st.captionFont,
     speciesSize: st.captionSize,
     textSize: st.arrowTextSize ?? p.textSize ?? st.captionSize,
+    resultsSize: st.resultsTextSize ?? st.arrowTextSize ?? p.textSize ?? st.captionSize,
     arrowWidth: st.arrowWidth ?? st.lineWidth,
     headType: 'solid',
     headLength: Math.round((st.arrowHeadLength ?? st.lineWidth * 10) * 10) / 10,
