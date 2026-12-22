@@ -1484,6 +1484,12 @@ export class DocumentMode {
         // what is typed after the number isn't raised like it
         f.ed.setStyle({ sup: undefined });
       }
+      // (one numbered in a table's cell: to its number there)
+      else if (at === undefined && f.t.objects[id]?.kind === 'note') {
+        const cell = cellHolding(f.t, id), tb = cell ? f.t.objects[cell.id] : undefined;
+        const from = cell && tb?.kind === 'table' ? objectOffsets(tb.table.rows[cell.r][cell.c].runs).get(id) : undefined;
+        if (cell && from !== undefined && this.startCell(cell.id, cell.r, cell.c)) { f.textEd.setCaret(from + 1); f.textEd.setStyle({ sup: undefined }); }
+      }
       else if (at !== undefined && beside) f.ed.setCaret(at + 1);
       else if (at !== undefined) f.ed.select(at, at + 1);
     }
@@ -3923,7 +3929,7 @@ export class DocumentMode {
       if (f.box?.hf) {
         e.preventDefault();
         // in a header or footer: the word (or its figure) was picked; in the document's text: back to it, the caret there
-        if (this.view.hfAt(e.clientX, e.clientY) || this.figureInHf(this.view.toDoc(e.clientX, e.clientY)) !== null) return;
+        if (this.view.hfAt(e.clientX, e.clientY) || this.figureInHf(e) !== null) return;
         this.stopBox();
         const p = this.view.toDoc(e.clientX, e.clientY);
         f.ed.setCaret(placeAt(f.layout().text, p.x, p.y));
@@ -4016,7 +4022,7 @@ export class DocumentMode {
       // a box typed in stays only when the pointer is in it: on the body's text, the menu is about the body (as a click there leaves the box)
       const box = this.file.box;
       if (box) {
-        const inside = box.hf ? !!this.view.hfAt(e.clientX, e.clientY) || this.figureInHf(p) !== null
+        const inside = box.hf ? !!this.view.hfAt(e.clientX, e.clientY) || this.figureInHf(e) !== null
           : box.cell ? !!cell && cell.id === box.id && cell.r === box.cell.r && cell.c === box.cell.c : this.objectAt(e.clientX, e.clientY) === box.id;
         if (!inside) this.stopBox();
       }
@@ -4024,7 +4030,7 @@ export class DocumentMode {
       const into = this.file.box ? this.file.box.ed.layout() : this.file.layout().text;
       const o = offsetAt(into, p.x, p.y);
       // (the Menu key's event is the typing field's: that menu is about the selection as it is)
-      if (e.target !== this.ta) this.stayPut(() => this.pointMenuAt(this.file?.box?.hf ? this.figureInHf(p) : hit, p));
+      if (e.target !== this.ta) this.stayPut(() => this.pointMenuAt(this.file?.box?.hf ? this.figureInHf(e) : hit, p));
       if (this.contextMenu(o, e.clientX, e.clientY)) e.preventDefault();
     });
   }
@@ -4089,17 +4095,19 @@ export class DocumentMode {
   }
 
   /**
-   * The figure of the header or footer being typed into under a point in the document: the one on top, and
-   * one behind the text only away from its text.
+   * The figure of the header or footer being typed into under a point (client coordinates): the one on top, and
+   * one behind the text (a watermark) only in the header or footer itself, away from its text.
    */
-  private figureInHf(p: { x: number; y: number }): number | null {
+  private figureInHf(e: { clientX: number; clientY: number }): number | null {
     const f = this.file, at = f?.box?.hf;
+    const p = this.view.toDoc(e.clientX, e.clientY);
     const h = at ? f.layout().hfs.find((x) => x.page === at.page && x.kind === at.kind) : undefined;
     if (!h) return null;
     const hit = h.objects.filter((o) => p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h).reverse();
     const top = hit.find((o) => o.wrap && o.wrap !== 'behind') ?? hit.find((o) => !o.wrap);
     if (top) return top.id;
-    if (h.whole.lines.some((l) => p.y >= l.y - (l.above ?? l.ascent) && p.y <= l.y + (l.below ?? l.descent) && p.x >= l.x && p.x <= l.x + l.width)) return null;
+    const area = this.view.hfAt(e.clientX, e.clientY);
+    if (area?.page !== at!.page || area.kind !== at!.kind || h.whole.lines.some((l) => p.y >= l.y - (l.above ?? l.ascent) && p.y <= l.y + (l.below ?? l.descent) && p.x >= l.x && p.x <= l.x + l.width)) return null;
     return hit[0]?.id ?? null;
   }
 
@@ -4155,7 +4163,7 @@ export class DocumentMode {
       const at = this.view.hfAt(e.clientX, e.clientY);
       if (at && (at.page !== f.box.hf.page || at.kind !== f.box.hf.kind)) this.startHf(at.page, at.kind);
       // a figure in it is picked (also one floating out over the page's text)
-      const under = e.shiftKey ? null : this.figureInHf(p), bed = f.box!.ed;
+      const under = e.shiftKey ? null : this.figureInHf(e), bed = f.box!.ed;
       const from = under !== null ? objectOffsets(bed.t.runs).get(under) : undefined;
       if (from !== undefined) { bed.select(from, from + 1); this.changed('selection'); return; }
       if (!at) return;
@@ -4367,7 +4375,7 @@ export class DocumentMode {
       // typing into a header or footer: the document's text can't be typed into meanwhile
       if (f.box?.hf) {
         if (this.view.scroller.title) this.view.scroller.title = '';
-        this.view.scroller.style.cursor = this.figureInHf(p) !== null ? 'default' : this.view.hfAt(e.clientX, e.clientY) ? IBEAM : 'default';
+        this.view.scroller.style.cursor = this.figureInHf(e) !== null ? 'default' : this.view.hfAt(e.clientX, e.clientY) ? IBEAM : 'default';
         return;
       }
       // a figure under the pointer shows its area in light grey
@@ -5388,7 +5396,12 @@ export class DocumentMode {
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))
-      && !(!f.box.hf && (MARK_COMMANDS.test(cmd) || (PICKED_COMMANDS.test(cmd) && this.pickedObject() !== null))) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
+      && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !(PICKED_COMMANDS.test(cmd) && this.pickedObject() !== null) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) {
+      // (a command on the figure selected in a header never works on one selected in the text before)
+      const figure = f.box.hf && this.pickedObject() !== null;
+      this.stopBox('beside');
+      if (figure && this.pickedObject() !== null) f.ed.setCaret(f.ed.end);
+    }
     if (BLOCK_COMMANDS.test(cmd)) {
       let ran = false;
       if (this.onBlock(() => { ran = this.run(cmd); })) return ran;

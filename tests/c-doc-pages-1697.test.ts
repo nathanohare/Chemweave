@@ -82,6 +82,22 @@ describe('notes numbered in a table cell', () => {
   });
 });
 
+describe('a merged cell whose later row has a footnote', () => {
+  it('stays on one page with the rows it spans', () => {
+    const d = newDocument(), look = runStyleOf(d.styles.Normal);
+    const cell = (text: string, extra: object = {}) => ({ ...textOf(d, [[text]]), ...extra });
+    const spans = { kind: 'table', table: { cols: [100, 100], rows: [[cell('a', { rowSpan: 3 }), cell('b')], [{ runs: [{ ...look, text: '' }] }, cell('c')], [{ runs: [{ ...look, text: '' }] }, cell('d#2')]] } } as never;
+    const seen = new Set<string>();
+    for (let above = LINES - 12; above < LINES; above++) {
+      const lay = layouter().layout(docOf([...many(above), ['#1'], ['end']], { 1: spans, 2: note(words(20)) }));
+      const pages = lay.tables.get(1)!.rows.map((x) => x.page);
+      expect(new Set(pages).size).toBe(1);
+      seen.add(pages.join());
+    }
+    expect(seen.size).toBe(2);
+  });
+});
+
 describe('Keep Lines Together with a footnote', () => {
   it('sends the paragraph to the next page when only its note does not fit', () => {
     const t = docOf([...many(LINES - 7), [`${words(40)}#1`, { keepLines: true }]], { 1: note(words(20)) });
@@ -99,6 +115,12 @@ describe('Keep with Next before a Keep Lines Together paragraph', () => {
     expect(pagesOf(lay, LINES - 3).length).toBeGreaterThan(3);
     expect(pageOf(lay, LINES - 3)).toBe(1);
     expect(pageOf(lay, LINES - 4)).toBe(1);
+  });
+  it('is not left alone when both together are taller than a page', () => {
+    const own = LINES - 1, lines = Array.from({ length: LINES }, () => words(9)).join(' ');
+    const lay = layouter().layout(docOf([...many(own - 1), ['Heading', { keepNext: true }], [lines, { keepLines: true }]]));
+    const text = pagesOf(lay, own);
+    expect(pageOf(lay, own - 1)).toBe(text[0]);
   });
 });
 
@@ -162,6 +184,14 @@ describe('the width of a picture in a header', () => {
   });
 });
 
+describe('the width Fit Columns gives a floating picture in a cell', () => {
+  it('is none for one in front of the text, and its own for one the text goes round', () => {
+    const L = layouter();
+    const width = (wrap: Float['wrap']) => { const t = docOf([['x']], { 2: picture(120, 60, { float: float({ wrap }) }) }); L.layout(t); return L.naturalWidth(t, textOf(t, [['a#2b']]).runs, undefined); };
+    expect(width('square') - width('front')).toBeCloseTo(120, 3);
+  });
+});
+
 describe('a floating picture in a table cell', () => {
   const cell = (wrap: Float['wrap']) => {
     const L = layouter(), lay = L.layout(docOf([['above'], ['#1']], { 1: table(['a#2b']), 2: picture(40, 60, { float: float({ wrap }) }) }));
@@ -204,6 +234,9 @@ describe('a plain header too long for a line', () => {
     expect(new Set(out.map((d) => Math.round(d.y))).size).toBeGreaterThan(1);
     for (const d of out) { expect(d.x).toBeGreaterThanOrEqual(49.9); expect(d.x).toBeLessThan(290); }
   });
+  it('keeps a long right part between the margins', () => {
+    for (const d of drawn(['', '', words(14)])) expect(d.x).toBeGreaterThanOrEqual(49.9);
+  });
   it('ends a long footer where a short one ends', () => {
     const long = drawn(['', '', ''], [words(12), 'Middle', 'Right']), short = drawn(['', '', ''], ['Left', '', '']);
     expect(Math.abs(Math.max(...long.map((d) => d.y)) - short[0].y)).toBeLessThan(3);
@@ -231,6 +264,16 @@ describe('the bars beside tracked changes in the views without pages', () => {
     expect(bars[0].y).toBeCloseTo(line.y - (line.above ?? line.ascent), 3);
     dm.show(null);
   }, 60000);
+});
+
+describe('a change in a header', () => {
+  it('has no bar in the views without pages, which show no headers', async () => {
+    const { screenText } = await import('../src/document/doc-views');
+    const t = withHf('header', [['x']], {});
+    t.hf.bodies!.header!.runs = [{ text: 'new', rev: revText({ kind: 'ins', author: 'Researcher', date: '2026-10-14T21:00:00Z' }) }];
+    expect(layouter().layout(t).changeBars).toHaveLength(1);
+    expect(layouter().layout(screenText(t, { kind: 'draft' })).changeBars).toEqual([]);
+  });
 });
 
 describe('the ruler of a right-to-left paragraph', () => {
@@ -267,22 +310,70 @@ describe('a click on a picture in the header being typed into', () => {
     el.releasePointerCapture ??= () => undefined;
   });
   afterEach(() => { vi.restoreAllMocks(); });
-  it('picks it, and Delete takes it out of the header', async () => {
-    const { dm, f } = await docMode({ runs: [{ text: 'body' }], paras: [{}], objects: { 1: picture(40, 20) } });
+  /** Document mode with a header of `Lab ` and picture 1, typed into, the pointer always at `at`. */
+  async function inHeader(pic: DocObject, extra: Partial<DocText> = {}, calls: Record<string, unknown> = {}) {
+    const { dm, f } = await docMode({ runs: [{ text: 'body' }], paras: [{}], ...extra, objects: { ...extra.objects, 1: pic } }, calls);
     f.ed.update({ ...f.t, hf: { ...f.t.hf, bodies: { header: { runs: [{ text: 'Lab ' }, objectRun(1, {})], paras: [{}] } } } } as DocText, 'header');
-    const m = dm as unknown as { startHf(page: number, kind: string): boolean; pointerDown(e: PointerEvent): void; pickedObject(): number | null; view: { toDoc: unknown; hfAt: unknown; scroller: HTMLElement } };
+    const m = dm as unknown as { startHf(page: number, kind: string): boolean; startBox(id: number): boolean; stopBox(then: boolean): void; run(cmd: string): boolean; pointerDown(e: PointerEvent): void; pickedObject(): number | null; view: { scroller: HTMLElement } };
+    Object.defineProperties(m.view.scroller, { clientWidth: { value: 1000 }, clientHeight: { value: 1000 } });
+    const point = (x: number, y: number, inside: boolean) => {
+      vi.spyOn(m.view as never, 'toDoc').mockReturnValue({ x, y } as never);
+      vi.spyOn(m.view as never, 'hfAt').mockReturnValue((inside ? { page: 0, kind: 'header' } : null) as never);
+    };
+    const press = () => m.pointerDown(Object.assign(new MouseEvent('pointerdown', { button: 0, clientX: 5, clientY: 5 }), { pointerId: 1, isPrimary: true, pointerType: 'mouse' }) as never);
+    return { dm, f, m, point, press };
+  }
+  it('selects it, and Delete takes it out of the header', async () => {
+    const { dm, f, m, point, press } = await inHeader(picture(40, 20));
     expect(m.startHf(0, 'header')).toBe(true);
     const o = f.layout().hfs[0].objects[0];
-    vi.spyOn(m.view as never, 'toDoc').mockReturnValue({ x: o.x + 5, y: o.y + 5 } as never);
-    vi.spyOn(m.view as never, 'hfAt').mockReturnValue({ page: 0, kind: 'header' } as never);
-    Object.defineProperties(m.view.scroller, { clientWidth: { value: 1000 }, clientHeight: { value: 1000 } });
-    m.pointerDown(Object.assign(new MouseEvent('pointerdown', { button: 0, clientX: 5, clientY: 5 }), { pointerId: 1, isPrimary: true, pointerType: 'mouse' }) as never);
+    point(o.x + 5, o.y + 5, true);
+    press();
     expect(m.pickedObject()).toBe(1);
     f.textEd.replaceSelection([]);
     f.endBox();
     const left = f.t.hf.bodies?.header?.runs ?? [{ text: f.t.hf.header[0] }];
     expect(left.map((r) => r.text).join('')).toBe('Lab ');
     expect(left.some((r) => 'obj' in r && r.obj !== undefined)).toBe(false);
+    dm.show(null);
+  }, 60000);
+
+  it('has Picture Format commands work on it, not on a picture selected in the text before', async () => {
+    const fx = { bright: 0.2 };
+    const { dm, f, m, point, press } = await inHeader(picture(40, 20, { fx }), { runs: [objectRun(2, {})], objects: { 2: picture(30, 30, { fx }) } });
+    f.ed.select(0, 1);
+    expect(m.pickedObject()).toBe(2);
+    m.startHf(0, 'header');
+    const o = f.layout().hfs[0].objects[0];
+    point(o.x + 5, o.y + 5, true);
+    press();
+    m.run('pic-reset');
+    expect((f.t.objects[1] as { fx?: object }).fx).toBeUndefined();
+    expect((f.t.objects[2] as { fx?: object }).fx).toEqual(fx);
+    expect(f.box?.hf).toBeDefined();
+    f.ed.undo();
+    expect((f.t.objects[1] as { fx?: object }).fx).toEqual(fx);
+    dm.show(null);
+  }, 60000);
+
+  it('leaves a watermark behind the page\'s text alone outside the header', async () => {
+    const { dm, f, m, point, press } = await inHeader(picture(400, 400, { float: float({ wrap: 'behind' }) }));
+    m.startHf(0, 'header');
+    const o = f.layout().hfs[0].objects[0];
+    point(o.x + 200, o.y + 300, false);
+    press();
+    expect(m.pickedObject()).toBeNull();
+    m.view.scroller.dispatchEvent(new MouseEvent('dblclick', { clientX: 5, clientY: 5, bubbles: true }));
+    expect(f.box).toBeNull();
+    dm.show(null);
+  }, 60000);
+
+  it('and Escape in a footnote numbered in a cell goes to its number there', async () => {
+    const { dm, f, m } = await inHeader(picture(40, 20), { runs: [objectRun(3, {})], objects: { 3: table(['ab#4c']), 4: note('foot') } });
+    expect(m.startBox(4)).toBe(true);
+    m.stopBox(true);
+    expect(f.box?.cell).toEqual({ r: 0, c: 0 });
+    expect(f.textEd.start).toBe(3);
     dm.show(null);
   }, 60000);
 });

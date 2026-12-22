@@ -8,6 +8,6 @@ Fixed: Document: a picture in a header or footer is now as wide as the margins o
 Fixed: Document: a picture said to float in a table's cell, with text round it or above and below it, now has room in its line there and no longer covers the text over it.
 Fixed: Document: a picture as wide as the text with a frame or shadow now fits between the margins with its frame.
 Fixed: Document: a header or footer too long for one line now goes on to a second line, and its middle and right parts no longer run off the page.
-Fixed: Document: a picture in the header or footer being typed into can now be picked with a click, to copy or delete it.
+Fixed: Document: a picture in the header or footer being typed into can now be selected with a click, to copy, delete or format it.
 Fixed: Document: Draft, Web Layout and Outline now show the bars beside lines with tracked changes.
 Fixed: Document: the ruler now measures from the right margin in a right-to-left paragraph, with its indents and tab stops where they are in the text.

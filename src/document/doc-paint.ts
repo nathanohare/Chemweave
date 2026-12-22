@@ -81,7 +81,7 @@ export function drawHeaderFooter(ctx: CanvasRenderingContext2D, t: DocText, p: P
     const own = parts.filter((x) => x.where === where);
     let end = -Infinity;
     for (const x of own) end = Math.max(end, placeOf(x)) + x.w;
-    if (W < 36 || end <= p.x + p.w - pg.right + 0.5) continue;
+    if (W < 36 || (end <= p.x + p.w - pg.right + 0.5 && own.every((x) => placeOf(x) >= p.x + pg.left - 0.5))) continue;
     wrapped.add(where);
     const zones = (['left', 'center', 'right'] as const).map((a) => own.find((x) => x.align === a)?.text ?? '') as [string, string, string];
     const body = bodyFromZones(zones, -1, '', { font: styleOf(t, undefined).font, size: own[0].size }, W, () => 0);

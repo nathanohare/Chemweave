@@ -415,6 +415,12 @@ export function shownSize(own: { w: number; h: number }, scale: number | undefin
   return { w, h };
 }
 
+/** Whether a figure takes no room in a table cell's text: one in front of or behind the text, or hidden. */
+function noRoomInCell(o: DocObject | undefined): boolean {
+  const fl = floatOf(o);
+  return !!fl && (!!fl.hidden || (fl.wrap !== 'square' && fl.wrap !== 'topBottom'));
+}
+
 /** What the text keeps clear of round a floating figure whose box is at (x, y), `w` by `h`: with the distances it keeps from the text. */
 function keptClear(fl: Float, x: number, y: number, w: number, h: number): WrapRect {
   const g = floatGaps(fl);
@@ -547,6 +553,7 @@ export class DocLayouter {
       const o = t.objects[id];
       const k = o && (o.kind === 'drawing' || o.kind === 'picture') ? pictureScale(o.scale) : 1;
       const own = o?.kind === 'drawing' ? drawingOwnSize(o, () => this.deps.drawingSize(o.contents, t.drawingStyle)) : o?.kind === 'picture' ? { w: o.w, h: o.h } : null;
+      if (own && noRoomInCell(o)) return { w: 0, ascent: 0 };
       if (own) {
         const [l, tp, r, b] = lookExtent(lookOf(o));
         return { w: own.w * k + l + r, ascent: own.h * k + tp, descent: b };
@@ -823,10 +830,7 @@ export class DocLayouter {
     };
     // (nothing floats in a table's cell, as in a text box or note: a figure said to, with text round it or above and
     // below it, takes its room in its line there; one in front of or behind the text takes none, as in the text)
-    const inCell = (id: number): InlineBox | null => {
-      const fl = floatOf(t.objects[id]);
-      return fl && !fl.hidden && (fl.wrap === 'square' || fl.wrap === 'topBottom') ? figureRoom(t, sizes, id) ?? inline(id) : inline(id);
-    };
+    const inCell = (id: number): InlineBox | null => (floating(id) && !noRoomInCell(t.objects[id]) ? figureRoom(t, sizes, id) : null) ?? inline(id);
     // each table's cells laid out, and its rows' heights
     const tables = new Map<number, TableBox>();
     const N = t.styles.Normal ?? styleOf(t, {});
@@ -1123,7 +1127,8 @@ export class DocLayouter {
           if (i === 0 || broken[i]) return false;
           const q = paras[l.para] ?? {};
           if (opens[i]) return !!paras[run[i - 1].para]?.keepNext;
-          return !!q.keepLines || (!q.noWidow && (opens[i - 1] || i + 1 === run.length || opens[i + 1]));
+          // (a table's rows are not lines of text)
+          return !!q.keepLines || (l.row === undefined && run[i - 1].row === undefined && !q.noWidow && (opens[i - 1] || i + 1 === run.length || opens[i + 1]));
         });
         const groups = (): { h: number; ids: number[] }[] => {
           const out: { h: number; ids: number[] }[] = [];
@@ -1211,6 +1216,23 @@ export class DocLayouter {
      */
     const startLines = (q: ParaStyle, ls: LaidLine[]): number =>
       q.noWidow || ls[0]?.row !== undefined ? 1 : ls.length === 3 && ls.every((l) => l.block === undefined) && sum(ls.map(heightOf)) <= textH ? 3 : 2;
+    /**
+     * Whether a paragraph with Keep Lines Together can be on one page with the headings kept with it: where it
+     * can't, it is split, so the last of them isn't left alone.
+     */
+    const wholeWithHeads = (p: number): boolean => {
+      const ids: number[] = [];
+      let need = 0;
+      for (let q = p; q >= 0; q--) {
+        if (q < p && (!paras[q].keepNext || startsAnew(q + 1))) return true;
+        // (one taller than a page goes by the rule for such a paragraph; what is left of it is kept with nothing)
+        const own = sum(laid[q].lines.map(heightOf)), feet = laid[q].lines.flatMap(lineFeet);
+        ids.push(...feet);
+        need += own + (q < p ? (paras[q].spaceAfter ?? 0) + (paras[q + 1].spaceBefore ?? 0) : 0);
+        if (need + noteArea(ids) > textH) return q === p && own <= textH;
+      }
+      return true;
+    };
     /** A paragraph that starts a page or column whatever is above it: nothing is kept with it. */
     const startsAnew = (q: number): boolean => {
       const s = secOf[q] ?? 0;
@@ -1297,7 +1319,7 @@ export class DocLayouter {
             const next = laid[q].lines;
             const more = q < last && !!paras[q].keepNext && q + 1 < n && !startsAnew(q + 1);
             // (all of one with Keep Lines Together, which goes to the next page whole)
-            const whole = !!paras[q].keepLines && sum(next.map(heightOf)) + noteArea(next.flatMap(lineFeet)) <= textH;
+            const whole = !!paras[q].keepLines && wholeWithHeads(q);
             const part = more || whole ? next : next.slice(0, startLines(paras[q], next));
             need += (paras[q].spaceBefore ?? 0) + Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom ? bRoom.above[q] + bRoom.below[q] : 0) : 0);
             ids.push(...part.flatMap(lineFeet));
@@ -1314,7 +1336,7 @@ export class DocLayouter {
       }
       // Keep lines together (Word's): a paragraph that won't fit in what is left of the page goes
       // to the next one whole, unless it is taller than a page
-      if (ps.keepLines && canMove()) {
+      if (ps.keepLines && canMove() && wholeWithHeads(p)) {
         const need = before() + sum(hs), ids = pl.flatMap(lineFeet);
         // (with its footnotes, unless they take it past a page: then as if it had none)
         const own = need + noteArea(ids) <= textH ? ids : [];
@@ -1432,7 +1454,9 @@ export class DocLayouter {
           const to = kept.groups.get(row);
           if (to !== undefined) {
             const need = sum(hs.slice(i, i + to - row));
-            while (canMove() && need <= textH && cursor + need > textH - footArea(ft) + 0.01) { nextColumn(); onPage = 0; }
+            // (with the notes of all of them, unless they take the rows past a page)
+            const all = pl.slice(i, i + to - row).flatMap(lineFeet), ids = need + noteArea(all) <= textH ? all : ft;
+            while (canMove() && need <= textH && cursor + need > textH - footArea(ids) + 0.01) { nextColumn(); onPage = 0; }
           }
         }
         let stay = false;
@@ -1677,9 +1701,11 @@ export class DocLayouter {
           const fl = g.obj !== undefined && !g.hidden ? floatOf(t.objects[g.obj]) : undefined, s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
           return fl && s && !fl.hidden && (fl.wrap === 'square' || fl.wrap === 'topBottom') ? [{ id: g.obj!, fl, s }] : [];
         }));
+        let top = topOf(h);
         if (parts.some((q) => 'lay' in q && floatsIn(q.lay).length)) for (let pass = 0; pass < 3; pass++) {
           const rects: WrapRect[] = [];
-          let at = topOf(h), tall = 0;
+          top = topOf(h);
+          let at = top, tall = 0;
           parts.forEach((q, i) => {
             if (!('lay' in q)) { const th = sum(q.tb.hs); at += th; tall += th; return; }
             at += q.before;
@@ -1705,7 +1731,8 @@ export class DocLayouter {
           h = tall;
           if (settled || kind === 'header') break;
         }
-        let y = pg.top + topOf(h);
+        // (one that never settles stays where its text was last laid out for, clear of its figures)
+        let y = pg.top + top;
         const placed: PlacedHf = { page: pg.index, kind, key, whole: { lines: [], boxWidth: W, box: { x1: x0, y1: y, x2: x0 + W, y2: y }, length: rt.plainText(body.runs).length, measure: this.deps.measure }, texts: [], tables: [], objects: [] };
         // where each paragraph starts in the whole text
         const starts: number[] = [];
