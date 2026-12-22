@@ -172,8 +172,12 @@ describe('a reagent whose equivalents need a word', () => {
 
   it('says it for Oxone written before the arrow too', async () => {
     const doc = new Doc();
-    const cap = caption(doc, 'Oxone');
-    const rows = await stoichRows(doc, [{ role: 'Starting material', cap, atoms: [], species: [] }] as unknown as StepMember[], analyze);
-    expect(rows[0].equivNote).toContain('2 equiv of KHSO₅');
+    for (const text of ['Oxone', 'Oxone®', 'Oxone™', '1. Oxone']) {
+      const cap = caption(doc, text);
+      const rows = await stoichRows(doc, [{ role: 'Starting material', cap, atoms: [], species: [] }] as unknown as StepMember[], analyze);
+      expect([text, rows[0].equivNote]).toEqual([text, expect.stringContaining('2 equiv of KHSO₅')]);
+    }
+    const rows = await stoichRows(doc, [{ role: 'Conditions', cap: caption(doc, 'Oxone®, NaHCO3'), atoms: [], species: [] }] as unknown as StepMember[], analyze);
+    expect(rows[0]).toMatchObject({ name: 'Oxone®', equivNote: expect.stringContaining('KHSO₅') });
   });
 });

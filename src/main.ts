@@ -5515,7 +5515,8 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   const made: number[] = [];
   // (a yield under a structure already: the number goes below it, or above it, as Number Compounds puts it)
   const items = schemeItems(doc, m), textsOf = textsUnder(items, doc, doc.style.bondLength);
-  const standing = (f: ReadonlySet<number>) => { const it = items.find((x) => x.atoms.some((a) => f.has(a))); return it && textsOf(it); };
+  // (under the ion the ID goes under, the largest of a salt's)
+  const standing = (f: Set<number>) => { const by = attachedAtoms(doc, { atoms: [...f], role }), it = items.find((x) => x.atoms.some((a) => by.has(a))); return it && textsOf(it); };
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
       const k = keys.size ? wholeKey(doc, keys, f) : undefined;

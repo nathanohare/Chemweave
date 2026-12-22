@@ -10,9 +10,10 @@ import { figureHeld } from './frames';
 
 /** Puts a new number, tied to its structure and placed there, clear of the texts under it (inside an edit). Returns whether they are to move down (moveBelow) once every number is in its place. */
 export function placeNumber(doc: Doc, id: number, under: TextsUnder | undefined, above: boolean, m: Measure): boolean {
-  if (!under) return false;
-  // (a locked figure's text stays where it is, so the number goes below it)
-  if (above) { const { locked } = figureHeld(doc); if (!under.ids.some((t) => locked.captions.has(t))) return true; }
+  // (an ID the drawing style puts above or beside its structure is clear of them)
+  if (!under || doc.captions.get(id)!.attach!.side !== 'below') return false;
+  // (a locked figure's text and an arrow's conditions stay where they are, so the number goes below them)
+  if (above && !under.fixed) { const { locked } = figureHeld(doc); if (!under.ids.some((t) => locked.captions.has(t))) return true; }
   const tie = (patch: { outer?: true; gap?: number }) => {
     doc.updateCaption(id, { attach: { ...doc.captions.get(id)!.attach!, ...patch } });
     placeAttached(doc, doc.captions.get(id)!, m);

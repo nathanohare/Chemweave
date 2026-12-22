@@ -162,4 +162,52 @@ describe('other text under a structure', () => {
     doc.edit('drag', () => { doc.updateCaption(id, { y: doc.captions.get(ids[0])!.y - 8 }); });
     expect(doc.captions.get(id)!.attach!.outer).toBeUndefined();
   });
+
+  it('a yield makes room when the row\'s other numbers bring the one above it down', () => {
+    // a structure numbered above its yield, then a taller one beside it numbered too: the numbers line up lower
+    const { doc, ed, ids, box, number } = under({ text: '95%', y: 14 });
+    ed.numberCompounds({ start: 1, above: true });
+    const one = number(), was = box(one);
+    doc.edit('taller', () => { const a = doc.addAtom(100, 14), b = doc.addAtom(124, -14); doc.addBond(a.id, b.id); });
+    ed.clearSelection();
+    ed.numberCompounds({ start: 1, above: true });
+    expect(box(one).y1).toBeGreaterThan(was.y1 + 5);
+    expect(box(ids[0]).y1).toBeGreaterThan(box(one).y2);
+  });
+
+  it('a yield between two close structures belongs to the nearer one', () => {
+    const { doc, ed, at, ids, box } = under({ text: '95% yield', y: 14 });
+    const far = doc.edit('neighbor', () => { const a = doc.addAtom(-42, 0), b = doc.addAtom(-18, 0); doc.addBond(a.id, b.id); return a.id; });
+    const was = box(ids[0]);
+    ed.sel.atoms.clear(); for (const id of doc.fragmentOf(far)) ed.sel.atoms.add(id);
+    ed.numberCompounds({ start: 1, above: true });
+    expect(box(ids[0])).toEqual(was);
+    ed.clearSelection(); for (const id of at) ed.sel.atoms.add(id);
+    ed.numberCompounds({ start: 2, above: true });
+    expect(box(ids[0]).y1).toBeGreaterThan(was.y1);
+  });
+
+  it('an arrow\'s conditions under a reagent drawn over it stay where they are, above or below', () => {
+    for (const above of [false, true]) {
+      const doc = new Doc(), ed = editorOf(doc);
+      const { text, n } = doc.edit('step', () => {
+        for (const x of [-120, 120]) { const a = doc.addAtom(x - 12, 40), b = doc.addAtom(x + 12, 40); doc.addBond(a.id, b.id); }
+        const a = doc.addAtom(-12, 0), b = doc.addAtom(12, 0); doc.addBond(a.id, b.id);
+        doc.addArrow({ tail: { x: -80, y: 40 }, head: { x: 80, y: 40 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 2 });
+        return { text: doc.addCaption({ x: 0, y: 16, runs: [{ text: 'NaOH' }], justify: 'center' }).id, n: doc.captions.size };
+      });
+      const m = plainMeasure(doc), was = m.captionBox(doc.captions.get(text)!);
+      ed.numberCompounds({ start: 1, reagents: true, above });
+      expect(doc.captions.size).toBe(n + 3);
+      expect([above, m.captionBox(doc.captions.get(text)!)]).toEqual([above, was]);
+    }
+  });
+
+  it('an ID the drawing style puts above its structure stays close to it', () => {
+    const { doc, ed, box, number } = under({ text: '95%', y: 14 });
+    doc.edit('style', () => doc.setStyle({ ...doc.style, idLook: { ...doc.style.idLook, side: 'above' } }));
+    ed.numberCompounds({ start: 1 });
+    expect(box(number()).y2).toBeLessThan(0);
+    expect(box(number()).y2).toBeGreaterThan(-15);
+  });
 });

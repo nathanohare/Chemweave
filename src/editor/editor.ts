@@ -8674,7 +8674,7 @@ export class Editor {
     const bold = opts.bold ?? fullLook(doc.style, 'label').bold;
     const made: number[] = [];
     // (the yields to go below the numbers put above them)
-    const moved: { number: number; under: TextsUnder }[] = [];
+    const moved: { number: number; under: TextsUnder; from?: number }[] = [];
     doc.edit('Number Compounds', () => {
       // the Bold box is the drawing style's ID label bold
       if (bold !== fullLook(doc.style, 'label').bold) {
@@ -8690,6 +8690,7 @@ export class Editor {
           const attach = c.attach ?? attachWhereItIs(doc, c, new Set(l.item.atoms), m, 'label') ?? undefined;
           doc.updateCaption(c.id, { runs: [{ ...c.runs[0], text: l.text, bold: bold || undefined }], attach });
           made.push(c.id);
+          if (l.under && !l.under.fixed) moved.push({ number: c.id, under: l.under, from: m.captionBox(doc.captions.get(c.id)!).y2 });
           continue;
         }
         // centred under the structure and tied to it
@@ -8711,7 +8712,8 @@ export class Editor {
         }
       }
       if (opts.align ?? true) alignNumbers(doc, made, m);
-      for (const { number, under } of moved) moveBelow(doc, under, number, m);
+      // (texts under a number that was there make room only where lining up the row moved it down)
+      for (const { number, under, from } of moved) if (from === undefined || m.captionBox(doc.captions.get(number)!).y2 > from + 0.01) moveBelow(doc, under, number, m);
     });
     this.changed();
     return plan.labels.length;

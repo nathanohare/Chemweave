@@ -444,7 +444,8 @@ export interface ReadOptions {
  * one species; BF4 without its charge is still tetrafluoroborate (with `expected` set).
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
-  const raw = text.trim();
+  // (a trade name's ® or ™ says nothing about the compound: Oxone®)
+  const raw = text.trim().replace(/[®™]$/, '');
   if (!raw || raw.length > 40 || /[\n\r\t]/.test(raw)) return null;
   const split = splitCharge(raw);
   if (!split) return null;

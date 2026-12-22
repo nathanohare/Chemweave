@@ -328,21 +328,27 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
 }
 
 /** The texts standing under a structure, top first. */
-export interface TextsUnder { ids: number[]; box: Rect; /** Whether some are tied below it (Add Caption, the Analysis panel's descriptors). */ tied: boolean }
+export interface TextsUnder { ids: number[]; box: Rect; /** Whether some are tied below it (Add Caption, the Analysis panel's descriptors). */ tied: boolean; /** Whether one is an arrow's text, which stays where it is: the conditions under a structure drawn over that arrow. */ fixed?: boolean }
 
 /**
  * The yields and other text standing under a structure (its number left out, `skip`), whatever their length:
  * each under the one before, no more than 1.4 bonds on, its middle under the structure or the text where
  * a number would go. A text longer
  * than a yield line (a legend) counts only when a number under the structure would run into it. Text
- * an arrow reads as its own isn't the structure's, as in compoundLabels. Undefined when there is none.
+ * an arrow reads as its own isn't the structure's, as in compoundLabels, nor is text nearer the middle of another structure
+ * beside this one. Undefined when there is none.
  */
 export function textsUnder(items: Item[], doc: Doc, bond: number): (it: Item, skip?: ReadonlySet<number>) => TextsUnder | undefined {
   const away = arrowTexts(items, doc, bond);
   const texts = items.filter((t) => t.caption !== undefined && !t.plus).sort((a, b) => a.box.y1 - b.box.y1);
+  const structures = items.filter((s) => s.atoms.length), middle = (s: Item) => (s.box.x1 + s.box.x2) / 2;
+  // (the ions of a grouped salt share its text)
+  const group = (s: Item) => doc.atoms.get(s.atoms[0])?.grp;
+  const nearer = (t: Item, it: Item) => structures.some((s) => s !== it && t.box.y1 >= s.box.y2 - 2 && t.box.y1 - s.box.y2 <= 1.4 * bond && !(group(s) !== undefined && group(s) === group(it))
+    && Math.abs(middle(s) - middle(t)) < Math.abs(middle(it) - middle(t)) - 1e-6);
   return (it, skip) => {
     const own = new Set(it.atoms), ids: number[] = [], mid = (it.box.x1 + it.box.x2) / 2;
-    let box: Rect | undefined, tied = false;
+    let box: Rect | undefined, tied = false, fixed = false;
     for (const t of texts) {
       const id = t.caption!, c = doc.captions.get(id)!, cx = (t.box.x1 + t.box.x2) / 2;
       if (skip?.has(id) || t.box.y1 < it.box.y2 - 2) continue;
@@ -355,12 +361,14 @@ export function textsUnder(items: Item[], doc: Doc, bond: number): (it: Item, sk
       } else {
         const reads = away.get(t.ref);
         if (reads && !reads.has(it.ref)) continue;
+        if (nearer(t, it)) continue;
+        if (reads) fixed = true;
         if (plainText(c.runs).trim().length > 40 && gap > bond) continue;
       }
       ids.push(id);
       box = box ? { x1: Math.min(box.x1, t.box.x1), y1: box.y1, x2: Math.max(box.x2, t.box.x2), y2: Math.max(box.y2, t.box.y2) } : { ...t.box };
     }
-    return box && { ids, box, tied };
+    return box && { ids, box, tied, ...(fixed ? { fixed } : {}) };
   };
 }
 

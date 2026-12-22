@@ -332,8 +332,10 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     let text = k ? given.get(k) : undefined;
     if (text === undefined) { text = fresh(); if (k) given.set(k, text); }
     // (a yield or other text just under the structure stays, and a new number goes below it)
-    const stack = had ? undefined : standing(it, new Set(more.get(it)?.map((l) => l.caption!)));
-    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: (stack?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
+    // (under a number that stays, the texts below it make room if the row's numbers are lined up lower)
+    const all = standing(it, new Set([...(had ? [had.caption!] : []), ...(more.get(it)?.map((l) => l.caption!) ?? [])]));
+    const stack = !had || (all && all.box.y1 >= had.box.y2) ? all : undefined;
+    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: ((had ? undefined : stack)?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
   }
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }
