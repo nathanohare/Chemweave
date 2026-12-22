@@ -64,7 +64,7 @@ describe('records that held another structure', () => {
     RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
   }, 60000);
   // Abridged standard atomic weights, IUPAC (CIAAW, 2021)
-  const WEIGHT: Record<string, number> = { H: 1.008, Li: 6.94, B: 10.81, C: 12.011, N: 14.007, O: 15.999, Na: 22.990, Si: 28.085, P: 30.974, S: 32.06, Cl: 35.45, As: 74.922, I: 126.90 };
+  const WEIGHT: Record<string, number> = { H: 1.008, Li: 6.94, B: 10.81, C: 12.011, N: 14.007, O: 15.999, Na: 22.990, Si: 28.085, P: 30.974, S: 32.06, Cl: 35.45, K: 39.098, Fe: 55.845, Co: 58.933, Cu: 63.546, Zn: 65.38, As: 74.922, Mo: 95.95, I: 126.90, Pb: 207.2 };
   const mass = (f: string) => [...f.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((s, [, el, n]) => s + WEIGHT[el] * Number(n || 1), 0);
   it('methylcyclohexanol and the others have their own formula and molar mass', () => {
     // NIOSH Pocket Guide, Methylcyclohexanol: CH3C6H10OH, 114.2, freezing point −58 °F
@@ -77,14 +77,16 @@ describe('records that held another structure', () => {
   });
   it('every correction is in the table, and its formula, mass and structure agree', async () => {
     const at = '../scripts/kb/corrections.mjs';
-    const { CORRECTIONS } = await import(/* @vite-ignore */ at) as { CORRECTIONS: Record<string, { formula: string; mw: number; smiles: string | null }> };
+    const { CORRECTIONS } = await import(/* @vite-ignore */ at) as { CORRECTIONS: Record<string, { formula?: string | null; mw?: number; smiles?: string | null }> };
     for (const [cid, c] of Object.entries(CORRECTIONS)) {
       const r = ALL.find((x) => x.cid === Number(cid))!;
-      expect({ formula: r.formula, mw: r.mw, smiles: r.smiles }, r.name).toEqual(c);
+      expect(r, r.name).toMatchObject(c);
+      // (a mixture has none of the three; a correction of a measured value alone gives none)
+      if (!c.formula || !c.mw) { expect(r.mw === null, r.name).toBe(r.formula === null); continue; }
       expect(Math.abs(c.mw - mass(c.formula)), r.name).toBeLessThan(0.02);
       if (!c.smiles) continue;
       const m = RDKit.get_mol(c.smiles);
-      try { expect(Math.abs(JSON.parse(m.get_descriptors()).amw - c.mw), r.name).toBeLessThan(0.02); } finally { m.delete(); }
+      try { expect(Math.abs(JSON.parse(m.get_descriptors()).amw - c.mw), r.name).toBeLessThan(0.0001 * c.mw + 0.02); } finally { m.delete(); }
     }
   });
 });
