@@ -450,13 +450,12 @@ export function grow(s: Structure): Grown {
     if (s.atoms[j].part.startsWith('-')) tried.push([op, j]);
     else if (!seenImage.has(k)) { seenImage.add(k); tried.push([op, j]); }
   }));
-  const STEPS = [-1, 0, 1];
   const O = s.orth;
   // (a loop, not Math.max(...list), which overflows the stack past about 125,000 atoms)
   let largest = -Infinity;
   for (const a of s.atoms) largest = Math.max(largest, covalent(a.element));
   const reach = 2 * largest + BOND_TOLERANCE;
-  const reach2 = reach * reach;
+  const reach2 = reach * reach, nearly = reach + 1e-9;
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
   const queue = placed.map((_, i) => i);
   const queued = new Set(queue);
@@ -473,22 +472,31 @@ export function grow(s: Structure): Grown {
       // a neighbouring cell along an axis is tried only when it can come within reach (an image
       // u cells along an axis is at least u × the spacing of the cell's faces across it away)
       const u0 = f[0] + n0 - hf[0], u1 = f[1] + n1 - hf[1], u2 = f[2] + n2 - hf[2];
-      const s0 = STEPS.filter((k) => Math.abs(u0 + k) * spacing[0] <= reach), s1 = STEPS.filter((k) => Math.abs(u1 + k) * spacing[1] <= reach), s2 = STEPS.filter((k) => Math.abs(u2 + k) * spacing[2] <= reach);
-      if (!s0.length || !s1.length || !s2.length) continue;
-      for (const a of s0) for (const b of s1) for (const e of s2) {
-        const t0 = n0 + a, t1 = n1 + b, t2 = n2 + e;
-        const dx = c[0] + O[0][0] * t0 + O[0][1] * t1 + O[0][2] * t2 - hx;
-        const dy = c[1] + O[1][0] * t0 + O[1][1] * t1 + O[1][2] * t2 - hy;
-        const dz = c[2] + O[2][0] * t0 + O[2][1] * t1 + O[2][2] * t2 - hz;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 > reach2) continue;
-        const d = Math.sqrt(d2);
-        if (!bonded(s.atoms[here.site], s.atoms[j], d)) continue;
-        if (ownCopiesOnly(s.atoms[here.site], s.atoms[j]) && !copies[queue[qi]].has(copyOf(j, op, [t0, t1, t2]))) continue;
-        const g = add(j, op, [t0, t1, t2]);
-        if (g === null) complete = false;
-        else if (!queued.has(g)) { queued.add(g); queue.push(g); }
-        else if (s.atoms[j].part.startsWith('-') && looked.has(g) && copies[g].size > looked.get(g)!) { looked.delete(g); queue.push(g); }
+      // (u is at most half a cell, so when the image itself is out of reach along an axis, so is the
+      // one a cell either side of it: most images are passed over here. Rounding can leave u a hair
+      // over half, 0.5000000000000001, with the image on its other side within reach: hence the slack)
+      if (Math.abs(u0) * spacing[0] > nearly || Math.abs(u1) * spacing[1] > nearly || Math.abs(u2) * spacing[2] > nearly) continue;
+      for (let a = -1; a <= 1; a++) {
+        if (Math.abs(u0 + a) * spacing[0] > reach) continue;
+        for (let b = -1; b <= 1; b++) {
+          if (Math.abs(u1 + b) * spacing[1] > reach) continue;
+          for (let e = -1; e <= 1; e++) {
+            if (Math.abs(u2 + e) * spacing[2] > reach) continue;
+            const t0 = n0 + a, t1 = n1 + b, t2 = n2 + e;
+            const dx = c[0] + O[0][0] * t0 + O[0][1] * t1 + O[0][2] * t2 - hx;
+            const dy = c[1] + O[1][0] * t0 + O[1][1] * t1 + O[1][2] * t2 - hy;
+            const dz = c[2] + O[2][0] * t0 + O[2][1] * t1 + O[2][2] * t2 - hz;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > reach2) continue;
+            const d = Math.sqrt(d2);
+            if (!bonded(s.atoms[here.site], s.atoms[j], d)) continue;
+            if (ownCopiesOnly(s.atoms[here.site], s.atoms[j]) && !copies[queue[qi]].has(copyOf(j, op, [t0, t1, t2]))) continue;
+            const g = add(j, op, [t0, t1, t2]);
+            if (g === null) complete = false;
+            else if (!queued.has(g)) { queued.add(g); queue.push(g); }
+            else if (s.atoms[j].part.startsWith('-') && looked.has(g) && copies[g].size > looked.get(g)!) { looked.delete(g); queue.push(g); }
+          }
+        }
       }
     }
   }

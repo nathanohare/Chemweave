@@ -42,13 +42,19 @@ export function parseFavorites(raw: unknown): FormatFavorite[] {
   return out;
 }
 
-/** A favorite added (or one of the same name replaced, keeping its place). */
+/** Why a favorite named `name` can't be added: there are as many as are kept, and none of that name to replace. Null when it can. */
+export function favoritesFull(list: FormatFavorite[], name: string): string | null {
+  if (list.length < FAVORITES_MAX || list.some((x) => x.name === favoriteName(name))) return null;
+  return `There are already ${FAVORITES_MAX} favorites, the most that can be kept, so this one was not saved. Delete one you don't need, or give this one the name of the one to replace.`;
+}
+
+/** A favorite added (or one of the same name replaced, keeping its place). The list as it was when it is full (`favoritesFull` says so). */
 export function withFavorite(list: FormatFavorite[], f0: FormatFavorite): FormatFavorite[] {
   // (named as the settings keep it, so this session's list and the saved one agree)
   const f = { ...f0, name: favoriteName(f0.name) };
   const at = list.findIndex((x) => x.name === f.name);
   if (at >= 0) return list.map((x, i) => (i === at ? f : x));
-  return [...list, f].slice(-FAVORITES_MAX);
+  return list.length >= FAVORITES_MAX ? list : [...list, f];
 }
 
 /**

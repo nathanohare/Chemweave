@@ -7,7 +7,8 @@ import { cutAt } from '../feedback';
 import { RETIRED_COMMANDS } from '../retired';
 import { commandIcon } from './command-icons';
 import { showContextMenu, topMenuEntry } from './context-menu';
-import { cmdSel, cssEscape } from './escape';
+import { cssEscape } from './escape';
+import { buttonFor } from './command-button';
 
 /** What is changed in one ribbon. Groups are named "g:<name>" (the ribbon's) or "own:<id>" (yours). */
 export interface RibbonPrefs {
@@ -52,6 +53,10 @@ export const ITEM_PATTERNS = { kinds: ITEM_KINDS, item: ITEM, groupItem: GROUP_I
 export const OWN_GROUP_MAX = 60;
 /** Said when a command is added to a group of your own that is full. */
 export const OWN_GROUP_FULL = `This group is full: it holds ${OWN_GROUP_MAX} commands at most. Take one out first, or make a New Group.`;
+/** The most commands added to one of the ribbon's own groups, on it (more are dropped when the settings are read, so none can be added past it). */
+export const ADDED_ITEMS_MAX = 60;
+/** Said when a command is added to one of the ribbon's own groups that takes no more. */
+export const ADDED_ITEMS_FULL = `This group is full: it takes ${ADDED_ITEMS_MAX} added commands at most. Take one out first, or make a New Group in the Customize window.`;
 /** Whether a group of your own holding `items` has room for one more command. */
 export const ownGroupRoom = (items: readonly string[]): boolean => items.length < OWN_GROUP_MAX;
 
@@ -112,7 +117,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       const extra: Record<string, string[]> = {};
       for (const [g, list] of Object.entries(v.extra as Record<string, unknown>)) {
         if (!/^g:[\w-]{1,60}$/.test(g)) continue;
-        const items = buttons(list, 30);
+        const items = buttons(list, ADDED_ITEMS_MAX);
         if (items.length) extra[g] = items;
       }
       if (Object.keys(extra).length) p.extra = extra;
@@ -352,13 +357,10 @@ export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): 
  * (a copy in a group of your own, which has no data-cmd, included), else under a button for it
  * that is showing, else under the tabs of the ribbon showing. Null when no ribbon is showing.
  */
-export function dropAnchorFor(cmd: string, pressed: Element | null, also = ''): HTMLElement | null {
-  const shows = (x: Element | null): x is HTMLElement => x instanceof HTMLElement && x.isConnected && !!x.offsetParent;
-  // (`also`: the other buttons that run it, as a Document ribbon's data-doc button and its copies)
-  const sel = `${cmdSel(cmd)}, [data-own-cmd="${cssEscape(cmd)}"]${also ? `, ${also}` : ''}`;
-  if (shows(pressed) && pressed.matches(sel)) return pressed;
-  const b = [...document.querySelectorAll<HTMLElement>(sel)].find(shows);
-  return b ?? [...document.querySelectorAll<HTMLElement>('.ribbon .rb-tabs')].find(shows) ?? null;
+export function dropAnchorFor(cmd: string, pressed?: Element | null, also = ''): HTMLElement | null {
+  // (`pressed`: the button pressed last when not given; `also`: the other buttons that run it, as a Document ribbon's data-doc button and its copies)
+  return buttonFor(cmd, { pressed, also })
+    ?? [...document.querySelectorAll<HTMLElement>('.ribbon .rb-tabs')].find((x) => x.isConnected && !!x.offsetParent) ?? null;
 }
 
 /** A group of your own, as the ribbon shows it: its buttons in columns of three, its name under them. */

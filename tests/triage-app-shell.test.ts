@@ -262,7 +262,7 @@ describe('AutoSave leaves a drawing alone while a structure is drawn in its plac
 
 describe('a project answered "Don\'t Save" for stays as it was when closing is cancelled', () => {
   it('a cancelled close of the window clears the discarded mark of every open project', () => {
-    const b = block('if (!(await ws.closeAll())) {', "void invoke('quit_cancelled')");
+    const b = block('!(await ws.closeAll())) {', "void invoke('quit_cancelled')");
     expect(b).toContain('st.discarded = false');
     expect(b).toContain('siFileStates.get(t.si) ?? siWebStates.get(t.si)');
   });

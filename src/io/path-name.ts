@@ -52,6 +52,7 @@ export function trimEndSep(path: string): string {
 
 /**
  * A path on another computer: \\server\share, //server/share, or the \??\UNC\ form (with spaces
- * before it). Reading one asks that computer, which may ask this one to sign in to it.
+ * before it). Reading one asks that computer, which may ask this one to sign in to it. By the path
+ * alone: `onAnotherComputer` (network-place.ts) also knows a mapped drive and a link to a share.
  */
 export const networkPath = (p: string): boolean => /^\s*(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);

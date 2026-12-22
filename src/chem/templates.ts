@@ -249,10 +249,11 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
     if (b.display !== 'solid') h.push(b.display);
     hapto.push(h);
   }
-  const degree = (k: number) => tb.filter((b) => b[0] === k || b[1] === k).length;
+  const degrees = atoms.map(() => 0);
+  for (const [a, b] of tb) { degrees[a]++; degrees[b]++; }
   let attach = 0;
   for (let k = 1; k < atoms.length; k++) {
-    if (degree(k) < degree(attach) || (degree(k) === degree(attach) && atoms[k][0] < atoms[attach][0])) attach = k;
+    if (degrees[k] < degrees[attach] || (degrees[k] === degrees[attach] && atoms[k][0] < atoms[attach][0])) attach = k;
   }
   const ringBond = bonds.find((b) => doc.ringThroughBond(b.id) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };

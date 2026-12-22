@@ -318,7 +318,7 @@ describe('#1139 outside review: HRMS report files', () => {
   });
   it('raises the reader version, so manuscripts checked before the turned-page reading are read again', async () => {
     const { READER_VERSION } = await import('../src/si/ms-read');
-    expect(READER_VERSION).toBeGreaterThanOrEqual(5);
+    expect(READER_VERSION).toBeGreaterThanOrEqual(9);
   });
 });
 
@@ -403,13 +403,14 @@ describe('#1139 outside review round 2: HRMS report files', () => {
 });
 
 describe('#1139 outside review round 2: SI Warnings and Live Preview', () => {
-  it('a General Information figure whose picture is gone cites nothing', async () => {
+  // (its caption prints, under “Picture missing”: the maintainer's decision of 2026-12-21)
+  it('a General Information figure whose picture is gone still cites what its caption does', async () => {
     const p = {
       readFrontText: async (k: string) => (k === 'general' ? '!figure{f-1} \n' : ''),
       ownerFigures: async () => ({ 'f-1': { file: '', caption: 'See @cite{r-8}.' } }),
       sections: [], anchored: new Map(), generalProcedures: () => [], folder: { readText: async () => null },
     } as unknown as SiProject;
-    expect((await otherTexts(p)).map((t) => t.text).join('\n')).not.toContain('@cite{r-8}');
+    expect((await otherTexts(p)).map((t) => t.text).join('\n')).toContain('@cite{r-8}');
   });
   it('puts Bold and the other looks on part of a compound name in the side formatting, never as markup in the name', () => {
     const src = readFileSync('src/ui/si-preview.ts', 'utf8');
