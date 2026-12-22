@@ -100,7 +100,7 @@ function editorOf(doc: Doc): Editor {
 const ANGLES: [number, number, number][] = [];
 for (let d = 0; d < 360; d += 10) ANGLES.push([d, 0, 0], [0, d, 0], [0, 0, d], [d, 37, 0]);
 
-describe('Stereo through shallow and edge-on views (#1376)', () => {
+describe('Stereo through shallow and edge-on views', () => {
   it('keeps both sulfur centres in a turned boat', () => {
     // Sulfoxide configuration: IUPAC 2013 recommendations P-93, OpenSMILES 3.8.
     const smi = 'O=[S@]1CCCC[S@]1=O';
