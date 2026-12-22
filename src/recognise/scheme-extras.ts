@@ -297,6 +297,9 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
   });
 }
 
+/** A formula read up to its last subscript, always a 3 (chromium trioxide, a carbonate, triphenylphosphine). */
+const NEEDS_3 = /(^|[^A-Za-z0-9)])(CrO|PPh|(Li|Na|K|Rb|Cs|Ag|Tl|\(NH4\))2CO|(Li|Na|K|Rb|Cs|NH4)HCO)$/;
+
 /**
  * A word read as a chemist wrote it. The text reader knows English, not formulas: it reads a
  * subscript as a comma (CO,Me, Et,O), chlorine's l as I (HCI, CICO,Et) and O beside a subscript as
@@ -328,7 +331,10 @@ export function chemWord(w: string): string {
     const last = (!after || after === ',' || (/^\(?C[HD]2Cl$/.test(before) && /^[)/]/.test(after))) && (carbonate || /(BH|AlH|^\(?C[HD]2Cl|^CH3CHCl|\((OMe|OEt)\)|^Br|^I)$/.test(before)) && /[A-Z]/.test(before);
     if (c === ',' && (methyl || chloroform)) out += '3';
     else if (c === ',' && (inner || (last && !listed))) out += /\dCO$/.test(before) ? '3' : sub(before, after);
-    else if (c === ';' && (inner || /(O|Ph)$/.test(before))) out += sub(before, after);
+    // a semicolon ending a formula is mostly the caption's own (H2O; then HCl, DMSO;): it is a subscript
+    // 3 only where the formula is nothing without one (CrO;, K2CO;, NaHCO;, PPh;, also in Pd(PPh;)4)
+    else if (c === ';' && NEEDS_3.test(before) && !/^[A-Za-z0-9]/.test(after)) out += '3';
+    else if (c === ';' && inner && !/(\dO|DMSO)$/.test(before)) out += sub(before, after);
     else out += c;
   }
   // l read as I: Cl (HCI, CICO2Et, TBDPSCI, NaCI, AcCI), before the end, a subscript, a bracket
