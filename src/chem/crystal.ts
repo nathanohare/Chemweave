@@ -453,8 +453,11 @@ export function grow(s: Structure): Grown {
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
   const queue = placed.map((_, i) => i);
   const queued = new Set(queue);
+  // (an atom found to be in one more copy after it was looked at is looked at again: a part's own bonds go by its copies)
+  const looked = new Map<number, number>();
   for (let qi = 0; qi < queue.length; qi++) {
     const here = placed[queue[qi]];
+    looked.set(queue[qi], copies[queue[qi]].size);
     const hf = mvec(orthInv, here.xyz);
     const [hx, hy, hz] = here.xyz;
     for (const [op, j] of tried) {
@@ -478,6 +481,7 @@ export function grow(s: Structure): Grown {
         const g = add(j, op, [t0, t1, t2]);
         if (g === null) complete = false;
         else if (!queued.has(g)) { queued.add(g); queue.push(g); }
+        else if (s.atoms[j].part.startsWith('-') && looked.has(g) && copies[g].size > looked.get(g)!) { looked.delete(g); queue.push(g); }
       }
     }
   }

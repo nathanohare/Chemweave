@@ -1029,7 +1029,11 @@ export function captionTexts(doc: Doc): string[] {
   const texts = [...doc.captions.values()].map((c) => c.runs);
   for (const { text, table } of doc.shapes.values()) {
     if (text) texts.push(text.runs);
-    if (table) texts.push(table.title ?? [], ...table.rows.flat().map((c) => c.runs), table.notes ?? []);
+    if (!table) continue;
+    // (one by one: a big table's cells are more than one call takes)
+    texts.push(table.title ?? []);
+    for (const r of table.rows) for (const c of r) texts.push(c.runs);
+    texts.push(table.notes ?? []);
   }
   return texts.map((runs) => runs.map((r) => r.text).join('')).filter((t) => t.trim());
 }

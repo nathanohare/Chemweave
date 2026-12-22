@@ -28,6 +28,7 @@ import { fromDataUrl } from '../src/render/images';
 import { fromSymbolFont } from '../src/richtext';
 import { readCif } from '../src/chem/cif';
 import { grow, structureFromCif } from '../src/chem/crystal';
+import { formulaOf as crystalFormula } from '../src/ui/crystal-dialog';
 import { isReactionSmiles, splitReactionSmiles } from '../src/chem/reaction-io';
 import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
@@ -102,6 +103,14 @@ describe('the command line and MCP server', () => {
       expect(w.notes).toEqual([]);
     }
   });
+  it('write one a CDXML file holds only in this program\'s own form into a CDX file as a PNG', async () => {
+    const xml = writeCdxml(pictureDoc(`data:image/svg+xml;base64,${btoa(SVG)}`), { own: true, raster: () => null });
+    expect(xml).not.toContain(' PNG=');
+    const doc = readCdxml(xml).doc;
+    expect([...doc.shapes.values()][0].src).toMatch(/^data:image\/svg/);
+    const w = await writeDrawing({ name: 'x', doc }, 'cdx');
+    expect([...readCdxml(cdxToCdxml(w.data as Uint8Array)).doc.shapes.values()].map((s) => s.src?.slice(0, 14))).toEqual(['data:image/png']);
+  });
   it('make that PNG as big as the biggest place the picture is shown at needs', async () => {
     const src = `data:image/svg+xml;base64,${btoa(SVG)}`;
     const d = pictureDoc(src);
@@ -134,7 +143,7 @@ describe('the command line and MCP server', () => {
     for (const argv of [
       ['save', a, a, '-o', out], ['objects', a, a], ['objects', a, '--flag', 'abs'], ['save', a, '-o', out, '--groups', '[]'],
       ['compare', a, a, '--input', a], ['stereo', a, '-o', out, '--which', 'chemistry'], ['compare', a, a, a],
-      ['info', a, '--to', 'png'], ['info', a, '-o', out], ['convert', a, '-o', out, '--json'], ['draw', 'CCO', '-o', out, '--out-dir', dir], ['formats', '--json'],
+      ['info', a, '--to', 'png'], ['info', a, '-o', out], ['convert', a, '-o', out, '--json'], ['draw', 'CCO', '-o', out, '--out-dir', dir], ['formats', '--json'], ['formats', a], ['mcp', a], ['mcp', '--json'], ['constructor', '--json'],
     ]) expect((await said(argv)).code, argv.join(' ')).toBe(2);
     // and take what they have
     expect((await said(['save', a, '-o', out, '--index', '0'])).code).toBe(0);
@@ -266,6 +275,15 @@ ${[...ring, [0.35 + 1.39 + 1.51, 0]].map(([x, y], i) => `C${i + 1} C ${(x / 10).
 `;
     const g = grow(structureFromCif(readCif(cif('-1'))[0]));
     expect([g.atoms.length, g.bonds.length, g.molecules]).toEqual([7, 7, 1]);
+    // (its formula too, each carbon half there: C7, not C4, and not C14 from both orientations)
+    const all = g.atoms.map((a) => ({ el: a.element, label: a.label, part: a.part, occ: a.occupancy, xyz: a.xyz }));
+    expect(crystalFormula(all)).toBe('C7');
+    // (both orientations, joined through an atom outside the part, already add up to one)
+    expect(crystalFormula([{ el: 'Fe', label: 'Fe1', part: '0', occ: 1 }, ...[1, 2].map(() => ({ el: 'O', label: 'O1', part: '-1', occ: 0.5 }))])).toBe('FeO');
+    // (the same whichever way round the file lists its atoms)
+    const rows = cif('-1').trimEnd().split('\n'), turned = [...rows.slice(0, -7), ...rows.slice(-7).reverse()].join('\n') + '\n';
+    const h = grow(structureFromCif(readCif(turned)[0]));
+    expect([h.atoms.length, h.bonds.length, h.molecules]).toEqual([7, 7, 1]);
   });
 
   it('a molecule completed by symmetry inside a negative part\'s own copy is not cut', () => {
@@ -294,6 +312,10 @@ describe('reaction SMILES', () => {
     const left: string[] = [];
     splitReactionSmiles('CCO.[Na+]>>CC=O |f:0.1,2.3,(1.0,2.0,;3.0,4.0,),$a,b;;$,^1:0,1|', left);
     expect(left).toEqual(['f', 'coordinates', 'atom labels', '^1']);
+    // (a space before a block changes nothing: its label text is no field)
+    const spaced: string[] = [];
+    splitReactionSmiles('CCO>>CC=O |f:0.1, $x, o1:1,y$|', spaced);
+    expect(spaced).toEqual(['f', 'atom labels']);
     // (a flag of one letter, relative stereo, is a field of its own)
     const flags: string[] = [];
     splitReactionSmiles('CCO>>CC=O |f:0.1,r|', flags);

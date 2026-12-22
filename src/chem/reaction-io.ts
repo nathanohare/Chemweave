@@ -31,6 +31,8 @@ function cxItems(t: string): string[] {
   // (where each kind of block last closes: one opened after it is not looked for to the end each time)
   const last = { '(': t.lastIndexOf(')'), $: t.lastIndexOf('$') };
   for (let i = 0; i < t.length;) {
+    // (a space after a comma is no part of the item)
+    if (/\s/.test(t[i])) { i++; continue; }
     const c = t[i];
     let end = -1;
     if ((c === '(' || c === '$') && last[c] > i) end = t.indexOf(c === '(' ? ')' : '$', i + 1) + 1;

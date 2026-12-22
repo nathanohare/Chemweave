@@ -210,6 +210,7 @@ const OWN_OPTIONS: Record<string, string[] | undefined> = {
   draw: ['output', 'to', 'force', 'dpi', 'background', 'smiles', 'name'],
   info: ['json', 'smiles', 'name'],
   formats: [],
+  mcp: [],
 };
 
 /** Run the command line with these arguments; the exit code. */
@@ -245,11 +246,12 @@ export async function run(argv: string[]): Promise<number> {
     if (png.background) await checkColor(png.background);
   } catch (e) { log((e as Error).message); return 2; }
   // (another command's options are a mistake for these, not ignored)
-  const own = OWN_OPTIONS[command];
+  const own = Object.hasOwn(OWN_OPTIONS, command) ? OWN_OPTIONS[command] : undefined;
   if (own) {
     const stray = Object.keys(v).find((k) => k !== 'max-nesting' && !own.includes(k) && v[k as keyof typeof v] !== undefined);
     if (stray) { log(`--${stray} is not an option of chemweave ${command}.`); return 2; }
   }
+  if ((command === 'formats' || command === 'mcp') && rest.length) { log(`chemweave ${command} takes no file.`); return 2; }
   const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
   try {
     switch (command) {

@@ -582,7 +582,26 @@ export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpe
   }), notes);
 }
 
-export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
+/**
+ * What the shares of a negative disorder part's atoms (SHELXL's PART -n, disordered about a special position) are
+ * multiplied by for one whole orientation: each site's share times its images in the molecule, the parts added up,
+ * made up to 1. 1 where they already come to that, or, beside atoms outside the part, where they are no even share.
+ */
+function oneOrientation<A extends { label?: string; part?: string }>(atoms: readonly A[], weight: (a: A) => number, joined: boolean): number {
+  const sites = new Map<string, Map<string, number>>();
+  atoms.forEach((a, i) => {
+    if (!(Number(a.part) < 0)) return;
+    const part = sites.get(a.part!) ?? new Map<string, number>(), k = a.label ?? `#${i}`;
+    sites.set(a.part!, part);
+    part.set(k, (part.get(k) ?? 0) + weight(a));
+  });
+  let total = 0;
+  for (const part of sites.values()) { let most = 0; for (const w of part.values()) most = Math.max(most, w); total += most; }
+  if (!(total > 0) || total >= 0.98) return 1;
+  return joined && Math.abs(1 / total - Math.round(1 / total)) > 0.04 ? 1 : 1 / total;
+}
+
+export function formulaOf(atoms: { el: string; label?: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
   const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
@@ -595,7 +614,8 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   // (a molecule's sites weighed against its own fullest one: a solvent molecule half there, or one
   // orientation of a disordered one, is still the whole molecule, CH4O not CH2O; a molecule with
   // only some of its sites shared keeps their shares; one disordered about a special position, a
-  // negative part, holds both its orientations already, each half there)
+  // negative part, holds one of its orientations, or, joined through an atom outside the part, all of them: its
+  // sites' shares times how often each is there, made up to one)
   // (only where it can be told apart from a site shared within the molecule: the atoms outside a disorder part
   // all equally there, a disorder region weighed by its parts' shares added up, and no two of the atoms outside a
   // part that are alternatives of one another, two atoms of one element (not H) closer than any bond between
@@ -651,7 +671,8 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
     if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
   }
   const hd = { H: 0, D: 0 };
-  const share = (a: (typeof atoms)[number]) => { const w = weight(a); return top > 0 && top < 1 ? w / top : w; };
+  const about = special ? oneOrientation(atoms, weight, plain.length > 0) : 1;
+  const share = (a: (typeof atoms)[number]) => { const w = weight(a) * (Number(a.part) < 0 ? about : 1); return top > 0 && top < 1 ? w / top : w; };
   for (const a of atoms) {
     const w = share(a);
     // (deuterium keeps its own symbol, D, as in D₂O: IUPAC Red Book 2005, IR-3.3.2)

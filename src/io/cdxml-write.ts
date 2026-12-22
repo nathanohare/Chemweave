@@ -188,6 +188,9 @@ function keptPlace(e: Element, root: Element): boolean {
   return false;
 }
 
+/** The attributes of an embedded object that hold its picture, as ChemDraw reads them. */
+const PICTURE_FORMATS = ['WindowsMetafile', 'EnhancedMetafile', 'PNG', 'GIF', 'JPEG', 'TIFF', 'BMP', 'OLEObject', 'MacPICT', 'CompressedWindowsMetafile', 'CompressedEnhancedMetafile', 'CompressedOLEObject'];
+
 class CdxmlWriter {
   private x!: XMLDocument;
   private root!: Element;
@@ -2311,6 +2314,8 @@ class CdxmlWriter {
     const o = this.orig<Shape>('s', s.id);
     if (e && o) {
       // (a lone pair's pin is worked out again when the file is opened)
+      // (a picture the file holds only in this program's own form: a CDX file, which can't, gets a PNG of it)
+      if (this.opts.cdx && s.kind === 'picture' && s.src && !PICTURE_FORMATS.some((k) => e.hasAttribute(k)) && this.fillPicture(e, s, true)) { this.changed = true; return; }
       if (sameExcept(s, o, ['pin'])) return;
       const dx = s.x1 - o.x1, dy = s.y1 - o.y1;
       if (sameExcept(s, { ...o, x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy }, ['pin'])) shift(e, dx, dy);
@@ -2812,7 +2817,7 @@ class CdxmlWriter {
     this.set(e, 'RotationAngle', turn > 1e-6 && turn < 360 - 1e-6 ? String(Math.round(turn * 65536)) : null);
     let png = false, exact = false, emf = false;
     if (replace && s.src) {
-      for (const k of ['WindowsMetafile', 'EnhancedMetafile', 'PNG', 'GIF', 'JPEG', 'TIFF', 'BMP', 'OLEObject', 'MacPICT', 'CompressedWindowsMetafile', 'CompressedEnhancedMetafile', 'CompressedOLEObject', 'UncompressedWindowsMetafileSize', 'UncompressedEnhancedMetafileSize', 'UncompressedOLEObjectSize', OWN_PICTURE]) e.removeAttribute(k);
+      for (const k of [...PICTURE_FORMATS, 'UncompressedWindowsMetafileSize', 'UncompressedEnhancedMetafileSize', 'UncompressedOLEObjectSize', OWN_PICTURE]) e.removeAttribute(k);
       const types: Record<string, string> = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/gif': 'GIF', 'image/bmp': 'BMP', 'image/x-emf': 'EnhancedMetafile' };
       const put = (src: string): boolean => {
         try {
