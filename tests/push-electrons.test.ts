@@ -8,8 +8,9 @@ import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { pushArrow, pushPins, symbolPin, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { chargeSpot } from '../src/chem/charge-signs';
 import { implicitHydrogens } from '../src/chem/elements';
-import { shapeAxis } from '../src/chem/pins';
+import { makePin, shapeAxis } from '../src/chem/pins';
 import { dist, sub } from '../src/geom';
 
 const L = new Doc().style.bondLength;
@@ -263,7 +264,7 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(errors[0].text).toMatch(/This carbon has no lone pair to give/);
   });
 
-  it('keeps drawn lone pairs: one fewer on the atom that gave a pair', () => {
+  it('keeps the drawn lone pairs no arrow took, and draws none for the pair an atom took, which its charge shows', () => {
     const { doc, o, c, br } = sn2();
     // three lone pairs on the hydroxide's O
     doc.edit('pairs', () => {
@@ -280,12 +281,14 @@ describe('drawing the next intermediate from curved arrows', () => {
     const onO = pairs.filter((s) => dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, out.atoms.get(o)!) < 0.6 * L);
     // (a pair on the diagonal sits off the corner of Br's label, a little further out)
     const onBr = pairs.filter((s) => dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, out.atoms.get(br)!) < 0.7 * L);
+    // the alcohol's O still has the two the arrow did not take
     expect(onO.length).toBe(2);
-    // the drawing shows lone pairs, so the bromide gets the pair it took
-    expect(onBr.length).toBe(1);
+    // none were drawn on the bromine, so the bromide has its charge alone
+    expect(onBr.length).toBe(0);
+    expect(out.atoms.get(br)!.charge).toBe(-1);
   });
 
-  it('keeps lone pairs drawn as bars, and draws the new ones as bars too (coordinators #589)', () => {
+  it('keeps lone pairs drawn as bars (coordinators #589)', () => {
     const { doc, o, c, br } = sn2();
     doc.edit('pairs', () => {
       for (const [dx, dy] of [[-0.3, 0], [0, -0.3], [0, 0.3]]) {
@@ -300,7 +303,7 @@ describe('drawing the next intermediate from curved arrows', () => {
     const bars = [...out.shapes.values()].filter((s) => s.symbol === 'LonePairBar');
     const centre = (s: { x1: number; y1: number; x2: number; y2: number }) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
     expect(bars.filter((s) => dist(centre(s), out.atoms.get(o)!) < 0.6 * L)).toHaveLength(2);
-    expect(bars.filter((s) => dist(centre(s), out.atoms.get(br)!) < 0.7 * L)).toHaveLength(1);
+    expect(bars).toHaveLength(2);
     expect([...out.shapes.values()].some((s) => s.symbol === 'LonePair')).toBe(false);
   });
 
@@ -461,4 +464,47 @@ describe('drawing the next intermediate from curved arrows', () => {
     const { errors } = run(doc);
     expect(errors[0].text).toMatch(/doesn't start from a lone pair/);
   });
+});
+
+it('keeps a charge drawn as a plain sign plain in the next intermediate, and only once', () => {
+  // the carbonyl carbon of an acetate takes a π bond's pair back onto its O: CH3–CO2− (O=C–O−, its other resonance form)
+  const doc = new Doc(), l = doc.style.bondLength;
+  const ids = doc.edit('build', () => {
+    const c = doc.addAtom(100, 100, 6).id, o = doc.addAtom(100, 100 - l, 8).id, n = doc.addAtom(100 + 0.87 * l, 100 + 0.5 * l, 8, { charge: -1, hideCharge: true }).id;
+    doc.addBond(c, doc.addAtom(100 - 0.87 * l, 100 + 0.5 * l, 6).id, 1);
+    const co = doc.addBond(c, o, 2).id, cn = doc.addBond(c, n, 1).id;
+    const s = doc.addShape({ kind: 'symbol', symbol: 'Minus', x1: 100 + 1.3 * l, y1: 100 + 0.1 * l, x2: 100 + 1.3 * l + 4.5, y2: 100 + 0.1 * l + 4.5 });
+    doc.updateShape(s.id, { pin: makePin(doc, 'atom', [n], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 })! });
+    return { c, o, n, co, cn };
+  });
+  push(doc, atom(ids.n), { kind: 'bond', id: ids.cn });
+  push(doc, { kind: 'bond', id: ids.co }, atom(ids.o));
+  const { out, errors } = run(doc);
+  expect(errors).toEqual([]);
+  expect([out.atoms.get(ids.o)!.charge, out.atoms.get(ids.n)!.charge]).toEqual([-1, 0]);
+  expect([...out.shapes.values()].filter((s) => s.symbol === 'CircleMinus' || s.symbol === 'CirclePlus')).toHaveLength(0);
+  // one sign at most, and only on the O that has the charge now
+  const signs = [...out.shapes.values()].filter((s) => s.symbol === 'Minus');
+  expect(signs.length).toBe(out.atoms.get(ids.o)!.hideCharge ? 1 : 0);
+});
+
+it('puts a circled charge where the + and − keys do', () => {
+  // no source needed: where the sign is drawn, not what the charge is
+  // (nitromethane to its other resonance form: the nitrogen's bonds change and its charge does not)
+  const doc = new Doc();
+  const { n, o1, o2 } = doc.edit('build', () => {
+    const n = doc.addAtom(200, 200, 7, { charge: 1, hideCharge: true }).id, c = doc.addAtom(200, 200 + L, 6).id;
+    const o1 = doc.addAtom(200 - 0.87 * L, 200 - 0.5 * L, 8, { charge: -1 }).id, o2 = doc.addAtom(200 + 0.87 * L, 200 - 0.5 * L, 8).id;
+    doc.addBond(n, c, 1); doc.addBond(n, o1, 1); doc.addBond(n, o2, 2);
+    const s = doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: 206, y1: 202, x2: 210.5, y2: 206.5 });
+    doc.updateShape(s.id, { pin: symbolPin(doc, s) });
+    return { n, o1, o2 };
+  });
+  push(doc, atom(o1), bond(doc, n, o1));
+  push(doc, bond(doc, n, o2), atom(o2));
+  const { out, errors } = run(doc);
+  expect(errors).toEqual([]);
+  const sign = [...out.shapes.values()].find((s) => s.symbol === 'CirclePlus')!, size = sign.x2 - sign.x1;
+  out.edit('look', () => { out.removeShape(sign.id); });
+  expect(dist({ x: (sign.x1 + sign.x2) / 2, y: (sign.y1 + sign.y2) / 2 }, chargeSpot(out, plainMeasure(out), n, size))).toBeLessThan(0.05);
 });

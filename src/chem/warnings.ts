@@ -11,6 +11,9 @@ import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic'
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
+import { electronsOf } from './atom-electrons';
+import { pairCount } from './lone-pairs';
+import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { atomCharge } from '../label-charge';
@@ -144,8 +147,11 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
 }
 
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
-export function atomWarnings(doc: Doc, a: Atom): string[] {
+export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
   const out: string[] = [];
+  // (only where its electrons can be told: not a metal's or a group's)
+  const room = pairs > 0 && electronsOf(doc, a.id) ? pairCount(doc, a.id) : pairs;
+  if (pairs > room) out.push(`${SYMBOLS[a.z]} has ${pairs} lone pair${pairs > 1 ? 's' : ''} drawn (room for ${room || 'none'}).`);
   // a stereo label from ChemDraw's file that the rules don't agree with (the file's stays)
   const say = (what: string, d: { file: string; rules: string }) => out.push(`${what} says ${d.file}, but the structure is ${d.rules}. A group label may be read differently.`);
   const atomLabel = stereoDisagrees('a', a, doc.stereo);
@@ -409,6 +415,24 @@ export class StructureChecks {
     this.watch = doc.watchAtoms();
   }
 
+  /** How many lone pairs are drawn on each atom, and the drawing they were counted in. */
+  private pairs = new Map<number, number>();
+  private pairsAt = -1;
+
+  /** Counts the lone pairs drawn on each atom, and has the atoms with more or fewer than before looked at again. */
+  private countPairs(): void {
+    const doc = this.doc;
+    if (this.pairsAt === doc.version) return;
+    this.pairsAt = doc.version;
+    const now = new Map<number, number>();
+    for (const s of doc.shapes.values()) {
+      const id = isLonePair(s) && symbolShown(doc, s) ? pairOwner(doc, s) : null;
+      if (id !== null) now.set(id, (now.get(id) ?? 0) + 1);
+    }
+    for (const id of new Set([...now.keys(), ...this.pairs.keys()])) if (now.get(id) !== this.pairs.get(id)) this.watch.ids.add(id);
+    this.pairs = now;
+  }
+
   /** Look at these atoms again (something a warning depends on has changed, such as a stereo label). */
   recheck(atoms: Iterable<number>): void {
     for (const id of atoms) this.watch.ids.add(id);
@@ -421,6 +445,7 @@ export class StructureChecks {
   update(): number[] | null {
     const w = this.watch;
     const doc = this.doc;
+    this.countPairs();
     if (w.all) {
       w.all = false;
       w.ids.clear();
@@ -539,7 +564,7 @@ export class StructureChecks {
     const doc = this.doc;
     // a ring's middle, where a metal is bonded (η⁵), is not an atom: nothing to check
     if (a.multi) { this.atoms.delete(a.id); return; }
-    const list = atomWarnings(doc, a);
+    const list = atomWarnings(doc, a, this.pairs.get(a.id));
     const L = doc.style.bondLength * (a.s ?? 1);
     // in a structure turned in 3-D, atoms that only look close (one well behind the other) are fine
     const behind = (depth: number | undefined) => a.depth !== undefined && depth !== undefined && Math.abs(a.depth - depth) > 0.5 * L;

@@ -10,6 +10,7 @@
 // the app, worked out in a worker thread with a time limit (model3d-node.ts). What needs the
 // desktop app (xTB) is refused with a plain reason.
 
+import { labelLetters } from '../chem/label-ink';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Doc, type Shape, type ShapeMath, type EnhancedStereo } from '../model';
@@ -103,7 +104,7 @@ export function withHeadlessMeasure<T>(doc: Doc, fn: (m: Measure) => T): T {
   r.showWarnings = false;
   return withMeasure(cliMeasure, () => {
     r.invalidate(doc);
-    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, captionBox: (c) => r.captionBox(c), bondSide: (b) => r.doubleSide(doc, b) };
+    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, atomInk: (a) => labelLetters(r.atomInfo(doc, a), a), captionBox: (c) => r.captionBox(c), bondSide: (b) => r.doubleSide(doc, b) };
     return fn(m);
   });
 }

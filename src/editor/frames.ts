@@ -2,7 +2,7 @@
 // you choose. A frame that follows its contents is refitted at the end of every change, inside
 // the same undo step, so it grows when a structure grows and moves when its contents move.
 
-import type { Doc, Entity, Frame, Shape } from '../model';
+import type { Arrow, Doc, Entity, Frame, Shape } from '../model';
 import type { Rect } from '../geom';
 import { selectionBox, POINTS, rememberingMeasure, pieces, type Measure, type Selection } from './arrange';
 import { shapeBox } from '../objects';
@@ -198,6 +198,11 @@ export function atomPickable(doc: Doc, id: number): boolean {
 export function atomDrawn(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   return !!a && !a.ole?.hidden && !figureHeld(doc).hidden.atoms.has(id);
+}
+
+/** Is this arrow drawn: not part of a hidden figure nor of a ChemDraw object hidden in PowerPoint? */
+export function arrowDrawn(doc: Doc, r: Arrow): boolean {
+  return !r.ole?.hidden && !figureHeld(doc).hidden.arrows.has(r.id);
 }
 
 // (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)

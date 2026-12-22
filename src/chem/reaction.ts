@@ -15,6 +15,7 @@ import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
 import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
+import { labelLetters } from './label-ink';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
 import { SCHEME_LIMITS } from '../style';
@@ -537,15 +538,20 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
  * no text styles yet), else from the drawing's own.
  */
 export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
+  const layoutOf = (a: Atom) => {
+    const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    if (!spec) return null;
+    // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
+    Object.assign(spec, labelLook(a));
+    const k = a.s ?? 1;
+    return layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
+  };
   return {
+    atomInk: (a: Atom) => labelLetters({ layout: layoutOf(a), allInk: [] }, a),
     atomBoxes(a: Atom): Rect[] {
-      const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
-      if (!spec) return [];
-      // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
-      Object.assign(spec, labelLook(a));
-      const k = a.s ?? 1;
-      const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
-      const m = doc.style.marginWidth * k;
+      const lay = layoutOf(a);
+      if (!lay) return [];
+      const m = doc.style.marginWidth * (a.s ?? 1);
       return lay.boxes.map((b) => ({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m }));
     },
     captionBox(c: Caption): Rect {

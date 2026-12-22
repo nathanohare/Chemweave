@@ -129,6 +129,7 @@ export const WHY = {
   joinHandle: 'Right-click a round join handle on a selected arrow first.',
   selectHighlight: 'Right-click a highlight (or select part of one) first.',
   atomMap: 'Nothing here has an atom map.',
+  pairs: 'No lone pairs to draw or hide. Draw a structure with an atom that has some, such as oxygen or nitrogen.',
   hydrogens: 'No H atoms to hide. Select atoms to draw their hydrogens as atoms.',
   canvasSlide: 'Go to a canvas slide first (Insert ▸ Slides ▸ New Canvas Slide adds one).',
 } as const;
@@ -233,6 +234,7 @@ export const NEEDS: Record<string, [Need, Why]> = {
   'select-highlight': [(p) => p.drawnAtoms > 0, 'selectHighlight'],
   'clear-atom-map': [(p) => p.drawnAtoms > 0, 'atomMap'],
   'explicit-h': [(p) => p.drawnAtoms > 0, 'hydrogens'],
+  'lone-pairs': [(p) => p.drawnAtoms > 0, 'pairs'],
   // Insert ▸ Keyframes and Canvas Background: one reason for the menu, the ribbon and running them (F5b-R06)
   ...Object.fromEntries(['add-keyframe', 'keyframe-here', 'fit-keyframe', 'delete-keyframe', 'keyframe-title', 'keyframe-zone', 'canvas-heading',
     'keyframe-spotlight', 'keyframe-detour', 'canvas-show-options', 'canvas-background'].map((c): [string, [Need, Why]] => [c, [(p) => p.canvasSlide, 'canvasSlide']])),
