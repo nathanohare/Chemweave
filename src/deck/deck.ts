@@ -1077,13 +1077,27 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.radius !== undefined ? { radius: s.radius * k } : {}),
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
-      ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
-      // (an equation's letters, as its box)
-      ...(k !== 1 && s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
-      // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
-      ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
+      ...(k !== 1 ? scaleShapeData(s, k) : {}),
     });
   }
+}
+
+/**
+ * What a shape keeps of its drawing in points, scaled by k with its box, on a slide of a new size and by Scale alike:
+ * a table's columns, rows and drawn structures; an equation's letters; the plot, margins and drawn structures of an energy diagram, a plate
+ * or MO diagram and a torsion chart, kept to be found again on the drawing; a diagram's box.
+ * `drawing`: how a structure an energy diagram keeps is scaled, where not as a slide's are.
+ */
+export function scaleShapeData(s: Shape, k: number, drawing?: (c: Contents) => Contents): Partial<Shape> {
+  const mg = s.plate?.margins;
+  return {
+    ...(s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+    ...(s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
+    ...(s.energy ? { energy: scaleEnergy(s.energy, k, drawing) } : {}),
+    ...(s.plate ? { plate: { ...s.plate, w: s.plate.w * k, h: s.plate.h * k, ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}) } } : {}),
+    ...(s.torsion ? { torsion: { ...s.torsion, w: s.torsion.w * k, h: s.torsion.h * k, ...(s.torsion.shifts ? { shifts: Object.fromEntries(Object.entries(s.torsion.shifts).map(([key, v]) => [key, v * k])) } : {}) } } : {}),
+    ...(s.diagram ? { diagram: { ...s.diagram, w: s.diagram.w * k, h: s.diagram.h * k, ...(s.diagram.figs ? { figs: Object.fromEntries(Object.entries(s.diagram.figs).map(([line, f]) => [line, { w: f.w * k, h: f.h * k }])) } : {}) } } : {}),
+  };
 }
 
 /**
@@ -1091,16 +1105,16 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
  * its own line widths, and the structures drawn for its species (kept as drawn, so they are found again on the diagram
  * when it is next drawn, not drawn a second time beside the scaled ones).
  */
-function scaleEnergy(e: EnergyData, k: number): EnergyData {
+function scaleEnergy(e: EnergyData, k: number, drawing?: (c: Contents) => Contents): EnergyData {
   // (everything in it, as on the slide: its atoms, bonds and their own widths, and its text,
   // arrows, shapes and what is pinned to it, about its own origin)
-  const scaled = (c: Contents): Contents => {
+  const scaled = drawing ?? ((c: Contents): Contents => {
     const t = new Doc();
     t.restoreContents(c);
     const o = { w: 0, h: 0 };
     t.bulk(() => scaleContents(t, o, o, k, true));
     return t.contents();
-  };
+  });
   const mg = e.margins;
   // (its own line widths, set in its window's Format part, go with it as a shape's do; its text keeps its size)
   const lk = e.look;

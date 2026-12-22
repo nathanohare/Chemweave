@@ -5,7 +5,9 @@
  * Make white (and near white, within `tol` of 255 on every channel) see-through, in place.
  * With `edgesOnly`, only the white joined to the picture's edges goes, so white inside the
  * picture (a highlight, the inside of a flask) stays. Pixels a little further from white are
- * faded out partly, over the next `tol` steps. RGBA pixels, top row first.
+ * faded out partly, over the next `tol` steps. RGBA pixels, top row first. A see-through edge
+ * (white taken out before, or a clear margin) counts as white, whatever color its pixels keep.
+ * Returns how many pixels changed.
  */
 export function whiteToClear(rgba: Uint8ClampedArray | Uint8Array, w: number, h: number, tol = 24, edgesOnly = true): number {
   const n = w * h;
@@ -16,13 +18,14 @@ export function whiteToClear(rgba: Uint8ClampedArray | Uint8Array, w: number, h:
     // flood in from the edges through pixels near white (soft edge included)
     take = new Uint8Array(n);
     const stack: number[] = [];
-    const push = (i: number) => { if (!take[i] && rgba[i * 4 + 3] && dist(i) < tol + soft) { take[i] = 1; stack.push(i); } };
+    const push = (i: number) => { if (!take[i] && (!rgba[i * 4 + 3] || dist(i) < tol + soft)) { take[i] = 1; stack.push(i); } };
     for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
     for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
     while (stack.length) {
       const i = stack.pop()!;
       // only go on through the truly white part; the soft edge is taken but not spread from
-      if (dist(i) > tol) continue;
+      // (a clear pixel is black on a canvas: it is gone on through too)
+      if (rgba[i * 4 + 3] && dist(i) > tol) continue;
       const x = i % w;
       if (x > 0) push(i - 1);
       if (x < w - 1) push(i + 1);
