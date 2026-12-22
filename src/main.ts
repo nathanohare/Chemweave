@@ -21565,7 +21565,8 @@ editor.onScrollPast = (dir) => {
   if (!orientPrefs.slideScroll || !d || d.current?.canvas) return false;
   const i = d.index + dir;
   if (i < 0 || i >= d.slides.length) return false;
-  // (a label or text being typed is kept on its own slide first, as when a slide is picked in the list)
+  // (what is typed in a box, a label or a text is kept on its own slide first, as when a slide is picked in the list)
+  leaveSlideBox();
   finishTyping();
   d.go(i);
   return true;

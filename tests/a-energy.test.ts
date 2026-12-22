@@ -70,6 +70,14 @@ const gs = (v: EnergyData, j = 0) => v.paths[j].points.map((p) => p.g);
 const names = (v: EnergyData, j = 0) => v.paths[j].points.map((p) => p.label);
 
 describe('Energy Diagram: typed values stay with their own state when another is picked', () => {
+  it('keeps the keyboard in the window', async () => {
+    const w = await open();
+    w.type(w.energy, '30');
+    w.pick(1);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(w.d.contains(document.activeElement)).toBe(true);
+  });
+
   it('a level clicked on the plot keeps its energy and its file value', async () => {
     const w = await open();
     w.type(w.energy, '10');

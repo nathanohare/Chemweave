@@ -121,7 +121,7 @@ export class SheetObjects {
 
   /** Type in a shape or text box, in a box over it (Esc or a click elsewhere ends it). */
   editText(id: number): void {
-    const sheet = this.sheet;
+    const sheet = this.sheet, wb = this.view.wb;
     const o = sheet.objects.find((x) => x.id === id);
     if (!o || o.kind === 'picture' || isLine(o)) return;
     this.typing?.remove();
@@ -150,10 +150,15 @@ export class SheetObjects {
       done = true;
       ta.remove();
       if (this.typing === ta) this.typing = null;
-      // (only on the sheet it was typed on: another sheet's or workbook's object can have the same number)
-      const cur = this.view.sheet === sheet ? sheet.objects.find((x) => x.id === id) : undefined;
+      // (on the sheet it was typed on, which may no longer show: another sheet's or workbook's object can have the same number)
+      const here = this.view.sheet === sheet;
+      const cur = here || wb?.sheets.includes(sheet) ? sheet.objects.find((x) => x.id === id) : undefined;
       const text = ta.value.trimEnd();
-      if (keep && cur && text !== (cur.text ?? '')) this.view.replaceObject({ ...cur, text: text || undefined }, o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape');
+      if (keep && cur && text !== (cur.text ?? '')) {
+        const now = { ...cur, text: text || undefined }, label = o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape';
+        if (here) this.view.replaceObject(now, label);
+        else wb!.edit(label, () => sheet.setObjects(sheet.objects.map((x) => (x.id === id ? now : x))));
+      }
       this.view.focus();
     };
     ta.addEventListener('keydown', (e) => {

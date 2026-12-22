@@ -433,10 +433,10 @@ describe('high-severity app fixes (set app)', () => {
     const order: string[] = [];
     const deck = { index: 0, slides: [{ id: 1 }, { id: 2 }], current: {}, go: (i: number) => { order.push(`go ${i}`); } };
     const scroll = run<(dir: 1 | -1) => boolean>(main.slice(main.indexOf('editor.onScrollPast = ') + 'editor.onScrollPast = '.length, main.indexOf('\n};\n', main.indexOf('editor.onScrollPast = ')) + 2), {
-      deckNow: () => deck, orientPrefs: { slideScroll: true }, finishTyping: () => { order.push('finish typing'); },
+      deckNow: () => deck, orientPrefs: { slideScroll: true }, leaveSlideBox: () => { order.push('leave box'); }, finishTyping: () => { order.push('finish typing'); },
     });
     expect(scroll(1)).toBe(true);
-    expect(order).toEqual(['finish typing', 'go 1']);
+    expect(order).toEqual(['leave box', 'finish typing', 'go 1']);
     // Zotero's Go To and an issue's place on a slide too
     expect(main).toMatch(/goTo: \(id\) => \{ const i = d\.slides\.findIndex\(\(s\) => s\.id === id\); if \(i >= 0 && deckNow\(\) === d\) \{ finishTyping\(\); d\.go\(i\); \} \},/);
     expect(body('function goToIssue(')).toContain('{ finishTyping(); closeMasterView(); deck.go(p.slide); }');

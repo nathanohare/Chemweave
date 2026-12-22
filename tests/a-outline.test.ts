@@ -211,6 +211,40 @@ describe('A slide comment still being typed when another slide shows', () => {
     expect(texts()).toEqual([['On one'], ['On two']]);
   });
 
+  it('goes into the copy of the presentation showing, not another copy open beside it', () => {
+    const copy = () => { const d = titled('First'); d.attach(); d.setComments([note('Same')], 'Comment', 0); return d; };
+    const decks = [copy(), copy()];
+    // (two copies of one file: their slides and comments have the same numbers)
+    expect(decks[1].current!.id).toBe(decks[0].current!.id);
+    let showing = decks[0];
+    const section = document.createElement('section'), host = document.createElement('div');
+    document.body.append(section, host);
+    const sc = new SlideComments(section, host, { deck: () => showing, anchor: () => null, view: () => ({ ox: 0, oy: 0, scale: 1 }) as never, askName: async () => true, flash: () => undefined, focus: () => undefined, reveal: () => undefined });
+    sc.show(true);
+    const edit = (text: string) => {
+      [...section.querySelectorAll<HTMLButtonElement>('.cmt-btn')].find((b) => b.textContent === 'Edit')!.click();
+      const box = section.querySelector<HTMLElement>('.cmt-input')!;
+      box.tabIndex = 0;
+      box.focus();
+      box.textContent = text;
+      box.dispatchEvent(new Event('input'));
+    };
+    const texts = () => decks.map((d) => d.slides[0].comments!.map((c) => c.text).join());
+    showing = decks[1];
+    sc.update();
+    edit('In the second');
+    (document.activeElement as HTMLElement).blur();
+    expect(texts()).toEqual(['Same', 'In the second']);
+    // still being typed when the other copy shows: kept in its own
+    edit('Second again');
+    showing = decks[0];
+    sc.update();
+    expect(texts()).toEqual(['Same', 'Second again']);
+    edit('In the first');
+    (document.activeElement as HTMLElement).blur();
+    expect(texts()).toEqual(['In the first', 'Second again']);
+  });
+
   it('keeps a new comment on its own slide, and drops an empty one without touching the other slide', async () => {
     const { d, sc, type, texts } = pane([null, 'On two']);
     await sc.add();
@@ -227,7 +261,7 @@ describe('A slide comment still being typed when another slide shows', () => {
 });
 
 describe('A sheet\'s text box still being typed in when another sheet shows', () => {
-  it('does not write into the other sheet\'s object of the same number', () => {
+  it('is kept on its own sheet, not written into the other sheet\'s object of the same number', () => {
     const wbs = ['a', 'b'].map((t) => {
       const wb = new Workbook();
       if (!wb.sheets.length) wb.addSheet('Sheet1');
@@ -236,6 +270,7 @@ describe('A sheet\'s text box still being typed in when another sheet shows', ()
     });
     let shown = wbs[0];
     const view = {
+      get wb() { return shown; },
       get sheet() { return shown.sheets[0]; },
       zoom: 1, scroller: document.createElement('div'), focus: () => undefined, chartBox: () => ({ x: 0, y: 0, w: 200, h: 80 }),
       replaceObject: (o: SheetObject) => { const s = shown.sheets[0]; s.setObjects(s.objects.map((x) => (x.id === o.id ? o : x))); },
@@ -248,6 +283,8 @@ describe('A sheet\'s text box still being typed in when another sheet shows', ()
     const ta = type('more in a');
     shown = wbs[1];
     ta.blur();
+    expect(texts()).toEqual(['more in a', 'b']);
+    wbs[0].undo();
     expect(texts()).toEqual(['typed in a', 'b']);
   });
 });
