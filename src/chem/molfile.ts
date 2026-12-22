@@ -31,7 +31,7 @@ export interface MolExport {
   /**
    * Drawn bond id → the molfile atoms (0-based) its ends were written on, a1's and then a2's: for a
    * bond to a label, the label's atom it meets (BeginAttach, EndAttach), not always the first. A bond
-   * the molfile leaves out (a dative or ionic bond, for the engine) is not here.
+   * the molfile leaves out (a dative or ionic bond, for the engine; one to a multicentre point) is not here.
    */
   bondAt: Map<number, [number, number]>;
   /** Labels that could not be interpreted (shown as warnings). */

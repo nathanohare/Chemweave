@@ -102,7 +102,27 @@ export interface CheckResult {
 // ---------------------------------------------------------------------------------------------
 // Reading peak lists
 
-const NUM = String.raw`-?\d+(?:\.\d+)?`;
+// (at most 6 digits before the point and 8 after it, so a long run of digits costs no more than a few
+// steps at each place: a longer number is no shift, and tooLong skips it whole)
+const NUM = String.raw`-?\d{1,6}(?:\.\d{1,8})?`;
+/**
+ * Whether a peak match `m` (its numbers in [1] and [2]) is part of a number longer than NUM reads:
+ * a digit straight before it or straight after either number. Such a number is never a shift.
+ */
+function tooLong(body: string, m: RegExpExecArray): boolean {
+  const digit = (i: number) => i >= 0 && i < body.length && body.charCodeAt(i) >= 48 && body.charCodeAt(i) <= 57;
+  if (digit(m.index - 1) || digit(m.index + m[1].length)) return true;
+  return m[2] !== undefined && digit(m.index + m[0].lastIndexOf(m[2]) + m[2].length);
+}
+const RANGE_END = /\s*[-‒–—−]\s*-?\d[\d.\-‒–—−]*/y;
+/** Where the run of digits, points and dashes from `at` ends (a range's dash of any kind, spaced too, so a too-long number's range is skipped whole). */
+function digitsEnd(body: string, at: number): number {
+  let i = at;
+  while (i < body.length && /[\d.\-‒–—−]/.test(body[i])) i++;
+  RANGE_END.lastIndex = i;
+  if (RANGE_END.test(body)) i = RANGE_END.lastIndex;
+  return Math.max(i, at + 1);
+}
 const num = (s: string): number => Number(s.replace('−', '-'));
 const DASH = String.raw`\s*[-‒–—−]\s*`;
 // A shift starts outside a label or other number.
@@ -230,7 +250,8 @@ function guessNucleus(t: string): CheckNucleus {
   const shifts = withoutFrequencies(plainJSpaces(t)).replace(J_READ, ' ').replace(J_ASSIGNED, ' ')
     .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}-?\s{0,3}[Mm][Hh][Zz]\b/g, ' ').replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}[Hh][Zz]\b/g, ' ')
     .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?:°\s{0,3}[CK]|K)\b/g, ' ');
-  const v = [...shifts.matchAll(/\d+\.\d+/g)].map((m) => Number(m[0]));
+  // (each number read whole, decimals or not, so a long run of digits is one match, not tried again from each digit)
+  const v = [...shifts.matchAll(/\d+(?:\.\d+)?/g)].filter((m) => m[0].includes('.')).map((m) => Number(m[0]));
   return v.some((x) => x > 20) ? '13C' : '1H';
 }
 
@@ -280,6 +301,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*(\\()`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
+      if (tooLong(body, m)) { re.lastIndex = digitsEnd(body, m.index); continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
@@ -296,6 +318,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)
     let run = (delta >= 0 || (!!head && !head.late)) && listStartsAt(body, 0), runEnd = 0;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
+      if (tooLong(body, m)) { re.lastIndex = digitsEnd(body, m.index); continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
