@@ -33,15 +33,23 @@ export const outlineText = (lines: OutlineLine[]): string => lines.map((l) => '\
 /**
  * The outline's text back into lines (tabs, or four spaces, at a line's start are its level; at most eight levels).
  * `had`: the lines it was made from; one still as it was shown is that line, so spaces its text starts with stay text.
+ * `tail`: how much of the end of the text the edits since left alone, when known: which of two lines typed alike is the new one.
  */
-export function parseOutline(text: string, had: OutlineLine[] = []): OutlineLine[] {
+export function parseOutline(text: string, had: OutlineLine[] = [], tail = 0): OutlineLine[] {
   if (!text) return [];
   const shown = had.map((l) => outlineText([l])), lines = text.split('\n');
   // (each line it had is one line now: another typed like it is read as typed)
   const known = new Map<string, OutlineLine[]>();
-  had.forEach((l, i) => { if (shown[i] !== lines[i]) known.set(shown[i], [...(known.get(shown[i]) ?? []), l]); });
+  // (the lines wholly in the end left alone are the last ones it had, whatever was put in before them)
+  const ends = tail > 0 && tail < text.length ? Math.min(text.slice(-tail).split('\n').length - 1, had.length) : 0;
+  const from = lines.map((line, i): number => {
+    const k = i >= lines.length - ends ? i - lines.length + had.length : i < had.length - ends ? i : -1;
+    return k >= 0 && shown[k] === line ? k : -1;
+  });
+  const used = new Set(from);
+  had.forEach((l, i) => { if (!used.has(i)) known.set(shown[i], [...(known.get(shown[i]) ?? []), l]); });
   return lines.map((line, i) => {
-    const same = shown[i] === line ? had[i] : known.get(line)?.shift();
+    const same = from[i] >= 0 ? had[from[i]] : known.get(line)?.shift();
     if (same) return { ...same };
     const m = /^((?:\t| {4})*)/.exec(line)![1];
     const level = Math.min(8, (m.match(/\t/g)?.length ?? 0) + (m.match(/ {4}/g)?.length ?? 0));

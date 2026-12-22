@@ -88,13 +88,22 @@ describe('Slide show ▸ a playing video with an animation of its own', () => {
     return { p, v };
   }
 
+  /** The corners (pixels from its own top left corner) an element is cut to. */
+  const cornersOf = (el: HTMLElement) => /^polygon\((.*)\)$/.exec(el.style.clipPath)![1].split(', ').map((q) => q.split(' ').map(parseFloat));
+
   it('turns see-through with it and stays so', () => {
-    const { v } = halfway({ effect: 'transparency', opacity: 0.6 });
+    const { p: half, v } = halfway({ effect: 'transparency', opacity: 0.6 });
     // (from solid to 60% see-through)
     expect(Number(v.style.opacity)).toBeLessThan(0.95);
     expect(Number(v.style.opacity)).toBeGreaterThan(0.45);
     vi.advanceTimersByTime(1000);
     expect(Number(v.style.opacity)).toBeCloseTo(0.4, 5);
+    expect(half.mediaAt(250, 150)).toBe(true);
+    host.replaceChildren();
+    // (wholly clear, it takes no click)
+    const { p } = halfway({ effect: 'transparency', opacity: 1 });
+    vi.advanceTimersByTime(1000);
+    expect(p.mediaAt(250, 150)).toBe(false);
   });
 
   it('fades, is wiped and flies out with it', () => {
@@ -104,13 +113,35 @@ describe('Slide show ▸ a playing video with an animation of its own', () => {
     host.replaceChildren();
     // wiped away from the left edge: what is left is at the left, the full height
     const wiped = halfway({ effect: 'wipe', exit: true, from: 'left' }).v;
-    const corners = /^polygon\((.*)\)$/.exec(wiped.style.clipPath)![1].split(', ').map((q) => q.split(' ').map(parseFloat));
-    expect(Math.max(...corners.map(([x]) => x))).toBeLessThan(80);
+    const corners = cornersOf(wiped);
+    expect(Math.max(...corners.map(([x]) => x))).toBeLessThan(160);
     expect(Math.min(...corners.map(([x]) => x))).toBeLessThanOrEqual(0);
     expect(Math.max(...corners.map(([, y]) => y))).toBeGreaterThanOrEqual(100);
     host.replaceChildren();
     const flown = halfway({ effect: 'fly', exit: true, from: 'right' }).v;
     expect(parseFloat(flown.style.left)).toBeGreaterThan(300);
+  });
+
+  it('a wipe on a canvas slide keeps the video cut at the edge of the slide', () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.addCanvasSlide();
+    const doc = d.docOf(1);
+    let id = 0;
+    doc.edit('Add', () => { id = doc.addShape({ kind: 'picture', x1: -50, y1: 100, x2: 50, y2: 200, src: 'data:image/png;base64,AAAA', px: { w: 1, h: 1 }, video: { src: 'data:video/mp4;base64,AAAA' } } as never).id; });
+    d.slides[1].anims = [{ ...newAnim({ kind: 'shape', id }, 'wipe'), exit: true, from: 'right', dur: 1 }];
+    const canvas = document.createElement('canvas');
+    host.append(canvas);
+    const p = new Player(canvas, d);
+    // (a bar 100 pixels wide on each side: the video's left half is over it)
+    p.resize(1160, 540, 1);
+    p.show(1);
+    const v = host.querySelector('video')!;
+    expect(Math.min(...cornersOf(v).map(([x]) => x))).toBe(50);
+    p.next();
+    vi.advanceTimersByTime(250);
+    const xs = cornersOf(v).map(([x]) => x);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(50);
   });
 });
 
@@ -142,6 +173,11 @@ describe('the tags of a slide\'s animations', () => {
     (AnimationUI.prototype as unknown as { drawMarkers(c: unknown, s: number): void }).drawMarkers.call(fake, ctx, 1);
     expect(texts.map((t) => t.text)).toEqual(['1, 2', '3']);
     expect(texts[1].y).toBeGreaterThan(texts[0].y + 8);
+    // (0, what plays by itself as the slide comes in, stays first)
+    anims.splice(0, 3, { ...newAnim({ kind: 'caption', id: c.id }, 'fade'), start: 'after' }, newAnim({ kind: 'caption', id: c.id }, 'colour'));
+    texts.length = 0;
+    (AnimationUI.prototype as unknown as { drawMarkers(c: unknown, s: number): void }).drawMarkers.call(fake, ctx, 1);
+    expect(texts.map((t) => t.text)).toEqual(['0, 1']);
   });
 });
 
@@ -151,5 +187,7 @@ describe('Outline View', () => {
     // (four spaces typed are a level; the line there already keeps its spaces as text)
     expect(parseOutline('First\nNew\n    code\n    code', had)).toEqual([{ text: 'First', level: 0 }, { text: 'New', level: 0 }, { text: '    code', level: 0 }, { text: 'code', level: 1 }]);
     expect(parseOutline('First\n    code', had)).toEqual(had);
+    // put in above that line: the end of the text, which was left alone, says which one is new
+    expect(parseOutline('First\n    code\n    code', had, '\n    code'.length)).toEqual([{ text: 'First', level: 0 }, { text: 'code', level: 1 }, { text: '    code', level: 0 }]);
   });
 });

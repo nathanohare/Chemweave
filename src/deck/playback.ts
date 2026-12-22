@@ -22,6 +22,7 @@ import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shown
 import { selectionBox } from '../editor/arrange';
 import { stackItems } from '../editor/stacking';
 import { figureHeld } from '../editor/frames';
+import { clipConvex } from '../render/fills';
 import { paintedBox, shapeBox, shapeHit, shapeMid, shapeTurn } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
@@ -571,7 +572,8 @@ export class SlideFrames {
    * picture, table or filled shape is drawn over it there.
    */
   mediaSpotAt(px: number, py: number, done: number, fired?: Map<string, { done: number; t: number }>, has: (s: MediaSpot) => boolean = () => true): MediaSpot | null {
-    const on = this.videoSpots(done, fired).filter((s) => onSpot(s, px, py) && has(s));
+    // (one its Transparency animation has made wholly see-through takes no click, as a shape made so)
+    const on = this.videoSpots(done, fired).filter((s) => s.alpha !== 0 && onSpot(s, px, py) && has(s));
     const videos = on.filter((s) => !s.media.audio);
     if (videos.length || !on.length) return videos[videos.length - 1] ?? null;
     const { x, y, k } = this.at, rank = this.stackRank();
@@ -1607,10 +1609,14 @@ export class Player {
   /** The videos already playing go along with their own animations while a step or a trigger's plays, `t` seconds into the step (where the view has them, as a canvas is looked round). */
   private followVideos(t: number, fired: Map<string, { done: number; t: number }>): void {
     if (![...this.vids.values()].some((v) => !v.media.audio)) return;
+    const gone = new Set(this.vids.keys());
     for (const s of this.current.videoSpots(this.done, fired, t).map((x) => this.fromFrame(x))) {
       const v = this.vids.get(s.id);
+      gone.delete(s.id);
       if (v && !v.media.audio) this.place(v.el, s);
     }
+    // (one gone out before the rest of its step has played is not left as its last frame had it)
+    for (const id of gone) { const v = this.vids.get(id)!; if (!v.media.audio) v.el.style.opacity = '0'; }
   }
 
   private place(el: HTMLMediaElement, s: Omit<MediaSpot, 'id' | 'media'>): void {
@@ -1624,7 +1630,10 @@ export class Player {
     el.style.objectFit = full ? 'contain' : 'fill';
     el.style.background = full ? '#000' : '';
     el.style.opacity = s.alpha !== undefined && !full ? String(s.alpha) : '';
-    el.style.clipPath = full ? '' : s.wipe ? `polygon(${s.wipe.map((q) => `${(q.x * 100).toFixed(2)}% ${(q.y * 100).toFixed(2)}%`).join(', ')})` : this.cutToSlide(s);
+    const edge = full ? null : this.cutToSlide(s), wiped = full || !s.wipe ? null : s.wipe.map((q) => ({ x: q.x * s.w, y: q.y * s.h }));
+    const cut = wiped && edge ? clipConvex(wiped, edge) : wiped ?? edge;
+    // (none of it left: a cut with no area)
+    el.style.clipPath = cut ? `polygon(${(cut.length ? cut : [{ x: 0, y: 0 }]).map((q) => `${q.x.toFixed(1)}px ${q.y.toFixed(1)}px`).join(', ')})` : '';
   }
 
   /**
@@ -1632,14 +1641,14 @@ export class Player {
    * the cut that keeps it inside, as the drawing is, in the video's own coordinates (it is turned after
    * it is cut). None when all of it is inside.
    */
-  private cutToSlide(s: { x: number; y: number; w: number; h: number; rot?: number; flying?: boolean }): string {
-    if (!s.flying && !this.deck.slides[this.i]?.canvas) return '';
+  private cutToSlide(s: { x: number; y: number; w: number; h: number; rot?: number; flying?: boolean }): Vec[] | null {
+    if (!s.flying && !this.deck.slides[this.i]?.canvas) return null;
     const size = this.deck.size, at = slidePlace(this.w, this.h, { size });
     const box = { x1: at.x, y1: at.y, x2: at.x + size.w * at.k, y2: at.y + size.h * at.k };
     const mid = { x: s.x + s.w / 2, y: s.y + s.h / 2 }, rot = s.rot ?? 0;
     const corners = (x1: number, y1: number, x2: number, y2: number): Vec[] => [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
-    if (corners(s.x, s.y, s.x + s.w, s.y + s.h).map((q) => turnAbout(q, mid, rot)).every((q) => q.x >= box.x1 - 0.5 && q.x <= box.x2 + 0.5 && q.y >= box.y1 - 0.5 && q.y <= box.y2 + 0.5)) return '';
-    return `polygon(${corners(box.x1, box.y1, box.x2, box.y2).map((q) => turnAbout(q, mid, -rot)).map((q) => `${(q.x - s.x).toFixed(1)}px ${(q.y - s.y).toFixed(1)}px`).join(', ')})`;
+    if (corners(s.x, s.y, s.x + s.w, s.y + s.h).map((q) => turnAbout(q, mid, rot)).every((q) => q.x >= box.x1 - 0.5 && q.x <= box.x2 + 0.5 && q.y >= box.y1 - 0.5 && q.y <= box.y2 + 0.5)) return null;
+    return corners(box.x1, box.y1, box.x2, box.y2).map((q) => turnAbout(q, mid, -rot)).map((q) => ({ x: q.x - s.x, y: q.y - s.y }));
   }
 
   private play(v: { el: HTMLMediaElement; media: Media }): void {

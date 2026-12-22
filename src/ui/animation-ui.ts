@@ -143,7 +143,11 @@ export function pickHighlight(sel: Selection): void { highlightPick = sel; }
 const typed = (i: HTMLInputElement): number => (i.value.trim() ? Number(i.value) : NaN);
 
 /** What a tag says: its clicks in order, then the sign of an animation set off by a trigger. */
-const markerText = (l: string[]): string => [...l].sort((a, b) => (Number(a) || Infinity) - (Number(b) || Infinity) || 0).join(', ');
+const markerText = (l: string[]): string => {
+  // (0, what plays by itself as the slide comes in, is a number too)
+  const at = (t: string) => { const n = Number(t); return Number.isFinite(n) ? n : Number.MAX_VALUE; };
+  return [...l].sort((a, b) => at(a) - at(b)).join(', ');
+};
 
 /** Boxes of a slide's parts for the markers, kept per drawing until it changes (by its version, and Doc.restores). */
 const markerBoxes = new WeakMap<Doc, { version: number; restores: number; boxes: Map<string, Rect | null> }>();
@@ -1057,8 +1061,9 @@ export class AnimationUI {
     for (let i = 0; i < tags.length; i++) {
       const { p, b } = tags[i];
       // (a text box and its first paragraph, each with animations of its own, have one corner: one tag there says both)
-const near = (o: Rect) => Math.abs(o.x1 - b.x1) * scale < 8 && Math.abs(o.y1 - b.y1) * scale < 8;
-      const twin = tags.findIndex((o, j) => j > i && (o.p.para === undefined) !== (p.para === undefined) && [...(o.p.para === undefined ? p : o.p).sel.captions].every((id) => (o.p.para === undefined ? o.p : p).sel.captions.has(id)) && near(o.b));
+      const near = (o: Rect) => Math.abs(o.x1 - b.x1) * scale < 8 && Math.abs(o.y1 - b.y1) * scale < 8;
+      const pair = (whole: Part, para: Part) => whole.para === undefined && para.para === 0 && whole.sel.captions.size === 1 && [...para.sel.captions].every((id) => whole.sel.captions.has(id));
+      const twin = tags.findIndex((o, j) => j > i && (pair(o.p, p) || pair(p, o.p)) && near(o.b));
       if (twin >= 0) { const o = tags[twin]; tags[twin] = { ...o, l: [...new Set([...tags[i].l, ...o.l])], b: { ...o.b, x1: Math.min(b.x1, o.b.x1), y1: Math.min(b.y1, o.b.y1) } }; continue; }
       const text = markerText(tags[i].l);
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;

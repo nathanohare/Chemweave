@@ -298,7 +298,7 @@ export class OutlineView {
     const doc = d.docOf(i), o = slideOutline(doc);
     // (a title is one line: a line break pasted in is a space)
     const t = o.title === null || !newTitle ? null : title.value.replace(/\n/g, ' ');
-    const lines = parseOutline(body.value, o.body ?? []);
+    const lines = parseOutline(body.value, o.body ?? [], Number.isFinite(body.edits().tail) ? body.edits().tail : 0);
     const b = o.body === null || !newBody ? null : lines;
     const looks = { title: title.lookList(), body: bodyLooks(body.value, body.lookList(), lines) };
     const now = outlineLooks(doc);

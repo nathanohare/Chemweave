@@ -161,7 +161,7 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       return typed === '' || !Number.isFinite(n) || n === o.dur ? o.dur : Math.max(0.2, Math.min(20, n));
     };
     form.querySelector('[data-act=play]')!.addEventListener('click', async () => {
-      const secs = typedDur();
+      const secs = Math.max(0.05, typedDur());
       view = SAME_VIEW;
       show();
       const run = ++playing;

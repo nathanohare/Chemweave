@@ -383,7 +383,7 @@ function middleEllipse(polys: Vec[][]): (f: number) => Vec[] {
 }
 
 /** Cut a polygon to the inside of a convex polygon (each edge in turn). */
-function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
+export function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
   // which way round the convex polygon goes decides which side of each edge is inside
   const sgn = signedArea(convex) > 0 ? 1 : -1;
   let out = poly;
