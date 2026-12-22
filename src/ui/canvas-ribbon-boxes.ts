@@ -5,6 +5,7 @@
 // out as a floating window, moved anywhere and pinned at the right. Whatever is borrowed goes
 // back to the side panel when it is put away.
 
+import type { RibbonRow } from './analysis-panel';
 import { FloatBox } from './float-box';
 import { problemCount, type FileProblems } from './mode-problems';
 
@@ -119,9 +120,9 @@ export interface AnalysisLine {
   /** The formula, as HTML with subscripts. */
   formula: string;
   /** The three lines under it (full-size ribbon), as Settings ▸ Analysis chose them; null leaves a line empty. */
-  rows: ({ label: string; short: string; value: string } | null)[];
+  rows: (RibbonRow | null)[];
   /** The one value beside it on the Simplified ribbon. */
-  simple: { label: string; short: string; value: string } | null;
+  simple: RibbonRow | null;
 }
 
 /**
@@ -217,7 +218,8 @@ export class AnalysisBox extends DropBox {
       const n = document.createElement('span');
       n.className = 'cr-an-v';
       n.textContent = x.value;
-      n.title = x.value;
+      n.title = x.title ? `${x.value}. ${x.title}` : x.value;
+      n.style.fontStyle = x.italic ? 'italic' : '';
       el.append(k, n);
     };
     for (let i = 0; i < 3; i++) row(`.cr-an-r${i}`, line?.rows[i]);

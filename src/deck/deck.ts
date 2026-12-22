@@ -1491,7 +1491,7 @@ export class Deck {
     this.host.swap(this.current.doc);
     this.attached = true;
     this.host.onCommit = () => this.noteSlideEdit();
-    this.host.onAmend = () => { this.redoList.length = 0; this.edits++; this.followText(); if (this.view) this.syncView(); this.onChange(); };
+    this.host.onAmend = (keptRedo) => { if (!keptRedo) this.redoList.length = 0; this.edits++; this.followText(); if (this.view) this.syncView(); this.onChange(); };
     // a step taken back as if never made goes from the deck's history too
     this.host.onDrop = () => {
       const last = this.undoList[this.undoList.length - 1];

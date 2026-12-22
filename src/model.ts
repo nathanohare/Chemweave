@@ -2097,7 +2097,7 @@ export class Doc {
   /** Called each time an undoable change is recorded (a slide deck keeps one history across its slides). */
   onCommit: (() => void) | null = null;
   /** Called when amend() adds to the last step instead of making a new one. */
-  onAmend: (() => void) | null = null;
+  onAmend: ((keptRedo: boolean) => void) | null = null;
   /** Called when the newest step is taken back as if never made (dropStep), for a listener counting steps. */
   onDrop: (() => void) | null = null;
   /**
@@ -2300,8 +2300,10 @@ export class Doc {
    * Changes worked out after the last step finished (a caption's masses, from the chemistry
    * engine): they join that step, so one undo takes back both. With nothing to join, they make
    * a step of their own.
+   * `derived`: text worked out from the drawing (a caption's masses), never a change of the
+   * person's: what was undone can still be redone, and with no step to join it makes none.
    */
-  amend(label: string, fn: () => void, onto?: object): void {
+  amend(label: string, fn: () => void, onto?: object, derived = false): void {
     if (this.tx) { fn(); return; }
     // (onto: the step this belongs to; another on top of it, or it undone, and this is a step of its own;
     // coordinators #932, from #916)
@@ -2319,19 +2321,25 @@ export class Doc {
     }
     if (!tx.before.size) return;
     // a change made after an undo: what was undone can't be redone over it any more (as commit does)
-    this.redoStack.length = 0;
-    if (!last) {
+    if (derived) {
+      // (the next step to redo that changes the same things starts from them as they are now, so
+      // undoing it again brings back this text, not the one before it)
+      for (const key of tx.before.keys()) {
+        for (let i = this.redoStack.length - 1; i >= 0; i--) if (this.redoStack[i].before.has(key)) { this.redoStack[i].before.set(key, this.snapshot(key)); break; }
+      }
+    } else this.redoStack.length = 0;
+    if (!last && !derived) {
       for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
       this.undoStack.push(tx);
       this.onCommit?.();
     } else {
-      for (const [key, was] of tx.before) {
+      if (last) for (const [key, was] of tx.before) {
         if (!last.before.has(key)) last.before.set(key, was);
         last.after.set(key, this.snapshot(key));
       }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
       this.amends++;
-      this.onAmend?.();
+      this.onAmend?.(derived);
     }
   }
 
@@ -2368,6 +2376,10 @@ export class Doc {
   get inStep(): boolean { return !!this.tx; }
   canUndo(): boolean { return this.undoStack.length > 0; }
   canRedo(): boolean { return this.redoStack.length > 0; }
+  /** Does a step that can be redone change any of these things (keys such as "a12")? */
+  redoHolds(keys: readonly string[]): boolean {
+    return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
