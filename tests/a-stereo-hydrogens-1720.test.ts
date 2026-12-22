@@ -133,4 +133,58 @@ describe('a plain bold or hashed bond from a carbon whose hydrogens are drawn', 
     doc.edit('Grow', () => doc.addBond(methyl.id, doc.addAtom(34, 0).id, 1));
     expect(doc.atoms.get(c2)!.hDot).toBe('dash');
   });
+
+  it('leaves an H-Dot its carbon when a methyl beside it is made a hydrogen, whichever end the bond starts at', () => {
+    // 1-chloro-1-fluoro-2-methylpropane, the bold bond from its CH, an H-Dot on the CHClF
+    const doc = new Doc();
+    const { c, m, b } = doc.edit('d', () => {
+      const m = doc.addAtom(-35, 0), n = doc.addAtom(-17, -30), i = doc.addAtom(-17, -10), c = doc.addAtom(0, 0, 6, { hDot: 'dot' }), f = doc.addAtom(17, -10, 9), cl = doc.addAtom(0, 20, 17);
+      doc.addBond(m.id, i.id, 1); doc.addBond(n.id, i.id, 1); doc.addBond(c.id, f.id, 1); doc.addBond(c.id, cl.id, 1);
+      return { c: c.id, m: m.id, b: doc.addBond(i.id, c.id, 1, 'bold').id };
+    });
+    const was = smiles(doc);
+    expect(was).toContain('@');
+    doc.edit('H', () => doc.updateAtom(m, { z: 1 }));
+    expect([doc.atoms.get(c)!.hDot, stereoAnchor(doc, doc.bonds.get(b)!) === c]).toEqual(['dot', false]);
+    const hand = (s: string) => (s.match(/@+/) ?? [''])[0];
+    // no source needed: the same drawing with the bold bond made plain, where only the dot says anything
+    const plain = readCdxml(writeCdxml(doc)).doc;
+    plain.edit('Plain', () => { for (const x of plain.bonds.values()) if (x.display === 'bold') plain.updateBond(x.id, { display: 'solid' }); });
+    expect(hand(smiles(doc))).not.toBe('');
+    expect(smiles(doc)).toBe(smiles(plain));
+  });
+
+  it('stays an aziridine N–H\'s and a sulfoxide S–H\'s', () => {
+    for (const z of [7, 16]) {
+      const doc = new Doc();
+      const { x, b } = doc.edit('d', () => {
+        const x = doc.addAtom(0, 0, z), c1 = doc.addAtom(-10, 17), h = doc.addAtom(-10, -17, 1), c2 = z === 7 ? doc.addAtom(10, 17) : doc.addAtom(20, 0, 8);
+        const b = doc.addBond(c1.id, x.id, 1, 'bold');
+        doc.addBond(x.id, h.id, 1); doc.addBond(x.id, c2.id, z === 7 ? 1 : 2);
+        if (z === 7) { doc.addBond(c1.id, c2.id, 1); doc.addBond(c2.id, doc.addAtom(28, 17).id, 1); }
+        return { x: x.id, b: b.id };
+      });
+      expect([z, stereoAnchor(doc, doc.bonds.get(b)!)]).toEqual([z, x]);
+    }
+  });
+
+  it('stays it beside a CD3 or CT3 typed with D and T, two ¹H, and a hydrogen in a hydrogen bond', () => {
+    for (const label of ['D', 'T', '1H', 'NH'] as const) {
+      const { doc, end, c2, bond } = butanol('bold', label === 'NH' ? 'CH2' : 'CH3');
+      doc.edit('Show', () => {
+        if (label === 'NH') {
+          doc.updateAtom(end, { z: 7 });
+          const h = doc.addAtom(-17, -28, 1), o = doc.addAtom(-17, -50, 8);
+          doc.addBond(end, h.id, 1); doc.addBond(h.id, o.id, 1, 'hydrogen');
+        } else for (const [x, y] of label === '1H' ? [[34, 0], [17, -30]] : [[34, 0], [17, -30], [34, -25]]) doc.addBond(end, doc.addAtom(x, y, 1, label === '1H' ? { isotope: 1 } : { label }).id, 1);
+      });
+      expect([label, stereoAnchor(doc, doc.bonds.get(bond)!)]).toEqual([label, c2]);
+    }
+  });
+
+  it('is a CD\'s with its hydrogen drawn, as a D drawn on it would make it', () => {
+    const { doc, end, bond } = butanol('bold', 'CH2');
+    doc.edit('CD', () => { doc.updateAtom(end, { label: 'CD' }); doc.addBond(end, doc.addAtom(-17, -28, 1).id, 1); });
+    expect(stereoAnchor(doc, doc.bonds.get(bond)!)).toBe(end);
+  });
 });
