@@ -13,7 +13,7 @@
 
 import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
-import { eiIonization, negativeIonization } from './fields';
+import { eiIonization, negativeIonization, rotationWavelength } from './fields';
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct } from '../chem/hrms';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
@@ -376,7 +376,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (nor do the adduct and a mass written there, "(m/z, [M+H]+)"; after "(m/z)" alone, the next brackets can: "(m/z) (ESI)")
   let brackets = '';
   for (let left = after ? rest.slice(after.end) : rest, k = 0; !brackets && k < 3; k++) {
-    const m = match(rx('\\s*\\((?P<ion>[^()]{1,60})\\)'), left);
+    const m = match(rx('\\s*\\((?P<ion>[^()]{1,60}(?:\\([^()]{1,20}\\)[^()]{0,40})?)\\)'), left);
     if (!m) break;
     brackets = strip(sub(rx('\\bm\\s?/\\s?z\\b\\s?[:=]?|\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?|\\b\\d+\\.\\d{3,}', 'i'), '', m.group('ion')!), ' ,;=:');
     left = left.slice(m.end);
@@ -666,30 +666,55 @@ function readMp(textIn: string): { value: Values; left: string } {
   return { value, left: left.join(' ') };
 }
 
-export function parseRotation(textIn: string): Values {
+export const parseRotation = (text: string): Values => readRotation(text).value;
+
+/** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
+function readRotation(textIn: string): { value: Values; left: string } {
+  const none = { value: {}, left: '' };
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
-  const text = oneSpace(textIn);
+  // ("[α]λ=546 +10" and "[α]λ 546": the λ says what the number after it is)
+  // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
+  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]{1,12})/, (_, head: string, digits: string) => head + digits.replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
+    .replace(/(\[\s?[αa]\s?\][^=:\s(]{0,40}?)λ\s?=?\s?(?=\d)/, '$1')
+    .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2');
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
-  const m = search(rx('\\[\\s*[αa]\\s*\\]\\s*(?P<a>[^=:\\s(]*)(?:\\s+(?P<b>[^=:\\s(+\\-−–\\d][^=:\\s(]*|\\d{1,3}(?:\\.\\d+)?(?=\\s*[=:])|\\d{1,3}(?![\\d.,])))?(?:\\s*[=:]\\s*|\\s+|(?=[+\\-−–]))(?P<v>[+\\-−–]?\\s*\\d+(?:\\.\\d+)?)'), text);
-  if (!m) return {};
-  const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-') };
-  // (a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", not the temperature; the field prints
-  // [α]D, so a rotation at another line than D (589 nm) is kept as text to print as written)
-  const nums = [...`${m.group('a') ?? ''} ${m.group('b') ?? ''}`.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]);
-  if (nums.some((t) => Number(t) >= 300 && Number(t) !== 589)) return {};
-  const temp = nums.find((t) => Number(t) < 300);
-  if (temp) value.temperature = temp;
-  const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
+  const m = search(rx('\\[\\s*[αa]\\s*\\]\\s*(?P<a>[^=:\\s(]*)(?:\\s+(?P<b>[^=:\\s(+\\-−–\\d][^=:\\s(]*|\\d{1,3}(?:\\.\\d+)?(?=\\s*[=:])|\\d{1,3}(?![\\d.,])))?(?:\\s*[=:]\\s*|\\s+|(?=[+\\-−–]))(?P<v>[+\\-−–]?\\s*\\d+(?:[.,]\\d+)?)'), text);
+  if (!m) return none;
+  // (what is read must be all of the value: a number with a unit of temperature or length, a range, or another "=" and
+  // number after it is no value read, and the text is kept; a degree sign after the value is its unit)
+  const rest = text.slice(m.end);
+  if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
+  // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
+  // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
+  // text: a wavelength no rotation is measured at, "20546" with the two run together, two of a kind, "[α]293", which can
+  // be 293 K or nm, and a temperature in kelvin, "[α]^{300 K}_{D}", as the box is in °C, and "Hg", which is several lines)
+  // (nor is one of three decimals or more: "546.120" is 546.1 with the 20 °C above it)
+  const about = `${m.group('a') ?? ''} ${m.group('b') ?? ''}`;
+  if (/\d\s?K(?![A-Za-z])|\d\.\d{3}/.test(about)) return none;
+  const nums = [...about.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]);
+  const isD = /D/.test(about) || nums.some((t) => /^589(?:\.[0-6]\d*)?$/.test(t));
+  const others = nums.filter((t) => !/^589(?:\.[0-6]\d*)?$/.test(t));
+  const temps = others.filter((t) => Number(t) < 200), high = others.filter((t) => Number(t) >= 200);
+  if (/Hg/i.test(about) || temps.length > 1 || high.length > 1 || (isD && high.length)) return none;
+  if (high.length && (!rotationWavelength(high[0]) || (Number(high[0]) >= 273 && Number(high[0]) < 300))) return none;
+  if (high.length) value.wavelength = high[0];
+  if (temps.length) value.temperature = temps[0];
+  const after = lstrip(rest.replace(/^\s?(?:°|º|deg\b\.?)/, ''), ' ,');
+  const [within, end] = paren(after, 0);
+  // (the c's own decimal comma: "c 1,0, CHCl3"; not that of "1,2-dichloroethane")
+  const inside = within.replace(/(\bc\s?[=:]?\s?\d{1,3}),(\d{1,3})(?=\s?(?:,|;|$|g|mg|in\b))/, '$1.$2');
   if (inside) {
     const cm = search(rx('\\bc\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)'), inside);
     if (cm) value.c = cm.group('c');
-    const parts = inside.split(',').map((p) => strip(p));
+    // ("1,2-dichloroethane" is one)
+    const parts = inside.split(/,(?!\d+[-,])/).map((p) => strip(p));
     const solvent = parts.filter((p) => p && !match(rx('c\\s*[=:]?\\s*\\d'), p) && !search(rx('g/(?:100\\s*)?mL'), p));
     if (solvent.length) value.solvent = solvent[solvent.length - 1];
   }
-  return value;
+  return { value, left: strip(after.slice(end), ' ,;.') };
 }
 
 export function parseEa(textIn: string): Values {
@@ -930,6 +955,9 @@ function setState(values: Values, state: string, inside: string): void {
 
 const PARSERS: Record<string, (t: string) => Values> = { ir: parseIr, rf: parseRf, mp: parseMp, rotation: parseRotation, ea: parseEa, ee: parseEe, dr: parseDr, xray: parseCcdc };
 
+/** The text each rotation read was printed as, to be kept as text when another one takes the field. */
+const rotationText = new WeakMap<object, string>();
+
 function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelIn: string): boolean {
   let piece = pieceIn;
   const values = into.values;
@@ -1032,6 +1060,12 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   }
   if (kind in PARSERS) {
     const value = PARSERS[kind](piece);
+    if (kind === 'rotation' && value.value && values.rotation?.wavelength && !value.wavelength && rotationText.has(values.rotation)) {
+      // (measured at several lines: the field holds the one at the D line, as before the wavelength box, and the other is kept as text)
+      into.unrecognised.push(rotationText.get(values.rotation)!);
+      values.rotation = value;
+      return true;
+    }
     if (!Object.keys(value).length) return false;
     // (an ee or er that couldn't be read is shown with the unrecognized text)
     // (and so is one with a second ee or er, of the other diastereomer)
@@ -1048,6 +1082,11 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
     if (unread) into.unrecognised.push(piece);
+    if (kind === 'rotation') {
+      rotationText.set(value, piece);
+      const { left } = readRotation(piece);
+      if (left) into.unrecognised.push(left);
+    }
     return true;
   }
   if (kind === 'references') {

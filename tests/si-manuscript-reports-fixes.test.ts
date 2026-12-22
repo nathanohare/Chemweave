@@ -201,10 +201,12 @@ describe('Mass spectrometry reports', () => {
   it.each(numbers)('a table with a number column "%s" gives its masses, whatever they are named', (n) => {
     for (const sep of [',', '\t', '   ']) {
       for (const [calc, found] of pairs) {
+        // (no source needed: made-up readings and a made-up second mass)
         const d = readTableText(table(sep, [n, calc, found, 'Intensity'], ['1', '137.0597', '137.0600', '100'], ['2', '138.0631', '138.0628', '20']));
         expect([d.mz, d.calculated], `${n} | ${calc} | ${found} |${sep}|`).toEqual([[137.06, 138.0628], [137.0597, 138.0631]]);
       }
       for (const name of ['m/z', 'Mass', 'm/z (found)', 'Found m/z', 'Observed', 'Exp. m/z']) {
+        // (no source needed: made-up readings)
         const d = readTableText(table(sep, [n, name, 'Intensity'], ['1', '137.0600', '100'], ['2', '138.0628', '20']));
         expect([d.mz, d.calculated], `${n} | ${name} |${sep}|`).toEqual([[137.06, 138.0628], []]);
       }
@@ -212,6 +214,7 @@ describe('Mass spectrometry reports', () => {
   });
   it('a column of other values is no mass, though its name says observed, theoretical or target', () => {
     for (const n of ['Obs.', 'Target', 'Observed RT', 'Theoretical yield', 'Exp. date']) {
+      // (no source needed: made-up readings)
       const d = readTableText(`${n},m/z,Intensity\n1,137.0600,100\n2,138.0628,20\n`);
       expect([d.mz, d.calculated], n).toEqual([[137.06, 138.0628], []]);
     }

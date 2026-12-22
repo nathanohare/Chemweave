@@ -701,7 +701,7 @@ export class NmrPanel {
       nb.addEventListener('pointermove', (e) => {
         const strip = (e.target as HTMLElement).closest<HTMLElement>('.nmr-strip');
         if (!strip || (e.target as HTMLElement).closest('.nmr-popout')) return;
-        const data = this.dataFor(i, 400, this.quality, this.specNuc(i));
+        const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
         if (!data) return;
         const r = autoRange(data), b = strip.getBoundingClientRect();
         const ppm = r.hi - ((e.clientX - b.left) / b.width) * (r.hi - r.lo);
@@ -1022,10 +1022,10 @@ export class NmrPanel {
     if (this.win?.visible && this.winItem === i) this.win.refresh();
   }
 
-  /** Draws the panel's small spectrum (panel width, 400 MHz). */
+  /** Draws the panel's small spectrum (panel width, at the spectrum window's frequency). */
   private drawStrip(i: number, d: HTMLElement, hotRow: number | null): void {
     const box = d.querySelector<HTMLElement>('.nmr-strip');
-    const data = this.dataFor(i, 400, this.quality, this.specNuc(i));
+    const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
     if (!box || !data) return;
     const w = Math.max(160, Math.round(box.clientWidth || d.clientWidth || 260)), r = autoRange(data);
     box.querySelector('svg')?.remove();
