@@ -119,10 +119,13 @@ export function columnsOf(from: Cells, to: Cells, n: number, m: number, heads: r
   return out;
 }
 
-/** Which columns say what a row is (none: nothing does): the fewest that together tell every row apart, before and now, by words before numbers and the first ones before the later. */
+/** Whether a column says what it says in words: most of it (a yield of "trace" among numbers is no name). */
+const isInWords = (rows: readonly string[][], c: number): boolean => { const l = rows.map((r) => r[c]).filter((t) => t); return 2 * l.filter((t) => /\p{L}/u.test(t)).length > l.length; };
+
+/** Which columns say what a row is (none: nothing does): the fewest that together tell every row apart, before and now, by words before numbers and the first ones before the later. (A row that is there twice, all the same, is one with its copy.) */
 function namesOf(olds: readonly string[][], news: readonly string[][], columns: readonly number[], inWords: readonly boolean[], distinct: readonly number[]): number[] {
   const worded = columns.filter((c) => inWords[c]), rest = columns.filter((c) => !inWords[c]);
-  const apart = (l: readonly string[][], cs: readonly number[]): number => { const all = l.filter((r) => columns.some((c) => r[c])); return all.length ? new Set(all.map((r) => JSON.stringify(cs.map((c) => r[c])))).size / all.length : 1; };
+  const apart = (l: readonly string[][], cs: readonly number[]): number => { const all = [...new Map(l.filter((r) => columns.some((c) => r[c])).map((r) => [JSON.stringify(columns.map((c) => r[c])), r])).values()]; return all.length ? new Set(all.map((r) => JSON.stringify(cs.map((c) => r[c])))).size / all.length : 1; };
   let best: number[] = [], most = 0;
   // (only the first ones: a table of many columns has what it is about on the left)
   const tryAll = (from: readonly number[], size: number, isFit: (cs: readonly number[]) => boolean): boolean => {
@@ -147,7 +150,7 @@ function namesOf(olds: readonly string[][], news: readonly string[][], columns: 
 /** Which columns say what each of a table's rows is, by the rows as they are. */
 export function namesIn(cells: Cells, heads: number): number[] {
   const texts = textsOf(cells, heads).slice(heads), n = cells[0]?.length ?? 0, at = Array.from({ length: n }, (_, c) => c);
-  const distinct = at.map((c) => new Set(texts.map((r) => r[c]).filter((t) => t)).size), inWords = at.map((c) => texts.some((r) => /\p{L}/u.test(r[c])));
+  const distinct = at.map((c) => new Set(texts.map((r) => r[c]).filter((t) => t)).size), inWords = at.map((c) => isInWords(texts, c));
   return namesOf(texts, texts, at.filter((c) => distinct[c] > 0), inWords, distinct);
 }
 /** Whether two cells say the same, however it is written. */
@@ -185,13 +188,15 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
     return m;
   });
   const distinct = nowAt.map((_, c) => new Set(bodyWas.map((r) => r[c]).filter((t) => t)).size), columns = [...nowAt.keys()].filter((c) => distinct[c] > 0);
-  const inWords = nowAt.map((_, c) => bodyWas.some((r) => /\p{L}/u.test(r[c])));
+  const inWords = nowAt.map((_, c) => isInWords(bodyWas, c));
   const names = namesOf(bodyWas, bodyIs, columns, inWords, distinct), worded = columns.filter((c) => inWords[c] && (distinct[c] > 1 || bodyWas.length === 1)), tells = worded.length ? worded : names;
   const nameIn = (r: readonly string[]): string => (names.some((c) => r[c]) ? JSON.stringify(names.map((c) => r[c])) : '');
   const nameWas = was.map((r, i) => (i < heads[0] ? '' : nameIn(r))), nameIs = is.map((r, j) => (j < heads[1] ? '' : nameIn(r)));
   const others = (i: number, j: number): boolean => tells.some((c) => goes[c].has(i) && goes[c].get(i) !== j);
   // the row of its name, unless something else it says in words is in another one
-  const wasAt = placesOf(nameWas), isAt = placesOf(nameIs);
+  // (a copy of the whole row says nothing: the first of them is the row)
+  const said = new Set<string>(), copies = here.map((r, j) => { const t = JSON.stringify(r), isCopy = j >= heads[1] && said.has(t); if (j >= heads[1]) said.add(t); return isCopy; });
+  const wasAt = placesOf(nameWas), isAt = placesOf(nameIs.map((t, j) => (copies[j] ? '' : t)));
   for (const i of [...left]) { const j = wasAt.get(nameWas[i]) === i ? isAt.get(nameWas[i]) ?? -1 : -1; if (j >= 0 && out[j] === null && !others(i, j)) pair(i, j); }
   // (its name isn't said, before or now: by what else it says)
   const meant = new Map<number, number[]>();
@@ -205,7 +210,7 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
     if (texts[i] === textsNow[j] && !others(i, j) && nowAt.some((k, c) => k >= 0 && was[i][c])) pair(i, j);
   }
   // the others by their place, when nothing in them says otherwise
-  const isSole = [...left].filter((i) => !isBlank(i)).length === 1 && out.filter((x, j) => x === null && !isBlankNow(j)).length === 1;
+  const isSole = [...left].filter((i) => !isBlank(i)).length === 1 && out.filter((x, j) => x === null && !copies[j] && !isBlankNow(j)).length === 1;
   for (let j = 0; j < to.length; j++) if (out[j] === null) {
     let end = j;
     while (end < to.length && out[end] === null) end++;

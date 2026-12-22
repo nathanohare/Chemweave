@@ -97,8 +97,17 @@ describe('the conflict table', () => {
   });
   it('tables', () => {
     const t = (f: (o: any) => void) => (p: Person) => p.json(p.path('s-c1aa3466', 'tables/t-1ece4eb2.json'), f);
-    const cell = (f: Files, r: number, c: number) => read(f, 's-c1aa3466', 'tables/t-1ece4eb2.json').rows[r][c]?.text;
-    merges(t((o) => { o.rows[1][2].text = 'X'; }), t((o) => { o.rows[1][3].text = 'Y'; o.rows.push(o.rows[2]); }), (f) => { expect([cell(f, 1, 2), cell(f, 1, 3), cell(f, 8, 0)]).toEqual(['X', 'Y', '2']); });
+    const cell = (f: Files, r: number, c: number) => read(f, 's-c1aa3466', 'tables/t-1ece4eb2.json').rows[r]?.[c]?.text;
+    merges(t((o) => { o.rows[1][4].text = 'X'; }), t((o) => { o.rows[1][5].text = 'trace'; o.rows.push(o.rows[2]); }), (f) => { expect([cell(f, 1, 4), cell(f, 1, 5), cell(f, 8, 0)]).toEqual(['X', 'trace', '2']); });
+    // what the row is known by, changed by both (its solvent, its temperature): both kept, to be checked
+    for (const more of [false, true]) {
+      const solvent = t((o) => { o.rows[1][2].text = 'X'; }), temperature = t((o) => { o.rows[1][3].text = 'Y'; if (more) o.rows.push(o.rows[2]); });
+      for (const [x, y] of [[solvent, temperature], [temperature, solvent]]) {
+        const { s: both } = apart(x, y);
+        expect(both.open.map((c) => c.kind)).toEqual(['check']);
+        expect([cell(shared(both), 1, 2), cell(shared(both), 1, 3), cell(shared(both), 8, 0)]).toEqual(['X', 'Y', more ? '2' : undefined]);
+      }
+    }
     conflicts(t((o) => { o.rows[1][2].text = 'X'; }), t((o) => { o.rows[1][2].text = 'Y'; }), 'part', (f) => cell(f, 1, 2), 'X', 'Y');
     conflicts(t((o) => { o.rows.splice(3, 1); }), t((o) => { o.rows[3][2].text = 'Y'; }), 'part', (f) => [cell(f, 3, 0), cell(f, 3, 2)], ['4', 'THF'], ['3', 'Y']);
     // another cell of the row changed since: accepting takes only the cell in question

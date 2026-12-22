@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Files } from '../src/si/merge/items';
 import { addEntry } from '../src/si/merge/history';
 import { undoing } from '../src/si/merge/record';
+import { rowsOf } from '../src/si/merge/tables';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { deleteColumn, deleteRow, insertColumn, insertRow, pasteCells, squareUp } from '../src/si/tables';
@@ -207,6 +208,14 @@ it('what comes back in a cell that someone emptied, and a colleague typed in mea
     a.get(s); a.decide(a.open[0], 'accept');
     expect([textsOf(a.files)[1], a.open]).toEqual([['Toluene', '91', ''], []]);
   }
+});
+
+it('a whole row copied leaves the others, and the one it is a copy of, what they were', () => {
+  const grid = (...r: string[][]) => r.map((x) => x.map((t) => JSON.stringify([{ text: t }])));
+  const from = grid(['Base', 'Solvent', 'Yield'], ['K2CO3', 'Water', '64'], ['Na2CO3', 'Water', '71'], ['K2CO3', 'Ethanol', '80']);
+  const copied = [...from, from[2]], typed = copied.map((r, i) => (i === 1 ? [r[0], r[1], from[3][2]] : r));
+  expect(rowsOf(from, typed, [0, 1, 2], [1, 1])).toEqual([0, 1, 2, 3, null]);
+  expect(rowsOf(from, [from[0], from[2], ...typed.slice(1, 4)], [0, 1, 2], [1, 1])).toEqual([0, 2, 1, null, 3]);
 });
 
 describe('a column that waits for a decision about its deletion', () => {
