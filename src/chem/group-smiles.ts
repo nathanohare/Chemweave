@@ -92,7 +92,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       }
       // (the mass number only when that atom is the drawn atom's element with none of its own, as
       // the molfile writer and Expand Label put it: not a deuterium's on the O of an OMe typed on it)
-      if (a.isotope && !own[0].iso && labelMarksGoTo(a.z, own[0].z)) own[0].iso = a.isotope;
+      if (a.isotope && !own[0].iso && labelMarksGoTo(a.z, own[0].z, a.group ? null : a.label, a.isotope)) own[0].iso = a.isotope;
     } else {
       // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.
       const hCount = a.z === 6 && Math.abs(a.charge) === 1 && doc.inOddAromaticRing(id)
@@ -411,7 +411,7 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
     if (lg?.atoms.some((x) => x.chiral || x.dbl?.length)) return `The label “${a.label}” in the group has stereochemistry (R/S or E/Z) from its abbreviation, which a new label can't keep. Contracting it would lose it: keep the group drawn out.`;
   }
   // ring-fusion hydrogens shown as a dot or a dash (cis- or trans-decalin): the label would lose them
-  for (const id of set) if (doc.atoms.get(id)?.hDot) return 'The group has ring-fusion hydrogens (H-Dot or H-Dash), and a label can\'t keep their stereochemistry. Contracting it would lose them: keep the group drawn out.';
+  for (const id of set) if (doc.atoms.get(id)?.hDot) return 'The group has hydrogens shown as H-Dot or H-Dash, and a label can\'t keep their stereochemistry. Contracting it would lose them: keep the group drawn out.';
   const checked = new Set<number>();
   for (const id of set) {
     for (const bid of doc.adj.get(id) ?? []) {

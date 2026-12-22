@@ -25,6 +25,7 @@ import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
+import { repeatBracketsOf, structureMover, structureRemover, type StructureRemover } from './move-structure';
 
 export type SmartLayout = 'line' | 'rows' | 'snake' | 'down' | 'tree' | 'cycle';
 
@@ -581,7 +582,7 @@ function circleMiddle(doc: Doc, arrows: number[]): Vec | null {
 /** Move everything in a frame by (dx, dy). Call inside an edit. */
 function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   const mem = frameMembers(doc, f);
-  doc.moveAtoms([...mem.atoms], dx, dy);
+  structureMover(doc)(mem.atoms, { x: dx, y: dy }, undefined, mem.shapes);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
   for (const id of mem.shapes) moveItemShape(doc, id, { x: dx, y: dy }, mem.atoms);
@@ -867,7 +868,7 @@ export function moveSlot(doc: Doc, m: Measure, frameId: number, from: number, to
 }
 
 function removeItem(doc: Doc, it: Item): void {
-  for (const a of it.atoms) doc.removeAtom(a);
+  structureRemover(doc)(it.atoms);
   if (it.caption !== undefined) doc.removeCaption(it.caption);
   if (it.shape !== undefined) doc.removeShape(it.shape);
 }
@@ -1014,7 +1015,8 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   }
   if (slot.caption !== undefined || !slot.items.length) return null;
   const mem = frameMembers(doc, f);
-  const oldRefs = new Set(slot.items.map((it) => it.ref));
+  // (by any of its atoms: a step can name a structure by one that isn't its first)
+  const oldRefs = new Set(slot.items.flatMap(itemRefs));
   const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) goneAtoms.add(a);
@@ -1023,7 +1025,7 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   }
   const at = mid(slot.box);
   const cap = doc.addCaption({ x: at.x, y: at.y, runs: chemRuns(`species ${k + 1}`), justify: 'center' });
-  for (const a of goneAtoms) doc.removeAtom(a);
+  structureRemover(doc)(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   doc.updateShape(frameId, {
@@ -1039,8 +1041,8 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   return cap.id;
 }
 
-/** Replace species `k` (whether text, placeholder box, or an existing 2-D structure) with `atoms` (and optional `captions`). Call inside an edit. */
-export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: number, atoms: number[], captions: number[] = []): boolean {
+/** Replace species `k` (whether text, placeholder box, or an existing 2-D structure) with `atoms` (and optional `captions`). `take`: takes the old one out, made before the new one was put down (which can lie over it). Call inside an edit. */
+export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: number, atoms: number[], captions: number[] = [], take: StructureRemover = structureRemover(doc)): boolean {
   const read = readSmart(doc, m, frameId);
   const slot = read?.slots[k];
   const f = doc.shapes.get(frameId)?.frame;
@@ -1048,7 +1050,8 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
   if (!slot || !f || !firsts.length) return false;
   const keepAtoms = new Set(atoms);
   const mem = frameMembers(doc, f);
-  const oldRefs = new Set(slot.items.map((it) => it.ref));
+  // (by any of its atoms: a step can name a structure by one that isn't its first)
+  const oldRefs = new Set(slot.items.flatMap(itemRefs));
   const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) if (!keepAtoms.has(a)) goneAtoms.add(a);
@@ -1056,7 +1059,7 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
-  for (const a of goneAtoms) doc.removeAtom(a);
+  take(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   doc.updateShape(frameId, {
@@ -1213,7 +1216,7 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
     if (!named(it)) for (const a of it.atoms) goneAtoms.add(a);
     else if (!refsUsedInFrame(doc, f, itemRefs(it), except)) for (const a of it.atoms) leaving.add(a);
   }
-  for (const a of goneAtoms) doc.removeAtom(a);
+  structureRemover(doc)(goneAtoms);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
   step[part] = (step[part] ?? []).filter((r) => !oldRefs.has(r));
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
@@ -1225,8 +1228,8 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
   return true;
 }
 
-/** Replace what joins or leaves at step `k` (`above` or `below` its arrow) with `atoms` (and optional `captions`). Call inside an edit. */
-export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: number, part: Exclude<StepPart, 'inside'>, atoms: number[], captions: number[] = []): boolean {
+/** Replace what joins or leaves at step `k` (`above` or `below` its arrow) with `atoms` (and optional `captions`). `take`: takes the old one out, made before the new one was put down (which can lie over it). Call inside an edit. */
+export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: number, part: Exclude<StepPart, 'inside'>, atoms: number[], captions: number[] = [], take: StructureRemover = structureRemover(doc)): boolean {
   const read = readSmart(doc, m, frameId);
   const l = read?.links[k];
   const f = doc.shapes.get(frameId)?.frame;
@@ -1250,7 +1253,7 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
-  for (const a of goneAtoms) doc.removeAtom(a);
+  take(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
@@ -1660,6 +1663,8 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const scaleRun = (r: TextRun): TextRun => ({ ...r, size: Math.max(2, Math.round((r.size ?? baseSize) * k * 100) / 100) });
 
   const mem = frameMembers(doc, s.frame);
+  // (the structures' repeat brackets too, which the scheme doesn't list)
+  for (const id of repeatBracketsOf(doc)(mem.atoms)) mem.shapes.add(id);
   for (const aid of mem.atoms) {
     const a = doc.atoms.get(aid);
     if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
@@ -1817,8 +1822,9 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   // one moved in this change already, dragged along with the species)
   const going = [...l.above, ...l.below, ...l.inside].filter((it) => !handled(it));
   const together = atomsOf(going);
+  const move = structureMover(doc);
   for (const it of going) {
-    if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
+    if (it.atoms.length) move(it.atoms, d, together);
     else if (it.caption !== undefined) {
       const c = doc.captions.get(it.caption);
       if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
@@ -1852,12 +1858,12 @@ function simpleLoop(data: SmartData, read: SmartRead): boolean {
     && read.links.every((l, k) => l.from === k && l.to === (k + 1) % n);
 }
 
-/** Move everything of a species by d. */
-function shiftSlot(doc: Doc, slot: Slot, d: Vec): void {
+/** Move everything of a species by d (`move`: a structure with its repeat brackets, one mover for all the species moved). */
+function shiftSlot(doc: Doc, slot: Slot, d: Vec, move: ReturnType<typeof structureMover>): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
   const together = atomsOf([...slot.items, ...slot.labels]);
   for (const it of [...slot.items, ...slot.labels]) {
-    if (it.atoms.length) doc.moveAtoms(new Set(it.atoms), d.x, d.y);
+    if (it.atoms.length) move(it.atoms, d, together);
     if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
     if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
   }
@@ -1877,7 +1883,8 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
   if (!data || !read || !simpleLoop(data, read) || read.slots.length < 3) return false;
   const e = fitEllipse(read.slots.map((sl) => mid(sl.box)));
   if (!e) return false;
-  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }); }
+  const move = structureMover(doc);
+  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move); }
   refitCycle(doc, read, data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap, e, undefined, !!data.reagentArrows);
   return true;
 }

@@ -24,6 +24,7 @@ import { arialWidth } from '../text-metrics';
 import { tint } from '../colours';
 import { frameBox } from '../editor/frames';
 import { hasPins, followPins } from '../chem/pins';
+import { moveStructure, repeatBracketsOf, structureMover, structureRemover } from '../chem/move-structure';
 import { gluePoint, shapeBox } from '../objects';
 import { HEX_CELL, geoDef, sectorBox, sectorId, sliceId, textArea } from './geo';
 import { findIcons, iconsLoaded, isIconId, ICON_PREFIX } from './icons';
@@ -1485,7 +1486,10 @@ export function diagramContents(doc: Doc, frame: Shape): number[] {
   return [...holders(doc, slots, doc.fragments(), () => true, frame).values()].flatMap((atoms) => [...atoms]);
 }
 
-function placeHeldContents(doc: Doc, c: Contents): { atoms: Set<number>; captions: number[]; shapes?: number[] } {
+/** A structure put in, or kept in, an item: its atoms, its text and its repeat brackets. */
+interface Placed { atoms: Set<number>; captions: number[]; brackets: number[] }
+
+function placeHeldContents(doc: Doc, c: Contents): Placed {
   const placed = placeContents(doc, c, 0, 0, true);
   const ordered = [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)];
   if (ordered.length === placed.atoms.length && c.captions.some((t) => t.attach)) {
@@ -1498,7 +1502,7 @@ function placeHeldContents(doc: Doc, c: Contents): { atoms: Set<number>; caption
       if (mapped.length) doc.updateCaption(cid, { attach: { ...srcCap.attach, atoms: mapped } });
     });
   }
-  return { atoms: new Set(placed.atoms), captions: placed.captions, shapes: placed.shapes };
+  return { atoms: new Set(placed.atoms), captions: placed.captions, brackets: placed.brackets };
 }
 
 /**
@@ -1511,6 +1515,7 @@ export function readDiagramStructures(doc: Doc, frameId: number, _m: Measure = P
   if (!(frame?.diagram && frame.frame)) return {};
   const slots = itemSlots(frame, (id) => doc.shapes.get(id));
   const held = holders(doc, slots, doc.fragments(), () => true, frame);
+  const bracketsOf = repeatBracketsOf(doc);
   const out: Record<string, Contents> = {};
   for (const [line, atomIds] of held) {
     const atoms = [...atomIds]
@@ -1524,8 +1529,9 @@ export function readDiagramStructures(doc: Doc, frameId: number, _m: Measure = P
     const captions = [...doc.captions.values()]
       .filter((c) => !frame.frame!.captions.includes(c.id) && c.attach?.atoms.some((id) => atomIds.has(id)))
       .map((c) => structuredClone(c));
-    // (and the signs and dots stuck to it, a salt's circled charges: #797 review)
-    const shapes = [...doc.shapes.values()].filter((s) => pinnedTo(s, atomIds)).map((s) => structuredClone(s));
+    // (and the signs and dots stuck to it, a salt's circled charges: #797 review; and its repeat brackets)
+    const brackets = new Set(bracketsOf(atomIds));
+    const shapes = [...doc.shapes.values()].filter((s) => pinnedTo(s, atomIds) || brackets.has(s.id)).map((s) => structuredClone(s));
     out[String(line)] = { atoms, bonds, captions, arrows: [], shapes };
   }
   return out;
@@ -1549,7 +1555,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
     const margin = 0.15 * tmp.style.bondLength;
     const round2 = (v: number) => Math.round(v * 100) / 100;
     const spaces: NonNullable<DiagramData['figs']> = {};
-    const placedByLine = new Map<number, { atoms: Set<number>; captions: number[] }>();
+    const placedByLine = new Map<number, Placed>();
     for (const [lineStr, contents] of Object.entries(structures)) {
       if (!/^\d+$/.test(lineStr) || !contents?.atoms.length) continue;
       const line = Number(lineStr);
@@ -1573,13 +1579,15 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
       if (!(room && b)) {
         for (const cid of placed.captions) tmp.removeCaption(cid);
         for (const s of [...tmp.shapes.values()]) if (pinnedTo(s, placed.atoms)) tmp.removeShape(s.id);
+        for (const id of placed.brackets) tmp.removeShape(id);
         for (const aid of placed.atoms) tmp.removeAtom(aid);
         continue;
       }
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2;
       const dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) >= 0.01) {
-        tmp.moveAtoms(placed.atoms, dx, dy);
+        // (the brackets by what they were placed with: every structure is put down where it was drawn, one over another)
+        moveStructure(tmp, placed.atoms, placed.brackets, { x: dx, y: dy });
         for (const cid of placed.captions) {
           const c = tmp.captions.get(cid);
           if (c) tmp.updateCaption(cid, { x: c.x + dx, y: c.y + dy });
@@ -1610,18 +1618,18 @@ function sameHeldProps(a: object, b: object, skip: ReadonlySet<string>): boolean
   return true;
 }
 
-function sameHeldStructure(doc: Doc, frame: Shape, atomIds: Set<number>, c: Contents): { atoms: Set<number>; captions: number[] } | null {
+function sameHeldStructure(doc: Doc, frame: Shape, atomIds: Set<number>, c: Contents, brackets: number[]): Placed | null {
   // (signs stuck to it are the same when each is still there, stuck to one of its atoms)
   if (c.arrows.length || c.atoms.length !== atomIds.size || !c.atoms.length) return null;
   if (!c.atoms.every((a) => atomIds.has(a.id))) return null;
   const a0 = c.atoms[0], cur0 = doc.atoms.get(a0.id);
   if (!cur0) return null;
   const dx = cur0.x - a0.x, dy = cur0.y - a0.y;
-  // (and none added or taken off, each where it was beside its atoms: a sign moved round its atom
+  // (repeat brackets too; none added or taken off, each where it was beside its atoms: a sign moved round its atom
   // in the item's structure editor, and nothing else, is a change; coordinators #1174)
   const sameAt = (s: Shape, cur: Shape) => [[s.x1, cur.x1, dx], [s.y1, cur.y1, dy], [s.x2, cur.x2, dx], [s.y2, cur.y2, dy]].every(([was, now, by]) => Math.abs(now - was - by) <= 1e-3);
-  if (!c.shapes.every((s) => { const cur = doc.shapes.get(s.id); return !!cur && pinnedTo(cur, atomIds) && sameHeldProps(s, cur, SKIP_SHAPE_XY) && sameAt(s, cur); })) return null;
-  if ([...doc.shapes.values()].filter((s) => pinnedTo(s, atomIds)).length !== c.shapes.length) return null;
+  if (!c.shapes.every((s) => { const cur = doc.shapes.get(s.id); return !!cur && (pinnedTo(cur, atomIds) || brackets.includes(s.id)) && sameHeldProps(s, cur, SKIP_SHAPE_XY) && sameAt(s, cur); })) return null;
+  if ([...doc.shapes.values()].filter((s) => pinnedTo(s, atomIds)).length + brackets.length !== c.shapes.length) return null;
   for (const a of c.atoms) {
     const cur = doc.atoms.get(a.id);
     if (!cur || Math.abs(cur.x - a.x - dx) > 1e-4 || Math.abs(cur.y - a.y - dy) > 1e-4 || !sameHeldProps(a, cur, SKIP_XY)) return null;
@@ -1639,7 +1647,7 @@ function sameHeldStructure(doc: Doc, frame: Shape, atomIds: Set<number>, c: Cont
     if (!cur || frame.frame!.captions.includes(cur.id)) return null;
     if (Math.abs(cur.x - cap.x - dx) > 1e-4 || Math.abs(cur.y - cap.y - dy) > 1e-4 || !sameHeldProps(cap, cur, SKIP_XY)) return null;
   }
-  return { atoms: atomIds, captions: docCaps.map((cap) => cap.id) };
+  return { atoms: atomIds, captions: docCaps.map((cap) => cap.id), brackets };
 }
 
 /** Replace held structures of placed diagram `frameId` on `doc` with `structures`, updating `figs` and centering each in its item shape. */
@@ -1682,16 +1690,18 @@ export function applyDiagramStructures(
     const targetDiagram = opts?.diagram ?? frame.diagram;
     const validLines = new Set(wordShapes(layoutParts(targetDiagram)).keys());
     const claimed = new Set<Set<number>>();
+    // (which brackets are whose, before anything is taken out or put down)
+    const bracketsOf = repeatBracketsOf(doc), takeOut = structureRemover(doc);
     const toPlace = new Map<number, Contents>();
-    const placedByLine = new Map<number, { atoms: Set<number>; captions: number[] }>();
+    const placedByLine = new Map<number, Placed>();
     for (const [lineStr, contents] of Object.entries(structures)) {
       if (!/^\d+$/.test(lineStr) || !contents?.atoms.length) continue;
       const line = Number(lineStr);
       if (!validLines.has(line)) continue;
-      let reused: { atoms: Set<number>; captions: number[] } | null = null;
+      let reused: Placed | null = null;
       for (const frag of ownedFrags) {
         if (claimed.has(frag)) continue;
-        reused = sameHeldStructure(doc, frame, frag, contents);
+        reused = sameHeldStructure(doc, frame, frag, contents, bracketsOf(frag));
         if (reused) { claimed.add(frag); break; }
       }
       if (reused) placedByLine.set(line, reused);
@@ -1709,7 +1719,7 @@ export function applyDiagramStructures(
         }
       }
       for (const s of [...doc.shapes.values()]) if (pinnedTo(s, oldAtoms)) doc.removeShape(s.id);
-      for (const aid of oldAtoms) doc.removeAtom(aid);
+      takeOut(oldAtoms);
     }
 
     for (const [line, contents] of toPlace) {
@@ -1739,13 +1749,14 @@ export function applyDiagramStructures(
       if (!(room && b)) {
         for (const cid of placed.captions) doc.removeCaption(cid);
         for (const s of [...doc.shapes.values()]) if (pinnedTo(s, placed.atoms)) doc.removeShape(s.id);
+        for (const id of placed.brackets) doc.removeShape(id);
         for (const aid of placed.atoms) doc.removeAtom(aid);
         continue;
       }
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2;
       const dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) >= 0.01) {
-        doc.moveAtoms(placed.atoms, dx, dy);
+        moveStructure(doc, placed.atoms, placed.brackets, { x: dx, y: dy });
         for (const cid of placed.captions) {
           const c = doc.captions.get(cid);
           if (c) doc.updateCaption(cid, { x: c.x + dx, y: c.y + dy });
@@ -1836,6 +1847,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
   const round2 = (v: number) => Math.round(v * 100) / 100;
   let structures: Set<number>[] | undefined;
   let shifted = false;
+  let move: ReturnType<typeof structureMover> | undefined;
   for (const frame of frames) {
     const prior = before.get('s' + frame.id) as Shape | null | undefined;
     if (!anyAtomChanged && !prior && !frame.diagram!.figs) continue;
@@ -1885,7 +1897,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
       if (!(room && b)) continue;
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2, dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) < 0.01) continue;
-      doc.moveAtoms(atoms, dx, dy);
+      (move ??= structureMover(doc))(atoms, { x: dx, y: dy });
       for (const c of doc.captions.values()) {
         if (movedCaps.has(c.id) || now.frame!.captions.includes(c.id)) continue;
         if (c.attach?.atoms.some((id) => atoms.has(id))) {

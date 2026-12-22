@@ -13,7 +13,7 @@ import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
-import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
+import { Vec, Rect, norm, sub, len, lerp, distToSegment, inPolygon } from '../geom';
 import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJoinAt, labelSpec, layoutLabel, labelLook, NICKNAMES, readAsWritten, type MiniGraph } from './labels';
 import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
@@ -94,14 +94,15 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
     // (the atom's own charge beside a label that writes it too, NH3+, is that same charge)
     const charge = (head!.charge ?? 0) + (labelCharge(a.label) ? 0 : a.charge ?? 0);
-    const marks = labelMarksGoTo(a.z, head!.z);
+    const text = a.group ? null : a.label;
+    const isoGoes = labelMarksGoTo(a.z, head!.z, text, a.isotope), radGoes = labelMarksGoTo(a.z, head!.z, text, 'radical');
     const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
     // (a typed count no atom can hold, CH4294967296: read as the label it is, not as that many hydrogens)
     if (!Number.isSafeInteger(own) || own > 8) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
     // (fewer hydrogens typed than the valence rule gives, CH2 at a chain's end, are unpaired electrons, as
     // the molfile writer says with the atom's valence, so it is like the radical drawn out)
     const missing = head!.hCount === undefined ? 0 : Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge) - own);
-    return { z: head!.z, charge, iso: head!.iso || (marks && a.isotope) || 0, rad: (marks ? radicalElectrons(a) : 0) + missing, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
+    return { z: head!.z, charge, iso: head!.iso || (isoGoes && a.isotope) || 0, rad: (radGoes ? radicalElectrons(a) : 0) + missing, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
   // (the hydrogens of each atom as one count, -1 for an abbreviation)
   const hs = read.map((r) => r.hIso?.length ?? -1);
@@ -129,16 +130,16 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     // draws them, not the text's; an abbreviation's SMILES fixes its own)
     const fixed = !!(a.group || NICKNAMES[a.label!]);
     if (site === 0 && !fixed) own[0].hCount = undefined;
-    const marks = labelMarksGoTo(a.z, own[0].z);
+    const text = a.group ? null : a.label;
+    const isoGoes = labelMarksGoTo(a.z, own[0].z, text, a.isotope), radGoes = labelMarksGoTo(a.z, own[0].z, text, 'radical');
     const base = nodes.length;
     const at = (k: number) => (k === 0 ? i : base + k - 1);
     own.forEach((m, k) => {
-      const mine = k === 0 && marks;
-      const rad = mine ? radicalElectrons(a) : 0;
+      const rad = k === 0 && radGoes ? radicalElectrons(a) : 0;
       const rule = Math.max(0, Math.round(implicitHydrogens(m.z, Math.ceil(used[k] - 1e-6), m.charge ?? 0, rad)) || 0);
       const h = m.hCount ?? rule;
       // (hydrogens an abbreviation's SMILES leaves out, [CH2] with one bond, are unpaired electrons)
-      const node = { z: m.z, label: '', charge: m.charge ?? 0, iso: m.iso || (mine && a.isotope) || 0, rad: rad + (fixed ? Math.max(0, rule - h) : 0), hIso: Array<number>(Math.min(8, h)).fill(0) };
+      const node = { z: m.z, label: '', charge: m.charge ?? 0, iso: m.iso || (k === 0 && isoGoes && a.isotope) || 0, rad: rad + (fixed ? Math.max(0, rule - h) : 0), hIso: Array<number>(Math.min(8, h)).fill(0) };
       if (k === 0) nodes[i] = node; else { nodes.push(node); nb.push([]); }
     });
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
@@ -888,15 +889,6 @@ function segmentHitsRect(p: Vec, q: Vec, b: Rect): boolean {
   return true;
 }
 
-function insidePolygon(p: Vec, pts: Vec[]): boolean {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[i], b = pts[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
-}
-
 /** Distance between two boxes (negative = overlapping, by how far they reach into each other). */
 function boxDistance(a: Rect, b: Rect): number {
   const dx = Math.max(b.x1 - a.x2, a.x1 - b.x2), dy = Math.max(b.y1 - a.y2, a.y1 - b.y2);
@@ -1058,7 +1050,7 @@ export class StereoPlacer {
       if (room < -1e-6) continue;
       const open = dirs.length ? Math.min(...dirs.map((d) => apart(d, slot.dir))) : 180;
       const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
-      const inRing = rings.some((r) => insidePolygon(c, r.pts));
+      const inRing = rings.some((r) => inPolygon(c, r.pts));
       const score = open - (inRing ? 20 : 0) - 0.01 * apart(slot.dir, 120);
       if (!best || score > best.score) best = { p: slot.p, score };
     }
@@ -1080,7 +1072,7 @@ export class StereoPlacer {
       const c = { x: a.x + ring * L * Math.cos(ang), y: a.y + ring * L * Math.sin(ang) };
       const p = centred(c, w, size);
       const room = this.room(labelBox(p, w), obs, 0.2 * size);
-      const inRing = rings.find((r) => insidePolygon(c, r.pts));
+      const inRing = rings.find((r) => inPolygon(c, r.pts));
       const bonus = inRing ? (inRing.saturated ? 0.06 : -0.06) * L : 0;
       return { p, room, score: room + bonus - 0.03 * L * Math.sin(ang) - 1e-3 * L * Math.cos(ang) };
     };
