@@ -7,7 +7,7 @@ Fixed: Canvas: an icon with a gradient fill keeps its holes in exported pictures
 Fixed: Canvas: an equilibrium arrow bent by its middle handle is two curves side by side with a half head on each, not a closed lens with four heads.
 Fixed: Canvas: a retrosynthetic arrow bent by its middle handle keeps its double line, also when it is S-shaped and after the drawing is saved and opened.
 Fixed: Canvas: an S-shaped equilibrium arrow is still an equilibrium arrow after the drawing is saved and opened.
-Fixed: Canvas: on a bent equilibrium or retrosynthetic arrow, the cross of a reaction that does not go sits on the curve, and a click on either line picks the arrow.
+Fixed: Canvas: on a bent equilibrium or retrosynthetic arrow, the cross of a reaction that does not go sits on the curve, and a click on either line selects the arrow.
 Fixed: Canvas: a dashed arrow keeps its own dash spacing when it is curved, and after the drawing is saved and opened when it is S-shaped.
 Fixed: Copy and paste: a drawing scaled as it is pasted scales its character spacing, column gap, tab stops, indents and bracket labels along with its text.
 Fixed: Slides: a drawing sent to keyframe slides at another size scales its character spacing, column gaps, tab stops, indents and bracket labels too.

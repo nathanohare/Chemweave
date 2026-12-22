@@ -1,4 +1,4 @@
-Fixed: Settings: a drawing style of your own with a margin width of 0 is still there the next time the app starts.
+Fixed: Settings: a custom drawing style with a margin width of 0 is still there the next time the app starts.
 Fixed: Canvas: changing the drawing style with Keep Their Formatting leaves arrows, brackets, tables and other shapes as they look, their line width, dashes and shadows too, not only structures and text. Redrawing later still brings them to the new style.
 Fixed: Canvas: Enlarge Small Text in the figure checks also enlarges small subscripts and charges in atom labels and the labels of repeat brackets, which it said were in a picture.
 Fixed: Canvas: text, tables and pictures that are pasted, dropped or inserted across a fixed page edge are moved inside it, as structures are, in the same step of Undo.

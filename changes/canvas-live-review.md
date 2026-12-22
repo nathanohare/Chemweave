@@ -5,7 +5,7 @@ Fixed: Canvas: hydrogen chloride, water and hydrogen sulfide drawn on their own 
 Fixed: Canvas: a table, structure or diagram inserted without a click goes on one page, not across a page line, where it printed in two parts.
 Fixed: Canvas: pasting right after a card or window closes puts the structure in the middle of the window, unless the mouse has moved over the drawing.
 Fixed: Canvas: the Analysis box counts every selected structure, not only the first 12, and says "1 more" instead of "+1", which looked like a charge.
-Fixed: Canvas: after you tick a check box in the Style panel, Delete, the arrow keys and the other keys work on the drawing again.
+Fixed: Canvas: after you check or uncheck a box in the Style panel, Delete, the arrow keys and the other keys work on the drawing again.
 Fixed: Canvas: in a narrower window the floating toolboxes stay off the docked tools and each other, and go back to where you put them when the window is widened.
 Fixed: Canvas: the Analysis box says "No structure selected" when there are structures but none is selected, and the guide says what it shows.
 Fixed: Canvas: the hint to click where a new diagram should go is put away as soon as it is placed or canceled.
