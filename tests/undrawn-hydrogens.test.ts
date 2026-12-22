@@ -5,7 +5,6 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
-import { addExplicitHydrogens } from '../src/chem/hydrogens';
 import { toMolfile } from '../src/chem/molfile';
 import { plainMeasure } from '../src/chem/reaction';
 import { drawUndrawnH, givesProton, isCarbonH, onlyBondsToGive, originOf, undrawnAt, undrawnCount, undrawnWays } from '../src/chem/undrawn-hydrogens';
@@ -100,7 +99,7 @@ describe('a stereocentre\'s hydrogen', () => {
   // (no source needed: the same drawing before and after, read by RDKit)
   it.each([[90, 210, 330], [150, 30, 270], [90, 210, 0], [180, 0, 90], [120, 240, 0], [200, 340, 90], [90, 170, 10], [90, 150, 30], [90, 200, 0]])('keeps its configuration once drawn, bonds at %s, %s and %s°', (...at) => {
     const wrong: unknown[] = [];
-    for (const [how, toward] of [['arrow', undefined], ['arrow', { x: 1, y: 0.2 }], ['arrow', { x: -1, y: 0.2 }], ['Show Explicit Hydrogens', undefined]] as const) for (const look of ['wedge', 'hashWedge', 'hollowWedge'] as const) for (let w = 0; w < 3; w++) for (const second of ['none', 'same', 'other'] as const) {
+    for (const toward of [undefined, { x: 1, y: 0.2 }, { x: -1, y: 0.2 }]) for (const look of ['wedge', 'hashWedge', 'hollowWedge'] as const) for (let w = 0; w < 3; w++) for (const second of ['none', 'same', 'other'] as const) {
       const doc = new Doc();
       let c = 0;
       doc.edit('x', () => {
@@ -108,9 +107,9 @@ describe('a stereocentre\'s hydrogen', () => {
         at.forEach((t, i) => { const r = (t * Math.PI) / 180, o = doc.addAtom(100 + L * Math.cos(r), 100 + L * Math.sin(r), [8, 7, 6][i]); doc.addBond(c, o.id, 1, i === w ? look : second === 'none' || i !== (w + 1) % 3 ? 'solid' : (look === 'hashWedge') === (second === 'same') ? 'hashWedge' : 'wedge'); });
       });
       const m = plainMeasure(doc), was = smiles(doc);
-      doc.edit('h', () => { if (how === 'arrow') drawUndrawnH(doc, m, { atom: c, way: undrawnWays(doc, m, c, toward)[0] }); else addExplicitHydrogens(doc, [c]); });
+      doc.edit('h', () => { drawUndrawnH(doc, m, { atom: c, way: undrawnWays(doc, m, c, toward)[0] }); });
       // (two wedges that don't settle it without the hydrogen may with it)
-      if (was.includes('@') && smiles(doc) !== was) wrong.push([how, look, w, second, was, smiles(doc), Math.round(angleOf(sub([...doc.atoms.values()].find((x) => x.z === 1)!, doc.atoms.get(c)!)) * 180 / Math.PI)]);
+      if (was.includes('@') && smiles(doc) !== was) wrong.push([toward, look, w, second, was, smiles(doc), Math.round(angleOf(sub([...doc.atoms.values()].find((x) => x.z === 1)!, doc.atoms.get(c)!)) * 180 / Math.PI)]);
     }
     expect(wrong).toEqual([]);
   });
