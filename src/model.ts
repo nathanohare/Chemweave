@@ -3611,7 +3611,9 @@ export class Doc {
       // Count the aromatic bonds as singles to see if the label can take a double bond.
       const drawn = this.countedBonds(id).filter((b) => !b.metal)
         .reduce((sum, b) => sum + (b.order === 1.5 ? 1 : b.order), 0);
-      return a.charge !== 0 || !ringCarbonLabel(atomLabelGraph(a, 1), drawn);
+      // (a − that sits on the label's side group, the acid of CCO2, leaves the ring carbon as it is)
+      const own = a.z === 6 && !a.group ? ringCarbonCharge(a) !== 0 : a.charge !== 0;
+      return own || !ringCarbonLabel(atomLabelGraph(a, 1), drawn);
     }
     if (a.charge || a.z === 5) return true;
     if (AROMATIC_CHALCOGENS.has(a.z)) return true;

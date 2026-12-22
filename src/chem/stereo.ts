@@ -301,9 +301,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   };
   const partner = (i: number): boolean => {
     const other = (k: number) => k !== i && (full.has(k) || ring.has(k));
-    if (blocks[i].some((block) => block.some(other))) return true;
+    // (a spiro atom: in the ring its two like branches are of, not its other one, whose center it is no partner of)
+    const own = blocks[i].length > 1 ? blocks[i].filter((block) => likePair(i, block)) : blocks[i];
+    if (own.some((block) => block.some(other))) return true;
     const seen = new Set(blocks[i]);
-    const todo = blocks[i].map((block) => ({ block, turns: 0 }));
+    const todo = own.map((block) => ({ block, turns: 0 }));
     for (const { block, turns } of todo) for (const s of block) {
       if (s === i || blocks[s].length !== 2 || !likePair(s, block)) continue;
       const next = blocks[s].find((b) => b !== block)!;
@@ -320,7 +322,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
     const ringNbrs = nb[i].filter(([j]) => inRing(i, j)).map(([j]) => j);
-    if (ringNbrs.length >= 3 && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
+    // (not a spiro atom, whose ring bonds are two in each of its ring systems: 8-methyl-1-oxaspiro[4.5]decane's C5)
+    if (blocks[i].some((block) => ringNbrs.filter((j) => block.includes(j)).length >= 3) && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
     out.add(ids[i]);
   }
   return out;
