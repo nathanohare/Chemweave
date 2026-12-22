@@ -1,7 +1,7 @@
 // Subscript and superscript digits and signs written as plain characters (CH₃ → CH3, NH₃⁺ → NH3+),
 // so text typed on a keyboard finds names and table cells written with real subscripts.
 
-const PLAIN: Record<string, string> = { '⁺': '+', '₊': '+', '⁻': '-', '₋': '-', '−': '-', '\u2011': '-' };
+const PLAIN: Record<string, string> = { '⁺': '+', '₊': '+', '⁻': '-', '₋': '-', '−': '-', '\u2010': '-', '\u2011': '-' };
 '₀₁₂₃₄₅₆₇₈₉'.split('').forEach((c, i) => (PLAIN[c] = String(i)));
 '⁰¹²³⁴⁵⁶⁷⁸⁹'.split('').forEach((c, i) => (PLAIN[c] = String(i)));
 
@@ -20,7 +20,7 @@ for (const [chars, plain, pos] of [[SUP_LETTERS, SUP_PLAIN, 'sup'], [SUB_LETTERS
   });
 }
 
-/** The text with sub- and superscript digits, signs and letters as plain ones, and a minus sign (−) or non-breaking hyphen as a hyphen. */
+/** The text with sub- and superscript digits, signs and letters as plain ones, and a minus sign (−), Unicode hyphen (U+2010) or non-breaking hyphen as a hyphen. */
 export function plainScripts(text: string): string {
   return text.replace(/[^\0-\x7f]/g, (c) => PLAIN[c] ?? c);
 }
@@ -36,22 +36,23 @@ const SUBS = '₀₁₂₃₄₅₆₇₈₉', SUPS = '⁰¹²³⁴⁵⁶⁷⁸�
  * typed m² and an m2 formatted as superscript), but never the subscript one, so O²⁻ does not
  * find O₂⁻. A plain digit never finds a superscript one: a search for 2 must not find m².
  * `loose`: a plain digit or sign finds all three (Fe3⁺ finds Fe³⁺), for searches that look at
- * words rather than replace them. A minus sign (−) and a non-breaking hyphen count as a hyphen
- * everywhere. ⁻ also finds an en dash, which document/find.ts keeps only where it is raised (the
- * charge of O²–), never in a range. A letter finds its raised and lowered characters (nBuLi finds
- * ⁿBuLi), and those find themselves or the plain letter; a capital does when capitals don't count
- * (`anyCase`: there are no raised capitals to go by, and the i flag doesn't pair N with ⁿ).
+ * words rather than replace them. A minus sign (−), the Unicode hyphen (U+2010) and a non-breaking
+ * hyphen count as a hyphen everywhere. ⁻ also finds an en dash, which document/find.ts keeps only
+ * where it is raised (the charge of O²–), never in a range. A letter finds its raised and lowered
+ * characters (nBuLi finds ⁿBuLi), and those find themselves or the plain letter; a capital does when
+ * capitals don't count (`anyCase`: there are no raised capitals to go by, and the i flag doesn't
+ * pair N with ⁿ).
  */
 function charPattern(c: string, loose: boolean, anyCase: boolean): string {
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const i = SUBS.indexOf(c), j = SUPS.indexOf(c);
   if (j >= 0) return `[${j}${c}]`;
   if (c === '⁺') return '[+⁺]';
-  if (c === '⁻') return loose ? '[\\-−\u2011⁻]' : '[\\-−\u2011–⁻]';
+  if (c === '⁻') return loose ? '[\\-−\u2010\u2011⁻]' : '[\\-−\u2010\u2011–⁻]';
   if (i >= 0) return `[${i}${c}]`;
   if (/[0-9]/.test(c)) return `[${c}${SUBS[+c]}${loose ? SUPS[+c] : ''}]`;
   if (c === '+' || c === '₊') return c === '+' && loose ? '[+₊⁺]' : '[+₊]';
-  if (c === '-' || c === '−' || c === '\u2011' || c === '₋') return c !== '₋' && loose ? '[\\-−\u2011₋⁻]' : '[\\-−\u2011₋]';
+  if (c === '-' || c === '−' || c === '\u2010' || c === '\u2011' || c === '₋') return c !== '₋' && loose ? '[\\-−\u2010\u2011₋⁻]' : '[\\-−\u2010\u2011₋]';
   const letter = LETTERS.get(c), forms = LETTER_FORMS.get(anyCase ? c.toLowerCase() : c);
   if (letter) return `[${letter.plain}${c}]`;
   if (forms) return `[${forms}]`;

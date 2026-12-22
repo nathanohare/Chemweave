@@ -275,7 +275,7 @@ export class DocIndexUI {
   private insertBlock(f: DocFile, o: DocObject, title: string, kind: string, after = false): number | null {
     const ed = f.ed;
     const id = nextObjectId(f.t);
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: o } } as DocText, kind);
+    if (!ed.update({ ...f.t, objects: { ...f.t.objects, [id]: o } } as DocText, kind)) return null;
     const h = insertTitledBlock(ed, id, title, after);
     return h === null ? null : h + 1;
   }

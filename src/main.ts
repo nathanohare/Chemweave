@@ -9762,7 +9762,8 @@ function fileRefHolders(): RefHolder[] {
   const out: RefHolder[] = [];
   for (const t of [here, ...ws.fileTabs.filter((x) => x !== here)]) {
     const changed = () => ws.noteChange(t);
-    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, changed));
+    // (a table cell, note or header typed into starts again from the text as changed: it holds a copy of its own)
+    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, () => { docMode?.typingAgain(t.document); changed(); }));
     else if (t.deck) out.push(deckHolder(String(t.id), t.name, t.deck, t.mode === 'design', changed));
   }
   return out;
