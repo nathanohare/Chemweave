@@ -177,6 +177,12 @@ export interface Anim {
   byDistance?: boolean;
   /** A keyframe move back from a detour to the keyframe on the main route it left. */
   back?: boolean;
+  /**
+   * Only on the slide show's own copies (wholeOnParas), never saved: an effect on a whole text box
+   * put on each of its paragraphs, so Grow/Shrink, Pulse and Spin grow and turn it about the whole
+   * box's middle, not each paragraph's own.
+   */
+  wholeBox?: boolean;
 }
 
 /** How a canvas slide's view moves to the next keyframe: a glide, a glide that pulls back on the way, a cross-fade, or straight there. */
@@ -567,7 +573,7 @@ export function wholeOnParas(anims: Anim[], parts: Part[]): Anim[] {
     if (a.target.kind !== 'caption' || a.target.para !== undefined || !split.has(a.target.id)) return [a];
     const mine = parts.filter((p) => p.para !== undefined && p.sel.captions.has(a.target.id));
     if (!mine.length || parts.some((p) => p.para === undefined && partHolds(p, a.target))) return [a];
-    return mine.map((p, k) => ({ ...a, target: { ...a.target, para: p.para }, ...(k ? { start: 'with' as const } : {}) }));
+    return mine.map((p, k) => ({ ...a, target: { ...a.target, para: p.para }, wholeBox: true, ...(k ? { start: 'with' as const } : {}) }));
   });
 }
 
@@ -716,12 +722,22 @@ export interface PartState { visible: boolean; running?: { anim: Anim; p: number
  * how solid it is (0 to 1), and a colour it is changing to (`mix` of the way; `was` the colour it
  * had changed to before, if any).
  */
-export interface Emph { scale: number; rot: number; alpha: number; color?: string; mix: number; was?: string; dx?: number; dy?: number; view?: number[] }
+export interface Emph {
+  scale: number; rot: number; alpha: number; color?: string; mix: number; was?: string; dx?: number; dy?: number; view?: number[];
+  /** What effects on the whole text box (wholeBox) have done to a paragraph: grown and turned about the whole box's middle, over its own `scale` and `rot`, which are about its own. */
+  whole?: { scale: number; rot: number };
+}
 
 export const NO_EMPH: Emph = { scale: 1, rot: 0, alpha: 1, mix: 0 };
 
 /** How far a part has moved along its motion paths, in points (on a slide of this size). */
 export const moved = (e: Emph | undefined, size: { w: number; h: number }): { x: number; y: number } => ({ x: (e?.dx ?? 0) * size.w, y: (e?.dy ?? 0) * size.h });
+
+/** Emphasis grown `k` times and turned `rot` degrees more by `a`: with the whole text box when `a` is on the whole box (wholeBox), else on its own. */
+function grown(e: Emph, a: Anim, k: number, rot: number): Emph {
+  if (!a.wholeBox) return { ...e, scale: e.scale * k, rot: e.rot + rot };
+  return { ...e, whole: { scale: (e.whole?.scale ?? 1) * k, rot: (e.whole?.rot ?? 0) + rot } };
+}
 
 /** An emphasis effect `p` of the way through (1: finished, as it stays), from what came before. */
 export function emphAt(held: Emph, a: Anim, p: number, size: { w: number; h: number } = { w: 960, h: 540 }): Emph {
@@ -730,9 +746,9 @@ export function emphAt(held: Emph, a: Anim, p: number, size: { w: number; h: num
       const at = pathAt(a.path ?? 'M 0 0 E', p, size);
       return { ...held, dx: (held.dx ?? 0) + at.x, dy: (held.dy ?? 0) + at.y };
     }
-    case 'pulse': return { ...held, scale: held.scale * (1 + 0.1 * Math.sin(Math.PI * p)) };
-    case 'grow': return { ...held, scale: held.scale * (1 + ((a.scale ?? EMPH_DEFAULTS.scale) - 1) * p) };
-    case 'spin': return { ...held, rot: held.rot + (a.turn ?? EMPH_DEFAULTS.turn) * p };
+    case 'pulse': return p >= 1 ? held : grown(held, a, 1 + 0.1 * Math.sin(Math.PI * p), 0);
+    case 'grow': return grown(held, a, 1 + ((a.scale ?? EMPH_DEFAULTS.scale) - 1) * p, 0);
+    case 'spin': return grown(held, a, 1, (a.turn ?? EMPH_DEFAULTS.turn) * p);
     case 'turn3d': {
       // eased in and out, the shortest way round from the view it was left in
       const e = p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p);

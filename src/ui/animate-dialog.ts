@@ -615,6 +615,7 @@ export class AnimateDialog {
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);
       const mine = forced();
       const mineB = new Set(mine.values());
+      const pairedB = new Set(map.nmap.values());
       for (const side of ['A', 'B'] as const) {
         const v = views[side];
         const sc = side === 'A' ? A : B;
@@ -651,14 +652,14 @@ export class AnimateDialog {
         ctx.textBaseline = 'middle';
         for (const [key, node] of sc.nodes) {
           const p = node.p;
-          const partner = side === 'A' ? map.nmap.get(key) : [...map.nmap].find(([, b]) => b === key)?.[0];
+          const paired = side === 'A' ? map.nmap.has(key) : pairedB.has(key);
           const lit = hover && ((hover.side === side && hover.key === key) || (hover.side !== side && (hover.side === 'A' ? map.nmap.get(hover.key) === key : map.nmap.get(key) === hover.key)));
           const r = sc.style.bondLength * 0.22;
           if ((side === 'A' ? unA : unB).has(key)) ring(ctx, p, r, 'rgba(235, 130, 0, 0.9)');
           if (pending === key && side === 'A') ring(ctx, p, r * 1.5, 'rgba(40, 90, 220, 1)');
           if (lit) ring(ctx, p, r * 1.5, 'rgba(120, 60, 200, 0.9)');
           // numbers: orange with no partner, blue for a pair you chose, grey for one matched automatically
-          ctx.fillStyle = partner === undefined ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : 'rgba(110, 110, 110, 1)';
+          ctx.fillStyle = !paired ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : 'rgba(110, 110, 110, 1)';
           ctx.fillText(nn(Number(key)), p.x + r * 0.9, p.y - r * 1.1);
         }
       }

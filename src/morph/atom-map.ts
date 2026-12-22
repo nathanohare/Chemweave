@@ -17,6 +17,7 @@ import { resolve } from './mapping';
 import { matchBonds, matchEquivalent, type NodeMap } from './match';
 import type { MScene } from './scene';
 import { mapColour } from '../render/atom-marks';
+import { inRing } from '../chem/engine-guard';
 
 export interface AtomMap {
   /** The map number of each mapped atom. */
@@ -592,25 +593,13 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
 /** Seed pairs tried for one structure, times the atoms on both sides: keeps a big step to a fraction of a second. */
 const TRIAL_BUDGET = 250000;
 
-/** Atoms in a ring: an end of a bond whose ends are still joined without it. */
+/** Atoms in a ring: an end of a bond whose ends are still joined without it (worked out once for the whole drawing). */
 function ringAtoms(sc: MScene): Set<string> {
+  const ids = new Map([...sc.nodes.keys()].map((key, i) => [key, i]));
+  const bonds = [...sc.bonds.values()];
+  const rings = inRing(ids.size, bonds.map((b) => [ids.get(b.b)!, ids.get(b.e)!]));
   const out = new Set<string>();
-  for (const b of sc.bonds.values()) {
-    if (out.has(b.b) && out.has(b.e)) continue;
-    const seen = new Set([b.b]);
-    const stack = [b.b];
-    let joined = false;
-    while (stack.length && !joined) {
-      const u = stack.pop()!;
-      for (const v of sc.nbr.get(u) ?? []) {
-        if ((u === b.b && v === b.e) || seen.has(v)) continue;
-        if (v === b.e) { joined = true; break; }
-        seen.add(v);
-        stack.push(v);
-      }
-    }
-    if (joined) { out.add(b.b); out.add(b.e); }
-  }
+  bonds.forEach((b, i) => { if (rings[i]) { out.add(b.b); out.add(b.e); } });
   return out;
 }
 
