@@ -796,7 +796,10 @@ export class SheetAnalysis {
     const og = w.group('Options');
     const precision = w.num('Constraint Precision:', m.precision ?? 0.000001, og);
     const intTol = w.num('Integer Optimality (%):', (m.intTolerance ?? 0.01) * 100, og);
-    const maxTime = w.num('Max Time (seconds):', m.maxTime && m.maxTime < 1e6 ? m.maxTime : 30, og);
+    // a Max Time of 0 or less read from a file is shown as it is, with the window's message, not quietly made 30
+    // (Excel's own "no limit" of 2147483647, and any time of a million seconds or more, still shows as 30)
+    const badFileTime = m.maxTime !== undefined && Number.isFinite(m.maxTime) && m.maxTime <= 0;
+    const maxTime = w.num('Max Time (seconds):', badFileTime ? m.maxTime! : m.maxTime && m.maxTime < 1e6 ? m.maxTime : 30, og);
     const seed = w.num('Random Seed (Evolutionary):', m.seed ?? 0, og);
     const ignoreInt = w.check('Ignore Integer Constraints', !!m.ignoreInt, og);
     const model = (): SolverModel => ({
@@ -845,6 +848,7 @@ export class SheetAnalysis {
         if (go) go.disabled = false;
       }
     }, [['Close (Keep Model)', () => { const bad = precisionProblem(); if (bad) { w.error(bad); return; } this.saveSolverModel(s, model()); w.close(); }]]);
+    if (badFileTime) w.error(`Max Time: the saved model has ${m.maxTime} seconds; enter a number of seconds above 0 and below 1,000,000 (such as 30).`);
     w.show();
   }
 
