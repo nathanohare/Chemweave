@@ -157,8 +157,8 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
   });
 
   it('says a picture left out without calling it cropped', () => {
-    expect(missedPicturesNote(1)).toBe('One picture could not be read in time, so it was left out.');
-    expect(missedPicturesNote(2)).toBe('2 pictures could not be read in time, so they were left out.');
+    expect(missedPicturesNote(1)).toBe('One picture could not be read or have its effects applied, so it was left out.');
+    expect(missedPicturesNote(2)).toBe('2 pictures could not be read or have their effects applied, so they were left out.');
     expect(missedPicturesNote(0)).toBe('');
   });
 

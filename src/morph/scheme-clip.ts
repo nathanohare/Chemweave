@@ -12,7 +12,7 @@
 import { Doc, type Shape } from '../model';
 import { orbitalPartsOf } from '../chem/orbitals';
 import { shapeBox } from '../objects';
-import type { Rect } from '../geom';
+import { distToSegment, type Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
 
@@ -62,9 +62,11 @@ export function bondChanges(s: Step, brought: readonly number[] = []): BondChang
 /**
  * The atoms of the structures a step ends on that nothing in its starting materials became, when
  * something did become the others: in A → B + C → D on one row, C is as near the first arrow's
- * products as the second's starting materials, and is the new reagent for the second.
+ * products as the second's starting materials, and is the new reagent for the second. `byProduct`: whether
+ * a structure (its atoms) is one this step makes from something the pairing doesn't hold, a reagent
+ * drawn over its arrow: a by-product, which did not come in.
  */
-export function cameIn(s: Step): number[] {
+export function cameIn(s: Step, byProduct: (atoms: number[]) => boolean = () => false): number[] {
   if (s.kind === 'turn' || s.kind === 'next') return [];
   const made = new Set(s.map.nmap.values());
   const beside = new Map<string, string[]>([...s.B.nodes.keys()].map((k) => [k, []]));
@@ -76,9 +78,32 @@ export function cameIn(s: Step): number[] {
     const one = [from];
     seen.add(from);
     for (let i = 0; i < one.length; i++) for (const n of beside.get(one[i])!) if (!seen.has(n)) { seen.add(n); one.push(n); }
-    if (one.some((k) => made.has(k))) any = true; else for (const k of one) out.push(Number(k));
+    if (one.some((k) => made.has(k))) any = true;
+    else if (!byProduct(one.map(Number))) for (const k of one) out.push(Number(k));
   }
   return any ? out : [];
+}
+
+/**
+ * The elements drawn over or under each arrow of a plan, each as often as it is drawn: a reagent
+ * there takes no part in the step's pairing, but what it leaves behind is made by the step.
+ */
+function overArrows(doc: Doc, plan: Plan): Map<number, number>[] {
+  const out = plan.arrows.map(() => new Map<number, number>());
+  for (const id of plan.still ?? []) {
+    const a = doc.atoms.get(id);
+    if (!a) continue;
+    // (the arrow it is nearest to)
+    let near = -1, best = Infinity;
+    plan.arrows.forEach((r, i) => {
+      const arrow = r === null ? undefined : doc.arrows.get(r);
+      if (!arrow) return;
+      const d = distToSegment(a, arrow.tail, arrow.head);
+      if (d < best) { best = d; near = i; }
+    });
+    if (near >= 0) out[near].set(a.z, (out[near].get(a.z) ?? 0) + 1);
+  }
+  return out;
 }
 
 type RGB = [number, number, number];
@@ -200,8 +225,18 @@ export class SchemeClip {
     this.rate = gif ? gifRate(timing.fps) : timing.fps;
     this.frames = timeline(steps.length, timing, this.rate);
     this.drawing = schemeCopy(doc, plan);
-    // (only where the structures this step ends on go on into another reaction)
-    this.changes = steps.map((s, i) => bondChanges(s, [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' ? cameIn(s) : [])]));
+    // (only where the structures this step ends on go on into another reaction. One which that reaction takes
+    // nothing from, and whose atoms a reagent drawn over this step's arrow and the starting atoms no product has
+    // can account for, is this step's by-product: the SO₂ of a chlorination of an alcohol with SOCl₂)
+    const over = overArrows(doc, plan);
+    const byProduct = (i: number) => (atoms: number[]): boolean => {
+      if (atoms.some((a) => steps[i + 1].map.nmap.has(String(a)))) return false;
+      if (!over[i].size) return false;
+      const left = new Map(over[i]), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
+      for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
+      return atoms.every((a) => { const n = left.get(z(a)) ?? 0; left.set(z(a), n - 1); return n > 0; });
+    };
+    this.changes = steps.map((s, i) => bondChanges(s, [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' && steps[i + 1] ? cameIn(s, byProduct(i)) : [])]));
     for (const b of this.drawing.bonds.values()) this.plain.set(b.id, b.color);
     const b = this.drawing.bounds();
     this.box = b ? { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad } : { x1: 0, y1: 0, x2: 1, y2: 1 };

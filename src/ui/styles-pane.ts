@@ -29,6 +29,8 @@ export class StylesPane {
   private pickedAt: string | undefined;
   /** The character style clicked has been the caret's own since: once it isn't, it was taken off (Clear Formatting), not just missed by the caret. */
   private pickedSeen = false;
+  /** The document's text once that style was applied: changed since with the caret where it was, a style never seen at the caret was taken off too. */
+  private pickedRuns: unknown;
   private del: HTMLButtonElement;
   private mod: HTMLButtonElement;
 
@@ -115,7 +117,7 @@ export class StylesPane {
     // with none: applying one to a word at the caret's edge can leave the caret just outside it)
     if (this.picked) {
       const moved = this.picked.kind === 'char' && d.at !== this.pickedAt;
-      if (this.picked.kind === 'para' ? this.picked.id !== paraId : moved || (charId ? this.picked.id !== charId : this.pickedSeen)) this.picked = null;
+      if (this.picked.kind === 'para' ? this.picked.id !== paraId : moved || (charId ? this.picked.id !== charId : this.pickedSeen || (this.pickedRuns !== undefined && d.t.runs !== this.pickedRuns))) this.picked = null;
       else if (this.picked.kind === 'char' && charId) this.pickedSeen = true;
     }
     const head = (text: string) => {
@@ -153,8 +155,10 @@ export class StylesPane {
         this.picked = { kind, id };
         this.pickedSeen = false;
         this.pickedAt = this.host.doc()?.at;
+        this.pickedRuns = undefined;
         if (kind === 'para') this.host.applyPara(id);
         else this.host.applyChar(id);
+        this.pickedRuns = this.host.doc()?.t.runs;
         // (a click that changes nothing in the text, so no refresh follows, still sets Delete and Modify)
         this.setButtons();
       });

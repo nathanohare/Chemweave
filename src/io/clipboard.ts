@@ -47,7 +47,7 @@ import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
-import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
+import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl, dataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -723,11 +723,11 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  */
 export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
   const part = extractDrawing(doc, sel);
-  // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
-  // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
-  if (nativeClipboard) await fxDrawingReady(part);
+  // (on the desktop app's own clipboard, which needs no key press to count: its pictures waited for, as
+  // embeddedPicture does those with effects, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
+  if (nativeClipboard) await fxDrawingReady(part, true);
   // (in a browser the picture is promised instead, below, and made once those pictures are there)
-  const later = !nativeClipboard && !isEmpty(part) && fxDrawingLoading(part);
+  const later = !nativeClipboard && !isEmpty(part) && fxDrawingLoading(part, true);
   const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
@@ -812,10 +812,10 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
     return canvasPng(canvas, '#ffffff');
   };
-  // (a picture with effects still loading would go out as a gray box or be left out: the clipboard is asked now and waits
+  // (a picture still loading would go out as a gray box or be left out: the clipboard is asked now and waits
   // for it. A later copy may have been made by then: its own picture is the one to know again)
   const stamp = copyStamp;
-  const png = pic && !later ? paint(pic) : fxDrawingReady(part).then(() => {
+  const png = pic && !later ? paint(pic) : fxDrawingReady(part, true).then(() => {
     const p = recordPicture(part);
     if (!p) throw new Error(NOTHING_TO_COPY);
     if (copyStamp !== stamp) return canvasPng(pictureCanvas(part, p, WEB_COPY_DPI).canvas, '#ffffff');
@@ -972,10 +972,10 @@ export const SVG_NOT_READ = 'Not copied: the picture could not be read. Try agai
 /**
  * Said after Copy as SVG, Export Picture or a table cell's picture when pictures were left out
  * (drawingSvgToShare's `missed`): cropped ones not read, or ones cut to a shape or with their
- * background removed whose effects could not be worked out in time.
+ * background removed whose effects could not be worked in.
  */
 export function missedPicturesNote(n: number): string {
-  return !n ? '' : n === 1 ? 'One picture could not be read in time, so it was left out.' : `${n} pictures could not be read in time, so they were left out.`;
+  return !n ? '' : n === 1 ? 'One picture could not be read or have its effects applied, so it was left out.' : `${n} pictures could not be read or have their effects applied, so they were left out.`;
 }
 
 /**
@@ -984,7 +984,7 @@ export function missedPicturesNote(n: number): string {
  * hide part of them and couldn't be worked in.
  */
 export function leftOutOfPages(cropped: number, effects: number, tense: 'were' | 'are' = 'were'): string {
-  const n = cropped + effects, what = effects ? 'picture' : 'cropped picture', why = effects ? 'read in time' : 'read or cut';
+  const n = cropped + effects, what = effects ? 'picture' : 'cropped picture', why = effects ? `read or have ${n === 1 ? 'its' : 'their'} effects applied` : 'read or cut';
   return n === 1 ? `one ${what} could not be ${why} and ${tense === 'are' ? 'is' : 'was'} left out` : `${n} ${what}s could not be ${why} and ${tense} left out`;
 }
 
@@ -1001,15 +1001,18 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  // (a flipped one goes inside an SVG that flips it, so the copy faces the way the picture on the page does)
-  if (/^data:image\/svg\+xml/.test(o.src) && !o.flipH && !o.flipV) {
+  let src = o.src;
+  if (/^data:image\/svg\+xml/.test(src)) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
-      return { svg: withoutDrawing(new TextDecoder().decode(fromDataUrl(o.src).bytes)), missed: 0 };
+      const svg = withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes));
+      if (!o.flipH && !o.flipV) return { svg, missed: 0 };
+      // (a flipped one goes inside an SVG that flips it, so the copy faces the way the picture on the page does)
+      src = dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
     } catch { /* goes inside an SVG below */ }
   }
   const flip = o.flipH || o.flipV ? ` transform="translate(${o.flipH ? w : 0} ${o.flipV ? h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
-  const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const esc = src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none"${flip} href="${esc}"/></svg>`, missed: 0 };
 }
 

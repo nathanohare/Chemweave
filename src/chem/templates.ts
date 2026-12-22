@@ -29,13 +29,25 @@ export type TemplateAtom = [number, number, string, number?, string?, TemplateAt
  */
 export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo; grp?: string }
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
+/** Whether every branch "(" and ring bond number in a SMILES is closed again. */
+function closed(smiles: string): boolean {
+  let deep = 0;
+  const rings = new Set<string>();
+  for (const [t] of smiles.replace(/\[[^[\]]*\]/g, '*').matchAll(/%\d\d|[()\d]/g)) {
+    if (t === '(') deep++;
+    else if (t === ')') { if (--deep < 0) return false; }
+    else { const n = String(Number(t.replace('%', ''))); if (!rings.delete(n)) rings.add(n); }
+  }
+  return !deep && !rings.size;
+}
 /**
  * Whether a kept group is a structure Chemweave reads (a hand-edited settings file may hold any text there):
  * one that isn't would hide what the label itself stands for, so the label is read as typed instead.
  */
 function groupReads(grp: unknown): grp is string {
   // (SMILES written with its own symbols only, OpenSMILES 3.1 to 3.4: the reader passes over any other letter)
-  if (typeof grp !== 'string' || !/^(?:Cl|Br|[BCNOPSFIbcnops*]|\[[^[\]]+\]|[-=#$:.()/\\]|\d|%\d\d)+$/.test(grp)) return false;
+  // (and every branch and ring it opens closed again: the reader takes an unclosed one as if it were)
+  if (typeof grp !== 'string' || !closed(grp) || !/^(?:Cl|Br|[BCNOPSFIbcnops*]|\[[^[\]]+\]|[-=#$:.()/\\]|\d|%\d\d)+$/.test(grp)) return false;
   try { return !!atomLabelGraph({ group: grp }); } catch { return false; }
 }
 /** The group a template atom's contracted label stands for (its SMILES), when it is one Chemweave reads. */

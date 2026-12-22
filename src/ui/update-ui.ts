@@ -269,8 +269,10 @@ export class UpdateUI {
     this.unkeptAgreed = open;
     this.busy = true;
     this.installing = r.version;
-    this.newer = null;
+    // (one newer than this, found before, is still said and still to be had should this fail again)
+    if (this.newer && compareVersions(this.newer.r.version, r.version) <= 0) this.newer = null;
     this.box?.querySelector('.update-newer')?.remove();
+    this.sayNewer();
     row.hidden = true;
     bar.hidden = false;
     bar.textContent = 'Downloading…';

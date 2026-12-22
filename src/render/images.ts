@@ -405,7 +405,8 @@ function svgRootTag(t: string): string | null {
     } else break;
   }
   // (from the first element on: a file whose root isn't svg has the first svg in it measured, as before)
-  return /<svg\b[^>]*>/i.exec(t.slice(at))?.[0] ?? null;
+  // (an attribute's quoted text may hold a ">")
+  return /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(t.slice(at))?.[0] ?? null;
 }
 
 /**

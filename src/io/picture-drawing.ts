@@ -14,7 +14,7 @@ import { MOST_UNPACKED, inflateCapped, inflateHead } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import { isBmp, looksLikeMolfile } from '../render/images';
 import { drawingInEmf, withDrawing } from '../render/emf';
-import { pdfAttachments } from './pdf-attached';
+import { LatinText, pdfAttachments } from './pdf-attached';
 
 /** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
 export const fitsInside = (cdxml: string) => cdxml.length * 3 <= MOST_UNPACKED || new TextEncoder().encode(cdxml).length <= MOST_UNPACKED;
@@ -256,12 +256,21 @@ export function mayHoldAttachment(pdf: Uint8Array): boolean {
   return false;
 }
 
+/** Past this many bytes a PDF's list of attached files is read before the file is made into text. */
+const BIG_PDF = 8 * 1024 * 1024;
+
 function pdfDrawing(pdf: Uint8Array): string | null {
   if (!isPdf(pdf)) return null;
   // (a PDF over 256 MB is a scan or a book, not a drawing exported from here)
   if (pdf.length > 256 * 1024 * 1024) return null;
   // (a large scan or article, dropped or opened as a picture, holds no drawing: told from its bytes, before all of it is made text)
   if (!mayHoldAttachment(pdf)) return null;
+  // (most PDFs now pack objects in streams, so their bytes can't tell: a big one whose own list of attached files can be
+  // read, and is empty, holds none either, also known without all of it made text)
+  if (pdf.length > BIG_PDF) {
+    const lazy = new LatinText(pdf);
+    if (!/\/Encrypt\b/.test(lazy.slice(pdf.length - 4096)) && pdfAttachments(pdf, lazy)?.length === 0) return null;
+  }
   // (Latin-1, one character for each byte, so places in the text are places in the file)
   const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;

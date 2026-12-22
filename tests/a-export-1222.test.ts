@@ -28,6 +28,9 @@ import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import type { Item } from '../src/render/vector';
 
+// (not imported by name: the code before the fix has no such file, and the other tests here must still load on it)
+const { LeftOutPictures } = (Object.values(import.meta.glob<typeof import('../src/render/left-out')>('../src/render/left-out.ts', { eager: true }))[0] ?? {}) as typeof import('../src/render/left-out');
+
 /** A 1 × 1 PNG, and the same with other text after its end, so each is a picture of its own. */
 const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const other = (n: number) => 'data:image/png;base64,' + Buffer.concat([Buffer.from(PNG1.split(',')[1], 'base64'), Buffer.from(`copy ${n}`)]).toString('base64');
@@ -117,10 +120,10 @@ describe('pictures left out of a PDF or printout', () => {
   });
   it('are said in one message, with the cropped ones that couldn’t be read', () => {
     expect(leftOutOfPages(1, 0)).toBe('one cropped picture could not be read or cut and was left out');
-    expect(leftOutOfPages(0, 1)).toBe('one picture could not be read in time and was left out');
-    expect(leftOutOfPages(1, 2)).toBe('3 pictures could not be read in time and were left out');
+    expect(leftOutOfPages(0, 1)).toBe('one picture could not be read or have its effects applied and was left out');
+    expect(leftOutOfPages(1, 2)).toBe('3 pictures could not be read or have their effects applied and were left out');
     // (on the Print screen, before it prints)
-    expect(leftOutOfPages(0, 1, 'are')).toBe('one picture could not be read in time and is left out');
+    expect(leftOutOfPages(0, 1, 'are')).toBe('one picture could not be read or have its effects applied and is left out');
     expect(leftOutOfPages(2, 0, 'are')).toBe('2 cropped pictures could not be read or cut and are left out');
   });
 
@@ -140,13 +143,13 @@ describe('pictures left out of a PDF or printout', () => {
   };
   it('are said after Export to PDF of a drawing', async () => {
     const said = await runMain('async function exportPdf(', 'exportPdf', { ...common, cropPagesForSvg: async () => 0, writePdf: async () => new Uint8Array() });
-    expect(said).toEqual(['Saved Figure 1.pdf; one picture could not be read in time and was left out']);
+    expect(said).toEqual(['Saved Figure 1.pdf; one picture could not be read or have its effects applied and was left out']);
   });
   it('are said on the Print screen, for a drawing and for slides', async () => {
-    const one = 'one picture could not be read in time and is left out';
+    const one = 'one picture could not be read or have its effects applied and is left out';
     const missedNote = (0, eval)(`(leftOutOfPages) => { ${ts.transpile(main.slice(main.indexOf('const missedNote = '), main.indexOf('\n', main.indexOf('const missedNote = '))))}; return missedNote; }`)(leftOutOfPages) as unknown;
     type Source = { make(o: object, picked?: number[]): Promise<{ note?: string }> };
-    const base = { ...common, missedNote, navigator, PAPERS: {}, cropPagesForSvg: async () => 0, endPrintCutProgress: () => {}, itemsToSvg: () => '<svg/>' };
+    const base = { ...common, missedNote, LeftOutPictures, navigator, PAPERS: {}, cropPagesForSvg: async () => 0, endPrintCutProgress: () => {}, itemsToSvg: () => '<svg/>' };
     const canvas = mainFn('function printSource(', 'printSource', { ...base, recordPicture: () => pic, doc: {}, editor: { hasSelection: () => false } })(tab) as Source;
     expect((await canvas.make({})).note).toBe(one);
     const deck = Deck.blank(new Doc()), d = deck.docOf(0);

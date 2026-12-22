@@ -192,7 +192,9 @@ import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { unreadFills } from './render/fx-ready';
+import { LeftOutPictures } from './render/left-out';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -10732,6 +10734,9 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
   return shapePictures(ws.docOf(tab).shapes.values());
 }
 
+/** Said when a drawing to export holds nothing but pictures that couldn't be read. */
+const PICTURE_NOT_READ = 'Not exported: the picture could not be read. Try again once it shows.';
+
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
@@ -10750,21 +10755,23 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   let left = 0;
   // (pictures left out because the settings that hide part of them couldn't be worked in, to say so too)
   let unmade = 0;
-  const unread = (n: number) => { unmade += n; };
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen, figures as shapes and text so they stay sharp
     // (a figure laid out while its picture loaded, the picture there now: laid out again first, not at its placeholder size)
     if (figures.takeLoadingSeen()) docMode?.fontsChanged();
-    pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, unread);
+    pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
+    // (a layout's picture is counted once, not for every slide it is on)
+    const lost = new LeftOutPictures();
     pages = which.flatMap((i) => slidePages(deck, i).map((p) => ({
       w: deck.size.w, h: deck.size.h,
-      items: recordSlide(p.page, p.doc, undefined, unread),
+      items: recordSlide(p.page, p.doc, undefined, (_n, them) => lost.page(them)),
     })));
+    unmade = lost.count;
     if (!pages.length) { flash('Every slide is hidden, so there is nothing to put in a PDF. Right-click a slide ▸ Hide Slide to show it again.'); return; }
   } else {
     // a copy of the drawing, the picture recorded from it and the drawing to attach, before the Save As window opens, which
@@ -10772,7 +10779,11 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     // opens the PDF again as the drawing: only what the PDF shows, and not with a cropped picture, which the drawing keeps whole.
     const taken = takeForExport(doc, { keep: keepDrawingInPictures, cdxmlName: withExtension(name, 'cdxml'), margin: 18, measure: measureText });
     const pic = taken.pic;
-    if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
+    if (!pic) {
+      const lost = unreadFxPictures(taken.snap).length + unreadFills(taken.snap);
+      flash(lost ? PICTURE_NOT_READ : 'There is nothing to put in a PDF yet.', lost ? 8000 : undefined);
+      return;
+    }
     unmade = pic.missed ?? 0;
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
@@ -10927,9 +10938,10 @@ function printSource(tab: Tab): PrintSource | null {
     const pagesOf = (i: number) => { let p = split.get(i); if (!p) { p = slidePages(deck, i); split.set(i, p); } return p; };
     // (each slide's picture, its keyframe k: those of a printout cut together, each picture read once)
     const slides = async (list: [number, number][]) => {
-      let unmade = 0;
-      const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc, undefined, (n) => { unmade += n; }); }));
-      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, true)), missed: got.missed, unmade };
+      // (a layout's picture is counted once, not for every slide it is on)
+      const lost = new LeftOutPictures();
+      const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc, undefined, (_n, them) => lost.page(them)); }));
+      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, true)), missed: got.missed, unmade: lost.count };
     };
     const W = deck.size.w, H = deck.size.h;
     if (tab.mode === 'design') {
@@ -11121,7 +11133,11 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     // copy is the file's alone)
     unmade = vector ? dropUnreadFx(snap) : 0;
     const pic = unmade ? recordPicture(snap, 4) : taken.pic;
-    if (!pic) { flash(unmade ? 'Not exported: the picture could not be read. Try again once it shows.' : 'There is nothing to export yet.', unmade ? 8000 : undefined); return; }
+    if (!pic) {
+      const lost = unmade + unreadFxPictures(snap).length + unreadFills(snap);
+      flash(lost ? PICTURE_NOT_READ : 'There is nothing to export yet.', lost ? 8000 : undefined);
+      return;
+    }
     // (a shape's picture fill that isn't there is left out as it is recorded)
     if (vector) unmade += pic.missed ?? 0;
     const b = pic.box;

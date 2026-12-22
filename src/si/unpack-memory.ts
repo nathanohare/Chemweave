@@ -322,14 +322,27 @@ const PACK_PIECE = 512 * 1024;
  * the recovery copy kept every few seconds). The files are taken as they are when it starts:
  * an edit made meanwhile is not in it. `pause` gives the page its turn (tests count them).
  */
-export async function packMemoryInTurns(folder: MemoryFolder, skip: readonly string[] = [], limits: PackLimits = {}, pause: () => Promise<void> = () => new Promise((r) => setTimeout(r, 0))): Promise<Uint8Array> {
-  const plan = packPlan(folder, skip, limits);
+export async function packMemoryInTurns(folder: MemoryFolder, skip: readonly string[] = [], limits: PackLimits = {}, pause?: () => Promise<void>): Promise<Uint8Array> {
+  return zipInTurns(packPlan(folder, skip, limits), { pause });
+}
+
+/** The page's turn: by a message, not a timer, as a browser gives a tab in the background a timer only once a second or less often, and a save there would take minutes. */
+const pageTurn = (): Promise<void> => new Promise((resolve) => {
+  const c = new MessageChannel();
+  c.port1.onmessage = () => { c.port1.close(); resolve(); };
+  c.port2.postMessage(0);
+});
+
+/** Files as a zip, packed a little at a time (packMemoryInTurns, and a snapshot of the project). `mtime`: their date in it, now when left out. */
+export async function zipInTurns(plan: readonly PackFile[], o: { mtime?: Date; pause?: () => Promise<void> } = {}): Promise<Uint8Array> {
+  const pause = o.pause ?? pageTurn;
   const parts: Uint8Array[] = [];
   let failed: Error | null = null, size = 0;
   const zip = new Zip((err, data) => { if (err) failed = err; else { parts.push(data); size += data.length; } });
   let t0 = performance.now();
   for (const f of plan) {
     const one = f.level ? new ZipDeflate(f.path, { level: f.level }) : new ZipPassThrough(f.path);
+    if (o.mtime) one.mtime = o.mtime;
     zip.add(one);
     let at = 0;
     do {
@@ -348,14 +361,17 @@ export async function packMemoryInTurns(folder: MemoryFolder, skip: readonly str
   return out;
 }
 
+/** One file of a zip and how it is packed: stored as it is (0) or compressed (6). */
+export interface PackFile { path: string; bytes: Uint8Array; level: 0 | 6 }
+
 type PackLimits = { entries?: number; bytes?: number; planChars?: number };
 
 /** The files a project file holds, each with how it is packed, refused when it could not be opened again (packMemory). */
-function packPlan(folder: MemoryFolder, skip: readonly string[], limits: PackLimits): { path: string; bytes: Uint8Array; level: 0 | 6 }[] {
+function packPlan(folder: MemoryFolder, skip: readonly string[], limits: PackLimits): PackFile[] {
   if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_PACK_BYTES;
-  const out: { path: string; bytes: Uint8Array; level: 0 | 6 }[] = [];
+  const out: PackFile[] = [];
   let count = 0, total = 0, keyChars = 0;
   const planDirs = new Set<string>();
   for (const [path, bytes] of packable(folder, skip)) {

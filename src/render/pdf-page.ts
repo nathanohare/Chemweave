@@ -63,8 +63,8 @@ export function failedPage(n: number, size: { w: number; h: number } | null, of:
  * Each page is drawn on a canvas that is emptied once its picture is taken, so a long PDF (or
  * hundreds of spectra) doesn't keep a canvas's memory for every page until it is collected.
  */
-export async function pdfPages(bytes: Uint8Array, most?: number): Promise<PdfPagePicture[] | null> {
-  return (await drawPages(bytes, most)).pages;
+export async function pdfPages(bytes: Uint8Array, most?: number, /** Given each page as soon as it is drawn, in order. */ each?: (page: PdfPagePicture) => void): Promise<PdfPagePicture[] | null> {
+  return (await drawPages(bytes, most, each)).pages;
 }
 
 /**
@@ -72,7 +72,7 @@ export async function pdfPages(bytes: Uint8Array, most?: number): Promise<PdfPag
  * drawn (a canvas that failed this once), false for a file that can't be opened (damaged, password-protected), which will
  * not open the next time either.
  */
-async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: PdfPagePicture[] | null; retry: boolean }> {
+async function drawPages(bytes: Uint8Array, most?: number, each?: (page: PdfPagePicture) => void): Promise<{ pages: PdfPagePicture[] | null; retry: boolean }> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
@@ -81,12 +81,13 @@ async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: Pdf
   try {
     const doc = await task.promise;
     const out: PdfPagePicture[] = [];
+    const add = (p: PdfPagePicture) => { out.push(p); each?.(p); };
     const last = most && most > 0 ? Math.min(doc.numPages, most) : doc.numPages;
     for (let n = 1; n <= last; n++) {
       // (a page that can't be drawn, a broken one in a long PDF, keeps its place as a marked
       // stand-in, so the pages after it keep their numbers; the others are kept)
       let page: Awaited<ReturnType<typeof doc.getPage>>;
-      try { page = await doc.getPage(n); } catch { out.push(failedPage(n, null, doc.numPages)); continue; }
+      try { page = await doc.getPage(n); } catch { add(failedPage(n, null, doc.numPages)); continue; }
       const own = page.getViewport({ scale: 1 });
       const scale = Math.min(150 / 72, 2400 / Math.max(own.width, own.height));
       const view = page.getViewport({ scale });
@@ -103,7 +104,7 @@ async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: Pdf
         await page.render({ canvas, canvasContext: ctx, viewport: view }).promise;
         const src = canvas.toDataURL('image/png');
         // (a canvas the browser refused to make a picture of gives "data:,": marked as a page not drawn, and not kept)
-        if (src.startsWith('data:image/png')) { out.push({ src, w: own.width, h: own.height, px, of: doc.numPages }); drawn = true; }
+        if (src.startsWith('data:image/png')) { add({ src, w: own.width, h: own.height, px, of: doc.numPages }); drawn = true; }
       } catch {
         // (this page only)
       } finally {
@@ -111,7 +112,7 @@ async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: Pdf
         canvas.width = 0;
         canvas.height = 0;
         page.cleanup();
-        if (!drawn) out.push(failedPage(n, { w: own.width, h: own.height }, doc.numPages));
+        if (!drawn) add(failedPage(n, { w: own.width, h: own.height }, doc.numPages));
       }
     }
     // (no page at all could be drawn: as a file that can't be read)

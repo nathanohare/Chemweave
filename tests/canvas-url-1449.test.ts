@@ -1,7 +1,7 @@
 // A canvas made into a picture. Past the size a browser can write, or when it may not be read, a canvas
 // gives the text "data:," or an error (HTML Living Standard, HTMLCanvasElement.toDataURL): kept or written
 // into a file that is a broken picture. src/render/canvas-url.ts tells the two apart, and every place
-// that makes a picture from a canvas goes through it (coordinators batch 1449; what those places do then is in a-export-1449.test.ts).
+// that makes a picture from a canvas goes through it, but those listed below (coordinators batch 1449; what those places do then is in a-export-1449.test.ts).
 
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -28,7 +28,7 @@ describe('a canvas the browser won’t make a picture of', () => {
  * Places that ask a canvas for a data address themselves, without looking at what it gave: places from
  * before this check, that only show it on screen. The list only gets shorter.
  */
-const KNOWN: Record<string, number> = { 'src/main.ts': 2, 'src/ui/import-review.ts': 1, 'src/ui/import-structures.ts': 1, 'src/ui/label-tooltip.ts': 1 };
+const KNOWN: Record<string, number> = { 'src/main.ts': 2, 'src/ui/import-structures.ts': 1, 'src/ui/label-tooltip.ts': 1 };
 
 describe('every canvas made into a picture', () => {
   it('goes through canvasPngUrl, or looks at what it was given', () => {

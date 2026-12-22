@@ -136,8 +136,9 @@ export interface TextPiece { symbol: boolean; codes: number[]; dx: number; scrip
 
 /**
  * How Unicode's superscript and subscript characters (U+2070 to U+209C), which no standard font has, are
- * drawn: the plain character at this part of the size, raised or lowered by these parts of it, as
- * Helvetica's own ² sits (it has only ¹, ² and ³).
+ * drawn: the plain character at this part of the size, raised or lowered by these parts of it (sizes chosen
+ * by eye, to look about as the standard fonts' own ¹, ² and ³ do beside them). U+2094 (a small schwa) stays
+ * "?": no standard font has a schwa, and an "e" in its place would be another letter.
  */
 export const SCRIPT = { size: 0.6, up: 0.28, down: 0.14 };
 
