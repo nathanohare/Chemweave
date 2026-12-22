@@ -76,10 +76,11 @@ const onAnother = (doc: Doc, m: Measure, id: number, box: Rect): boolean => {
 };
 
 /** The best place round an atom for its charge's sign: a corner of its letter, clear of its bonds, lone pairs and arrows. */
-function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[], self?: number, /** How far the sign reaches from its middle as drawn. */ reach = 0.1 * doc.style.bondLength): Vec {
+function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[], self?: number, /** How far the sign reaches from its middle as drawn. */ reach = 0.1 * doc.style.bondLength,
+  /** More to stay clear of. */ taken: Vec[] = []): Vec {
   const a = doc.atoms.get(id)!, L = doc.style.bondLength;
   const label = withoutCharge(m).atomBoxes(a), bonds = doc.neighbors(id).map((n) => angleOf(sub(n, a))), blocked = behindLabel(doc, withoutCharge(m), id);
-  const things: Vec[] = [], charges: Vec[] = [];
+  const things: Vec[] = [...taken], charges: Vec[] = [];
   for (const s of shown(doc)) if (s.id !== self && isAtomSymbol(s)) for (const c of [middle(s), { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]) if (dist(c, a) < 1.5 * L) things.push(c);
   // (and other atoms' charges, which it could be read with)
   for (const s of shown(doc)) if (s.id !== self && signReach(doc, s) > 0 && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
@@ -103,6 +104,8 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
     if (byBond(deg * DEG)) bad += 0.7;
     // (outside a carbon's corner, as its lone pair is, not in the ring)
     if (corner(deg * DEG)) bad += 3;
+    // (a circle by a bare carbon leaves room for an arrowhead between them)
+    if (!label.length && reach > 0.13 * L && dist(at, a) - reach < 0.4 * L) bad += 0.5;
     // (out past the rest of the label is what this is to put right)
     if (blocked(d)) bad += 1;
     if (others.some((b) => apart(b, box) < 0.12 * L)) bad += 0.8;
@@ -123,6 +126,9 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   }
   return best;
 }
+
+/** Where a charge's sign, circled or not, goes when it is put on an atom: where chargesByAtoms would put it. */
+export const chargeSpot = (doc: Doc, m: Measure, id: number, size: number, taken: Vec[] = []): Vec => signSpot(doc, m, id, size, lines(doc), undefined, size / 2, taken);
 
 /**
  * Put the charge of each of these atoms by its atom, at a corner of the atom's letter, where the

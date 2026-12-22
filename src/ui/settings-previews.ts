@@ -20,7 +20,8 @@ import { canvasWithLoupe, type Span } from './gap-loupe';
 import type { Measure } from '../editor/arrange';
 import { applyCharge } from '../editor/editor';
 import { drawCursorAids, hintLines, type CursorAidPrefs } from '../editor/cursor-aids';
-import { arrowGaps, arrowRules, pairBox, pushArrow, SMALL_HEAD, symbolSpot } from '../chem/mechanism';
+import { arrowGaps, arrowRules, pairBox, pushArrow, SMALL_HEAD } from '../chem/mechanism';
+import { chargeSpot } from '../chem/charge-signs';
 import { writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import { plainMeasure } from '../chem/reaction';
 
@@ -489,7 +490,7 @@ export function chargeSwatch(circled: boolean, style?: DocStyle): HTMLElement {
   if (style) doc.style = { ...style };
   doc.bulk(() => {
     const n = doc.addAtom(0, 0, 7);
-    applyCharge(doc, n.id, 1, circled, (a, size) => symbolSpot(doc, measureOf(doc), a.id, [], size).at);
+    applyCharge(doc, n.id, 1, circled, (a, size) => chargeSpot(doc, measureOf(doc), a.id, size));
   });
   return thumb(doc, SWATCH_W, SWATCH_H, SWATCH_SCALE);
 }

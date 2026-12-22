@@ -16,7 +16,7 @@ import { captionReading, speciesSummary } from '../chem/species';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { DOT_DENSITY, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
-import { symbolSpot } from '../chem/mechanism';
+import { chargeSpot } from '../chem/charge-signs';
 import { setStereoShown, setStereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
@@ -144,7 +144,7 @@ export class StylePanel {
    * other symbols); this one places it by the atom's labels and bonds only.
    */
   setCharge: (atomId: number, charge: number) => void = (id, charge) =>
-    applyCharge(this.doc, id, charge, false, (a, size) => symbolSpot(this.doc, plainMeasure(this.doc), a.id, [], size).at);
+    applyCharge(this.doc, id, charge, false, (a, size) => chargeSpot(this.doc, plainMeasure(this.doc), a.id, size));
   /** Crop a picture with the mouse (its handles cut the edges off), or stop. */
   cropWithMouse: (shapeId: number) => void = () => {};
   /** Frames (set up by the app): add one round the selection, or fit a box round what is inside it. */

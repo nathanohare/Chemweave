@@ -8,6 +8,7 @@ import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { arrowPath, isLonePair, pairsOn, pushArrow } from '../src/chem/mechanism';
+import { chargeSpot } from '../src/chem/charge-signs';
 import { drawPairs, pairCount } from '../src/chem/lone-pairs';
 import { labelBonds, labelDir, labelSpec } from '../src/chem/labels';
 import { plainMeasure } from '../src/chem/reaction';
@@ -127,5 +128,23 @@ describe('hydronium on its own', () => {
     expect([...xml.matchAll(/LabelDisplay="(\w+)"[\s\S]*?>(H3O\+|OH3\+)</g)].map((x) => [x[1], x[2]])).toEqual([['Right', 'H3O+'], ['Left', 'OH3+']]);
     const back = readCdxml(xml), read = (back as unknown as { doc?: Doc }).doc ?? (back as unknown as Doc);
     expect([...read.atoms.values()].map((a) => a.just)).toEqual(['auto', 'right']);
+  });
+});
+
+describe('a circled charge put on an atom', () => {
+  it('goes up and to the right of a cation\'s carbon and of hydronium\'s oxygen, with room for an arrowhead at the carbon', () => {
+    const doc = new Doc();
+    const [c, o] = doc.edit('build', () => {
+      const mid = doc.addAtom(100, 100, 6, { charge: 1, hideCharge: true }).id;
+      for (const sg of [1, -1]) doc.addBond(mid, doc.addAtom(100 + sg * L * Math.cos(30 * DEG), 100 + L / 2, 6).id, 1);
+      return [mid, doc.addAtom(200, 100, 8, { charge: 1, hideCharge: true }).id];
+    });
+    for (const id of [c, o]) {
+      const at = chargeSpot(doc, plainMeasure(doc), id, 4.5), a = doc.atoms.get(id)!;
+      expect(at.x).toBeGreaterThan(a.x + 0.1 * L);
+      expect(at.y).toBeLessThan(a.y - 0.1 * L);
+      expect(dist(at, a)).toBeLessThan(L);
+    }
+    expect(dist(chargeSpot(doc, plainMeasure(doc), c, 4.5), doc.atoms.get(c)!)).toBeGreaterThan(0.5 * L);
   });
 });

@@ -7,7 +7,7 @@ Changed: Canvas: when a mechanism arrow or lone pair is drawn, a charge that sit
 Changed: Canvas: a mechanism arrow leaves a wide space round a charge, plain or circled. Where one is in the way, drawing the arrow or Clean Up Arrow goes round it or moves the charge to a clear corner of its atom. A charge you have moved stays.
 Changed: Canvas: a lone pair moves out of the way when an arrow from one of its atom's bonds would run over it. One you placed by hand stays, and the arrow goes round it.
 Changed: Canvas: hydronium on its own is written H₃O⁺, not OH₃⁺, so the charge is by the oxygen. Label alignment in the Style panel still sets it either way.
-Changed: Canvas: a circled charge, lone pair or radical dot put on an atom keeps off the letters, charges and pairs of the atoms by it.
+Changed: Canvas: a circled charge, lone pair or radical dot put on an atom keeps off the letters, charges and pairs of the atoms by it. A circled charge goes above the atom, at the right where there is room.
 Changed: Canvas: Draw Next Intermediate keeps the drawn lone pairs no arrow used and leaves out the pair an atom gains, which its charge shows, unless the starting structure had all of its lone pairs drawn.
 Added: Canvas: a mechanism arrow started at an atom with no lone pair drawn adds the lone pair it starts from. To start arrows at a minus charge instead, check Allow arrows to start from a minus charge in Edit ▸ Settings ▸ Structure Drawing.
 Added: Canvas: Show/Hide Lone Pairs (Chemistry ▸ Labels and Numbers, or right-click) draws every lone pair missing from the selected atoms or the whole drawing, and takes them away again.
