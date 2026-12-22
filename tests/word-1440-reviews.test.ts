@@ -183,7 +183,8 @@ describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 
   /** The embedded parts of a saved file, each with the text round its place. */
   const embeddedIn = (file: Uint8Array) => {
     const zip = unzipSync(file), xml = strFromU8(zip['word/document.xml']), rels = strFromU8(zip['word/_rels/document.xml.rels']);
-    return [...xml.matchAll(/<w:altChunk r:id="([^"]+)"/g)].map((m) => zip[`word/${new RegExp(`<Relationship [^>]*Id="${m[1]}"[^>]*>`).exec(rels)![0].match(/Target="([^"]+)"/)![1]}`]);
+    const target = new Map([...rels.matchAll(/<Relationship [^>]*>/g)].map(([r]) => [/ Id="([^"]+)"/.exec(r)![1], / Target="([^"]+)"/.exec(r)![1]]));
+    return [...xml.matchAll(/<w:altChunk r:id="([^"]+)"/g)].map((m) => zip[`word/${target.get(m[1])}`]);
   };
   it('a part too large to show is kept in its place, and saved as it was, again and again', async () => {
     const big = `<p>${'<b>x</b><i>y</i>'.repeat(120_000)}</p>`;
