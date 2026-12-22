@@ -7,7 +7,7 @@
 // in xtb.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
-import { DEFAULT_SEARCH, distanceProfile, finiteEnergies, fittedRmsd, sameProfile, symmetryOrder, withPopulations, type SearchOptions } from './conformer-rank';
+import { DEFAULT_SEARCH, allForms, finiteEnergies, fittedRmsd, heavyByMolecule, symmetryOps, withPopulations, worstRmsd, type SearchOptions } from './conformer-rank';
 
 export { DEFAULT_SEARCH, fittedRmsd, withPopulations, type SearchOptions } from './conformer-rank';
 
@@ -19,12 +19,15 @@ export interface Conformer {
   /** Its share at 25 °C from the Boltzmann distribution over the conformers kept (0 to 1). */
   population?: number;
   /**
-   * How many forms this conformer stands for next to the others, worked out from its symmetry and
-   * counted in its population: gauche butane 2 (mirror images), anti butane 1. A swap of equivalent
-   * atoms that every conformer has (a phenyl ring flipped over) changes no share and isn't counted
-   * (see symmetryOrder in conformer-rank.ts).
+   * How many forms this conformer has: copies that differ only by swapping equivalent atoms
+   * (a ring flipped over, the chain end for end) or by a mirror, counted in its population.
    */
   degeneracy?: number;
+  /**
+   * The shapes of those forms, its own first, when there is more than one (see degeneracy): mirror images
+   * and swapped atoms look different down a bond, so a Newman projection shows each (everyForm).
+   */
+  forms?: number[][];
 }
 
 /**
@@ -50,6 +53,8 @@ export interface Model3d {
   /** Each atom: element, charge, and its mass number when it is labeled with an isotope (¹³C, D). */
   atoms: { z: number; charge: number; mass?: number }[];
   bonds: { a: number; b: number; order: number; aromatic: boolean }[];
+  /** Single bonds drawn as a chiral axis (a hindered biaryl's), by their two atoms. */
+  axes?: [number, number][];
   conformers: Conformer[];
   /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
   method?: string;
@@ -63,6 +68,17 @@ export interface Model3d {
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */
   stereo?: number[];
   diaCH2?: number[];
+}
+
+/** The single bonds a molecule holds as a chiral axis, one hand of it drawn (an ortho wedge or hash on a hindered biaryl). */
+function chiralAxes(mol: Molecule): { axes?: [number, number][] } {
+  mol.ensureHelperArrays(Molecule.cHelperParities);
+  const axes: [number, number][] = [];
+  for (let b = 0; b < mol.getBonds(); b++) {
+    const p = mol.getBondParity(b);
+    if (mol.getBondOrder(b) === 1 && (p === Molecule.cBondParityEor1 || p === Molecule.cBondParityZor2)) axes.push([mol.getBondAtom(0, b), mol.getBondAtom(1, b)]);
+  }
+  return axes.length ? { axes } : {};
 }
 
 /** Stereocentres and diastereotopic CH2 carbons of a molecule (heavy-atom indices, molfile order). */
@@ -224,7 +240,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
     if (opts.progress && (tried + 1) % 10 === 0) opts.progress(tried + 1, opts.starts);
   }
   if (!shape || !found.length) return null;
-  const model = describe(shape);
+  const model = { ...describe(shape), ...chiralAxes(mol) };
   return { ...model, ...drawnMultiplicity(mol), conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: 'MMFF94s+', starts: tried };
 }
 
@@ -234,7 +250,8 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
  * that differ only by a mirror or by swapping equivalent atoms (counted in its degeneracy). Those
  * more than `window` kcal/mol above the lowest are left out.
  */
-function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape: Molecule, rmsd: number, window: number): Conformer[] {
+function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape: Molecule, rmsd: number, window: number, refined = false): Conformer[] {
+  const opts = { rmsd, window };
   const heavy = model.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0);
   shape.ensureHelperArrays(Molecule.cHelperSymmetrySimple);
   const classes = heavy.map((i) => shape.getSymmetryRank(i));
@@ -242,31 +259,35 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
   if (!found.length) return [];
   found.sort((p, q) => (p.energy ?? 0) - (q.energy ?? 0));
   const e0 = found[0].energy;
-  const kept: (Conformer & { profile: number[][] })[] = [];
+  const kept: (Conformer & { profile: number[][]; forms: number[][] })[] = [];
+  const each = heavyByMolecule(model);
+  let ops: ReturnType<typeof symmetryOps> | undefined;
+  // each different equivalent form counts once (finding the same form again doesn't)
+  const addForms = (k: { forms: number[][] }, c: Conformer) => {
+    for (const x of c.forms ?? [c.xyz]) if (!k.forms.some((f) => worstRmsd(f, x, each) < opts.rmsd)) k.forms.push(x);
+  };
   for (const c of found) {
-    if (e0 !== null && c.energy !== null && c.energy - e0 > window) break;
+    if (e0 !== null && c.energy !== null && c.energy - e0 > opts.window) break;
+    const close = (k: Conformer) => k.energy === null || c.energy === null || Math.abs(k.energy - c.energy) < 0.1;
+    // (`refined`: conformers optimized again (xTB) that come out as one shape keep the most equivalent
+    // forms any of them was found in: each one's degeneracy may already count the others' forms,
+    // so they aren't added)
+    const same = kept.find((k) => close(k) && fittedRmsd(k.xyz, c.xyz, heavy) < opts.rmsd);
+    if (same) { if (refined) { addForms(same, c); same.degeneracy = Math.max(same.degeneracy ?? 1, c.degeneracy ?? 1, same.forms.length); } continue; }
+    // the same shape with equivalent atoms swapped, or its mirror image: counted, not listed again
     const profile = distanceProfile(c.xyz, heavy, classes);
-    // the same shape again, or with equivalent atoms swapped, or its mirror image: listed once
-    const again = kept.some((k) => (k.energy === null || c.energy === null || Math.abs(k.energy - c.energy) < 0.1)
-      && (fittedRmsd(k.xyz, c.xyz, heavy) < rmsd || sameProfile(k.profile, profile, rmsd)));
-    if (!again) kept.push({ ...c, profile });
+    const twin = kept.find((k) => close(k) && sameProfile(k.profile, profile, opts.rmsd));
+    if (twin) {
+      addForms(twin, c);
+      twin.degeneracy = refined ? Math.max(twin.degeneracy ?? 1, c.degeneracy ?? 1, twin.forms.length) : twin.forms.length;
+      continue;
+    }
+    // (all of its forms, though the search happened on only some of them; a very symmetrical molecule's are the ones found)
+    if (!refined && ops === undefined) ops = symmetryOps(model, c.xyz);
+    const forms = c.forms ?? (ops ? allForms(model, c.xyz, ops) : [c.xyz]);
+    kept.push({ ...c, profile, forms: [...forms], ...(forms.length > 1 && !refined ? { degeneracy: forms.length } : {}) });
   }
-  // How many forms each stands for comes from its symmetry, not from the copies found: butane's two
-  // gauche forms lie within 0.48 Å of each other, so the second looked like the first found again and
-  // gauche got half its share. (A molecule with no stereocenter turns into its mirror image by
-  // turning about bonds, so a shape that isn't its own mirror image stands for two at least.)
-  const orders = kept.map((c) => symmetryOrder(model.atoms, model.bonds, c.xyz));
-  const gcd = (p: number, q: number): number => (q ? gcd(q, p % q) : p);
-  const all = orders.reduce((l, n) => (l * n) / gcd(l, n), hasStereoCenter(shape) ? 1 : 2);
-  return withPopulations(kept.map(({ profile: _p, degeneracy: _d, ...c }, i) => (all > orders[i] ? { ...c, degeneracy: all / orders[i] } : c)));
-}
-
-/** Whether a molecule has a stereocenter among its atoms, so its mirror image is another molecule (or, for a meso one, itself). */
-function hasStereoCenter(shape: Molecule): boolean {
-  const m = shape.getCompactCopy();
-  m.ensureHelperArrays(Molecule.cHelperParities);
-  for (let i = 0; i < m.getAtoms(); i++) if (m.isAtomStereoCenter(i)) return true;
-  return false;
+  return withPopulations(kept.map(({ profile: _p, forms, ...c }) => ({ ...c, ...(forms.length > 1 ? { forms } : {}) })));
 }
 
 /**
@@ -281,7 +302,38 @@ export function distinctRefined(model: Model3d, found: Conformer[]): Conformer[]
   for (const b of model.bonds) {
     shape.addOrChangeBond(b.a, b.b, b.aromatic ? Molecule.cBondTypeDelocalized : b.order === 3 ? Molecule.cBondTypeTriple : b.order === 2 ? Molecule.cBondTypeDouble : Molecule.cBondTypeSingle);
   }
-  return distinct(found, model, shape, DEFAULT_SEARCH.rmsd, Infinity);
+  return distinct(found, model, shape, DEFAULT_SEARCH.rmsd, Infinity, true);
+}
+
+/**
+ * A conformer's shape without its atom numbering or handedness: the heavy atoms' distances, grouped
+ * by the pair of symmetry classes they join and sorted. Two conformers that differ only by swapping
+ * equivalent atoms, or by a mirror, have the same profile.
+ */
+function distanceProfile(xyz: number[], heavy: number[], classes: number[]): number[][] {
+  const groups = new Map<string, number[]>();
+  for (let i = 0; i < heavy.length; i++) {
+    for (let j = i + 1; j < heavy.length; j++) {
+      const a = heavy[i], b = heavy[j];
+      const d = Math.hypot(xyz[3 * a] - xyz[3 * b], xyz[3 * a + 1] - xyz[3 * b + 1], xyz[3 * a + 2] - xyz[3 * b + 2]);
+      const key = classes[i] < classes[j] ? `${classes[i]}-${classes[j]}` : `${classes[j]}-${classes[i]}`;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = []));
+      g.push(d);
+    }
+  }
+  return [...groups.keys()].sort().map((k) => groups.get(k)!.sort((x, y) => x - y));
+}
+
+/** Whether two profiles are the same shape: the root-mean-square difference of their distances under a fifth of `tol` Å. */
+function sameProfile(p: number[][], q: number[][], tol: number): boolean {
+  if (p.length !== q.length) return false;
+  let sum = 0, n = 0;
+  for (let g = 0; g < p.length; g++) {
+    if (p[g].length !== q[g].length) return false;
+    for (let k = 0; k < p[g].length; k++) { sum += (p[g][k] - q[g][k]) ** 2; n++; }
+  }
+  return !n || Math.sqrt(sum / n) < tol / 5;
 }
 
 /** The atoms and bonds of a conformer (with its hydrogens). */
@@ -342,7 +394,7 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   }
   if (!shape || !conformers.length) return null;
   // minimising often brings two starting points to the same shape: each is listed once
-  const model = describe(shape);
+  const model = { ...describe(shape), ...chiralAxes(mol) };
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
   return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: 'MMFF94s+' };

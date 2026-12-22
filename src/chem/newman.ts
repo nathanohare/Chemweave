@@ -6,6 +6,8 @@
 // No OpenChemLib here, so the drawing code and the window can use it cheaply.
 
 import { elementNumber, SYMBOLS } from './elements';
+import { everyForm } from './conformer-rank';
+import type { Conformer } from './model3d-build';
 import { labelGraph } from './labels';
 
 export type V3 = [number, number, number];
@@ -689,12 +691,14 @@ export interface NewmanConformer {
  * The model's conformers as they look down the bond `front`→`back`: conformers that differ only
  * away from the bond (a far-off rotamer) give the same picture and are kept once, lowest energy
  * first, their populations added. A picture is the same when every front–back pair of groups
- * (by label) sits at the same angle, to 30°, so a methyl turned by 120° is no new picture.
+ * (by label) sits at the same angle, to 30°, so a methyl turned by 120° is no new picture. A
+ * conformer's mirror image, or it with equivalent atoms swapped, can look different down the bond:
+ * each form it was found in is looked at, with its part of the population.
  */
-export function newmanConformers(mol: NewmanMol, conformers: { xyz: number[]; energy: number | null; population?: number }[], front: number, back: number, opts: { drawn?: (atom: number) => string | null } = {}): NewmanConformer[] {
+export function newmanConformers(mol: NewmanMol, conformers: Conformer[], front: number, back: number, opts: { drawn?: (atom: number) => string | null } = {}): NewmanConformer[] {
   const seen = new Map<string, NewmanConformer>();
   const order = conformers.map((c, i) => ({ c, i })).sort((p, q) => (p.c.energy ?? 0) - (q.c.energy ?? 0));
-  for (const { c, i } of order) {
+  for (const { c, i } of order.flatMap(({ c, i }) => everyForm([c]).map((f) => ({ c: f, i })))) {
     const view = newmanView(mol, c.xyz, front, back, opts);
     const key = view.front.flatMap((f) => view.back.map((b) => `${f.label}|${b.label}|${Math.round(norm360(b.angle - f.angle) / 30) % 12}`)).sort().join(';');
     const had = seen.get(key);

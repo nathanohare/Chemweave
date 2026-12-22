@@ -9,7 +9,7 @@ import { Resources } from 'openchemlib';
 import { hammettSites } from '../src/chem/hammett-match';
 import { HAMMETT } from '../src/kb/hammett';
 import { buildModel, searchModel, type Model3d } from '../src/chem/model3d-build';
-import { mergeConformers, symmetryOrder } from '../src/chem/conformer-rank';
+import { allForms, everyForm, symmetryOps } from '../src/chem/conformer-rank';
 import { groupLabel, torsion, type NewmanMol } from '../src/chem/newman';
 import { atomLabelGraph } from '../src/chem/labels';
 import { readQmOutput } from '../src/chem/qm-output';
@@ -176,15 +176,6 @@ describe('mirror-image conformers', () => {
     // a stereocenter's mirror image is another molecule: (R)-butan-2-ol's forms count once each
     expect(searchModel(molOf('CC[C@@H](C)O'), opts)!.conformers.every((c) => (c.degeneracy ?? 1) === 1)).toBe(true);
   }, 60000);
-  it('knows a shape\'s symmetry (orders of the point groups D3d, Td, D6h, C2h and C2)', () => {
-    const order = (m: Model3d, k = 0) => symmetryOrder(m.atoms, m.bonds, m.conformers[k].xyz);
-    const one = (s: string) => searchModel(molOf(s), { ...opts, starts: 30 })!;
-    expect(order(one('CC'))).toBe(12);
-    expect(order(one('CC(C)(C)C'))).toBe(24);
-    expect(order(one('c1ccccc1'))).toBe(24);
-    const butane = one('CCCC');
-    expect([order(butane), order(butane, 1)]).toEqual([4, 2]);
-  }, 60000);
   /** An alkane's carbons and hydrogens at ideal angles (109.47°, C–C 1.53 Å, C–H 1.09 Å), its inner C–C bonds at the torsions given. */
   const alkane = (torsions: number[]) => {
     type P = number[];
@@ -210,31 +201,32 @@ describe('mirror-image conformers', () => {
     return { atoms, bonds, xyz: xyz.flat() };
   };
   it('counts a longer chain\'s forms: 4 for a gauche bond, 2 for one in the middle', () => {
-    // (by hand: all anti is C2h, order 4. One gauche bond in the middle keeps the twofold axis through
-    // it, C2, order 2; anywhere else nothing is left, order 1. A gauche bond can be of either hand and,
-    // unless in the middle, at either end: 4 forms or 2, which is 4 over the order.)
+    // (by hand: a gauche bond can be of either hand and, unless in the middle, at either end: 4 forms or 2)
     for (const n of [6, 8, 10]) {
       const inner = n - 3, form = (at: number) => alkane(Array.from({ length: inner }, (_, i) => (i === at ? 60 : 180)));
-      const order = (at: number) => { const m = form(at); return symmetryOrder(m.atoms, m.bonds, m.xyz); };
-      expect(order(-1), `C${n} anti`).toBe(4);
-      for (let i = 0; i < inner; i++) expect(order(i), `C${n} gauche at bond ${i + 1}`).toBe(i === (inner - 1) / 2 ? 2 : 1);
+      const forms = (at: number) => { const m = form(at), mol = { atoms: m.atoms, bonds: m.bonds.map((b) => ({ ...b, order: 1 })) }; return allForms(mol, m.xyz, symmetryOps(mol, m.xyz)!).length; };
+      expect(forms(-1), `C${n} anti`).toBe(1);
+      for (let i = 0; i < inner; i++) expect(forms(i), `C${n} gauche at bond ${i + 1}`).toBe(i === (inner - 1) / 2 ? 2 : 4);
     }
     const m = searchModel(molOf('CCCCCC'), { ...opts, window: 1 })!;
     // hexane's two lowest gauche forms, end (4) and middle (2), over the one anti form
     expect(m.conformers.slice(0, 3).map((c) => (c.degeneracy ?? 1) / (m.conformers[0].degeneracy ?? 1)).sort()).toEqual([1, 2, 4]);
   }, 60000);
   it('counts both gauche forms with a second molecule drawn beside', () => {
-    const m = searchModel(molOf('CCCC.OC(=O)C(F)(F)F'), { ...opts, starts: 60 })!;
-    // each conformer by butane's C–C–C–C torsion (its four carbons are drawn first)
-    const forms = m.conformers.map((c) => ({ gauche: Math.abs(torsion(c.xyz, 0, 1, 2, 3)) < 120, n: symmetryOrder(m.atoms, m.bonds, c.xyz) }));
-    const anti = forms.filter((f) => !f.gauche).map((f) => f.n), gauche = forms.filter((f) => f.gauche).map((f) => f.n);
-    expect(anti.length && gauche.length).toBeTruthy();
-    expect(Math.max(...anti) / Math.max(...gauche)).toBe(2);
+    // (a solvent or an ion that is its own mirror image: butane's count stays 2 to 1, however the two lie)
+    for (const other of ['c1ccccc1', 'O', '[Cl-]']) {
+      const m = searchModel(molOf(`CCCC.${other}`), { ...opts, starts: 60 })!;
+      // each conformer by butane's C–C–C–C torsion (its four carbons are drawn first)
+      const forms = m.conformers.map((c) => ({ gauche: Math.abs(torsion(c.xyz, 0, 1, 2, 3)) < 120, n: c.degeneracy ?? 1 }));
+      const anti = forms.filter((f) => !f.gauche).map((f) => f.n), gauche = forms.filter((f) => f.gauche).map((f) => f.n);
+      expect(anti.length && gauche.length, other).toBeTruthy();
+      expect(Math.max(...gauche) / Math.max(...anti), other).toBe(2);
+    }
   }, 60000);
   it('shares the count between two gauche forms listed for a Newman projection', () => {
     const m = searchModel(molOf('CCCC'), opts)!;
     const g = m.conformers[1];
-    const both = mergeConformers(m.atoms, m.conformers, [{ xyz: g.xyz.map((v, i) => (i % 3 === 2 ? -v : v)), energy: g.energy! }], undefined, m.bonds);
+    const both = everyForm(m.conformers);
     expect(both).toHaveLength(3);
     expect(both[1].population).toBeCloseTo(both[2].population!, 9);
     expect(both[1].population! + both[2].population!).toBeCloseTo(g.population!, 9);

@@ -16,7 +16,7 @@ import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
-import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
+import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
 import { withoutCdxOnly } from './cdx';
@@ -2383,7 +2383,7 @@ class CdxmlWriter {
     const legacy = this.source('r', r.id, ['graphic']);
     if (legacy) {
       if (o && sameExcept(r, o, ['step', 'reagentFor', 'pin', 'textLook', 'kind']) && this.ownValue(r) === this.ownValue(o)) return;
-      if (r.bez?.length || r.elbow) { this.writeCurveArrow(r, legacy, null); return; }
+      if (r.bez?.length || isElbow(r)) { this.writeCurveArrow(r, legacy, null); return; }
       const a = this.el('arrow', { id: legacy.getAttribute('id') ?? r.id });
       this.fillArrow(a, r);
       this.writeMorph(a, r);
@@ -2397,7 +2397,7 @@ class CdxmlWriter {
     if (e?.nodeName === 'arrow' && o?.bez?.length && e.hasAttribute('AngularSize') && deepEqual(r.bez, o.bez) && this.writeEllipseArrow(e, r, o)) return;
     // an S-shaped arrow is a ChemDraw curve (and one made back into an arc, an arrow again)
     // (and an elbow connector, which ChemDraw gets as a curve along its bends)
-    if (r.bez?.length || r.elbow || e?.nodeName === 'curve') { this.writeCurveArrow(r, e, o); return; }
+    if (r.bez?.length || isElbow(r) || e?.nodeName === 'curve') { this.writeCurveArrow(r, e, o); return; }
     if (e && o) {
       if (!deepEqual(r.morph, o.morph)) { this.writeMorph(e, r); this.changed = true; }
       if (this.ownValue(r) !== this.ownValue(o)) { this.writePin(e, r); this.changed = true; }
@@ -2473,8 +2473,8 @@ class CdxmlWriter {
     }
     // still the arc of an ellipse ChemDraw drew (moved, turned or scaled whole): its arc arrow again,
     // whose head and line ChemDraw draws its own way, not a curve
-    const ell = r.elbow ? null : arrowEllipse(r);
-    const pts = ell ? null : r.elbow ? elbowBez(r) : bezPoints(r);
+    const ell = isElbow(r) ? null : arrowEllipse(r);
+    const pts = ell ? null : isElbow(r) ? elbowBez(r) : bezPoints(r);
     const el = this.el(pts ? 'curve' : 'arrow', { id: (e?.nodeName === 'graphic' && e.getAttribute('id')) || r.id });
     if (ell) {
       this.fillArrow(el, { ...r, sweep: 0, bez: undefined });
@@ -2559,9 +2559,9 @@ class CdxmlWriter {
       return id && g ? { shape: id, port: g.port } : undefined;
     };
     const from = end(r.from), to = end(r.to);
-    if (!from && !to && !r.elbow) return '';
+    if (!from && !to && !isElbow(r)) return '';
     const p = (v: Vec) => [+v.x.toFixed(2), +v.y.toFixed(2)];
-    return JSON.stringify({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...(r.elbow ? { elbow: true } : {}), seen: { tail: p(r.tail), head: p(r.head) } });
+    return JSON.stringify({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...(isElbow(r) ? { elbow: true } : {}), seen: { tail: p(r.tail), head: p(r.head) } });
   }
 
   /** An arrow's own text settings and its kind chosen by hand, as its tag saves them ('' for none). */

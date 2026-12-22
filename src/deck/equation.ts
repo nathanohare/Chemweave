@@ -3,10 +3,11 @@
 // or shrink with the box. PowerPoint gets its own equation (Office Math), with a picture of it
 // for older programs.
 
-import type { ShapeMath } from '../model';
+import type { Shape, ShapeMath } from '../model';
 import { layoutMath, drawMath, mathSvg, type MathBox } from '../document/math';
 import { withStack, type Measure } from '../text/layout';
 import { dataUrl } from '../render/images';
+import { cropFraction, wholeSize } from '../render/crop';
 
 /** An equation's font as CSS (the text font, with stand-ins). */
 export const mathFamily = (m: ShapeMath): string => withStack(m.font ?? 'Arial');
@@ -26,6 +27,15 @@ export function shapeMathSize(m: ShapeMath, measure: Measure): { w: number; h: n
 export function shapeMathScale(m: ShapeMath, w: number, h: number, measure: Measure): number {
   const s = shapeMathSize(m, measure);
   return Math.max(0.05, Math.min(Math.abs(w) / s.w, Math.abs(h) / s.h));
+}
+
+/** The box of an equation changed to `math`: its top left corner, how much it was enlarged and its crop stay. */
+export function changedMathBox(s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'crop'> & { math: ShapeMath }, math: ShapeMath, measure: Measure): { x1: number; y1: number; x2: number; y2: number } {
+  // (cropped, its box shows part of it: the size that counts is the whole's)
+  const whole = wholeSize(s), k = shapeMathScale(s.math, whole.w, whole.h, measure);
+  const { w, h } = shapeMathSize(math, measure);
+  const x1 = Math.min(s.x1, s.x2), y1 = Math.min(s.y1, s.y2);
+  return { x1, y1, x2: x1 + w * k * cropFraction(s.crop?.l ?? 0, s.crop?.r ?? 0), y2: y1 + h * k * cropFraction(s.crop?.t ?? 0, s.crop?.b ?? 0) };
 }
 
 /** Draw the equation in its box (x, y the top left corner), as large as fits, centred. */

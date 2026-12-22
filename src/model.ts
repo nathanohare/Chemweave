@@ -416,6 +416,16 @@ export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (E
   };
 }
 
+/** On copies of bonds (`ids`: each bond of `from` to its copy), the bonds a file said each one crosses are their own copies. */
+export function copyCrossing(doc: Doc, from: Iterable<Bond>, ids: ReadonlyMap<number, number>): void {
+  for (const b of from) {
+    const to = ids.get(b.id);
+    if (to === undefined || !b.crossing) continue;
+    const crossing = b.crossing.map((x) => ids.get(x)).filter((x): x is number => x !== undefined);
+    doc.updateBond(to, { crossing: crossing.length ? crossing : undefined });
+  }
+}
+
 /** An enhanced stereo label as drawn: abs, &1, or1. */
 export function enhancedText(e: EnhancedStereo): string {
   return e.type === 'abs' ? 'abs' : e.type === 'and' ? `&${e.group ?? 1}` : `or${e.group ?? 1}`;
