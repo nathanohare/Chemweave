@@ -18,6 +18,7 @@
 // Anything worked out here can be set by hand on the metal (Atom.ecount, from the Side Panel's
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
+import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
@@ -197,9 +198,11 @@ const MAX_LABEL_LIGANDS = 24;
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
   label = label.trim();
   if (/[+\-−]$/.test(label)) {
-    // (Pd(PPh3)22+ is not 22 phosphines: with two digits before the sign, which is the count isn't clear)
-    if (/\D\d{2,}[+\-−]$/.test(label)) return null;
+    // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
+    if (/\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
     label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
+    // (an ion in brackets of its own, [PtCl4]2−; not [Pd]+, a metal whose ligands aren't said)
+    label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   }
   if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
@@ -259,14 +262,14 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
  * Anions written out atom by atom after a metal, each read as one ligand (PdOCOCH3 is a palladium
  * acetate, PdOOH a hydroperoxide, PdSO4 a sulfate), not as its atoms one by one (O, CO, CH3), with
  * the X it gives: one for an acetate (CH3CO2⁻), trifluoroacetate, hydroperoxide (HOO⁻),
- * alkylperoxide or perchlorate (ClO4⁻); two for sulfate (SO4²⁻) and carbonate (CO3²⁻); three for
+ * alkylperoxide or perchlorate (ClO4⁻); two for sulfate (SO4²⁻), carbonate (CO3²⁻), thiosulfate (S2O3²⁻) and oxalate (C2O4²⁻); three for
  * phosphate (PO4³⁻) (IUPAC Nomenclature of Inorganic Chemistry, 2005, Table IX); one fewer for each
  * hydrogen on them (HSO4⁻, H2PO4⁻; ibid.). Their type can be
  * set by hand, as for any ligand.
  */
 const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, {
   OCOCH3: 1, O2CCH3: 1, OOCCH3: 1, OCOMe: 1, O2CMe: 1, OOCMe: 1, OCOCF3: 1, O2CCF3: 1, OOCCF3: 1,
-  OOH: 1, OOtBu: 1, OOMe: 1, ClO4: 1, SO4: 2, CO3: 2, PO4: 3,
+  OOH: 1, OOtBu: 1, OOMe: 1, ClO4: 1, SO4: 2, CO3: 2, S2O3: 2, C2O4: 2, PO4: 3,
   // (with their hydrogens, written before or after: hydrogen sulfate HSO4⁻ and hydrogen carbonate
   // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
   // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
@@ -306,7 +309,7 @@ const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
 
 /**
  * Whether a metal has only a typed charge, and one that may be a charge of more than one or a count and a
- * charge of one (PdCl42−, [PtCl4]2−, (PPh3)2Pd2+): a label not read for its ligands that ends in a digit and
+ * charge of one ((PPh3)2Pd2+, Hg22+, Fe(CO)12−): a label not read for its ligands that ends in a digit and
  * a sign. Fe3+ and PdCl3− are read.
  */
 const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /\d[+\-−]\s*$/.test(a.label) && !metalLabelParts(a.label);
@@ -707,6 +710,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }
+      if (parts?.ligands.includes('S2O3')) notes.get(m)!.push('Thiosulfate is counted as bonded by an S and an O. One bonded by its S alone gives two electrons fewer: set its type by hand.');
     }
     const g = groupNumber(z);
     if (g !== null) groups.set(m, g);
