@@ -1744,7 +1744,9 @@ class CdxmlWriter {
     Object.assign(spec, labelLook(a));
     const dirs = labelBonds(doc, a);
     const size = doc.style.labelSize * (a.s ?? 1);
-    const layout = layoutLabel(spec, dirs, size, this.measure, a.just);
+    // (without the bonds' lengths the charge stays at its place after the label, as ChemDraw puts it: one moved
+    // off a bond or out of a ring on screen mustn't shift where the text starts)
+    const layout = layoutLabel(spec, dirs.map(({ x, y }) => ({ x, y })), size, this.measure, a.just);
     const dir = labelDir(spec, dirs, a.just);
     // ChemDraw puts the baseline 0.39 × size below the atom (the screen layout uses half the
     // cap height), the box top 0.835 × size above the baseline, and the bottom on the baseline

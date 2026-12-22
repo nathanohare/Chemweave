@@ -4,7 +4,7 @@
 
 import type { Atom, Doc } from '../model';
 import type { Measure } from '../editor/arrange';
-import { passParam, rectContains, rectsOverlap, type Rect } from '../geom';
+import { passParam, rectContains, rectsOverlap, type Rect, inPolygon } from '../geom';
 import { ringsAmong } from './aromatic';
 import { tokenize } from './labels';
 import { plainMeasure } from './reaction';
@@ -28,16 +28,6 @@ function stackedBox(doc: Doc, a: Atom, side: 'up' | 'down'): Rect {
   const wide = Math.max(1, ...tail.map((t) => t.text.length + (t.count > 1 ? String(t.count).length : 0)));
   const x1 = a.x - size * 0.35, x2 = x1 + wide * size * 0.65;
   return side === 'down' ? { x1, y1: a.y + size * 0.5, x2, y2: a.y + size * (lines + 0.5) } : { x1, y1: a.y - size * (lines + 0.5), x2, y2: a.y - size * 0.5 };
-}
-
-/** Whether a point is inside a polygon (even-odd rule). */
-export function insidePolygon(p: { x: number; y: number }, pts: { x: number; y: number }[]): boolean {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[i], b = pts[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
 }
 
 /**
@@ -64,7 +54,7 @@ function conflicts(doc: Doc, a: Atom, m: Measure, side: 'up' | 'down'): number {
   const mid = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
   if (nearBonds.length && ringsAmong(doc, nearBonds).some((ring) => {
     const pts = ring.map((id) => doc.atoms.get(id)).filter((p): p is Atom => !!p);
-    return pts.length === ring.length && insidePolygon(mid, pts);
+    return pts.length === ring.length && inPolygon(mid, pts);
   })) n++;
   return n;
 }
