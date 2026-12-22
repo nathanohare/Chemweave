@@ -57,7 +57,7 @@ import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle }
 import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
-import { minOf, maxOf } from './min-max';
+import { minOf, maxOf, pushAll } from './min-max';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -4479,7 +4479,7 @@ function moveCdObject(e: Element, map: (x: number, y: number) => [number, number
       continue;
     }
     const out: number[] = [];
-    for (let i = 0; i + 1 < n.length; i += 2) out.push(...map(n[i], n[i + 1]));
+    for (let i = 0; i + 1 < n.length; i += 2) pushAll(out, map(n[i], n[i + 1]));
     if (name === 'BoundingBox' && n.length === 4) {
       // all four corners, so a turned plate's box still holds it
       const cs = [map(n[0], n[1]), map(n[2], n[1]), map(n[2], n[3]), map(n[0], n[3])];

@@ -126,6 +126,7 @@ import { formulaStyleRange } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
+import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
@@ -7301,7 +7302,7 @@ export class SiMode {
   /** What Undo calls a command: its button's name ("Undo Duplicate"). */
   private commandName(cmd: string): string {
     const b = this.ribbon?.querySelector<HTMLElement>(`[data-si="${cmd}"]`);
-    const text = b ? [...b.childNodes].filter((n) => !(n instanceof HTMLElement && n.classList.contains('rb-icon'))).map((n) => n.textContent ?? '').join('').replace(/[…\s]+$/u, '').trim() : '';
+    const text = b ? trimEndWhere([...b.childNodes].filter((n) => !(n instanceof HTMLElement && n.classList.contains('rb-icon'))).map((n) => n.textContent ?? '').join(''), (c) => c === '…' || /\s/.test(c)).trim() : '';
     return text || ({ delete: 'Delete', rename: 'Rename', 'move-up': 'Move Up', 'move-down': 'Move Down', 'new-compound': 'New Compound', 'manual-id': 'Manual ID', 'ref-edit': 'Edit Reference' } as Record<string, string>)[cmd] || 'Change';
   }
 

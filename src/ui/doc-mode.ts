@@ -152,6 +152,7 @@ import {
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
 import { trimEndNewlines } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 export interface DocModeHost {
   flash(msg: string, ms?: number): void;
@@ -2118,7 +2119,7 @@ export class DocumentMode {
       ...(typingPrefs.spelling ? ch.spell.map(([start, end]) => ({ start, end, color: SELECTION_SQUIGGLE })) : []),
       ...(typingPrefs.chemCheck !== false ? ch.issues.map(({ start, end }) => ({ start, end, color: FORMATTING })) : []),
     ];
-    squiggles.push(...marks(this.checks()));
+    pushAll(squiggles, marks(this.checks()));
     for (const id of f.layout().tables.keys()) {
       const o = f.t.objects[id];
       if (o?.kind !== 'table') continue;

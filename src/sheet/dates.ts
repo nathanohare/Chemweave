@@ -4,6 +4,8 @@
 // from the calendar; this follows it. Also reading dates and times typed as text, the way Excel
 // in the US reads them.
 
+import { pushAll } from '../io/min-max';
+
 /** Day, month (1–12) and year of a day number, and the time of day in seconds. */
 export interface DateParts { y: number; m: number; d: number; secs: number; weekday: number }
 
@@ -240,7 +242,7 @@ function dateTerms(text: string, outer: number): { fn: string; sign: number }[] 
     if (inner !== null) {
       const sub = dateTerms(inner, sign);
       if (!sub) return null;
-      out.push(...sub);
+      pushAll(out, sub);
       continue;
     }
     const plain = t.text.replace(/"(?:[^"]|"")*"/g, '""');

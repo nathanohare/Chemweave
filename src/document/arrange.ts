@@ -5,6 +5,7 @@
 
 import { isInkObject } from './ink-objects';
 import { floatOf, objectOffsets, type DocObject, type DocText, type Float, type PageSetup } from './document';
+import { pushAll } from '../io/min-max';
 
 /** Position's nine places, as Word's gallery has them: row (top, middle, bottom) then column (left, centre, right). */
 export type PositionPlace = `${'top' | 'middle' | 'bottom'}-${'left' | 'center' | 'right'}`;
@@ -106,7 +107,7 @@ export function restackedGroup(t: DocText, ids: number[], how: Restack): DocText
   const members = order.filter((id) => ids.includes(id));
   if (!members.length) return t;
   const rest = order.filter((id) => !members.includes(id));
-  if (how === 'front') rest.push(...members);
+  if (how === 'front') pushAll(rest, members);
   else if (how === 'back') rest.unshift(...members);
   else if (how === 'forward') {
     const above = order[order.lastIndexOf(members[members.length - 1]) + 1];

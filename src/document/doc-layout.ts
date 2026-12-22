@@ -226,6 +226,7 @@ export function keptGroups(merges: [number, number][], hs: number[], room: numbe
 
 export { CELL_PAD, GRID_LINE, ACS_LINE } from './table-styles';
 import { CELL_PAD, cellMargins, resolveTable, type CellText, type Edge } from './table-styles';
+import { pushAll } from '../io/min-max';
 
 /** How a cell's text lines up across: its own choice, its column's, or left. */
 export function docCellAlign(t: TableData, r: number, c: number): Justify {
@@ -480,7 +481,7 @@ export class DocLayouter {
         const shown: Glyphs[] = l.pieces.filter((g) => g.obj === undefined).map((g) => ({ ...g, start: at, decor: true }));
         const pieces: Glyphs[] = [];
         if (i === 0) pieces.push({ text: OBJECT_CHAR, start: at, x: l.x, w: l.width, dy: 0, size: st.size, family: withStack(st.font), style: '', obj: id, shown: '' });
-        pieces.push(...shown);
+        pushAll(pieces, shown);
         if (i === bl.length - 1 && i > 0) pieces.push({ text: '', start: at + 1, x: l.x + l.width, w: 0, dy: 0, size: st.size, family: withStack(st.font), style: '' });
         // (the space between the block's own paragraphs, a contents' TOC 1 space above, kept in the line's height)
         const prev = bl[i - 1];
@@ -1063,7 +1064,7 @@ export class DocLayouter {
             const own = feetOf[i].map((f) => f.id);
             const need = y > 0 ? y + gaps[i] + held[i].h : held[i].h;
             if (broken[i] || (!joined[i] && ((y > 0 && need > T + 0.01) || ((y > 0 || (c === 0 && ids.length)) && need + noteArea([...ids, ...held[i].ids]) > most + 0.01)))) { c++; y = 0; ids = []; }
-            ids.push(...own);
+            pushAll(ids, own);
             const at = y > 0 ? y + gaps[i] : 0;
             place?.(i, c, at);
             y = at + hs[i];
@@ -1079,7 +1080,7 @@ export class DocLayouter {
         let bottom = 0;
         const shared: Foot[][] = colX.map((_x, c) => (c === 0 ? carried : []));
         fill(hi, (i, c, y) => {
-          shared[c].push(...feetOf[i]);
+          pushAll(shared[c], feetOf[i]);
           const l = run[i];
           const above = l.above ?? l.ascent;
           const x0 = ox + page.left + colX[c];
@@ -1212,7 +1213,7 @@ export class DocLayouter {
             const more = q < last && !!paras[q].keepNext && q + 1 < n && !startsAnew(q + 1);
             const part = more ? next : next.slice(0, startLines(paras[q], next));
             need += (paras[q].spaceBefore ?? 0) + Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom ? bRoom.above[q] + bRoom.below[q] : 0) : 0);
-            ids.push(...part.flatMap(lineFeet));
+            pushAll(ids, part.flatMap(lineFeet));
             if (need + noteArea(ids) > textH) return null;
             if (!more) return { need, ids };
           }
@@ -1453,7 +1454,7 @@ export class DocLayouter {
         else got.h = y2 - got.y;
       }
     });
-    objects.push(...blocks.values());
+    pushAll(objects, blocks.values());
 
     const lineNums = this.lineNumbers(t, lines, pages, paras, secs, secOf);
     const frames = paras.some((q) => q.border || q.shade) ? paraFrames(paraSpans(lines, pages, paras, bRoom), paras) : [];
@@ -1466,7 +1467,7 @@ export class DocLayouter {
     const changeBars = tracked ? this.changeBars(t, lines, pages, { tables, boxes, notes, objects, hfs }) : [];
     stackFloats(objects, t);
     // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
-    for (const o of objects.slice()) objects.push(...boxObjects(t, { boxes, sizes, notes }, o));
+    for (const o of objects.slice()) pushAll(objects, boxObjects(t, { boxes, sizes, notes }, o));
     return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
   }
 

@@ -13,6 +13,7 @@ import { fitParas, paraCount } from '../text/paragraphs';
 import type { DocText, NamedStyle } from './document';
 import { parseRev } from './revisions';
 import { notAfter } from '../regex-behind';
+import { pushAll } from '../io/min-max';
 
 /** Word's categories of authorities, numbered from 1 as in its Mark Citation window (Word's own 8 to 16 have no names). */
 export const TOA_CATEGORIES = ['Cases', 'Statutes', 'Other Authorities', 'Rules', 'Treatises', 'Regulations', 'Constitutional Provisions'];
@@ -267,8 +268,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
     }
     runs.push({ ...base, text: it.text });
     if (!right) {
-      if (it.pages.length) runs.push({ ...base, text: ', ' }, ...pageRuns(it));
-      if (it.see) runs.push({ ...base, text: '. ' }, ...seeRuns(it.see));
+      if (it.pages.length) { runs.push({ ...base, text: ', ' }); pushAll(runs, pageRuns(it)); }
+      if (it.see) { runs.push({ ...base, text: '. ' }); pushAll(runs, seeRuns(it.see)); }
     }
     const indent = (it.level - 1) * INDEX_INDENT + INDEX_INDENT;
     paras.push({ line, indent, firstLine: -INDEX_INDENT, indentRight: keep || undefined });

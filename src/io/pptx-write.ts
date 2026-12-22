@@ -76,7 +76,7 @@ import { shapeMathPicture, shapeMathScale } from '../deck/equation';
 import { canvasTag, type CanvasData } from '../deck/canvas';
 import { splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint } from './native-print';
-import { minOf, maxOf } from './min-max';
+import { minOf, maxOf, pushAll } from './min-max';
 
 /** Tag names (PowerPoint keeps tags when it saves). */
 export const TAG = {
@@ -1132,7 +1132,7 @@ class Writer {
     const decor = decorShapes(size, m, id);
     const first = frames.length + 4;
     const shapes = decor.map((sh, k) => decorXml(sh, first + k));
-    shapes.push(...frames.map((f, i) => {
+    pushAll(shapes, frames.map((f, i) => {
       const prompt = f.ph === 'title' ? 'Click to edit Master title style' : f.ph === 'subtitle' ? 'Click to edit Master subtitle style' : 'Click to edit Master text styles';
       const algn = f.justify === 'center' ? 'ctr' : 'l';
       // (a PowerPoint layout's own text styles for the placeholder, as it had them)
@@ -1434,7 +1434,7 @@ class Writer {
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
       const box = g !== undefined && e - k > 1 && !animated.has(g) ? groupBox(doc, g, lostPics) : null;
       if (box) wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join('')));
-      else wrapped.push(...out.slice(first + k, first + e));
+      else pushAll(wrapped, out.slice(first + k, first + e));
       k = e;
     }
     out.splice(first, out.length - first, ...wrapped);

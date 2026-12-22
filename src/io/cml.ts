@@ -113,9 +113,9 @@ function orderValue(o: string): number {
 
 /**
  * The most characters of an atom's label read from a CML or Marvin file (an elementType that isn't
- * an element, a label or alias, a group's title; a long condensed label is about 30): cut silently,
- * as a damaged or hostile file can make it any length, and a label's layout takes time for each
- * character. readCml and readCmlFile (chem-formats.ts) both cut with cmlLabel.
+ * an element, a label or alias, a group's title; a long condensed label is about 30): cut, as a damaged or hostile file can make it any length, and a label's layout takes time for each
+ * character. readCml and readCmlFile (chem-formats.ts) both cut with cmlLabel;
+ * opening a file says how many labels were cut (queryNotes).
  */
 export const MAX_CML_LABEL = 200;
 

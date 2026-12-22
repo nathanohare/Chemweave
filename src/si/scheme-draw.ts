@@ -27,6 +27,7 @@ import { plainMeasure } from '../chem/reaction';
 import { arialWidth } from '../text-metrics';
 import { ACS_1996, type DocStyle } from '../style';
 import type { Json } from './project';
+import { pushAll } from '../io/min-max';
 
 const MM = 72 / 25.4;
 
@@ -272,7 +273,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   const rows: Part[][] = [];
   for (const seg of segments.filter((s) => s.length)) {
     const row = rows[rows.length - 1];
-    if (row && (lay.fit === 'shrink' || segW(row) + gap + segW(seg) <= room)) row.push(...seg);
+    if (row && (lay.fit === 'shrink' || segW(row) + gap + segW(seg) <= room)) pushAll(row, seg);
     else rows.push([...seg]);
   }
   const widest = Math.max(...rows.map(segW));

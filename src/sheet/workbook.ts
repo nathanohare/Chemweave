@@ -52,6 +52,7 @@ import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
 import { hasWildcard } from '../chem/formula';
 import { notAfter } from '../regex-behind';
+import { pushAll } from '../io/min-max';
 
 export type BorderStyle = 'thin' | 'medium' | 'thick' | 'double' | 'dashed' | 'dotted';
 export interface Border { style: BorderStyle; color?: string }
@@ -3646,12 +3647,12 @@ export class Workbook {
     for (const s of this.sheets) {
       if (s.condFormats.length) {
         const { rules, gone } = moveRules(CONDITIONAL, s.condFormats, s.name, mv, carry(s));
-        goneCf.push(...gone);
+        pushAll(goneCf, gone);
         if (rules.length !== s.condFormats.length || rules.some((x, i) => x !== s.condFormats[i])) s.setCondFormats(rules);
       }
       if (s.validations.length) {
         const { rules, gone } = moveRules(VALIDATION, s.validations, s.name, mv, carry(s));
-        goneV.push(...gone);
+        pushAll(goneV, gone);
         if (rules.length !== s.validations.length || rules.some((x, i) => x !== s.validations[i])) s.setValidations(rules);
       }
     }
@@ -4353,7 +4354,7 @@ export class Workbook {
       }
       if (all) break;
     }
-    if (all) start.push(...g.order);
+    if (all) pushAll(start, g.order);
     const stack = start.filter((i) => !todo.has(i));
     // (the readers already in the plan are worked out again in the next pass anyway)
     while (stack.length) {
@@ -4631,7 +4632,7 @@ export class Workbook {
           if (late[a] !== late[b] ? !late[a] : groups[a][0] < groups[b][0]) best = x;
         }
         k = ready.splice(best, 1)[0];
-        order.push(...groups[k]);
+        pushAll(order, groups[k]);
       }
       for (const to of after[k]) if (--waiting[to] === 0) release(to);
     }

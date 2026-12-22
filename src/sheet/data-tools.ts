@@ -14,6 +14,7 @@ import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
+import { pushAll } from '../io/min-max';
 
 // ---------------------------------------------------------------- areas
 
@@ -403,12 +404,12 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
       const ranges: Range[] = [];
       if (o.kind === 'condformats') {
         const here = s.condFormats.filter((cf) => cf.ranges.some((x) => inRange(x, active.r, active.c)));
-        for (const cf of s.condFormats) if (!o.same || here.includes(cf)) ranges.push(...cf.ranges);
+        for (const cf of s.condFormats) if (!o.same || here.includes(cf)) pushAll(ranges, cf.ranges);
         if (o.same && !here.length) return null;
       } else {
         const here = s.validationAt(active.r, active.c);
         if (o.same && !here) return null;
-        for (const v of s.validations) if (!o.same || v === here) ranges.push(...v.ranges);
+        for (const v of s.validations) if (!o.same || v === here) pushAll(ranges, v.ranges);
       }
       return ranges.length ? ranges.map((x) => ({ ...x })) : null;
     }
@@ -432,7 +433,7 @@ function blocksApart(blocks: Range[]): Range[] {
     if (size(b) <= SMALL) continue;
     let pieces = [b];
     for (const o of large) pieces = pieces.flatMap((p) => cut(p, o));
-    large.push(...pieces);
+    pushAll(large, pieces);
   }
   const cells: number[] = [];
   for (const b of joined) {
