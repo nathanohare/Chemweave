@@ -122,7 +122,7 @@ function layout(p: Spec): DesignTemplate {
   }
   if (p.topRow) {
     const h = p.topRow.h * u;
-    if (p.topRow.hero) out.push(band(x0, y, x1 - x0, h, th.soft, { text: p.topRow.hero, size: 120 * u, bold: true, ink: th.dark, name: 'Key finding' }));
+    if (p.topRow.hero) out.push(band(x0, y, x1 - x0, h, th.soft, { text: p.topRow.hero, size: 120 * u, bold: allBold(p.topRow.hero), ink: th.dark, name: 'Key finding' }));
     else row(out, p.topRow.spots ?? [], x0, y, x1 - x0, h, gap, 40 * u);
     y += h + gap;
   }
@@ -162,6 +162,9 @@ function layout(p: Spec): DesignTemplate {
   return { id: p.id, name: p.name, blurb: p.blurb, category: 'poster', sizeId: p.sizeId, ...(p.paper ? { paper: p.paper } : {}), boxes: out, links: [] };
 }
 
+/** A large finding is bold throughout, unless some of its words are picked out in bold ({b:…}), which only show beside plain ones. */
+const allBold = (text: string): boolean => !text.includes('{b:');
+
 /** A row of dashed spots side by side. */
 function row(out: Box[], labels: string[], x: number, y: number, w: number, h: number, gap: number, size: number): void {
   const cw = (w - gap * (labels.length - 1)) / labels.length;
@@ -194,7 +197,7 @@ function sectionBody(out: Box[], p: Spec, th: Theme, s: Sec, x: number, y: numbe
   const line = !dark && p.body === 'outline' ? th.dark : null;
   const look: Partial<Box> = { fill, line, lw: 4 * u, ink, align: 'left', valign: 'top' };
   if (s.hero) {
-    out.push(band(x, y, w, h, dark ? th.soft : th.soft, { text: s.hero, size: 104 * u, bold: true, ink: th.dark, name: 'Key finding' }));
+    out.push(band(x, y, w, h, dark ? th.soft : th.soft, { text: s.hero, size: 104 * u, bold: allBold(s.hero), ink: th.dark, name: 'Key finding' }));
     return;
   }
   if (s.spot) { out.push(spot(x, y, w, h, s.spot, 40 * u)); return; }
@@ -245,7 +248,7 @@ const SPECS: Spec[] = [
   },
   {
     id: 'poster-takeaway-portrait', name: 'Big takeaway, portrait', blurb: 'The main finding across the top in large text, two columns of details under it.', sizeId: 'poster-36x48', theme: T.plum, banner: 'band', head: 'rule', body: 'plain',
-    topRow: { h: 560, hero: 'The main finding, in plain language, with the key terms in bold.' },
+    topRow: { h: 560, hero: 'The main finding, in plain language, with the {b:key terms} in bold.' },
     cols: [[intro, { t: 'Approach' }, { t: 'Methods' }], [{ t: 'Results', w: 1.5 }, concl, refs]],
   },
   {
