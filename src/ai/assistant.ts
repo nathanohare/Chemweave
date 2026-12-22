@@ -14,7 +14,7 @@
 import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
-import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
+import { closedSmiles, cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
 import { queryNoteText, type QueryCounts } from '../io/chem-formats';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
@@ -159,7 +159,7 @@ function actionsIn(list: unknown[]): AssistantAction[] {
   for (const a of list.slice(0, 10)) {
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
     if (r.type === 'structure' && typeof r.smiles === 'string') {
-      const smiles = r.smiles.trim();
+      const smiles = closedSmiles(r.smiles);
       // (a CXSMILES, with its extras between bars after a space, as "C[C@H](N)C(=O)O |&1:1|", is a SMILES too,
       // when its extras are written in the characters CXSMILES uses: never markup or quotes)
       // (a dative bond, N->[Cu] or [Cu]<-N, is a bond RDKit reads, so its arrow is no markup)
