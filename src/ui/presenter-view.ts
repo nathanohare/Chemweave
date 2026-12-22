@@ -17,6 +17,7 @@ import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
 import { askKeepInk, systemShortcut, type ShowOptions } from './present';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
+import { keyForWindowOver } from './window-drop';
 
 /** Where the audience's slides went. */
 type Audience = 'other-screen' | 'window' | 'none';
@@ -335,7 +336,8 @@ export class PresenterView {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (!this.root || systemShortcut(e)) return;
+    // (a question asked over the show, a modal window, has its own keys)
+    if (!this.root || systemShortcut(e) || keyForWindowOver(e, this.root)) return;
     e.preventDefault();
     e.stopPropagation();
     if (this.ink?.key(e)) return;

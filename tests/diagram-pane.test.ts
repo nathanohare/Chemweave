@@ -272,6 +272,14 @@ describe('DiagramPane contextual quick-controls card', () => {
     const fly = document.querySelector<HTMLElement>('.dp-settings-fly')!;
     expect(fly).not.toBeNull();
     expect(fly.parentElement).toBe(document.body);
+    // Esc in a window opened over the page is that window's (coordinators #1531)
+    const over = document.createElement('dialog');
+    over.className = 'is-modal';
+    over.open = true;
+    document.body.append(over);
+    over.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(fly.isConnected).toBe(true);
+    over.remove();
 
     // Switch unit from kcal/mol to kJ/mol inside the flyout:
     // 12.5 kcal/mol = 52.3 kJ/mol, −5 kcal/mol = −20.92 kJ/mol (1 cal_th = 4.184 J, IUPAC Green Book)

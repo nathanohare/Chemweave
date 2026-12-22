@@ -114,12 +114,30 @@ export function withAllLocked(st: ToolboxState, locked: boolean): ToolboxState {
 
 /** One toolbox locked or unlocked (its own padlock). The big button shows locked while every shown one is. */
 export function withBoxLocked(st: ToolboxState, id: string, locked: boolean): ToolboxState {
-  // the others keep the lock they have now, whatever the big button then shows
+  // (every box's own lock is written down, so the others keep theirs whatever the big button then shows)
   const places: Record<string, BoxPlace> = {};
   for (const [k, p] of Object.entries(st.places)) places[k] = { ...p, locked: k === id ? locked : boxLocked(st, k) };
-  const next = { ...st, places };
-  const shown = Object.keys(places).filter((k) => places[k].shown);
-  return { ...next, locked: shown.length ? shown.every((k) => boxLocked(next, k)) : locked };
+  const any = Object.values(places).some((p) => p.shown);
+  return withLockedCounted({ ...st, places, ...(any ? {} : { locked }) });
+}
+
+/**
+ * The big Locked button worked out again after toolboxes were shown, hidden, made or deleted: it is
+ * on while every toolbox showing is locked (left as it is with none showing). Each toolbox keeps
+ * the lock it has.
+ */
+export function withLockedCounted(st: ToolboxState): ToolboxState {
+  const shown = Object.keys(st.places).filter((k) => st.places[k].shown);
+  const locked = shown.length ? shown.every((k) => boxLocked(st, k)) : st.locked;
+  if (locked === st.locked) return st;
+  const places: Record<string, BoxPlace> = {};
+  for (const [k, p] of Object.entries(st.places)) places[k] = { ...p, locked: boxLocked(st, k) };
+  return { ...st, locked, places };
+}
+
+/** A toolbox shown or hidden. */
+export function withBoxShown(st: ToolboxState, id: string, shown: boolean): ToolboxState {
+  return withLockedCounted({ ...st, places: { ...st.places, [id]: { ...st.places[id], shown } } });
 }
 
 /**
@@ -294,7 +312,8 @@ export function parseToolboxes(raw: unknown): ToolboxState {
     };
   }
   for (const id of s.removed ?? []) s.places[id] = { ...s.places[id], shown: false };
-  return s;
+  // (settings saved before the Locked button was worked out again on every change)
+  return withLockedCounted(s);
 }
 
 // ---------------------------------------------------------------- changing the toolboxes (Customize Toolboxes)
@@ -419,8 +438,7 @@ export function withNewBox(st: ToolboxState, title: string, at = { x: 160, y: 12
     places: { ...st.places, [id]: { shown: true, dock: 'float', x: at.x, y: at.y, locked: false } },
     ...(st.order ? { order: [...st.order, id] } : {}),
   };
-  // (`locked` says every toolbox showing is locked: worked out again with this one, as its padlock does)
-  return { state: withBoxLocked(made, id, false), id };
+  return { state: withLockedCounted(made), id };
 }
 
 /** A toolbox renamed (one of the app's keeps the new name in `titles`). */
@@ -442,9 +460,9 @@ export function withoutBox(st: ToolboxState, id: string): ToolboxState {
     delete items[id];
     const grids = { ...st.grids };
     delete grids[id];
-    return { ...st, own: st.own?.filter((b) => b.id !== id), places, items, grids, ...(order ? { order } : {}) };
+    return withLockedCounted({ ...st, own: st.own?.filter((b) => b.id !== id), places, items, grids, ...(order ? { order } : {}) });
   }
-  return { ...st, removed: [...new Set([...(st.removed ?? []), id])], places: { ...st.places, [id]: { ...st.places[id], shown: false } } };
+  return withBoxShown({ ...st, removed: [...new Set([...(st.removed ?? []), id])] }, id, false);
 }
 
 /** The app's deleted toolboxes back (hidden, to show from View > Toolboxes), and their names as they come. */
@@ -680,7 +698,7 @@ export class Toolboxes {
     const p = st.places[id];
     if (!p) return;
     const shown = show ?? !p.shown;
-    this.change({ ...st, places: { ...st.places, [id]: { ...p, shown } } });
+    this.change(withBoxShown(st, id, shown));
     if (shown && !p.shown && p.dock === 'float') this.findRoom(id);
     // a toolbox opened fades in
     if (shown && !p.shown) enter(this.frames.get(id), 'fade');
@@ -734,7 +752,7 @@ export class Toolboxes {
 
   private place(id: string, p: Partial<BoxPlace>): void {
     const st = this.hooks.get();
-    this.change({ ...st, places: { ...st.places, [id]: { ...st.places[id], ...p } } });
+    this.change(withLockedCounted({ ...st, places: { ...st.places, [id]: { ...st.places[id], ...p } } }));
   }
 
   private change(s: ToolboxState): void {

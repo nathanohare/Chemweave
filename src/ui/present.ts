@@ -27,6 +27,7 @@ import { ask } from './ask';
 import { clockText } from '../deck/show-link';
 import { Recorder } from '../deck/narration';
 import { paintSlide } from '../deck/slide-view';
+import { keyForWindowOver } from './window-drop';
 
 const NOTES_KEY = 'chem-illustrator.rehearse-notes';
 /** How long the end of a rehearsal waits for the recordings to finish (ms). */
@@ -608,7 +609,8 @@ export class Presenter {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (!this.root || systemShortcut(e)) return;
+    // (a question asked over the show, a modal window, has its own keys)
+    if (!this.root || systemShortcut(e) || keyForWindowOver(e, this.root)) return;
     // every key belongs to the show while it runs
     e.preventDefault();
     e.stopPropagation();

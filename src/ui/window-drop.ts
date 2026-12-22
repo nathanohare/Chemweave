@@ -1,6 +1,8 @@
 // Files dropped and clipboards pasted on the window: what the window's own listeners do with them,
 // once the parts of the page that take drops and pastes themselves have had theirs.
 
+import { chordOf } from '../editor/keymap';
+
 /** Drops whose files a part of the page took (the SI Project's report boxes, manuscript and attachments). */
 const taken = new WeakSet<Event>();
 
@@ -159,6 +161,31 @@ export function keyBehindWindow(e: Event, root: ParentNode = document): boolean 
 export function keyNotForPage(e: Event, parts = ''): boolean {
   const t = e.target;
   return (t instanceof Element && !!t.closest(parts ? `dialog, ${parts}` : 'dialog')) || keyBehindWindow(e);
+}
+
+/**
+ * Whether a key belongs to a modal window over `part` (a menu, a pane's list, a slide show), not to
+ * `part`: one is open that doesn't hold it, or the key was pressed in another one than holds it.
+ * A menu or pane that listens on the whole page asks this first, so Esc in a window closes that
+ * window and not what is under it.
+ */
+export function keyForWindowOver(e: Event, part: Element, root: ParentNode = document): boolean {
+  const open = modalWindows(root);
+  if (!open.length) return false;
+  // (the innermost, for a window inside another)
+  const holding = (n: EventTarget | null) => (n instanceof Node ? open.filter((d) => d.contains(n)).pop() : undefined);
+  const own = holding(part), at = holding(e.target);
+  return !own || (!!at && at !== own);
+}
+
+/** The keys a browser reloads, prints or saves the page with. */
+const PAGE_KEYS = /^(?:(?:Ctrl\+)?(?:Shift\+)?F5|Ctrl\+(?:Shift\+)?[RPS])$/;
+/**
+ * Reload, Print and Save pressed behind a modal window: the app leaves them alone there, and so must
+ * the browser (or the desktop app's web view), which would reload, print or save the page itself.
+ */
+export function holdPageKeys(e: KeyboardEvent, root: ParentNode = document): void {
+  if (PAGE_KEYS.test(chordOf(e) ?? '') && keyBehindWindow(e, root)) e.preventDefault();
 }
 
 const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();

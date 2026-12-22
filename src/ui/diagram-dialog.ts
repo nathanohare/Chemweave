@@ -32,6 +32,7 @@ import type { RichField } from './rich-field';
 import { nameFields, type RichName } from './rich-names';
 import { bindSizeInputs } from './size-units';
 import { minOf } from '../io/min-max';
+import { keyForWindowOver } from './window-drop';
 
 export type DiagramStructureHooks = EnergyStructureHooks;
 
@@ -468,7 +469,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         if (t && !pop.contains(t) && !chip.contains(t)) closeIconPop();
       };
       const onEsc = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !keyForWindowOver(e, pop)) {
           e.stopPropagation();
           e.preventDefault();
           closeIconPop();

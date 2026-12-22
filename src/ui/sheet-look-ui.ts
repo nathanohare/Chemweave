@@ -12,6 +12,7 @@ import { growToMerges, type Sheet, type CellStyle, type Workbook, type Border } 
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
 import { WORKBOOK_THEMES, DEFAULT_THEME, themeOf, themePalette, mixTheme, sameTheme, type WorkbookTheme } from '../sheet/themes';
 import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
+import { keyForWindowOver } from './window-drop';
 
 export interface LookHost {
   readonly view: SheetView;
@@ -33,7 +34,7 @@ export function galleryMenu(x: number, y: number, cls: string, fill: (m: HTMLDiv
   };
   const shut = () => { m.remove(); off(); };
   const close = (e: Event) => {
-    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+    if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
     if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
     shut();
   };

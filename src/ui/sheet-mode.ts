@@ -93,6 +93,7 @@ import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
 import { COPY_MARK } from '../io/table-clip';
 import { trimEndNewlines } from '../text/space-runs';
+import { keyForWindowOver } from './window-drop';
 
 
 /** The most SMILES strings drawn from one paste. */
@@ -1326,7 +1327,7 @@ export class SheetMode {
     m.style.left = `${Math.min(x, innerWidth - m.offsetWidth - 4)}px`;
     m.style.top = `${y}px`;
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
       if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
       m.remove();
       document.removeEventListener('pointerdown', close, true);
@@ -1869,7 +1870,7 @@ export class SheetMode {
     m.style.left = `${Math.max(4, Math.min(at.x, innerWidth - m.offsetWidth - 4))}px`;
     m.style.top = `${Math.max(4, Math.min(at.y, innerHeight - m.offsetHeight - 4))}px`;
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
       if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
       m.remove();
       document.removeEventListener('pointerdown', close, true);

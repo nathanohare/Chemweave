@@ -4,19 +4,27 @@
 // (coordinators #1531). Each test fails before its fix.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
+import { closeContextMenu, showContextMenu } from '../src/ui/context-menu';
+import { dispatchFirst } from '../src/ui/dev-capture';
+import { popupMenu } from '../src/ui/popup-menu';
+import { Presenter } from '../src/ui/present';
+import { PresenterView } from '../src/ui/presenter-view';
+import { RibbonEditor } from '../src/ui/ribbon-editor';
+import { showTemplateWindow } from '../src/ui/template-window';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { siTabProblem, tabNamed, type LiveTab } from '../src/live/link';
 import { ToolboxEditor } from '../src/ui/toolbox-editor';
-import { defaultToolboxes, Toolboxes, withFlyGrid, withFlyoutTitle, withGrid, withNewBox, withNewFlyout, withTitle, type ToolboxState } from '../src/ui/toolboxes';
+import { boxLocked, defaultToolboxes, parseToolboxes, Toolboxes, withBoxShown, withFlyGrid, withFlyoutTitle, withGrid, withNewBox, withNewFlyout, withoutBox, withTitle, type ToolboxState } from '../src/ui/toolboxes';
 import { TypingDialog } from '../src/ui/typing-dialog';
 import type { TypingPrefs } from '../src/text/typing';
 import { UiInspector } from '../src/ui/ui-inspector';
 import { UpdateUI } from '../src/ui/update-ui';
-import { keyBehindWindow, keyNotForPage } from '../src/ui/window-drop';
+import { holdPageKeys, keyBehindWindow, keyForWindowOver, keyNotForPage } from '../src/ui/window-drop';
 import type { Release } from '../src/updates';
 
 window.requestAnimationFrame = () => 0;
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 const noop = () => undefined;
 const ctx: unknown = new Proxy({}, {
   get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
@@ -34,7 +42,14 @@ proto.show = function (this: HTMLDialogElement) { this.open = true; };
 proto.close = function (this: HTMLDialogElement) { this.open = false; this.classList.remove('is-modal'); this.dispatchEvent(new Event('close')); };
 
 beforeEach(() => { document.body.replaceChildren(); });
-afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
+// (the browser's own, or jsdom's lack of one, back after a test that puts its own there)
+const pointAt = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.body.replaceChildren();
+  if (pointAt) Object.defineProperty(document, 'elementFromPoint', pointAt);
+  else delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+});
 
 const press = (init: KeyboardEventInit, target: Element = document.activeElement ?? document.body) => {
   const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
@@ -105,6 +120,111 @@ describe('keys pressed while a window is open', () => {
     expect(at('page', (e) => keyBehindWindow(e))).toBe(true);
     expect(at(null, (e) => keyNotForPage(e))).toBe(true);
   });
+  it('don’t reload, print or save the page itself, and other keys keep what the browser does with them', () => {
+    const d = document.createElement('dialog');
+    document.body.append(d);
+    const held = (init: KeyboardEventInit, target: Element = document.body) => {
+      window.addEventListener('keydown', holdPageKeys, { once: true });
+      return press(init, target).defaultPrevented;
+    };
+    const keys: KeyboardEventInit[] = [{ key: 'F5' }, { key: 'F5', ctrlKey: true }, { key: 'r', ctrlKey: true }, { key: 'R', ctrlKey: true, shiftKey: true }, { key: 'r', metaKey: true }, { key: 'p', ctrlKey: true }, { key: 's', ctrlKey: true }, { key: 'ы', code: 'KeyS', ctrlKey: true }];
+    expect(keys.map((k) => held(k))).toEqual(keys.map(() => false));
+    d.showModal();
+    expect(keys.map((k) => held(k))).toEqual(keys.map(() => true));
+    // (Ctrl+C copies what is selected in the window; a key in the window is the window's)
+    expect([{ key: 'c', ctrlKey: true }, { key: 'r' }, { key: 'Tab' }, { key: 'F6' }].map((k) => held(k))).toEqual([false, false, false, false]);
+    expect(held({ key: 's', ctrlKey: true }, d)).toBe(false);
+  });
+});
+
+describe('Esc with a window open over a menu, a pane or a slide show', () => {
+  /** A modal window with a button in it that has the focus. */
+  function over(): { d: HTMLDialogElement; b: HTMLButtonElement } {
+    const d = document.createElement('dialog');
+    const b = document.createElement('button');
+    d.append(b);
+    document.body.append(d);
+    d.showModal();
+    b.focus();
+    return { d, b };
+  }
+  const timers = () => new Promise((r) => setTimeout(r, 0));
+
+  it('goes to the window, wherever in it the focus is, unless the window holds the menu', () => {
+    const menu = document.createElement('div');
+    document.body.append(menu);
+    const asked = (target: Element) => {
+      let r = false;
+      window.addEventListener('keydown', (e) => { r = keyForWindowOver(e, menu); }, { once: true });
+      press({ key: 'Escape' }, target);
+      return r;
+    };
+    expect(asked(document.body)).toBe(false);
+    const { d, b } = over();
+    expect([asked(document.body), asked(b)]).toEqual([true, true]);
+    d.append(menu);
+    expect([asked(document.body), asked(b)]).toEqual([false, false]);
+    // a question asked over that window, inside it on the page or after it
+    const q = document.createElement('dialog');
+    for (const at of [d, document.body]) { at.append(q); q.showModal(); expect(asked(q)).toBe(true); q.close(); }
+  });
+  it('leaves a new file’s template window open, and closes it once the window over it has gone', async () => {
+    const w = showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', categories: [{ id: 'a', name: 'A', cards: () => [] }] });
+    const { d, b } = over();
+    for (const at of [document.body, b]) expect(press({ key: 'Escape' }, at).defaultPrevented).toBe(false);
+    expect(document.querySelector('.template-window')).not.toBeNull();
+    d.close();
+    press({ key: 'Escape' }, document.body);
+    expect(document.querySelector('.template-window')).toBeNull();
+    expect(await w.closed).toBe(false);
+  });
+  it('leaves menus open under the window, and still closes one opened in it', async () => {
+    showContextMenu(0, 0, [{ cmd: 'copy', label: 'Copy' }], { run: noop });
+    popupMenu(0, 0, [['One', noop]]);
+    await timers();
+    const { d, b } = over();
+    expect(press({ key: 'Escape' }, b).defaultPrevented).toBe(false);
+    expect(document.querySelectorAll('.context-menu, .popup-menu').length).toBe(2);
+    d.append(document.querySelector('.context-menu')!);
+    expect(press({ key: 'Escape' }, document.body).defaultPrevented).toBe(true);
+    expect(document.querySelector('.context-menu')).toBeNull();
+    d.close();
+    press({ key: 'Escape' }, document.body);
+    expect(document.querySelector('.popup-menu')).toBeNull();
+    closeContextMenu();
+  });
+  it('leaves the slide show running, in both its windows, and its other keys alone', () => {
+    for (const show of [new Presenter(), new PresenterView()] as unknown as { root: HTMLElement | null; stop(): void; next(): void; keyHandler(e: KeyboardEvent): void }[]) {
+      show.root = document.createElement('div');
+      document.body.append(show.root);
+      const stop = vi.spyOn(show, 'stop').mockImplementation(noop), next = vi.spyOn(show, 'next').mockImplementation(noop);
+      window.addEventListener('keydown', show.keyHandler, true);
+      const { d, b } = over();
+      for (const key of ['Escape', 'Enter', ' ', 'ArrowRight']) for (const at of [b, document.body]) expect(press({ key }, at).defaultPrevented, key).toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+      d.close();
+      press({ key: 'ArrowRight' }, document.body);
+      press({ key: 'Escape' }, document.body);
+      expect([next.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1]);
+      window.removeEventListener('keydown', show.keyHandler, true);
+      show.root = null;
+    }
+  });
+});
+
+describe('Customize the Ribbon', () => {
+  it('Ctrl+Shift+Z takes nothing back', () => {
+    const back = vi.spyOn(RibbonEditor.prototype as unknown as { takeBack(): void }, 'takeBack').mockImplementation(noop);
+    const ed = new RibbonEditor({} as never) as unknown as { build(): void };
+    ed.build();
+    const at = document.querySelector('dialog.rbe [data-act=done]')!;
+    press({ key: 'Z', ctrlKey: true, shiftKey: true }, at);
+    press({ key: 'z', ctrlKey: true, altKey: true }, at);
+    expect(back).not.toHaveBeenCalled();
+    press({ key: 'z', ctrlKey: true }, at);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Customize Toolboxes', () => {
@@ -165,6 +285,15 @@ describe('Customize Toolboxes', () => {
     del.click();
     expect(d.contains(document.activeElement)).toBe(true);
     expect((document.activeElement as HTMLElement).matches(':disabled')).toBe(false);
+  });
+  it('takes the focus itself when nothing had it, so a letter pressed next doesn’t go to another toolbox', () => {
+    const { d, grid } = setUp();
+    // (Safari and the Mac app don't focus a button that is clicked)
+    (document.activeElement as HTMLElement).blur();
+    plus('cmd:c').click();
+    expect(document.activeElement).toBe(d);
+    press({ key: 'z', ctrlKey: true });
+    expect(grid()).toEqual(['cmd:a', 'cmd:b', null, null]);
   });
   it('Ctrl+Shift+Z takes nothing back', () => {
     const { grid } = setUp();
@@ -234,6 +363,38 @@ describe('the toolboxes’ right-click menu', () => {
     expect(made.places.main.locked).toBe(true);
     expect(made.places['own-1'].locked).toBe(false);
   });
+  it('is right again when the only unlocked toolbox is deleted, hidden or shown, and no toolbox’s own lock changes', () => {
+    const made = withNewBox(defaultToolboxes(), 'Toolbox 1', undefined, 'own-1').state;
+    expect(withoutBox(made, 'own-1').locked).toBe(true);
+    const hidden = withBoxShown(made, 'own-1', false);
+    expect(hidden.locked).toBe(true);
+    expect(boxLocked(hidden, 'own-1')).toBe(false);
+    const shown = withBoxShown(hidden, 'own-1', true);
+    expect(shown.locked).toBe(false);
+    expect(boxLocked(shown, 'main')).toBe(true);
+    // one of the app's, and a box with no lock of its own (it follows the button as it was)
+    const st = { ...defaultToolboxes(), locked: false };
+    st.places = { ...st.places, main: { ...st.places.main, locked: true }, details: { ...st.places.details, locked: true }, text: { ...st.places.text, shown: true } };
+    const gone = withoutBox(st, 'text');
+    expect(gone.locked).toBe(true);
+    expect(boxLocked(gone, 'guides')).toBe(false);
+    // settings saved before, with the button left wrong
+    expect(parseToolboxes({ ...made, locked: true }).locked).toBe(false);
+  });
+  it('is right again after the toolbox’s × and View ▸ Toolboxes', () => {
+    document.body.innerHTML = '<div id="work"></div>' + ['left', 'right', 'top', 'bottom'].map((x) => `<div id="dock-${x}"></div>`).join('');
+    let st = withNewBox(defaultToolboxes(), 'Toolbox 1', undefined, 'own-1').state;
+    const boxes = new Toolboxes(() => st.own!.map((b) => ({ id: b.id, title: b.title, build: noop })),
+      { get: () => st, set: (s) => { st = s; }, work: () => document.getElementById('work')!, customize: noop });
+    boxes.render();
+    document.querySelector<HTMLButtonElement>('.toolbox .tb-close')!.click();
+    expect(st.locked).toBe(true);
+    boxes.toggle('own-1', true);
+    expect(st.locked).toBe(false);
+    boxes.toggle('own-1', false);
+    boxes.put('own-1', { dock: 'left' });
+    expect(st.locked).toBe(false);
+  });
   it('names a renamed toolbox by its new name', () => {
     document.body.innerHTML = '<div id="work"></div>' + ['left', 'right', 'top', 'bottom'].map((x) => `<div id="dock-${x}"></div>`).join('');
     let st = withNewBox(defaultToolboxes(), 'Toolbox 1', undefined, 'own-1').state;
@@ -295,6 +456,22 @@ describe('Inspect Element', () => {
     ins.stop();
     expect(blocked).toEqual([true, true, true, false, false, false]);
   });
+  it('names a check box on Space, as on a click, and leaves it as it was', () => {
+    document.body.innerHTML = '<input type="checkbox">';
+    const box = document.querySelector('input')!;
+    const ins = new UiInspector({ copy: noop } as never);
+    ins.start();
+    const pin = vi.spyOn(ins, 'pin');
+    // (the click a browser makes of Space on a check box, which has no point: no key handler sees it)
+    window.addEventListener('click', dispatchFirst, { capture: true, once: true });
+    box.click();
+    expect(box.checked).toBe(false);
+    window.addEventListener('keydown', (e) => ins.handleKey(e), { capture: true, once: true });
+    press({ key: ' ' }, box);
+    expect(pin).toHaveBeenCalledTimes(2);
+    expect(box.checked).toBe(false);
+    ins.stop();
+  });
 });
 
 describe('the window shown while an update restarts the app', () => {
@@ -325,5 +502,11 @@ describe('an assistant naming a tab', () => {
     expect(tabNamed('SI.chemsi', tabs, tabs[1])).toBe(tabs[0]);
     expect(tabNamed('Si.chemsi', tabs, tabs[1])).toBe(tabs[1]);
     expect(tabNamed('Other', tabs, tabs[1])).toBeUndefined();
+  });
+  it('spaces round the name don’t matter, and no name at all is the one in front', () => {
+    const tabs = [tab(1, 'SI.chemsi'), tab(2, 'Notes ', true)];
+    expect(tabNamed(' SI.chemsi ', tabs, tabs[1])).toBe(tabs[0]);
+    expect(tabNamed('notes', tabs, tabs[1])).toBe(tabs[1]);
+    expect(tabNamed('  ', tabs, tabs[1])).toBe(tabs[1]);
   });
 });

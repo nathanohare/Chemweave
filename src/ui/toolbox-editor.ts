@@ -10,7 +10,7 @@
 
 import { dragPress } from './drag-press';
 import {
-  boxGrid, boxIds, boxTitle, isEditable, isOwnBox, KEEP, MAIN_COLS, overflowOf, withBoxesRestored, withBoxMoved, withFlyGrid,
+  boxGrid, boxIds, boxTitle, isEditable, isOwnBox, KEEP, MAIN_COLS, overflowOf, withBoxesRestored, withBoxMoved, withBoxShown, withFlyGrid,
   withGrid, withItemsReset, withNewBox, withoutBox, withOverflow, withTitle, type Overflow, type Pickable, type ToolboxState, isOwnFlyout, withFlyoutTitle, withNewFlyout, withoutFlyout, MAX_OWN_FLYOUTS, ownFlyoutRoom,
 } from './toolboxes';
 import { added, cutOff, emptied, emptyGrid, GRID_PRESETS, gridItems, MAX_COLS, MAX_ROWS, placed, resized, withLine, type Grid } from './toolbox-grid';
@@ -86,6 +86,7 @@ export class ToolboxEditor {
     const d = document.createElement('dialog');
     d.className = 'toolbox-dialog tbe';
     d.setAttribute('aria-label', 'Customize Toolboxes');
+    d.tabIndex = -1; // (it can take the keyboard itself: keepFocus)
     // (every change is kept as it is made: a click outside closes it with nothing to discard)
     d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
@@ -157,7 +158,7 @@ export class ToolboxEditor {
     d.addEventListener('close', () => { this.folder = null; });
     this.els.pick.addEventListener('change', () => { this.box = this.els.pick.value; this.folder = null; this.draw(); this.say(''); });
     this.els.name.addEventListener('change', () => this.change((s) => withTitle(s, this.box, this.els.name.value), true));
-    this.els.shown.addEventListener('change', () => this.change((s) => ({ ...s, places: { ...s.places, [this.box]: { ...s.places[this.box], shown: this.els.shown.checked } } })));
+    this.els.shown.addEventListener('change', () => this.change((s) => withBoxShown(s, this.box, this.els.shown.checked)));
     q('[data-act=new]').addEventListener('click', () => this.newBox());
     q('[data-act=newfly]').addEventListener('click', () => this.newFlyout(null));
     this.els.up.addEventListener('click', () => this.change((s) => withBoxMoved(s, this.box, -1)));
@@ -332,8 +333,9 @@ export class ToolboxEditor {
 
   /**
    * Draw part of the window again without losing the keyboard's place: what had the focus is found
-   * again among what was drawn, or else the toolbox list takes it. (Left on the page, the next key
-   * would not reach this window at all, and Ctrl+Z here takes back its last change.)
+   * again among what was drawn, or else the window itself takes it. (Left on the page, the next key
+   * would not reach this window at all, and Ctrl+Z here takes back its last change. Not the toolbox
+   * list: a letter pressed there goes to another toolbox.)
    */
   private keepFocus(redraw: () => void): void {
     const d = this.d!;
@@ -345,7 +347,7 @@ export class ToolboxEditor {
     if (!d.open || (now && now !== document.body && !(d.contains(now) && (now.matches(':disabled') || now.closest('[hidden]'))))) return;
     const again = was && [...d.querySelectorAll<HTMLElement>(was.sel)].find((el) => el.dataset[was.name] === was.value && !el.matches(':disabled'));
     if (again && was.sel === '.tbe-cell') this.focusCell(Number(was.value));
-    else (again ?? this.els.pick).focus({ preventScroll: true });
+    else (again ?? d).focus({ preventScroll: true });
   }
 
   /** The toolbox's name, the buttons over and under the grid, and the open fly-out's bar. */
