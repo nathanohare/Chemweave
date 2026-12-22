@@ -1,12 +1,15 @@
 // Windows that stay open beside the work (the Periodic Table, the Knowledge Base, a sheet's tool
 // windows, floating boxes) go in front of each other as they are opened or clicked, the newest on
-// top. Modal windows are above the page anyway, and menus and pop-ups (from 60 up) stay above these.
+// top. Modal windows are above the page anyway. The ribbon's panel while it lies over the work (59) and
+// menus and pop-ups (from 60 up) stay above these.
 
-const WINDOWS = 'dialog, .float-box';
-const LOWEST = 45, HIGHEST = 59;
+const WINDOWS = 'dialog, .float-box, .guide-window';
+const LOWEST = 45, HIGHEST = 58;
 
 /** The windows brought to the front, the last one in front. */
 let order: HTMLElement[] = [];
+
+const isOpen = (w: HTMLElement) => w.isConnected && (w instanceof HTMLDialogElement ? w.open : !w.hidden);
 
 const beside = (w: HTMLElement) => w.matches(WINDOWS) && !w.classList.contains('is-modal') && !w.classList.contains('embedded');
 
@@ -15,8 +18,11 @@ export function bringToFront(w: HTMLElement): void {
   if (!beside(w)) return;
   watch();
   if (order[order.length - 1] === w) return;
-  order = [...order.filter((x) => x !== w && x.isConnected), w];
-  order.forEach((x, i) => { x.style.zIndex = String(Math.min(HIGHEST, LOWEST + i)); });
+  // (a window closed gives up its place: it takes the front one when it opens again)
+  order = [...order.filter((x) => x !== w && isOpen(x)), w];
+  // (with more open than there are places, the ones furthest back share the lowest)
+  const over = Math.max(0, order.length - 1 - (HIGHEST - LOWEST));
+  order.forEach((x, i) => { x.style.zIndex = String(LOWEST + Math.max(0, i - over)); });
 }
 
 let watching = false;

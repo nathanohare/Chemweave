@@ -317,19 +317,24 @@ export class Keeper {
     if (!failed.length) { closeNotice(UNCOPIED); return; }
     // (a notice still showing is made to name only the tabs it is still about)
     if (!fresh && !(fewer && hasNotice(UNCOPIED))) return;
-    const tabs = failed.map(([id]) => this.ws.fileTabs.find((t) => t.id === id)!);
+    console.warn('A recovery copy could not be made', failed[0][1]);
+    this.sayUncopied();
+  }
+
+  /** Say which tabs have no recovery copy of their latest changes. */
+  private sayUncopied(): void {
+    const tabs = this.ws.fileTabs.filter((t) => this.uncopied.has(t.id));
+    if (!tabs.length) { closeNotice(UNCOPIED); return; }
     const names = tabs.length < 3 ? tabs.map((t) => t.name).join(' and ') : `${tabs.length} files`;
-    const e = failed[0][1];
-    const why = (e instanceof Error ? e.message : typeof e === 'string' ? e : '').trim();
-    notice(UNCOPIED, `Couldn’t make a recovery copy of ${names}`, `${tabs.length < 3 ? '' : `${tabs.map((t) => t.name).join(', ')}.\n`}Your work is still here, but the latest changes couldn’t be recovered after a crash: save ${tabs.length > 1 ? 'these files' : 'this file'} now.${why ? `\n(${why})` : ''}`, [
+    notice(UNCOPIED, `Couldn’t make a recovery copy of ${names}`, `${tabs.length < 3 ? '' : `${tabs.map((t) => t.name).join(', ')}.\n`}Your work is still here, but the latest changes couldn’t be recovered after a crash: save ${tabs.length > 1 ? 'these files' : 'this file'} now.`, [
       ...(tabs.length === 1 ? [{ label: 'Save', run: () => void this.ws.save(tabs[0]), main: true }] : []),
       { label: 'Dismiss', run: () => {} },
     ]);
   }
 
-  /** A tab saved or closed needs no recovery copy: a notice about it alone goes. */
+  /** A tab saved or closed needs no recovery copy: a notice still showing names only the others, or goes. */
   private copyNotNeeded(tab: Tab): void {
-    if (this.uncopied.delete(tab.id) && !this.uncopied.size) closeNotice(UNCOPIED);
+    if (this.uncopied.delete(tab.id) && hasNotice(UNCOPIED)) this.sayUncopied();
   }
 
   // ---------------------------------------------------------------- AutoSave

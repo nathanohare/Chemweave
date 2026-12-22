@@ -5,7 +5,7 @@
 
 import { cutAt } from '../feedback';
 import { commandIcon } from './command-icons';
-import { topMenuEntry } from './context-menu';
+import { showContextMenu, topMenuEntry } from './context-menu';
 import { cmdSel, cssEscape } from './escape';
 
 /** What is changed in one ribbon. Groups are named "g:<name>" (the ribbon's) or "own:<id>" (yours). */
@@ -479,9 +479,23 @@ function menuTick(cmd: string): boolean | null {
 }
 
 /**
- * A right-click that is for the ribbon itself (its tabs, a group's name): not one that something in
- * the row, a file tab or the Quick Access Toolbar, has shown its own menu for.
+ * A right-click that is for the ribbon itself (its tabs, a group's name): not one on a file tab or the
+ * Quick Access Toolbar, which sit in the ribbon's row of tabs with menus of their own. (Told by where
+ * it is, not by defaultPrevented: the desktop app sets that on every right-click, leaveOutWebviewMenu.)
  */
 export function ribbonMenuWanted(e: MouseEvent): boolean {
-  return !e.defaultPrevented && !!(e.target as Element).closest('.rb-tabs, .rb-label, .rb-fold-btn');
+  const t = e.target as Element;
+  return !!t.closest('.rb-tabs, .rb-label, .rb-fold-btn') && !t.closest('.tab-strip .tab, .quick-bar');
+}
+
+/** Right-clicking a ribbon's tabs, or a group's name, shows the menu that customizes or collapses the ribbon. */
+export function ribbonContextMenu(el: HTMLElement, h: { collapsed(): boolean; key(cmd: string): string | undefined; customize(): void; run(cmd: string): void }): void {
+  el.addEventListener('contextmenu', (e) => {
+    if (!ribbonMenuWanted(e)) return;
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, [
+      { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
+      { cmd: 'collapse-ribbon', label: h.collapsed() ? 'Show the Whole Ribbon' : 'Collapse the Ribbon' },
+    ], { key: (c) => h.key(c), run: (c) => (c === 'customize-ribbon' ? h.customize() : h.run(c)) });
+  });
 }

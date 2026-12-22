@@ -13,8 +13,20 @@ import { DEFAULT_KEEP } from '../src/keep/prefs';
 import type { Tab, Workspace } from '../src/workspace';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
 import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
+import { StructurePictures, fileRowHeights } from '../src/ui/structure-pictures';
+import { writeSheetFile } from '../src/io/sheet-files';
+import { Doc } from '../src/model';
+import { ACS_1996 } from '../src/style';
+import { unzipSync } from 'fflate';
 
 const EMPTY = { atoms: [], bonds: [], arrows: [], captions: [] } as never;
+
+/** Ethane as one bond, to here from 0, 0. */
+const bond = (x: number, y: number) => {
+  const d = new Doc();
+  d.edit('Draw', () => d.addBond(d.addAtom(0, 0).id, d.addAtom(x, y).id));
+  return d.contents();
+};
 
 describe('recovery copy of a sheet behind another tab', () => {
   let fonts: string[] = [];
@@ -43,6 +55,23 @@ describe('recovery copy of a sheet behind another tab', () => {
     wb.sheets[0].setCell(0, 0, { structure: makeStructure(EMPTY) });
     const heights = view().autoHeightsIn(wb, wb.sheets[0], () => ({ w: 60, h: 75 }));
     expect(heights.get(0)).toBeGreaterThan(40);
+  });
+
+  it('is written while no spreadsheet shows, its rows grown to fit its structures', async () => {
+    const wb = new Workbook(['Sheet1']);
+    // (a bond drawn 200 pt tall, far over the default row)
+    wb.sheets[0].setCell(1, 0, { structure: makeStructure(bond(0, 200)) });
+    const v = view();
+    const bytes = await writeSheetFile(wb, 'a.xlsx', { settled: async () => {}, box: () => ({ w: 10, h: 10 }), picture: async () => new Uint8Array([1]), rowHeights: fileRowHeights(() => v) });
+    const files = unzipSync(bytes as Uint8Array);
+    const xml = new TextDecoder().decode(files['xl/worksheets/sheet1.xml']);
+    expect(Number(/<row r="2"[^>]* ht="([\d.]+)"/.exec(xml)?.[1])).toBeGreaterThan(100);
+  });
+
+  it('has structures drawn in ACS 1996 where no workbook gives a style', () => {
+    const p = new StructurePictures(() => undefined);
+    const s = makeStructure(bond(14, 0));
+    expect(p.box(s)).toEqual(new StructurePictures(() => ACS_1996).box(s));
   });
 
   it('fits wrapped text in its own theme font while another spreadsheet shows', () => {
@@ -97,6 +126,31 @@ describe('a recovery copy that fails', () => {
     expect(notices()[0]).toContain('Book1.xlsx and Notes.docx');
     bad.clear();
     await k.copyNow();
+    expect(notices()).toHaveLength(0);
+  });
+
+  it('names only the tabs still without a copy once one of them is saved or closed, and gives no raw error', async () => {
+    for (const how of ['saved', 'closed']) {
+      const { k, tabs, bad, notices } = setup();
+      bad.add(2);
+      await k.copyNow().catch(() => {});
+      expect(notices()[0]).toContain('Book1.xlsx and Notes.docx');
+      expect(notices()[0]).not.toContain('The disk is full');
+      if (how === 'saved') k.saved(tabs[0], new Uint8Array([1]), 'saved', tabs[0].ref); else k.dropped(tabs[0]);
+      expect(notices()).toHaveLength(1);
+      expect(notices()[0]).toContain('recovery copy of Notes.docx');
+      expect(notices()[0]).not.toContain('Book1.xlsx');
+      k.dropped(tabs[1]);
+      expect(notices()).toHaveLength(0);
+    }
+  });
+
+  it('stays away once dismissed when one of its tabs is closed', async () => {
+    const { k, tabs, bad, notices } = setup();
+    bad.add(2);
+    await k.copyNow().catch(() => {});
+    [...document.querySelectorAll<HTMLButtonElement>('.keep-notice button')].find((b) => b.textContent === 'Dismiss')!.click();
+    k.dropped(tabs[0]);
     expect(notices()).toHaveLength(0);
   });
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The program's shell as seen in a real browser (coordinators #1574): Settings, menus, floating
 // toolboxes, windows beside the work, the split screen's tabs, and the style rules behind them.
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SettingsWindow } from '../src/ui/settings-window';
@@ -12,11 +12,21 @@ import { addCloseX } from '../src/ui/window-x';
 import { KnowledgeBaseWindow } from '../src/ui/knowledge-base';
 import { Toolboxes, defaultToolboxes, withoutAuto } from '../src/ui/toolboxes';
 import { tabMark } from '../src/ui/split-screen';
-import { ribbonMenuWanted } from '../src/ui/ribbon-custom';
+import { ribbonContextMenu } from '../src/ui/ribbon-custom';
+import { closeContextMenu, leaveOutWebviewMenu } from '../src/ui/context-menu';
+import { CommandSearch } from '../src/ui/command-search';
+import { editDrawingStyle } from '../src/ui/style-dialog';
+import { ACS_1996 } from '../src/style';
 
 beforeAll(() => {
   const p = HTMLDialogElement.prototype;
-  p.show = function () { this.open = true; };
+  // (as a browser: show() gives the keys to the window's first box, and scrolls what holds it to there)
+  p.show = function () {
+    this.open = true;
+    const first = this.querySelector<HTMLElement>('input, select, textarea, button, [tabindex]');
+    first?.focus();
+    if (first) for (let e = this.parentElement; e; e = e.parentElement) if (e.classList.contains('sw-pane')) e.scrollTop = 400;
+  };
   p.showModal = function () { this.open = true; };
   p.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
   HTMLElement.prototype.scrollIntoView ??= () => {};
@@ -27,9 +37,10 @@ afterEach(() => { document.head.querySelectorAll('style').forEach((s) => s.remov
 const frames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 
 describe('Settings', () => {
-  const settings = async () => {
-    const page = (id: string, title: string, words: string) => ({ id, title, words, open: () => ask(title, [{ name: id, label: title, value: '' }]).then(() => {}) });
-    const sw = new SettingsWindow([page('general', 'General', 'startup'), page('online', 'Online', 'pubchem')]);
+  type Page = ConstructorParameters<typeof SettingsWindow>[0][number];
+  const page = (id: string, title: string, words: string): Page => ({ id, title, words, open: () => ask(title, [{ name: id, label: title, value: '' }]).then(() => {}) });
+  const settings = async (more: Page[] = []) => {
+    const sw = new SettingsWindow([page('general', 'General', 'startup'), page('online', 'Online', 'pubchem'), ...more]);
     sw.open('general');
     await frames();
     const win = document.querySelector<HTMLDialogElement>('dialog.settings-window')!;
@@ -63,6 +74,72 @@ describe('Settings', () => {
     await frames();
     expect(win.querySelector('dialog.embedded input')).not.toBeNull();
     expect(taken).toEqual([]);
+    expect(document.activeElement).toBe(name);
+    expect(win.querySelector('.sw-pane')!.scrollTop).toBe(0);
+    await sw.close();
+  });
+
+  const type = async (search: HTMLInputElement, v: string) => { search.focus(); search.value = v; search.dispatchEvent(new Event('input', { bubbles: true })); await frames(); };
+  const enter = (search: HTMLInputElement) => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+
+  it('leaves the keys in Find a setting when Drawing Style opens, whose first box is the list of styles', async () => {
+    const { sw, win, search } = await settings([{ id: 'style', title: 'Drawing Style', words: 'bond', open: () => editDrawingStyle({ current: ACS_1996, own: [], kindPlural: 'drawings', where: 'this drawing', isDefault: false, hasStructures: false }).then(() => {}) }]);
+    await type(search, 'drawing');
+    expect(win.querySelector('dialog.embedded select')).not.toBeNull();
+    expect(document.activeElement).toBe(search);
+    enter(search);
+    expect(document.activeElement!.closest('dialog.embedded')).not.toBeNull();
+    await sw.close();
+  });
+
+  it('Enter stays in the search when changes on the page are kept (Keep Editing)', async () => {
+    const { win, search } = await settings();
+    const box = win.querySelector<HTMLInputElement>('dialog.embedded input')!;
+    box.value = 'changed';
+    await type(search, 'pubchem');
+    const focused = vi.spyOn(box, 'focus');
+    enter(search);
+    await frames();
+    win.querySelector<HTMLButtonElement>('.sw-unapplied [data-a="stay"]')!.click();
+    await frames();
+    expect(focused).not.toHaveBeenCalled();
+    expect(box.isConnected).toBe(true);
+  });
+
+  it('Enter goes to a page that takes a while to open once it is there, unless typing went on', async () => {
+    let go = () => {};
+    const slow: Page = { id: 'slow', title: 'Slow', words: 'later', open: async () => { await new Promise<void>((r) => { go = r; }); await ask('Slow', [{ name: 's', label: 'S', value: '' }]); } };
+    const { sw, win, search } = await settings([slow]);
+    await type(search, 'later');
+    enter(search);
+    await frames();
+    expect(document.activeElement).toBe(search);
+    go();
+    await frames();
+    expect(document.activeElement).toBe(win.querySelector('dialog.embedded input'));
+    win.querySelector<HTMLButtonElement>('.sw-list [data-page="slow"]')!.click();
+    await type(search, 'pubchem');
+    await type(search, 'later');
+    enter(search);
+    await type(search, 'late');
+    go();
+    await frames();
+    expect(document.activeElement).toBe(search);
+    await sw.close();
+  });
+
+  it('a page that fails to open at once leaves no unhandled error behind', async () => {
+    const bad: Page = { id: 'bad', title: 'Bad', words: 'broken', open: () => { throw new Error('no page'); } };
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const { sw, search } = await settings([bad]);
+    await type(search, 'broken');
+    enter(search);
+    await frames();
+    await new Promise((r) => setTimeout(r, 0));
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(search);
     await sw.close();
   });
 });
@@ -78,7 +155,7 @@ describe('a menu with a checked item', () => {
 });
 
 describe('windows open beside the work', () => {
-  const win = (cls = '') => { const d = document.createElement('dialog'); d.className = cls; const b = document.createElement('button'); d.append(b); document.body.append(d); return d; };
+  const win = (cls = '') => { const d = document.createElement('dialog'); d.className = cls; const b = document.createElement('button'); d.append(b); document.body.append(d); d.open = true; return d; };
   const z = (d: HTMLElement) => Number(d.style.zIndex);
 
   it('go in front as they open or are clicked, under the menus', () => {
@@ -91,6 +168,33 @@ describe('windows open beside the work', () => {
     // (the lists of the ribbon are at 60)
     for (let i = 0; i < 40; i++) windowOpened(i % 2 ? a : b);
     expect(Math.max(z(a), z(b))).toBeLessThan(60);
+  });
+
+  it('give up their place when closed, so many opened in turn still go in front of each other', () => {
+    const many = Array.from({ length: 30 }, () => win());
+    const back = win(), kept = win();
+    windowOpened(back); windowOpened(kept);
+    for (const d of many) { windowOpened(d); expect(z(d)).toBeGreaterThan(z(kept)); d.close(); }
+    expect(z(kept)).toBeGreaterThan(z(back));
+    const a = win(), b = win();
+    windowOpened(a); windowOpened(b);
+    expect(z(a)).toBeGreaterThan(z(kept));
+    expect(z(b)).toBeGreaterThan(z(a));
+    // (more open at once than there are places: the one in front is still alone there)
+    const all = Array.from({ length: 30 }, () => win());
+    all.forEach((d) => windowOpened(d));
+    expect(all.filter((d) => z(d) >= z(all[29]))).toEqual([all[29]]);
+    expect(z(all[29])).toBeLessThan(59);
+  });
+
+  it('take in the User Guide window, which is not a dialog element', () => {
+    const d = win(), guide = document.createElement('div');
+    guide.className = 'guide-window';
+    document.body.append(guide);
+    windowOpened(d); windowOpened(guide);
+    expect(z(guide)).toBeGreaterThan(z(d));
+    d.firstElementChild!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(z(d)).toBeGreaterThan(z(guide));
   });
 
   it('leaves a modal window and a page of Settings alone', () => {
@@ -198,16 +302,42 @@ describe('the tabs of a split screen', () => {
 });
 
 describe('a right-click in the row of ribbon tabs', () => {
-  it("leaves a file tab its own menu", () => {
-    const row = document.createElement('div');
-    row.className = 'rb-tabs';
-    row.innerHTML = '<button role="tab">Home</button><div class="tab-strip"><div class="tab"></div></div>';
-    document.body.append(row);
-    row.querySelector('.tab')!.addEventListener('contextmenu', (e) => e.preventDefault());
-    const wanted: boolean[] = [];
-    row.addEventListener('contextmenu', (e) => wanted.push(ribbonMenuWanted(e)));
-    for (const s of ['[role=tab]', '.tab']) row.querySelector(s)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(wanted).toEqual([true, false]);
+  // the real handlers: the ribbon's, and in the desktop app the one that keeps the webview's own menu away
+  for (const app of ['web version', 'desktop app'] as const) {
+    it(`shows the ribbon's menu on a tab or a group's name, and leaves a file tab and the Quick Access Toolbar theirs (${app})`, () => {
+      const outer = document.createElement('div');
+      document.body.append(outer);
+      if (app === 'desktop app') leaveOutWebviewMenu(outer as unknown as Window);
+      outer.innerHTML = '<div class="ribbon"><div class="rb-tabs"><button role="tab">Home</button><div class="quick-bar"><button data-qa="save"></button></div><div class="tab-strip"><div class="tab"><span></span></div></div></div><div class="rb-label">Font</div></div>';
+      const ran: string[] = [];
+      ribbonContextMenu(outer.querySelector('.ribbon')!, { collapsed: () => false, key: () => undefined, customize: () => ran.push('customize'), run: (c) => ran.push(c) });
+      const menu = (sel: string) => {
+        closeContextMenu();
+        outer.querySelector(sel)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        return [...document.querySelectorAll<HTMLButtonElement>('.context-menu button')];
+      };
+      expect(menu('.tab span')).toEqual([]);
+      expect(menu('[data-qa]')).toEqual([]);
+      expect(menu('.rb-label')).toHaveLength(2);
+      const items = menu('[role=tab]');
+      expect(items.map((b) => b.textContent)).toEqual(['Customize the Ribbon…', 'Collapse the Ribbon']);
+      items[0].click();
+      menu('[role=tab]')[1].click();
+      expect(ran).toEqual(['customize', 'collapse-ribbon']);
+    });
+  }
+});
+
+describe('Search Commands', () => {
+  it('shows the tick of a command that is on before the names, not in them', () => {
+    new CommandSearch(() => [
+      { id: 'a', label: 'Rulers', place: 'View', checked: true, run: () => {} },
+      { id: 'b', label: 'Gridlines', place: 'View', checked: false, run: () => {} },
+      { id: 'c', label: 'Copy', place: 'Edit', run: () => {} },
+    ] as never).open();
+    const rows = [...document.querySelectorAll('dialog.command-search li')];
+    expect(rows.map((l) => l.querySelector('.cs-name')!.textContent)).toEqual(['Rulers', 'Gridlines', 'Copy']);
+    expect(rows.map((l) => l.getAttribute('aria-checked'))).toEqual(['true', 'false', null]);
   });
 });
 
@@ -227,6 +357,17 @@ describe('the style sheet', () => {
     expect(top).toBeGreaterThan(0);
     expect(Number(style('#open').zIndex)).toBeGreaterThan(top);
     expect(Number(style('#shut').zIndex)).toBeLessThan(top);
+  });
+
+  it('keeps the ribbon over the windows beside the work, and the menus and pop-ups over both', () => {
+    sheet('<div class="ribbon tabbed"><div class="rb-panel" id="list"><div class="rb-fly-menu"></div></div></div><div class="ribbon rb-peek"><div class="rb-panel" id="peek"></div></div>'
+      + ['context-menu', 'colour-pop', 'shape-pop', 'cr-pop', 'hl-menu', 'si-mention-menu', 'menu sub', 'menu popup-menu'].map((c) => `<div class="${c}" data-pop></div>`).join('') + '<div class="menu" id="menu"></div><div class="sh-object-text"></div>');
+    document.body.className = 'ribbon-collapsed';
+    // (the windows take 45 to 58: src/ui/window-order.ts)
+    for (const s of ['#list', '#peek', '#menu']) expect([s, style(s).zIndex]).toEqual([s, '59']);
+    for (const p of document.querySelectorAll('[data-pop]')) expect([p.className, Number(getComputedStyle(p).zIndex) > 59]).toEqual([p.className, true]);
+    expect(Number(style('.sh-object-text').zIndex)).toBeLessThan(45);
+    document.body.className = '';
   });
 
   it('gives a text box of the Style panel the look of a number box', () => {

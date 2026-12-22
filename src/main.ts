@@ -41,7 +41,7 @@ import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
-import { readRibbons, ribbonMenuWanted, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
+import { readRibbons, ribbonContextMenu, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
@@ -200,7 +200,7 @@ import type { PptxOptions } from './io/pptx-write';
 import { EFFECTS, animName, newAnim, highlightParts } from './deck/animation';
 import { askKeyViews } from './ui/key-views';
 import { SLIDE_TEMPLATES, applyTemplate, type SlideTemplate } from './deck/templates';
-import { showContextMenu, setMenuKeys, topMenuEntry, type MenuItem } from './ui/context-menu';
+import { leaveOutWebviewMenu, showContextMenu, setMenuKeys, topMenuEntry, type MenuItem } from './ui/context-menu';
 import { MasterPanel } from './ui/master-panel';
 import { PAGE_PROMPTS, refsCaption } from './deck/master-view';
 import { QuickBar } from './ui/quick-bar';
@@ -372,7 +372,7 @@ import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawing
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
-import { StructurePictures } from './ui/structure-pictures';
+import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
@@ -1366,17 +1366,8 @@ function previewStereo(on: boolean): void {
   editor.requestScene();
 }
 
-// The webview's own right-click menu (Back, Refresh, Save as, Inspect) is no use in the app, and
-// its Refresh reloads it: left out wherever the app gives no menu of its own, except in text boxes
-// (cut, copy, paste and spelling there). Caught on the way in, before anything over the slide
-// (a shape's own handler, say) can stop it reaching the window (laptop bench pp-effects-masters).
-if (isTauri()) {
-  window.addEventListener('contextmenu', (e) => {
-    const t = e.target as HTMLElement | null;
-    if (t?.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
-    e.preventDefault();
-  }, true);
-}
+// (the webview's own right-click menu: left out of the desktop app)
+if (isTauri()) leaveOutWebviewMenu(window);
 
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
@@ -6237,14 +6228,6 @@ const modeTool: Record<Tab['mode'], string> = { ...START_TOOL };
 // (in the drawing style of the structure's own workbook: one read for a query, or a tab not showing, has its own)
 const sheetChem = new SheetChem(chem, (c, o, style) => structureMolfile(c, style ?? ws.active.book?.drawingStyle ?? ACS_1996, o));
 
-// Pictures of structures for Excel files, drawn in the workbook's drawing style
-const filePictures = new WeakMap<DocStyle, StructurePictures>();
-function picturesFor(style: DocStyle): StructurePictures {
-  let p = filePictures.get(style);
-  if (!p) { p = new StructurePictures(() => style); filePictures.set(style, p); }
-  return p;
-}
-
 /** Twice the screen's pixels, so pictures stay sharp when Excel is zoomed in. */
 const FILE_PICTURE_SCALE = 2;
 
@@ -6310,7 +6293,7 @@ const sheetFiles: SheetFileDeps = {
   },
   // (in the drawing style and theme of the workbook being written, which may not be the one showing:
   // a recovery copy or AutoSave of a tab behind another)
-  rowHeights: (s, book) => sheetMode?.view.autoHeightsIn(book, s, (st) => picturesFor(book.drawingStyle).box(st)) ?? new Map(),
+  rowHeights: fileRowHeights(() => sheetMode?.view),
   // structures as ChemDraw objects (Settings ▸ General): ChemDraw's data, and an EMF to show until opened
   // (the EMF with any photos in it, as for Word and PowerPoint objects: coordinators #866)
   chemdraw: async (s, style, notes) => {
@@ -21199,18 +21182,10 @@ ribbonLive.install();
   canvasRibbon.tabEnd.after(gear);
 }
 // right-click a ribbon's tabs (or a group's name) to customize it
-function ribbonContextMenu(mode: string, el: HTMLElement): void {
-  el.addEventListener('contextmenu', (e) => {
-    // (the file tabs and the Quick Access Toolbar sit in the ribbon's row of tabs, with menus of their own)
-    if (!ribbonMenuWanted(e)) return;
-    e.preventDefault();
-    showContextMenu(e.clientX, e.clientY, [
-      { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
-      { cmd: 'collapse-ribbon', label: ribbonCollapsed() ? 'Show the Whole Ribbon' : 'Collapse the Ribbon' },
-    ], { key: (c) => commandKey(c), run: (c) => (c === 'customize-ribbon' ? ribbonEditor.open(RIBBON_OF_MODE[mode]) : command(c)) });
-  });
-}
-for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonContextMenu(mode, $(id));
+const ribbonMenu = (mode: string, el: HTMLElement): void => ribbonContextMenu(el, {
+  collapsed: ribbonCollapsed, key: (c) => commandKey(c), customize: () => ribbonEditor.open(RIBBON_OF_MODE[mode]), run: (c) => { command(c); },
+});
+for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonMenu(mode, $(id));
 /** SI Project's ribbon, made when its mode is first opened: laid out with your changes, its gear and right-click menu added. */
 function siRibbonMade(el: HTMLElement): void {
   // (made after start-up: fitted on resizing, with its ▴, and its dropdowns marked, as the others are)
@@ -21219,7 +21194,7 @@ function siRibbonMade(el: HTMLElement): void {
   ribbonsNow();
   if (ribbonPrefs.si) applyRibbons();
   ribbonLive.install();
-  ribbonContextMenu('si', el);
+  ribbonMenu('si', el);
 }
 
 /** View > Toolboxes > Customize Toolboxes, at a toolbox (Custom Toolbox unless one is named). */

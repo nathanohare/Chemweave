@@ -12,7 +12,6 @@ import type { Workbook } from '../sheet/workbook';
 import type { Callout } from '../sheet/template-samples';
 import { SheetView } from './sheet-view';
 import { StructurePictures } from './structure-pictures';
-import { ACS_1996 } from '../style';
 
 /** How much of a document's first page a card shows, from the top (the rest is cut off so the text is larger). */
 export const DOC_SHOWN = 0.5;
@@ -42,7 +41,7 @@ export const SHEET_SHOT = { aspect: 1.4, minW: 420, maxW: 960 };
 let shared: { host: HTMLDivElement; view: SheetView } | null = null;
 /** The workbook being drawn (its drawing style draws the structures in its cells). */
 let drawing: Workbook | null = null;
-const pictures = new StructurePictures(() => drawing?.drawingStyle ?? ACS_1996);
+const pictures = new StructurePictures(() => drawing?.drawingStyle);
 
 /** One grid, off screen, that draws each template in turn. */
 function offscreenView(): { host: HTMLDivElement; view: SheetView } {
