@@ -189,6 +189,71 @@ describe('charges on atoms next to each other', () => {
   });
 });
 
+describe('nitro, azoxy, diazonium, azide and N-oxide groups at every angle, with any of the settings', () => {
+  // atoms as [x, y, element, charge] in bond lengths, the N⁺ first and its multiple bond first of the bonds
+  type Group = { atoms: [number, number, number, number][]; bonds: [number, number, 1 | 2 | 3][] };
+  const H = Math.sqrt(3) / 2;
+  const groups: Record<string, Group> = {
+    nitro: { atoms: [[0, 0, 7, 1], [1, 0, 8, 0], [-0.5, H, 8, -1], [-0.5, -H, 6, 0]], bonds: [[0, 1, 2], [0, 2, 1], [0, 3, 1]] },
+    azoxy: { atoms: [[0, 0, 7, 1], [1, 0, 7, 0], [-0.5, H, 8, -1], [-0.5, -H, 6, 0], [1.5, H, 6, 0]], bonds: [[0, 1, 2], [0, 2, 1], [0, 3, 1], [1, 4, 1]] },
+    diazonium: { atoms: [[0, 0, 7, 1], [1, 0, 7, 0], [-1, 0, 6, 0]], bonds: [[0, 1, 3], [0, 2, 1]] },
+    azide: { atoms: [[0, 0, 7, 1], [1, 0, 7, -1], [-1, 0, 7, 0], [-1.5, H, 6, 0]], bonds: [[0, 1, 2], [0, 2, 2], [2, 3, 1]] },
+    'pyridine N-oxide': { atoms: [[0, 0, 7, 1], [0.5, H, 6, 0], [1.5, H, 6, 0], [2, 0, 6, 0], [1.5, -H, 6, 0], [0.5, -H, 6, 0], [-1, 0, 8, -1]], bonds: [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]] },
+  };
+  const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+
+  /** How long each line of a multiple bond is drawn. */
+  const lineLengths = (r: Renderer, doc: Doc, id: number): number[] => {
+    const b = doc.bonds.get(id)!, p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+    const l = Math.hypot(q.x - p.x, q.y - p.y), ux = (q.x - p.x) / l, uy = (q.y - p.y) / l;
+    const lines: { off: number; long: number }[] = [];
+    let at = { x: 0, y: 0 };
+    const path = {
+      moveTo: (x: number, y: number) => { at = { x, y }; },
+      lineTo: (x: number, y: number) => {
+        const dx = x - at.x, dy = y - at.y, long = Math.hypot(dx, dy), off = (x - p.x) * uy - (y - p.y) * ux;
+        // (along the bond, so not the short strokes of a line's round end)
+        if (long > 1e-6 && Math.abs(dx * uy - dy * ux) < 0.05 * long) {
+          const same = lines.find((o) => Math.abs(o.off - off) < 0.8);
+          if (same) same.long = Math.max(same.long, long); else lines.push({ off, long });
+        }
+        at = { x, y };
+      },
+      closePath: () => {}, arc: () => {}, quadraticCurveTo: () => {},
+    };
+    (r as unknown as { bondPaths: (...a: unknown[]) => void }).bondPaths(doc, b, p, q, { thin: path, bold: path, dashed: path, fills: path, tips: path });
+    return lines.map((o) => o.long);
+  };
+
+  it.each(Object.keys(groups))('%s: every line of the multiple bond is there to see, and the signs are apart', (name) => withMeasure(measure, () => {
+    const { atoms, bonds } = groups[name];
+    // (one check for both: a sign moved off a bond's line must not land on the other sign)
+    for (const [clear, outside] of [[false, false], [true, false], [false, true], [true, true]]) for (const mirror of [1, -1]) for (const last of [false, true]) for (let d = 0; d < 360; d++) {
+      Object.assign(chargePrefs, { clear, outside });
+      const doc = new Doc(), u = fromAngle(d * DEG, 14.4), ids: number[] = [];
+      const first = doc.edit('Draw', () => {
+        const order = atoms.map((_, i) => i);
+        for (const i of last ? order.reverse() : order) {
+          const [x, y, z, charge] = atoms[i];
+          ids[i] = doc.addAtom(x * u.x - mirror * y * u.y, x * u.y + mirror * y * u.x, z, { charge }).id;
+        }
+        return bonds.map(([i, j, order]) => doc.addBond(ids[i], ids[j], order))[0]!;
+      });
+      const r = new Renderer(noCanvas, noCanvas), where = `${d}, mirror ${mirror}, N ${last ? 'last' : 'first'}, clear ${clear}, outside ${outside}`;
+      const lines = lineLengths(r, doc, first.id);
+      if (lines.length !== first.order || Math.min(...lines) < 0.33 * Math.max(...lines)) expect.fail(`lines ${lines.map((l) => l.toFixed(1)).join(', ')} at ${where}`);
+      const signs = atoms.flatMap(([, , , charge], i) => {
+        if (!charge) return [];
+        const a = doc.atoms.get(ids[i])!, lay = r.atomInfo(doc, a).layout!, run = lay.runs[lay.charge!];
+        return [chargeInk(run.text, a.x + run.dx, a.y + run.dy, run.size, measure)];
+      });
+      if (signs.length < 2) continue;
+      const gap = Math.min(...signs[0].flatMap((p) => signs[1].map((q) => Math.hypot(Math.max(p.x1 - q.x2, q.x1 - p.x2, 0), Math.max(p.y1 - q.y2, q.y1 - p.y2, 0)))));
+      if (gap <= 1) expect.fail(`signs ${gap.toFixed(1)} apart at ${where}`);
+    }
+  }));
+});
+
 describe('the charge of a carbon drawn without a label', () => {
   /** A C⁺ with neighbors at these angles, the first two in a ring of six when asked, and where its sign goes from it. */
   const cation = (angles: number[], ring = false) => {

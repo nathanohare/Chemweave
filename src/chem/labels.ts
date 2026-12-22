@@ -739,7 +739,7 @@ export interface LabelBond {
   lines?: number[];
   /** How much further to each side than a plain line the bond is drawn at this atom (a wedge's wide end). */
   wide?: number;
-  /** Where the sign of a charged atom at the far end is, from this atom: a charge moved by the settings keeps off it. */
+  /** Where the sign of a charged atom at the far end is, from this atom: this atom's charge keeps off it. */
   sign?: Rect[];
 }
 
@@ -781,7 +781,7 @@ export function labelBonds(doc: Doc, a: Atom, signs = true): LabelBond[] {
     const lines = a.charge && !a.hideCharge ? lineOffsets(doc, b, a, gap) : undefined;
     if (lines) out[out.length - 1].lines = lines;
     // (of two charged atoms the later one gives way, so they don't both move)
-    if (signs && (chargePrefs.clear || chargePrefs.outside) && a.charge && n.charge && n.id < a.id) {
+    if (signs && a.charge && !a.hideCharge && n.charge && n.id < a.id) {
       const sign = signOf(doc, n);
       if (sign) out[out.length - 1].sign = sign.map((r) => ({ x1: r.x1 + n.x - a.x, y1: r.y1 + n.y - a.y, x2: r.x2 + n.x - a.x, y2: r.y2 + n.y - a.y }));
     }
@@ -1084,7 +1084,8 @@ export function chargeInk(text: string, x: number, dy: number, s: number, measur
  * bond, or of one line of a multiple bond (short bonds, or a label at the far end too: a bent
  * C=N⁺=N⁻, some turns of a nitro group), does it move, to the first
  * of above the atom, raised before the label, lowered after it, below the atom or lowered
- * before it that no bond runs under, else to wherever leaves the most of the bonds. With
+ * before it that no bond runs under, else to wherever leaves the most of the bonds; never onto the
+ * sign of a neighbor drawn before it. With
  * `chargePrefs` it also moves off any bond that would run into it, or out of the atom's rings (chargeAround).
  * Bond lengths (`len`) are needed for the move; without them the charge stays in its place.
  */
@@ -1144,7 +1145,7 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
       if (out) return out;
     }
   }
-  if (first.touches ? chargePrefs.clear : atSign(home)) {
+  if ((first.touches && chargePrefs.clear) || atSign(home)) {
     const clear = around(rings) ?? (rings.length ? around([]) : null);
     if (clear) return clear;
   }
@@ -1161,6 +1162,8 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   ].filter((p): p is { x: number; dy: number } => !!p);
   let best = home, bestCut = Math.max(first.worst, first.widest, first.lost);
   for (const p of spots) {
+    // (two signs drawn as one are worse than a short line)
+    if (atSign(p)) continue;
     const c = cost(p);
     if (!c.touches) return p;
     const most = Math.max(c.worst, c.widest, c.lost);
