@@ -52,7 +52,7 @@ export function fragment(xml: string): Element | null {
 }
 
 /** Settings Office sets or rewrites by itself (proofing, language, spell checking). */
-const SKIP_ATTRS = new Set(['lang', 'altLang', 'dirty', 'err', 'smtClean', 'smtId', 'noProof', 'bmk']);
+export const SKIP_ATTRS = new Set(['lang', 'altLang', 'dirty', 'err', 'smtClean', 'smtId', 'noProof', 'bmk']);
 /** Elements Office adds, drops or rewrites by itself. */
 const SKIP_ELS = new Set(['extLst', 'endParaRPr']);
 /** Font elements: only the font's name counts (PowerPoint may add its panose and family). */

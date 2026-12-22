@@ -408,9 +408,13 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
   // ends (at or past the right edge of the label's letters) has the dot start there and follows it
   // (moved back by the dot, the dot would sit in the label's last letter); anywhere else (beside a
   // bare atom) the sign stays where it is and the dot goes before it
+  // (the label's end on its own line, the one the bonds meet: an H stacked above or below it, wider than
+  // the head element, doesn't count, as the sign beside the head starts at the head's end: R₂PH•+)
   if (charge && circled && a.radical === 'doublet') {
     const g = charge.glyph;
-    const labelEnd = label?.glyphs.length ? Math.max(...label.glyphs.map((x) => x.dx + width(x))) : Infinity;
+    const head = label?.glyphs.find((x) => x.attach) ?? label?.glyphs[0];
+    const line = label?.glyphs.filter((x) => head && Math.abs(x.dy - head.dy) < 0.6 * Math.max(x.size, head.size)) ?? [];
+    const labelEnd = line.length ? Math.max(...line.map((x) => x.dx + width(x))) : Infinity;
     charge.glyph = { ...g, text: DOT + g.text, dx: g.dx >= labelEnd - 0.01 ? g.dx : g.dx - r.measure(DOT, g.size) };
   }
   const kind = kindIn(doc, a);

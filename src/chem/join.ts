@@ -141,7 +141,7 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
   for (const s of [...doc.shapes.values()]) {
     // (a ring fill with both on its ring loses the corner that goes: it is not named twice)
     if (s.ring?.includes(drop)) doc.updateShape(s.id, { ring: s.ring.includes(keep) ? s.ring.filter((m) => m !== drop) : s.ring.map(one) });
-    if (s.frame?.atoms.includes(drop)) doc.updateShape(s.id, { frame: { ...s.frame, atoms: swap(s.frame.atoms) } });
+    if (s.frame?.atoms.includes(drop)) doc.updateShape(s.id, { frame: { ...s.frame, atoms: swap(s.frame.atoms), ...(s.frame.speciesAtoms ? { speciesAtoms: s.frame.speciesAtoms.map((ids) => ids.map((m) => (m !== drop ? m : ids.includes(keep) ? 0 : keep))) } : {}) } });
   }
   for (const c of [...doc.captions.values()]) if (c.attach?.atoms.includes(drop)) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: swap(c.attach.atoms) } });
   const morph = (m: MorphStep | undefined): MorphStep | undefined => {
