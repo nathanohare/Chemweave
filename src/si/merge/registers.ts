@@ -18,6 +18,7 @@
 
 import { atKey, dec, enc, fileKeyOf, hashOf, isContent, isListId, isPiece, jsonValue, ownerOf, pathOf, type Items, type Kind } from './items';
 import { compoundAnchor, parseAnchor } from '../flag-threads';
+import { IDS_KEY } from '../ids';
 import { isFloat, markFloat, dumpPyJson, parsePyJson } from '../pyjson';
 
 export const TREE = ':project.json#/section_tree';
@@ -78,6 +79,8 @@ function read(key: string): Reg | null {
 }
 
 /** A JSON value without a name of its own, as text (a number keeps being written as it was). */
+/** An empty cell of a table, and one that is covered by another. */
+export const BLANK = '[\n  {\n    "text": ""\n  }\n]\n', NONE = '[\n  null\n]\n';
 export function oneText(list: readonly unknown[], i: number): string {
   const one = [list[i]];
   if (isFloat(list, i)) markFloat(one, 0);
@@ -126,6 +129,8 @@ export const LISTS = /#\/(compound_order|children)$/;
 
 const isText = (v: unknown): v is string => typeof v === 'string';
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+/** Whether a piece holds one thing: a table's rows have its columns with them, and what both are called. */
+export const isPlain = (holder: object, isTable: boolean): boolean => Object.keys(holder).length === (isTable ? ['rows', 'columns', IDS_KEY].filter((k) => k in holder).length : 1);
 /** Whether a register can have this value (one read from a history that may be damaged, or made to harm). */
 export function isValue(r: Reg, v: string | null): boolean {
   if (v === null) return true;
@@ -156,8 +161,7 @@ export function isValue(r: Reg, v: string | null): boolean {
         if (r.type === 'value' && HOLDERS.includes(v)) return v === '@tree' ? r.item === TREE : v !== '@order' || LISTS.test(r.item);
         if (/^=./.test(v)) return r.file === ':references.json';
         const h = jsonValue(v).holder;
-        // (a table's rows kept whole have its columns with them)
-        return isObj(h) && Object.keys(h).length === (r.item.endsWith('#/rows') && 'columns' in h ? 2 : 1);
+        return isObj(h) && isPlain(h, r.item.endsWith('#/rows'));
       }
     }
   } catch { return false; }

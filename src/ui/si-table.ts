@@ -8,7 +8,7 @@
 
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
-import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
+import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
@@ -533,6 +533,8 @@ export class SiTableEditor {
     if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     for (const b of this.boxes) b.commit();
     const n0 = rowsOf(this.t).length, m0 = colCount(this.t);
+    // (its rows and columns are the same ones whatever is typed in them)
+    tableIds(this.t);
     const changed = (): void => { squareUp(this.t!); this.cache = null; };
     if (label) {
       await this.pending;

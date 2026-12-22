@@ -131,3 +131,16 @@ export function newFilename(clean: string, n = 1, others: readonly string[] = []
   const longest = [ext, ...others].reduce((a, b) => (byteLength(b) > byteLength(a) ? b : a));
   return { stem: fitStem(stem, after + longest) + after, ext };
 }
+
+/** What the rows and columns of an SI table are called, in the table itself (table-ids.ts). */
+export const IDS_KEY = 'chemweave_ids';
+export interface TableIds { rows: string[]; cols: string[] }
+
+const isIds = (v: unknown, n: number): v is string[] => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'string' && /^[0-9A-Za-z]{1,40}$/.test(x)) && new Set(v).size === n;
+/** The IDs a table of so many rows and columns has (null: none, or not one for each). */
+export function idsIn(t: Record<string, unknown>, rows: number, cols: number): TableIds | null {
+  const v = t[IDS_KEY] as Partial<TableIds> | null | undefined;
+  return !!v && typeof v === 'object' && isIds(v.rows, rows) && isIds(v.cols, cols) ? { rows: v.rows, cols: v.cols } : null;
+}
+/** Whether they only say the place, as those of a table without any do. */
+export const isByPlace = (ids: TableIds): boolean => ids.rows.every((x, i) => x === String(i)) && ids.cols.every((x, i) => x === String(i));

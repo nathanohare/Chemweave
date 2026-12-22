@@ -23,7 +23,7 @@
 import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
-import { newFilename, newId, safeFilename, slugify } from './ids';
+import { IDS_KEY, newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
 import { squareUp, tableFile } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
@@ -1400,7 +1400,8 @@ export class SiProject {
         const disk = cloneJson(current);
         squareUp(disk);
         for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
-          if (k === CAPTION_KEY || k === 'id' || !same(table[k], base[k]) || same(table[k], disk[k])) continue;
+          // (what its rows and columns are called goes with them)
+          if (k === CAPTION_KEY || k === 'id' || !same(table[k === IDS_KEY ? 'rows' : k], base[k === IDS_KEY ? 'rows' : k]) || same(table[k], disk[k])) continue;
           if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json);
           else { delete next[k]; delete table[k]; }
         }

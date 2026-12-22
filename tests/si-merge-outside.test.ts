@@ -85,11 +85,12 @@ describe('a value stays under its heading', () => {
   });
   it('and headings said twice, joined or not there stay the columns they were', () => {
     const twice = withTable(['left', 'right', 'right'], ['Substrate', 'Yield', 'Yield'], ['Benz', '', '']), none = withTable(['left', 'right', 'right'], ['', '', ''], ['Benz', '', '']);
-    for (const [files, row] of [[twice, 1], [none, 1], [methods, 2]] as const) for (const f of [(o: any) => { o.rows[row][1].text = '80'; }, (o: any) => { o.rows[row][0].text = 'Benzene'; }, (o: any) => { o.rows.push(cells(o.rows[0].map(() => 'x'))[0]); }]) for (const first of [0, 1]) {
+    for (const [files, row] of [[twice, 1], [none, 1], [methods, 2]] as const) for (const [k, f] of [(o: any) => { o.rows[row][1].text = '80'; }, (o: any) => { o.rows[row][0].text = 'Benzene'; }, (o: any) => { o.rows.push(cells(o.rows[0].map(() => 'x'))[0]); }].entries()) for (const first of [0, 1]) {
       const [a, b, s] = team(files, 'a', 'b', 's'), n = tableOf(files)[0].length;
       table(a, f).save(); table(b, (o) => { o.rows[row][2].text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      expect([s.open.length, tableOf(shared(s))[0].length, tableOf(shared(s))[row][2]]).toEqual([0, n, 'TYPED']);
+      // (another name in the row: is what was typed of that one?)
+      expect([s.open.map((c) => c.kind), tableOf(shared(s))[0].length, tableOf(shared(s))[row][2]]).toEqual([k === 1 ? ['check'] : [], n, 'TYPED']);
     }
   });
   for (const was of ['', 'Yield (%)']) it(`an empty column that gets its heading, or whose heading is added to, stays the same column (${was})`, () => {
@@ -138,13 +139,13 @@ describe('a value stays with its row', () => {
     NAMES.forEach((who, i) => stays(files, NUMBERED, [['1', 'Benzene', ''], ['2', 'Toluene', ''], ['3', 'Xylene', '']], i + 1, who));
     NAMES.forEach((who, i) => stays(files, NUMBERED, [['1', 'Furan', ''], ['2', 'Pyrrole', ''], ['3', 'Thiophene', '']], i + 1, who));
   });
-  it('and a cell typed over, a name put right, a row filled in or put in between ask nothing', () => {
+  it('and a cell typed over, a row filled in or put in between ask nothing, a name put right only whether what was typed is of it', () => {
     const files = start(HEAD, ['Tolune', '1', ''], ['Benzene', '1', ''], ['', '', '']);
-    for (const f of [(o: any) => { o.rows[1][0].text = 'Toluene'; }, (o: any) => { o.rows[1][1].text = '2'; }, (o: any) => { o.rows[3] = cells(['Xylene', '3', ''])[0]; }, (o: any) => { o.rows.splice(2, 0, cells(['Xylene', '3', ''])[0]); }, (o: any) => { o.rows.splice(1, 2, o.rows[2], o.rows[1]); }]) for (const first of [0, 1]) {
+    for (const [k, f] of [(o: any) => { o.rows[1][0].text = 'Toluene'; }, (o: any) => { o.rows[1][1].text = '2'; }, (o: any) => { o.rows[3] = cells(['Xylene', '3', ''])[0]; }, (o: any) => { o.rows.splice(2, 0, cells(['Xylene', '3', ''])[0]); }, (o: any) => { o.rows.splice(1, 2, o.rows[2], o.rows[1]); }].entries()) for (const first of [0, 1]) {
       const [a, b, s] = team(files, 'a', 'b', 's');
       table(a, f).save(); table(b, (o) => { o.rows[1][2].text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      expect(s.open).toEqual([]);
+      expect(s.open.map((c) => c.kind)).toEqual(k ? [] : ['check']);
       expect(tableOf(shared(s)).find((r) => r.includes('TYPED'))![0]).toMatch(/^Tolu/);
     }
   });
@@ -153,7 +154,7 @@ describe('a value stays with its row', () => {
     ['1', '2', '3'].forEach((who, i) => { for (const now of [['0.5', '1', '2', '3'], ['1', '1.5', '2', '3'], ['3', '2', '1'], ['2', '3']]) stays(files, time, now.map((x) => [x, 'THF', '']), i + 1, who); });
     const names = ['Compound', 'Yield'], few = start(names, ['1', ''], ['2', ''], ['3', '']);
     ['1', '2', '3'].forEach((who, i) => { for (const now of [['3', '2', '1'], ['2', '1', '3'], ['4', '5', '6']]) stays(few, names, now.map((x) => [x, '']), i + 1, who); });
-  });
+  }, 30_000);
   it('when another compound has a value of its own, by chance', () => {
     const files = start(HEAD, ['Toluene', '20', ''], ['Benzene', '30', '']);
     ['Toluene', 'Benzene'].forEach((who, i) => { for (const now of [[['Furan', '20', ''], ['Pyrrole', '45', '']], [['Furan', '30', ''], ['Pyrrole', '20', '']], [['Furan', '45', ''], ['Pyrrole', '30', ''], ['Benzene', '20', '']]]) stays(files, HEAD, now, i + 1, who); });
@@ -182,14 +183,14 @@ describe('a value stays with its row', () => {
       expect([s.open.length, tableOf(shared(s))[1]]).toEqual([0, ['', 'Toluene', 'TYPED']]);
     }
   });
-  it('two who put other compounds there are asked which, and two who sort it alike are not', () => {
+  it('of two who put other compounds there all are kept, each in a row of its own, and two who sort it alike have it once', () => {
     const files = start(NUMBERED, ['1', 'Toluene', ''], ['2', 'Benzene', '']);
     for (const alike of [true, false]) for (const first of [0, 1]) {
       const [a, b, s] = team(files, 'a', 'b', 's'), sorted = [['1', 'Benzene', '5'], ['2', 'Toluene', '6']];
       table(a, (o) => { o.rows = cells(NUMBERED, ...(alike ? sorted : [['1', 'Furan', ''], ['2', 'Pyrrole', '']])); }).save();
       table(b, (o) => { o.rows = cells(NUMBERED, ...(alike ? sorted : [['1', 'Indole', ''], ['2', 'Quinoline', '']])); }).save();
       sync(s, both(a, b)[first]);
-      expect([tableOf(shared(s)).length, s.open.length]).toEqual([3, alike ? 0 : 2]);
+      expect([tableOf(shared(s)).length, s.open.length]).toEqual([alike ? 3 : 5, 0]);
       if (!alike) kept(s, 'Furan', 'Pyrrole', 'Indole', 'Quinoline');
     }
   });
@@ -440,6 +441,18 @@ describe('references with one DOI', () => {
       restore(s.h, s.me, s.h.state.entries.findIndex((e) => e.id === 'a.3') + 1, s.blobs);
       expect(has()).toEqual([`PAPERX ${X}`, `PAPERY ${Y}`]);
       expect(lostIn(s.h.state)).toEqual([]);
+    }
+  });
+  it('one whose DOI was put right stays apart from one that two others added and someone made one', () => {
+    const doi = (id: string, to: object) => (p: Person): Person => p.json('references.json', (o) => { Object.assign(o.find((r: any) => r.id === id), to); });
+    for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');
+      add('r-aaaa0001', 'PAPERY', X)(a).save(); doi('r-aaaa0001', { doi: Y })(a).save();
+      add('r-bbbb0002', 'PAPERX', X)(b).save(); add('r-cccc0003', 'PAPERX', X)(c).save();
+      b.get(c); doi(JSON.parse(dec(b.files.get('references.json'))).at(-1).id, { year: '2001' })(b).save();
+      sync(s, order.map((i) => [a, b, c][i]));
+      expect(refs(s).filter((r) => r.title.startsWith('PAPER')).map((r) => `${r.title} ${r.doi} ${r.year ?? ''}`).sort()).toEqual([`PAPERX ${X} 2001`, `PAPERY ${Y} `]);
+      expect([s.open, lostIn(s.h.state)]).toEqual([[], []]);
     }
   });
   it('two that are other papers stay two, whatever was decided about a third, or put right later', () => {

@@ -22,6 +22,7 @@
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
 import { sha } from '../../sha';
 import { isAppFile } from '../folder';
+import { IDS_KEY } from '../ids';
 import { PRIVATE_DIR, TRASH_DIR } from '../project';
 
 export type Files = Map<string, Uint8Array>;
@@ -205,6 +206,7 @@ export function jsonValue(text: string): { holder: Json; key: string; v: unknown
 export function rowsText(o: Json, holder: object): string {
   const one: Json = { rows: o.rows };
   if ('columns' in o) one.columns = o.columns;
+  if (IDS_KEY in o) one[IDS_KEY] = o[IDS_KEY];
   copyFloats(holder, one);
   return dumpPyJson(one);
 }
@@ -218,7 +220,7 @@ function splitJson(out: Items, base: string, file: string, root: unknown): void 
     out.set(`${prefix}@obj`, { kind: 'obj', value: '{}' });
     const grid = !path.length && 'rows' in o && kindOf(file, ['rows'], o.rows) === 'rows';
     for (const k of Object.keys(o)) {
-      if (grid && k === 'columns') continue;
+      if (grid && (k === 'columns' || k === IDS_KEY)) continue;
       const v = o[k], key = `${prefix}/${enc(k)}`, p = [...path, k];
       const id = Array.isArray(v) ? listId(v) : null;
       if (id && kindOf(file, p, v) === 'json') list(key, v as unknown[], id);
@@ -317,6 +319,7 @@ function joinJson(base: string, items: readonly [string, Item][], whole: WeakSet
     for (const k of kids) {
       const got = at(k), name = dec(k.slice(prefix.length + 1));
       if (byKey.get(k)?.kind === 'rows' && got.holder && 'columns' in got.holder) { define(o, 'columns', got.holder.columns); copyFloats(got.holder, o); }
+      if (byKey.get(k)?.kind === 'rows' && got.holder && IDS_KEY in got.holder) define(o, IDS_KEY, got.holder[IDS_KEY]);
       define(o, name, got.v);
       if (got.holder && got.key === name) copyFloats(got.holder, o);
     }

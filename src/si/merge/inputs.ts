@@ -11,6 +11,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
+import { IDS_KEY } from '../ids';
 import { parsePyJson } from '../pyjson';
 import { isHeld, waitIn, type Waits } from './check';
 import { rename, type Change, type Conflict, type Entry, type State, type Ver, type View } from './engine';
@@ -25,7 +26,7 @@ const LEFT_OUT = new Set(['id', 'by', 'at', 'colspan', 'rowspan', 'saved_by_vers
 /** The texts and values in some text or JSON. */
 function* leaves(v: unknown, name = ''): Generator<string> {
   if (Array.isArray(v)) for (const x of v) yield* leaves(x, name);
-  else if (isObj(v)) for (const [k, x] of Object.entries(v)) yield* leaves(x, k);
+  else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if (k !== IDS_KEY) yield* leaves(x, k); }
   else if (LEFT_OUT.has(name) || v === '' || v === null || v === undefined) return;
   else yield name === 'doi' ? normaliseDoi(String(v)).toLowerCase() : String(v);
 }

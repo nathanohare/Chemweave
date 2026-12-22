@@ -5,13 +5,13 @@
 // someone else typed there meanwhile then waits, and is not given to another one.
 
 import { parsePyJson } from '../pyjson';
-import { BLANK, NONE } from './engine';
-import { isObj } from './registers';
+import { BLANK, isObj, NONE } from './registers';
 import { stretches } from './values';
 
 type Cells = readonly (readonly string[])[];
 
 const none = (t: string | undefined): boolean => t === undefined || t === BLANK || t === NONE || t === '-';
+export const isEmptyCell: (t: string | undefined) => boolean = none;
 /** What a cell says ('': nothing): its words as they are, whatever they look like; else all there is of it. */
 function saysOf(t: string | undefined): string {
   if (t === undefined || none(t)) return '';
@@ -119,79 +119,112 @@ export function columnsOf(from: Cells, to: Cells, n: number, m: number, heads: r
   return out;
 }
 
+/** Which columns say what a row is (none: nothing does): the fewest that together tell every row apart, before and now, by words before numbers and the first ones before the later. */
+function namesOf(olds: readonly string[][], news: readonly string[][], columns: readonly number[], inWords: readonly boolean[], distinct: readonly number[]): number[] {
+  const worded = columns.filter((c) => inWords[c]), rest = columns.filter((c) => !inWords[c]);
+  const apart = (l: readonly string[][], cs: readonly number[]): number => { const all = l.filter((r) => columns.some((c) => r[c])); return all.length ? new Set(all.map((r) => JSON.stringify(cs.map((c) => r[c])))).size / all.length : 1; };
+  let best: number[] = [], most = 0;
+  // (only the first ones: a table of many columns has what it is about on the left)
+  const tryAll = (from: readonly number[], size: number, isFit: (cs: readonly number[]) => boolean): boolean => {
+    const go = (at: number, cs: number[]): boolean => {
+      if (cs.length === size) {
+        if (!isFit(cs)) return false;
+        const x = Math.min(apart(olds, cs), apart(news, cs));
+        if (x > most) { most = x; best = cs; }
+        return x === 1;
+      }
+      for (let k = at; k < from.length; k++) if (go(k + 1, [...cs, from[k]])) return true;
+      return false;
+    };
+    return go(0, []);
+  };
+  const some = worded.filter((c) => distinct[c] > 1 || olds.length === 1).slice(0, 8), all = [...some, ...rest.slice(0, 6)].sort((a, b) => a - b);
+  for (let k = 1; k <= 3; k++) if (tryAll(some, k, () => true)) return best;
+  for (let k = some.length ? 2 : 1; k <= 3; k++) if (tryAll(all, k, (cs) => cs.some((c) => !inWords[c]) && (!some.length || cs.some((c) => inWords[c])))) return best;
+  return best.length ? best : worded.slice(0, 1);
+}
+
+/** Which columns say what each of a table's rows is, by the rows as they are. */
+export function namesIn(cells: Cells, heads: number): number[] {
+  const texts = textsOf(cells, heads).slice(heads), n = cells[0]?.length ?? 0, at = Array.from({ length: n }, (_, c) => c);
+  const distinct = at.map((c) => new Set(texts.map((r) => r[c]).filter((t) => t)).size), inWords = at.map((c) => texts.some((r) => /\p{L}/u.test(r[c])));
+  return namesOf(texts, texts, at.filter((c) => distinct[c] > 0), inWords, distinct);
+}
+/** Whether two cells say the same, however it is written. */
+export const saySame = (a: string | null, b: string | null): boolean => saysOf(a ?? undefined) === saysOf(b ?? undefined);
+export const saySameAll = (a: readonly (string | null)[], b: readonly (string | null)[]): boolean => { const [x, y] = [a, b].map((l) => JSON.stringify(l.map((t) => saysOf(t ?? undefined)).sort())); return x === y; };
+/** Whether a heading now says another thing than it did, and not only more of the same. */
+export const isOtherHeading = (was: string | null, is: string | null): boolean => { const [a, b] = [saysOf(was ?? undefined), saysOf(is ?? undefined)]; return a !== '' && a !== b && !isLonger(a, b); };
+
 /**
  * Which of a table's rows each one is now (null: a new one), wherever it was put. `cols`: which
- * column each one now was. A row goes by its name: what it says in the leftmost column that tells
- * most rows apart by words, or by numbers where none does. Another name in its place is another
- * compound, unless it is the one row that was changed, and either says something else that only it
- * says or had its name put right. `instead`: the rows that
- * were written in the place of an old one, so that two people's are two versions of one row, not
- * one after the other's.
+ * column each one now was. A row goes by what tells it apart from the others (namesOf: the
+ * compound; the compound and the time, where each is there more than once). Where that is not
+ * said by one row alone, or something else in it is now in another row, it is a new one. Another
+ * name in its place is another compound, unless it is the one row that was changed, and either
+ * says something else that only it says or had its name put right.
  */
-export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[], heads: readonly [number, number]): { from: (number | null)[]; instead: Map<number, number> } {
-  const out = new Array<number | null>(to.length).fill(null), instead = new Map<number, number>(), left = new Set(from.keys());
+export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[], heads: readonly [number, number]): (number | null)[] {
+  const out = new Array<number | null>(to.length).fill(null), left = new Set(from.keys());
   const pair = (i: number, j: number): void => { out[j] = i; left.delete(i); };
-  const olds = textsOf(from, heads[0]), news = textsOf(to, heads[1]), n = from[0]?.length ?? 0;
-  const nowAt = Array.from({ length: n }, (_, c) => cols.indexOf(c)), body = (l: readonly string[][], h: number, c: number): string[] => l.map((r, i) => (i < h || c < 0 ? '' : r[c]));
+  const n = from[0]?.length ?? 0, nowAt = Array.from({ length: n }, (_, c) => cols.indexOf(c));
   if (heads[0] === heads[1]) for (let i = 0; i < Math.min(heads[0], from.length, to.length); i++) pair(i, i);
-  // (a column that only counts the rows says nothing about what is in one)
+  // (what they say, by the columns there were; one that only counts the rows says nothing about what is in one)
+  const olds = textsOf(from, heads[0]), here = textsOf(to, heads[1]), news = here.map((r) => nowAt.map((j) => (j < 0 ? '' : r[j])));
+  const bodyOf = (l: readonly string[][], h: number, c: number): string[] => l.slice(h).map((r) => r[c]);
   const counts = (l: readonly string[]): boolean => { const x = l.filter((t) => t); return x.length > 0 && x.every((t, i) => /^\d{1,6}\W?$/.test(t) && parseInt(t, 10) === i + 1); };
-  const isCount = nowAt.map((j, c) => j >= 0 && (!heads[0] || /^(entry|no|nr|run|row|number|exp\w*|)\W*$/.test(olds[heads[0] - 1]?.[c] ?? '')) && counts(body(olds, heads[0], c)) && counts(body(news, heads[1], j)));
-  const saidIn = (r: readonly string[], c: number): string => (isCount[c] ? '' : r[c]);
-  const isBlank = (r: readonly string[], now: boolean): boolean => r.every((t, c) => !t || (now ? cols[c] !== null && isCount[cols[c]!] : isCount[c]));
+  const isCount = nowAt.map((j, c) => j >= 0 && (!heads[0] || /^(entry|no|nr|run|row|number|exp\w*|)\W*$/.test(olds[heads[0] - 1]?.[c] ?? '')) && counts(bodyOf(olds, heads[0], c)) && counts(bodyOf(news, heads[1], c)));
+  const was = olds.map((r) => r.map((t, c) => (isCount[c] ? '' : t))), is = news.map((r) => r.map((t, c) => (isCount[c] ? '' : t)));
+  const isBlank = (i: number): boolean => was[i].every((t) => !t), isBlankNow = (j: number): boolean => here[j].every((t, c) => !t || (cols[c] !== null && isCount[cols[c]!]));
+  const bodyWas = was.slice(heads[0]), bodyIs = is.slice(heads[1]);
   // where what only one row says in a column is now: there, or in the one row that says it at all
-  const all = placesOf(news.flatMap((r, j) => (j < heads[1] ? r.map(() => '') : r))), width = to[0]?.length ?? 0;
-  const goes = nowAt.map((at, c) => {
-    const now = placesOf(body(news, heads[1], at)), m = new Map<number, number>();
-    for (const [t, i] of placesOf(body(olds, heads[0], c))) { const j = now.get(t), x = all.get(t) ?? -1, k = j ?? (x < 0 ? -1 : Math.floor(x / width)); if (i >= 0 && k >= 0 && !isCount[c]) m.set(i, k); }
+  const all = placesOf(here.flatMap((r, j) => (j < heads[1] ? r.map(() => '') : r))), width = here[0]?.length ?? 0;
+  const goes = nowAt.map((_, c) => {
+    const now = placesOf(is.map((r, j) => (j < heads[1] ? '' : r[c]))), m = new Map<number, number>();
+    for (const [t, i] of placesOf(was.map((r, k) => (k < heads[0] ? '' : r[c])))) { const j = now.get(t), x = all.get(t) ?? -1, k = j ?? (x < 0 ? -1 : Math.floor(x / width)); if (i >= 0 && k >= 0) m.set(i, k); }
     return m;
   });
-  const distinct = nowAt.map((_, c) => new Set(body(olds, heads[0], c).filter((t) => t)).size), inWords = nowAt.map((_, c) => !isCount[c] && distinct[c] > 0 && olds.slice(heads[0]).some((r) => /\p{L}/u.test(r[c])));
-  const first = (l: readonly number[]): number => l.reduce((a, c) => (a < 0 || distinct[c] > distinct[a] ? c : a), -1), columns = [...nowAt.keys()].filter((c) => !isCount[c] && distinct[c] > 0);
-  const inWordsMany = columns.filter((c) => inWords[c] && (distinct[c] > 1 || olds.length - heads[0] === 1)), name = first(inWordsMany.length ? inWordsMany : columns);
-  // the row of its name, unless something else it says in words is in another one
-  const tells = inWordsMany.length ? inWordsMany : name < 0 ? [] : [name];
-  const nameNow = (j: number): string => (name >= 0 && nowAt[name] >= 0 ? news[j][nowAt[name]] : '');
+  const distinct = nowAt.map((_, c) => new Set(bodyWas.map((r) => r[c]).filter((t) => t)).size), columns = [...nowAt.keys()].filter((c) => distinct[c] > 0);
+  const inWords = nowAt.map((_, c) => bodyWas.some((r) => /\p{L}/u.test(r[c])));
+  const names = namesOf(bodyWas, bodyIs, columns, inWords, distinct), worded = columns.filter((c) => inWords[c] && (distinct[c] > 1 || bodyWas.length === 1)), tells = worded.length ? worded : names;
+  const nameIn = (r: readonly string[]): string => (names.some((c) => r[c]) ? JSON.stringify(names.map((c) => r[c])) : '');
+  const nameWas = was.map((r, i) => (i < heads[0] ? '' : nameIn(r))), nameIs = is.map((r, j) => (j < heads[1] ? '' : nameIn(r)));
   const others = (i: number, j: number): boolean => tells.some((c) => goes[c].has(i) && goes[c].get(i) !== j);
+  // the row of its name, unless something else it says in words is in another one
+  const wasAt = placesOf(nameWas), isAt = placesOf(nameIs);
+  for (const i of [...left]) { const j = wasAt.get(nameWas[i]) === i ? isAt.get(nameWas[i]) ?? -1 : -1; if (j >= 0 && out[j] === null && !others(i, j)) pair(i, j); }
+  // (its name isn't said, before or now: by what else it says)
   const meant = new Map<number, number[]>();
-  for (const i of left) {
-    const by = name >= 0 ? goes[name].get(i) : undefined, l = [...new Set(tells.flatMap((c) => goes[c].get(i) ?? []))];
-    if (l.length !== 1 || out[l[0]] !== null) continue;
-    if (by === undefined) { const x = saidIn(olds[i], name), y = nameNow(l[0]); if (x && y && x !== y) continue; }
-    meant.set(l[0], [...(meant.get(l[0]) ?? []), i]);
-  }
+  for (const i of left) { const l = [...new Set(tells.flatMap((c) => goes[c].get(i) ?? []))]; if (l.length === 1 && out[l[0]] === null && (!nameWas[i] || !nameIs[l[0]])) meant.set(l[0], [...(meant.get(l[0]) ?? []), i]); }
   for (const [j, l] of meant) if (l.length === 1) pair(l[0], j);
-  // one of several of its name, by whatever else only it says
-  const evidence = (i: number): number[] => [...new Set(columns.flatMap((c) => goes[c].get(i) ?? []))];
-  for (const i of [...left]) { const l = evidence(i); if (l.length === 1 && out[l[0]] === null && name >= 0 && saidIn(olds[i], name) && saidIn(olds[i], name) === nameNow(l[0])) pair(i, l[0]); }
   // what is as it was
-  const texts = olds.map((r) => JSON.stringify(nowAt.map((j, c) => (j < 0 ? '' : r[c])))), textsNow = news.map((r) => JSON.stringify(nowAt.map((j) => (j < 0 ? '' : r[j]))));
-  { const a = [...left].filter((i) => !isBlank(olds[i], false)), b = news.flatMap((r, j) => (out[j] === null && !isBlank(r, true) ? [j] : [])); for (const x of stretches(a.map((i) => texts[i]), b.map((j) => textsNow[j]))) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1) { const [i, j] = [a[x.b0], b[x.x0]]; if (texts[i] === textsNow[j] && !others(i, j) && nowAt.some((k, c) => k >= 0 && saidIn(olds[i], c))) pair(i, j); } }
+  const texts = olds.map((r) => JSON.stringify(nowAt.map((j, c) => (j < 0 ? '' : r[c])))), textsNow = news.map((r) => JSON.stringify(r));
+  const a = [...left].filter((i) => !isBlank(i)), b = [...to.keys()].filter((j) => out[j] === null && !isBlankNow(j));
+  for (const x of stretches(a.map((i) => texts[i]), b.map((j) => textsNow[j]))) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1) {
+    const i = a[x.b0], j = b[x.x0];
+    if (texts[i] === textsNow[j] && !others(i, j) && nowAt.some((k, c) => k >= 0 && was[i][c])) pair(i, j);
+  }
   // the others by their place, when nothing in them says otherwise
-  const isSole = [...left].filter((i) => !isBlank(olds[i], false)).length === 1 && out.filter((x, j) => x === null && !isBlank(news[j], true)).length === 1;
+  const isSole = [...left].filter((i) => !isBlank(i)).length === 1 && out.filter((x, j) => x === null && !isBlankNow(j)).length === 1;
   for (let j = 0; j < to.length; j++) if (out[j] === null) {
     let end = j;
     while (end < to.length && out[end] === null) end++;
     const before = j ? out[j - 1]! : -1, after = end < to.length ? out[end]! : from.length, gap: number[] = [];
     for (let i = before + 1; i < after; i++) if (left.has(i)) gap.push(i);
-    const one = gap.length === 1 && end - j === 1;
     const isOne = (i: number, k: number): boolean => {
-      if (isBlank(olds[i], false) || isBlank(news[k], true) || n === 1) return true;
+      if (isBlank(i) || isBlankNow(k) || n === 1) return true;
       if (others(i, k)) return false;
-      const x = nowAt.map((at, c) => (at < 0 ? '' : saidIn(olds[i], c))), y = nowAt.map((at, c) => (at < 0 || isCount[c] ? '' : news[k][at]));
-      // (only filled in; or the column of its name is gone)
+      const x = was[i].map((t, c) => (nowAt[c] < 0 ? '' : t)), y = is[k], changed = x.flatMap((t, c) => (t !== y[c] ? [c] : []));
+      // (only filled in; or the columns of its name are gone)
       if (x.some((t) => t) && x.every((t, c) => !t || t === y[c])) return true;
-      const changed = x.filter((t, c) => t !== y[c]).length;
-      const own = evidence(i), isHere = own.length === 1 && own[0] === k;
-      if (name < 0 || !saidIn(olds[i], name)) return one || isHere;
-      if (x[name] === y[name]) return one || changed === 1;
-      return changed === 1 && isSole && (isHere || isPutRight(x[name], y[name]));
+      if (!isSole) return false;
+      if (names.every((c) => !inWords[c] || x[c] === y[c])) return true;
+      const own = [...new Set(columns.flatMap((c) => goes[c].get(i) ?? []))];
+      return changed.length === 1 && ((own.length === 1 && own[0] === k) || isPutRight(x[changed[0]], y[changed[0]]));
     };
-    const [a, b] = [gap.map(String), Array.from({ length: end - j }, (_, x) => `n${j + x}`)];
-    for (const x of stretches(a, b, (p, q) => isOne(Number(p), Number(q.slice(1))))) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1 && isOne(gap[x.b0], j + x.x0)) pair(gap[x.b0], j + x.x0);
-    const were = gap.filter((i) => left.has(i));
-    for (let k = j; k < end && were.length; k++) if (out[k] === null && !isBlank(news[k], true)) instead.set(k, were.shift()!);
+    const [p, q] = [gap.map(String), Array.from({ length: end - j }, (_, x) => `n${j + x}`)];
+    for (const x of stretches(p, q, (u, v) => isOne(Number(u), Number(v.slice(1))))) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1 && isOne(gap[x.b0], j + x.x0)) pair(gap[x.b0], j + x.x0);
     j = end;
   }
-  return { from: out, instead };
+  return out;
 }

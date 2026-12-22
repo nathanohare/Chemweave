@@ -3,9 +3,10 @@
 
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { BLANK, differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { isByPlace } from '../ids';
 import { SNAPSHOTS_DIR } from '../snapshot';
-import { flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
+import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
 import { columnsOf, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
@@ -176,7 +177,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
 
   // what is in them
   /** Texts without IDs: which became which is told once, here. */
-  const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void, idBy: (i: number) => string | null = () => null, asOne = true, known?: readonly (number | null)[]): (string | null)[] => {
+  const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void, idBy: (i: number) => string | null = () => null, asOne = true, known?: readonly (number | null)[], called?: readonly string[]): (string | null)[] => {
     const from = had.map((x) => x.text), kept = new Array<string | null>(after.length).fill(null), out: number[] = [], instead = new Map<number, string>();
     if (known) { const there = new Set(known); known.forEach((i, j) => { if (i !== null) kept[j] = had[i].key; }); had.forEach((_, i) => { if (!there.has(i)) out.push(i); }); }
     else for (const x of stretches(from, after, alike)) {
@@ -200,6 +201,8 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       const key = kept[i], ref = key && !moved.has(key) ? refOf(view.shown(`${key}@pos`)) : undefined;
       if (key && ref) { prev = ref; if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       if (key) { prev = hang(space, prev, key, (r, at) => w.write(`${key}@pos`, r, { at })); if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
+      // (it has a name of its own, also when it was there before)
+      if (called) { const was = make(called[i], i); prev = hang(space, prev, was, (r, at) => w.write(`${was}@pos`, r, { at })); kept[i] = was; return; }
       const tree = s.tree(space), { parent, side } = tree.after(prev);
       const by = idBy(i) ?? instead.get(i) ?? null, said = [space, parent, side, by ?? t, ...(by ?? t.trim() ? [] : [own])];
       let id = hashText(JSON.stringify(said));
@@ -250,7 +253,16 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     // its columns
     const headRows = (v: string | undefined): number => { const x = v === undefined ? 1 : Number(jsonValue(v).v); return Number.isFinite(x) ? Math.max(0, Math.floor(x)) : 1; }, at = item.replace(/rows$/, 'header_rows');
     const heads = [headRows(view.items.get(at)?.value), headRows(now.get(at)?.value)] as const;
-    const colKeys: (string | null)[] = columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, heads).map((i) => (i === null ? null : cur.cols[i]));
+    const parts = s.file(fileKeyOf(item))?.parts.get(item), isKnown = (type: 'r' | 'c', id: string): boolean => s.versions(`${item}@${type}/${id}`).length > 0;
+    // what they are called: in the table; or by place, in one that nobody has. (Numbered by place anew, after another program changed it: that says nothing)
+    let ids = g.ids;
+    const called = (keys: readonly string[]): string => JSON.stringify(keys.map((k) => regOf(k)!.part)), isMoved = (l: readonly (number | null)[]): boolean => l.some((i, j) => i !== null && i !== j);
+    if (!parts?.row?.length && !parts?.col?.length) ids ??= { rows: g.rows.map((_, i) => String(i)), cols: g.cols.map((_, i) => String(i)) };
+    else if (ids && isByPlace(ids) && !(ids.rows.every((x) => isKnown('r', x)) && ids.cols.every((x) => isKnown('c', x)))) ids = null;
+    // (called what they were, and each is what another one was: another program moved them and left that as it was, or they were typed over)
+    let bySays = ids && JSON.stringify(ids.cols) !== called(cur.cols) ? null : columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, heads);
+    const colIds = bySays && isMoved(bySays) ? undefined : ids?.cols;
+    const colKeys: (string | null)[] = colIds ? colIds.map((x) => (cur.cols.includes(`${item}@c/${x}`) ? `${item}@c/${x}` : null)) : bySays!.map((i) => (i === null ? null : cur.cols[i]));
     const column = (key: string): number => cur.cols.indexOf(key);
     const movedCols = movedIn(cur.cols, colKeys.filter((k) => k !== null));
     let prev = '';
@@ -259,6 +271,11 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       if (k && movedCols.has(k)) prev = hang(`${item}@c`, prev, k, (ref, at) => w.write(`${k}@pos`, ref, { at }));
       else if (k) prev = refOf(view.shown(`${k}@pos`)) ?? prev;
       if (k) { if (view.val(k) !== g.cols[j]) w.write(k, g.cols[j]); return; }
+      if (colIds) {
+        const own = (colKeys[j] = `${item}@c/${colIds[j]}`);
+        w.write(own, g.cols[j]); prev = hang(`${item}@c`, prev, own, (ref, at) => w.write(`${own}@pos`, ref, { at }));
+        return;
+      }
       const { parent, side } = s.tree(`${item}@c`).after(prev), id = hashText(JSON.stringify([item, 'c', parent, side, g.cols[j], g.rows.map((r) => r[j]), own]));
       s.tree(`${item}@c`).add(`n${id}`, parent, side, ord);
       const key = (colKeys[j] = `${item}@c/${id}`);
@@ -269,10 +286,12 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     // its rows, by the columns there were
     const text = (r: readonly string[], of: readonly number[]): string => JSON.stringify(of.map((i) => r[i])), both = oldCols.flatMap((i, j) => (i < 0 ? [] : [[i, j] as const]));
     const had = cur.rows.map((key, i) => ({ key, text: text(cur.cells[i], both.map((x) => x[0])) })), after = g.rows.map((r) => text(r, both.map((x) => x[1])));
-    const rows = rowsOf(cur.cells, g.rows, oldCols.map((i) => (i < 0 ? null : i)), heads);
-    const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); }, (i) => (rows.instead.has(i) ? `instead ${had[rows.instead.get(i)!].key}` : `${own} ${after[i]}`), false, rows.from);
+    const rowAt = new Map(cur.rows.map((k, i) => [k, i]));
+    bySays = ids && JSON.stringify(ids.rows) !== called(cur.rows) ? null : rowsOf(cur.cells, g.rows, oldCols.map((i) => (i < 0 ? null : i)), heads);
+    const rowIds = bySays && isMoved(bySays) ? undefined : ids?.rows, rows = rowIds ? rowIds.map((x) => rowAt.get(`${item}@r/${x}`) ?? null) : bySays!;
+    const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); }, (i) => `${own} ${after[i]}`, false, rows, rowIds);
     rowKeys.forEach((rk, i) => colKeys.forEach((ck, j) => {
-      const key = `${item}@x/${regOf(rk!)!.part}/${regOf(ck!)!.part}`, r = cur.rows.indexOf(rk!), c = oldCols[j];
+      const key = `${item}@x/${regOf(rk!)!.part}/${regOf(ck!)!.part}`, r = rowAt.get(rk!) ?? -1, c = oldCols[j];
       const was = r >= 0 && c >= 0 ? cur.cells[r][c] : (view.val(key) ?? BLANK);
       if (g.rows[i][j] !== was) w.write(key, g.rows[i][j]);
     }));

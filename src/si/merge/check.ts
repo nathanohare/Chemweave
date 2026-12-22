@@ -13,6 +13,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
+import { IDS_KEY } from '../ids';
 import { parsePyJson } from '../pyjson';
 import { differences, fieldsOf, flagIn, hasSeen, rename, type Conflict, type Entry, type State, type Ver } from './engine';
 import { atKey, dec, fileKeyOf, filesOf, itemsOf, ownerOf, type Blobs, type Items } from './items';
@@ -21,7 +22,7 @@ import { commentedOn, flagOf, HOLDERS, inTrash, isObj, kindAt, placeOf, type Reg
 const CHECKED = new Set<Reg['type']>(['node', 'file', 'para', 'value', 'line', 'cell', 'reply', 'resolved']);
 const REFS = ':references.json';
 /** Joined cells come apart when something was typed in one of them. */
-const LAYOUT = new Set(['colspan', 'rowspan']);
+const LAYOUT = new Set(['colspan', 'rowspan', IDS_KEY]);
 
 /** Everything some JSON says, one by one (a reference's own ID left out: two that are one go by one). */
 function* saidIn(v: unknown, ref: boolean, name = ''): Generator<string> {

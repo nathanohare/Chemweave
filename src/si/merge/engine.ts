@@ -23,8 +23,10 @@ import { normaliseDoi } from '../../document/references';
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
 import { atKey, dec, define, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
 import { Tree, type Side } from './order';
-import { commentedOn, flagOf, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, oneText, placeOf, regOf, TREE, type Reg } from './registers';
+import { BLANK, commentedOn, flagOf, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, NONE, oneText, placeOf, regOf, TREE, type Reg } from './registers';
 import { splitText } from './values';
+import { isOtherHeading, namesIn, saySame, saySameAll } from './tables';
+import { IDS_KEY, idsIn, isByPlace, type TableIds } from '../ids';
 
 /** One register changed. */
 export interface Change {
@@ -184,7 +186,7 @@ export const isWhole = (file: string): boolean => file.startsWith(':trash/');
 export const splitAt = (at: string): { dir: string; name: string } => { const i = Math.max(at.lastIndexOf('/'), at.indexOf(':')); return { dir: at[i] === '/' ? at.slice(0, i) : at.slice(0, i + 1), name: at.slice(i + 1) }; };
 
 /** A table as its parts' texts: `cols` and cells are "-" where it has none ("columns" missing: null). */
-export interface Grid { cols: string[]; rows: string[][]; head: string | null }
+export interface Grid { cols: string[]; rows: string[][]; head: string | null; ids: TableIds | null }
 export function gridOf(text: string): Grid | null {
   const { holder, v } = jsonValue(text);
   if (!Array.isArray(v) || !v.every(Array.isArray)) return null;
@@ -194,7 +196,7 @@ export function gridOf(text: string): Grid | null {
   // (filled up, it would be many times what it is: such a table is one piece, as it is)
   if (n * (rows.length + 1) - all > 100 + 4 * all) return null;
   const fill = (l: readonly unknown[]): string[] => Array.from({ length: n }, (_, i) => (i < l.length ? oneText(l, i) : '-'));
-  return { cols: fill(own), rows: rows.map(fill), head: !('columns' in holder) ? null : Array.isArray(columns) ? '@list' : jsonText(holder, 'columns', columns) };
+  return { cols: fill(own), rows: rows.map(fill), head: !('columns' in holder) ? null : Array.isArray(columns) ? '@list' : jsonText(holder, 'columns', columns), ids: idsIn(holder, rows.length, n) };
 }
 /** Whether a piece that is whole is a table's rows (its columns are with them then). */
 const isRows = (item: string, text: string): boolean => /\/t-[^/]*\.json#\/rows$/.test(item) && ((v) => Array.isArray(v) && v.every(Array.isArray))(jsonValue(text).v);
@@ -225,8 +227,9 @@ function* piecesIn(key: string, kind: Kind, text: string): Generator<[string, st
   if (g) {
     yield [key, '@rows'];
     yield [`${key}@cols`, g.head];
-    for (const [i, c] of g.cols.entries()) { yield [`${key}@c/${i}`, c]; yield [`${key}@c/${i}@pos`, `${key}@c`]; }
-    for (const [i, r] of g.rows.entries()) { yield [`${key}@r/${i}`, '1']; yield [`${key}@r/${i}@pos`, `${key}@r`]; for (const [j, x] of r.entries()) yield [`${key}@x/${i}/${j}`, x]; }
+    const col = (j: number): string => g.ids?.cols[j] ?? String(j), row = (i: number): string => g.ids?.rows[i] ?? String(i);
+    for (const [i, c] of g.cols.entries()) { yield [`${key}@c/${col(i)}`, c]; yield [`${key}@c/${col(i)}@pos`, `${key}@c`]; }
+    for (const [i, r] of g.rows.entries()) { yield [`${key}@r/${row(i)}`, '1']; yield [`${key}@r/${row(i)}@pos`, `${key}@r`]; for (const [j, x] of r.entries()) yield [`${key}@x/${row(i)}/${col(j)}`, x]; }
     return;
   }
   const t = kind === 'thread' ? threadOf(text) : null;
@@ -365,7 +368,8 @@ export class State {
       g.touches = [...touches].sort((a, b) => a.ord - b.ord);
       g.first = Math.min(Infinity, ...g.touches.map((v) => v.ord));
       // (what someone goes on to do with what they deleted, while others still have it, is part of that)
-      g.wins = g.since < g.first && !g.touches.some((v) => v.key === g.of[0].key && v.ord < g.ord);
+      // (and what takes the place of a deletion that stands does too, whatever someone put back meanwhile)
+      g.wins = g.since < g.first && (!g.touches.some((v) => v.key === g.of[0].key && v.ord < g.ord) || g.of[0].over.some((o) => o.value === null && !!o.group?.contested && o.group.wins));
       if (g.kind === 'row') g.letGo = this.#letGo(g);
       g.contested = g.touches.length > 0 || (!!g.d.waits && g.of.some((v) => v.over.some((o) => o.group?.contested && o.group.kind === g.kind && o.entry!.who === g.entry.who)));
     }
@@ -621,7 +625,11 @@ export class View {
     return this.#mine(all) ?? all[0];
   }
   /** The last thing this person made of it (heads keep the place of what they replaced). */
-  #mine(l: readonly Ver[]): Ver | undefined { return this.who === null ? undefined : lastOf(l, this.who); }
+  #mine(l: readonly Ver[]): Ver | undefined {
+    if (this.who === null) return undefined;
+    // (what they typed stays before them, whatever they decided about others')
+    return lastOf(l.filter((v) => !v.entry?.decisions), this.who) ?? lastOf(l, this.who);
+  }
   /** A place counts only in the list the thing is in. */
   #fits(r: Reg | undefined, v: Ver | undefined): boolean {
     if (!v || r?.type !== 'pos' || r.file || v.value === null) return true;
@@ -841,6 +849,9 @@ export class View {
     const o: Record<string, unknown> = { rows: g.cells.map((r) => listFrom(cut(r))) };
     if (head === '@list') o.columns = listFrom(cut(g.cols.map((k) => this.val(k)!)));
     else if (head) { const h = jsonValue(head); o.columns = h.v; copyFloats(h.holder, o); }
+    const n = (o.rows as unknown[][]).reduce((m, r) => Math.max(m, r.length), Array.isArray(o.columns) ? o.columns.length : 0), called = (k: string): string => regOf(k)!.part!;
+    const ids: TableIds = { rows: g.rows.map(called), cols: g.cols.slice(0, n).map(called) };
+    if (!isByPlace(ids)) o[IDS_KEY] = ids;
     return { kind: 'rows', value: rowsText(o, o) };
   }
   /** A table's rows and columns, and its cells as they fit together. */
@@ -851,8 +862,6 @@ export class View {
     return { rows, cols, cells };
   }
 }
-export const BLANK = oneText([{ text: '' }], 0);
-export const NONE = oneText([null], 0);
 /** A row of the ID table without an ID of its own. */
 export const NO_ID = oneText([''], 0);
 const isLive = (v: Ver): boolean => v.value !== null && !inTrash(placeOf(v.value));
@@ -1102,6 +1111,56 @@ function checksOf(s: State, all: View, push: (c: Omit<Conflict, 'state' | 'decis
     const pairs = got.map((v): [string, string] => [idOf(closed), `${v.key} ${idOf(v)}`]), last = [closed, ...got].reduce((a, b) => (b.ord > a.ord ? b : a));
     push({ id: `${item}|${hashText(stable(pairs))}|check`, kind: 'check', key: item, ...origin(last), base: null, other: null, accept: [], reject: [], pairs }, last.ord);
   }
+  for (const f of s.files()) for (const [item, parts] of s.file(f)!.parts) if (parts.cell && all.val(item) === '@rows') for (const l of renamedIn(s, all, item, parts.cell)) {
+    const got = l.filter(([m, v]) => !done.has(`${idOf(m.origin)}|${v.key} ${idOf(v.origin)}`));
+    if (!got.length) continue;
+    const pairs = got.map(([m, v]): [string, string] => [idOf(m.origin), `${v.key} ${idOf(v.origin)}`]), last = got.flat().map((v) => v.origin).reduce((a, b) => (b.ord > a.ord ? b : a)), key = got[0][0].key;
+    push({ id: `${key}|${hashText(stable(pairs))}|check`, kind: 'check', key, ...origin(last), base: null, other: null, accept: [], reject: [], pairs }, last.ord);
+  }
+}
+/**
+ * The rows and columns of a table that someone made another one, by typing over what says which
+ * it is, each with what someone else, who had not seen that, typed in it: is that of this one, or
+ * of the one it was?
+ */
+function renamedIn(s: State, all: View, item: string, cells: readonly string[]): [name: Ver, typed: Ver][][] {
+  const rows = new Map<string, Ver[]>(), cols = new Map<string, Ver[]>();
+  const put = (m: Map<string, Ver[]>, k: string, v: Ver): void => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
+  for (const k of cells) { const v = all.shown(k); if (v?.origin.entry && v.value !== null) { put(rows, v.reg.part!, v); put(cols, v.reg.col!, v); } }
+  const isTwo = (l: readonly Ver[]): boolean => l.some((v) => v.origin.entry!.who !== l[0].origin.entry!.who);
+  if (![...rows.values()].some(isTwo) && ![...cols.values()].some(isTwo)) return [];
+  const g = all.grid(item), t = all.val(item.replace(/rows$/, 'header_rows')), x = t === null ? 1 : Number(jsonValue(t).v), heads = Number.isFinite(x) ? Math.max(0, Math.floor(x)) : 1;
+  const name = (k: string): string => regOf(k)!.part!, rowAt = new Map(g.rows.map((k, i) => [name(k), i])), colAt = new Map(g.cols.map((k, i) => [name(k), i]));
+  // (what says it now, and what said it before anyone changed it)
+  const first = (r: string, c: string): string => s.versions(`${item}@x/${r}/${c}`)[0]?.value ?? BLANK;
+  const names = [...new Set([...namesIn(g.cells, heads), ...namesIn(g.rows.map((r) => g.cols.map((c) => first(name(r), name(c)))), heads)])];
+  /** What a cell said when `v` was typed. */
+  const saidTo = (v: Ver, key: string): string | null => {
+    let was: Ver | undefined = all.shown(key)?.origin;
+    while (was?.entry && !hasSeen(v.origin.entry!, was.entry)) was = was.over[0];
+    return was?.value ?? null;
+  };
+  const isTyped = (v: Ver): boolean => !saySame(v.origin.over[0]?.value ?? null, v.value), isApart = (m: Ver, v: Ver): boolean => m !== v && apart(v.origin.entry, m.origin.entry);
+  const out: [Ver, Ver][][] = [];
+  for (const [r, l] of rows) {
+    if ((rowAt.get(r) ?? -1) < heads || !isTwo(l)) continue;
+    const keys = names.map((c) => `${item}@x/${r}/${name(g.cols[c])}`), now = keys.map((k) => all.val(k)), got: [Ver, Ver][] = [];
+    for (const v of l) if (colAt.has(v.reg.col!) && isTyped(v)) {
+      const was = keys.map((k) => saidTo(v, k));
+      // (put in another column, it says the same)
+      if (saySameAll(was, now)) continue;
+      for (const m of l) if (isApart(m, v)) { const i = keys.indexOf(m.key); if (i >= 0 && !saySame(was[i], now[i]) && !(keys.includes(v.key) && v.key < m.key)) got.push([m, v]); }
+    }
+    if (got.length) out.push(got);
+  }
+  for (const [c, l] of cols) {
+    if (!colAt.has(c) || !isTwo(l)) continue;
+    const at = (v: Ver): number => rowAt.get(v.reg.part!) ?? -1;
+    // (a heading that is only added to is of the same column)
+    const got = l.filter((m) => at(m) >= 0 && at(m) < heads).flatMap((m) => l.filter((v) => at(v) >= heads && isApart(m, v) && isTyped(v) && isOtherHeading(saidTo(v, m.key), m.value)).map((v): [Ver, Ver] => [m, v]));
+    if (got.length) out.push(got);
+  }
+  return out;
 }
 /** The registers of a compound's data that goes with its structure. */
 export function toldBy(s: State, id: string): string[] {

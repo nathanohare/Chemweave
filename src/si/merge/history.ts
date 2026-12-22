@@ -23,8 +23,10 @@ import { differences, newState, State, type Change, type Conflict, type Decision
 import { HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
+import { IDS_KEY } from '../ids';
+import { dumpPyJson } from '../pyjson';
 import { changesOf, decisionOn, restoring, type DecisionDraft, type Draft } from './record';
-import { hashText, isObj, isValue, regOf, type Reg } from './registers';
+import { hashText, isObj, isPlain, isValue, regOf, type Reg } from './registers';
 
 export const HISTORY_VERSION = 1;
 /** The largest replaced file the history keeps (1 MB). */
@@ -104,9 +106,15 @@ export function restore(h: Pick<History, 'state'>, me: Author, count: number, bl
   }
 }
 
+/** Whether two are the same table, but for what its rows and columns are called. */
+function isSameTable(a: Item | undefined, b: Item | undefined): boolean {
+  if (a?.kind !== 'rows' || b?.kind !== 'rows') return false;
+  const [x, y] = [a, b].map((it) => { const o = jsonValue(it.value).holder; delete o[IDS_KEY]; return dumpPyJson(o); });
+  return x === y;
+}
 /** An entry that makes the project, as `me` has it, exactly `now`. */
 function commit(s: State, me: Author, draft: Draft, now: Items): Entry | null {
-  const t = draft.changes.length ? addEntry(s, me, draft) : null, view = s.view(me.who).items, odd = differences(view, now);
+  const t = draft.changes.length ? addEntry(s, me, draft) : null, view = s.view(me.who).items, odd = differences(view, now).filter((k) => !isSameTable(view.get(k), now.get(k)));
   if (!odd.length) return t;
   const e = t ?? addEntry(s, me, {});
   const exact = odd.map((k): NonNullable<Entry['exact']>[number] => { const it = now.get(k), was = view.get(k); return [k, was ? hashText(was.value) : null, (it ?? was)!.kind, it?.value ?? null]; });
@@ -267,7 +275,7 @@ function readable(kind: Kind, v: string | null): boolean {
     }
     if (kind === 'obj') return v === '{}';
     const { holder, v: x } = jsonValue(v);
-    if (!isObj(holder) || Object.keys(holder).length !== (kind === 'rows' && 'columns' in holder ? 2 : 1)) return false;
+    if (!isObj(holder) || !isPlain(holder, kind === 'rows')) return false;
     if (kind === 'lines' || kind === 'tree') return Array.isArray(x);
     if (kind === 'rows') return Array.isArray(x) && x.every(Array.isArray);
     return true;

@@ -1,0 +1,195 @@
+// What the rows and columns of an SI table are called (src/si/table-ids.ts), and what a merge
+// makes of two people's changes to one table, made with Chemweave's own table commands.
+
+import { describe, expect, it } from 'vitest';
+import type { Files } from '../src/si/merge/items';
+import { addEntry } from '../src/si/merge/history';
+import { undoing } from '../src/si/merge/record';
+import { deleteColumn, deleteRow, insertColumn, insertRow, pasteCells, squareUp } from '../src/si/tables';
+import { fixture } from './si-merge-fixture';
+import { Person, read, shared } from './si-merge-helpers';
+
+const TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json';
+type Table = any;
+const cells = (...rows: string[][]) => rows.map((r) => r.map((text) => ({ text })));
+const edit = (p: Person, f: (t: Table) => void): Person => p.json(p.path(TEXT, TABLE), f).save();
+const table = (files: Files): Table => read(files, TEXT, TABLE);
+const textsOf = (files: Files): string[][] => table(files).rows.map((r: any[]) => r.map((c) => c?.text ?? ''));
+const withTable = (...rows: string[][]): Files => new Person('x', fixture()).json(new Person('x', fixture()).path(TEXT, TABLE), (o) => { o.columns = rows[0].map(() => 'left'); o.header_rows = 1; o.rows = cells(...rows); }).files;
+const team = (files: Files, ...who: string[]): Person[] => who.map((w) => new Person(w, files));
+/** A cell typed in, as the table editor does it: the IDs are there first. */
+const type = (r: number, c: number, text: string) => (t: Table): void => { squareUp(t); insertRow(t, 0); deleteRow(t, 0); t.rows[r][c].text = text; };
+const orders = (...p: Person[]): Person[][] => (p.length < 2 ? [p] : p.flatMap((x, i) => orders(...p.filter((_, k) => k !== i)).map((l) => [x, ...l])));
+const undo = (p: Person): void => { const { stuck: _, ...u } = undoing(p.h.state, p.who, p.h.state.entries.filter((e) => e.who === p.who).at(-1)!); addEntry(p.h.state, p.me, u); p.show(); };
+
+describe('what rows and columns are called', () => {
+  const start = (): Table => ({ id: 't-1', columns: ['left', 'left'], header_rows: 1, rows: cells(['Compound', 'Yield'], ['Toluene', ''], ['Benzene', ''], ['Xylene', '']) });
+  it('is by place at first, and kept as rows and columns are added and taken out', () => {
+    const t = start();
+    insertRow(t, 2); deleteRow(t, 1); insertColumn(t, 1); deleteColumn(t, 0);
+    const { rows, cols } = t.chemweave_ids;
+    expect([rows[0], ...rows.slice(2), cols[1]]).toEqual(['0', '2', '3', '1']);
+    expect([rows.length, cols.length]).toEqual([4, 2]);
+    for (const x of [rows[1], cols[0]]) expect(x).toMatch(/^[a-z][0-9a-z]+$/);
+  });
+  it('goes with the rows of a table pasted in another order, and a new one has its own', () => {
+    const paste = (t: Table): string[] => { pasteCells(t, 1, 0, cells(['Benzene', '5'], ['Furan', '6'], ['Toluene', '7'])); return t.chemweave_ids.rows; };
+    const ids = paste(start());
+    expect([ids[0], ids[1], ids[3]]).toEqual(['0', '2', '1']);
+    expect(['0', '1', '2', '3']).not.toContain(ids[2]);
+    // (two people who paste the same have the same new row)
+    expect(paste(start())).toEqual(ids);
+  });
+  it('stays when only some cells of the rows are pasted over', () => {
+    const t = start();
+    pasteCells(t, 1, 1, cells(['5'], ['6'], ['7']));
+    expect(t.chemweave_ids).toEqual({ rows: ['0', '1', '2', '3'], cols: ['0', '1'] });
+    pasteCells(t, 1, 0, cells(['Furan'], ['Toluene']));
+    expect(t.chemweave_ids.rows).toEqual(['0', '1', '2', '3']);
+  });
+  it('is left as it is when it does not fit the table', () => {
+    const t = { ...start(), chemweave_ids: { rows: ['0', '0', '1'], cols: ['0'] } };
+    insertRow(t, 1);
+    expect(t.chemweave_ids).toEqual({ rows: ['0', '0', '1'], cols: ['0'] });
+  });
+});
+
+describe('changes made with the table commands', () => {
+  // (two rows and two columns that say the same: only what they are called tells them apart)
+  const files = withTable(['Substrate', 'Yield', 'Yield'], ['Toluene', '', ''], ['Toluene', '', ''], ['Benzene', '', '']);
+  const CHANGES: [string, (t: Table) => void][] = [
+    ['a row put in', (t) => insertRow(t, 1)], ['a row put in and filled in', (t) => { insertRow(t, 2); t.rows[2] = cells(['Toluene', '1', '2'])[0]; }],
+    ['a row taken out', (t) => deleteRow(t, 1)], ['a column put in', (t) => insertColumn(t, 1)], ['a column taken out', (t) => deleteColumn(t, 1)],
+    ['two rows put in and one taken out', (t) => { insertRow(t, 1); insertRow(t, 1); deleteRow(t, 3); }],
+  ];
+  for (const [name, change] of CHANGES) it(`a colleague's value stays in its cell: ${name}`, () => {
+    for (const how of ['typed', 'as another program does']) for (const order of [0, 1]) {
+      const [a, b, s] = team(files, 'a', 'b', 's');
+      edit(a, change); edit(b, (t) => { if (how === 'typed') type(2, 2, 'TYPED')(t); else t.rows[2][2].text = 'TYPED'; });
+      s.get(...(order ? [b, a] : [a, b]));
+      const t = table(shared(s)), r = t.rows.findIndex((x: any[]) => x.some((c) => c?.text === 'TYPED')), c = t.rows[r].findIndex((x: any) => x?.text === 'TYPED');
+      expect([s.open, t.chemweave_ids.rows[r], t.chemweave_ids.cols[c]]).toEqual([[], '2', '2']);
+    }
+  });
+  it('two people who each put in a row in an older file have both', () => {
+    for (const order of [0, 1]) {
+      const [a, b, s] = team(files, 'a', 'b', 's');
+      edit(a, (t) => { insertRow(t, 1); t.rows[1][0].text = 'Furan'; }); edit(b, (t) => { insertRow(t, 1); t.rows[1][0].text = 'Indole'; });
+      s.get(...(order ? [b, a] : [a, b]));
+      expect([s.open, textsOf(shared(s)).map((r) => r[0]).sort()]).toEqual([[], ['Benzene', 'Furan', 'Indole', 'Substrate', 'Toluene', 'Toluene']]);
+      // and both can go on with it
+      a.get(s); b.get(s);
+      const at = (p: Person, x: string): number => textsOf(p.files).findIndex((r) => r[0] === x);
+      edit(a, (t) => deleteRow(t, at(a, 'Indole'))); edit(b, type(at(b, 'Furan'), 1, '88'));
+      s.get(a, b);
+      expect([s.open, textsOf(shared(s)).find((r) => r[0] === 'Furan')]).toEqual([[], ['Furan', '88', '']]);
+    }
+  });
+  it('a value typed in a row someone deleted waits, also after they took that back', () => {
+    const [a, b, s] = team(files, 'a', 'b', 's');
+    edit(a, (t) => deleteRow(t, 2)); edit(b, type(2, 1, 'TYPED')); s.get(a, b);
+    expect(s.open.map((c) => c.kind)).toEqual(['part']);
+    undo(a); s.get(a);
+    expect([s.open, textsOf(shared(s))[2]]).toEqual([[], ['Toluene', 'TYPED', '']]);
+  });
+  it('a row deleted and put back in the editor is the one it was', () => {
+    const [a, b, s] = team(files, 'a', 'b', 's');
+    let was = '';
+    edit(a, (t) => { insertRow(t, 0); deleteRow(t, 0); was = JSON.stringify(t); deleteRow(t, 2); });
+    edit(b, type(2, 1, 'TYPED'));
+    edit(a, (t) => { for (const k of Object.keys(t)) delete t[k]; Object.assign(t, JSON.parse(was)); });
+    s.get(a, b);
+    expect([s.open, textsOf(shared(s))]).toEqual([[], [['Substrate', 'Yield', 'Yield'], ['Toluene', '', ''], ['Toluene', 'TYPED', ''], ['Benzene', '', '']]]);
+  });
+  it('a table sorted by another program, that left what the rows were called, is told by what it says', () => {
+    const named = withTable(['Substrate', 'Yield'], ['Toluene', '1'], ['Benzene', '2'], ['Xylene', '3']), [a, b, s] = team(named, 'a', 'b', 's');
+    edit(a, (t) => { insertRow(t, 1); t.rows[1][0].text = 'Furan'; }); b.get(a); s.get(a);
+    edit(a, (t) => { t.rows = [t.rows[0], t.rows[4], t.rows[3], t.rows[2], t.rows[1]]; });
+    edit(b, type(2, 1, 'TYPED')); s.get(a, b);
+    expect([s.open, textsOf(shared(s)).find((r) => r.includes('TYPED'))]).toEqual([[], ['Toluene', 'TYPED']]);
+  });
+});
+
+describe('a row that is made another one while someone types in it', () => {
+  const files = withTable(['Substrate', 'Time', 'Yield'], ['Toluene', '1 h', ''], ['Benzene', '1 h', '']);
+  it('is asked about, once, and closed when someone says that it is right', () => {
+    for (const order of [0, 1]) {
+      const [a, b, s] = team(files, 'a', 'b', 's');
+      edit(a, type(1, 0, 'Furan')); edit(b, type(1, 2, '85'));
+      s.get(...(order ? [b, a] : [a, b]));
+      expect([textsOf(shared(s))[1], s.open.map((c) => c.kind)]).toEqual([['Furan', '1 h', '85'], ['check']]);
+      a.get(s); b.get(s);
+      expect([a.open.map((c) => c.id), b.open.map((c) => c.id)]).toEqual([s.open.map((c) => c.id), s.open.map((c) => c.id)]);
+      b.decide(b.open[0], 'accept'); s.get(b); a.get(s);
+      expect([a.open, s.open]).toEqual([[], []]);
+      // (and not again for something else)
+      edit(a, type(2, 2, '9')); s.get(a);
+      expect(s.open).toEqual([]);
+    }
+  });
+  it('is not asked about when nobody else typed in it, they knew of the name, or only how it is written changed', () => {
+    const nothing = (f: (a: Person, b: Person, s: Person) => void): void => { const [a, b, s] = team(files, 'a', 'b', 's'); f(a, b, s); s.get(a, b); expect(s.open).toEqual([]); };
+    nothing((a, b) => { edit(a, type(1, 0, 'Furan')); edit(b, type(2, 2, '85')); });
+    nothing((a, b) => { edit(a, type(1, 0, 'Furan')); b.get(a); edit(b, type(1, 2, '85')); });
+    nothing((a, b) => { edit(b, type(1, 2, '85')); a.get(b); edit(a, type(1, 0, 'Furan')); });
+    nothing((a) => { edit(a, (t) => { type(1, 0, 'Furan')(t); t.rows[1][2].text = '85'; }); });
+    nothing((a, b) => { edit(a, type(1, 0, 'toluene ')); edit(b, type(1, 2, '85')); });
+  });
+  it('is asked about when a heading is made another one, and not when it is only added to', () => {
+    for (const [heading, n] of [['Conversion', 1], ['Yield (%)', 0]] as const) {
+      const [a, b, s] = team(files, 'a', 'b', 's');
+      edit(a, type(0, 2, heading)); edit(b, type(1, 2, '85')); s.get(a, b);
+      expect(s.open.map((c) => c.kind)).toEqual(n ? ['check'] : []);
+    }
+  });
+});
+
+describe('tables where no one column says which row it is', () => {
+  // (as another program changes them: nothing but what they say)
+  const HEAD = ['Substrate', 'Time', 'Conversion', 'Yield'], files = withTable(HEAD, ['Toluene', '1 h', '', ''], ['Benzene', '1 h', '', ''], ['Toluene', '2 h', '', ''], ['Benzene', '2 h', '', '']);
+  it('a value stays with its compound and time when the table was sorted', () => {
+    const make = (): Person[] => {
+      const [a, b, c] = team(files, 'a', 'b', 'c');
+      edit(a, (t) => { t.rows = cells(HEAD, ['Benzene', '1 h', '10', ''], ['Benzene', '2 h', '20', ''], ['Toluene', '1 h', '30', ''], ['Toluene', '2 h', '40', '']); });
+      edit(b, (t) => { t.rows[1][3].text = '61'; }); edit(c, (t) => { t.rows[4][3].text = '64'; });
+      return [a, b, c];
+    };
+    for (const order of orders(...make())) {
+      const [s] = team(files, 's'); s.get(...order);
+      const at = (x: string): string[] | undefined => textsOf(shared(s)).find((r) => r[3] === x);
+      expect([at('61'), at('64'), s.open]).toEqual([['Toluene', '1 h', '30', '61'], ['Benzene', '2 h', '20', '64'], []]);
+    }
+  });
+  it('a value stays under its heading when two columns’ values were exchanged', () => {
+    const two = [['Run', 'Yield', 'Yield'], ['Compound', 'Isolated', 'NMR'], ['A', '50', '60'], ['B', '55', '65'], ['C', '', '']];
+    const one = [['Run', 'Isolated yield', 'NMR yield'], ...two.slice(2)], same = [['Run', 'Yield', 'Yield'], ...two.slice(2)];
+    for (const rows of [two, one, same]) for (const order of [0, 1]) {
+      const heads = rows === two ? 2 : 1, base = new Person('x', withTable(...rows)).json(new Person('x', withTable(...rows)).path(TEXT, TABLE), (o) => { o.header_rows = heads; }).files;
+      const [a, b, s] = team(base, 'a', 'b', 's');
+      edit(a, (t) => { for (const r of [heads, heads + 1]) [t.rows[r][1], t.rows[r][2]] = [t.rows[r][2], t.rows[r][1]]; }); edit(b, (t) => { t.rows[heads + 2][1].text = '72'; });
+      s.get(...(order ? [b, a] : [a, b]));
+      // (under two headings that say the same, nobody can know: there it is only not lost)
+      if (rows === same) expect(JSON.stringify([textsOf(shared(s)), s.open])).toContain('72'); else expect(textsOf(shared(s))[heads + 2]).toEqual(['C', '72', '']);
+    }
+  });
+  it('what two people put in place of one row are two rows, neither with the other’s values', () => {
+    const old = withTable(HEAD, ['Toluene', '1 h', '10', '20'], ['Benzene', '1 h', '', '']);
+    for (const order of [0, 1]) {
+      const [a, b, s] = team(old, 'a', 'b', 's');
+      edit(a, (t) => { t.rows[1] = cells(['Furan', '6 h', '75', ''])[0]; }); edit(b, (t) => { t.rows[1] = cells(['Indole', '6 h', '', '85'])[0]; });
+      s.get(...(order ? [b, a] : [a, b]));
+      expect(textsOf(shared(s)).slice(1).sort()).toEqual([['Benzene', '1 h', '', ''], ['Furan', '6 h', '75', ''], ['Indole', '6 h', '', '85']]);
+    }
+  });
+});
+
+it('a deletion that someone takes instead of their own value, while its maker had typed there again, is merged in every order', () => {
+  const files = withTable(['Substrate', 'Yield'], ['Toluene', ''], ['Benzene', '']);
+  for (const choice of ['accept', 'reject'] as const) for (const ids of [true, false]) {
+    const [a, b, c] = team(files, 'a', 'b', 'c'), put = (x: string) => (ids ? type(1, 1, x) : (t: Table) => { t.rows[1][1].text = x; });
+    const cut = (t: Table): void => { if (ids) deleteRow(t, 1); else t.rows.splice(1, 1); };
+    edit(a, cut); undo(a); edit(a, put('95')); edit(b, cut); edit(c, put('91')); c.get(b);
+    c.decide(c.open[0], choice);
+    for (const order of orders(a, b, c)) { const [s] = team(files, 's'); s.get(...order); expect(JSON.stringify([textsOf(shared(s)), s.h.state.conflicts])).toContain('95'); }
+  }
+});

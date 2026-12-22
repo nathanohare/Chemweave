@@ -61,8 +61,12 @@ describe('tables', () => {
   const t = (b: string, c: string, a: string) => both<string>((p, v) => p.json(p.path(TEXT, TABLE), (o) => { o.rows = v.split('/').map((r) => [...r].map((text) => ({ text }))); o.columns = [...v.split('/')[0]].map(() => 'center'); }),
     (f) => (read(f, TEXT, TABLE).rows as { text: string }[][]).map((r) => r.map((x) => x.text).join('')).join('/'), b, c, a);
   it('keeps changes to different cells of one row, and rows added', () => {
-    expect(t('abc/def', 'Xbc/def', 'abY/def')).toEqual(['XbY/def', 0]);
-    expect(t('abc/def', 'Xbc/def', 'abc/def/new')).toEqual(['Xbc/def/new', 0]);
+    expect(t('abc/def', 'abc/dXf', 'abc/deY')).toEqual(['abc/dXY', 0]);
+    // (whether that is of the row it is now is asked)
+    expect(t('abc/def', 'abc/Xef', 'abc/deY')).toEqual(['abc/XeY', 1]);
+    expect(t('abc/def', 'abc/deX', 'abc/def/new')).toEqual(['abc/deX/new', 0]);
+    // (so is whether what was put under a heading is of the one it is now)
+    expect(t('abc/def', 'Xbc/def', 'abc/def/new')).toEqual(['Xbc/def/new', 1]);
   });
   it('keeps a cell changed by one when the other adds a column', () => {
     expect(t('ab/cd', 'aZb/cZd', 'ab/cX')).toEqual(['aZb/cZX', 0]);

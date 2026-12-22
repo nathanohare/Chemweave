@@ -29,7 +29,8 @@ export class Person {
     for (const [k, b] of blobs) this.blobs.set(k, b);
     record(this.h.state, this.me, items);
     // what someone saves is what they have before them, whatever waits
-    sameItems(viewOf(this.h.state, this.who), items);
+    // (what a table's rows and columns are called is said in it from now on)
+    sameItems(uncalled(viewOf(this.h.state, this.who)), uncalled(items));
     return this.show();
   }
   show(): this {
@@ -46,6 +47,8 @@ export class Person {
   decide(c: Conflict, choice: 'accept' | 'reject', note?: string): this { addEntry(this.h.state, this.me, { decisions: [decisionOn(this.h.state, c, choice, note)] }); return this.show(); }
   get open(): Conflict[] { return this.h.state.conflicts.filter((c) => c.state === 'open'); }
 }
+/** Without what the rows and columns of tables are called. */
+const uncalled = (items: Items): Items => new Map([...items].map(([k, it]) => { if (it.kind !== 'rows') return [k, it]; const { chemweave_ids: _, ...o } = JSON.parse(it.value); return [k, { ...it, value: JSON.stringify(o) }]; }));
 /** The project as the shared file has it. */
 export const shared = (p: Person): Files => filesOf(p.h.state.items, p.blobs, p.files).files;
 export const read = (files: Files, id: string, rel = 'compound.json'): any => JSON.parse(dec([...files].find(([k]) => k.includes(`/${id}_`) && k.endsWith('/' + rel))![1]));

@@ -7,6 +7,7 @@ import { undoing } from '../src/si/merge/record';
 import { addEntry, historyFiles, openHistory } from '../src/si/merge/history';
 import { filesOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
+import { tableIds } from '../src/si/tables';
 import { apart, C, C2, dec, emptyTrash, enc, ownCopy, Person, read, reopen, S, shared, trash } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json', SPECTRA = 's-d79a6040';
@@ -16,7 +17,8 @@ const live = (f: Files, id = C) => [...f.keys()].some((k) => k.startsWith('secti
 const textIn = (f: Files) => dec([...f].find(([k]) => k.includes(`/${TEXT}_`) && k.endsWith('/content.txt'))![1]);
 const written = (t: string): Files => { const f = fixture(); f.set([...f.keys()].find((k) => k.endsWith('content.txt'))!, enc(t)); return f; };
 const type = (...pairs: [from: string, to: string][]) => (p: Person) => p.text(p.path(TEXT, 'content.txt'), (t) => pairs.reduce((x, [from, to]) => x.replace(from, to), t));
-const table = (f: (o: any) => void) => (p: Person) => p.json(p.path(TEXT, TABLE), f);
+// (as Chemweave changes one: what its rows and columns are called is kept)
+const table = (f: (o: any) => void) => (p: Person) => p.json(p.path(TEXT, TABLE), (o) => { tableIds(o); f(o); });
 const cell = (f: Files, r: number, c: number) => read(f, TEXT, TABLE).rows[r][c]?.text;
 const order = (f: Files) => read(f, S, 'section.json').compound_order as string[];
 const move = (id: string, to: number) => (p: Person) => p.json(p.path(S, 'section.json'), (o) => { o.compound_order.splice(o.compound_order.indexOf(id), 1); o.compound_order.splice(to, 0, id); });
