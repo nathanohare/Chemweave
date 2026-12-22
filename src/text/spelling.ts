@@ -245,9 +245,23 @@ export class Speller {
     return words >= 1;
   }
 
-  /** [start, end] of every misspelled word in a text. */
-  misspelled(text: string): [number, number][] {
-    return checkSpans(text).filter(([s, e]) => !this.accepts(text.slice(s, e)));
+  /**
+   * [start, end] of every misspelled word in a text. `raised` says which characters are superscripts:
+   * a word with one against it (an author's mark, Smithᵃ) is right when the word without it is, and
+   * wrong only in the part that is.
+   */
+  misspelled(text: string, raised?: (i: number) => boolean): [number, number][] {
+    return checkSpans(text).filter(([s, e]) => !this.accepts(text.slice(s, e))).flatMap(([s, e]): [number, number][] => {
+      const parts: [number, number][] = [];
+      for (let i = s, from = s; raised && i < e; i++) {
+        if (i + 1 < e && raised(i + 1) === raised(i)) continue;
+        // (a mark of a letter or two is no word)
+        if (!raised(i) || i + 1 - from > 2) parts.push([from, i + 1]);
+        from = i + 1;
+      }
+      if (parts.length === 1 && parts[0][0] === s && parts[0][1] === e) return parts;
+      return raised ? parts.filter(([a, b]) => worthChecking(text.slice(a, b)) && !this.accepts(text.slice(a, b))) : [[s, e]];
+    });
   }
 
   /** Up to n likely corrections, in the word's capitals: own lists first, then common English words, then chemistry words. */

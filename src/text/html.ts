@@ -354,6 +354,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   let skipping = false;
   // a table's next cell in its row: its text starts after a tab (not a new paragraph)
   let cellTab = false;
+  // how many paragraphs there were when the table row being read began: more, and its own has begun
+  let rowFrom = 0;
   const listStack: ('bullet' | 'number')[] = [];
   // a list item whose text hasn't started (<li><p>…</p></li>): the paragraph that starts it is the item
   let pendingItem: ParaStyle | null = null;
@@ -589,9 +591,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       if (tabs) { addText('\t'.repeat(Math.max(1, Math.min(Number(tabs[1]), 50))), c); continue; }
       const cc = styleOf(el, c);
       if ((tag === 'TD' || tag === 'TH') && el.previousElementSibling) {
-        // an empty cell before this one still takes its tab
+        // an empty cell before this one still takes its tab, and the first one the row's own line
         if (cellTab) { ensurePara(); runs.push({ text: '\t' }); }
-        cellTab = started;
+        else if (!started || paras.length === rowFrom) ensurePara();
+        cellTab = true;
         breakWanted = false;
         walk(el, cc);
         continue;
@@ -622,12 +625,13 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         }
         if (tag === 'LI') pendingItem = p.list ? p : null;
         if (tag === 'LI' && p.list) openItems.push(p);
-        if (tag === 'TR') cellTab = false;
+        const outerRow = rowFrom;
+        if (tag === 'TR') { cellTab = false; rowFrom = started ? paras.length : 0; }
         // (a paragraph that starts a table's cell carries on the row's line)
         breakWanted = started && !cellTab;
         nextStyle = p;
         const before = runs.length;
-        try { walk(el, cc); } finally { if (tag === 'LI' && p.list) openItems.pop(); }
+        try { walk(el, cc); } finally { if (tag === 'LI' && p.list) openItems.pop(); if (tag === 'TR') rowFrom = outerRow; }
         if (tag === 'LI') pendingItem = null;
         // an empty paragraph (Word writes a blank line as a paragraph holding a space) stays
         if (runs.length === before && (tag === 'P' || /^H[1-6]$/.test(tag)) && (el.textContent !== '' || el.querySelector('br'))) {
@@ -643,7 +647,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   };
   walk(dom.body ?? dom.documentElement, {});
   const clean = trimParagraphEnds(runs);
-  if (!rt.plainText(clean).replace(/\n/g, '')) return null;
+  // (nothing but the line breaks and tabs between empty cells)
+  if (!/[^\n\t]/.test(rt.plainText(clean))) return null;
   return { runs: clean, paras: fitParas(paras, paraCount(rt.plainText(clean))) };
 }
 
