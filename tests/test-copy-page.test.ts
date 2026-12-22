@@ -52,7 +52,7 @@ describe('the guard in a test copy’s page', () => {
   });
 
   it('answers the window commands that reach the screen with an error, as Tauri does, and sends the rest', async () => {
-    for (const c of ['webview|create_webview_window', 'window|set_focus', 'window|set_fullscreen', 'window|set_title', 'window|request_user_attention', 'window|unminimize']) {
+    for (const c of ['webview|create_webview_window', 'webview|print', 'window|set_focus', 'window|set_fullscreen', 'window|set_title', 'window|request_user_attention', 'window|unminimize']) {
       for (const at of ['http://ipc.localhost/', 'ipc://localhost/']) {
         const r = await fetch(at + encodeURIComponent(`plugin:${c}`), { method: 'POST' });
         expect(r.headers.get('Tauri-Response'), c).toBe('error');
@@ -72,13 +72,15 @@ describe('the guard in a test copy’s page', () => {
     expect(after).toHaveBeenCalledOnce();
     expect(window.open('about:blank')).toBeNull();
     expect('showOpenFilePicker' in window).toBe(false);
-    const input = Object.assign(document.createElement('input'), { type: 'file' });
-    const clicked = vi.fn();
-    input.addEventListener('click', clicked);
-    input.click();
-    expect(clicked).not.toHaveBeenCalled();
-    document.body.append(input);
-    expect(input.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false);
+    for (const type of ['file', 'color']) {
+      const input = Object.assign(document.createElement('input'), { type });
+      const clicked = vi.fn();
+      input.addEventListener('click', clicked);
+      input.click();
+      expect(clicked, type).not.toHaveBeenCalled();
+      document.body.append(input);
+      expect(input.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), type).toBe(false);
+    }
     for (const f of [real.print, real.open, real.choose]) expect(f).not.toHaveBeenCalled();
     // (other boxes and buttons are clicked as ever)
     const box = Object.assign(document.createElement('input'), { type: 'checkbox' });

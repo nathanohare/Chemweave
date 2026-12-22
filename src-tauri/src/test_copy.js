@@ -36,22 +36,22 @@
   window.confirm = () => false;
   window.prompt = () => null;
 
-  // Windows' own windows: printing, choosing files, the browser.
+  // Windows' own windows: printing, choosing files and colors, the browser.
   window.print = () => { window.dispatchEvent(new Event('beforeprint')); window.dispatchEvent(new Event('afterprint')); };
   window.open = () => null;
   delete window.showOpenFilePicker;
   delete window.showSaveFilePicker;
   delete window.showDirectoryPicker;
   const click = HTMLElement.prototype.click;
-  HTMLInputElement.prototype.click = function () { if (this.type !== 'file') click.call(this); };
+  HTMLInputElement.prototype.click = function () { if (this.type !== 'file' && this.type !== 'color') click.call(this); };
   HTMLInputElement.prototype.showPicker = () => {};
   window.addEventListener('click', (e) => {
-    if (e.target instanceof Element && e.target.closest('input[type=file], a[target=_blank]')) e.preventDefault();
+    if (e.target instanceof Element && e.target.closest('input[type=file], input[type=color], a[target=_blank]')) e.preventDefault();
   }, true);
 
   // Tauri's own window commands that would come to the front, cover the screen, open another window
   // or rename this one. Tauri sends each command as a request, answered here as Tauri answers an error.
-  const refused = /^plugin:(webview\|create_webview(_window)?|window\|(create|set_focus|set_fullscreen|set_simple_fullscreen|set_always_on_top|set_always_on_bottom|set_title|request_user_attention|unminimize|minimize|maximize|toggle_maximize|internal_toggle_maximize))$/;
+  const refused = /^plugin:(webview\|(create_webview(_window)?|print)|window\|(create|set_focus|set_fullscreen|set_simple_fullscreen|set_always_on_top|set_always_on_bottom|set_title|request_user_attention|unminimize|minimize|maximize|toggle_maximize|internal_toggle_maximize))$/;
   const send = window.fetch;
   window.fetch = function (to, options) {
     const url = String(to?.url ?? to);
