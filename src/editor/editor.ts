@@ -74,7 +74,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
-import { arrowClash, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, onePairMore, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, onePairMore, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { chargesByAtoms, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
@@ -3682,11 +3682,22 @@ export class Editor {
     return made;
   }
 
-  /** The charges of the structures these arrows join go by their own atoms (the + of R–OH2+ by the O), clear of the arrows. */
+  /** The charges of the structures these arrows join go by their own atoms (the + of R–OH2+ by the O), clear of the arrows; an arrow still close by one is drawn round it. */
   private chargesByArrows(ids: number[]): void {
     const doc = this.doc, joined = new Set<number>();
     for (const r of ids.map((id) => doc.arrows.get(id))) for (const at of [r?.pin?.tail, r?.pin?.head]) for (const id of at?.ref ?? []) if (doc.atoms.has(id) && !joined.has(id)) for (const x of doc.fragmentOf(id)) joined.add(x);
-    chargesByAtoms(doc, this.measure(), joined);
+    const m = this.measure(), room = 0.25 * doc.style.bondLength;
+    chargesByAtoms(doc, m, joined);
+    const signs = [...doc.shapes.values()].filter((s) => signReach(doc, s) > 0 && symbolShown(doc, s)).map((s) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2, r: signReach(doc, s) }));
+    const gap = (r: Arrow) => { const pts = arrowPath(r, 28); return Math.min(room, ...signs.map((s) => Math.min(...pts.map((p) => dist(p, s))) - s.r)); };
+    for (const id of ids) {
+      const r = doc.arrows.get(id), was = r && signs.length ? gap(r) : room;
+      if (!r || was >= room) continue;
+      const push = cleanUpArrow(doc, m, r), next = push && { ...r, ...this.pushPatch(r, push) };
+      // (bent the way it was drawn, and only where that does leave more room)
+      if (!push || !next || headBend(next) !== headBend(r) || gap(next) < was + 0.04 * doc.style.bondLength || arrowClash(doc, m, next) > arrowClash(doc, m, r) + 0.1) continue;
+      doc.updateArrow(id, { ...this.pushPatch(r, push), pin: pushPins(doc, push) });
+    }
   }
 
   /** Draws the lone pair an arrow starts from, stuck to its atom, where none was drawn (PushArrow.pair). */

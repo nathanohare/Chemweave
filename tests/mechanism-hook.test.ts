@@ -8,10 +8,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow, type Shape } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { RADICAL_DOT } from '../src/render/radical-dots';
-import { arrowClash, arrowGaps, arrowPath, arrowRules, bondMiddle, isSBez, pushArrow, PAIR_SIZE, pushPins, SMALL_HEAD, symbolAt, type PushArrow, type PushEnd } from '../src/chem/mechanism';
+import { arrowClash, arrowGaps, arrowPath, arrowRules, bondMiddle, isSBez, pushArrow, PAIR_SIZE, pushPins, signReach, SMALL_HEAD, symbolAt, symbolPin, symbolSpot, type PushArrow, type PushEnd } from '../src/chem/mechanism';
+import type { Measure } from '../src/editor/arrange';
 import { inkDistance, inkReach } from '../src/chem/label-ink';
 import { chargesByAtoms } from '../src/chem/charge-signs';
-import { mapCurve, mirrorBend } from '../src/chem/pins';
+import { makePin, mapCurve, mirrorBend } from '../src/chem/pins';
 import { arrowEllipse, arrowEllipseFrame, ellipseArrow } from '../src/objects';
 import { nativeDrawing, nativeDrawingText } from '../src/io/clipboard';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
@@ -213,6 +214,71 @@ describe('fishhook arrows', () => {
     expect(Math.min(...pts.map((p) => dist(p, spot))) - RADICAL_DOT).toBeGreaterThan(0.1 * L);
     // the line, carried back from its start, runs through the dot
     expect(off(sub(pts[3], pts[0]), sub(r.tail, spot))).toBeLessThan(20);
+  });
+});
+
+describe('arrows and charges', () => {
+  /** A borate's B with an O–O above it and a chain to its right, as in the oxidation of an alkylborane. */
+  const borate = (more: object = {}) => build((at, join) => {
+    const b = at(0, 0, 5, { charge: -1, ...more }), c = at(0.87, -0.5), o = at(0, 1, 8);
+    join(c, at(1.73, 0)); join(b, o); join(o, at(0, 2, 8));
+    return { b, o, bc: join(b, c) };
+  });
+  /** The space between the drawn edge of the boron's sign and an arrow. */
+  const space = (doc: Doc, id: number) => {
+    const s = [...doc.shapes.values()].find((x) => /Minus/.test(x.symbol ?? ''))!, c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+    return Math.min(...arrowPath(doc.arrows.get(id)!, 100).map((p) => dist(p, c))) - signReach(doc, s);
+  };
+  const circle = (doc: Doc, b: number, m: Measure) => doc.edit('circle', () => {
+    const s = doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', ...((c) => ({ x1: c.x - 2.25, y1: c.y - 2.25, x2: c.x + 2.25, y2: c.y + 2.25 }))(symbolSpot(doc, m, b, [], 4.5).at) });
+    doc.updateShape(s.id, { pin: symbolPin(doc, s) });
+  });
+
+  it.each(['plain', 'circled'])('an arrow drawn past a %s charge leaves a wide space round it', (kind) => {
+    const { doc, b, o, bc } = borate(kind === 'circled' ? { hideCharge: true } : {}), ed = editor(doc);
+    if (kind === 'circled') circle(doc, b, ed.measure());
+    let id = 0;
+    doc.edit('arrow', () => { id = ed.addPushArrow(pushArrow(doc, ed.measure(), bond(bc), atom(o), { addPair: true })!, { headStyle: 'full' }).id; });
+    expect(space(doc, id)).toBeGreaterThan(0.2 * L);
+  });
+
+  it.each(['plain', 'circled'])('Clean Up Arrow takes an arrow drawn over a %s charge off it, in one step', (kind) => {
+    const { doc, b, o, bc } = borate({ hideCharge: true }), ed = editor(doc);
+    circle(doc, b, ed.measure());
+    if (kind === 'plain') doc.edit('plain', () => { for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { symbol: 'Minus' }); });
+    const s = [...doc.shapes.values()][0], B = doc.atoms.get(b)!, C = doc.atoms.get(doc.bonds.get(bc)!.a2)!, O = doc.atoms.get(o)!;
+    // from the bond through the sign to the O
+    const tail = { x: (B.x + C.x) / 2 + 1, y: (B.y + C.y) / 2 - 1.8 }, head = { x: O.x + 0.4 * L, y: O.y + 0.1 * L };
+    const id = doc.edit('bad', () => doc.addArrow({ ...LOOK, tail, head, sweep: 0, bez: [{ x: 0.5, y: 0 }], pin: { tail: makePin(doc, 'bond', [b, C.id], tail)!, head: makePin(doc, 'atom', [o], head)! } }).id);
+    doc.edit('onto it', () => { const at = arrowPath(doc.arrows.get(id)!, 100)[30], r = (s.x2 - s.x1) / 2; doc.updateShape(s.id, { x1: at.x - r, y1: at.y - r, x2: at.x + r, y2: at.y + r }); });
+    expect(space(doc, id)).toBeLessThan(0);
+    const before = JSON.stringify(doc.arrows.get(id));
+    ed.sel.arrows = new Set([id]);
+    expect(ed.cleanUpArrows()).toBe(1);
+    expect(space(doc, id)).toBeGreaterThan(0.15 * L);
+    doc.undo();
+    expect(JSON.stringify(doc.arrows.get(id))).toBe(before);
+  });
+
+  it('a circled charge on a neighboring atom\'s letter moves to a clear corner, but one an arrow starts from stays', () => {
+    const { doc, b, n } = build((at, join) => {
+      const b = at(0, 0, 7, { charge: -1, hideCharge: true }), n = at(0.75, 0.75, 8);
+      join(b, at(-1, 0));
+      return { b, n };
+    });
+    const B = doc.atoms.get(b)!, m = plainMeasure(doc), size = 4.5;
+    const at = symbolAt(doc, m, b, norm(sub(doc.atoms.get(n)!, B)), size);
+    const s = doc.edit('s', () => { const x = doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 }); doc.updateShape(x.id, { pin: makePin(doc, 'atom', [b], at)! }); return x.id; });
+    doc.edit('near', () => doc.updateAtom(n, { x: at.x + 5, y: at.y - 5 }));
+    doc.edit('back', () => doc.updateShape(s, { x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 }));
+    const middle = () => { const x = doc.shapes.get(s)!; return { x: (x.x1 + x.x2) / 2, y: (x.y1 + x.y2) / 2 }; };
+    doc.edit('from it', () => doc.addArrow({ ...LOOK, tail: { x: at.x + 1, y: at.y + 4 }, head: { x: at.x + 40, y: at.y + 20 }, sweep: 1 }));
+    const was = middle();
+    doc.edit('tidy', () => chargesByAtoms(doc, m, [b]));
+    expect(dist(middle(), was)).toBeLessThan(0.01);
+    doc.edit('no arrow', () => { for (const r of [...doc.arrows.keys()]) doc.removeArrow(r); chargesByAtoms(doc, m, [b]); });
+    expect(dist(middle(), was)).toBeGreaterThan(0.2 * L);
+    expect(dist(middle(), B)).toBeLessThan(L);
   });
 });
 

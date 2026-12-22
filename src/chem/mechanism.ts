@@ -1140,22 +1140,24 @@ function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: bool
 interface ClashScene {
   atoms: { a: Atom; boxes: Rect[] }[];
   bonds: [Atom, Atom, Bond][];
-  symbols: Vec[];
+  /** Each symbol's middle, and how far a charge's sign reaches from it as drawn (0 for lone pairs and dots, and the rest). */
+  symbols: (Vec & { r: number })[];
   /** Charges that make way for a new arrow, but are better left where they are. */
-  soft: Vec[];
+  soft: (Vec & { r: number })[];
 }
 
 /** The atoms, bonds and symbols drawn within 1.5 bond lengths of a rectangle. */
 function clashScene(doc: Doc, m: Measure, r: Rect, making = false): ClashScene {
   const pad = 1.5 * doc.style.bondLength;
-  const soft: Vec[] = [];
+  const soft: ClashScene['soft'] = [];
+  const spot = (s: Shape) => ({ ...shapeCentre(s), r: signReach(doc, s) });
   const near = (p: Vec) => p.x > r.x1 - pad && p.x < r.x2 + pad && p.y > r.y1 - pad && p.y < r.y2 + pad;
   return {
     atoms: [...doc.atoms.values()].filter((a) => near(a) && atomDrawn(doc, a.id)).map((a) => ({ a, boxes: m.atomBoxes(a) })),
     bonds: [...doc.bonds.values()].map((b): [Atom, Atom, Bond] => [doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, b]).filter(([p, q]) => (near(p) || near(q)) && atomDrawn(doc, p.id) && atomDrawn(doc, q.id)),
     symbols: [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && !s.hidden && !s.ole?.hidden && near(shapeCentre(s)) && !symbolAtom(doc, s).unseen
       // (a charge's sign placed for its atom makes way for a new arrow: chargesByAtoms)
-      && !(making && placedSign(doc, m, s) !== null && soft.push(shapeCentre(s)))).map(shapeCentre),
+      && !(making && placedSign(doc, m, s) !== null && soft.push(spot(s)))).map(spot),
     soft,
   };
 }
@@ -1198,12 +1200,12 @@ export function pathClash(doc: Doc, m: Measure, pts: Vec[], tail: Vec, head: Vec
       hurt(distToSegment(p, p1, p2), 0.1 * L);
     }
     // (right by the lone pair it starts from is where it should be)
-    for (const c of symbols) hurt(dist(p, c), o.drawn || dist(c, tail) < 0.3 * L ? 0.1 * L : 0.18 * L);
+    for (const c of symbols) hurt(dist(p, c) - c.r, o.drawn || dist(c, tail) < 0.3 * L ? 0.1 * L : 0.18 * L);
   }
-  for (const c of all.soft) if (near(c)) bad += 0.7 * Math.max(0, 1 - Math.min(...pts.map((p) => dist(p, c))) / (0.4 * L));
+  for (const c of all.soft) if (near(c)) bad += 0.7 * Math.max(0, 1 - (Math.min(...pts.map((p) => dist(p, c))) - c.r) / (0.4 * L));
   // its head clear of drawn lone pairs, dots and signs
   const neck = [head, ...pts.filter((p) => dist(p, head) < 0.3 * L)];
-  if (!o.drawn) for (const c of symbols) { const g = Math.min(...neck.map((p) => dist(p, c))); if (g < 0.24 * L && dist(c, tail) > 0.3 * L) bad += 2 * ((0.24 * L - g) / (0.24 * L)) ** 2; }
+  if (!o.drawn) for (const c of symbols) { const g = Math.min(...neck.map((p) => dist(p, c))) - c.r; if (g < 0.24 * L && dist(c, tail) > 0.3 * L) bad += 2 * ((0.24 * L - g) / (0.24 * L)) ** 2; }
   // other arrows: keep off their lines, and keep the head off their heads (where two would show as one)
   const hurt = (gap: number, want: number, k = 1) => { if (gap < want) bad += k * ((want - gap) / want) ** 2; };
   for (const o of otherArrows(doc)) {
@@ -1624,14 +1626,22 @@ export function signAt(doc: Doc, m: Measure, id: number, dir: Vec, size: number,
   return add(byLabel(doc, m, id, dir, size), mul(dir, (out - 0.2 * Math.abs(dir.x * dir.y)) * L));
 }
 
-/** The atom whose charge this Plus or Minus sign is, where the sign is still where it was put for that atom (not moved by hand), else null. */
+/** How far a charge's sign reaches from its middle as drawn, its circle too (0 for any other symbol). */
+export function signReach(doc: Doc, s: Shape): number {
+  const d = Math.min(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)), lw = doc.style.lineWidth;
+  return s.symbol === 'CirclePlus' || s.symbol === 'CircleMinus' ? (4 * d) / 9 + 0.8 * lw : s.symbol === 'Plus' || s.symbol === 'Minus' ? ((4 * d) / 9 + lw) / 2 : 0;
+}
+
+/** The atom whose charge this sign, circled or not, is, where the sign is still where it was put for that atom (not moved by hand), else null. */
 export function placedSign(doc: Doc, m: Measure, s: Shape): number | null {
-  if (s.kind !== 'symbol' || (s.symbol !== 'Plus' && s.symbol !== 'Minus') || s.pin?.on !== 'atom') return null;
-  const id = s.pin.ref[0], a = doc.atoms.get(id);
-  if (!a?.hideCharge || a.charge !== (s.symbol === 'Plus' ? 1 : -1)) return null;
+  const circled = s.symbol === 'CirclePlus' || s.symbol === 'CircleMinus';
+  if (s.kind !== 'symbol' || (!circled && s.symbol !== 'Plus' && s.symbol !== 'Minus')) return null;
+  const id = s.pin?.on === 'atom' ? s.pin.ref[0] : circled ? pairOwner(doc, s) : null, a = id === null ? undefined : doc.atoms.get(id);
+  if (id === null || !a?.hideCharge || a.charge !== (s.symbol === 'Plus' || s.symbol === 'CirclePlus' ? 1 : -1)) return null;
   const c = shapeCentre(s), size = Math.abs(s.x2 - s.x1);
   const step = Math.round(angleOf(sub(c, a)) / (15 * DEG)) * 15 * DEG;
-  return SIGN_OUT.some((out) => dist(c, signAt(doc, m, id, fromAngle(step), size, out)) < 0.02 * doc.style.bondLength) ? id : null;
+  const put = [...SIGN_OUT.map((out) => signAt(doc, m, id, fromAngle(step), size, out)), ...(circled ? [symbolAt(doc, m, id, fromAngle(step), size)] : [])];
+  return put.some((p) => dist(c, p) < 0.02 * doc.style.bondLength) ? id : null;
 }
 
 /** The centre of a symbol `size` across on an atom, in direction `dir` from it, just clear of its label. */

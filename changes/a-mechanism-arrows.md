@@ -4,6 +4,7 @@ Changed: Canvas: a fishhook arrow from an unpaired electron starts a small space
 Changed: Canvas: the curved arrow tools light up and snap only to places an arrow can start (a lone pair, a bond, or an unpaired electron for a fishhook) and end. Hold Alt to draw one anywhere.
 Changed: Canvas: lone pairs clicked onto an atom stay evenly spaced (two 120° apart where there is room, three at right angles) and the same short way from the atom's letters, never past its hydrogens. One you have moved stays where it is.
 Changed: Canvas: when a mechanism arrow or lone pair is drawn, a charge that sits after the hydrogens of its label or in the way moves to a corner of the atom that has it, above it at the right where there is room. You can drag it elsewhere.
+Changed: Canvas: a mechanism arrow leaves a wide space round a charge, plain or circled. Where one is in the way, drawing the arrow or Clean Up Arrow goes round it or moves the charge to a clear corner of its atom. A charge you have moved stays.
 Changed: Canvas: Draw Next Intermediate leaves lone pairs off neutral atoms, unless the starting structure shows some that no arrow starts from.
 Added: Canvas: a mechanism arrow started at an atom with no lone pair drawn adds the lone pair it starts from. To start arrows at a minus charge instead, check Allow arrows to start from a minus charge in Edit ▸ Settings ▸ Structure Drawing.
 Fixed: Canvas: an arrow or symbol stuck to a nitrile, alkyne or other straight part of a structure no longer jumps to the other side when the structure moves.
