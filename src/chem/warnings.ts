@@ -289,7 +289,9 @@ const LONE_BOND = 'A single bond on its own reads as ethane. If it is meant as a
 const PART_AROMATIC = 'This aromatic bond counts as a single bond, because it is not in a complete aromatic ring. Make every bond of the ring aromatic, or draw double bonds.';
 const LONE_AROMATIC_RING = 'This ring is drawn aromatic but counts as single bonds, because its atoms can\'t each have a double bond. Give it its charge, or bond a metal to its middle.';
 const NOT_AROMATIC_RING = 'This ring is drawn aromatic but counts as single bonds, because its atoms can\'t each have a double bond. Draw its single and double bonds instead.';
-const RING_ON_LINES = 'This ring is drawn aromatic but counts as single bonds, so its hydrogens are wrong. Bond the metal to the middle of the ring instead of to its atoms.';
+const LIGAND_ON_LINES = 'This ligand is drawn aromatic but counts as single bonds, so its hydrogens are wrong. Bond the metal to its middle instead of to its atoms.';
+/** The largest ring looked for through an aromatic bond that is in no aromatic ring: larger ones are too slow to look for in a big drawing. */
+const PART_RING_LIMIT = 24;
 
 /** Whether an aromatic bond is drawn as one line, with no circle in its ring to say what it is (a file's ring with one has both). */
 const looksPlain = (b: Bond) => !!b.plain && !b.circle;
@@ -341,7 +343,7 @@ function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
   const ofAromatic = (id: number) => (doc.adj.get(id) ?? []).some((n) => {
     const b = doc.bonds.get(n)!;
     if (b.order === 2) return !!doc.ringThroughBond(n);
-    return b.order === 1.5 && (written.has(n) || onMetal(b) || (!single.has(n) && aromaticBondInRing(doc, n)));
+    return b.order === 1.5 && (written.has(n) || (aromaticBondInRing(doc, n) && (onMetal(b) || !single.has(n))));
   });
   const covalent = (b: Bond) => !outsideValence(b) && !isMetalAtom(doc.atoms.get(b.a1)) && !isMetalAtom(doc.atoms.get(b.a2));
   const seen = new Set<number>();
@@ -350,7 +352,7 @@ function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
     if (!aromaticBondInRing(doc, b.id)) {
       if (onMetal(b) && rightOnMetal(b.a1) && rightOnMetal(b.a2)) continue;
       // (one in a ring that is aromatic only part of the way around is warned about, beside a benzene ring too)
-      if ((!ofAromatic(b.a1) && !ofAromatic(b.a2)) || doc.ringThroughBond(b.id, doc.bonds.size + 1, covalent)) out.set(b.id, PART_AROMATIC);
+      if ((!ofAromatic(b.a1) && !ofAromatic(b.a2)) || doc.ringThroughBond(b.id, PART_RING_LIMIT, covalent)) out.set(b.id, onMetal(b) ? LIGAND_ON_LINES : PART_AROMATIC);
       continue;
     }
     if (seen.has(b.id)) continue;
@@ -372,7 +374,7 @@ function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
     // (one odd ring of atoms with room for a double bond, Cp or a tropylium ring: a charge or a metal is what it lacks)
     const lacksCharge = system.size === atoms.size && atoms.size % 2 === 1
       && [...atoms].every((a) => doc.degree(a) <= 3 && !(doc.adj.get(a) ?? []).some((n) => doc.bonds.get(n)!.order >= 2));
-    out.set(first, [...lines.values()].some((k) => k >= 2) ? RING_ON_LINES : lacksCharge ? LONE_AROMATIC_RING : NOT_AROMATIC_RING);
+    out.set(first, [...lines.values()].some((k) => k >= 2) ? LIGAND_ON_LINES : lacksCharge ? LONE_AROMATIC_RING : NOT_AROMATIC_RING);
   }
   return out;
 }

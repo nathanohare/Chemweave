@@ -95,8 +95,22 @@ describe('the warning on aromatic bonds that count as single', () => {
     ];
     for (const [name, { doc, ids }, to, warned] of cases) {
       const fe = doc.edit('Draw', () => { const m = doc.addAtom(100, 140, 26).id; for (const i of to) doc.addBond(m, ids[i]); return m; });
-      expect([name, warnings(doc)]).toEqual([name, warned ? [expect.stringMatching(/Bond the metal to the middle of the ring/)] : []]);
+      expect([name, warnings(doc)]).toEqual([name, warned ? [expect.stringMatching(/Bond the metal to its middle/)] : []]);
       expect(doc.degree(fe)).toBe(to.length);
+    }
+  });
+  it('is on an allyl with lines from a metal, unless they give each carbon its hydrogens', () => {
+    // [a CH3 on the middle carbon, the number of its three carbons with a line, the bonds warned about]
+    const cases: [boolean, number, number][] = [[false, 3, 0], [true, 3, 2], [false, 2, 1]];
+    for (const [methyl, lines, warned] of cases) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const [a, b, c] = [0, 1, 2].map((i) => doc.addAtom(100 + 12 * i, 100 + 7 * (i % 2)).id), fe = doc.addAtom(112, 130, 26).id;
+        doc.addBond(a, b, 1.5); doc.addBond(b, c, 1.5);
+        [a, b, c].slice(0, lines).forEach((x) => doc.addBond(fe, x));
+        if (methyl) doc.addBond(b, doc.addAtom(112, 80).id);
+      });
+      expect([methyl, lines, warnings(doc).length]).toEqual([methyl, lines, warned]);
     }
   });
   it('comes when a fused ligand on the middle of its ring is split into lines, as its formula changes', () => {
