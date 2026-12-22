@@ -258,7 +258,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     // what they are called: in the table; or by place, in one that nobody has. (One numbered by place that the history doesn't know: another program had changed it, and that says nothing)
     let ids = g.ids;
     if (!parts?.row?.length && !parts?.col?.length) ids ??= { rows: g.rows.map((_, i) => String(i)), cols: g.cols.map((_, i) => String(i)) };
-    else if (ids?.from !== undefined && ids.from !== s.firstMark(item) && !(isByPlace({ rows: partsOf(cur.rows), cols: partsOf(cur.cols) }) && ids.from === markOf(cur.cells))) ids = null;
+    else if (ids?.from !== undefined && !s.isNumberedAs(item, ids) && !(isByPlace({ rows: partsOf(cur.rows), cols: partsOf(cur.cols) }) && ids.from === markOf(cur.cells))) ids = null;
     const colIds = ids?.cols, colKeys: (string | null)[] = colIds ? colIds.map((x) => (cur.cols.includes(`${item}@c/${x}`) ? `${item}@c/${x}` : null)) : columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, heads).map((i) => (i === null ? null : cur.cols[i]));
     const column = (key: string): number => cur.cols.indexOf(key);
     const movedCols = movedIn(cur.cols, colKeys.filter((k) => k !== null));

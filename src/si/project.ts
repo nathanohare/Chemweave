@@ -1409,7 +1409,7 @@ export class SiProject {
           else { delete next[k]; if (k !== IDS_KEY) delete table[k]; }
         }
         // (none in the file, of other rows than the editor had: numbered as they are there)
-        if (isRowsKept && !Object.hasOwn(disk, IDS_KEY) && !same(disk.rows, base.rows)) { delete table[IDS_KEY]; tableIds(table); }
+        if (isRowsKept && !Object.hasOwn(disk, IDS_KEY) && !same(disk.rows, base.rows)) { delete table[IDS_KEY]; tableIds(table); next[IDS_KEY] = table[IDS_KEY]; }
       }
       if (caption !== undefined) next[CAPTION_KEY] = caption;
       else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];

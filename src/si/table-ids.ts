@@ -7,7 +7,8 @@
 // be another row's. So they are written with a mark of the table they are of (`of`): in one that
 // says anything else they count for nothing, and its rows are told by what they say
 // (merge/tables.ts). Numbers by place come with a mark of the table that was numbered (`from`): only
-// if the history knows that very table are they its rows (merge/record.ts).
+// if the history knows that very table are they its rows (merge/record.ts). Whoever records a save
+// writes the files from what everyone's changes give then: that has the history's own IDs.
 
 import { IDS_KEY, idsIn, newId, type FiledIds, type TableIds } from './ids';
 import { parsePyJson, dumpPyJson } from './pyjson';
@@ -73,6 +74,6 @@ export function idsAfterPaste(name: string, had: TableIds, from: string[][], to:
   const colIds = give('c', had.cols, m, (j) => headed && isIn(j, at.c, end.c), (j) => cols[j], (j) => to.map((r) => r[j]), (j) => to.slice(0, heads).some((r) => !isEmptyCell(r[j])));
   // (values pasted into rows that say more than that: they are the same rows. Only whole rows can be others)
   const isWhole = [from, to].every((l) => l.slice(at.r, end.r + 1).every((r) => r.every((t, j) => isIn(j, at.c, end.c) || isEmptyCell(t))));
-  const names = namesIn(to, heads), rows = isWhole ? rowsOf(from, to, colIds.map((id) => { const i = had.cols.indexOf(id); return i < 0 ? null : i; }), [heads, heads]) : [];
+  const names = isWhole ? namesIn(to, heads) : [], rows = isWhole ? rowsOf(from, to, colIds.map((id) => { const i = had.cols.indexOf(id); return i < 0 ? null : i; }), [heads, heads]) : [];
   return { cols: colIds, rows: give('r', had.rows, to.length, (i) => isWhole && i >= heads && isIn(i, at.r, end.r), (i) => rows[i] ?? null, (i) => to[i], (i) => names.some((c) => !isEmptyCell(to[i][c]))) };
 }

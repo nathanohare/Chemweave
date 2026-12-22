@@ -205,6 +205,10 @@ it('a large paste of other rows is quick', () => {
   const t = { id: 't', columns: ['left', 'left'], header_rows: 1, rows: cells(['Compound', 'Yield'], ...Array.from({ length: 4000 }, (_, i) => [`Compound ${i}`, `${i}`])) }, from = performance.now();
   pasteCells(t, 1, 0, cells(...Array.from({ length: 4000 }, (_, i) => [`${i * 7}.5`, `${i * 3}.1`])));
   expect(performance.now() - from).toBeLessThan(5000);
+  // (one cell of a wide one: nothing is looked for)
+  const wide = { id: 't', columns: Array(14).fill('left'), header_rows: 1, rows: cells(...Array.from({ length: 4000 }, (_, i) => Array.from({ length: 14 }, (_x, j) => `${(i * (j + 3)) % 60}`))) }, then = performance.now();
+  pasteCells(wide, 5, 5, cells(['1']));
+  expect(performance.now() - then).toBeLessThan(1000);
 });
 
 describe('a row that is made another one while someone types in it', () => {
@@ -304,6 +308,52 @@ it('so does what comes back in a field, a note under a table and a paragraph', (
     s.get(...(order ? [c, a] : [a, c]));
     expect([get(shared(s)), s.open.map((o) => o.other ?? '').join()]).toEqual([expect.stringContaining('yellow oil'), expect.stringContaining('white solid')]);
   }
+});
+
+it('so does a part of a field that was cleared, whatever else is in it', () => {
+  // (as the app leaves them: a unit, a method or another part stays)
+  const WAYS: [string, string, Record<string, unknown>][] = [['yield', 'percent', { mass: '', mass_unit: 'mg' }], ['yield', 'percent', { mass: '5', mass_unit: 'mg' }], ['hrms', 'found', { ionization: 'ESI', adduct: '[M+H]+' }], ['physical_state', 'text', { typed: false }]];
+  for (const [name, part, rest] of WAYS) for (const empty of ['', '  ']) for (const order of [0, 1]) {
+    const set = (p: Person, x: string): Person => p.compound(C, (o) => { o.values[name] = { [part]: x, ...rest }; }).save();
+    const [x] = team(fixture(), 'x'), [a, c, s] = team(set(x, '').files, 'a', 'c', 's');
+    set(c, 'first typed'); set(c, empty); a.get(c); set(a, 'typed after'); undo(c);
+    s.get(...(order ? [c, a] : [a, c]));
+    expect([read(shared(s), C).values[name][part], s.open.map((o) => o.other ?? '').join()], `${name} ${empty}`).toEqual(['typed after', expect.stringContaining('first typed')]);
+  }
+});
+
+it('IDs of a table that was changed in Chemweave before it was shared count, also after more changes', () => {
+  for (const before of [(t: Table) => insertRow(t, 3), type(2, 1, '9')]) {
+    const [x] = team(withTable(['Substrate', 'Yield'], ['Toluene', ''], ['Benzene', '']), 'x');
+    const files = new Person('y', x.json(x.path(TEXT, TABLE), inApp(before)).files).files;
+    expect(table(files).chemweave_ids.from).toBeTypeOf('string');
+    for (const order of [0, 1]) {
+      const [a, b, s] = team(files, 'a', 'b', 's');
+      edit(a, type(1, 0, 'Mesitylene')); edit(b, type(1, 1, '85'));
+      s.get(...(order ? [b, a] : [a, b]));
+      expect([textsOf(shared(s))[1], s.open.map((o) => o.kind)]).toEqual([['Mesitylene', '85'], ['check']]);
+    }
+  }
+});
+
+it('what a table’s rows and columns are called is read as it was written, and not after another program changed it', async () => {
+  const folder = new MemoryFolder(); folder.files = new Map(fixture());
+  const p = await SiProject.open(folder), s = p.sections.find((x) => x.id === TEXT)!, id = 't-1ece4eb2', path = [...folder.files.keys()].find((k) => k.endsWith(TABLE))!;
+  const raw = (): Table => JSON.parse(new TextDecoder().decode(folder.files.get(path)));
+  const t = (await p.readTable(s, id))! as Table; insertRow(t, 1); await p.writeTable(s, t);
+  const { from, of, rows } = raw().chemweave_ids;
+  expect([typeof from, typeof of, rows.length]).toEqual(['string', 'string', t.rows.length]);
+  const again = (await p.readTable(s, id))! as Table;
+  expect(again.chemweave_ids).toEqual({ ...t.chemweave_ids, of });
+  // the editor saves it: the same rows, with the mark of what it says now
+  const base = JSON.parse(JSON.stringify(again)); again.rows[1][0].text = 'Typed'; await p.saveTableEdits(s, id, again, undefined, base);
+  expect(raw().chemweave_ids).toMatchObject({ from, rows }); expect(raw().chemweave_ids.of).not.toBe(of);
+  // another program turns the rows around, and the editor, which had them as they were, saves only how a column is aligned
+  const mine = (await p.readTable(s, id))! as Table, was = JSON.parse(JSON.stringify(mine)), other = raw(); other.rows.push(...other.rows.splice(1, 1)); folder.files.set(path, new TextEncoder().encode(JSON.stringify(other)));
+  expect((await p.readTable(s, id))!.chemweave_ids).toBeUndefined();
+  mine.columns = ['right', ...mine.columns.slice(1)]; await p.saveTableEdits(s, id, mine, undefined, was);
+  expect(raw().chemweave_ids.rows).toEqual(raw().rows.map((_: unknown, i: number) => String(i)));
+  expect((await p.readTable(s, id))!.chemweave_ids).toEqual(raw().chemweave_ids);
 });
 
 it('a whole row copied leaves the others, and the one it is a copy of, what they were', () => {

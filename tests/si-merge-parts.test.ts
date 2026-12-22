@@ -393,6 +393,17 @@ describe('rare orders of doing and going back', () => {
     reply('anew')(a); a.save(); sync(s, a, b);
     expect([holds(s, 'unseen'), holds(s, 'anew'), lostIn(s.h.state)]).toEqual([true, true, []]);
   });
+  it('nor the one that a colleague who had the deletion made there', () => {
+    for (const choice of ['accept', 'reject'] as const) for (const turn of [0, 1]) {
+      const [a, b, c, s] = team('a', 'b', 'c', 's');
+      flagged(a, 'ONE'); reply('first')(a); a.save(); sync(s, a, b, c);
+      reply('unseen')(a); a.save();
+      b.json(FLAGS, (o) => { delete o.threads[ON]; }).compound(C, (o) => { delete o.flags.yield; }).save(); c.get(b); flagged(c, 'ANEW').save();
+      sync(s, ...(turn ? [a, b, c] : [c, b, a]));
+      a.decide(a.open.find((x) => x.kind === 'deleted')!, choice); sync(s, a, b, c);
+      for (const p of [s, a, b, c]) expect([holds(p, 'ANEW'), lostIn(p.h.state)]).toEqual([true, []]);
+    }
+  });
   it('a deletion of a comment that is accepted does not take the one that the same person made there since', () => {
     for (const choice of ['accept', 'reject'] as const) {
       const [a, b, s] = team('a', 'b', 's');

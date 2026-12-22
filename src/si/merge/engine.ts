@@ -247,13 +247,22 @@ function* piecesIn(key: string, kind: Kind, text: string): Generator<[string, st
 export const isEmptyList = (text: string): boolean => text.startsWith('{') && (() => { const v = jsonValue(text).v; return Array.isArray(v) && !v.length; })();
 const isBlank = (cell: string | null): boolean => { if (cell === null || cell === '-') return true; const x = (parsePyJson(cell) as unknown[])[0], none = (y: unknown): boolean => y === null || y === ''; return none(x) || (isObj(x) && Object.values(x).every(none)); };
 const TYPED: ReadonlySet<Reg['type']> = new Set(['cell', 'value', 'line', 'para']);
-/** Whether nothing is typed in a version of something people type in. */
-function isEmpty(v: Ver): boolean {
-  if (v.value === null || v.reg.type === 'cell') return isBlank(v.value);
-  if (v.reg.type === 'para') return !v.value.trim();
-  if (!/^[[{]/.test(v.value)) return false;
-  const none = (x: unknown): boolean => x === null || x === '' || (typeof x === 'object' && Object.values(x).every(none));
-  return none(parsePyJson(v.value));
+const isNone = (x: unknown): boolean => x === null || x === undefined || x === false || (typeof x === 'string' ? !x.trim() : typeof x === 'object' && Object.values(x).every(isNone));
+/** What a version of something people type in says (a cell and a field parsed). */
+function typedIn(v: Ver): unknown {
+  if (v.value === null) return null;
+  return v.reg.type === 'cell' ? (v.value === '-' ? null : (parsePyJson(v.value) as unknown[])[0]) : v.reg.type !== 'para' && /^[[{]/.test(v.value) ? parsePyJson(v.value) : v.value;
+}
+/** Whether `now` is `was` with some of what was typed in it taken out, and nothing else put there (a unit, a method or another part may have stayed). */
+function isCleared(was: Ver, now: Ver): boolean {
+  let gone = false;
+  const look = (a: unknown, b: unknown): boolean => {
+    if (isObj(a) && isObj(b)) return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => look(Object.hasOwn(a, k) ? a[k] : undefined, Object.hasOwn(b, k) ? b[k] : undefined));
+    if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) return a.every((x, i) => look(x, b[i]));
+    if (isNone(b)) { gone ||= !isNone(a) && a !== true; return true; }
+    return JSON.stringify(a) === JSON.stringify(b);
+  };
+  return look(typedIn(was), typedIn(now)) && gone;
 }
 /** What the comment of a resolved thread said, as text ('': it has none). */
 export const flagIn = (resolved: string): string => { const x = parsePyJson(resolved); return isObj(x) && x.flag ? dumpPyJson([x.flag]) : ''; };
@@ -285,9 +294,15 @@ export class State {
   /** The mark (table-ids.ts) of a table as it first was, if its rows and columns were numbered by place then. */
   firstMark(item: string): string | null {
     const p = this.file(regOf(item)!.file)?.parts.get(item), firstOf = (key: string): Ver | undefined => this.versions(key)[0];
-    const began = Math.min(...(p?.row ?? []).map((k) => firstOf(k)?.ord ?? Infinity)), then = (key: string): string | null => { const v = firstOf(key); return v?.ord === began ? v.value : null; };
+    const began = (p?.row ?? []).reduce((m, k) => Math.min(m, firstOf(k)?.ord ?? Infinity), Infinity), then = (key: string): string | null => { const v = firstOf(key); return v?.ord === began ? v.value : null; };
     const [rows, cols] = [p?.row, p?.col].map((l) => (l ?? []).filter((k) => then(k) !== null).map((k) => regOf(k)!.part!).sort((a, b) => Number(a) - Number(b)));
     return isByPlace({ rows, cols }) ? markOf(rows.map((r) => cols.map((c) => then(`${item}@x/${r}/${c}`) ?? BLANK))) : null;
+  }
+  /** Whether IDs whose numbers are by place in the table with the mark `from` are the ones this history has: it began with that table, or with one that has them from there too, or knows a row or column that was added to that. */
+  isNumberedAs(item: string, ids: TableIds & { from?: string }): boolean {
+    const p = this.file(regOf(item)!.file)?.parts.get(item), first = this.start.get(item), isAdded = (id: string): boolean => id.startsWith('n');
+    const has = (l: readonly string[] | undefined, own: readonly string[]): boolean => { const added = new Set(own.filter(isAdded)); return added.size > 0 && (l ?? []).some((k) => added.has(regOf(k)!.part!)); };
+    return ids.from === this.firstMark(item) || (first?.kind === 'rows' && gridOf(first.value)?.ids?.from === ids.from) || has(p?.row, ids.rows) || has(p?.col, ids.cols);
   }
   version(key: string, entry: string): Ver | undefined { return this.#regs.get(key)?.find((v) => idOf(v) === entry); }
   file(key: string): FileParts | undefined { return this.#files.get(key); }
@@ -630,9 +645,9 @@ export class View {
     this.#heads.set(key, out);
     return out;
   }
-  /** Whether `h` was in a field or a cell that someone emptied and `v` was typed in then, while whoever emptied it took that back: both are put there. */
+  /** Whether `h` was in a field or a cell that someone cleared (or a part of it) and `v` was typed in then, while whoever emptied it took that back: both are put there. */
   #isPutBack(v: Ver, h: Ver): boolean {
-    return TYPED.has(v.reg.type) && !!v.entry && !v.over.includes(h) && v.over.every((x) => this.#back.has(x) && isEmpty(x) && x.over.includes(h) && this.s.versions(v.key).some((u) => u.undo === x && !this.#out.has(u) && apart(u.entry, v.entry))) && !isEmpty(v) && !isEmpty(h);
+    return TYPED.has(v.reg.type) && !!v.entry && !v.over.includes(h) && v.over.every((x) => this.#back.has(x) && x.over.includes(h) && isCleared(h, x) && this.s.versions(v.key).some((u) => u.undo === x && !this.#out.has(u) && apart(u.entry, v.entry))) && !isNone(typedIn(v));
   }
   /** The version there is of a register. */
   shown(key: string): Ver | undefined {
@@ -1037,8 +1052,8 @@ function conflictsOf(s: State): Conflict[] {
     // (one who knew deleted it too: that one waits)
     if (s.versions(d.key).some((v) => v.ord > d.ord && v.group?.contested && replaces(v, d) && s.view(v.entry!.who).shown(d.key) === v)) continue;
     const form = d.value !== null && d.reg.type !== 'in';
-    // (a field they typed in again, or flagged again, since: that is no part of it)
-    const others = g.with.filter((v) => v.undo || v.reg.type !== 'value' || !s.versions(v.key).some((x) => x.entry?.who === g.entry.who && !x.undo && x.value !== null && !all.isTakenBack(x) && replaces(x, v)));
+    // (a field that was typed in, or flagged, again since, by someone who had the deletion: that is no part of it)
+    const others = g.with.filter((v) => v.undo || v.reg.type !== 'value' || !s.versions(v.key).some((x) => !!x.entry && !x.undo && x.value !== null && !all.isTakenBack(x) && replaces(x, v)));
     const stays = (v: Ver): Put => { const x = all.shown(v.key); return x ? put(x) : [v.key, null, null]; };
     const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, of)), ...of.flatMap((v) => namesOf(v))])].sort();
     push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...of, ...others].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...of, ...others].map(stays) }, g.ord);
