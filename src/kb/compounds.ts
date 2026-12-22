@@ -306,7 +306,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
 function links(r: CompoundRecord): KbSource[] {
   return [
     { label: 'PubChem', url: `https://pubchem.ncbi.nlm.nih.gov/compound/${r.cid}` },
-    { label: 'EROS', url: `https://onlinelibrary.wiley.com/action/doSearch?AllField=${encodeURIComponent(r.name)}&SeriesKey=10.1002%2F047084289X` },
+    { label: 'EROS', url: `https://onlinelibrary.wiley.com/action/doSearch?AllField=${encodeURIComponent(r.name.replace(/ \([^()]*\)$/, ''))}&SeriesKey=10.1002%2F047084289X` },
   ];
 }
 
