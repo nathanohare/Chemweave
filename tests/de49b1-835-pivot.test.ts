@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // PivotTable cache kinds (batch 835, review of #1302): a label with two cache items (the number 1 and the
-// text "1") still reads back as one hidden item, and a filter showing that one label still names it.
+// text "1") reads back as one label when both are hidden, and a filter showing both names neither alone.
 
 import { describe, it, expect } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
@@ -34,10 +34,10 @@ describe('PivotTable cache kinds read back', () => {
   it('reads a hidden label with two cache items back once', () => {
     expect(roundTrip(pivot({ hidden: { Code: ['1'] } })).hidden.Code).toEqual(['1']);
   });
-  it('names the one label a filter shows, though it has two cache items', () => {
+  it('names no one item for a filter showing both items of a label (Excel would show the first alone)', () => {
     const { wb, s } = book();
     const pt = pivot({ rows: [], filters: ['Code'], hidden: { Code: ['2'] } });
-    expect(pivotParts(wb, s, pt, 1)!.table).toMatch(/<pageField fld="0" item="\d+"/);
+    expect(pivotParts(wb, s, pt, 1)!.table).toContain('<pageField fld="0" hier="-1"/>');
     expect(roundTrip(pt).hidden.Code).toEqual(['2']);
   });
 });

@@ -1,0 +1,9 @@
+Fixed: Knowledge Base: calcium silicate is CaSiO₃, 116.16, not a salt of twice that mass (230.29), mercurous nitrate is Hg₂(NO₃)₂, 525.19, not half of it, and zirconium oxychloride hexahydrate has its own formula, 286.21.
+Fixed: Knowledge Base: the names of potassium osmate dihydrate, monosodium glutamate monohydrate, antimony potassium tartrate trihydrate and potassium dihydrogen arsenate say which form the formula and molar mass are for. They named only the salt. P₄S₁₀ is phosphorus pentasulfide, and the record named Roundup is glyphosate's isopropylammonium salt.
+Fixed: Knowledge Base: palladium on carbon, carbon black, gentamicin, toxaphene, benzalkonium chloride and other mixtures have no formula or molar mass, as one component's or a model's was shown for the whole. Names that cover several isomers, such as citral, no longer have one isomer's structure.
+Fixed: Knowledge Base and Analysis panel: an ignition temperature is not shown as a flash point (dithianon, nickel hydroxide). Zinc acetate, emamectin and 1,5-diisopropylnaphthalene no longer have another compound's density, melting point or flash point.
+Fixed: Knowledge Base: lithium (6.94) and its compounds, such as lithium hydroxide (23.95) and lithium aluminum hydride (37.95), have their molar mass to two decimals. Some had whole numbers.
+Fixed: Knowledge Base: a structure search finds mercury(I) chloride, bromide and sulfate by their Hg–Hg bond, and pyridinium chlorochromate and dichromate as pyridinium salts.
+Fixed: Knowledge Base: 1,2-dimethoxyethane is in Physical Constants once, not twice under two names.
+Fixed: Knowledge Base: butyronitrile's flash point is 24 °C, not 76 °C, which was its °F reading.
+Fixed: Knowledge Base and Analysis panel: a flash point whose °F and °C disagree is left out when they are separated by a comma or "below", too (2-methyl-1-butene), and so are nitramine's explosion temperature and parathion's impurities.
