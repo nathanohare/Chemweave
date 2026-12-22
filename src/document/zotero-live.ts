@@ -233,13 +233,15 @@ function noteHolding(t: DocText, id: number): number | undefined {
   return undefined;
 }
 
-/** Each footnote's and endnote's number (as Zotero counts notes: each kind on its own, in order). */
+/** Each footnote's and endnote's number (as Zotero counts notes: each kind on its own, in order; one with a mark of its own isn't counted, and has the number of the one before). */
 function noteNumbers(t: DocText): Map<number, number> {
   const out = new Map<number, number>();
   let foot = 0, end = 0;
   for (const id of fieldOrder(t)) {
     const o = t.objects[id];
-    if (o?.kind === 'note' && !out.has(id)) out.set(id, o.end ? ++end : ++foot);
+    if (o?.kind !== 'note' || out.has(id)) continue;
+    if (o.mark) out.set(id, Math.max(1, o.end ? end : foot));
+    else out.set(id, o.end ? ++end : ++foot);
   }
   return out;
 }

@@ -138,8 +138,32 @@ export function glossaryTip(term: string): string | null {
   return g.meaning ? `${g.term}: ${g.full}. ${g.meaning}` : `${g.term}: ${g.full}`;
 }
 
-/** Words that are glossary terms only when written exactly so (one-letter NMR terms, "J", "d"): never matched inside other text. */
-const EXACT_ONLY = new Set(['s', 'd', 't', 'q', 'm', 'br', 'j', 'mp', 'bp', 'pe', 'kf']);
+/** Terms explained only when they are the whole text (one-letter NMR terms, "J", "bp"): never matched inside other text. */
+const WHOLE_ONLY = new Set(['s', 'd', 't', 'q', 'm', 'br', 'j', 'mp', 'bp', 'pe', 'kf']);
+/** Of those, the NMR terms, which are always lower case: S is sulfur and Br bromine. */
+const LOWER_CASE_ONLY = new Set(['s', 'd', 't', 'q', 'm', 'br']);
+
+/**
+ * The glossary's own terms by their first character, longest first (2-MeTHF, σp, ICH Q3C, m/v and
+ * Sure/Seal too, which are no plain run of letters).
+ */
+const TERMS_BY_START = new Map<string, string[]>();
+for (const { term } of [...GLOSSARY].sort((a, b) => b.term.length - a.term.length)) {
+  const t = term.toLowerCase();
+  if (!WHOLE_ONLY.has(t)) TERMS_BY_START.set(t[0], [...(TERMS_BY_START.get(t[0]) ?? []), t]);
+}
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/** The glossary term written at `at` as a word of its own, or null. */
+function termAt(text: string, at: number): string | null {
+  const terms = TERMS_BY_START.get(text[at].toLowerCase());
+  if (!terms || (at > 0 && WORD_CHAR.test(text[at - 1]))) return null;
+  // (after a hyphen, only behind a locant: the THF of "2-THF", not the DMF of "N-DMF")
+  if (at > 1 && text[at - 1] === '-' && /\p{L}[A-Za-z0-9]{0,20}$/u.test(text.slice(Math.max(0, at - 22), at - 1))) return null;
+  // (σp⁺ is another constant than σp, typed "σp+" or "sigma p-" as well)
+  return terms.find((t) => text.slice(at, at + t.length).toLowerCase() === t && !/[\p{L}\p{N}⁺⁻]/u.test(text[at + t.length] ?? '')
+    && !(/^(?:σ|sigma)/.test(t) && /^[+−-](?![\p{L}\p{N}])/u.test(text.slice(at + t.length, at + t.length + 2)))) ?? null;
+}
 
 /**
  * Text cut into pieces, each known abbreviation a piece with its tooltip: for showing a header or
@@ -148,21 +172,22 @@ const EXACT_ONLY = new Set(['s', 'd', 't', 'q', 'm', 'br', 'j', 'mp', 'bp', 'pe'
  */
 export function explainPieces(text: string): { text: string; tip?: string }[] {
   const whole = text.trim();
-  if (EXACT_ONLY.has(whole.toLowerCase())) {
-    const tip = glossaryTip(whole);
+  if (WHOLE_ONLY.has(whole.toLowerCase())) {
+    const tip = LOWER_CASE_ONLY.has(whole.toLowerCase()) && whole !== whole.toLowerCase() ? null : glossaryTip(whole);
     return [tip ? { text, tip } : { text }];
   }
   const out: { text: string; tip?: string }[] = [];
-  const re = /[A-Za-z][A-Za-z0-9-]*/g;
   let last = 0;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const w = m[0];
-    if (EXACT_ONLY.has(w.toLowerCase())) continue;
-    const tip = glossaryTip(w);
-    if (!tip) continue;
-    if (m.index > last) out.push({ text: text.slice(last, m.index) });
-    out.push({ text: w, tip });
-    last = m.index + w.length;
+  for (let i = 0; i < text.length; i++) {
+    const term = termAt(text, i);
+    if (term === null) continue;
+    // with a hyphen and more after it the whole word is taken (DMSO-d6), explained by the part before
+    let end = i + term.length;
+    while (text[end] === '-' && /[A-Za-z0-9]/.test(text[end + 1] ?? '')) for (end++; /[A-Za-z0-9]/.test(text[end] ?? ''); end++); // bounded: each step moves on in the text
+    if (i > last) out.push({ text: text.slice(last, i) });
+    out.push({ text: text.slice(i, end), tip: glossaryTip(term)! });
+    last = end;
+    i = end - 1;
   }
   if (last < text.length) out.push({ text: text.slice(last) });
   return out.length ? out : [{ text }];
