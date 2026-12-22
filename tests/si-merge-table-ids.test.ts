@@ -1,7 +1,7 @@
 // What the rows and columns of an SI table are called (src/si/table-ids.ts), and what a merge
 // makes of two people's changes to one table, made with Chemweave's own table commands.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Files } from '../src/si/merge/items';
 import { addEntry } from '../src/si/merge/history';
 import { undoing } from '../src/si/merge/record';
@@ -11,6 +11,9 @@ import { SiProject } from '../src/si/project';
 import { deleteColumn, deleteRow, insertColumn, insertRow, pasteCells, squareUp } from '../src/si/tables';
 import { fixture } from './si-merge-fixture';
 import { Person, read, shared } from './si-merge-helpers';
+
+// (each puts copies together dozens of times: 2 to 5 seconds, more on a busy machine)
+vi.setConfig({ testTimeout: 30_000 });
 
 const TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json';
 type Table = any;

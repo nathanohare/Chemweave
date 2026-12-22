@@ -2,7 +2,7 @@
 // merge engine, with the program's own commands: what anyone typed is in the shared project, or
 // waits in a change that is open.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ALL_FIELDS } from '../src/si/fields';
 import { MemoryFolder } from '../src/si/folder';
 import { lostIn } from '../src/si/merge/check';
@@ -13,6 +13,9 @@ import { filesOf, HISTORY_FILE, type Files } from '../src/si/merge/items';
 import { SiProject } from '../src/si/project';
 import { fixture } from './si-merge-fixture';
 import { C, C2, clone, dec, enc, Person, S, shared, trash } from './si-merge-helpers';
+
+// (each puts copies together dozens of times: 2 to 5 seconds, more on a busy machine)
+vi.setConfig({ testTimeout: 30_000 });
 
 const TEXT = 's-c1aa3466', T = 't-1ece4eb2', TABLE = `tables/${T}.json`;
 const opened = async (files: Files): Promise<{ s: SiProject; folder: MemoryFolder }> => { const folder = new MemoryFolder(); folder.files = new Map(withoutHistory(files)); return { s: await SiProject.open(folder), folder }; };
