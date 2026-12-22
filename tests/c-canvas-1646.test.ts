@@ -125,7 +125,7 @@ describe('Clean Up beside a structure in repeat brackets', () => {
 describe('Clean Up that leaves some structures as drawn', () => {
   const run = async (held: boolean, r: unknown) => {
     const flash = vi.fn();
-    await fromMain('cleanUpStructures', { sameDrawing: () => ({ left: () => false }), engineLayouts: async () => [], editor: { cleanUp: () => r, bracketsHeld: held }, flash })();
+    await fromMain('cleanUpStructures', { sameDrawing: () => ({ left: () => false }), sameSelection: () => ({ changed: () => false }), engineLayouts: async () => [], editor: { cleanUp: () => r, bracketsHeld: held }, flash })();
     return flash.mock.calls.map((c) => c[0] as string);
   };
   it('says so, whether it is the first layout or a later one', async () => {
